@@ -961,7 +961,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const runtime = this.deps.runtime
     const turn = turnOf(event)
     if (turn) {
-      runtime.recordTurn(run.tabId, turn)
+      runtime.recordTurn(run.tabId, turn, false, event.type === 'stop' ? event.failed : undefined)
       return this.longOpen.turn(run.tabId, turn)
     }
     switch (event.type) {

@@ -19,7 +19,7 @@ export type SessionEvent =
   | { type: 'prompt' }
   | { type: 'compacting'; trigger?: 'auto' | 'manual' }
   | { type: 'compacted' }
-  | { type: 'stop'; reported?: ReportedTask[] }
+  | { type: 'stop'; reported?: ReportedTask[]; failed?: string }
   | { type: 'notify'; need: 'approval' | 'input' }
   | { type: 'background-changed'; items: BackgroundItem[] }
   | { type: 'background-printed'; ids: string[] }
@@ -29,7 +29,7 @@ export type SessionEvent =
   | { type: 'open'; target: string }
   | { type: 'bound'; key: string; idleCompaction?: boolean; startedOver?: boolean }
   | { type: 'exited'; clean: boolean; title?: string; sessionId?: string }
-  | { type: 'turn-ended'; turn: Turn; endedAfterTheNextBegan?: boolean }
+  | { type: 'turn-ended'; turn: Turn; lastReply?: string; endedAfterTheNextBegan?: boolean }
   | { type: 'did'; what: string | undefined }
   | {
       type: 'files-changed'

@@ -26,7 +26,8 @@ const extraArgsOf = (id: AgentId): string[] => (id === 'agy' ? [ONE_SHOT_FOLDER_
 
 const SAMPLE_REPLY: Record<AgentId, string> = {
   claude: 'Fix Login Crash\n',
-  codex: 'Fix Login Crash\n',
+  codex:
+    '{"type":"thread.started","thread_id":"t"}\n{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Fix Login Crash"}}\n{"type":"turn.completed"}\n',
   agy: '{"status":"SUCCESS","response":"Fix Login Crash"}\n'
 }
 

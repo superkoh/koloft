@@ -114,7 +114,7 @@ describe('the agents registered with their main-process side', () => {
       })
 
     for (const id of AGENT_IDS) {
-      expect((await agents.oneShotTarget(id))?.binary).toBe(`the ${id} program`)
+      expect((await agents.oneShotTarget(id, undefined))?.binary).toBe(`the ${id} program`)
       expect(agents.oneShot(id)).toBe(EVERY_AGENTS_ONE_SHOT[id])
       expect(await agents.listedModels(id)).toEqual([{ id: `${id}'s model`, efforts: [] }])
     }
@@ -131,7 +131,7 @@ describe('the agents registered with their main-process side', () => {
       ...PARTS_THE_TEST_DOES_NOT_USE
     })
 
-    expect(await agents.oneShotTarget(AGENT_IDS[1])).toBeNull()
+    expect(await agents.oneShotTarget(AGENT_IDS[1], undefined)).toBeNull()
     expect(await agents.listedModels(AGENT_IDS[1])).toBeUndefined()
     expect(agents.oneShot(AGENT_IDS[1])).toBeUndefined()
     expect(agents.moreSkillFoldersEveryAccountReadsOnThisMac(AGENT_IDS[0])).toEqual([

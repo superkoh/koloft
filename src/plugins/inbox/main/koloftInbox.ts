@@ -113,7 +113,8 @@ const ANSWERED_ELSEWHERE = { ok: false, elsewhere: true, why: 'It no longer wait
 const SIGNAL_OF: Record<AttentionEvent['kind'], string> = {
   approval: 'ask',
   exited: 'exit',
-  'turn-done': 'done'
+  'turn-done': 'done',
+  'turn-failed': 'failed'
 }
 
 function signalKey(m: AttentionEvent): string {
@@ -378,7 +379,7 @@ export class KoloftInbox {
       } catch {}
     }
     for (const m of marks) {
-      if (m.kind === 'turn-done') continue
+      if (m.kind === 'turn-done' || m.kind === 'turn-failed') continue
       const card = this.d.inbox.find(KOLOFT, signalKey(m))
       if (!card || (card.state === 'needs-you' && answeredByMessage(card))) void this.post(m, true)
     }

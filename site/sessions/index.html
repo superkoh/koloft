@@ -207,8 +207,11 @@
             sleep: its program stops, but its row, its tab, its screen and its Workbench stay as
             they were. Click the row, or let something send it a message, and the same session wakes
             in that tab. It stays awake while you look at it, while it waits for your answer or your
-            OK, or while a shell tab or an unsaved file is open in it. One exception: when the only
-            thing it waits on is a question it asked you with its question box (such as the
+            OK, while a shell tab or an unsaved file is open in it, or while it waits on another
+            session it started or sent a message to that is still working or asking you. After its
+            turn stops on an error, it also stays awake until its next turn starts, or until a new
+            conversation starts in the tab. One exception: when the only thing it waits on is a
+            question it asked you with its question box (such as the
             <a href="#what-next">"what next?" question</a> at the end of a turn), not an OK, a plan,
             a password or a code, it may still sleep. It keeps its red dot and its
             <code>Asks: …</code> line, and once you open it, it asks that question again (type in it
@@ -405,6 +408,10 @@
             <a href="#sleep">sleep</a> while asking a question: what it asked, in amber, until it
             works again
           </li>
+          <li id="turn-failed">
+            when its turn stopped on an error, such as a rate limit: <code>turn failed:</code> and
+            the error, in red
+          </li>
           <li>when a Codex plan is ready: <code>Plan ready: implement it?</code></li>
         </ul>
         <p>
@@ -432,16 +439,17 @@
           </li>
           <li>
             A hollow <mark class="hl">ring</mark> in the same place is news, not a question: a turn
-            ended while you were not watching, or the session stopped by itself. Hover it:
-            <code>turn done — your move</code> or <code>session exited unexpectedly</code>. A ring
-            goes once you look at that session, or when the session works again. A turn that ends
-            while you watch its tab leaves no ring.
+            ended while you were not watching, it <a href="#turn-failed">stopped on an error</a>, or
+            the session stopped by itself. Hover it: <code>turn done — your move</code>,
+            <code>turn failed: …</code> or <code>session exited unexpectedly</code>. A ring goes
+            once you look at that session, or when the session works again. A turn that ends while
+            you watch its tab leaves no ring.
           </li>
           <li>
             Some turns leave no mark at all: one whose reply went to Discord, or back to the session
             waiting for it (see <a href="../agents/#session-send">agents</a>), and one that ends
-            while the session still waits on other work Koloft can see, such as a session it started
-            that is still busy.
+            while the session still waits on other work Koloft can see, such as a session it
+            started, or one it sent a message to, that is still busy.
           </li>
           <li>
             Dots and rings are still there after you quit and reopen Koloft. The Mac's own
@@ -494,21 +502,31 @@
           </li>
           <li>
             A model may answer the note with words only. Then its row gets a ring again (none if you
-            are watching its tab), with no notification, and it is not told again until you write to
-            it or it starts a turn by itself.
+            are watching its tab), with no notification, and five seconds later it is told once
+            more. If it answers with words only a second time, it is not told again until you write
+            to it or it starts a turn by itself.
           </li>
           <li>
-            Answer its question and it goes on. If it then does some work and stops again without
-            asking, it is told again five seconds later.
+            Answer its question, by picking an answer or in your own words, and it goes on. When it
+            stops again without asking, even if it only replied with words, it is told again five
+            seconds later.
+          </li>
+          <li>
+            If the session goes to <a href="#sleep">sleep</a>, or Koloft quits, before the note is
+            sent, the note is not lost. Once the session runs again (a sleeping one when you click
+            its row) and has been quiet for five seconds, it is told. Type into it first, and it is
+            not.
           </li>
           <li>
             The five seconds start over each time you write to it or Koloft types a message into it.
             Nothing is sent while you have typed words in its box and not sent them, while you are
             picking a word in an input method in its tab, while a message is on its way to it, or
-            while it waits on other work Koloft can see, such as a session it started that is still
-            busy, a background command that still runs or only waits, or a Monitor. A server it left
-            running in the background does not hold the note back. Write to it, or let it start
-            working by itself, and nothing is sent until its next turn ends.
+            while it waits on other work Koloft can see, such as a session it started, or one it
+            sent a message to, that is still working or asking you, a background command that still
+            runs or only waits, or a Monitor. Once that other session stops or goes to sleep, the
+            wait is over. A server it left running in the background does not hold the note back.
+            Write to it, or let it start working by itself, and nothing is sent until its next turn
+            ends.
           </li>
           <li>
             When a message from another session comes in while the session shows the question the
@@ -520,18 +538,20 @@
             asked by itself, an OK or a plan still keeps the message waiting until you answer.
           </li>
           <li>
-            Never told: a turn that ended with a model error, or that you stopped with
-            <kbd>Esc</kbd> (Claude Code and Codex); your butler and the sessions in its folder; a
-            <a href="../scheduled/">scheduled</a> run whose job says When done ▸ Close it; and a
-            turn whose reply already went somewhere else, such as back to the session that started
-            it.
+            Never told: a turn that <a href="#turn-failed">stopped on an error</a>, that you stopped
+            with <kbd>Esc</kbd>, or whose question box you closed with <kbd>Esc</kbd> (only that
+            turn: once its next turn ends, it is told again); your butler and the sessions in its
+            folder; a <a href="../scheduled/">scheduled</a> run whose job says When done ▸ Close it,
+            while it can close (one that <a href="../scheduled/#when-done">cannot close</a> is told
+            to ask you what to do instead); and a turn whose reply already went somewhere else, such
+            as back to the session that started it.
           </li>
           <li>
             A session another session started is not told while its turns go back to its starter and
             the starter's tab is open or asleep; once that tab is closed, it is told to ask you.
             Once you have typed into it yourself, and while its starter is still open, it is told to
             send its result to its starter (with <code>koloft session send</code>) instead of asking
-            you.
+            you. If it stops without sending it, it is told once more.
           </li>
           <li>
             The note starts a short turn, paid by the session's own account like any turn. While a

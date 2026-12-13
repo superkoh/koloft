@@ -5,8 +5,8 @@ import { openBinding } from './state'
 
 const NOT_ON_DISCORD = 'not on Discord'
 
-export function useDiscordOnButlerRow(): RowExtras {
-  const channel = useStore((s) => s.settings.discord.channel)
+export function useDiscordOnButlerRow(on: boolean): RowExtras {
+  const channel = useStore((s) => (on ? s.settings.discord.channel : undefined))
   const bind = (): void => openBinding(true)
   if (!channel)
     return { menu: [{ label: 'Bind Discord channel…', run: bind }], where: NOT_ON_DISCORD }

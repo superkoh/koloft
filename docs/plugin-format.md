@@ -254,7 +254,7 @@ export const plugin: PluginManifest = {
 
 | Field | Type | Meaning |
 |---|---|---|
-| `formatVersion` | the number `5` | the format version this manifest is written for |
+| `formatVersion` | the number `6` | the format version this manifest is written for |
 | `id` | string | the plugin's id; equal to its folder name |
 | `name` | string | the name a person sees, such as `Passwords and sign-in` |
 | `does` | string | one line a person reads in Settings ▸ Plugins and at the top of the plugin's page; `{{butler-name}}` stands for the butler's name |
@@ -521,12 +521,13 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `butler-plugins-changed` | Butler; the message the butler gets when the owner turned plugins on or off since its conversation began; its value `lines-gained` is `butler-lines-gained` when that adds sentences to the butler's prompt, else empty |
 | slot | `butler-lines-gained` | Butler; the end of `butler-plugins-changed` that gives the sentences, with the value `lines` |
 | slot | `butler-lines-came` | Butler; the message the butler gets when sentences came into its prompt with no switch turned (Discord got a bound channel), with the value `lines` |
+| slot | `butler-lines-gone` | Butler; the message the butler gets when sentences left its prompt with no switch turned (Discord's channel was unbound), with the value `lines` |
 | slot | `butler-guide-moved` | Butler; the notice a butler conversation from before the butler's own lines left `koloft help` gets once; it holds `owners-ai-itself-koloft` and `owners-ai-folder-koloft` |
 | slot | `owners-ai-itself-koloft` | Sessions core, Discord; sentences in the butler's prompt about the `koloft` command that only the butler itself gets (its helpers' prompt gives this slot the value `''`) |
 | slot | `owners-ai-folder-koloft` | Sessions core, Scheduled tasks, GitHub, Discord, Todo; sentences in the butler's prompt that hold for every session in its folder, so its helpers get them too |
 | slot | `owners-ai-koloft` | Sessions core, GitHub, Discord, Todo; sentences in the butler's prompt about the `koloft` command |
 | slot | `owners-ai-discord-arrives-as` | Discord; half a sentence in its part of the butler's prompt, for an agent that answers yes to `passedOnMessageShowsAsFromAnotherSession` |
-| slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where the butler itself reads the reply (its own `koloft session answer`) |
+| slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where a session reads the reply (its `koloft session answer`, whose reply says how to press the keys itself) |
 | slot | `session-close-refused-for-the-owners-ai` | Butler; the end of Sessions core's `koloft session close` refusal for the butler |
 | slot | `handover-from-the-owners-ai` | Butler; the paragraph of Sessions core's handover note that a session the butler started reads first |
 | slot | `away-digest-more` | Todo; the end of the away digest's "And N more" sentence |
@@ -763,12 +764,12 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `landing-after-close` | where the window lands after the tab on screen closes; one value | Butler |
 | `workspace-claim` | `(workspace) => boolean`: a workspace the plugin shows in a row of its own. The window keeps it out of the sidebar list and puts it last when it looks through every workspace. The main process marks such a folder with `workspace.claim` (`{ by, shownAs }`), and the butler's fill checks `claim.by` against its own id | Butler |
 | `global-note` | a hook that says whether the tab on screen shows the global note instead of its workspace's | Butler |
-| `row-extras` | `{ row, useExtras }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |
+| `row-extras` | `{ row, useExtras(on) }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |
 | `row-set-up` | `{ row, setUp(settings) }`: whether another plugin's sidebar row counts as set up | Discord, for `butler-row` |
 | `plugin-set-up` | `{ plugin, useLabel, run }`: a "Set up" button on the plugin's own row in Settings ▸ Plugins, shown while it was never set up | Discord ("Set up with Alfred") |
 | `owner-reach` | `{ name, connected(settings) }`: a place outside this window where the owner talks to the butler, and whether the owner has it set up. Settings ▸ Assist, the butler's row in Settings and its rename dialog name it while its plugin is on; the Welcome page's phone shows it unless the owner turned its plugin off, and invites the owner to connect it only while `connected` is false | Discord (`"Discord"`, connected while a channel is bound) |
 | `row-mark` | `{ at, useMarkOf, Mark }`: a mark at the start of a session row's title (`at: 'title'`) or second line (`at: 'sub'`) | Scheduled tasks (title), Butler (sub: "started by …") |
-| `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. `useWatch` is called once from the app; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
+| `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. Each hook gets `on` as its last argument ([Switches](#switches)). `useWatch` is called from one place in the app and starts and stops watching as `on` changes; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
 | `workspace-line` | `{ useWatch, Line }`: a line under a workspace's head, above its rows | Scheduled tasks |
 | `workspace-git-part` | `{ shows(ws), Mark, fit(heads), Section }`: a part beside a workspace's git mark and in its git panel. `shows` decides whether the mark opens a panel; `Mark` is drawn after the behind badge; `fit` runs in the sidebar's layout effect; `Section` is drawn in the panel, after the branch's freshness | GitHub (the issue and pull request counts) |
 | `workbench-part` | a hook `(ctx) => { button, layer, menuOpen, closeMenu }` the Workbench calls as it draws. `ctx` is `{ visible, treeRoot, session, onReturnFocus, reread, openWeb, closeOtherMenus, gitSteps, push }`; `push` is core's push of this checkout, which a part never runs itself. `button` goes in the Workbench's tab strip after core's branch button, `layer` is where the part's menu and dialogs draw | GitHub (its button, menu and dialogs) |
@@ -897,13 +898,13 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `tab-torn-down` | `TabEnded` | after core's own clean-up of an ended tab | Butler, Scheduled tasks |
 | `tab-forgotten` | a tab id | a sleeping tab was closed for good | Butler |
 | `turn-started` | a tab id | a prompt started a turn | Sessions core, Butler |
-| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so) and `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word | a turn ended | Sessions core, Workbench, Butler, Discord |
+| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so, and `error` holds why when it failed), `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word, and `endedAfterTheNextBegan` when the turn's lines finished only after the next turn had already begun | a turn ended | Sessions core, Workbench, Butler, Discord |
 | `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core, Inbox |
 | `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Sessions core, Butler, Inbox, Scheduled tasks, Discord |
 | `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Scheduled tasks, Discord |
 | `tool-done` | `ToolDone` | a tool call finished | Sessions core, Discord |
 | `turn-over` | `TurnOver` | a turn is over for good, or starts again | Sessions core |
-| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Butler, Inbox |
+| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), each turn that stopped on an error (kind `turn-failed`, with `error` saying why), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Butler, Inbox |
 | `tab-stopping` | `TabStopping` | a tab's process is being stopped, to close, restart or sleep | Browser control |
 | `dialog-closed` | a tab id | a Claude Code dialog closed on screen | Sessions core, Discord |
 
@@ -949,15 +950,18 @@ The window reads slots in four ways, in `src/renderer/src/pluginUi.tsx`:
 - `useFillsOf(slot, (fill, on) => …)` is for a slot whose fills are React hooks and that an
   optional plugin fills: `row-extras`, `owner-asks`, `worktree-items` and `workbench-part`.
   It calls every fill's hook on each draw, so a switch never changes how many hooks run. For
-  a fill of a plugin that is off, `on` is false and its result is dropped. Two callers also
-  give such a hook empty input, so it reads nothing: the Workbench passes `visible: false`
+  a fill of a plugin that is off, `on` is false and its result is dropped. Each caller also
+  gives such a hook input that makes it read nothing: the Workbench passes `visible: false`
   for `workbench-part`, and the New Worktree Session dialog `isGit: false` for
-  `worktree-items`. The callers of `row-extras` and `owner-asks` run the hook as usual.
+  `worktree-items`; `row-extras`' `useExtras` and every `owner-asks` hook take `on` as an
+  argument and read nothing while it is false.
 
 When the owner turns a plugin on or off, the butler is told once, in a message put together
 from `butler-plugins-changed`. That message also gives the sentences a plugin turned on adds
 to the butler's prompt, and a sentence that comes to hold later (Discord's, once Discord has
-a bound channel) reaches the butler once in `butler-lines-came`. Sessions started afterwards
+a bound channel) reaches the butler once in `butler-lines-came`; once it stops holding while
+its plugin stays on (the channel is unbound), the butler is told once in `butler-lines-gone`
+that those sentences no longer hold, and told them again if they come back. Sessions started afterwards
 get the new text; other sessions already running keep what they were given.
 
 ### Starting
@@ -1041,9 +1045,12 @@ export const start: PluginStart<
   when a session asks, a session is deleted or a tab is rebound, and
   `flushInbox`, which the app calls as it quits. Scheduled tasks' gives back `buildRunner`,
   which builds its `CronRunner` once Electron is ready, and `stop`. Passwords and sign-in's
-  gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and the
-  `sudo` shim files with `writeSudoShims`, which `src/main/index.ts` writes into the shim
-  folder when a switch changes and into the machine package. The Butler's gives back
+  gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and its
+  `sudo` shim files ready to use: `writeSudoShimsWhereAnyTerminalIsTheOwners`, which
+  `src/main/index.ts` hands `setupShim` for the shared shim folder and calls again when a
+  switch changes; `writeAgentToolsSudoShims`, which it hands `startToolShim` for each
+  agent tab's own tool-shim folder; and `sudoShimFilesForTheMachine`, the files it puts in
+  the machine package, none while Passwords is off. The Butler's gives back
   `buildButler` and `buildDigest`, which build its
   `Butler` and `AwayDigest` once Electron is ready. Discord's gives back the `channels` it
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
@@ -1159,7 +1166,9 @@ either:
 
 ## Format version
 
-`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `5`. Version 5 took out the `judgesAReply`
+`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `6`. Version 6 added `turn-failed` as a
+kind of `attention-changed` mark (with an optional `error` line), and an optional `error` line
+on `turn-ended`'s turn. Version 5 took out the `judgesAReply`
 kind of small job, `turn-ended` now also carries `onlyAnsweredANudge`, and a mark of
 `attention-changed` may carry `questionOfANudge`; a mark may since also carry
 `questionInFull`, with no new version. Version 4 changed what a mark that

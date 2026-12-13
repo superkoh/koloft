@@ -36,6 +36,7 @@ import { noAccountLine, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
 import {
   askedBeforeItStopped,
+  failedTurnLine,
   backgroundStopKey,
   stopButtonLabel,
   type BackgroundStop,
@@ -271,6 +272,7 @@ const SessionRowView = memo(function SessionRowView({
   worktree,
   memory,
   activity,
+  activityTitle,
   actions
 }: {
   id: string
@@ -295,6 +297,7 @@ const SessionRowView = memo(function SessionRowView({
   worktree: string
   memory: string | undefined
   activity: string | undefined
+  activityTitle: string | undefined
   actions: SidebarActions
 }): JSX.Element {
   const mq = useMarquee()
@@ -374,7 +377,11 @@ const SessionRowView = memo(function SessionRowView({
         <span>{worktree}</span>
         {memory !== undefined && <span>{memory}</span>}
       </div>
-      {activity !== undefined && <div className="ws-tab-act">{activity}</div>}
+      {activity !== undefined && (
+        <div className="ws-tab-act" title={activityTitle}>
+          {activity}
+        </div>
+      )}
     </div>
   )
 })
@@ -1239,16 +1246,24 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
   const forceCloseSession = async (id: string): Promise<void> => {
     const r = await window.api.sessions.forceClose(id)
-    if (!r.ok && rowStillRuns(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
+    if (!r.ok && !r.ownerToldWhy && rowStillOrphaned(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
   }
 
-  const rowStillRuns = (id: string): boolean => {
+  const rowStillOrphaned = (id: string): boolean => {
     const st = useStore.getState()
-    const lookNow = rowLookups(st.sessions, st.tabs, [])
     return everyWorkspaceRows(shownRows(st)).some((w) =>
-      w.rows.some((r) => r.id === id && !endedTabOf(r, st.tabs, st.sessions) && lookNow.running(r))
+      w.rows.some(
+        (r) =>
+          r.id === id &&
+          !endedTabOf(r, st.tabs, st.sessions) &&
+          isOrphanRow(r, st.sessions, st.tabs)
+      )
     )
   }
+
+  useEffect(() => {
+    if (confirmOrphan && !rowStillOrphaned(confirmOrphan)) setConfirmOrphan(null)
+  }, [confirmOrphan, listedRows, listedClaimed, sessions, storeTabs])
 
   const removeWorkspace = async (path: string): Promise<void> => {
     const dirty = dirtyInWorkspace(path)
@@ -1311,13 +1326,20 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         !ended && !running && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
       const asked = askedBeforeItStopped(shownCls, calling)
+      const failed = failedTurnLine(shownCls, calling)
       const folded = node.children.length > 0 && !!foldedRows[row.id]
       const hidden = folded ? rowsUnder(node) : []
       return (
         <Fragment key={row.id}>
           <SessionRowView
             id={row.id}
-            className={'ws-tab ' + shownCls + (asked ? ' asked' : '') + (active ? ' active' : '')}
+            className={
+              'ws-tab ' +
+              shownCls +
+              (asked ? ' asked' : '') +
+              (failed ? ' failed' : '') +
+              (active ? ' active' : '')
+            }
             tabId={tabId}
             tooltip={
               ended
@@ -1346,7 +1368,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
-            activity={asked ?? rowActivityLine(shownCls, sess)}
+            activity={asked ?? failed ?? rowActivityLine(shownCls, sess)}
+            activityTitle={failed}
             actions={actions}
           />
           {node.children.length > 0 && !folded && (

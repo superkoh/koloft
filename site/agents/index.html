@@ -189,10 +189,13 @@
           <li>
             <code>koloft session list</code> — see every session the folder shows in the sidebar:
             the open ones first, and whether each is working, asking you a question, finished its
-            turn, or idle; then the closed and sleeping ones, with when each was last active and its
-            id. A session started with <code class="nowrap">session new</code> also says who started
-            it: <code class="nowrap">started by: you</code>, or the starter's name. An open session
-            of any agent also says where its transcript is (the file that holds its whole
+            turn, <a href="../sessions/#turn-failed">stopped on an error</a> (<code class="nowrap"
+              >turn failed</code
+            >, with the error after it), or idle; then the closed and sleeping ones, with when each
+            was last active and its id. A session started with
+            <code class="nowrap">session new</code> also says who started it:
+            <code class="nowrap">started by: you</code>, or the starter's name. An open session of
+            any agent also says where its transcript is (the file that holds its whole
             conversation), as <code class="nowrap">transcript: …</code>; an agent on a remote
             machine gets this only for sessions on that same machine
           </li>
@@ -231,14 +234,14 @@
             <code class="nowrap">(From the session "…", id …:)</code>. When a session that
             <code class="nowrap">session new</code> started ends its first turn without reporting,
             Koloft hands its reply to the starter by itself, the same way. Its later turns go back
-            too, as long as the starter is still running. If its own
-            <code class="nowrap">session send</code> report has already reached a running starter by
-            then, Koloft does not hand that turn's reply over as well. While the starter is running,
-            such a turn is the starter's to ask you about, so the started session's row gets no
-            mark. Once you type a message of your own into its tab after a turn has ended, its turns
-            are its own again until its starter writes to it or it reports to its starter; in that
-            time a finished turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a
-            question it asks does not count.
+            too, as long as the starter is still running. If it has already sent its own
+            <code class="nowrap">session send</code> report to the starter by then, Koloft does not
+            hand that turn's reply over as well. While the starter is running, such a turn is the
+            starter's to ask you about, so the started session's row gets no mark. Once you type a
+            message of your own into its tab after a turn has ended, its turns are its own again
+            until its starter writes to it or it reports to its starter; in that time a finished
+            turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a question it asks
+            does not count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with

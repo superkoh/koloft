@@ -91,7 +91,7 @@ function makeHarness(
   tellToCarryOn: ReturnType<typeof vi.fn>
   notify: ReturnType<typeof vi.fn>
   save: ReturnType<typeof vi.fn>
-  branchExists: ReturnType<typeof vi.fn>
+  worktreeNameTaken: ReturnType<typeof vi.fn>
   setClock: (t: number) => void
   tick: (t?: number) => Promise<void>
   fireTimers: (t: number) => Promise<void>
@@ -135,7 +135,7 @@ function makeHarness(
   const tellToCarryOn = vi.fn(async (): Promise<CarryOn> => 'told')
   const notify = vi.fn()
   const save = vi.fn()
-  const branchExists = vi.fn(async () => false)
+  const worktreeNameTaken = vi.fn(async () => false)
 
   const deps: RunnerDeps = {
     now: () => clock,
@@ -144,9 +144,7 @@ function makeHarness(
     dirExists: () => flags.dir,
     isPinned: () => flags.pinned,
     gitDirExists: () => flags.git,
-    worktreeDirExists: () => false,
-    worktreeRecorded: () => false,
-    branchExists,
+    worktreeNameTaken,
     listRunFolders: () => flags.folders,
     runLeftovers: async () => ({ folders: flags.folders, branched: flags.branches }),
     tidyRun,
@@ -215,7 +213,7 @@ function makeHarness(
     tellToCarryOn,
     notify,
     save,
-    branchExists,
+    worktreeNameTaken,
     setClock: (t: number) => {
       clock = t
     },
@@ -311,9 +309,10 @@ describe('CronRunner — starting one run', () => {
     ])
   })
 
-  it('steps past a name whose removed worktree Koloft still keeps a recovery record for, though its folder and branch are gone', async () => {
+  it('steps past a name the shared worktree-name check calls taken', async () => {
     const h = makeHarness([makeJob()], {
-      worktreeRecorded: (_root: string, name: string) => name === 'nightly-report-260902-1000'
+      worktreeNameTaken: async (_root: string, name: string) =>
+        name === 'nightly-report-260902-1000'
     })
     h.runner.start()
     await h.tick(at(10, 0, 20))
@@ -389,7 +388,7 @@ describe('CronRunner — starting one run', () => {
     expect(h.launches).toHaveLength(1)
     expect(h.launches[0].worktree).toBeUndefined()
     expect(h.launches[0].cwd).toBe('/ws/a')
-    expect(h.branchExists).not.toHaveBeenCalled()
+    expect(h.worktreeNameTaken).not.toHaveBeenCalled()
   })
 
   it("the tick's own window check fires a due exactly five minutes old, and misses the next millisecond", async () => {
@@ -1350,6 +1349,121 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live[0].state).toBe('running')
     expect(h.runner.state().live[0].kept).toBeUndefined()
     expect(h.closeForGood).not.toHaveBeenCalled()
+  })
+
+  it('with "Close it" on, whyNotClosed says what holds a finished run open once Koloft finds it cannot close, stays undefined while it is still running, checking, or finishing background work, and clears again on a new turn', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.busy = true
+    await h.runner.runNow('j1')
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(false)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.runner.onBound('tab-1', 'sess-1')
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    await flush()
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.flags.busy = false
+    h.flags.left = [
+      'Changes not committed:\n?? report.md',
+      'Commits on no other branch and no remote branch:\nabc1234 draft'
+    ]
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(
+      'Changes not committed; Commits on no other branch and no remote branch'
+    )
+
+    h.flags.busy = true
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    h.flags.busy = false
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    h.flags.left = []
+    h.flags.startedOpen = 2
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    await flush()
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(true)
+    expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.flags.startedOpen = 0
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    await flush()
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('with "Close it" on, whyNotClosed names parked work and drops once autoClose is switched off', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.parked = ['server · npm run dev']
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.runner.whyNotClosed('tab-1')).toBe('still waiting on server · npm run dev')
+
+    delete h.jobs[0].autoClose
+    expect(h.runner.holdsOpenRunThatClosesItself('tab-1')).toBe(false)
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+  })
+
+  it('with "Close it" on, a run kept open that runs another turn and stops with the same reason does not toast or notify again, and only notifies again when the reason changes', async () => {
+    const h = makeHarness([makeJob({ autoClose: true })])
+    h.flags.left = ['Changes not committed:\n?? report.md']
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.toasts.filter((t) => t.includes('not closed'))).toHaveLength(1)
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.runner.whyNotClosed('tab-1')).toBe('Changes not committed')
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.toasts.filter((t) => t.includes('not closed'))).toHaveLength(1)
+
+    h.flags.left = ['Commits on no other branch and no remote branch:\nabc1234 draft']
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify.mock.calls).toEqual([
+      ['Nightly report', 'Finished, but not closed — Changes not committed'],
+      [
+        'Nightly report',
+        'Finished, but not closed — Commits on no other branch and no remote branch'
+      ]
+    ])
+  })
+
+  it('with "Close it" on, whyNotClosed stays undefined while the end-of-run check failed and waits to retry', async () => {
+    let fails = true
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: async () => {
+        if (fails) throw new Error('index.lock exists')
+        return ['Commits on no other branch and no remote branch:\nabc1234 draft']
+      }
+    })
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    fails = false
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe('Commits on no other branch and no remote branch')
   })
 
   it('with "Close it" on, a run waiting for permission stays open', async () => {
@@ -2642,6 +2756,39 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.jobs[0].waitFrom).toBe(at(10, 40))
   })
 
+  it(`a "Close it" job with ${RUNS_LEFT_WAITING_AT_MOST} runs left waiting on work they left is told once that its ticks are skipped, not on every tick, starts on the next tick once one of them ends, and is told again when a later run makes ${RUNS_LEFT_WAITING_AT_MOST} wait once more`, async () => {
+    const h = makeHarness([makeJob({ ...after(30), autoClose: true })])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    h.runner.start()
+    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+      expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+      h.runner.onBound(`tab-${i}`, `sess-${i}`)
+      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+      await flush()
+    }
+    h.notify.mockClear()
+
+    await h.tick(at(10, 30))
+    await h.tick(at(10, 31))
+    await h.tick(at(10, 32))
+    await h.tick(at(11, 30))
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST)
+
+    h.runner.onPtyExit('tab-1')
+    await h.tick(at(11, 31))
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
+
+    const next = `tab-${RUNS_LEFT_WAITING_AT_MOST + 1}`
+    h.runner.onBound(next, 'sess-next')
+    h.runner.onStatus(next, 'working', 'waiting')
+    await flush()
+    await h.tick(at(12, 30))
+    await h.tick(at(12, 31))
+    expect(h.notify.mock.calls.filter(([, body]) => body.startsWith('Skipped'))).toHaveLength(2)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
+  })
+
   it('a run that could not start waits the whole time again before the next try', async () => {
     const h = makeHarness([makeJob(after(30))])
     h.flags.dir = false
@@ -2725,5 +2872,107 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     h.runner.start()
     await h.tick(at(10, 0, 20))
     expect(h.launches.map((l) => l.jobId)).toEqual(['b'])
+  })
+})
+
+describe('CronRunner — a run whose turn stops on an error', () => {
+  it('a "Close it" run that fails on an error is not closed, is not nudged, keeps its failed state across restart, and closes if a later turn succeeds', async () => {
+    let failedReason: string | undefined = 'API Error: 429 rate limit'
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      failedTurn: () => failedReason
+    })
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.runner.state().live).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-1',
+        state: 'failed',
+        error: 'API Error: 429 rate limit'
+      })
+    ])
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+    expect(h.toasts.at(-1)).toBe(
+      '⏰ Nightly report stopped on an error and was not closed: API Error: 429 rate limit'
+    )
+
+    h.runner.quitSweep()
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+    expect(reloaded.jobs[0].history[0]).toMatchObject({
+      state: 'ended',
+      liveState: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
+    const h2 = makeHarness(reloaded.jobs, { failedTurn: () => failedReason })
+    h2.runner.expectReopened(['s1'])
+    h2.runner.reopenedIn('s1', 'tab-2')
+    await h2.fireTimers(T0 + 5 * MIN)
+    expect(h2.closeForGood).not.toHaveBeenCalled()
+    expect(h2.tellToCarryOn).not.toHaveBeenCalled()
+    expect(h2.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-2',
+      state: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
+
+    failedReason = undefined
+    h2.runner.onStatus('tab-2', 'waiting', 'working')
+    expect(h2.runner.state().live[0]).toMatchObject({ tabId: 'tab-2', state: 'running' })
+    expect(h2.runner.state().live[0].error).toBeUndefined()
+    h2.runner.onStatus('tab-2', 'working', 'waiting')
+    await flush()
+    expect(h2.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('a late onTurnFailed aborts an in-flight auto-close check instead of closing the run as finished', async () => {
+    let resolveLeft!: (left: string[]) => void
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: () => new Promise<string[]>((r) => (resolveLeft = r))
+    })
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    h.runner.onTurnFailed('tab-1', 'stream disconnected')
+    resolveLeft([])
+    await flush()
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-1',
+      state: 'failed',
+      error: 'stream disconnected'
+    })
+  })
+
+  it('after a restart, a "Close it" carry-on turn that fails before tellToCarryOn resolves becomes failed instead of closing as finished', async () => {
+    let finishCarryOn!: (outcome: 'told' | 'undelivered' | 'outlived') => void
+    let failedReason: string | undefined
+    const h = makeHarness([makeJob({ autoClose: true })])
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.quitSweep()
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+
+    const h2 = makeHarness(reloaded.jobs, {
+      tellToCarryOn: () => new Promise((r) => (finishCarryOn = r)),
+      turnUnderWay: () => false,
+      failedTurn: () => failedReason
+    })
+    h2.runner.expectReopened(['s1'])
+    h2.runner.reopenedIn('s1', 'tab-2')
+    failedReason = 'API Error: 429 rate limit'
+    finishCarryOn('told')
+    await flush()
+    await h2.fireTimers(T0 + 5 * MIN)
+
+    expect(h2.closeForGood).not.toHaveBeenCalled()
+    expect(h2.runner.state().live[0]).toMatchObject({
+      tabId: 'tab-2',
+      state: 'failed',
+      error: 'API Error: 429 rate limit'
+    })
   })
 })

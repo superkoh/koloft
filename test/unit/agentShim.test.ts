@@ -12,6 +12,7 @@ import {
   writeAgentShim
 } from '../../src/main/agentShim'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'
@@ -274,7 +275,13 @@ describe('koloft command in a Codex session', () => {
   beforeEach(() => {
     requestDir = path.join(base, 'codex-requests')
     fs.mkdirSync(requestDir)
-    writeAgentShim(shimDir, requestDir, 'codex', CANNOT_WRITE_THE_REQUEST.codex)
+    writeAgentShim(
+      shimDir,
+      requestDir,
+      'codex',
+      CANNOT_WRITE_THE_REQUEST.codex,
+      writeAgentToolsSudoShims
+    )
   })
 
   afterEach(() => {
@@ -318,7 +325,14 @@ describe('koloft command in a Codex session', () => {
 
   it("prints the guide with its project's own rules for picking a model, quotes and $ kept as written", async () => {
     const rules = 'Code: "opus", high — not $HOME or `whoami`.'
-    writeAgentShim(shimDir, requestDir, 'codex', CANNOT_WRITE_THE_REQUEST.codex, rules)
+    writeAgentShim(
+      shimDir,
+      requestDir,
+      'codex',
+      CANNOT_WRITE_THE_REQUEST.codex,
+      writeAgentToolsSudoShims,
+      rules
+    )
     const guide = await run(path.join(shimDir, 'koloft'), ['help'], {})
     expect(guide.stdout).toBe(agentGuide(rules) + '\n')
     expect(guide.stdout).toContain(rules)
@@ -336,7 +350,8 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
         shimDir,
         path.join(base, `${backend}-requests`),
         backend,
-        CANNOT_WRITE_THE_REQUEST[backend]
+        CANNOT_WRITE_THE_REQUEST[backend],
+        writeAgentToolsSudoShims
       )
       const r = await run(path.join(shimDir, 'koloft'), ['note'], {})
       expect(r.status).toBe(1)
@@ -352,7 +367,13 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
     async (backend, said) => {
       const requestDir = path.join(base, `${backend}-requests`)
       fs.mkdirSync(requestDir, { mode: 0o555 })
-      writeAgentShim(shimDir, requestDir, backend, CANNOT_WRITE_THE_REQUEST[backend])
+      writeAgentShim(
+        shimDir,
+        requestDir,
+        backend,
+        CANNOT_WRITE_THE_REQUEST[backend],
+        writeAgentToolsSudoShims
+      )
       try {
         const r = await run(path.join(shimDir, 'koloft'), ['note'], {})
         expect(r.status).toBe(1)
