@@ -292,11 +292,12 @@
           <code>Account usage</code> panel. New Antigravity sessions pick their account the way
           Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
           GPT models, so Koloft looks only at the part the session's model uses (a session with no
-          model set counts as Gemini). An account whose Gemini part is used up can still start a
-          session on a Claude model. An API key account is the same <a href="#api-keys">backup</a>.
-          The session runs in agy's full-screen mode, which does not flicker, unless your own agy
-          settings file names another mode. Switching to the other mode, inline, in agy's
-          <code>/config</code> only removes that setting, so it lasts until the next launch.
+          model set, or with a short model name that has no dash, counts as Gemini). An account
+          whose Gemini part is used up can still start a session on a Claude model. An API key
+          account is the same <a href="#api-keys">backup</a>. The session runs in agy's full-screen
+          mode, which does not flicker, unless your own agy settings file names another mode.
+          Switching to the other mode, inline, in agy's <code>/config</code> only removes that
+          setting, so it lasts until the next launch.
         </p>
 
         <h2 id="api-keys">API keys</h2>
