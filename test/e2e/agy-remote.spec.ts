@@ -94,7 +94,8 @@ const MODEL_CALL_THAT_NEVER_ANSWERS_ON_ITS_OWN_MS = '600000'
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
-const OPEN_PAST_ITS_TURN_OUTLASTING_MIRROR_PULLS_MS = 15_000
+const SEEN_OPEN_LONGER_THAN_A_MIRROR_PULL_MS = 15_000
+const BACKGROUND_COMMAND_OUTLASTING_THE_CASE_S = 600
 
 const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
 
@@ -699,10 +700,11 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§13
-  test('a command a remote Antigravity session leaves running past the mark after its turn holds the row working until Koloft names it once to the session on the machine to check; it then rests parked with how long it has run, and the Stop on its card ends it', async ({
+  test('a command a remote Antigravity session leaves running after its turn shows the row working, and once it has been open past the mark Koloft names it once to the session on the machine to check; it then rests parked with how long it has run, and the Stop on its card ends it', async ({
     env
   }) => {
-    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(OPEN_PAST_ITS_TURN_OUTLASTING_MIRROR_PULLS_MS)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(SEEN_OPEN_LONGER_THAN_A_MIRROR_PULL_MS)
+    const command = `sleep ${BACKGROUND_COMMAND_OUTLASTING_THE_CASE_S}`
     setUp(env)
     const told = (): AgyApiCall[] =>
       machineAgyApiCalls(env).filter((c) =>
@@ -715,26 +717,31 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
       await agyReady(page)
       const row = wsRows(page, REMOTE_WS_NAME)
-      await runIn(page, centerTerm(page), '/bg sleep 120')
+      await runIn(page, centerTerm(page), `/bg ${command}`)
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
       await expect(row).toHaveClass(/\bst-working\b/)
       expect(told()).toHaveLength(0)
 
       await expect.poll(() => told().length, { timeout: 90_000 }).toBe(1)
-      expect(JSON.stringify(told()[0].body)).toContain(' · sleep 120')
+      expect(JSON.stringify(told()[0].body)).toContain(` · ${command}`)
       const badge = row.locator('.ws-tab-parked')
       await expect(badge).toHaveText('⏸ 1', { timeout: 60_000 })
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       await badge.click()
-      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · sleep 120 · running')
+      await expect(page.locator('.tbu-pop.parked')).toContainText(`waiting · ${command} · running`)
       await page.keyboard.press('Escape')
 
-      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      await page.waitForTimeout(
+        ONLY_WAITING_CHECKED_EVERY_MS * 2 + A_LATER_MIRROR_PULL_HAS_LANDED_MS
+      )
       expect(told()).toHaveLength(1)
       await expect(row).toHaveClass(/\bst-waiting\b/)
 
       await badge.click()
-      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 120' }).click()
+      await page
+        .locator('.tbu-pop.parked')
+        .getByRole('button', { name: `Stop ${command}` })
+        .click()
       await expect(badge).toHaveCount(0, { timeout: 60_000 })
     } finally {
       await quitAndClose(app)
