@@ -8,7 +8,8 @@ import {
   type StoppedSession
 } from '../../../../src/plugins/sessions/main/stoppedNudge'
 import type { SessionStatus } from '../../../../src/shared/types'
-import type { PendingAsk } from '../../../../src/core/agent/ask'
+import { PLAN_IS_IN_ITS_SESSION, type PendingAsk } from '../../../../src/core/agent/ask'
+import { SHOW_PLAN_AGAIN } from '../../../../src/plugins/sessions/shared/nudgeWords'
 
 const QUIET = NUDGED_AFTER_QUIET_MS
 const ASK_THE_OWNER: Nudge = { ask: 'the-owner' }
@@ -865,6 +866,30 @@ describe('StoppedNudge — who else may hold back for it', () => {
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
     after(10 * QUIET)
     expect(told).toEqual([['t1', { ask: 'again', question: 'Ship it?\n- Yes\n- No' }]])
+  })
+
+  it('a session told to show its closed plan again gets the plan text unless it is only the placeholder, and ending without showing it does not trigger a generic nudge', () => {
+    const { told, nudge, after } = world()
+    nudge.askAgain('t1', { kind: 'plan', plan: '1. Migrate DB\n2. Run tests' })
+    expect(told).toEqual([['t1', { ask: 'show-plan-again', plan: '1. Migrate DB\n2. Run tests' }]])
+
+    const wordsWithPlan = nudgeWords(
+      { ask: 'show-plan-again', plan: '1. Migrate DB\n2. Run tests' },
+      'its_tool'
+    )
+    expect(wordsWithPlan).toContain(SHOW_PLAN_AGAIN)
+    expect(wordsWithPlan).toContain('1. Migrate DB\n2. Run tests')
+
+    const wordsPlaceholder = nudgeWords(
+      { ask: 'show-plan-again', plan: PLAN_IS_IN_ITS_SESSION },
+      'its_tool'
+    )
+    expect(wordsPlaceholder).toBe(SHOW_PLAN_AGAIN)
+
+    nudge.turnStarted('t1')
+    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
   })
 
   it('a forgotten tab is neither counted nor remembered as nudged', () => {

@@ -5,8 +5,10 @@ import {
   askTheOwnerAboutNotClosing,
   askTheOwnerWhatIsNext,
   askYourQuestionAgain,
-  reportToYourStarter
+  reportToYourStarter,
+  showYourPlanAgain
 } from '../shared/nudgeWords'
+import type { ReaskPayload } from './attention'
 
 export const NUDGED_AFTER_QUIET_MS = 5_000
 export const A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS = 60_000
@@ -17,6 +19,7 @@ export type Nudge =
   | { ask: 'the-owner' }
   | { ask: 'about-not-closing'; why: string }
   | { ask: 'again'; question?: string }
+  | { ask: 'show-plan-again'; plan?: string }
   | { report: 'to-its-starter'; starterSessionId: string }
 
 export interface StoppedSession {
@@ -59,12 +62,14 @@ const whatWasTold = (nudge: Nudge): string => {
   if (!('ask' in nudge)) return 'told to report to its starter'
   if (nudge.ask === 'about-not-closing')
     return `told to ask the owner about not closing: ${nudge.why}`
+  if (nudge.ask === 'show-plan-again') return 'told to show the plan again'
   return 'told to ask the owner'
 }
 
 export function nudgeWords(nudge: Nudge, questionTool: string): string {
   if (!('ask' in nudge)) return reportToYourStarter(nudge.starterSessionId)
   if (nudge.ask === 'again') return askYourQuestionAgain(questionTool, nudge.question)
+  if (nudge.ask === 'show-plan-again') return showYourPlanAgain(nudge.plan)
   if (nudge.ask === 'about-not-closing') return askTheOwnerAboutNotClosing(questionTool, nudge.why)
   return askTheOwnerWhatIsNext(questionTool)
 }
@@ -267,8 +272,14 @@ export class StoppedNudge {
 
   askAgain(
     tabId: string,
-    { question, itsOwn }: { question?: string; itsOwn: boolean } = { itsOwn: false }
+    payload: ReaskPayload | { question?: string; itsOwn: boolean } = {
+      kind: 'questions',
+      itsOwn: false
+    }
   ): Promise<boolean> {
+    if ('kind' in payload && payload.kind === 'plan')
+      return this.tell(tabId, { ask: 'show-plan-again', plan: payload.plan })
+    const { question, itsOwn } = payload
     const told = this.tell(tabId, { ask: 'again', ...(question && { question }) })
     if (itsOwn) this.toldToAskItsOwnAgain.add(tabId)
     return told
@@ -519,7 +530,8 @@ export class StoppedNudge {
     this.reportedInItsTurn.delete(tabId)
     if ('report' in nudge) this.toldToReport.add(tabId)
     else this.toldToReport.delete(tabId)
-    if ('ask' in nudge && nudge.ask === 'again') this.toldToAskAgain.add(tabId)
+    if ('ask' in nudge && (nudge.ask === 'again' || nudge.ask === 'show-plan-again'))
+      this.toldToAskAgain.add(tabId)
     else this.toldToAskAgain.delete(tabId)
     const isAboutNotClosing = 'ask' in nudge && nudge.ask === 'about-not-closing'
     const prevNotClosed = this.toldNotClosed.get(tabId)

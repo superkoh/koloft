@@ -1,8 +1,12 @@
 import type { AskWhat, PendingAsk, Question } from '@core/agent/ask'
 
-import { A_TAKEN_ANSWER_SHOWS_WITHIN_MS, questionText } from '@core/agent/ask'
+import {
+  A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
+  PLAN_IS_IN_ITS_SESSION,
+  questionText
+} from '@core/agent/ask'
 
-export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS }
+export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS, PLAN_IS_IN_ITS_SESSION }
 export const THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS = A_TAKEN_ANSWER_SHOWS_WITHIN_MS
 export const A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS =
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
@@ -23,8 +27,6 @@ function approvalText(a: Approval, who: string): string {
   if (a.tool) return withInput(`${who} asks to use ${a.tool.name}:`)
   return a.reason ? `${who} asks for your approval: ${a.reason}` : `${who} asks for your approval`
 }
-
-export const PLAN_IS_IN_ITS_SESSION = 'Open the session to read the plan.'
 
 function planText(plan: string): string {
   return `Approve this plan?\n\n${plan}`

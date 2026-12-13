@@ -1,6 +1,7 @@
 import { BACKEND_LABEL, identityOf, sourceOf } from '@shared/sessionBackend'
 import { hasWorkbench, ipcErrorText, isSessionKind, resumeFailureMessage } from './agentUi'
 import { create } from 'zustand'
+import { CARRY_ON } from '@core/sessionMessages'
 import type { InboxSnapshot } from '@shared/inbox'
 import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsks'
 import { DEFAULT_SETTINGS } from '@shared/settingsOps'
@@ -88,6 +89,8 @@ export interface TabEnded {
   note: string
   row: SessionRow
   wsPath: string
+  unexpected?: boolean
+  overseer?: true
 }
 
 export interface OpenFile {
@@ -200,7 +203,7 @@ interface AppState {
   setActive: (id: string) => void
   setTabTitle: (id: string, title: string) => void
   setTabAlive: (id: string, alive: boolean) => void
-  keepEndedTab: (id: string, note: string) => boolean
+  keepEndedTab: (id: string, note: string, unexpected?: boolean) => boolean
   setTabAsleep: (id: string) => void
 
   activateTab: (id: string) => void
@@ -298,7 +301,7 @@ const lastSessionId = new Map<string, string>()
 const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
   string,
-  Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null }
+  Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null; overseer?: true }
 >()
 const restarting = new Set<string>()
 const restartedPtys = new Set<string>()
@@ -875,7 +878,7 @@ export const useStore = create<AppState>((set, get) => ({
       if (!cur || cur.alive === alive || cur.asleep || cur.ended) return s
       return { tabs: s.tabs.map((t) => (t.id === id ? { ...t, alive } : t)) }
     }),
-  keepEndedTab: (id, note) => {
+  keepEndedTab: (id, note, unexpected) => {
     const s = get()
     const tab = tabAsItsAgent(s.tabs.find((t) => t.id === id))
     const sessionId = boundSessionId(s, id) ?? lastSessionId.get(id)
@@ -885,12 +888,29 @@ export const useStore = create<AppState>((set, get) => ({
         .find(({ row }) => row.id === id || row.id === sessionId) ??
       (tab && rowOfTab(s, tab))
     if (!at || !tab) return false
-    const openFile = agentBeforeSessionEnded.get(id)?.openFile
+    const before = agentBeforeSessionEnded.get(id)
+    const openFile = before?.openFile
+    const overseer = !!(
+      s.sessions.find((x) => x.tabId === id)?.overseer ||
+      before?.overseer ||
+      s.claimedWorkspaces.some((w) => w.workspace.path === at.wsPath)
+    )
     agentBeforeSessionEnded.delete(id)
     set({
       tabs: s.tabs.map((t) =>
         t.id === id
-          ? { ...tab, alive: false, resuming: undefined, sessionId, ended: { note, ...at } }
+          ? {
+              ...tab,
+              alive: false,
+              resuming: undefined,
+              sessionId,
+              ended: {
+                note,
+                ...at,
+                ...(unexpected && { unexpected: true }),
+                ...(overseer && { overseer: true })
+              }
+            }
           : t
       ),
       ...(openFile && s.openFiles[id] === undefined
@@ -1016,8 +1036,9 @@ export const useStore = create<AppState>((set, get) => ({
           )
         }))
       }
+      const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
       void window.api.sessions
-        .resume({ sessionId: resumeId, cwd })
+        .resume({ sessionId: resumeId, cwd, ...(firstPrompt && { firstPrompt }) })
         .then((res) => {
           if (!res.ok) {
             const main =
@@ -1096,10 +1117,12 @@ export const useStore = create<AppState>((set, get) => ({
             if (landingAfterClose && !landingAfterClose.isLandingTab(s, t.id))
               watchedSessionEndedIn.add(t.id)
           }
+          const prevSession = s.sessions.find((x) => x.tabId === t.id)
           agentBeforeSessionEnded.set(t.id, {
             kind: t.kind,
             title: t.title,
-            openFile: t.id === s.activeTabId ? s.openFiles[t.id] : undefined
+            openFile: t.id === s.activeTabId ? s.openFiles[t.id] : undefined,
+            ...(prevSession?.overseer && { overseer: true })
           })
           return { ...t, kind: 'shell' as TabKind, sessionId: undefined, title: 'Terminal' }
         }

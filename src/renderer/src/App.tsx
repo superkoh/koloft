@@ -1045,7 +1045,7 @@ export default function App(): JSX.Element {
       if (unexpectedExitWanted(tab, e, runStarted)) {
         const notice = unexpectedExitNotice(e, tab.kind, tabEverBound(tab.id))
         useStore.getState().showToast(notice)
-        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e))) {
+        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e), e.unexpected)) {
           void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then((lines) => {
             window.api.terminal.logUnexpectedExit({ id: e.id, lines })
             writeOnScreen(e.id, `\x1b[0m\r\n[Koloft] ${notice}\r\n`)

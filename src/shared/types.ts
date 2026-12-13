@@ -706,6 +706,7 @@ export interface AttentionSubject {
   sessionId?: string
   asked?: string
   questionInFull?: string
+  planInFull?: string
   error?: string
 }
 
@@ -1650,6 +1651,7 @@ export interface SessionResumeRequest {
   trustFolder?: boolean
   model?: string
   effort?: CronEffort
+  firstPrompt?: string
 }
 
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'

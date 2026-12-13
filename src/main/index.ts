@@ -466,10 +466,11 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
-  runtime: () => runtime,
-  agents: () => sessionBackends
-})
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } =
+  askWiring({
+    runtime: () => runtime,
+    agents: () => sessionBackends
+  })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -952,7 +953,8 @@ function followItsAsk(tabId: string): void {
     {
       ...attentionSubjectOf(tabId),
       asked: askingOf(tabId),
-      questionInFull: questionInFullOf(tabId)
+      questionInFull: questionInFullOf(tabId),
+      planInFull: planInFullOf(tabId)
     },
     whetherItAsksTheQuestionOfANudge(tabId)
   )
@@ -1002,6 +1004,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       status === 'working' ||
       status === 'approval' ||
       !attention.asksAgainOnceOpened(tabId) ||
+      sessionCommand.aMessageIsOnItsWay(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
     if (notNow) return
@@ -1010,6 +1013,12 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
   } finally {
     askingAgain.delete(tabId)
   }
+}
+
+async function sendFirstPromptAfterResume(tabId: string, prompt: string): Promise<void> {
+  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
+  if (!ptyMgr.get(tabId)?.alive) return
+  await sessionCommand.tellFromKoloft(tabId, prompt)
 }
 function pagesWaitOnTheOwner(tabIds: string[]): void {
   const changed = new Set([...tabsWithAPageWaiting, ...tabIds])
@@ -5326,6 +5335,8 @@ const startedPlugins: PluginsStarted = startPlugins(
         ports: sessionPorts,
         search: (searchId, term) => sessionSearch.start(searchId, term),
         attention: () => attention.list(),
+        clearAttention: (tabId) => attention.clear(tabId),
+        afterResumeFirstPrompt: (tabId, prompt) => void sendFirstPromptAfterResume(tabId, prompt),
         pagesWaiting: pagesWaitOnTheOwner,
         lookedAt: (tabId) => {
           uiActiveTabId = tabId
