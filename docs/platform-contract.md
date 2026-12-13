@@ -2543,6 +2543,33 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
   ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
   E-SSH-E8.)
+- **Keys typed into an `ssh -tt … tmux attach` whose line has gone silent are lost once
+  ssh gives up, or arrive late; keys typed after ssh gave up wait in the Mac's pty and
+  reach the next `ssh -tt`, with each Enter turned into a newline.** The setup: a pty
+  on the Mac running `while :; do ssh -tt <Koloft's sshOptions> host 'tmux attach -d -t
+  s'; [ $? = 255 ] || exit; sleep 2; done` (the shape of a remote tab's line), the
+  machine's pane running `stty raw -echo; cat -v > file`, so the file holds every byte
+  the pane got. A marker was typed at each moment:
+
+  | typed when | line cut by dropping packets (3 runs) | machine frozen (2 runs) |
+  |---|---|---|
+  | 3 s and 8 s after the cut, ssh still up | 5 of 6 never arrived; 1 (the 3 s one) arrived once, late, after the line came back with ssh already gone | none arrived |
+  | after ssh exited 255, during the `sleep 2` and the failed retries | arrived once each | arrived once each |
+  | while the next `ssh -tt` was connecting | arrived once | arrived once |
+  | the line came back 20 s after the cut, before ssh gave up (1 run) | arrived once, no ssh exit | — |
+
+  - ssh gave up 57–58 s after the cut, not `ServerAliveInterval × ServerAliveCountMax`
+    (45 s): the first keepalive goes out only after 15 s with nothing received.
+  - A `\r` typed after ssh exited reached the pane as `\n`, every run: between two
+    `ssh -tt` the pty is back in cooked mode, whose `ICRNL` rewrites it as it is typed.
+  - No key arrived twice in any run.
+
+  "Dropping packets" is `docker network disconnect` of the machine from the network its
+  bastion reaches it on, then `connect` again (same IP); "frozen" is `docker pause` then
+  `unpause`. A bastion that froze, and a line cut on the Mac's own side, were not probed.
+  (2026-12-13, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image, a scratch Python pty
+  harness, not Koloft's own tab script.)
 
 ## §34 rsync
 
