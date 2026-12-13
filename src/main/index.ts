@@ -893,8 +893,8 @@ function sleepTab(tabId: string): void {
 
 function forgetSleeper(tabId: string): void {
   sleepers.forget(tabId)
-  sendToRenderer(CH.tab.killedByMain, tabId)
   tabLifecycle.emit('forgotten', tabId)
+  sendToRenderer(CH.tab.killedByMain, tabId)
   rememberOpenTabs()
 }
 
