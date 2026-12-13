@@ -240,7 +240,7 @@ async function aTabOfEveryAgent() {
   )
   for (const backend of [claude, agyAsABackend, codexAsABackend]) backends.register(backend)
   subscribeTabSubsystems(lifecycle, {
-    attention: { clear: () => {}, clearKeepingExit: () => {}, tabStopping: () => {} },
+    attention: { clear: () => {}, tabStopping: () => {} },
     backends,
     toast: (message) => void toasts.push(message),
     workspaces: () => null,

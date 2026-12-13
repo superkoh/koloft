@@ -22,7 +22,6 @@ function wired(over: Partial<TabSubsystems> = {}): { lifecycle: TabLifecycle; ca
   subscribeTabSubsystems(lifecycle, {
     attention: {
       clear: say('attention.clear'),
-      clearKeepingExit: say('attention.clearKeepingExit'),
       tabStopping: say('attention.tabStopping')
     },
     backends: {
@@ -100,13 +99,9 @@ describe('TabLifecycle', () => {
     expect(calls).toEqual(['workspaces.sessionsChanged', 'workspaces.sessionsChanged'])
   })
 
-  it('a sleeping tab closed for good drops its marks but an exit one, is then announced to the plugins, and only then the workspaces list refreshes', () => {
+  it('a sleeping tab closed for good is announced to the plugins before the workspaces list refreshes', () => {
     const { lifecycle, calls } = wired()
     lifecycle.emit('forgotten', 't1')
-    expect(calls).toEqual([
-      'attention.clearKeepingExit t1',
-      'announce tab-forgotten t1',
-      'workspaces.sessionsChanged'
-    ])
+    expect(calls).toEqual(['announce tab-forgotten t1', 'workspaces.sessionsChanged'])
   })
 })

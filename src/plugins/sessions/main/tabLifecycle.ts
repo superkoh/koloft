@@ -22,7 +22,7 @@ export class TabLifecycle extends EventEmitter<{
 }> {}
 
 export interface TabSubsystems {
-  attention: Pick<AttentionTracker, 'clear' | 'clearKeepingExit' | 'tabStopping'>
+  attention: Pick<AttentionTracker, 'clear' | 'tabStopping'>
   backends: Pick<SessionBackends, 'tabExited'>
   toast: (message: string) => void
   workspaces: MadeLater<Pick<WorkspaceManager, 'sessionsChanged'>>
@@ -46,7 +46,6 @@ export function subscribeTabSubsystems(lifecycle: TabLifecycle, s: TabSubsystems
   lifecycle.on('slept', () => s.workspaces()?.sessionsChanged())
   lifecycle.on('woken', () => s.workspaces()?.sessionsChanged())
   lifecycle.on('forgotten', (tabId) => {
-    s.attention.clearKeepingExit(tabId)
     s.announce(TAB_FORGOTTEN, tabId)
     s.workspaces()?.sessionsChanged()
   })
