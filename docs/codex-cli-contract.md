@@ -3625,7 +3625,9 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   sent its requests, and the `developer` item held what stood between the outer quotes
   with no escape decoded — `first "quoted" line`, a blank line and `before-\ud83d-after`
   arrived with a literal `\"`, a literal `\n\n` and a literal `\ud83d`. A one-line text
-  with the whole emoji in place of the half arrived as typed.
+  with the whole emoji in place of the half arrived as typed. A raw DEL (U+007F), which
+  `JSON.stringify` leaves as it is and TOML does not take either, did the same: the text
+  arrived with a literal `\"` and `\n\n`. `exec`, not the app-server Koloft runs.
 - **The app-server Koloft runs takes a `-c developer_instructions=` of about 24 KB whole.**
   2026-11-20, Codex CLI 0.169.0 (Homebrew, macOS), `codex app-server --stdio` as Koloft
   starts it locally, with a scratch `CODEX_HOME` and `HOME`, a `model_providers` entry
