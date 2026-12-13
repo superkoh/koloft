@@ -31,7 +31,7 @@ Found a security problem? Please do not open a public issue — see
 
 ## Building it yourself
 
-macOS on Apple Silicon only, Node 22.12 or newer.
+macOS on Apple Silicon only, Node 22.22.2 or newer.
 
 ```bash
 git clone https://github.com/superkoh/koloft.git
