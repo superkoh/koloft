@@ -207,10 +207,13 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   test.setTimeout(240_000)
 
   // AGY§4 AGY§11 AGY§12 AGY§31
-  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
+  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill, the machine user's own ~/.gemini/config/skills named in its skills.json and readable with no ask, and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
     env
   }) => {
     setUp(env)
+    const ownersSkills = path.join(machineHome(env), '.gemini', 'config', 'skills')
+    fs.mkdirSync(path.join(ownersSkills, 'mine'), { recursive: true })
+    fs.writeFileSync(path.join(ownersSkills, 'mine', 'SKILL.md'), '---\nname: mine\n---\n')
     fs.writeFileSync(
       path.join(machineHome(env), 'fake-agy-delay'),
       TURN_LONGER_THAN_A_MIRROR_PULL_MS
@@ -227,9 +230,18 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
       const settings = JSON.parse(
         fs.readFileSync(path.join(accountFolder(env), 'antigravity-cli', 'settings.json'), 'utf8')
-      ) as { title: { command: string }; trustedWorkspaces: string[] }
+      ) as {
+        title: { command: string }
+        trustedWorkspaces: string[]
+        permissions: { allow: string[] }
+      }
       expect(settings.title.command).toMatch(/\.koloft\/m-[0-9a-f]+\/agy-title\.sh/)
       expect(settings.trustedWorkspaces).toContain(remoteDir(env))
+      const realOwnersSkills = fs.realpathSync(ownersSkills)
+      expect(
+        JSON.parse(fs.readFileSync(path.join(accountFolder(env), 'config', 'skills.json'), 'utf8'))
+      ).toEqual({ entries: [{ path: realOwnersSkills }] })
+      expect(settings.permissions.allow).toContain(`read_file(${realOwnersSkills})`)
       expect(fs.readlinkSync(path.join(accountFolder(env), 'antigravity-cli', 'brain'))).toBe(
         path.join(machineHome(env), '.gemini', 'antigravity-cli', 'brain')
       )
@@ -606,6 +618,42 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await page.keyboard.press('Escape')
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§13 AGY§16
+  test('a dev server agy parked on the machine and then killed from its /tasks, while another command it started still runs there, leaves the row at once, the other command still shown', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await runIn(page, centerTerm(page), '/bg-daemon sleep 900')
+      const parked = row.locator('.ws-tab-parked')
+      await expect(parked).toHaveText('⏸ 1', { timeout: 60_000 })
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(parked).toHaveText('↻ 1 ⏸ 1')
+
+      const { tabId } = await boundRemoteSession(page, 'agy')
+      await page.evaluate((t) => window.api.terminal.write(t, '/tasks\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('k kill · esc')
+      await page.evaluate((t) => window.api.terminal.write(t, 'k'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Killed sleep 900')
+      await expect(parked).toHaveText('↻ 1', { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-bg-run\b/)
+      await expect(parked).toHaveAttribute('title', 'command · sleep 600 · working')
     } finally {
       await quitAndClose(app)
     }

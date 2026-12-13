@@ -43,7 +43,10 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
     )
   },
   agyConversations: async () => machine.rows as SummaryRow[],
-  agySend: async () => false
+  agySend: async () => false,
+  agyBackgroundTasks: async () => {
+    throw new Error('agy API not found')
+  }
 }))
 
 import {
@@ -242,6 +245,18 @@ describe('AgySessions launch', () => {
     expect(seen).toEqual([[], ['work']])
     expect(sessions.launchedSessions().map((s) => s.account)).toEqual(['work', 'work'])
     expect(sessions['deps'].error).toHaveBeenCalledWith('Every Antigravity account is at its limit')
+  })
+
+  // AGY§23
+  it('picks the account for the model the tab will run, so the quota of that model’s group decides', async () => {
+    const asked: (string | undefined)[] = []
+    sessions['deps'].pickHome = (_resumeSessionId, _onlyAsking, model) => {
+      asked.push(model)
+      return fake.picked
+    }
+    await launch({ model: 'claude-opus-5-5' })
+    await launch()
+    expect(asked).toEqual(['claude-opus-5-5', undefined])
   })
 
   it("writes the folder into agy's own trust list only when Koloft was told to trust it", async () => {
@@ -456,6 +471,75 @@ describe('AgySessions launch', () => {
     expect(machine.launches[1].program.run).not.toContain(fromPackage)
     expect(machine.launches[1].program.run).toContain(docsFromPackage)
     expect(machine.launches[1].program.run).toContain('"$A/antigravity-cli/skills/koloft"')
+  })
+
+  // AGY§26 AGY§31
+  it("hands agy the owner's own skills in ~/.gemini/config/skills, which it skips when run on the account's folder: the account's skills.json names that folder by its real path, and agy reads it, each skill folder in it linked from elsewhere and each SKILL.md linked from elsewhere (that file alone) with no ask, here and on a remote machine; with no such folder, or once it is gone, there is neither", async () => {
+    fake.agentTools = false
+    const skillsList = (): string => path.join(fake.picked!.home, 'config', 'skills.json')
+    const allowHere = (): string[] =>
+      JSON.parse(
+        fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
+      ).permissions.allow
+    await launch()
+    expect(fs.existsSync(skillsList())).toBe(false)
+    expect(allowHere()).toEqual([snapshotsHere()])
+
+    const real = fs.realpathSync(home)
+    const dotfiles = path.join(real, 'dotfiles', 'skills')
+    const elsewhere = path.join(real, 'elsewhere', 'linked')
+    const stowed = path.join(real, 'stow', 'stowed')
+    const bigFolder = path.join(real, 'big')
+    for (const dir of [path.join(dotfiles, 'plain'), path.join(dotfiles, 'stowed'), elsewhere])
+      fs.mkdirSync(dir, { recursive: true })
+    for (const dir of [stowed, bigFolder]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dotfiles, 'plain', 'SKILL.md'), '---\nname: plain\n---\n')
+    fs.writeFileSync(path.join(elsewhere, 'SKILL.md'), '---\nname: linked\n---\n')
+    fs.writeFileSync(path.join(stowed, 'SKILL.md'), '---\nname: stowed\n---\n')
+    fs.symlinkSync(path.join(stowed, 'SKILL.md'), path.join(dotfiles, 'stowed', 'SKILL.md'))
+    fs.symlinkSync(elsewhere, path.join(dotfiles, 'linked'))
+    fs.symlinkSync(bigFolder, path.join(dotfiles, 'big'))
+    fs.mkdirSync(path.join(gemini, 'config'), { recursive: true })
+    fs.symlinkSync(dotfiles, path.join(gemini, 'config', 'skills'))
+    await launch()
+    expect(JSON.parse(fs.readFileSync(skillsList(), 'utf8'))).toEqual({
+      entries: [{ path: dotfiles }]
+    })
+    expect(allowHere().sort()).toEqual(
+      [
+        snapshotsHere(),
+        `read_file(${dotfiles})`,
+        `read_file(${elsewhere})`,
+        `read_file(${stowed}/SKILL.md)`
+      ].sort()
+    )
+    fs.unlinkSync(path.join(gemini, 'config', 'skills'))
+    await launch()
+    expect(fs.existsSync(skillsList())).toBe(false)
+    expect(allowHere()).toEqual([snapshotsHere()])
+
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
+    expect(machine.launches[0].program.files['pty-r.skills.json']).toBeUndefined()
+    expect(machine.launches[0].program.run).toContain('rm -f "$A/config/skills.json"')
+    machine.config = {
+      ...machine.config,
+      home: '/home/someone',
+      ownersSkills: {
+        folder: '/home/someone/.gemini/config/skills',
+        elsewhere: ['/home/someone/shared/s']
+      }
+    }
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
+    const { files, run } = machine.launches[1].program
+    expect(JSON.parse(files['pty-r2.skills.json'])).toEqual({
+      entries: [{ path: '/home/someone/.gemini/config/skills' }]
+    })
+    expect(run).toContain('mv -f "$T.skills.json" "$A/config/skills.json"')
+    expect(JSON.parse(files['pty-r2.settings.json']).permissions.allow).toEqual([
+      'read_file(/home/someone/.koloft/playwright-output)',
+      'read_file(/home/someone/.gemini/config/skills)',
+      'read_file(/home/someone/shared/s)'
+    ])
   })
 
   // AGY§9 AGY§24
@@ -1299,6 +1383,107 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       .mocked(sessions['deps'].events)
       .mock.calls.map(([, e]) => e)
       .filter((e) => ['prompt', 'notify', 'stop'].includes(e.type))
+  const titleSays = (agentState: string, taskCount?: number): Record<string, unknown> => ({
+    conversation_id: A,
+    agent_state: agentState,
+    ...(taskCount ? { task_count: taskCount } : {}),
+    ...(agentState === 'tool_use' ? { tool_confirmation_pending: true } : {})
+  })
+
+  // AGY§13
+  it.each([
+    {
+      first: 'command',
+      call: command('sleep 60'),
+      before: [titleSays('tool_use'), titleSays('working')],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
+      item: { kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
+    },
+    {
+      first: 'timer',
+      call: TIMER,
+      before: [],
+      after: [titleSays('tool_use', 1), titleSays('working', 1)],
+      item: { kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
+    }
+  ])(
+    'a remote tab shows a background $first agy started when the next command of the same reply is declined, never shows the declined one, and drops the first once it ends',
+    async ({ call, before, after, item }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: call }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        ...before,
+        {
+          event: 'PreToolUse',
+          input: { conversationId: A, stepIdx: 3, toolCall: command('echo declined-one') }
+        },
+        ...after,
+        titleSays('idle', 1)
+      ])
+      expect(sessions.list()[0].background).toEqual([{ id: `${A}/task-2`, ...item }])
+
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+      mirrored(id, [titleSays('idle')])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
+
+  // AGY§13 AGY§26
+  it.each([
+    { declined: 'command', call: command('echo declined-one') },
+    {
+      declined: 'file write',
+      call: { name: 'write_to_file', args: { TargetFile: '/home/me/proj/a.txt' } }
+    }
+  ])(
+    'a remote tab declining a $declined after a background command of the same reply, while its ask is open, shows the background command and never the declined call',
+    async ({ call }) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const first = { conversationId: A, stepIdx: 2, toolCall: command('sleep 60') }
+      mirrored(id, [
+        { event: 'SessionStart', input: { conversationId: A } },
+        { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+        { event: 'PreToolUse', input: first },
+        titleSays('tool_use'),
+        titleSays('working'),
+        { event: 'PreToolUse', input: { conversationId: A, stepIdx: 3, toolCall: call } },
+        titleSays('tool_use', 1)
+      ])
+      await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('approval'))
+      mirrored(id, [titleSays('idle', 1)])
+      expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+      mirrored(id, [{ event: 'PostToolUse', input: first }, titleSays('idle', 1)])
+      expect(sessions.list()[0].background).toBeUndefined()
+    }
+  )
+
+  // AGY§13
+  it('a remote tab shows only the background commands of a reply before its declined command, even when the title input still counts a task that just ended', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const step = (stepIdx: number, line: string): Record<string, unknown> => ({
+      conversationId: A,
+      stepIdx,
+      toolCall: command(line)
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      { event: 'PreToolUse', input: step(2, 'sleep 3') },
+      { event: 'PreToolUse', input: step(3, 'sleep 60') },
+      { event: 'PreToolUse', input: step(4, 'echo declined-one') },
+      titleSays('tool_use', 2),
+      titleSays('working', 2),
+      { event: 'PostToolUse', input: step(2, 'sleep 3') },
+      titleSays('idle', 2)
+    ])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+    mirrored(id, [titleSays('idle', 1)])
+    expect(sessions.list()[0].background?.map((b) => b.label)).toEqual(['sleep 60'])
+  })
 
   // AGY§8
   it('a remembered conversation on that machine stays while its list cannot be read, and leaves once the machine lists without it', async () => {
@@ -1916,6 +2101,40 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       [`${REMOTE_WS}/edited.md`, 2, 1]
     ])
     expect(sessions.list()[0].liveWrites ?? 0).toBe(0)
+  })
+
+  // AGY§13
+  it('attaching to a conversation tmux still runs there shows a background command started before the restart when the next command of that reply was declined', async () => {
+    machine.attach = true
+    machine.alive.add(A)
+    machine.held = true
+    remoteMember(A)
+    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+    const hookLine = (event: string, input: Record<string, unknown>): Record<string, unknown> => ({
+      event,
+      input: { conversationId: A, ...input }
+    })
+    fs.writeFileSync(
+      path.join(mirror, 'pty-old.agy.jsonl'),
+      [
+        hookLine('SessionStart', {}),
+        hookLine('PreInvocation', { invocationNum: 0 }),
+        hookLine('PreToolUse', { stepIdx: 2, toolCall: command('sleep 60') }),
+        titleSays('tool_use'),
+        titleSays('working'),
+        hookLine('PreToolUse', { stepIdx: 3, toolCall: command('echo declined-one') }),
+        titleSays('tool_use', 1),
+        titleSays('working', 1),
+        titleSays('idle', 1)
+      ]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('')
+    )
+    await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
+    await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+    expect(sessions.list()[0].background).toEqual([
+      { id: `${A}/task-2`, kind: 'command', label: 'sleep 60', state: 'working', stoppable: true }
+    ])
   })
 
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {

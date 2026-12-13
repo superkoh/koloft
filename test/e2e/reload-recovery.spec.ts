@@ -339,7 +339,16 @@ interface TabKind {
   agent: AgentName
   remote: boolean
   replyPrefix: string
+  modesItSets: Record<string, boolean>
   start: (page: Page, env: E2EEnv, ws: string) => Promise<RunningTab>
+}
+
+const SET_BY_THE_AGENT = { bracketedPasteMode: true }
+const SET_BY_CODEX = { bracketedPasteMode: true, sendFocusMode: true }
+const SET_BY_THE_AGENT_AND_ITS_TMUX_CLIENT = {
+  ...SET_BY_THE_AGENT,
+  applicationCursorKeysMode: true,
+  applicationKeypadMode: true
 }
 
 const kindName = (kind: TabKind): string => `${kind.remote ? 'remote' : 'local'} ${kind.agent}`
@@ -383,6 +392,7 @@ const TAB_KINDS: TabKind[] = [
     agent: 'Claude',
     remote: true,
     replyPrefix: 'handled: ',
+    modesItSets: SET_BY_THE_AGENT_AND_ITS_TMUX_CLIENT,
     start: async (page, env, ws) => {
       await startSessionIn(page, ws, { remote: true })
       await expect.poll(() => remoteClaudeCalls(env).length).toBe(1)
@@ -402,6 +412,7 @@ const TAB_KINDS: TabKind[] = [
     agent: 'Codex',
     remote: false,
     replyPrefix: 'Codex fixture answered: ',
+    modesItSets: SET_BY_CODEX,
     start: async (page, env, ws) => {
       const first = await startCodex(page, env)
       return {
@@ -422,6 +433,7 @@ const TAB_KINDS: TabKind[] = [
     agent: 'Codex',
     remote: true,
     replyPrefix: 'Codex fixture answered: ',
+    modesItSets: SET_BY_CODEX,
     start: async (page, env, ws) => {
       await newSessionInWith(page, ws, 'Codex')
       await expect
@@ -451,6 +463,7 @@ const TAB_KINDS: TabKind[] = [
     agent: 'Antigravity',
     remote: false,
     replyPrefix: 'Answer to: ',
+    modesItSets: SET_BY_THE_AGENT,
     start: async (page, env, ws) => {
       await newSessionInWith(page, ws, 'Antigravity')
       await expect.poll(() => agySessionCalls(env).length).toBe(1)
@@ -473,6 +486,7 @@ const TAB_KINDS: TabKind[] = [
     agent: 'Antigravity',
     remote: true,
     replyPrefix: 'Answer to: ',
+    modesItSets: SET_BY_THE_AGENT_AND_ITS_TMUX_CLIENT,
     start: async (page, env, ws) => {
       await newSessionInWith(page, ws, 'Antigravity')
       const { tabId, id } = (await OTHER_AGENTS_ON_THE_MACHINE.find(
@@ -590,6 +604,7 @@ test.describe('every other kind of session tab is re-adopted by a reload just as
         const holders = tab.holders()
         expect(holders.every((pid) => stillThisTestsProcess(env, pid))).toBe(true)
         const modesBefore = await screenModesOnceSettled(page, tab.tabId)
+        expect(modesBefore).toMatchObject(kind.modesItSets)
 
         await page.reload()
         await waitBooted(page)

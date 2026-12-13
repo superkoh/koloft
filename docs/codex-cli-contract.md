@@ -416,8 +416,8 @@ login, 1 run.**
   the provider got no request after it (no new turn). The same call again answered
   `{terminated: false}`; a thread id the server does not know answered error `-32600`. The
   method, like `thread/queue/add` (§17), is in the `--experimental` schema only. Not
-  probed: the call over Koloft's relay or a remote tab, and a command of a child agent's
-  thread.
+  probed: the call over Koloft's relay or a remote tab. A child agent's command: "A
+  child agent's background command" below.
 
 ### A background command's output after its turn, and stopping it
 
@@ -478,6 +478,48 @@ exit code above 0 counts as finished) and never reads that note, so its Stop but
 no change. The TUI's own `/stop` (§4 above) may send `clean`; if it does, a stopped
 command now completes `failed` with an exit code above 0 and `itemFinished` counts it as
 finished, where `-1` did not (inferred, not checked: `/stop` was not run in a tab).
+
+### A child agent's background command, stopping it, and closing the child
+
+Measured 2026-12-11, codex-cli 0.169.0 (Homebrew) and 0.177.1 (darwin-arm64 npm
+package), a bare `codex app-server --stdio` (no Koloft `-c` list) in a throwaway
+`CODEX_HOME` whose model was a fake Responses provider on localhost, `initialize` with
+`experimentalApi: true`, `sandbox: danger-full-access`. The fake model had the parent
+call `spawn_agent` (the `multi_agent_v1` namespace by default; `collaboration`, with
+`task_name`, under `[features] multi_agent_v2 = true`) and the child run one
+`exec_command {cmd: "while true; do echo tick; sleep 1; done", yield_time_ms: 1000}`,
+then end its turn. 1 run per version and spawn kind, plus one 150 s idle run per kind on
+0.177.1 and one close run per version.
+
+- **The command is the child's.** `item/started` of the `commandExecution` carries the
+  child's `threadId`, `status: "inProgress"`, `source: "unifiedExecStartup"` and a
+  `processId`; its `outputDelta` comes on the child's thread, and
+  `thread/backgroundTerminals/list` lists it under the child's thread only (the parent's
+  list is empty).
+- **It outlives the child's turn and the child's end.** It ran on after the child's
+  `turn/completed`, and on the spawn through `multi_agent_v2` after the parent's
+  `subAgentActivity` `kind: "completed"`. Left 150 s, neither child's thread unloaded, no
+  frame but the command's `outputDelta` came, and it was still listed.
+- **With `multi_agent_v2` the parent says the child ended before the child's last turn
+  ends**: on both versions the parent's `item/started` `subAgentActivity`
+  `kind: "completed"` came before the child's `idle` and `turn/completed`, then the
+  parent's `item/completed` of it. The command's `item/started` came before both.
+- **`terminate` stops it only with the child's thread ID.**
+  `{threadId: <parent>, processId}` answered `{terminated: false}` and the command ran
+  on; `{threadId: <child>, processId}` answered `{terminated: true}`, the command was
+  gone in 16–22 ms, its `item/completed` came on the child's thread with
+  `status: "failed"`, `exitCode: -1`, and no model request followed, on both versions,
+  both spawn kinds, also after the 150 s.
+- **`close_agent` ends the child's commands without a word** (`multi_agent_v1`, both
+  versions). The parent's `closeAgent` `collabAgentToolCall` came with
+  `agentsStates[<child>].status: "completed"` (not `shutdown`), just after the child's
+  `thread/status/changed` to `notLoaded`; the command was gone within 60 ms of the
+  turn's start, and no `item/completed` came for it. `list` and `terminate` on the child
+  then answered error `-32600` "thread not found".
+
+Not probed: the same over a remote machine's app-server; what `interrupt_agent` on a
+`multi_agent_v2` child, or a child reported `shutdown` or `notFound`, does to its
+commands; a `multi_agent_v2` child given a follow-up task after it ended.
 
 ### Schema limits
 
@@ -1399,7 +1441,8 @@ saw `KOLOFT_TAB_ID`, `KOLOFT_PORT_OFFSET`, `KOLOFT_CODEX_REPLY_LANGUAGE` and the
 device-code sign-in (openai/codex#66372; it needs a real sign-in, and `login
 --help` did not change); `thread/environment/attach`, `thread/metadata/list` and
 `fs/createUniqueDirectory`; steering during compaction (openai/codex#66531); the `exec
---json` changes (openai/codex#65606, #66223), as Assist reads plain stdout; a real model
+--json` changes (openai/codex#65606, #66223), as Assist then read plain stdout (it
+reads `--json` since §43); a real model
 opening a skill from its name alone; remote hook input in chunks (openai/codex#65892,
 the machine side); MCP servers that reject discovery (openai/codex#65734, #65753,
 #65754, #65755; the probe's MCP server answered `initialize`); long MCP results in
@@ -2415,10 +2458,15 @@ the bundled model catalog from Codex 0.169.1 on. With a ChatGPT login, `model/li
 returned them on 0.169.0 and on 0.170.0 alike (2026-11-18), with `gpt-6.2-sol` marked
 `isDefault: true` in place of `gpt-6.1-sol`, so a `thread/start` with no model runs on
 it. Both offer efforts `low` … `ultra`; the context window is 500000 for `gpt-6.2-sol`
-and 272000 for `gpt-6.2-astra`. The page now also lists 30-minute and 12-hour
-cache-write prices (about 1.25 and 2.5 times the input price), but Codex reported
-`cache_write_input_tokens` 0 in every record of a fresh home's turns on 0.164.0 and
-0.165.0 (2026-10-28), so Koloft prices cache writes at 0. The page lists
+and 272000 for `gpt-6.2-astra`. **`gpt-6.3-astra` 8 / 0.40 / 40, long context (>272K)
+16 / 0.80 / 60**, the same as `gpt-6.2-astra` (the same page, read on 2026-12-12 through
+the same summarizing web fetch, twice). Codex 0.177.3's `codex debug models --bundled`
+lists it first, with visibility `list` and `context_window` 272000 (2026-12-12, the
+0.177.3 darwin-arm64 npm package's binary); 0.169.0's bundled catalog does not have it.
+OpenAI's pricing page now also lists 30-minute and 12-hour cache-write prices (about
+1.25 and 2.5 times the input price), but Codex reported `cache_write_input_tokens` 0 in
+every record of a fresh home's turns on 0.164.0 and 0.165.0 (2026-10-28), so Koloft
+prices cache writes at 0. The page lists
 a higher "long context" price for prompts above 272K tokens; Codex's window on this Mac
 (258400 on the wire, 272000 in `~/.codex/models_cache.json`) stays below it, so only
 the short-context price is used — **no longer true for `gpt-6.1-sol`**: on 2026-10-16
@@ -3460,6 +3508,48 @@ holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, cur
 and an emoji (23,942 bytes in all): the one `/v1/responses` request held it as one exact
 string, last in its item, 2 of 2 runs, each on a new tab.
 
+**What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
+codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway
+`CODEX_HOME` whose model provider was a local HTTP server that never answered (no
+account); one run of each case unless a bullet says more.
+- A real TUI on `--remote` behind a logging relay: Enter on an idle thread sent
+  `turn/start`, and Enter while that turn ran sent `turn/steer` with `expectedTurnId` set
+  to it. Both carried a fresh `clientUserMessageId` (a UUID); the TUI's own title turn on
+  a temporary thread sent `null`. The server's `userMessage` item for the `turn/start`
+  carried that id as `clientId`. The `thread/started` of that title thread, sent to the
+  same connection after the person's, had `ephemeral: true` and `threadSource:
+  "thread_title"`; the person's had `ephemeral: false` and `"user"` (2 runs).
+- A Node client sent `turn/start` and `turn/steer` (each with a `clientUserMessageId`),
+  then `ws.terminate()`d. A second connection's `thread/resume` answered `active` with
+  the running turn `inProgress` and its `userMessage` (`clientId` kept). The steer,
+  answered `{turnId}` but not yet read by the model, was in no item. After
+  `turn/interrupt`, a `turn/steer` was answered `-32600 "no active turn to steer"`, and
+  `thread/read` showed only the first `userMessage`: steers the model never read are gone.
+- The real TUI behind a relay that, at a set moment, stopped passing frames both ways
+  (holding the TUI's `turn/start` and `turn/steer`), then opened a second connection,
+  sent `initialize`, `initialized` and `thread/resume` itself, sent the held frames again
+  unchanged and passed frames again:
+  - A `turn/start` typed 3 s after the stop on a thread with no turn yet, sent again
+    50 s later (and 10 s later in a second run): the TUI took the late answer and the
+    turn ran. That `thread/resume` was answered `-32600 "no rollout found for thread id
+    <id>"`; the `turn/start` sent after it on the same connection was answered, and then
+    only `thread/status/changed` came: no `turn/started`, item or error frame. In a third
+    run the relay sent `thread/resume` again 1 s after that answer: it answered `active`
+    with the new turn `inProgress`, and the turn's later frames (`error`,
+    `turn/completed` `failed` once the stand-in model failed) came on that connection.
+  - A `turn/steer` typed while a turn ran; while frames were stopped the relay sent
+    `turn/interrupt` on the old connection, so the turn ended unseen by the TUI. The
+    `thread/resume` reply held the turn `interrupted`, `initialTurnsPage` and the
+    cursors, and was followed by `deprecationNotice` "Full-history hydration is
+    deprecated for paginated threads; use `excludeTurns: true`, then page with
+    `thread/turns/list` and `thread/items/list`." The steer sent again was answered
+    `-32600 "no active turn to steer"`, and the TUI at once sent a `turn/start` with the
+    same text, which ran; its next Enter went out as `turn/steer` of that new turn.
+  - The same with nothing typed while frames were stopped: after the relay's own
+    `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
+    went out as `turn/steer` of it; refused the same way, the TUI sent the words as
+    `turn/start`.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it
@@ -3977,6 +4067,16 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
 - That the TUI's ephemeral title thread (section 17, its own `temporary-structured-…` id)
   never sends items under the session's thread id is inferred from section 17, not
   re-run here: no TUI was attached in this probe.
+- **`ThreadItem` variants in the generated app-server schema.** Checked on 2026-12-12 with
+  `codex-cli 0.177.3` (`codex app-server generate-json-schema`,
+  `v2/ItemCompletedNotification.json` `definitions.ThreadItem.oneOf`): 19 variants in total
+  — 8 non-tool items (`userMessage`, `hookPrompt`, `agentMessage`, `plan`, `reasoning`,
+  `enteredReviewMode`, `exitedReviewMode`, `contextCompaction`) and 11 tool/activity items
+  (`commandExecution`, `fileChange`, `mcpToolCall`, `dynamicToolCall`,
+  `collabAgentToolCall`, `subAgentActivity`, `webSearch`, `imageView`, `sleep`,
+  `imageGeneration`, `functionCallOutput`). Koloft treats starting any of those 11 items
+  (for `subAgentActivity`, only `kind: "started"`) as a tool call boundary when separating
+  a turn's closing reply from earlier progress commentary.
 
 ## 20. A question the model asks, and an MCP server's form
 
@@ -6381,5 +6481,61 @@ outside the repo), re-read 2026-12-10. At start Codex sets `?2004h ?1004h ?1049h
 and sends only `?25l ?25h`: a terminal that starts empty then shows Codex on the main
 screen, with no mouse, so the wheel does not scroll it, and an unbracketed paste.
 
+Re-checked 2026-12-11 on Codex 0.177.0: the real TUI started in a temp `CODEX_HOME` with a
+made-up API key, every byte its pty wrote in its first 10 s. It sets the same modes at
+start, in the same order, with `?1007l` after `?1049h`.
+
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.
+
+## 43. A one-shot whose model is at capacity: the words come only in `exec --json`
+
+2026-12-11, codex-cli 0.177.1 (darwin-arm64 npm package), Assist's exact `exec` argv in a
+throwaway `CODEX_HOME` with an API-key login, `-c openai_base_url=…` pointed at a stand-in
+Responses server; one run per cell.
+
+- **The shape the real service sends.** On 2026-12-11 a real `codex exec` run on 0.177.1,
+  with `RUST_LOG`, logged `retrying response stream … error_kind="server_overloaded"`
+  (§7, issue #3277). The stand-in gets that same log line only by answering the sampling
+  request inside the WebSocket with `{"type":"error","status":503,"error":{"code":
+  "server_is_overloaded","message":"Selected model is at capacity. Please try a different
+  model.","headers":{"Retry-After":"300"}}}`, the shape `codex-rs/core/tests/suite/
+  retry_after.rs` uses at tag `rust-v0.177.1`.
+- **The real service, seen the same morning.** `test/unit/sessionRoute.real.test.ts` on
+  0.177.1 with a copied ChatGPT login: 19 of its 24 Codex lines answered; in the other 5
+  the route model `gpt-6.1-sol` and then `gpt-6-luna` each printed `{"type":"error",
+  "message":"Reconnecting... 1/5 (Selected model is at capacity. Please try a different
+  model.)"}` on stdout 7–9 s after start (4 runs read through a logging wrapper), with
+  nothing else after `turn.started`; Koloft stopped each run there.
+- **With `--json`, stdout says it in half a second, then nothing for the wait.** The run
+  printed `{"type":"error","message":"Reconnecting... 1/5 (Selected model is at capacity.
+  Please try a different model.)"}` 0.5 s after start and then nothing until it was
+  stopped at 20 s; Codex's own log said `delay=299.99s`, so the next try comes after five
+  minutes, as §41 measured on 0.169.0.
+- **Without `--json` the reason never shows.** stderr said only `ERROR: Reconnecting...
+  1/5` and stdout stayed empty; with `RUST_LOG=codex_core=warn` stderr adds the
+  `error_kind="server_overloaded"` line, still without the words.
+- **With no `Retry-After` the run ends at once.** `--json`: `{"type":"error",…}` and
+  `{"type":"turn.failed",…}` with the same words, exit 1 in 1 s; plain: `ERROR: Selected
+  model is at capacity. …` on stderr, exit 1.
+- **A 503 on the WebSocket handshake itself says nothing on stdout, even with `--json`.**
+  With `Retry-After: 300` the run waited silently (`--json` too); only `RUST_LOG` showed
+  the words, in a `startup_prewarm` warning, and `responses_retry` named
+  `error_kind="unexpected_status" http_status_code=503`. Not seen from the real service.
+- **Why Koloft stops a run on the model every account takes too:** every real wait
+  measured so far was 300 s or more (§41: 302–374 s in 8 runs), longer than Assist's
+  15–30 s, so waiting would only give the same empty answer later.
+- **An answer under `--json`.** A real run (ChatGPT login copied with a dummy refresh
+  token, the default model) ended `{"type":"item.completed","item":{"id":"item_0",
+  "type":"agent_message","text":"pong","phase":"final_answer"}}`, then
+  `{"type":"turn.completed",…}`, exit 0. A model the account lacks (`-m gpt-4.1-nano`)
+  still ends at once with exit 1 and "The 'gpt-4.1-nano' model is not supported when using
+  Codex with a ChatGPT account." in an `error` event and in `turn.failed` on stdout.
+- **Koloft's ⌘P route job through `koloftAssist`, the stand-in busy on every model but
+  `gpt-6-luna`:** the `gpt-6.1-sol` run was stopped 0.2 s after it started and the
+  `gpt-6-luna` run answered; the whole job took under a second.
+
+Koloft dependents: `codexOneShot` in `src/agents/codex/main/codexCatalog.ts` (the
+`--json` argv, the answer from the last `agent_message`, `stdoutSaysItsModelIsAtCapacity`), and
+`koloftAssist` in `src/main/assist.ts`, which stops a one-shot whose output says so and
+runs it once more on the model every account takes.

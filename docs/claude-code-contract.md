@@ -1281,9 +1281,11 @@ Evidence: experiments E3/E4/E8, 2026-08-10, plus `strings` analysis of the claud
 2.1.227 binary. Koloft dependents: the resume decision tree in `src/main/resumePlan.ts`
 (behind `sessions:resumePlan`); `claudeArgv` in `src/agents/claude/main/claudeArgs.ts`, which composes
 `--resume`/`-w`; `copyWorktreeIncludes` in `src/main/sessionWorktrees.ts`, which copies
-the same files into a worktree Koloft makes or rebuilds itself; `worktreeNameFor` and
-`CronRunner.taken` in `src/plugins/scheduled-tasks/main/cronRunner.ts`, which count a left `worktree-<n>` branch
-as a taken name so a scheduled run never hands `-w` such a name.
+the same files into a worktree Koloft makes or rebuilds itself; `worktreeNameTaken` in
+`src/core/worktree.ts`, which counts a left `worktree-<n>` branch as a taken name, so a
+scheduled run, `koloft session new -w` and a name Koloft picked at launch
+(`SessionBackends.create`) never hand `-w` such a name; `freeWorktreeName` in
+`src/main/resumePlan.ts`, which skips such a name for the renamed resume.
 
 **A resumed conversation keeps the model it last ran on.** 2026-11-11, CC 2.1.322,
 `claude -p --output-format json` through Koloft's shim on an account whose own model is
@@ -3818,6 +3820,10 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
     `procStart`" tells a live entry from a stale one whose pid was reused. Re-checked
     2026-09-24 on CC 2.1.281: `TZ=UTC ps -o lstart= -p <pid>` equalled `procStart`
     for 7 of 7 entries.
+  - claude runs that `ps` as `LC_ALL=C TZ=UTC ps -olstart=`, so `procStart` is the C
+    form whatever its own locale, while a `ps` run without `LC_ALL=C` prints the
+    locale's date (platform ledger §3). 2026-12-10, `rg -a` over the darwin-arm64
+    2.1.293, 2.1.337 and 2.1.341 binaries, read, not run.
   - **The same keys on 2.1.345.** 2026-12-11, darwin-arm64, beside 2.1.341, the TUI in a
     python pty, a throwaway `HOME`, a stand-in API, the folder copied at an idle prompt
     and 1.2 s into a turn, one run each: `<pid>.json` held the same 19 keys on both
@@ -7075,10 +7081,11 @@ claude, kept also in the tmux session's environment (`src/main/remote/launch.ts`
 
 Koloft dependents: `claudeTurnPieces` in `src/agents/claude/main/sessionTracker.ts`
 reads a worded `thinking` block of an `"updates"` record as an `assistant` line, like a
-`text` block, so `koloft session read`, a reply handed to the session that asked, and
-Discord carry it; such a line never ends the reply, since a tool call or a `text` block
-follows it. `messageText` in `src/agents/claude/main/messageText.ts` does the same for
-session search.
+`text` block, so `koloft session read`, Discord, and an unrelated owed reply carry it
+(a child's starter gets only the text after the last tool call, falling back to the last
+spoken segment before a trailing tool call); such a line never ends the reply, since a tool
+call or a `text` block follows it. `messageText` in `src/agents/claude/main/messageText.ts`
+does the same for session search.
 
 ## §37 Told in its instructions to end each turn asking, it asks
 

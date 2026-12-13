@@ -20,7 +20,7 @@ import type { SessionEvent } from '../../../src/shared/sessionEvent'
 import { NO_USABLE_ACCOUNT } from '../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
-import { startToolShim } from '../../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { docsWritingOn } from '../../../src/plugins/docs-writing/api'
 import { ownerTyped, type StepFixture } from './agyStore'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
@@ -314,7 +314,8 @@ export function useAgySessions(): void {
         ownersHooks: {},
         ownSettings: {},
         accountsSettings: [],
-        home: '/home/me'
+        home: '/home/me',
+        ownersSkills: undefined
       },
       rows: [],
       titles: {},
