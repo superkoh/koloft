@@ -5,7 +5,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to use: ping
 Discord card: body:
     Claude asks to use mcp__probe__ping:
+    ```
     {"host":"example.com"}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
@@ -45,7 +47,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to use: ping
 Discord card: body:
     Claude asks to use mcp__probe__ping:
+    ```
     {"host":"example.com"}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
@@ -137,7 +141,9 @@ the raw ask:
 the session row's small line: Wants to use: ping
 Discord card: body:
     Antigravity asks to use probe/ping:
+    ```
     {"host":"example.com"}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
@@ -180,7 +186,9 @@ the raw ask:
 the session row's small line: Wants to use: ping
 Discord card: body:
     Antigravity asks to use probe/ping:
+    ```
     {"host":"example.com"}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool

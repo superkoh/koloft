@@ -13,7 +13,11 @@ the raw ask:
     600 ms later:
     app-server frame: {"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"call_2","command":"npm test","cwd":"/home/me/proj"}}
 the session row's small line: Wants to run: npm test
-Discord card: body: Codex asks to run: npm test
+Discord card: body:
+    Codex asks to run:
+    ```
+    npm test
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to run a command

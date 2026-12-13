@@ -5,7 +5,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to edit: notes.md
 Discord card: body:
     Claude asks to edit: /home/me/proj/src/notes.md
+    ```
     {"file_path":"/home/me/proj/src/notes.md","old_string":"teh","new_string":"the"}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to edit a file
@@ -47,7 +49,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to edit: notes.md
 Discord card: body:
     Claude asks to edit: /home/me/proj/src/notes.md
+    ```
     {"file_path":"/home/me/proj/src/notes.md","old_string":"teh","new_string":"the"}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to edit a file

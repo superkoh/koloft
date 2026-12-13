@@ -15,11 +15,26 @@ const asksTo = (who: string, verb: string, what: string): string =>
 
 type Approval = Extract<AskWhat, { kind: 'approval' }>
 
+const FENCE = '```'
+const MAY_START_A_LINE_INSIDE_CODE = /[\r\u0085\u2028\u2029]/g
+const BACKTICK_THAT_CANNOT_JOIN_A_FENCE = '`\u200b'
+
+function asCodeAsItIs(text: string): string {
+  const shown = text
+    .replace(
+      MAY_START_A_LINE_INSIDE_CODE,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+    )
+    .replaceAll('`', BACKTICK_THAT_CANNOT_JOIN_A_FENCE)
+  return `${FENCE}\n${shown}\n${FENCE}`
+}
+
 function approvalText(a: Approval, who: string): string {
   const why = a.reason ? ` (${a.reason})` : ''
-  const withInput = (head: string): string => (a.input === undefined ? head : `${head}\n${a.input}`)
+  const withInput = (head: string): string =>
+    a.input === undefined ? head : `${head}\n${asCodeAsItIs(a.input)}`
   if (a.file) return withInput(asksTo(who, a.file.reads ? 'read' : 'edit', a.file.path + why))
-  if (a.command) return asksTo(who, 'run', a.command + why)
+  if (a.command) return `${who} asks to run${why}:\n${asCodeAsItIs(a.command)}`
   if (a.tool) return withInput(`${who} asks to use ${a.tool.name}:`)
   return a.reason ? `${who} asks for your approval: ${a.reason}` : `${who} asks for your approval`
 }

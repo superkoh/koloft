@@ -200,7 +200,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
     toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
-    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
 
@@ -213,10 +213,12 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     drop(hookFile(MANAGED, 'ask', '1'), BASH)
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
     drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    await vi.waitFor(() =>
+      expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
+    )
     claude.answeredOnScreen(MANAGED)
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
-    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
 
@@ -230,7 +232,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
     claude.dialogDrawn(MANAGED)
     drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    await vi.waitFor(() =>
+      expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
+    )
     claude.answeredOnScreen(MANAGED)
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '2'), 'utf8'))).toEqual({})
     expect(dialogOf(asks, MANAGED)).toBeUndefined()
@@ -253,7 +257,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     )
     try {
       drop(hookFile(MANAGED, 'ask', '4'), { tool_name: 'Bash', tool_input: { command: 'pwd' } })
-      await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: pwd'))
+      await vi.waitFor(() =>
+        expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\npwd\n```')
+      )
       expect(fs.existsSync(hookFile(MANAGED, 'answer', '4'))).toBe(false)
     } finally {
       vi.mocked(Date.now).mockRestore()

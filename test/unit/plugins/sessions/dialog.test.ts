@@ -226,9 +226,9 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Which colour?\n1. Red — The red one\n2. Green — The green one\n3. No'
     )
     expect(dialogText(plan)).toBe('Approve this plan?\n\nCreate plan-ok.txt.')
-    expect(dialogText(bash)).toBe('Claude asks to run: npm test -- --all')
+    expect(dialogText(bash)).toBe('Claude asks to run:\n```\nnpm test -- --all\n```')
     expect(dialogText({ tool_name: 'Write', tool_input: { file_path: '/a', content: 'x' } })).toBe(
-      'Claude asks to edit: /a\n{"file_path":"/a","content":"x"}'
+      'Claude asks to edit: /a\n```\n{"file_path":"/a","content":"x"}\n```'
     )
   })
 
@@ -237,8 +237,27 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Claude asks to read: /a'
     )
     expect(dialogText({ tool_name: 'Grep', tool_input: { pattern: 'TOKEN', path: '/a' } })).toBe(
-      'Claude asks to read: /a\n{"pattern":"TOKEN","path":"/a"}'
+      'Claude asks to read: /a\n```\n{"pattern":"TOKEN","path":"/a"}\n```'
     )
+  })
+
+  it('a command or tool input is shown as code, so Markdown in it never hides, bolds or links a part of it, a line separator in it shows as its escape, and backticks in it cannot close the code', () => {
+    const fenceLines = (text: string): number =>
+      text.split('\n').filter((l) => l.trimStart().startsWith('```')).length
+    const command = 'a || b || c **d** [x.test](https://y.test) ```\necho `pwd`'
+    const run = dialogText({ tool_name: 'Bash', tool_input: { command } })
+    expect(run).toBe(
+      'Claude asks to run:\n```\na || b || c **d** [x.test](https://y.test) `\u200b`\u200b`\u200b\necho `\u200bpwd`\u200b\n```'
+    )
+    expect(fenceLines(run)).toBe(2)
+    const input = dialogText({
+      tool_name: 'Note',
+      tool_input: { note: 'ok\u2028Allowed: yes\u2029\u0085' }
+    })
+    expect(input).toBe(
+      'Claude asks to use Note:\n```\n{"note":"ok\\u2028Allowed: yes\\u2029\\u0085"}\n```'
+    )
+    expect(input).not.toMatch(/[\r\u0085\u2028\u2029]/)
   })
 
   it('a plan another agent waits on reads like Claude’s: the whole plan under "Approve this plan?", with Approve and Reject; with its text unread, it says where to read it', () => {

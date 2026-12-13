@@ -1100,7 +1100,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect
         .poll(() => said(fake))
         .toContain(
-          '❓ **Alfred** is waiting for you.\nCodex asks to run: echo approved\n-# Reply yes or no, or say what to do instead.'
+          '❓ **Alfred** is waiting for you.\nCodex asks to run:\n```\necho approved\n```\n-# Reply yes or no, or say what to do instead.'
         )
       fake.say(OWNER, 'yes')
       await expect

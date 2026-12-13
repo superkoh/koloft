@@ -6,7 +6,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
+    ```
     {}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
@@ -40,7 +42,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
+    ```
     {}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 Inbox card: title: “Fix the docs” wants to use a tool
