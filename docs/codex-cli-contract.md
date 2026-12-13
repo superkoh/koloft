@@ -2694,10 +2694,9 @@ one run per case:
   with `gpt-5.6-sol` in the app-server home and the notice already in the TUI home it
   asked nothing and ran `gpt-5.6-sol`. So the question follows the app-server's model and
   the TUI's notice.
-
-Koloft picks `1` by itself: it reads each Codex tab's raw output until the tab's thread
-opens, and once the two option rows have come, in that order, it presses `1` once for
-that run. Both are drawn by the TUI, which runs on the Mac for a remote tab too.
+- The "Meet GPT-6 Sol" page (§17, §20), shown for a model that was not retiring, was
+  closed with `2` too; whether its rows read the same was not recorded, and it was not
+  probed on 0.177.3.
 
 **0.174.0 starts a launch's first turn with its model and thinking level as 0.173.0
 does** (openai/codex#64819–#64821; 2026-12-04, a python pty running Koloft's TUI flags

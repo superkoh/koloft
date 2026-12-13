@@ -1383,7 +1383,6 @@ async function startTui() {
         process.stdin.pause()
         fs.rmSync(file('fake-codex-retiring-model'), { force: true })
         append('fake-codex-model-picks.jsonl', { pid: process.pid, kept })
-        if (!kept) process.stdout.write('\x1b[2J\x1b[H• Model changed to gpt-6.2-sol low\r\n')
         resolve()
       }
       process.stdin.on('data', pick)

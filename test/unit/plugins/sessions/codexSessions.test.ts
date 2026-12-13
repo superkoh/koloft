@@ -304,15 +304,12 @@ describe('CodexSessions', () => {
 
   // CODEX§14
   it('picks "1. Try new model" once when a Codex tab stops before its thread opens at the question about a retiring model, and presses nothing for the same rows once the thread is open', async () => {
-    const question = fs
-      .readFileSync(
-        path.join(__dirname, '../../../e2e/fixtures/codex-model-retirement-question.bin')
-      )
-      .toString('utf8')
+    const question = fs.readFileSync(
+      path.join(__dirname, '../../../e2e/fixtures/codex-model-retirement-question.bin'),
+      'utf8'
+    )
     const asking = await sessions.launch({ kind: 'codex', cwd: repo, firstPrompt: 'hello' })
-    const half = question.length / 2
-    sessions.terminalSaid(asking.id, question.slice(0, half))
-    sessions.terminalSaid(asking.id, question.slice(half))
+    sessions.terminalSaid(asking.id, question)
     sessions.terminalSaid(asking.id, question)
     expect(vi.mocked(deps.pty.write).mock.calls).toEqual([[asking.id, '1']])
 

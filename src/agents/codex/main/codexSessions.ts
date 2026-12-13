@@ -102,7 +102,7 @@ import { pipeSecretTo } from '../../../main/secretOnStdin'
 import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/leftovers'
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
 import { codexSessionKey } from './codexSessionKey'
-import { ModelRetirementWatch, PICK_THE_NEW_MODEL } from './modelRetirement'
+import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
@@ -384,6 +384,8 @@ interface CodexLaunch {
   processEnv: NodeJS.ProcessEnv | undefined
 }
 
+const MODEL_SWITCHED: unique symbol = Symbol('model switched')
+
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
   readonly historyStore = CODEX_HISTORY_STORE
@@ -397,8 +399,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     { at: number; reading?: Promise<void>; error?: unknown }
   >()
   private machinesSwept = new Map<string, Promise<void>>()
-  private retirement = new ModelRetirementWatch()
-  private switchedModel = new WeakSet<CodexRun>()
+  private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
   protected readonly cli = {
     product: 'Codex CLI',
     minVersion: MIN_CODEX_VERSION,
@@ -417,14 +418,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§14
   terminalSaid(tabId: string, data: string): void {
     const run = this.runs.get(tabId)
-    if (!run || run.info || this.switchedModel.has(run)) return
-    if (!this.retirement.asksToSwitchModel(tabId, data)) return
-    this.switchedModel.add(run)
-    this.deps.pty.write(tabId, PICK_THE_NEW_MODEL)
-  }
-
-  terminalEnded(tabId: string): void {
-    this.retirement.forget(tabId)
+    if (!run || run.info) return
+    const tail = this.outputBeforeTheThread.get(run) ?? ''
+    if (tail === MODEL_SWITCHED) return
+    const read = readForModelRetirement(tail, data)
+    this.outputBeforeTheThread.set(run, read.asked ? MODEL_SWITCHED : read.tail)
+    if (read.asked) this.deps.pty.write(tabId, PICK_THE_NEW_MODEL)
   }
 
   protected untestedNotice(version: string): string {
