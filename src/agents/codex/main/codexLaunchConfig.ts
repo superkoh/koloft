@@ -24,9 +24,13 @@ export const STATUS_LINE_CONFIG = `tui.status_line=${JSON.stringify([
   'current-dir'
 ])}`
 
+const HALF_OF_A_CHARACTER_ALONE = /[\ud800-\udfff]/gu
+const STANDS_FOR_A_BROKEN_CHARACTER = '�'
+
 // CODEX§17
 export function developerInstructions(lines: string[]): string {
-  return `developer_instructions=${JSON.stringify(lines.join('\n\n'))}`
+  const text = lines.join('\n\n').replace(HALF_OF_A_CHARACTER_ALONE, STANDS_FOR_A_BROKEN_CHARACTER)
+  return `developer_instructions=${JSON.stringify(text)}`
 }
 
 // CODEX§1

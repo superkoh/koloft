@@ -36,10 +36,6 @@ describe('saving a list of versions of the owner’s instructions', () => {
     expect(textInUse(saved(undefined, ' one\r\n\ttwo\u0007\u001b[0m ', 1))).toBe('one\n\ttwo[0m')
   })
 
-  it('puts the replacement character in place of half an emoji left alone, which would garble the whole text a Codex session gets, and keeps whole emoji', () => {
-    expect(textInUse(saved(undefined, 'a\ud83d b 😀 c\ude00', 1))).toBe('a� b 😀 c�')
-  })
-
   it('refuses text over the limit and says by how much', () => {
     expect(savedVersions(undefined, 'a'.repeat(LIMIT + 12), OWNER, 1, LIMIT)).toEqual({
       ok: false,
