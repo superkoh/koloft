@@ -671,6 +671,106 @@ describe('CodexObservation', () => {
     expect(printed()).toEqual([{ type: 'background-printed', ids: [shown.id] }])
   })
 
+  // CODEX§4
+  describe("a command a child agent leaves running is listed with a Stop that goes to the child's thread", () => {
+    const command = {
+      type: 'commandExecution',
+      id: 'call_c3',
+      command: 'npm run dev',
+      processId: '19270',
+      source: 'unifiedExecStartup',
+      status: 'inProgress'
+    }
+    const listedWithStop = [
+      expect.objectContaining({ kind: 'command', label: 'npm run dev', stoppable: true })
+    ]
+    const commandIn = (f: ReturnType<typeof fixture>) =>
+      f.background()?.find((item) => item.kind === 'command')
+
+    it('a child spawned by a tool call: once its turn ends', () => {
+      const f = fixture()
+      f.bind()
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      })
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      expect(commandIn(f)).toBeUndefined()
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      expect(f.background()?.filter((item) => item.kind === 'command')).toEqual(listedWithStop)
+      expect(f.observer.processOf(commandIn(f)!.id)).toEqual({ threadId: B, processId: '19270' })
+    })
+
+    it('a child announced as sub-agent activity, whose end Codex sends before its last turn completes; its prints and its end still count', () => {
+      const f = fixture()
+      f.bind()
+      const activity = (kind: string) => ({
+        item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: B, agentPath: '/root/x' }
+      })
+      f.server('item/started', activity('started'))
+      f.server('item/completed', activity('started'))
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      f.server('item/started', activity('completed'))
+      f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      f.server('item/completed', activity('completed'))
+      expect(f.background()).toEqual(listedWithStop)
+      const { id } = commandIn(f)!
+      expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
+      f.server('item/commandExecution/outputDelta', { threadId: B, itemId: 'call_c3', delta: 'x' })
+      expect(f.events.filter((e) => e.type === 'background-printed')).toEqual([
+        { type: 'background-printed', ids: [id] }
+      ])
+      f.server('item/completed', {
+        threadId: B,
+        item: { ...command, status: 'failed', exitCode: -1 }
+      })
+      expect(f.background()).toEqual([])
+    })
+
+    it('and goes with its child when the session closes that child, as Codex ends the command then without a word', () => {
+      const f = fixture()
+      f.bind()
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      })
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      expect(commandIn(f)).toBeDefined()
+      f.server('thread/status/changed', { threadId: B, status: { type: 'notLoaded' } })
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'close',
+          tool: 'closeAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'completed' } }
+        }
+      })
+      expect(f.background()).toEqual([])
+    })
+  })
+
   it('does not import arbitrary system-thread activity as a child or block completion', () => {
     const f = fixture()
     f.bind()
