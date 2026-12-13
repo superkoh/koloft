@@ -383,7 +383,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
-  `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
+  looks again, and only then opens its room on Discord), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and

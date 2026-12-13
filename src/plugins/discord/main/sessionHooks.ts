@@ -116,10 +116,10 @@ export function discordFollowsEachTurn<Ask>(
 
 export function whoNeedsTheAwayOwnerGetsARoom(
   moments: Moments,
-  awayRooms: MadeLater<{ marked(): void; forget(tabId: string): void }>
+  awayRooms: MadeLater<{ marked(): void; tabExited(tabId: string): void }>
 ): void {
   moments.listen(plugin.id, ATTENTION_CHANGED, () => awayRooms()?.marked())
-  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => awayRooms()?.forget(tabId))
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => awayRooms()?.tabExited(tabId))
 }
 
 export function closeRoomsOfEndedTabs(moments: Moments, d: EndedTabParts): void {

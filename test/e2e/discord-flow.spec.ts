@@ -101,6 +101,7 @@ const withoutLineWraps = (screen: string): string => screen.replace(/\s/g, '')
 const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
+const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const SHORT_BIND_DEADLINE_MS = 5_000
 const DEADLINE_FIRED_SETTLE_MS = 1_500
 
@@ -1151,10 +1152,11 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('a Claude session’s question draws on its screen and never reaches Discord; once Koloft sees it, the butler answers it with koloft session answer, koloft session keys picks the option of the next one, the butler’s own words answer the one after, and a dialog of two questions, the second taking several picks, is answered with one line per question; the reply that ends each answered turn is handed to the butler, whose answer reaches the owner in the channel unasked, and no answer posts a card', async ({
+  test('a Claude session’s question draws on its screen and, answered before Koloft looks again for the away owner, never reaches Discord; once Koloft sees it, the butler answers it with koloft session answer, koloft session keys picks the option of the next one, the butler’s own words answer the one after, and a dialog of two questions, the second taking several picks, is answered with one line per question; the reply that ends each answered turn is handed to the butler, whose answer reaches the owner in the channel unasked, and no answer posts a card', async ({
     env
   }) => {
     test.setTimeout(FOUR_ANSWERS_HANDED_BACK_CASE_MS)
+    env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(NEVER_IN_ONE_CASE_MS)
     seedConductor(env, 'claude')
     const fake = await startFakeDiscord(env)
     const { app, page } = await connected(env, fake)

@@ -3219,12 +3219,14 @@ app.whenReady().then(() => {
     away: ownerAway,
     lastHandsAt: () => presence.lastHandsAt(),
     marks: () => attention.list(),
+    asksInItsOwnDialog: (tabId) => runtime.statusOf(tabId) === 'approval',
     askCardOnDiscord: (tabId) => {
       if (runtime.statusOf(tabId) === 'approval') return undefined
       return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
     },
     nameOf: (mark) => sessionOfTab(mark.tabId)?.title ?? mark.title ?? 'A session',
-    now: Date.now
+    now: Date.now,
+    lookedAgainAfterMs: (unlessATestSaysSo) => cronTestMs('KOLOFT_AWAY_LOOK_MS', unlessATestSaysSo)
   })
   awayRooms = awayRoomsNow
   setInterval(() => awayRoomsNow.marked(), AWAY_CHECKED_EVERY_MS).unref()

@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AttentionEvent } from '../../../../src/shared/types'
 import {
   AwayRooms,
-  CARD_CHECKED_AGAIN_MS,
   CARD_WAITED_AT_MOST_MS,
+  LOOKED_AGAIN_AFTER_MS,
   stoppedWithNoRoom,
+  waitsAtTheMac,
   type AwayRoomsDeps
 } from '../../../../src/plugins/discord/main/awayRooms'
 
@@ -15,10 +16,12 @@ function made(over: Partial<AwayRoomsDeps> = {}): {
   marks: AttentionEvent[]
   opened: string[]
   lobby: string[]
+  looked(): void
 } {
   const marks: AttentionEvent[] = []
   const opened: string[] = []
   const lobby: string[] = []
+  vi.setSystemTime(0)
   const awayRooms = new AwayRooms({
     away: () => true,
     lastHandsAt: () => LEFT_AT,
@@ -26,14 +29,20 @@ function made(over: Partial<AwayRoomsDeps> = {}): {
     marks: () => marks,
     butlerSide: () => false,
     inRoom: (tabId) => opened.includes(tabId),
+    asksInItsOwnDialog: () => true,
     askCardOnDiscord: () => undefined,
     openRoom: async (tabId) => void opened.push(tabId),
     sayInLobby: (text) => void lobby.push(text),
     nameOf: (mark) => `session ${mark.tabId}`,
     now: () => Date.now(),
+    lookedAgainAfterMs: LOOKED_AGAIN_AFTER_MS,
     ...over
   })
-  return { awayRooms, marks, opened, lobby }
+  const looked = (): void => {
+    awayRooms.marked()
+    vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS)
+  }
+  return { awayRooms, marks, opened, lobby, looked }
 }
 
 const mark = (over: Partial<AttentionEvent> = {}): AttentionEvent => ({
@@ -44,54 +53,78 @@ const mark = (over: Partial<AttentionEvent> = {}): AttentionEvent => ({
 })
 
 describe('what reaches the phone of an owner who is away, with no butler woken', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
-  })
+  beforeEach(() => void vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('a session that asks the owner, or whose turn failed, gets a room of its own, once', () => {
+  it('a session that still asks the owner a moment later, or whose turn failed, gets a room of its own, once', () => {
     for (const news of [
       mark(),
       mark({ kind: 'turn-failed' }),
       mark({ kind: 'turn-done', wasAsking: true })
     ]) {
-      const { awayRooms, marks, opened, lobby } = made()
+      const { awayRooms, marks, opened, lobby, looked } = made()
       marks.push(news)
       awayRooms.marked()
-      awayRooms.marked()
+      expect(opened).toEqual([])
+      looked()
+      looked()
       expect(opened).toEqual(['t1'])
       expect(lobby).toEqual([])
     }
   })
 
-  it('a turn that only finished sends nothing', () => {
-    const { awayRooms, marks, opened, lobby } = made()
-    marks.push(mark({ kind: 'turn-done' }))
+  it('a question answered before Koloft looks again opens no room', () => {
+    const { awayRooms, marks, opened } = made()
+    marks.push(mark())
     awayRooms.marked()
+    marks.length = 0
+    vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS)
+    expect(opened).toEqual([])
+  })
+
+  it('a turn that only finished sends nothing', () => {
+    const { marks, opened, lobby, looked } = made()
+    marks.push(mark({ kind: 'turn-done' }))
+    looked()
     expect(opened).toEqual([])
     expect(lobby).toEqual([])
   })
 
-  it('a session that stopped unexpectedly is one line in the butler’s channel, and no room', () => {
-    const { awayRooms, marks, opened, lobby } = made()
+  it('a session with no room that stopped unexpectedly is one line in the butler’s channel; one that had a room, which said so itself, is none', () => {
+    const { marks, opened, lobby, looked } = made()
     marks.push(mark({ kind: 'exited' }))
-    awayRooms.marked()
-    awayRooms.marked()
+    looked()
+    looked()
     expect(opened).toEqual([])
     expect(lobby).toEqual([stoppedWithNoRoom('session t1')])
+
+    let roomed = true
+    const had = made({ inRoom: () => roomed })
+    had.awayRooms.tabExited('t1')
+    roomed = false
+    had.marks.push(mark({ kind: 'exited' }))
+    had.looked()
+    expect(had.lobby).toEqual([])
+  })
+
+  it('what waits on the owner outside the agent’s own dialog, with no card on Discord, is one line in the butler’s channel with what it asked', () => {
+    const { marks, opened, lobby, looked } = made({ asksInItsOwnDialog: () => false })
+    marks.push(mark({ asked: 'a page wants the camera' }))
+    looked()
+    expect(opened).toEqual([])
+    expect(lobby).toEqual([waitsAtTheMac('session t1', 'a page wants the camera')])
   })
 
   it('nothing is sent while the owner is at the Mac or Discord is not reachable, nor for what happened before the owner left', () => {
     for (const over of [{ away: () => false }, { reachable: () => false }] as const) {
-      const { awayRooms, marks, opened } = made(over)
+      const { marks, opened, looked } = made(over)
       marks.push(mark())
-      awayRooms.marked()
+      looked()
       expect(opened).toEqual([])
     }
-    const { awayRooms, marks, opened } = made()
+    const { marks, opened, looked } = made()
     marks.push(mark({ at: LEFT_AT }))
-    awayRooms.marked()
+    looked()
     expect(opened).toEqual([])
   })
 
@@ -102,46 +135,47 @@ describe('what reaches the phone of an owner who is away, with no butler woken',
       { askCardOnDiscord: () => 'posted' }
     ]
     for (const over of leftAlone) {
-      const { awayRooms, marks, opened } = made(over)
+      const { marks, opened, lobby, looked } = made(over)
       marks.push(mark())
-      awayRooms.marked()
+      looked()
       expect(opened).toEqual([])
+      expect(lobby).toEqual([])
     }
   })
 
   it('an ask whose card is on its way to Discord is looked at again, and gets no room once the card is there', () => {
     let card: 'posting' | 'posted' = 'posting'
-    const { awayRooms, marks, opened } = made({ askCardOnDiscord: () => card })
+    const { marks, opened, looked } = made({ askCardOnDiscord: () => card })
     marks.push(mark())
-    awayRooms.marked()
+    looked()
     expect(opened).toEqual([])
     card = 'posted'
-    vi.advanceTimersByTime(CARD_CHECKED_AGAIN_MS)
+    vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS)
     expect(opened).toEqual([])
   })
 
   it('an ask whose card never arrives gets a room after the longest wait', () => {
-    const { awayRooms, marks, opened } = made({ askCardOnDiscord: () => 'posting' })
+    const { marks, opened, looked } = made({ askCardOnDiscord: () => 'posting' })
     marks.push(mark())
-    awayRooms.marked()
-    vi.advanceTimersByTime(CARD_WAITED_AT_MOST_MS - CARD_CHECKED_AGAIN_MS)
+    looked()
+    vi.advanceTimersByTime(CARD_WAITED_AT_MOST_MS - LOOKED_AGAIN_AFTER_MS)
     expect(opened).toEqual([])
-    vi.advanceTimersByTime(CARD_CHECKED_AGAIN_MS)
+    vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS)
     expect(opened).toEqual(['t1'])
   })
 
-  it('a room that could not be opened is not tried again for the same ask', async () => {
+  it('a room that could not be opened is tried again the next time Koloft looks', async () => {
     let tries = 0
-    const { awayRooms, marks } = made({
+    const { marks, looked } = made({
       openRoom: async () => {
         tries++
         throw new Error('Discord said no')
       }
     })
     marks.push(mark())
-    awayRooms.marked()
-    await Promise.resolve()
-    awayRooms.marked()
-    expect(tries).toBe(1)
+    looked()
+    await vi.advanceTimersByTimeAsync(0)
+    looked()
+    expect(tries).toBe(2)
   })
 })

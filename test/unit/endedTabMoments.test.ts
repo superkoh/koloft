@@ -37,7 +37,7 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
   butlerLetsGoOfEndedTabs(moments, () => ({ onPtyExit: say('butler.onPtyExit') }))
   whoNeedsTheAwayOwnerGetsARoom(moments, () => ({
     marked: () => {},
-    forget: say('awayRooms.forget')
+    tabExited: say('awayRooms.tabExited')
   }))
   followEachRun(
     moments,
@@ -74,7 +74,7 @@ const exitOf = (over: Partial<TabEnded> = {}): TabEnded => ({
 })
 
 describe('what each plugin lets go of when a tab ends', () => {
-  it('an exit makes the nudger, what the session was asking, its ask to change the instructions, the rooms opened for an away owner, each Discord part and a password ask forget the tab, and a closed tab closes its room only after its password ask cards have ended', () => {
+  it('an exit makes the nudger, what the session was asking, its ask to change the instructions, each Discord part and a password ask forget the tab, what tells an away owner hears of it before its room lets go, and a closed tab closes its room only after its password ask cards have ended', () => {
     const { moments, calls } = wired()
     void moments.announce(TAB_EXITED, exitOf())
     expect(calls).toEqual([
@@ -84,7 +84,7 @@ describe('what each plugin lets go of when a tab ends', () => {
       'replies.tabClosed t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
-      'awayRooms.forget t1',
+      'awayRooms.tabExited t1',
       'typing.forget t1',
       'relay.forget t1',
       'buttons.forget t1',

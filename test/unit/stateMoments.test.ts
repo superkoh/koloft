@@ -46,7 +46,7 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
   butlerFollowsEachTurn(moments, { butler: () => null, butlerTabChanged: () => {} })
   whoNeedsTheAwayOwnerGetsARoom(moments, () => ({
     marked: say('awayRooms.marked'),
-    forget: () => {}
+    tabExited: () => {}
   }))
   cardEachQuestion(moments, { asked: () => {}, rebound: () => {}, sync: say('inbox.sync') })
   followEachRun(

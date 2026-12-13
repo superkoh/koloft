@@ -3,7 +3,7 @@ import type { MadeLater, SessionStarted } from '@core/moment'
 import type { BuildLater, PluginStart } from '@core/pluginStart'
 import type { PlacedRow, Recipient, SlashCommands } from '@plugins/sessions/api'
 import { DISCORD_OFF } from '../shared/types'
-import { AwayRooms, type AwayRoomsDeps } from './awayRooms'
+import { AwayRooms, LOOKED_AGAIN_AFTER_MS, quoteOf, type AwayRoomsDeps } from './awayRooms'
 import { DiscordBinding, type DiscordBindingDeps } from './binding'
 import { ButlerTyping, type ButlerTypingDeps } from './butlerTyping'
 import { AskButtons, type ButtonDeps } from './buttons'
@@ -54,11 +54,6 @@ const SET_UP_DISCORD_HOW =
   '(Koloft: run koloft discord setup and follow those steps, then close yourself with koloft session close.)'
 const NO_CHANNEL_BOUND = 'No Discord channel is bound.'
 const LAST_WORDS_QUOTED = 600
-
-function quoteOf(text: string, chars: number): string {
-  const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > chars ? `${line.slice(0, chars)}…` : line
-}
 
 export interface DiscordStartDeps {
   butlerSide(tabId: string): boolean
@@ -115,7 +110,10 @@ export const start: PluginStart<
     buildDiscordLink: BuildLater<LinkBuildDeps, DiscordLink>
     buildRooms: BuildLater<Omit<RoomDeps, 'on'>, Rooms>
     buildAwayRooms: BuildLater<
-      Omit<AwayRoomsDeps, 'reachable' | 'butlerSide' | 'inRoom' | 'openRoom' | 'sayInLobby'>,
+      Omit<
+        AwayRoomsDeps,
+        'reachable' | 'butlerSide' | 'inRoom' | 'openRoom' | 'sayInLobby' | 'lookedAgainAfterMs'
+      > & { lookedAgainAfterMs(unlessATestSaysSo: number): number },
       AwayRooms
     >
     buildOldThreads: BuildLater<OldThreadDeps, OldThreads>
@@ -488,6 +486,7 @@ export const start: PluginStart<
     buildAwayRooms: (deps) =>
       (awayRooms = new AwayRooms({
         ...deps,
+        lookedAgainAfterMs: deps.lookedAgainAfterMs(LOOKED_AGAIN_AFTER_MS),
         reachable: () => discordConnected && !!binding?.channel(),
         butlerSide: d.butlerSide,
         inRoom: (tabId) => !!channels.roomOf(tabId),
