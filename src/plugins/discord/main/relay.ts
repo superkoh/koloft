@@ -122,13 +122,39 @@ function failedTurnDiscordText(turn: Turn): string {
   return formatFailedTurnReply(turn, '⚠ Turn failed')
 }
 
+interface Typed {
+  quiet: boolean
+  said: string
+  putBackOnce?: boolean
+}
+
+interface RunningTurn {
+  took: Typed[]
+  joinedByWordsNotHandedOver: boolean
+}
+
+function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
+  const taken = new Set<Typed>()
+  for (const line of turn.said) {
+    let rest = line.text
+    for (const t of typed) {
+      const at = taken.has(t) ? -1 : rest.indexOf(t.said)
+      if (at < 0) continue
+      taken.add(t)
+      rest = rest.slice(0, at) + rest.slice(at + t.said.length)
+    }
+  }
+  return taken
+}
+
 export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
   private posted = new Map<string, string>()
   private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
-  private quietTurns = new Set<string>()
+  private typedNotStarted = new Map<string, Typed[]>()
+  private running = new Map<string, RunningTurn>()
   private answering = new Map<string, DiscordAnswer>()
   private turnsEnded = new Map<string, number>()
   private held = new Set<string>()
@@ -165,20 +191,41 @@ export class DiscordRelay {
     return this.d.status(tab) === 'approval' || this.d.awaitsInput(tab) || !!this.d.asks.askNow(tab)
   }
 
+  private typedMarks(quiet: boolean): HandingMarks {
+    let typed: Typed | undefined
+    return {
+      handing: (tab, said) => {
+        typed = { quiet, said }
+        this.typedNotStarted.set(tab, [...(this.typedNotStarted.get(tab) ?? []), typed])
+      },
+      notHanded: (tab) => {
+        const left = (this.typedNotStarted.get(tab) ?? []).filter((t) => t !== typed)
+        this.typedNotStarted.set(tab, left)
+      }
+    }
+  }
+
+  plainMarks(): HandingMarks {
+    return this.typedMarks(false)
+  }
+
   private answerMarks(answer: DiscordAnswer): HandingMarks {
     let before: DiscordAnswer | undefined
     let set: DiscordAnswer | undefined
     let turnsEnded = 0
     let startsATurn = false
+    const order = answer === 'message' ? this.plainMarks() : undefined
     return {
-      handing: (tab) => {
+      handing: (tab, said) => {
         startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
+        order?.handing(tab, said)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
         set = this.answering.get(tab)
         turnsEnded = this.turnsEnded.get(tab) ?? 0
       },
-      notHanded: (tab) => {
+      notHanded: (tab, said) => {
+        order?.notHanded(tab, said)
         if (this.answering.get(tab) !== set) return
         const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
         if (before && !turnUsedUp) this.answering.set(tab, before)
@@ -344,19 +391,62 @@ export class DiscordRelay {
     })
   }
 
-  readonly quietMarks: HandingMarks = {
-    handing: (tab, said) => {
-      this.quietTurns.add(tab)
-      this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
-    },
-    notHanded: (tab, said) => {
-      this.quietTurns.delete(tab)
-      this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
+  quietMarks(): HandingMarks {
+    const order = this.typedMarks(true)
+    return {
+      handing: (tab, said) => {
+        order.handing(tab, said)
+        this.quietTexts.set(tab, [...(this.quietTexts.get(tab) ?? []), said])
+      },
+      notHanded: (tab, said) => {
+        order.notHanded(tab, said)
+        this.quietTexts.set(tab, withoutOne(this.quietTexts.get(tab) ?? [], said))
+      }
     }
   }
 
   quietTurn(tab: string): boolean {
-    return this.quietTurns.has(tab)
+    const run = this.running.get(tab)
+    return (
+      !!run &&
+      !run.joinedByWordsNotHandedOver &&
+      run.took.length > 0 &&
+      run.took.every((t) => t.quiet)
+    )
+  }
+
+  turnStarted(tab: string): void {
+    const before = this.d.status(tab)
+    if (before === 'approval') return
+    const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
+    this.typedNotStarted.set(tab, rest)
+    const going = before === 'working' ? this.running.get(tab) : undefined
+    const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
+    this.running.set(tab, run)
+    if (next) run.took.push(next)
+    else run.joinedByWordsNotHandedOver = true
+  }
+
+  startedOver(tab: string): void {
+    this.typedNotStarted.delete(tab)
+    this.running.delete(tab)
+  }
+
+  private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
+    const run = this.running.get(tab)
+    const waiting = this.typedNotStarted.get(tab) ?? []
+    const taken = typedIn(turn, [...(run?.took ?? []), ...waiting])
+    const left = run?.took.filter((t) => !taken.has(t)) ?? []
+    const lastTaken = waiting.findLastIndex((t) => taken.has(t))
+    const stillWaiting = waiting.slice(lastTaken + 1)
+    if (run && endedAfterTheNextBegan && left.length) {
+      run.took = left
+      return void this.typedNotStarted.set(tab, stillWaiting)
+    }
+    this.running.delete(tab)
+    const putBack = left.filter((t) => !t.putBackOnce)
+    for (const t of putBack) t.putBackOnce = true
+    this.typedNotStarted.set(tab, [...putBack, ...stillWaiting])
   }
 
   private async textOf(m: DiscordMessage): Promise<string> {
@@ -374,9 +464,14 @@ export class DiscordRelay {
     return `(attached file: ${JSON.stringify(file)})`
   }
 
-  turnEnded(tabId: string, turn: Turn, onlyAnsweredANudge = false): void {
+  turnEnded(
+    tabId: string,
+    turn: Turn,
+    onlyAnsweredANudge = false,
+    endedAfterTheNextBegan = false
+  ): void {
     this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
-    this.quietTurns.delete(tabId)
+    this.typedSeenEnding(tabId, turn, endedAfterTheNextBegan)
     this.shownNotSent.delete(tabId)
     const answers = turn.said.some((line) => line.text.startsWith(DISCORD_PREFIX))
     const reaches = answers || this.reaches(tabId)
@@ -557,7 +652,7 @@ export class DiscordRelay {
     this.turnsEnded.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
-    this.quietTurns.delete(tab)
+    this.startedOver(tab)
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
     this.sending.delete(tab)
