@@ -8,6 +8,7 @@ import {
   languageFns,
   type ArmBodies,
   messageArms,
+  NAME_THE_TMUX_SESSION_FN,
   QUOTE_PROMPT_FN,
   QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS,
   REMIND_AFTER_A_TOOL,
@@ -99,6 +100,7 @@ session_taking_messages() {
 ${QUOTE_PROMPT_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
+${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
 }
@@ -117,11 +119,7 @@ case "$event" in
     if [ "$event" = "start" ] && [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && [ -n "$sid" ]; then
       # ADR-0044
       nf="$HOME/.koloft/tabs/$tab.tmux"
-      was="$(cat "$nf" 2>/dev/null)"
-      printf 'k-%s' "$sid" > "$nf"
-      if ! tmux rename-session -t "$TMUX_PANE" "k-$sid" 2>/dev/null; then
-        if [ -n "$was" ]; then printf '%s' "$was" > "$nf"; else rm -f "$nf"; fi
-      fi
+      name_tmux_session "$nf" "k-$sid" "$(cat "$nf" 2>/dev/null)"
     fi
     logged=""
     [ "$event" = "start" ] && logged=',"${START_IN_STATUS_LOG}":true'
