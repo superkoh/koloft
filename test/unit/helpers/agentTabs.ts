@@ -22,7 +22,7 @@ import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/hos
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
 import { keepSkillsIn, projectPrompt, projectPromptFile } from '../../../src/main/agentPlugin'
-import { startToolShim } from '../../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'

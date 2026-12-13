@@ -1,16 +1,22 @@
 import fs from 'fs'
 
+const READ_CHUNK_BYTES = 4 * 1024 * 1024
+const NEWLINE = 0x0a
+
 export class LineTail {
-  private rest = ''
+  private unfinished: Buffer[] = []
+  private readAt: number
 
   constructor(
     readonly file: string,
     private onLine: (line: string) => void,
     private offset = 0
-  ) {}
+  ) {
+    this.readAt = offset
+  }
 
   read(): void {
-    if ((fs.statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) <= this.offset) return
+    if ((fs.statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) <= this.readAt) return
     let fd: number
     try {
       fd = fs.openSync(this.file, 'r')
@@ -19,13 +25,29 @@ export class LineTail {
     }
     try {
       const size = fs.fstatSync(fd).size
-      if (size <= this.offset) return
-      const buf = Buffer.alloc(size - this.offset)
-      fs.readSync(fd, buf, 0, buf.length, this.offset)
-      this.offset = size
-      const lines = (this.rest + buf.toString('utf8')).split('\n')
-      this.rest = lines.pop() ?? ''
-      for (const line of lines) if (line) this.onLine(line)
+      while (this.readAt < size) {
+        const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, size - this.readAt))
+        const got = fs.readSync(fd, chunk, 0, chunk.length, this.readAt)
+        if (got === 0) return
+        this.readAt += got
+        const piece = chunk.subarray(0, got)
+        let start = 0
+        for (let end = piece.indexOf(NEWLINE); end >= 0; end = piece.indexOf(NEWLINE, start)) {
+          const bytes = this.unfinished.length
+            ? Buffer.concat([...this.unfinished, piece.subarray(start, end)])
+            : piece.subarray(start, end)
+          this.unfinished = []
+          this.offset += bytes.length + 1
+          start = end + 1
+          const line = bytes.toString('utf8')
+          if (line) this.onLine(line)
+        }
+        if (start < got) this.unfinished.push(piece.subarray(start))
+      }
+    } catch (err) {
+      this.unfinished = []
+      this.readAt = this.offset
+      throw err
     } finally {
       fs.closeSync(fd)
     }

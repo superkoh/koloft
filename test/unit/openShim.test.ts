@@ -12,8 +12,7 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-import { setupShim } from '../../src/main/shim'
-import { everyAgentsShimScripts } from './helpers/agentShims'
+import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
 import { envOutsideATab } from './helpers/envOutsideATab'
 
 let shimDir: string

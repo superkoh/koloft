@@ -1,5 +1,6 @@
 import type { SessionStatus } from '@shared/types'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from './sessionBackends'
 
 export interface Option {
   label: string
@@ -88,6 +89,7 @@ export interface AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome>
   takesAReplyNow(tabId: string, s: AskServices): boolean
+  closeItsQuestionsForAMessage(tabId: string, s: AskServices, from: ModeClass): Promise<boolean>
   waitsOnAnAnswerItsHookHolds(tabId: string): boolean
   askGone(tabId: string, closed: boolean): void
   toolRan(tabId: string, call: ToolCall): boolean

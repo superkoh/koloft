@@ -32,6 +32,7 @@ export function worktreeOf(cwd) {
       .split('\n') ?? []
   return {
     root,
+    mainRoot: commonDir && path.dirname(commonDir),
     linked: root !== '' && gitDir !== commonDir,
     nodeModules: path.join(root, 'node_modules'),
     lock: path.join(gitDir, 'worktree-deps.lock'),

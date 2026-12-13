@@ -4,7 +4,7 @@ import crypto from 'crypto'
 import { app, webContents } from 'electron'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { CdpProtocol, stripDiff, type RelayBackend, type RelayTarget } from './cdpProtocol'
-import { inputEmulation } from './cdpInput'
+import { emulateInput, emulatesInput } from './cdpInput'
 import { compositionDone, hiddenFromClients, holdDebugger } from '@plugins/workbench/api'
 import { loopbackPortOf, machinePageOf, urlOrNull } from '@shared/browserRoute'
 import { within } from '@core/within'
@@ -96,6 +96,8 @@ interface Client {
       onMessage: (...a: never[]) => void
       onDetach: () => void
       release: () => void
+      frameSessions: Map<string, string>
+      inputWorlds: Map<string, number>
     }
   >
 }
@@ -339,6 +341,7 @@ function backendFor(client: Client): RelayBackend {
       try {
         await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
       } catch {}
+      const frameSessions = new Map<string, string>()
       const onMessage = (
         _e: unknown,
         method: string,
@@ -346,6 +349,12 @@ function backendFor(client: Client): RelayBackend {
         sessionId?: string
       ): void => {
         if (hiddenFromClients(method, params, sessionId)) return
+        const child = noteFrameSession(frameSessions, method, params)
+        // PLATFORM§16
+        if (child)
+          void wc.debugger
+            .sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }, child)
+            .catch(() => {})
         client.protocol.fromGuest(
           targetId,
           method,
@@ -379,7 +388,9 @@ function backendFor(client: Client): RelayBackend {
         guestId,
         onMessage: onMessage as never,
         onDetach: onDetach as never,
-        release
+        release,
+        frameSessions,
+        inputWorlds: new Map()
       })
       publishAttached(client)
     },
@@ -432,14 +443,22 @@ function backendFor(client: Client): RelayBackend {
       return {}
     }
     const frameId = frameIds.get(targetId)
-    const emulated = inputEmulation(method, params)
-    const sendMethod = emulated ? 'Runtime.evaluate' : method
-    const sent = emulated
-      ? { expression: emulated, returnByValue: true }
-      : (swapIds(params, targetId, frameId) as object)
-    const call = sessionId
-      ? wc.debugger.sendCommand(sendMethod, sent, sessionId)
-      : wc.debugger.sendCommand(sendMethod, sent)
+    const send = (m: string, p: object, s: string | undefined): Promise<unknown> =>
+      s ? wc.debugger.sendCommand(m, p, s) : wc.debugger.sendCommand(m, p)
+    const held = client.attached.get(targetId)
+    const emulated = emulatesInput(method)
+    const call = emulated
+      ? emulateInput(
+          {
+            send,
+            frameSessions: held?.frameSessions ?? new Map(),
+            inputWorlds: held?.inputWorlds ?? new Map()
+          },
+          method,
+          params,
+          sessionId
+        )
+      : send(method, swapIds(params, targetId, frameId) as object, sessionId)
     let timer: NodeJS.Timeout | undefined
     try {
       const result = await Promise.race([
@@ -461,6 +480,31 @@ function backendFor(client: Client): RelayBackend {
       if (timer) clearTimeout(timer)
     }
   }
+}
+
+function noteFrameSession(
+  frameSessions: Map<string, string>,
+  method: string,
+  params: unknown
+): string | null {
+  const p = (params ?? {}) as {
+    sessionId?: string
+    targetInfo?: { targetId?: string; type?: string }
+  }
+  if (!p.sessionId) return null
+  if (
+    method === 'Target.attachedToTarget' &&
+    p.targetInfo?.type === 'iframe' &&
+    p.targetInfo.targetId
+  ) {
+    frameSessions.set(p.targetInfo.targetId, p.sessionId)
+    return p.sessionId
+  }
+  if (method === 'Target.detachedFromTarget') {
+    for (const [frame, session] of frameSessions)
+      if (session === p.sessionId) frameSessions.delete(frame)
+  }
+  return null
 }
 
 function publishAttached(client: Client): void {

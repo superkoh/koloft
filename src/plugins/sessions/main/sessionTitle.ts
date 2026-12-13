@@ -5,7 +5,7 @@ import { NEW_WORKTREE_NAME_MAX_CHARS, newWorktreeNameFrom } from '@shared/worktr
 const NAME_MAX_CHARS = 40
 const TASK_MAX_CHARS_SENT_FOR_A_TITLE = 4000
 
-const TITLE_SYSTEM = 'You write short titles.'
+export const TITLE_SYSTEM = 'You write short titles.'
 
 const CODE_AND_PATHS = /`[^`]*`|\S*\/\S*/g
 const LANGUAGE_THE_LETTERS_TELL: [RegExp, string][] = [

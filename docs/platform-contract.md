@@ -1125,9 +1125,42 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
     transparent (a clip on a red button inside it came back all 0,0,0,0), also with
     `captureBeyondViewport`. The guest's own `webContents.capturePage(rect)`, with
     `rect` in the viewport's DIP, drew it (centre pixel the button's red).
-- **An agent's click inside a cross-origin iframe does not land through the relay**
-  (measured the same day: Playwright's `frame.click()` on a button in such an iframe
-  left the page's click counter at 0, with no element pick running).
+- **Where Playwright sends input for a frame, and what an in-page copy of it needs.**
+  Measured 2026-12-10, Electron 43.9.1 / macOS 27.2.1, in the built app (e2e BB-69,
+  `cdp-log.txt`), a page on `127.0.0.1` holding a same-origin iframe and one from
+  `localhost` (its own target), with a Playwright client through the relay:
+  - `frame.click()`, `frame.fill()` and `frame.press()` in either iframe send every
+    `Input.dispatchMouseEvent`, `Input.insertText` and `Input.dispatchKeyEvent` on the
+    page's own (root) session, the mouse point in the top page's viewport. Run as a
+    script there, `document.elementFromPoint` gives the `<iframe>` element, and after
+    the focus moved into a frame `document.activeElement` is that `<iframe>`, for the
+    out-of-process frame too. Fired at the `<iframe>`, the click ran the parent's
+    `body` click handler and none in the frame; the text went nowhere.
+  - `Runtime.evaluate` handing back that `<iframe>` as a node, `DOM.describeNode
+    {objectId}` gives the frame's id in `node.frameId` (for the out-of-process frame,
+    its target id, the one in the client's `Target.attachedToTarget`), and
+    `DOM.getBoxModel {objectId}`'s `content` quad its place in the viewport of the
+    topmost frame of that process, not of the frame that holds it: for a same-origin
+    iframe inside a same-origin iframe, taking the outer frame's corner off first and
+    then the inner one's missed the button; taking only the inner one's corner off
+    the top page's point hit it. The same script, run with the point so moved on the
+    frame's own session (out of process, where its own viewport starts again) or in
+    `Page.createIsolatedWorld {frameId}` (same process), clicked and typed in the frame.
+  - A click inside a frame leaves the parent's `document.activeElement` where it was
+    unless something focuses the `<iframe>`: with an `<input>` of the parent focused,
+    a click on plain text in the frame and then `keyboard.type` put the text in the
+    parent's input. `focus()` on the `<iframe>` at the press moved it there.
+  - On the out-of-process frame's session, `execCommand('insertText')` in its focused
+    field typed, but `execCommand('delete')` for a Backspace removed nothing until
+    `Emulation.setFocusEmulationEnabled {enabled: true}` was sent on that session too
+    (one run each way); Playwright sends it on the root session only.
+  - A cross-origin iframe with a 7 px border and 23 px padding made Playwright's own
+    hit check before the click report "`<html>` intercepts pointer events" and retry
+    until its timeout; with no border or padding it went on. The offset is
+    Playwright's own: its out-of-process frame's `_framePosition`
+    (`playwright-core/lib/coreBundle.js` in the version this repo pins) answers the
+    `<iframe>`'s `boundingBox()`, its border box, with neither border nor padding
+    added (read in the source, not traced on the wire).
 - **Real input into an iframe of a guest, and a picture of it.** Measured 2026-11-11,
   Electron 43.8.6 / macOS 27.0, by a scratch main script: a host page with two
   `<webview>`s (one with a visible box, one `visibility:hidden`), each showing a page
@@ -4778,3 +4811,98 @@ waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder 
 
 Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
 `<repo>/.local-verify/batch`, beside the git folder, not inside it.
+
+## §83 A tmux client redraws after a resize but sets neither its alternate screen nor its cursor and keypad keys again
+
+- **A remote tab is a tmux client, and a resize brings back only part of its modes**: at
+  attach the client sets `?1049h ?1h ESC=` (the alternate screen, application cursor keys,
+  application keypad) and its mouse and paste modes. After a one-row shrink and the size
+  put back (ADR-0007) it redraws the pane and sends its mouse modes and `?2004h` again,
+  never `?1049h`, `?1h` or `ESC=`: a terminal that starts empty then holds the pane on the
+  main screen, and arrow keys send other bytes than before. (2026-12-09, tmux 3.3a on the
+  e2e Docker ssh lab image, a full-screen Claude Code and agy in the pane; every byte the
+  Mac pty sent, in `b-pty.jsonl` of the LAN-control attach probe outside the repo, re-read
+  2026-12-10.)
+- **The attach itself sets them, whatever runs in the pane**: a plain `tmux attach` to a
+  pane running only `sleep` writes `?1049h ?1h ESC=` before anything else, then clears
+  the mouse and paste modes the pane has not asked for, and writes `?1l ESC>` and
+  `?1049l` as it ends. (2026-12-11, tmux 3.3a on the e2e Docker ssh lab image, under
+  `script` with `TERM=xterm-256color`.)
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
+`ESC >`, which are not `?N` modes.
+
+## §84 Signalling a process group from `sh`: only `kill -TERM -<pgid>` works in dash too
+
+- **dash takes `kill -TERM -<pgid>` and refuses the other spellings**: on Debian, whose `sh`
+  is dash, `kill -TERM -- -<pgid>` fails with `Illegal number: -` and
+  `kill -s TERM -<pgid>` fails with `Illegal option -1`; `kill -TERM -<pgid>` signals the
+  group. macOS `/bin/sh` (bash 3.2 as sh) takes `kill -TERM -<pgid>` the same way.
+  (2026-12-10, the e2e Docker ssh lab image `koloft-e2e-sshd`, user `node`, and macOS
+  27.2; each spelling run once against a `sleep` that led its own group.)
+- **A group can hold only zombies, and `kill -0 -<pgid>` still answers yes**: in a
+  container whose PID 1 never waits (the lab image run with `sleep` as its entrypoint), the
+  program left when its group leader died (`perl` under Claude Code's tool shell) stays
+  `Z <defunct>` in that group, and `kill -0 -<pgid>` succeeds for as long as it does. To
+  ask whether anything in a group still runs, read `ps -A -o pgid= -o stat=` and skip
+  `Z`. (2026-12-10, the same image, CC 2.1.345's tool shell, 2 runs.)
+
+Koloft dependents: the script that stops a Claude Code background command
+(`src/agents/claude/main/stopShell.ts`) runs on the Mac and over SSH.
+
+## §85 The test app leaks WindowServer ports; running it in a macOS VM
+
+- **Each launch of the e2e test app leaves about 3 ports in WindowServer, freed only at
+  logout.** macOS 27.2, Electron 43.9.1: over one evening about 1,900 test-app launches
+  grew WindowServer's port count by about 5,700, while hours with no test launch grew it
+  by 6 to 20. When WindowServer reaches its port limit (305,834 on that Mac) macOS kills
+  it with an `EXC_RESOURCE` port report, and the login session ends. (2026-12-10, a
+  per-minute `top -l 1 -pid <WindowServer> -stats ports` against the list of processes
+  connected to WindowServer; the kill read from launchd's log and the crash report.)
+- **In a tart macOS VM the leak lands in the VM's own WindowServer.** While about 420
+  tests ran in a VM, the host's WindowServer stayed within 27 ports; the VM's grew about
+  2-3.5 per launch, and a VM that shuts down starts from zero. (2026-12-10/11, tart 2.x,
+  guest `ghcr.io/cirruslabs/macos-golden-gate-vanilla` = macOS 27.2 26B123, counted
+  before and after each batch in the guest.)
+- **The guest's video driver leaks one object per Electron GPU process, and at 1,024
+  every GPU-process exit stalls about 14 s.** Each Electron GPU helper opens an
+  `AppleVideoToolboxParavirtualizationUserClient` that is not freed when it exits
+  (`ioclasscount` grew 1 per launch); every launch took about 1.9 s while the count was
+  1,023 or less and 15.3-15.4 s from 1,024 on, the time spent waiting for the GPU helper
+  to exit (kernel log: "stalling for detach from
+  AppleVideoToolboxParavirtualizationDriver"). `--disable-accelerated-video-decode` stops
+  the leak (40 launches, count unchanged); `--disable-accelerated-video-encode` alone does
+  not (40 launches, +40); GPU compositing stays on. A full e2e suite with the decode
+  switch kept the count at 3 from start to end. (2026-12-11, the same guest, Electron
+  43.9.1, a minimal hidden-window app and then the e2e suite.)
+- **At most two macOS VMs run at once on one Mac.** A third `tart run` fails with "The
+  number of VMs exceeds the system limit". (2026-12-11, three VMs started together.)
+- **The guest cannot run Docker** (`kern.hv_support` is 0, so no VM inside it), and a
+  container on the host's Docker could not open a connection to the guest, though the
+  guest could reach the container. (2026-12-11, read with `sysctl` in the guest; three
+  directions each tried once.)
+- **What the guest needs before the e2e suite passes there.** No git until the Command
+  Line Tools are installed (`softwareupdate -i` with the label `softwareupdate -l` lists,
+  about 80 s). A 1024×768 screen is too short for some windows the suite sizes; 1920×1200
+  (`tart set --display`) is enough. A `TMPDIR` shorter than the user's
+  `getconf DARWIN_USER_TEMP_DIR` changes where a terminal line wraps, and one spec then
+  misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
+  `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
+  `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **A shared file the host replaces stays "No such file" in the guest.** Once the guest
+  has looked a path up, a host-side delete-and-write of that name (`npm run build`
+  rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
+  the old file: `ls` of the folder leaves the name out, opening it fails, and the test app
+  starts blank: after one build, 175 of the 187 files under `out/` could not be opened,
+  and every test failed at `waitBooted`. New names show at once. `purge` does not clear
+  it. `kern.namecache_disabled=1` hides it, but setting it back to 0 brings the stale
+  names back, and leaving it at 1 makes a spec file take about 1.9 times as long (2.4 →
+  4.5 minutes). Unmounting and mounting the share again (`umount -f`, then
+  `mount_virtiofs com.apple.virtio-fs.automount`) clears it, but breaks anything reading
+  the share at the time; mounting the same tag a second time fails with "Resource busy".
+  Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
+  about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
+  tart 2.43.0.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
+the launch switches in `test/e2e/helpers/env.ts`.
