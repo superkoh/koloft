@@ -5641,8 +5641,8 @@ below was one run.
   run auto mode's server-side safety check, so the case the 2.1.340 changelog fixes
   ("auto mode refusing many actions that one of your hooks had changed") and the refusal
   issue #3160 waits for were not reproduced: not probed, they need the real service.
-- **2.1.341 and 2.1.345 draw a question the way 2.1.339 does, and Koloft's keys on `main`
-  land the same way on them.** 2026-12-11, CC 2.1.341 and 2.1.345 darwin-arm64, the TUI in
+- **2.1.341 and 2.1.345 draw a question the way 2.1.339 does, and Koloft's keys from before
+  the 2026-12-08 round land the same way on them.** 2026-12-11, CC 2.1.341 and 2.1.345 darwin-arm64, the TUI in
   a python pty with `pyte` at 120×40, a throwaway `HOME`, a stand-in Messages API answering
   one `AskUserQuestion`, keys 300 ms apart, one run per line per build. Both draw no `Chat
   about this` row (the string is in neither binary, `rg -a`; 2.1.339's changelog: "Removed
@@ -5650,7 +5650,7 @@ below was one run.
   a one-pick question as its options then `Type something else`, a lone many-pick question
   with `Submit` and no tabs, and two questions with tabs; Down stops on the last row, and
   letters typed on an option row jump into the own-words field. So the keys
-  `claudeKeysFor` sends on `main` miss the field as they do on 2.1.339: with `hello`
+  `claudeKeysFor` sent before that round miss the field as they do on 2.1.339: with `hello`
   typed into a one-pick field first, own words went as `helloPurple stripes` and a pick as
   `→ Green · note: hello`; a lone many-pick question answered `Apple, Cherry` sent nothing
   (the last `1` unticked `Apple`; the same on both builds), and own words for it left a
@@ -5658,8 +5658,24 @@ below was one run.
   answers by these keys on a tab on another machine (`dialogs: 'record-only'`,
   `machineHookSettings`) and on a local tab whose hook turned `ask` into `asked` (no
   `<tab>.answerable`, or a `<tab>.typed` there); a local tab the hook answers is not
-  touched (read from the code, not run in Koloft). The keys for these rows are open PR
-  #3165; typed text left in the field is issue #3158. Not run: linux-arm64.
+  touched (read from the code, not run in Koloft). Typed text left in the field is issue
+  #3158. Not run: linux-arm64.
+- **2.1.346 draws a question the way 2.1.339 does, and the keys of the 2026-12-08 round send
+  what was asked on it.** 2026-12-12, CC 2.1.346 darwin-arm64, the setup of the 2.1.339
+  bullet (a python pty 120×40 through `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`,
+  `--permission-mode default`, a stand-in Messages API, keys 300 ms apart), one run per
+  cell. `Chat about this` is not in the binary (`rg -a`); a one-pick question draws its
+  options then `Type something else`, and `stale` typed on option 1 lands as `❯ 3. stale`.
+  `AskUserQuestion` is not among the request's `tools` (deferred), and the request's
+  `messages` end with a `system` entry after the user's prompt; calling the tool still drew
+  the dialog. Koloft's keys (`claudeKeysFor`, both `keysPressedSinceAsked` values) sent what
+  was asked and left the prompt box empty in 11 of 11 cells: one-pick pick and own words,
+  untouched and with `stale` in the field; a lone many-pick question's picks `1, 3` and own
+  words, untouched and with `stale` ticked in its field (Down × 3, typed); one-pick then
+  many-pick, picks untouched and own words after keys. The keys from before that round, in
+  the same 11 cells: 5 right; `"Green" notes: stale`, `stalePurple`, `staleMango juice`,
+  picks for a lone many-pick question sent nothing (highlight left on `Submit`, twice), and
+  own words for it left `1` in the prompt box (twice). Not run: linux-arm64.
 - **Since 2.1.345 a question stops the other tool calls of the same reply, and the turn
   goes on with the answer.** 2026-12-11, the setup above, `--dangerously-skip-permissions`,
   a reply holding an `AskUserQuestion` and then a Bash `touch`, one run per line. On
