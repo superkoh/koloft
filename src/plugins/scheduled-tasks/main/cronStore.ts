@@ -61,6 +61,14 @@ function cleanHistory(raw: unknown): HistoryLine[] {
         line.count = 1
       }
     }
+    const waiting = item.runsStillWaiting
+    if (
+      state === 'skipped' &&
+      typeof waiting === 'number' &&
+      Number.isInteger(waiting) &&
+      waiting >= 1
+    )
+      line.runsStillWaiting = waiting
     if (typeof item.worktree === 'string' && isValidWorktreeName(item.worktree)) {
       line.worktree = item.worktree
     }
@@ -68,8 +76,11 @@ function cleanHistory(raw: unknown): HistoryLine[] {
     if (typeof item.sessionId === 'string' && item.sessionId) line.sessionId = item.sessionId
     if (item.removed === true) line.removed = true
     if (typeof item.kept === 'string' && item.kept) line.kept = item.kept
-    if (item.liveState === 'running' || item.liveState === 'done') {
+    if (item.liveState === 'running' || item.liveState === 'done' || item.liveState === 'failed') {
       line.liveState = item.liveState
+      if (item.liveState === 'failed' && typeof item.error === 'string' && item.error) {
+        line.error = item.error
+      }
       if (item.letTheNextRunGo === true) {
         line.letTheNextRunGo = true
         const open = item.sessionsItStartedOpen

@@ -8,6 +8,7 @@ import {
   DEFAULT_TERMINAL_TITLE,
   type AccountView,
   type AdoptableTab,
+  type ShellTabBack,
   type ArtifactView,
   type AttentionEvent,
   type BaseChoice,
@@ -277,6 +278,7 @@ interface AppState {
 
   setPartShown: (part: string, on: boolean) => void
   openTerminalTab: (tabId: string) => void
+  adoptTerminalTab: (shell: ShellTabBack) => void
   closeTerminalTab: (ptyId: string) => void
   terminalExited: (ptyId: string) => boolean
   setTermTabProcess: (ptyId: string, name: string) => void
@@ -294,7 +296,10 @@ export function tabEvictedNotice(title: string): string {
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
 const watchedSessionEndedIn = new Set<string>()
-const agentBeforeSessionEnded = new Map<string, Pick<Tab, 'kind' | 'title'>>()
+const agentBeforeSessionEnded = new Map<
+  string,
+  Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null }
+>()
 const restarting = new Set<string>()
 const restartedPtys = new Set<string>()
 const RESTART_COOLDOWN_MS = 1000
@@ -316,8 +321,19 @@ function terminalOwner(s: AppState, ptyId: string): string | undefined {
   return undefined
 }
 
+const shellsWaitingForTheirTab = new Map<string, ShellTabBack>()
+
+function shellsWaitingFor(tabId: string): ShellTabBack[] {
+  return [...shellsWaitingForTheirTab.values()].filter((s) => s.ownerTabId === tabId)
+}
+
 function terminalsOf(s: AppState, tabId: string): string[] {
-  return (s.workbench[tabId]?.tabs ?? []).filter((t) => t.kind === 'terminal').map((t) => t.id)
+  const waiting = shellsWaitingFor(tabId).map((shell) => shell.id)
+  for (const id of waiting) shellsWaitingForTheirTab.delete(id)
+  return [
+    ...(s.workbench[tabId]?.tabs ?? []).filter((t) => t.kind === 'terminal').map((t) => t.id),
+    ...waiting
+  ]
 }
 
 function killTerminalsOf(tabId: string): string[] {
@@ -360,7 +376,9 @@ export function tabEverBound(tabId: string): boolean {
 
 export function tabAsItsAgent(tab: Tab | undefined): Tab | undefined {
   const agent = tab && agentBeforeSessionEnded.get(tab.id)
-  return agent ? { ...tab, ...agent, sessionId: lastSessionId.get(tab.id) } : tab
+  return agent
+    ? { ...tab, kind: agent.kind, title: agent.title, sessionId: lastSessionId.get(tab.id) }
+    : tab
 }
 
 export interface LandingAfterClose {
@@ -483,6 +501,8 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
     workbenchParked.set(newId, parked)
   }
   rekeyOwner(oldId, newId)
+  for (const shell of shellsWaitingFor(oldId))
+    useStore.getState().adoptTerminalTab({ ...shell, ownerTabId: newId })
   window.api.tabs.moved(oldId, newId)
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
@@ -865,13 +885,17 @@ export const useStore = create<AppState>((set, get) => ({
         .find(({ row }) => row.id === id || row.id === sessionId) ??
       (tab && rowOfTab(s, tab))
     if (!at || !tab) return false
+    const openFile = agentBeforeSessionEnded.get(id)?.openFile
     agentBeforeSessionEnded.delete(id)
     set({
       tabs: s.tabs.map((t) =>
         t.id === id
           ? { ...tab, alive: false, resuming: undefined, sessionId, ended: { note, ...at } }
           : t
-      )
+      ),
+      ...(openFile && s.openFiles[id] === undefined
+        ? { openFiles: { ...s.openFiles, [id]: openFile } }
+        : {})
     })
     return true
   },
@@ -1072,7 +1096,11 @@ export const useStore = create<AppState>((set, get) => ({
             if (landingAfterClose && !landingAfterClose.isLandingTab(s, t.id))
               watchedSessionEndedIn.add(t.id)
           }
-          agentBeforeSessionEnded.set(t.id, { kind: t.kind, title: t.title })
+          agentBeforeSessionEnded.set(t.id, {
+            kind: t.kind,
+            title: t.title,
+            openFile: t.id === s.activeTabId ? s.openFiles[t.id] : undefined
+          })
           return { ...t, kind: 'shell' as TabKind, sessionId: undefined, title: 'Terminal' }
         }
         return t
@@ -1355,6 +1383,25 @@ export const useStore = create<AppState>((set, get) => ({
         .catch(() => get().showToast(TERM_SPAWN_FAILED_NOTICE))
     }),
 
+  adoptTerminalTab: (shell) => {
+    if (!get().tabs.some((t) => t.id === shell.ownerTabId)) return get().closeTerminalTab(shell.id)
+    shellsWaitingForTheirTab.set(shell.id, shell)
+    get().updateWorkbenchTabs(shell.ownerTabId, (prev) => {
+      if (shellsWaitingForTheirTab.get(shell.id)?.ownerTabId !== shell.ownerTabId) return prev
+      shellsWaitingForTheirTab.delete(shell.id)
+      return {
+        ...openTab(prev, {
+          kind: 'terminal',
+          id: shell.id,
+          cwd: shell.cwd,
+          title: shell.title ?? DEFAULT_TERMINAL_TITLE,
+          source: 'user'
+        }).set,
+        activeId: prev.activeId
+      }
+    })
+  },
+
   closeTerminalTab: (ptyId) => {
     closedTermPtys.add(ptyId)
     window.api.terminal.kill(ptyId)
@@ -1362,6 +1409,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   terminalExited: (ptyId) => {
     if (closedTermPtys.delete(ptyId)) return true
+    if (shellsWaitingForTheirTab.delete(ptyId)) return true
     const owner = terminalOwner(get(), ptyId)
     if (!owner) return false
     get().updateWorkbenchTabs(owner, (prev) => closeWbTab(prev, ptyId))
@@ -1476,9 +1524,10 @@ export function launchToStartAgain(launch: CreateTabOptions, landedIn: string): 
   const madeAWorktree =
     (launch.worktree !== undefined || launch.worktreeResourceId !== undefined) &&
     landedIn !== launch.cwd
+  const exact = launch.anyFreeWorktreeName ? { ...launch, anyFreeWorktreeName: undefined } : launch
   return madeAWorktree
-    ? { ...launch, cwd: landedIn, worktree: undefined, worktreeResourceId: undefined }
-    : launch
+    ? { ...exact, cwd: landedIn, worktree: undefined, worktreeResourceId: undefined }
+    : exact
 }
 
 export function keptTabsToClose(s: Pick<AppState, 'tabs' | 'sessions'>): Tab[] {

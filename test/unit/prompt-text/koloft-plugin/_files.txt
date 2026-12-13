@@ -1,3 +1,4 @@
 .claude-plugin/plugin.json
+koloft-prompt-quiet-turn-ends.md
 koloft-prompt.md
 skills/koloft/SKILL.md

@@ -171,13 +171,15 @@ export class AskSurfaces {
     followEachTurn(this.moments, {
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => false },
+      lastReplyOf: () => undefined,
       asks: () => this.asks,
       askBeforeAsksAreMade: () => {}
     })
     followEachState(this.moments, {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
-      nudge: { asked: () => {} },
+      nudge: { dialogOpened: () => {}, dialogClosed: () => {} },
+      replies: { turnStopped: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({
@@ -250,6 +252,8 @@ export class AskSurfaces {
         },
         delivering: () => false
       },
+      turnOver: (tabId) => this.runtime.turnOver(tabId),
+      ownerTookOver: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {

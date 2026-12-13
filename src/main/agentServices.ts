@@ -124,7 +124,7 @@ export interface KoloftStoredSessions {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string): string
+  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
   hookRegDir: string
 }
 
@@ -199,8 +199,13 @@ export interface KoloftSessions {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
-  projectPrompt(agent: BackendId, rules: string): string
-  projectPromptFile(agent: BackendId, folder: string, rules: string): string | undefined
+  projectPrompt(agent: BackendId, rules: string, quietTurnEnds?: boolean): string
+  projectPromptFile(
+    agent: BackendId,
+    folder: string,
+    rules: string,
+    quietTurnEnds?: boolean
+  ): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
