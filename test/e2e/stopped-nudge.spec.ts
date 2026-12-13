@@ -126,6 +126,61 @@ async function toldTwiceAndNotAgain(told: () => number, notedCount: () => number
 const doesATurnThatEndsAsUsual = (page: Page, tabId: string): Promise<void> =>
   typeInto(page, tabId, 'say hello\r')
 
+const KEYS_THAT_ANSWER_ITS_QUESTION: Record<BackendId, string[]> = {
+  claude: ['\x1b[B', '\x1b[B', 'just explain', '\r'],
+  codex: ['\t', 'just explain', '\r'],
+  agy: ['1']
+}
+
+const WHAT_SHOWS_ITS_QUESTION_ON_SCREEN: Record<BackendId, string | null> = {
+  claude: 'dialog on screen',
+  codex: null,
+  agy: 'Question 1/1:'
+}
+
+async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
+  page: Page,
+  env: E2EEnv,
+  tabId: string,
+  ws: string,
+  home: string,
+  backend: BackendId
+): Promise<void> {
+  const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+  const row = wsRows(page, ws).first()
+  const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
+  const questionsOnScreen = async (): Promise<number> => {
+    const shown = WHAT_SHOWS_ITS_QUESTION_ON_SCREEN[backend]
+    return shown === null ? 0 : (await terminalText(page, tabId)).split(shown).length - 1
+  }
+  const questionShownTimes = (n: number): Promise<void> =>
+    WHAT_SHOWS_ITS_QUESTION_ON_SCREEN[backend] === null
+      ? Promise.resolve()
+      : expect.poll(questionsOnScreen, { timeout: 30_000 }).toBe(n)
+
+  await doesATurnThatEndsAsUsual(page, tabId)
+  await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+  await questionShownTimes(1)
+  expect(nudgesSent()).toBe(1)
+  expect(timesToldToAsk(backend, home)).toBeGreaterThan(0)
+
+  for (const key of KEYS_THAT_ANSWER_ITS_QUESTION[backend]) {
+    await typeInto(page, tabId, key)
+    await page.waitForTimeout(KEYS_READ_APART_MS)
+  }
+  await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
+  await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
+  await questionShownTimes(2)
+
+  await typeInto(page, tabId, '\x1b')
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
+  expect(nudgesSent()).toBe(2)
+
+  await doesATurnThatEndsAsUsual(page, tabId)
+  await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
+}
+
 const WAITING_TO_IDLE_MS = 1_000
 const ASKING_TO_ASLEEP_MS = 8_000
 const RED_DOT = '.ws-tab-unread:not(.just-done)'
@@ -276,53 +331,7 @@ test.describe(() => {
         const page = await app.firstWindow()
         await waitBooted(page)
         const tabId = await startLocalTab(page, backend)
-        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
-        const row = wsRows(page, 'ws-a').first()
-        const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
-        await doesATurnThatEndsAsUsual(page, tabId)
-        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
-        if (backend === 'claude')
-          await expect
-            .poll(() => terminalText(page, tabId), { timeout: 15_000 })
-            .toContain('dialog on screen')
-        expect(nudgesSent()).toBe(1)
-        expect(timesToldToAsk(backend, env.home)).toBeGreaterThan(0)
-
-        const answerKeys =
-          backend === 'claude'
-            ? ['\x1b[B', '\x1b[B', 'just explain', '\r']
-            : backend === 'codex'
-              ? ['\t', 'just explain', '\r']
-              : ['1']
-        for (const key of answerKeys) {
-          await typeInto(page, tabId, key)
-          await page.waitForTimeout(KEYS_READ_APART_MS)
-        }
-        await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
-        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
-        if (backend === 'claude' || backend === 'agy')
-          await expect
-            .poll(
-              () =>
-                terminalText(page, tabId).then(
-                  (t) =>
-                    t.split(backend === 'claude' ? 'dialog on screen' : 'Question 1/1:').length - 1
-                ),
-              {
-                timeout: 15_000
-              }
-            )
-            .toBe(2)
-
-        await typeInto(page, tabId, '\x1b')
-        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-        await new Promise((r) =>
-          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
-        )
-        expect(nudgesSent()).toBe(2)
-
-        await doesATurnThatEndsAsUsual(page, tabId)
-        await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
+        await isNudgedAgainAfterAnAnswerButNotAfterEsc(page, env, tabId, 'ws-a', env.home, backend)
       } finally {
         await quitAndClose(app)
       }
@@ -599,47 +608,28 @@ test.describe(() => {
       }
     })
 
-  test('a agy session on another machine that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge until the owner speaks again', async ({
-    env
-  }) => {
-    nudgesAfter(env)
-    installOnTheMachine(env, 'agy')
-    const { app, page } = await launchWithRemote(env)
-    try {
-      asksWhenKoloftSpeaks(machineHome(env), 'agy')
-      const tabId = await startRemoteTab(page, env, 'agy')
-      const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
-      const row = wsRows(page, REMOTE_WS_NAME).first()
-      const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
-      await doesATurnThatEndsAsUsual(page, tabId)
-      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
-      await expect
-        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-        .toContain('Question 1/1:')
-      expect(nudgesSent()).toBe(1)
-
-      await typeInto(page, tabId, '1')
-      await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
-      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
-      await expect
-        .poll(() => terminalText(page, tabId).then((t) => t.split('Question 1/1:').length - 1), {
-          timeout: 30_000
-        })
-        .toBe(2)
-
-      await typeInto(page, tabId, '\x1b')
-      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-      await new Promise((r) =>
-        setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
-      )
-      expect(nudgesSent()).toBe(2)
-
-      await doesATurnThatEndsAsUsual(page, tabId)
-      await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(3)
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} session on another machine that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge until the owner speaks again`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        asksWhenKoloftSpeaks(machineHome(env), backend)
+        const tabId = await startRemoteTab(page, env, backend)
+        await isNudgedAgainAfterAnAnswerButNotAfterEsc(
+          page,
+          env,
+          tabId,
+          REMOTE_WS_NAME,
+          machineHome(env),
+          backend
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 })
 
 const stillRunsThereAfterKoloftQuits = (backend: BackendId): boolean =>
