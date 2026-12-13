@@ -63,6 +63,7 @@ import {
   type CodexWireLine
 } from './helpers/codex'
 import { openPluginPage } from './helpers/extensions'
+import { FAILING_TURN, holdTheFailingTurn, literally } from './helpers/failingTurn'
 import type { BackendId, DiscordSettings, SessionInfo } from '../../src/shared/types'
 import { agentSessionId, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { ownerSays } from '../../src/shared/agentGuide'
@@ -526,6 +527,67 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
           .slice(postedBefore)
           .filter((p) => p.includes(AWAY_DIGEST_OPENS) && !p.includes('ping after the digest'))
         expect(leaked).toEqual([])
+      } finally {
+        await quitAndClose(app)
+        await fake.close()
+        if (remote) killFakeRemote(env)
+      }
+    })
+
+  for (const [reported, remote] of [
+    ['claude', false],
+    ['codex', false],
+    ['agy', false],
+    ['claude', true],
+    ['codex', true],
+    ['agy', true]
+  ] as const)
+    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session whose turn stops on an error is told to the butler as stopped on an error, with the reason`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(REMOTE_ANSWER_CASE_MS)
+      const failing = FAILING_TURN[reported]
+      const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
+      if (remote) installFakeRemote(env)
+      if (reported === 'codex') {
+        if (remote) installCodexOnFakeRemote(env)
+        else installCodex(env)
+      }
+      if (reported === 'agy') {
+        installAgy(env)
+        if (remote) installRemoteAgy(env)
+        else trustInAgy(env, env.workspaces.a)
+      }
+      env.launchEnv.KOLOFT_AWAY_DIGEST_MS = String(AWAY_DIGEST_GATHERS_MS)
+      seedConductor(env, 'claude')
+      const fake = await startFakeDiscord(env)
+      const { app, page } = await connected(env, fake)
+      try {
+        if (remote) await addRemoteWorkspace(page, env)
+        if (reported === 'claude') await startSessionIn(page, workspace, { remote })
+        else await newSessionInWith(page, workspace, AGENT_NAME[reported])
+        const reportedSession = async (): Promise<SessionInfo | undefined> =>
+          (await page.evaluate(() => window.api.sessions.list())).find(
+            (s) => !s.overseer && s.alive && s.sessionId
+          )
+        if (reported === 'agy') {
+          await agyReady(page)
+          await runIn(page, centerTerm(page), 'hello')
+        }
+        await expect
+          .poll(async () => (await reportedSession())?.status, { timeout: 60_000 })
+          .toBe('waiting')
+        const reportedId = (await reportedSession())!.sessionId
+
+        holdTheFailingTurn(reported, remote ? machineHome(env) : env.home, remote)
+        await runIn(page, centerTerm(page), failing.line)
+        await expect
+          .poll(() => peerMessages(env).join('\n'), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+          .toMatch(
+            new RegExp(
+              `\\(session ${reportedId}, workspace ${workspace}\\) stopped on an error: "[^"]*${literally(failing.reason)}`
+            )
+          )
       } finally {
         await quitAndClose(app)
         await fake.close()
