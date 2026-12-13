@@ -745,6 +745,13 @@ function SidebarFloating({
     if (!menu) return null
     const { target } = menu
     const style = { left: menu.left, top: menu.top }
+    const box = {
+      className: 'menu',
+      role: 'menu',
+      style,
+      onMouseEnter: keepMenu,
+      onMouseLeave: scheduleClose
+    }
     if (target.kind === 'workspace') {
       const {
         named: namedMethods,
@@ -772,7 +779,7 @@ function SidebarFloating({
         (r) => r.workspace.path === target.wsPath && r.workspace.hasHistory
       )
       return (
-        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
+        <div {...box}>
           {!target.missing && (
             <>
               {namedMethods
@@ -847,7 +854,7 @@ function SidebarFloating({
     const ended = endedTabOf(row, storeTabs, sessions)
     if (ended) {
       return (
-        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
+        <div {...box}>
           <div
             className="mi"
             onClick={() => {
@@ -872,7 +879,7 @@ function SidebarFloating({
     }
     if (row.pending) {
       return (
-        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
+        <div {...box}>
           <div
             className="mi"
             onClick={() => {
@@ -887,7 +894,7 @@ function SidebarFloating({
     }
     if (row.running) {
       return (
-        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
+        <div {...box}>
           {revealOrCopyPath(target)}
           <div
             className="mi"
@@ -913,7 +920,7 @@ function SidebarFloating({
       )
     }
     return (
-      <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
+      <div {...box}>
         <div className="mi head">{relTime(row.mtime, Date.now())}</div>
         <div className="sep" />
         <div
@@ -959,6 +966,7 @@ function SidebarFloating({
     return (
       <div
         className="tbu-pop parked"
+        role="menu"
         style={{ left: parkedPop.left, top: parkedPop.top }}
         onClick={(e) => e.stopPropagation()}
       >

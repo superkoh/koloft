@@ -159,7 +159,7 @@ export function ButlerRow(): JSX.Element {
       {/* ADR-0013 */}
       {createPortal(
         menu && (
-          <div className="menu" style={{ left: menu.left, top: menu.top }}>
+          <div className="menu" role="menu" style={{ left: menu.left, top: menu.top }}>
             {menuItems}
           </div>
         ),

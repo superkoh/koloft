@@ -1763,6 +1763,11 @@ inferred, not checked.
   modal hovers while looking the same. In macOS Screen Sharing (RFB over TCP 5900),
   collapsing overlays plus full-window 120–160 Hz repaints made the remote pointer flicker
   and vanish whenever a blurred modal was open.
+- **A press on a disabled `<button>` fires `pointerdown` and `pointerup` but no
+  `mousedown`, `mouseup` or `click`**, so a `window` `click` listener never learns of
+  it. Measured 2026-12-13 (Electron 43.9.1, Chromium 150.0.7871.250, a hidden window,
+  a left press sent with `webContents.sendInputEvent`, capture listeners on `window`):
+  seen were `pointerdown` and `pointerup` on the button, nothing else.
 
 ## §25 React and zustand
 

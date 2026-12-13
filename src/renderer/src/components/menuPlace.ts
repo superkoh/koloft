@@ -4,19 +4,24 @@ const MENU_W = 190
 const MENU_ITEM_H = 31
 export const MENU_PAD_H = 10
 
+const OPEN_MENU_OR_ITS_TRIGGER = '[role="menu"], [aria-expanded="true"]'
+
 export function useDismissOnOutside(open: boolean, dismiss: (none: null) => void): void {
-  // PLATFORM§25
+  // PLATFORM§24 PLATFORM§25
   useLayoutEffect(() => {
     if (!open) return
     const close = (): void => dismiss(null)
+    const onPress = (e: PointerEvent): void => {
+      if (!(e.target as Element).closest(OPEN_MENU_OR_ITS_TRIGGER)) dismiss(null)
+    }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') dismiss(null)
     }
-    window.addEventListener('click', close)
+    window.addEventListener('pointerdown', onPress, true)
     window.addEventListener('blur', close)
     window.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('click', close)
+      window.removeEventListener('pointerdown', onPress, true)
       window.removeEventListener('blur', close)
       window.removeEventListener('keydown', onKey)
     }
