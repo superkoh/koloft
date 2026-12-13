@@ -675,7 +675,7 @@ runtimeDeps.heldTabs = () => {
   for (const h of ptyMgr.list()) if (h.util && h.alive && h.ownerTabId) held.add(h.ownerTabId)
   for (const s of allSessions())
     if (
-      discordBinding?.channelOfTab(s.tabId) ||
+      discordBinding()?.channelOfTab(s.tabId) ||
       roomOfTab(s.tabId) ||
       workspaceMgr?.isResident(s.sessionId) ||
       cronRunner?.holdsOpenRunThatClosesItself(s.tabId) ||
@@ -1331,14 +1331,9 @@ type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 type AwayDigest = ReturnType<typeof buildDigest>
 let butler: Butler | null = null
-let discordBinding: ReturnType<typeof buildDiscordBinding> | null = null
-let discordLink: ReturnType<typeof buildDiscordLink> | null = null
-let discordRelay: ReturnType<typeof buildDiscordRelay> | null = null
 let handOver: ReturnType<typeof buildHandOver> | null = null
 let sessionAsks: ReturnType<typeof buildSessionAsks> | null = null
 let awayDigest: AwayDigest | null = null
-let rooms: ReturnType<typeof buildRooms> | null = null
-let instructionCards: ReturnType<typeof buildInstructionCards> | null = null
 type SecretAsks = ReturnType<typeof buildSecretAsks>
 type OwnerAsk = Parameters<SecretAsks['ask']>[0]
 type SecretAnswer = Awaited<ReturnType<SecretAsks['ask']>>
@@ -1414,7 +1409,7 @@ async function withPastedPicturesOnItsMachine(
 }
 
 function syncAnswerable(): void {
-  const binding = discordBinding
+  const binding = discordBinding()
   if (!hookRegDir || !binding) return
   for (const s of allSessions()) {
     if (!s.alive) continue
@@ -1918,19 +1913,21 @@ const sessionDeps: SessionVerbDeps = {
   stop: killTabFromMain,
   answer: answerSession,
   undelivered: (callerTab, target, why) => {
-    const callerChannel = discordBinding?.channelOfTab(callerTab)
+    const callerChannel = discordBinding()?.channelOfTab(callerTab)
     const channelId =
-      callerChannel ?? (target.overseer ? discordBinding?.channel()?.channelId : undefined)
+      callerChannel ?? (target.overseer ? discordBinding()?.channel()?.channelId : undefined)
     const text = `Could not deliver to ${target.name}: ${why}`
     const butlerTab = callerChannel ? callerTab : butler?.liveTab()
-    if (channelId && discordRelay?.reaches(butlerTab ?? callerTab))
-      discordRelay.say(channelId, `⚠ ${text}`)
+    const relay = discordRelay()
+    if (channelId && relay?.reaches(butlerTab ?? callerTab)) relay.say(channelId, `⚠ ${text}`)
     else sendToRenderer(CH.toast.show, text)
     if (callerChannel)
       void handOver?.tell(butlerRecipient(), `[Koloft] ${text}`, discordMarks('plain'))
   },
   command: async (callerTab, target, text, tellCaller) =>
-    target.overseer && discordBinding?.channelOfTab(callerTab) && discordRelay?.reaches(callerTab)
+    target.overseer &&
+    discordBinding()?.channelOfTab(callerTab) &&
+    discordRelay()?.reaches(callerTab)
       ? commandIntoButler(text)
       : typeCommandInto(target, text, toCaller(tellCaller)),
   screen: screenOf,
@@ -2987,7 +2984,6 @@ app.whenReady().then(() => {
     rowsChanged: () => workspaceMgr?.refresh(),
     isButlerTab: (tabId) => !!butler?.isButlerTab(tabId)
   })
-  discordBinding = bindingNow
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
@@ -3104,7 +3100,6 @@ app.whenReady().then(() => {
       sendToRenderer(CH.toast.show, `Koloft could not post to #${name} in Discord: ${error}`)
     }
   })
-  discordLink = link
   const butlerNow = butler
   const roomsNow = buildRooms({
     link,
@@ -3113,7 +3108,6 @@ app.whenReady().then(() => {
     rooms: () => bindingNow.rooms(),
     save: (list) => bindingNow.saveRooms(list)
   })
-  rooms = roomsNow
   buildOldThreads({
     link,
     owner: () => bindingNow.owner(),
@@ -3127,7 +3121,7 @@ app.whenReady().then(() => {
   buildButlerTyping({
     link,
     channelOf: (tabId) =>
-      discordRelay?.reaches(tabId) && !discordRelay.quietTurn(tabId)
+      discordRelay()?.reaches(tabId) && !discordRelay()?.quietTurn(tabId)
         ? bindingNow.channelOfTab(tabId)
         : undefined,
     status: (tabId) => runtime.statusOf(tabId),
@@ -3175,7 +3169,7 @@ app.whenReady().then(() => {
       if (!channelId) return undefined
       const name =
         butlerSide(tabId) || roomOfTab(tabId)
-          ? (discordRelay?.askerName(tabId) ?? butlerNameNow())
+          ? (discordRelay()?.askerName(tabId) ?? butlerNameNow())
           : await secretAskerName(tabId)
       const messageId = (await link.card(channelId, card(name))).at(-1)
       return messageId ? { channelId, messageId, name } : undefined
@@ -3184,7 +3178,6 @@ app.whenReady().then(() => {
     respond: (i, body) => link.respond(i, body)
   })
   instructions.listen(instructionCardsNow)
-  instructionCards = instructionCardsNow
   buildInteractions({
     owner: () => bindingNow.owner(),
     submit: (i) => cards.submit(i),
@@ -3193,7 +3186,7 @@ app.whenReady().then(() => {
   const attachmentsDir = path.join(userData, 'discord-attachments')
   const handOverNow = messaging.handOver(tabState, asks)
   handOver = handOverNow
-  discordRelay = buildDiscordRelay({
+  buildDiscordRelay({
     ...tabState,
     asks,
     handOver: handOverNow,
@@ -3446,8 +3439,8 @@ app.whenReady().then(() => {
   powerMonitor.on('lock-screen', () => {
     presence.screenLocked()
     awayDigest?.marked()
-    discordRelay?.checkHeld()
-    instructionCards?.checkHeld()
+    discordRelay()?.checkHeld()
+    instructionCards()?.checkHeld()
   })
   powerMonitor.on('resume', () => void freshness?.sweep({ host: null }))
   // PLATFORM§3
@@ -3525,8 +3518,8 @@ app.on('before-quit', (e) => {
   for (const agent of startedAgents) agent.quitting()
   removeRemoteTabFilesNoLiveTabNeeds()
   stopScheduledTasks()
-  discordLink?.stop()
-  discordBinding?.flush()
+  stopDiscordLink()
+  discordBinding()?.flush()
   workspaceMgr?.dispose()
   flushLayout()
   flushSettings()
@@ -4030,8 +4023,9 @@ async function leftOnceRemovalsEnd(
 }
 
 function discordMarks(kind: 'quiet' | 'plain') {
-  if (!discordOn() || !discordRelay) return undefined
-  return kind === 'quiet' ? discordRelay.quietMarks() : discordRelay.plainMarks()
+  const relay = discordRelay()
+  if (!discordOn() || !relay) return undefined
+  return kind === 'quiet' ? relay.quietMarks() : relay.plainMarks()
 }
 
 function tellTheOwner(text: string): void {
@@ -4490,7 +4484,7 @@ function ownerIsWhere(): string {
 function askUnreadablySoon(tabId: string): void {
   if (!roomOfTab(tabId)) return
   if (runtime.statusOf(tabId) === 'approval' || runtime.awaitsInput(tabId))
-    discordRelay?.asksUnreadably(tabId)
+    discordRelay()?.asksUnreadably(tabId)
 }
 
 const touchedAt = new Map<string, number>()
@@ -4528,7 +4522,7 @@ const TOUCHED_BEFORE_LEAVING_WITHIN_MS = 30 * 60_000
 function ownerTouched(tabId: string): void {
   if (!backendIdOf(ptyMgr.get(tabId)?.kind)) return
   touchedAt.set(tabId, Date.now())
-  rooms?.handsOn(tabId)
+  discordRooms()?.handsOn(tabId)
 }
 
 function touchedBefore(left: number): string[] {
@@ -5631,6 +5625,11 @@ const {
   buildInstructionCards,
   buildInteractions,
   buildDiscordRelay,
+  discordBinding,
+  discordRelay,
+  discordRooms,
+  instructionCards,
+  stopDiscordLink,
   discordOn,
   startDiscord,
   followDiscordSwitch,
