@@ -880,26 +880,18 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const { ref, last } = args.value
   const found = await findRow(d, 'read', ref)
   if (!found.ok) return refused(found.error)
-  const { row, title } = found.value
+  const { row, title, live } = found.value
   const turns = await d.readTurns(row.id, last)
   const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
+  if (!live || !d.asking(live.tabId)) return answered(said)
   // CC§2
-  const asking = turns.at(-1)?.reply
-    ? undefined
-    : d.allSessions().find((s) => s.alive && s.sessionId === row.id && d.asking(s.tabId))
-  if (!asking) return answered(said)
-  return answered(
-    [
-      said,
-      '',
-      itsReplyMayBeOnlyOnItsScreen(title),
-      formatScreen(title, await d.screen(asking.tabId))
-    ].join('\n')
-  )
+  const screen = await d.screen(live.tabId)
+  if ('error' in screen) return answered(said)
+  return answered([said, '', asksWithWordsOnScreen(title), formatScreen(title, screen)].join('\n'))
 }
 
-function itsReplyMayBeOnlyOnItsScreen(name: string): string {
-  return `${name} is asking a question now, and what it said above the question may reach its transcript only once that is answered, so here is its screen too.`
+function asksWithWordsOnScreen(name: string): string {
+  return `${name} is asking a question now. Its screen shows the question and the words just above it.`
 }
 
 async function anySessionToClose(

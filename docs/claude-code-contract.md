@@ -855,12 +855,11 @@ Unless a bullet below says more, it is inferred, not checked.
   prompt asking for one word and then an `AskUserQuestion` about it, a second (local)
   session running `koloft session read <id> --last 2` 5, 35 and 75 s after the question
   showed, each read bracketed by a look at the machine's jsonl: held in 6 of 6 runs (the
-  file did not grow from the first read to the last), and in every held read the output had the owner's line and no
-  `assistant:` line; after Esc the same read showed the reply. So a read of a session that
-  asks, whose last turn has no reply, adds its screen (`readSession` in
-  `src/plugins/sessions/main/sessionVerbs.ts`); with that, 3 more runs were all held, and
-  each of their 9 reads showed the reply as a `● <word>` line in that screen, above the
-  question.
+  file did not grow from the first read to the last), and every held read had the owner's
+  line and no `assistant:` line; after Esc the same read showed the reply. The screen had
+  it all along: with `readSession` (`src/plugins/sessions/main/sessionVerbs.ts`) adding
+  the screen of an asking session, 3 more runs were all held, and each of their 9 reads
+  showed the reply as a `● <word>` line above the question.
 - **A Stop always ends a turn with lines of its own: no Stop comes twice, or after its
   turn has already ended.** Each Stop that runs a hook writes a `stop_hook_summary`
   record after its turn's records. Sweep of every main transcript on a dev Mac

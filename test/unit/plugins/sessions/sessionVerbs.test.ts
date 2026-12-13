@@ -2506,14 +2506,9 @@ describe('the butler’s view of sessions: every workspace', () => {
     )
   })
 
-  it('session read of a session asking a question adds its screen while its last turn has no reply, since the words above the question may not be in its transcript yet', async () => {
-    const replyNotWritten: Record<string, Turn[]> = {
-      ...turns,
-      'fix-id': [
-        ...turns['fix-id'],
-        { said: [{ who: 'owner', text: 'pick a word', at: 5 }], reply: '', at: 6 }
-      ]
-    }
+  it('session read of a session asking a question adds its screen after the turns, even when the turn already has a reply, since the words above the question may not be in its transcript yet', async () => {
+    const turnsRead =
+      'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
     const read = async (over: Partial<Conducting>): Promise<string> =>
       (
         await harness(live, {}, [], { ...conducting, ...over }).verb(
@@ -2521,13 +2516,10 @@ describe('the butler’s view of sessions: every workspace', () => {
           from('butler')
         )
       ).text
-    expect(await read({ turns: replyNotWritten, asking: ['fix'] })).toBe(
-      'owner: pick a word\n\nfix-login is asking a question now, and what it said above the question may reach its transcript only once that is answered, so here is its screen too.\nThe screen of fix-login right now:\n```\n$ ls\na.txt\n```'
-    )
-    expect(await read({ turns: replyNotWritten })).toBe('owner: pick a word')
-    expect(await read({ asking: ['fix'] })).toBe(
-      'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
-    )
+    const asking = await read({ asking: ['fix'] })
+    expect(asking.startsWith(`${turnsRead}\n\n`)).toBe(true)
+    expect(asking.endsWith('The screen of fix-login right now:\n```\n$ ls\na.txt\n```')).toBe(true)
+    expect(await read({})).toBe(turnsRead)
   })
 
   it('the butler finds an open Claude session by the name it was started under: the list shows the name, read takes it, and answer’s reply calls it by that name, not its title', async () => {
