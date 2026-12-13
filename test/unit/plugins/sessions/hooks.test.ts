@@ -29,7 +29,7 @@ import {
   noticeFile,
   noticeLine,
   saidFile,
-  SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
   sentWordsFile,
   sentWordsLine,
   seedHandedOverOwnerWords,
@@ -1011,9 +1011,9 @@ esac
     })
 
     // ADR-0028
-    it('Koloft keeps only its last notes per tab, so a message pushed out by later ones is flagged as not sent by Koloft and the newest still passes, in a Claude and a Codex tab alike', () => {
+    it('Koloft cuts its notes per tab back to the last ones once they pile up, so a message pushed out by later ones is flagged as not sent by Koloft and the newest still passes, in a Claude and a Codex tab alike', () => {
       prompt('tabKept', 'look but do not change')
-      for (let i = 0; i <= SENT_NOTES_KEPT_PER_TAB; i++)
+      for (let i = 0; i <= SENT_NOTES_TRIMMED_ONCE_PAST; i++)
         noteSent(regDir, 'tabKept', { id: `koloft-session-${i}` })
       const sentAs = (i: number): string =>
         reminder(
@@ -1021,13 +1021,14 @@ esac
           'UserPromptSubmit'
         )
       expect(sentAs(0).startsWith(NOT_SENT_BY_KOLOFT)).toBe(true)
-      expect(sentAs(SENT_NOTES_KEPT_PER_TAB)).toMatch(
+      expect(sentAs(SENT_NOTES_TRIMMED_ONCE_PAST)).toMatch(
         /^The user's latest message begins: «look but do not change»/
       )
 
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sent-kept-'))
       const words = (i: number): string => `${FROM_KOLOFT}go ${i}`
-      for (let i = 0; i <= SENT_NOTES_KEPT_PER_TAB; i++) noteSent(dir, 'tabC', { words: words(i) })
+      for (let i = 0; i <= SENT_NOTES_TRIMMED_ONCE_PAST; i++)
+        noteSent(dir, 'tabC', { words: words(i) })
       const codexFlags = (text: string): boolean => {
         const out = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
           input: JSON.stringify({
@@ -1044,7 +1045,7 @@ esac
         return out !== '' && reminder(out, 'UserPromptSubmit').startsWith(NOT_SENT_BY_KOLOFT)
       }
       expect(codexFlags(words(0))).toBe(true)
-      expect(codexFlags(words(SENT_NOTES_KEPT_PER_TAB))).toBe(false)
+      expect(codexFlags(words(SENT_NOTES_TRIMMED_ONCE_PAST))).toBe(false)
       fs.rmSync(dir, { recursive: true, force: true })
     })
 

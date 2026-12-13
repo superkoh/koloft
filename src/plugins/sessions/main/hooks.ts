@@ -5,6 +5,7 @@ import type { SentNote } from '@core/agent/sessionBackends'
 import { openingsKoloftMustHaveSent } from '@core/hookMoments'
 import {
   SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
   sentIdsFile,
   sentWordsFile,
   sentWordsLine
@@ -76,8 +77,10 @@ export function noteSent(regDir: string, tabId: string, note: SentNote): void {
     'id' in note
       ? [sentIdsFile(regDir, tabId), `${note.id}\n`]
       : [sentWordsFile(regDir, tabId), sentWordsLine(note.words)]
-  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
-  const kept = `${before}${line}`.split('\n').slice(0, -1).slice(-SENT_NOTES_KEPT_PER_TAB)
+  fs.appendFileSync(file, line)
+  const lines = fs.readFileSync(file, 'utf8').split('\n').slice(0, -1)
+  if (lines.length <= SENT_NOTES_TRIMMED_ONCE_PAST) return
+  const kept = lines.slice(-SENT_NOTES_KEPT_PER_TAB)
   fs.writeFileSync(`${file}.new`, kept.map((l) => `${l}\n`).join(''))
   fs.renameSync(`${file}.new`, file)
 }
