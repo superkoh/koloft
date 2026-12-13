@@ -12,7 +12,6 @@ import {
 } from './helpers/env'
 import { codexCalls, startCodex } from './helpers/codex'
 import { expectBranchGone } from './helpers/gitFixture'
-import { rowsWithSub } from './helpers/blackbox'
 import {
   centerTerm,
   gitInit,
@@ -215,7 +214,8 @@ test.describe('unexpected-exit sidebar context menu', () => {
       await page.keyboard.press('Enter')
       await expect(dlg).toHaveCount(0)
 
-      const row = rowsWithSub(page, 'ws-a', 'crashed-wt')
+      const row = wsRows(page, 'ws-a').first()
+      await expect(row.locator('.ws-tab-sub')).toHaveText('crashed-wt', { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
       await expect.poll(() => readCalls(env).length).toBe(1)
       const [first] = readCalls(env)
@@ -263,6 +263,8 @@ const PLAN_REASK_AGENTS = [
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       await runIn(page, centerTerm(page), '/plan Ship the exit menu')
     },
+    beforeRelaunch: (env: E2EEnv): void =>
+      fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), ''),
     plan: 'Ship the exit menu',
     told: (env: E2EEnv) => fileText(path.join(env.home, 'fake-claude-peer.jsonl'))
   },
@@ -309,6 +311,7 @@ test.describe('re-asking a closed plan approval after Koloft restarts', () => {
       }
 
       fs.rmSync(path.join(env.userData, 'inbox.json'), { force: true })
+      agent.beforeRelaunch?.(env)
 
       app = await launchApp(env)
       try {

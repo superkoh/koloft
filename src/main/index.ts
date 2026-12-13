@@ -1019,7 +1019,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
 
 async function sendFirstPromptAfterResume(tabId: string, prompt: string): Promise<void> {
   const startedAt = Date.now()
-  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
+  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, true))) return
   if (attention.outlivesKoloft(tabId) || !ptyMgr.get(tabId)?.alive) return
   const status = runtime.statusOf(tabId)
   if (
