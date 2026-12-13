@@ -241,13 +241,13 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     )
   })
 
-  it('a command or tool input is shown as code, so Markdown in it never hides, bolds or links a part of it, a line separator in it shows as its escape, and backticks in it cannot close the code', () => {
+  it('a command or tool input is shown as code, so Markdown in it never hides, bolds or links a part of it, a hidden line break in it shows by its name, and neither it nor the reason before it can close or open the code', () => {
     const fenceLines = (text: string): number =>
       text.split('\n').filter((l) => l.trimStart().startsWith('```')).length
     const command = 'a || b || c **d** [x.test](https://y.test) ```\necho `pwd`'
     const run = dialogText({ tool_name: 'Bash', tool_input: { command } })
     expect(run).toBe(
-      'Claude asks to run:\n```\na || b || c **d** [x.test](https://y.test) `\u200b`\u200b`\u200b\necho `\u200bpwd`\u200b\n```'
+      'Claude asks to run:\n```\na || b || c **d** [x.test](https://y.test) `\u200b`\u200b`\necho `pwd`\n```'
     )
     expect(fenceLines(run)).toBe(2)
     const input = dialogText({
@@ -255,9 +255,14 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       tool_input: { note: 'ok\u2028Allowed: yes\u2029\u0085' }
     })
     expect(input).toBe(
-      'Claude asks to use Note:\n```\n{"note":"ok\\u2028Allowed: yes\\u2029\\u0085"}\n```'
+      'Claude asks to use Note:\n```\n{"note":"ok<U+2028>Allowed: yes<U+2029><U+0085>"}\n```'
     )
-    expect(input).not.toMatch(/[\r\u0085\u2028\u2029]/)
+    const reasoned = codexDialog(
+      { id: 'r', command: 'rm -rf build', reason: 'tidy\n```' },
+      'Codex'
+    ).text
+    expect(reasoned).toBe('Codex asks to run (tidy `\u200b`\u200b`):\n```\nrm -rf build\n```')
+    expect(fenceLines(reasoned)).toBe(2)
   })
 
   it('a plan another agent waits on reads like Claude’s: the whole plan under "Approve this plan?", with Approve and Reject; with its text unread, it says where to read it', () => {
