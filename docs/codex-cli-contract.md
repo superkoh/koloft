@@ -667,7 +667,7 @@ archived afterwards.
 ## 7. Rechecking a CLI upgrade
 
 Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 0.163.0,
-0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0, 0.177.1 or 0.177.3. Koloft
+0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0, 0.177.1, 0.177.3 or 0.177.4. Koloft
 keeps the newest minor line rechecked here (`TESTED_CODEX_LINE` in
 `src/agents/codex/main/codexMinimum.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
 treats every version up to that line as verified (`verified` in
@@ -1609,6 +1609,47 @@ builds, stopped at a retirement question (§14). Koloft reads none of the footer
 is the catalog file built into every platform's binary, and the server list belongs to
 the account, not the machine, so a Linux app-server reached from a Mac TUI is inferred,
 not checked, to default to `gpt-6.3-astra` the same way.
+
+On 0.177.4 (2026-12-13, against 0.177.3; the native binary of each npm package
+(darwin-arm64), one throwaway `HOME` and `CODEX_HOME` per run): the release notes are
+empty, and the `gh` compare of `rust-v0.177.3...rust-v0.177.4` holds one change besides
+the version number, openai/codex#67501: a `thread/sample` call for composer predictions
+(`threadSource` feature `composer_predictions`) no longer carries the source turn's cyber
+access program, and the checks that refused such a call ("prediction source must match
+sample source", "access program is unavailable") are gone; the source turn keeps its
+program. No line of `src` calls `thread/sample` or names an access program, so no Koloft
+tab reaches it. Measured the same on both builds: the 68 `--help` pages of the 0.177.3
+entry's walk, byte-identical; `features list`, identical; `app-server
+generate-json-schema` (333 files) and with `--experimental` (495 files), every file
+identical. Real `codex exec --json` turns with the copied ChatGPT login (a dummy refresh
+token), asked to run `echo koloft-probe`, each cut at 240 s: with no model, 0.177.4 twice
+and 0.177.3 once, each wrote a `turn_context` naming `gpt-6.3-astra` with no `effort`
+key; in the second 0.177.4 run the model ran the command (a `command_execution` item in
+the `exec --json` stream; a `custom_tool_call`, its output and one `token_usage_record` in
+the rollout), and every one of the three, and one 0.177.4 run with `-m gpt-6.1-sol` (which
+also ran the command), then stopped at "Reconnecting... 1/5 (Selected model is at
+capacity. Please try a different model.)", the line issue #3277 (closed) was about. The
+real-Codex cases of the four real-CLI specs (`agent-tools-real-smoke`, `cron-real-smoke`,
+`conductor-ssh-lab`, `remote-ssh-lab`, `--grep [Cc]odex`, `--workers=1`, about 08:30–09:30
+UTC) on 0.177.4 passed 26 of 39 (one skipped: it needs a Playwright MCP install); 11 of
+the 12 reds waited 180 s for a reply whose rollout stops at the `token_count` after the
+prompt, and one (the child-agent `↻` case) found the row still working 15 s after the
+reply. The same 12 on 0.161.0 (the minimum, about 09:35–09:50 UTC, its default
+`gpt-6.1-terra`): 7 failed the same way, 5 passed; those 5 again on 0.177.4 (about
+09:50–10:11 UTC) passed 1. The `echo koloft-probe` prompt with `-m gpt-6.1-terra` while
+that rerun still used the same login: 0.177.4 got the capacity line three times (09:58,
+10:03, 10:11 UTC), 0.161.0 answered once (10:02, 17 s), 0.177.3 answered once (10:02,
+18 s) and got the line once (10:07). Then, with nothing else on the login, ten rounds
+from 10:15 UTC taking 0.177.3, 0.177.4 and 0.161.0 in turn, each run stopped at the first
+"at capacity" or after 120 s: 0.177.3 finished 1 of 10, 0.177.4 2 of 10, 0.161.0 2 of
+10 (7 of the 25 misses came after the model had already run the command). So with no
+other load 0.177.4 answered as often as the minimum and the build before it, and the
+reds follow OpenAI's capacity that hour on every build, not the upgrade; ten runs a build
+would not show a small difference between builds. Remote (§16): in
+the same run Koloft installed 0.177.4 on the Linux lab machine with npm (the Mac's
+version), and E-SSH-24 and E-SSH-58 (a stand-in model) and E-SSH-25 (the copied ChatGPT
+login: a turn, a shell command, the listing, and a resume after the tab closed) passed.
+`TESTED_CODEX_LINE` stays 0.173 (issues #3333, #3334).
 
 Still only on 0.153.4 or 0.159.3, and so inferred for 0.161+: section
 1's update-notice key (0.164.0 accepts the key, its effect was not watched), 2, 3 (the
