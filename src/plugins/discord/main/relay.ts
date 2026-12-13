@@ -103,6 +103,11 @@ type DiscordAnswer = 'message' | 'turn'
 
 type SendTo = (channelId: string) => Promise<void>
 
+interface QueuedCard {
+  channelId: string
+  stillAsked(): boolean
+}
+
 function slashTextOf(content: string): string | undefined {
   const text = content.trim()
   return text.startsWith('/') ? text : undefined
@@ -131,6 +136,7 @@ export class DiscordRelay {
   private unreadable = new Set<string>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sending = new Map<string, Promise<void>>()
+  private queuedCards = new Map<string, QueuedCard[]>()
   private heldCheck: ReturnType<typeof setInterval> | undefined
 
   constructor(private d: RelayDeps) {
@@ -209,6 +215,10 @@ export class DiscordRelay {
   roomOpened(tab: string): void {
     this.answersDiscord(tab, 'turn')
     this.held.delete(tab)
+    const askedIn = this.d.askChannelOf(tab)
+    const queued = this.queuedCards.get(tab) ?? []
+    const queuedStillAsks = queued.some((card) => card.channelId === askedIn && card.stillAsked())
+    if (this.d.asks.askNow(tab) && queuedStillAsks) return
     this.posted.delete(tab)
     this.unreadable.delete(tab)
     this.postOpenAsk(tab)
@@ -460,6 +470,8 @@ export class DiscordRelay {
     const before = this.sending.get(tab)
     if (!before && !sends.length) return post()
     this.shownNotSent.delete(tab)
+    const queued: QueuedCard = { channelId, stillAsked }
+    this.queuedCards.set(tab, [...(this.queuedCards.get(tab) ?? []), queued])
     this.cardsWaitFor(
       tab,
       sends
@@ -468,6 +480,9 @@ export class DiscordRelay {
           before ?? Promise.resolve()
         )
         .then(() => {
+          const left = (this.queuedCards.get(tab) ?? []).filter((card) => card !== queued)
+          if (left.length) this.queuedCards.set(tab, left)
+          else this.queuedCards.delete(tab)
           if (stillAsked()) post()
         })
     )
@@ -546,6 +561,7 @@ export class DiscordRelay {
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
     this.sending.delete(tab)
+    this.queuedCards.delete(tab)
   }
 
   // PLATFORM§39
