@@ -13,7 +13,10 @@ import { followEachState } from '../../src/plugins/sessions/main/sessionHooks'
 import { butlerFollowsEachTurn } from '../../src/plugins/butler/main/sessionHooks'
 import { cardEachQuestion } from '../../src/plugins/inbox/main/sessionHooks'
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
-import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
+import {
+  discordFollowsEachTurn,
+  whoNeedsTheAwayOwnerGetsARoom
+} from '../../src/plugins/discord/main/sessionHooks'
 
 function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
   moments: Moments
@@ -40,13 +43,11 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
         say('attention.stateChanged')(tabId, prev, next)
     }
   })
-  butlerFollowsEachTurn(moments, {
-    butler: () => null,
-    digest: () => ({ turnEnded: () => {}, prompted: () => {}, marked: say('digest.marked') }),
-    tookTheTurn: () => false,
-    startedByANudge: () => false,
-    butlerTabChanged: () => {}
-  })
+  butlerFollowsEachTurn(moments, { butler: () => null, butlerTabChanged: () => {} })
+  whoNeedsTheAwayOwnerGetsARoom(moments, () => ({
+    marked: say('awayRooms.marked'),
+    forget: () => {}
+  }))
   cardEachQuestion(moments, { asked: () => {}, rebound: () => {}, sync: say('inbox.sync') })
   followEachRun(
     moments,
@@ -151,10 +152,10 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     expect(calls).toEqual(['asks.dialogGone t1 true', 'buttons.check t1'])
   })
 
-  it('a turn over for good reaches slash commands; changed marks reach the away digest before the Inbox', () => {
+  it('a turn over for good reaches slash commands; changed marks reach the Inbox and the rooms opened for an away owner', () => {
     const { moments, calls } = wired()
     void moments.announce(TURN_OVER, { tabId: 't1', over: true })
     void moments.announce(ATTENTION_CHANGED, [])
-    expect(calls).toEqual(['slash.turnOver t1 true', 'digest.marked', 'inbox.sync'])
+    expect(calls).toEqual(['slash.turnOver t1 true', 'inbox.sync', 'awayRooms.marked'])
   })
 })

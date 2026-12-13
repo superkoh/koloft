@@ -383,8 +383,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
-  `KOLOFT_AWAY_DIGEST_MS` (how long the away digest gathers before it goes to the
-  butler), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and
@@ -433,7 +432,8 @@ The owner's step goes through your question tool (root AGENTS.md), one case at a
 the question, the outcomes as options. Only the questions of the butler and of the
 helpers in its folder reach the owner's Discord as cards in its channel
 (discord-flow), and those of a session with a room of its own as cards in that room
-(discord-real-smoke); any other session's question shows only at the Mac. To show the
+(discord-real-smoke); any other session's question shows only at the Mac while the owner
+is there, and gets that session a room once the owner is away (discord-flow). To show the
 owner a picture with the question, `koloft open <shot>` before asking, in the same turn:
 it reaches their Discord just before the card (discord-room-copies). After the
 owner answers, check their step in a log or file yourself.

@@ -432,11 +432,10 @@ to a yes-or-no flag, in the order of the list: `agentsThatSay(flag)` in
 all when no agent answers so. A flag states the agent's own fact, with a measured basis in
 its contract ledger.
 
-These are two of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
+This is one of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
 longer one about `koloft todo` itself, and exports the notice an old butler conversation gets,
-[Main-process parts](#main-process-parts)). The first
-adds a sentence to the part of the butler's prompt about the `koloft` command; the second
-ends a sentence of the butler's away digest:
+[Main-process parts](#main-process-parts)). It
+adds a sentence to the part of the butler's prompt about the `koloft` command:
 
 ```ts
 import type { TextBlock } from '@core/plugin'
@@ -445,8 +444,7 @@ const SORT_OUT_THE_TO_DOS =
   'When the owner asks you to sort out the to-dos, or what waits on them, run koloft todo and do what it prints.'
 
 export const TEXT: readonly TextBlock[] = [
-  { slot: 'owners-ai-koloft', text: ` ${SORT_OUT_THE_TO_DOS}` },
-  { slot: 'away-digest-more', text: '; koloft todo lists them all' }
+  { slot: 'owners-ai-koloft', text: ` ${SORT_OUT_THE_TO_DOS}` }
 ]
 ```
 
@@ -530,7 +528,6 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where a session reads the reply (its `koloft session answer`, whose reply says how to press the keys itself) |
 | slot | `session-close-refused-for-the-owners-ai` | Butler; the end of Sessions core's `koloft session close` refusal for the butler |
 | slot | `handover-from-the-owners-ai` | Butler; the paragraph of Sessions core's handover note that a session the butler started reads first |
-| slot | `away-digest-more` | Todo; the end of the away digest's "And N more" sentence |
 | slot | `todo-method-phone` | Discord; the half-sentence about the phone in `koloft todo`'s method |
 | slot | `route-worktree-picks` | GitHub; the picks ⌘P's routing prompt offers for a new worktree session (an issue number) |
 | slot | `koloft-help` | Sessions core; the guide that `koloft help` prints, the `koloft` skill holds and the `koloft` command carries as a file, with one slot for each other section in its order |
@@ -1005,8 +1002,8 @@ export const start: PluginStart<
 - `startPlugins(PLUGINS, PLUGIN_STARTS, core, deps)` calls each start once, in the order of the
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
-  calls. Sessions core's gives back `tookTheTurn`, which the butler's deps read
-  when a turn ends. It gives back two parts it builds first, as the app loads, because
+  calls. Sessions core's gives back `tookTheTurn`, which the app reads
+  to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because
   they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
   `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions
   set on the run state (`runtime`) and on the backends (`backendHooks`), which the start
@@ -1051,8 +1048,8 @@ export const start: PluginStart<
   switch changes; `writeAgentToolsSudoShims`, which it hands `startToolShim` for each
   agent tab's own tool-shim folder; and `sudoShimFilesForTheMachine`, the files it puts in
   the machine package, none while Passwords is off. The Butler's gives back
-  `buildButler` and `buildDigest`, which build its
-  `Butler` and `AwayDigest` once Electron is ready. Discord's gives back the `channels` it
+  `buildButler`, which builds its
+  `Butler` once Electron is ready. Discord's gives back the `channels` it
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
   which the app reads to hold a tab open, place a card and tell the attention marks a turn
   was taken on Discord, and one `BuildLater` for each of its parts built once Electron is
@@ -1085,8 +1082,8 @@ export const start: PluginStart<
   build a `HandOver` and a `WorkspaceManager` and
   only hand them back, as nothing in the start reads them; the app starts the
   `WorkspaceManager` itself, later in its ready code), Passwords and sign-in's `buildAsks` its `SecretAsks`, and the
-  Butler's `buildButler` and `buildDigest` its `Butler` and `AwayDigest`, and Discord's ten
-  its `DiscordBinding`, `DiscordLink`, `Rooms`, `OldThreads`, `ButlerTyping`, `AskButtons`,
+  Butler's `buildButler` its `Butler`, and Discord's eleven
+  its `DiscordBinding`, `DiscordLink`, `Rooms`, `AwayRooms`, `OldThreads`, `ButlerTyping`, `AskButtons`,
   `SecretCards`, `InstructionCards`, `Interactions` and `DiscordRelay`, each called on a
   line of its own among the parts of other plugins it needs or that need it; Workbench's `setUpBrowserPartition` and `setUpExtensions` and
   Browser control's `startRelay` are the same shape with nothing given back
@@ -1124,7 +1121,7 @@ no deps), the Inbox's `Inbox` and
 `KoloftInbox` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
 `InstructionAsks`, `HandOver` and `WorkspaceManager`, Passwords and sign-in's `SecretAsks`, the
-Butler's `Butler` and `AwayDigest` and Discord's ten parts built once Electron is ready
+Butler's `Butler` and Discord's eleven parts built once Electron is ready
 do. `src/main/index.ts` imports no plugin's `main/` file: the parts and helpers its own
 code still calls, it reads from what each start gives back ([Starting](#starting)), and
 their types it works out from `PluginStartDeps` and `PluginsStarted`. A part never imports another plugin

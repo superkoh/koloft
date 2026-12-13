@@ -1,4 +1,5 @@
 import {
+  ATTENTION_CHANGED,
   DIALOG_CLOSED,
   SESSION_BOUND,
   SESSION_STARTED,
@@ -111,6 +112,14 @@ export function discordFollowsEachTurn<Ask>(
   })
   moments.listen(plugin.id, TOOL_DONE, ({ tabId }) => void d.buttons()?.check(tabId))
   moments.listen(plugin.id, DIALOG_CLOSED, (tabId) => void d.buttons()?.check(tabId))
+}
+
+export function whoNeedsTheAwayOwnerGetsARoom(
+  moments: Moments,
+  awayRooms: MadeLater<{ marked(): void; forget(tabId: string): void }>
+): void {
+  moments.listen(plugin.id, ATTENTION_CHANGED, () => awayRooms()?.marked())
+  moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => awayRooms()?.forget(tabId))
 }
 
 export function closeRoomsOfEndedTabs(moments: Moments, d: EndedTabParts): void {

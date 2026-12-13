@@ -1,9 +1,9 @@
 import { answered, refused, type AgentReply, type Parsed } from '@core/command'
 import type { MadeLater, SessionStarted } from '@core/moment'
 import type { BuildLater, PluginStart } from '@core/pluginStart'
-import { quoteOf } from '@plugins/butler/api'
 import type { PlacedRow, Recipient, SlashCommands } from '@plugins/sessions/api'
 import { DISCORD_OFF } from '../shared/types'
+import { AwayRooms, type AwayRoomsDeps } from './awayRooms'
 import { DiscordBinding, type DiscordBindingDeps } from './binding'
 import { ButlerTyping, type ButlerTypingDeps } from './butlerTyping'
 import { AskButtons, type ButtonDeps } from './buttons'
@@ -29,6 +29,7 @@ import {
   closeRoomsOfEndedTabs,
   discordFollowsEachTurn,
   giveEachStartedSessionARoom,
+  whoNeedsTheAwayOwnerGetsARoom,
   withoutTheRelayTag
 } from './sessionHooks'
 import { setupStatusText } from './setupSteps'
@@ -53,6 +54,11 @@ const SET_UP_DISCORD_HOW =
   '(Koloft: run koloft discord setup and follow those steps, then close yourself with koloft session close.)'
 const NO_CHANNEL_BOUND = 'No Discord channel is bound.'
 const LAST_WORDS_QUOTED = 600
+
+function quoteOf(text: string, chars: number): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > chars ? `${line.slice(0, chars)}…` : line
+}
 
 export interface DiscordStartDeps {
   butlerSide(tabId: string): boolean
@@ -82,6 +88,7 @@ export interface DiscordStartDeps {
   findRow(ref: string): Promise<Parsed<PlacedRow>>
   backendOf(tabId: string): RoomSubject['backend'] | undefined
   nameOf(tabId: string, backend: RoomSubject['backend']): string
+  workspaceOf(tabId: string): string | undefined
   turns(key: string, n: number): Promise<{ reply: string }[]>
   status: RelayDeps['status']
   asksTheOwner(tabId: string): boolean
@@ -107,6 +114,10 @@ export const start: PluginStart<
     buildDiscordBinding: BuildLater<DiscordBindingDeps, DiscordBinding>
     buildDiscordLink: BuildLater<LinkBuildDeps, DiscordLink>
     buildRooms: BuildLater<Omit<RoomDeps, 'on'>, Rooms>
+    buildAwayRooms: BuildLater<
+      Omit<AwayRoomsDeps, 'reachable' | 'butlerSide' | 'inRoom' | 'openRoom' | 'sayInLobby'>,
+      AwayRooms
+    >
     buildOldThreads: BuildLater<OldThreadDeps, OldThreads>
     buildButlerTyping: BuildLater<ButlerTypingDeps, ButlerTyping>
     buildAskButtons: BuildLater<ButtonDeps, AskButtons>
@@ -135,6 +146,7 @@ export const start: PluginStart<
   let relay: DiscordRelay | null = null
   let typing: ButlerTyping | null = null
   let rooms: Rooms | null = null
+  let awayRooms: AwayRooms | null = null
   let oldThreads: OldThreads | null = null
   let buttons: AskButtons | null = null
   let secretCards: SecretCards | null = null
@@ -341,6 +353,21 @@ export const start: PluginStart<
     return threadId && roomLink(threadId)
   }
 
+  async function openRoomOfTab(tabId: string): Promise<string> {
+    const backend = d.backendOf(tabId)
+    if (!rooms || !backend) throw new Error(d.stillStarting)
+    const key = rooms.keyOf(tabId)
+    const workspace = d.workspaceOf(tabId)
+    const subject: RoomSubject = {
+      tabId,
+      name: d.nameOf(tabId, backend),
+      backend,
+      ...(key && { key }),
+      ...(workspace && { workspace })
+    }
+    return rooms.open(subject, (threadId) => showWhereItIs(threadId, subject))
+  }
+
   function butlerDestination(): Destination {
     return {
       ...d.butlerRecipient(),
@@ -372,6 +399,7 @@ export const start: PluginStart<
     buttons: buttonsBuilt,
     askChannelOf: channels.askChannelOf
   })
+  whoNeedsTheAwayOwnerGetsARoom(moments, () => awayRooms)
   closeRoomsOfEndedTabs(moments, {
     typing: typingBuilt,
     relay: relayBuilt,
@@ -457,6 +485,18 @@ export const start: PluginStart<
       return link
     },
     buildRooms: (deps) => (rooms = new Rooms({ ...deps, on: discordOn })),
+    buildAwayRooms: (deps) =>
+      (awayRooms = new AwayRooms({
+        ...deps,
+        reachable: () => discordConnected && !!binding?.channel(),
+        butlerSide: d.butlerSide,
+        inRoom: (tabId) => !!channels.roomOf(tabId),
+        openRoom: openRoomOfTab,
+        sayInLobby: (text) => {
+          const lobby = binding?.channel()?.channelId
+          if (lobby) relay?.say(lobby, text)
+        }
+      })),
     buildOldThreads: (deps) => (oldThreads = new OldThreads(deps)),
     buildButlerTyping: (deps) => (typing = new ButlerTyping(deps)),
     buildAskButtons: (deps) => (buttons = new AskButtons(deps)),
