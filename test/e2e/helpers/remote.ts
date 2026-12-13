@@ -31,6 +31,7 @@ import {
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
 } from '../../../src/main/remote/playwrightCli'
 import type { BackendId } from '../../../src/shared/types'
+import type { AgentHeartbeat } from '../../../src/core/agent/agentsMain'
 import { identityOf } from '../../../src/shared/sessionBackend'
 
 export const REMOTE_HOST = 'devbox'
@@ -98,6 +99,10 @@ export function sshCommands(env: E2EEnv, phase: 'start' | 'end' = 'start'): stri
   return sshCalls(env)
     .filter((c) => c.phase === phase)
     .map((c) => remoteCommandText(c.argv))
+}
+
+export function heartbeatsAnsweredAsking(env: E2EEnv, piece: AgentHeartbeat): number {
+  return sshCommands(env, 'end').filter((c) => c.includes(piece.shell)).length
 }
 
 export function tabScriptAttaches(env: E2EEnv): number {

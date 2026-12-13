@@ -9,8 +9,9 @@ import {
   oneShotAgyHome,
   quotaAModelDrawsOn
 } from './agyAccounts'
-import { ownersGeminiDir } from './agyStore'
-import { mirrorAgyGemini } from './agyMirror'
+import { relistWhenSessionNamesChange } from '@agents/kit/main/sessionNamesOnTheMachine'
+import { AGY_HISTORY_STORE, ownersGeminiDir } from './agyStore'
+import { agyConversationNamesHeartbeat, mirrorAgyGemini } from './agyMirror'
 import { agyCatalog } from './agyCatalog'
 import { agyTools } from './agyShim'
 import { agyMachinePackage } from './agyMachinePackage'
@@ -60,7 +61,7 @@ export const start: StartAgent = (koloft) => {
       catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget),
       tools: agyTools,
       machinePackage: agyMachinePackage,
-      heartbeat: null,
+      heartbeat: agyConversationNamesHeartbeat,
       accounts: accounts.accounts,
       usage: agyUsage(
         () => sessions,
@@ -72,7 +73,11 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      heartbeatAnswered: () => {}
+      heartbeatAnswered: relistWhenSessionNamesChange({
+        heartbeat: agyConversationNamesHeartbeat,
+        settleMs: AGY_HISTORY_STORE.settleMs,
+        relist: async (host) => (await sessions?.relistMachine(host)) ?? true
+      })
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {
