@@ -7390,9 +7390,14 @@ A model the account lacks moves on too: `--model sonnet --effort low --fallback-
 haiku` against a 404 `not_found_error` for sonnet answers from haiku at 0.07 s (0.4 s on
 2.1.293), one request each, and the `issue with the selected model` line is never
 printed. The effort CC hands the fallback is its own choice per model: haiku 5.5 got
-`output_config.effort`, while `--model claude-3-5-haiku-20241022 --effort max` sent
-neither `thinking` nor `output_config`. A custom endpoint whose `ANTHROPIC_DEFAULT_HAIKU_MODEL`
-is the main model makes the fallback the same model: the last table row, no refusal.
+the main run's `output_config.effort` (`low`, and `max` after `--model opus --effort
+max`), while `--model claude-3-5-haiku-20241022 --effort max` sent neither `thinking`
+nor `output_config`; whether the real API takes `max` on haiku is inferred, not checked.
+A custom endpoint (`ANTHROPIC_AUTH_TOKEN`, and `ANTHROPIC_MODEL` and every
+`ANTHROPIC_DEFAULT_*_MODEL` set to one made-up name, as Koloft sets them for an
+endpoint with a model) with `--model sonnet --effort low --fallback-model haiku`, on
+2.1.346 and 2.1.293: a free model answers at once (stderr only the unknown-model notes),
+a busy one is retried silently for 20 s with no refusal of the same model twice.
 
 Koloft dependents: `CLAUDE_ONE_SHOT` in `src/agents/claude/main/claudeCatalog.ts` passes
 `--fallback-model` with the model every account takes, unless it already runs on that
