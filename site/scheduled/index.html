@@ -352,6 +352,10 @@
           </li>
           <li>closing it would lose a change that is not committed, or a commit</li>
           <li>a file in its Workbench is not saved</li>
+          <li>
+            its turn stopped on an error (see <code>Turn failed</code> below). It stays open until
+            you close it, its agent quits, or a later turn in it goes well and it closes as usual
+          </li>
         </ul>
         <p>
           History, at the bottom of the window, lists every job's runs, newest first (<code
@@ -419,6 +423,15 @@
                 </td>
               </tr>
               <tr>
+                <td>Turn failed: <i>why</i></td>
+                <td>
+                  The run's turn stopped on an error, such as a rate limit, and the run is still
+                  open. The line ends with the error, and its dot is red. A Close it run is not
+                  closed, and a message pops up: "⏰ <i>name</i> stopped on an error and was not
+                  closed: …".
+                </td>
+              </tr>
+              <tr>
                 <td>Closed by you</td>
                 <td>
                   You closed the run yourself. The line then ends with
@@ -483,6 +496,14 @@
         <p>
           When a run is missed or skipped more than once in a row, the line says how many times,
           such as "Missed 3 times — Koloft was closed or asleep".
+        </p>
+        <p>
+          Sometimes a Close it run's turn is over, but it cannot close: for example, closing it
+          would lose a change or a commit, or a session it started has stopped but is still open.
+          Then, about five seconds later, Koloft sends the run a message. The message says what
+          keeps the run open, and tells the run to ask you what to do, unless the task says not to
+          ask. This works for all three agents, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
         </p>
         <p>
           If you quit Koloft while a run that had started working is open and awake (not asleep),

@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { BackendId, SessionStatus } from '@shared/types'
 
-import type { Turn } from '@shared/turns'
+import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
 import { safeDownloadName } from '@shared/downloadName'
 import { errorText } from '@core/errorText'
@@ -94,6 +94,8 @@ export interface RelayDeps {
   withButtons(tabId: string, askId: string, view: DialogView, card: Card): Card
   askPlaced(card: Card, at: PlacedAsk | undefined): void
   handOver: Pick<HandOver, 'hand' | 'delivering'>
+  turnOver(tabId: string): boolean
+  ownerTookOver(tabId: string): void
   attachmentsDir: string
 }
 
@@ -114,6 +116,10 @@ function slashTextOf(content: string): string | undefined {
 function withoutOne(texts: string[], text: string): string[] {
   const i = texts.indexOf(text)
   return i < 0 ? texts : [...texts.slice(0, i), ...texts.slice(i + 1)]
+}
+
+function failedTurnDiscordText(turn: Turn): string {
+  return formatFailedTurnReply(turn, '⚠ Turn failed')
 }
 
 export class DiscordRelay {
@@ -155,12 +161,18 @@ export class DiscordRelay {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
   }
 
+  private answersAnAsk(tab: string): boolean {
+    return this.d.status(tab) === 'approval' || this.d.awaitsInput(tab) || !!this.d.asks.askNow(tab)
+  }
+
   private answerMarks(answer: DiscordAnswer): HandingMarks {
     let before: DiscordAnswer | undefined
     let set: DiscordAnswer | undefined
     let turnsEnded = 0
+    let startsATurn = false
     return {
       handing: (tab) => {
+        startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
         set = this.answering.get(tab)
@@ -171,6 +183,9 @@ export class DiscordRelay {
         const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
         if (before && !turnUsedUp) this.answering.set(tab, before)
         else this.answering.delete(tab)
+      },
+      handed: (tab) => {
+        if (startsATurn) this.d.ownerTookOver(tab)
       }
     }
   }
@@ -374,9 +389,19 @@ export class DiscordRelay {
       else left.splice(i, 1)
     }
     this.quietTexts.set(tabId, left)
-    if (quiet || onlyAnsweredANudge) return
+    if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
-    if (channelId && reaches && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (!channelId || !reaches) return
+    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    const copies = this.sending.get(tabId)
+    if (!copies) return this.say(channelId, turn.reply)
+    this.cardsWaitFor(
+      tabId,
+      copies.then(() => {
+        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
+      })
+    )
   }
 
   askerName(tab: string): string {

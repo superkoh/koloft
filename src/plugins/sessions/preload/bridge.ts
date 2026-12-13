@@ -14,7 +14,7 @@ import type {
   SessionSearchHits,
   WorktreeInfo
 } from '@shared/types'
-import { CHANNELS, type InstructionsSaveResult } from '../shared/ipc'
+import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
 
 export interface SessionsBridge {
@@ -30,7 +30,7 @@ export interface SessionsBridge {
     resume(req: SessionResumeRequest): Promise<SessionResumeResult>
     archive(id: string): Promise<boolean>
     setResident(id: string, on: boolean): void
-    forceClose(id: string): Promise<{ ok: boolean }>
+    forceClose(id: string): Promise<ForceCloseResult>
     closingLoses(id: string, tabId: string): Promise<string[]>
     closeFully(id: string, tabId: string): Promise<void>
     // CC§2
