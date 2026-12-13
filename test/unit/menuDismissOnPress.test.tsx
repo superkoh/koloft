@@ -8,22 +8,27 @@ afterEach(cleanup)
 
 function Page() {
   const [open, setOpen] = useState<true | null>(true)
-  useDismissOnOutside(!!open, setOpen)
+  useDismissOnOutside(!!open, setOpen, 'sort')
   return (
     <>
-      <button aria-expanded={!!open} onClick={() => setOpen(open ? null : true)}>
+      <button data-menu="sort" onClick={() => setOpen(open ? null : true)}>
         Sort
       </button>
       {open && (
-        <div role="menu" aria-label="Sort menu">
+        <div role="menu" aria-label="Sort menu" data-menu="sort">
           <div className="mi">Newest</div>
         </div>
       )}
-      <button onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-        Fold
-      </button>
-      <button aria-expanded disabled>
+      <button data-menu="sort" disabled>
         More
+      </button>
+      <button
+        aria-expanded
+        data-menu="usage"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        Usage
       </button>
       <div>Row</div>
     </>
@@ -39,13 +44,13 @@ describe('a menu kept by useDismissOnOutside closes on any press outside it, bef
     expect(menuShown()).toBe(false)
   })
 
-  it('a press on a control that stops its own press and click closes it', () => {
+  it('a press on another pop-up’s trigger, which stops its own press and click, closes it', () => {
     render(<Page />)
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Fold' }))
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Usage' }))
     expect(menuShown()).toBe(false)
   })
 
-  it('a press on a disabled trigger, which gets no click, closes it', () => {
+  it('a press on its own trigger while disabled, which gets no click, closes it', () => {
     render(<Page />)
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }))
     expect(menuShown()).toBe(false)

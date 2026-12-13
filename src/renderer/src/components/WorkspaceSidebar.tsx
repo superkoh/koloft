@@ -106,6 +106,9 @@ const SMALLEST_MEMORY_SHOWN_GB = 0.05
 const SLOWED_TITLE =
   'Memory is critical: the builds and tests this session runs are slowed until you open it. The agent itself is not slowed.'
 
+const ROW_MENU = 'sidebar-row'
+const PARKED_CARD = 'sidebar-parked'
+
 const gbLabel = (bytes: number): string => `≈${(bytes / GIB).toFixed(1)} GB`
 
 function memoryShown(machine: MachineState | null, tabId: string | undefined): string | undefined {
@@ -342,6 +345,7 @@ const SessionRowView = memo(function SessionRowView({
             className={'ws-tab-parked' + (badgeRunning ? ' bg-run' : '')}
             title={badgeLines}
             aria-label={badgeHeading}
+            data-menu={PARKED_CARD}
             onClick={(e) => actions.openParked(e, id)}
           >
             {badgeText}
@@ -576,8 +580,8 @@ function SidebarFloating({
     if (sidebarHidden) closeAll()
   }, [sidebarHidden])
 
-  useDismissOnOutside(!!menu, setMenu)
-  useDismissOnOutside(!!parkedPop, setParkedPop)
+  useDismissOnOutside(!!menu, setMenu, ROW_MENU)
+  useDismissOnOutside(!!parkedPop, setParkedPop, PARKED_CARD)
 
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
@@ -745,13 +749,6 @@ function SidebarFloating({
     if (!menu) return null
     const { target } = menu
     const style = { left: menu.left, top: menu.top }
-    const box = {
-      className: 'menu',
-      role: 'menu',
-      style,
-      onMouseEnter: keepMenu,
-      onMouseLeave: scheduleClose
-    }
     if (target.kind === 'workspace') {
       const {
         named: namedMethods,
@@ -779,7 +776,7 @@ function SidebarFloating({
         (r) => r.workspace.path === target.wsPath && r.workspace.hasHistory
       )
       return (
-        <div {...box}>
+        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
           {!target.missing && (
             <>
               {namedMethods
@@ -854,7 +851,7 @@ function SidebarFloating({
     const ended = endedTabOf(row, storeTabs, sessions)
     if (ended) {
       return (
-        <div {...box}>
+        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
           <div
             className="mi"
             onClick={() => {
@@ -879,7 +876,7 @@ function SidebarFloating({
     }
     if (row.pending) {
       return (
-        <div {...box}>
+        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
           <div
             className="mi"
             onClick={() => {
@@ -894,7 +891,7 @@ function SidebarFloating({
     }
     if (row.running) {
       return (
-        <div {...box}>
+        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
           {revealOrCopyPath(target)}
           <div
             className="mi"
@@ -920,7 +917,7 @@ function SidebarFloating({
       )
     }
     return (
-      <div {...box}>
+      <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
         <div className="mi head">{relTime(row.mtime, Date.now())}</div>
         <div className="sep" />
         <div
@@ -966,7 +963,7 @@ function SidebarFloating({
     return (
       <div
         className="tbu-pop parked"
-        role="menu"
+        data-menu={PARKED_CARD}
         style={{ left: parkedPop.left, top: parkedPop.top }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1041,7 +1038,9 @@ function SidebarFloating({
 
   return (
     <>
-      {renderMenu()}
+      <div data-menu={ROW_MENU} style={{ display: 'contents' }}>
+        {renderMenu()}
+      </div>
       {renderFresh()}
       {renderParked()}
     </>

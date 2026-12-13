@@ -38,6 +38,8 @@ import { useDismissOnOutside } from '@renderer/components/menuPlace'
 import { INBOX_PAGE } from '../plugin'
 import './inbox.css'
 
+const INBOX_MENU = 'inbox'
+
 const TAB_NAME: Record<InboxState, string> = {
   'needs-you': 'Needs you',
   'in-progress': 'In progress',
@@ -219,7 +221,7 @@ export function InboxPage(): JSX.Element {
     return () => clearInterval(t)
   }, [waiting])
 
-  useDismissOnOutside(!!menu, setMenu)
+  useDismissOnOutside(!!menu, setMenu, INBOX_MENU)
 
   const minute = Math.floor(now / CLOCK_TICK_MS)
   const { counts, facets, list, keys } = useMemo(() => {
@@ -332,7 +334,7 @@ export function InboxPage(): JSX.Element {
       <span className="ibx-fwrap" key={name} onClick={(e) => e.stopPropagation()}>
         <button
           className={'ibx-pill' + (v ? ' on' : '') + (open ? ' open' : '')}
-          aria-expanded={open}
+          data-menu={INBOX_MENU}
           onClick={() => setMenu(open ? null : { kind: 'filter', name })}
         >
           <span className="fk">{label}</span>
@@ -352,7 +354,7 @@ export function InboxPage(): JSX.Element {
           )}
         </button>
         {open && (
-          <div className="ibx-pop" role="menu">
+          <div className="ibx-pop" data-menu={INBOX_MENU}>
             <div className={'ibx-opt' + (v ? '' : ' cur')} onClick={() => set(undefined)}>
               <span>All</span>
               <b>{opts.reduce((n, o) => n + o.n, 0)}</b>
@@ -418,7 +420,7 @@ export function InboxPage(): JSX.Element {
                   'ibx-pill' + (tab === 'closed' ? ' dis' : '') + (sortOpen ? ' open' : '')
                 }
                 title={tab === 'closed' ? 'Done is always newest first' : undefined}
-                aria-expanded={sortOpen}
+                data-menu={INBOX_MENU}
                 onClick={() =>
                   tab !== 'closed' && setMenu(sortOpen ? null : { kind: 'filter', name: 'sort' })
                 }
@@ -430,7 +432,7 @@ export function InboxPage(): JSX.Element {
                 <span className="fcaret" />
               </button>
               {sortOpen && (
-                <div className="ibx-pop" role="menu">
+                <div className="ibx-pop" data-menu={INBOX_MENU}>
                   {SORTS.map(([v, l, d]) => (
                     <div
                       key={v}
@@ -548,7 +550,7 @@ function Head({
       </div>
       <button
         className={'ibx-dots' + (open ? ' on' : '')}
-        aria-expanded={open}
+        data-menu={INBOX_MENU}
         onClick={(e) => {
           e.stopPropagation()
           setMenu(open ? null : { kind: 'level', card: card.id })
@@ -557,7 +559,7 @@ function Head({
         ⋯
       </button>
       {open && (
-        <div className="ibx-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+        <div className="ibx-menu" data-menu={INBOX_MENU} onClick={(e) => e.stopPropagation()}>
           {INBOX_LEVELS.map((l) => (
             <div
               key={l}
@@ -889,7 +891,7 @@ function Card({
           <button
             className="ibx-btn"
             disabled={!ready}
-            aria-expanded={moreOpen}
+            data-menu={INBOX_MENU}
             onClick={(e) => {
               stop(e)
               setMenu(moreOpen ? null : { kind: 'more', card: card.id })
@@ -900,7 +902,7 @@ function Card({
         )}
         {[...out].reverse().map(button)}
         {moreOpen && (
-          <div className="ibx-menu up" role="menu" onClick={stop}>
+          <div className="ibx-menu up" data-menu={INBOX_MENU} onClick={stop}>
             {more.map((a) => (
               <div
                 key={a.id}

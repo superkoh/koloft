@@ -62,7 +62,7 @@ export function ButlerRow(): JSX.Element {
   const opened = useButler((s) => s.openedTab)
   const askToSetUp = (): void => useButler.setState({ setUpAsked: true })
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null)
-  useDismissOnOutside(!!menu, setMenu)
+  useDismissOnOutside(!!menu, setMenu, 'butler-row')
 
   const tabId = butlerTabOf(sessions, opened, tabs)
   const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
@@ -159,7 +159,7 @@ export function ButlerRow(): JSX.Element {
       {/* ADR-0013 */}
       {createPortal(
         menu && (
-          <div className="menu" role="menu" style={{ left: menu.left, top: menu.top }}>
+          <div className="menu" data-menu="butler-row" style={{ left: menu.left, top: menu.top }}>
             {menuItems}
           </div>
         ),

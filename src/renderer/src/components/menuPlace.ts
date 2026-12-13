@@ -4,15 +4,18 @@ const MENU_W = 190
 const MENU_ITEM_H = 31
 export const MENU_PAD_H = 10
 
-const LEFT_TO_ITS_OWN_CLICK = '[role="menu"], [aria-expanded="true"]:not(:disabled)'
-
-export function useDismissOnOutside(open: boolean, dismiss: (none: null) => void): void {
+export function useDismissOnOutside(
+  open: boolean,
+  dismiss: (none: null) => void,
+  menuName: string
+): void {
   // PLATFORM§24 PLATFORM§25
   useLayoutEffect(() => {
     if (!open) return
     const close = (): void => dismiss(null)
+    const leftToItsOwnClick = `[data-menu="${menuName}"]:not(:disabled)`
     const onPress = (e: PointerEvent): void => {
-      if (!(e.target as Element).closest(LEFT_TO_ITS_OWN_CLICK)) dismiss(null)
+      if (!(e.target as Element).closest(leftToItsOwnClick)) dismiss(null)
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') dismiss(null)
@@ -27,7 +30,7 @@ export function useDismissOnOutside(open: boolean, dismiss: (none: null) => void
       window.removeEventListener('blur', close)
       window.removeEventListener('keydown', onKey)
     }
-  }, [open, dismiss])
+  }, [open, dismiss, menuName])
 }
 
 export function menuPosFor(el: HTMLElement, itemCount: number): { left: number; top: number } {
