@@ -69,15 +69,19 @@ import {
   agyTokenFile,
   agyTrustsFolder,
   anyAccountHomeTrusts,
+  readableOwnersSkills,
   mergeAgyHooks,
   mergeAgySettings,
   mergedAgyHooks,
   mergedAgySettings,
   ownersPlaywrightMcp,
+  ownersSkillsHere,
   ownersTitleCommand,
   prepareAgyHome,
+  skillsListNaming,
   titleCommandIn,
-  trustsIn
+  trustsIn,
+  writeSkillsList
 } from './agyAccounts'
 import { readJson } from '../../../main/jsonDrops'
 import type { StatuslinePaths } from '../../../main/statuslineParts'
@@ -1032,6 +1036,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     prepareAgyHome(pick.home, gemini)
     // AGY§31
     this.deps.keepSkillsIn(path.join(pick.home, AGY_SKILLS), !!agent)
+    const ownersSkills = ownersSkillsHere(gemini)
+    writeSkillsList(pick.home, ownersSkills)
     // ADR-0026 AGY§5
     const trust = [cwd, workspace].filter((d, i, all) => all.indexOf(d) === i)
     const koloftWorktreeOfTrustedWorkspace = (): boolean =>
@@ -1052,7 +1058,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       playwrightServers: ownersPlaywrightMcp(gemini),
       workbenchBrowser: !!endpoint,
       // AGY§26
-      foldersToReadWithoutAsking: [everyTabsPlaywrightOutputRealPath()]
+      foldersToReadWithoutAsking: [
+        everyTabsPlaywrightOutputRealPath(),
+        ...readableOwnersSkills(ownersSkills)
+      ]
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
@@ -1199,7 +1208,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       playwrightServers: [],
       workbenchBrowser: false,
       // AGY§26
-      foldersToReadWithoutAsking: [`${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`]
+      foldersToReadWithoutAsking: [
+        `${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`,
+        ...readableOwnersSkills(config.ownersSkills)
+      ]
     })
     const hooks = mergedAgyHooks(
       config.ownersHooks,
@@ -1230,6 +1242,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
+        skillsList:
+          config.ownersSkills && agyJsonText(skillsListNaming(config.ownersSkills.folder)),
         onboarding: readText(agyOnboardingFile(pick.home)),
         start: instructions ? sessionStartOutput(instructions) : undefined,
         koloftSkill: agentTools,

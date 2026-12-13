@@ -182,6 +182,76 @@ export function ownersPlaywrightMcp(ownersGemini: string): string[] {
   })
 }
 
+// AGY§31
+export const OWNERS_SKILLS = 'config/skills'
+export const SKILLS_LIST = 'config/skills.json'
+export const SKILL_FILE = 'SKILL.md'
+
+export interface OwnersSkills {
+  folder: string
+  elsewhere: string[]
+}
+
+export interface RealSkill {
+  folder: string
+  file: string
+}
+
+const inside = (parent: string, p: string): boolean => p.startsWith(`${parent}/`)
+
+// AGY§26 AGY§31
+export function ownersSkillsFrom(folder: string, skills: RealSkill[]): OwnersSkills {
+  const elsewhere = skills.flatMap((skill) =>
+    !inside(folder, skill.folder)
+      ? [skill.folder]
+      : skill.file && !inside(skill.folder, skill.file) && !inside(folder, skill.file)
+        ? [skill.file]
+        : []
+  )
+  return { folder, elsewhere: [...new Set(elsewhere)] }
+}
+
+// AGY§26 AGY§31
+export function ownersSkillsHere(ownersGemini: string): OwnersSkills | undefined {
+  try {
+    const folder = fs.realpathSync(path.join(ownersGemini, OWNERS_SKILLS))
+    const skills = fs
+      .readdirSync(folder)
+      .filter((name) => !name.startsWith('.'))
+      .flatMap((name) => {
+        try {
+          return [
+            {
+              folder: fs.realpathSync(path.join(folder, name)),
+              file: fs.realpathSync(path.join(folder, name, SKILL_FILE))
+            }
+          ]
+        } catch {
+          return []
+        }
+      })
+    return ownersSkillsFrom(folder, skills)
+  } catch {
+    return undefined
+  }
+}
+
+// AGY§26 AGY§31
+export const readableOwnersSkills = (owners: OwnersSkills | undefined): string[] =>
+  owners ? [owners.folder, ...owners.elsewhere] : []
+
+// AGY§31
+export const skillsListNaming = (folder: string): Record<string, unknown> => ({
+  entries: [{ path: folder }]
+})
+
+// AGY§31
+export function writeSkillsList(home: string, owners: OwnersSkills | undefined): void {
+  const file = path.join(home, SKILLS_LIST)
+  if (owners) writeAgyJson(file, skillsListNaming(owners.folder))
+  else fs.rmSync(file, { force: true })
+}
+
 // AGY§27
 const NO_FLICKERING_RENDERING = { altScreenMode: 'always' }
 
