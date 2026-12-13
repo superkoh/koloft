@@ -252,8 +252,7 @@ const A_COMMAND_ONLY_WAITS_AFTER_MS = 6_000
 const A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS = 6_000
 const A_QUIET_SHELL_ONLY_WAITS_AFTER_MS =
   2 * A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS
-const A_COMMAND_OUTLASTING_TWO_RUNS = 'sleep 240'
-const A_COMMAND_OUTLASTING_TWO_RUNS_MS = 240_000
+const A_LEFT_WAITING_CASE_TAKES_AT_MOST_MS = 300_000
 const SEVERAL_CLOSE_CHECKS_MS = CLOSE_RECHECK_MS * 4
 const A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS = 600_000
 const TUI_GIVES_UP_ON_A_QUESTION_MS = 1_500
@@ -1638,18 +1637,27 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
   const stopTheDaemon: EndWhatItLeft = async (_page, env) =>
     fs.writeFileSync(path.join(env.home, 'stop-daemon'), '')
-  const claudeLeavesAQuietShellOutlastingTwoRuns = (env: E2EEnv, home: string): void => {
+  const claudeLeavesAQuietShellOutlastingTheCase = (env: E2EEnv, home: string): void => {
     env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(
       A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS
     )
     env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_QUIET_SHELL_ONLY_WAITS_AFTER_MS)
-    fs.writeFileSync(path.join(home, 'fake-claude-bg-ms'), String(A_COMMAND_OUTLASTING_TWO_RUNS_MS))
+    fs.writeFileSync(
+      path.join(home, 'fake-claude-bg-ms'),
+      String(A_LEFT_WAITING_CASE_TAKES_AT_MOST_MS)
+    )
   }
   const aCommandOnlyWaitsSoon = (env: E2EEnv): void => {
     env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_COMMAND_ONLY_WAITS_AFTER_MS)
   }
   const A_CHECKED_COMMAND =
     'a quiet command it was told to check, named a command and not "waiting"'
+  const A_QUIET_COMMAND_STOPS_ONCE_THERE = 'stop-command'
+  const leaveAQuietCommand = (env: E2EEnv): string =>
+    `/bg ${untilThere(env, A_QUIET_COMMAND_STOPS_ONCE_THERE)}`
+  const A_QUIET_COMMAND_NAMED = 'command · while \\[ ! -f '
+  const stopTheQuietCommand: EndWhatItLeft = async (_page, env) =>
+    fs.writeFileSync(path.join(env.home, A_QUIET_COMMAND_STOPS_ONCE_THERE), '')
   const LEFT_WAITING: {
     agent?: JobSpec['agent']
     remote?: true
@@ -1677,7 +1685,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       what: A_CHECKED_COMMAND,
       setUp: (env) => {
         gitInit(env.workspaces.a)
-        claudeLeavesAQuietShellOutlastingTwoRuns(env, env.home)
+        claudeLeavesAQuietShellOutlastingTheCase(env, env.home)
       },
       task: () => '/bg-shell',
       waits: 'command · npm test$'
@@ -1701,8 +1709,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         gitInit(env.workspaces.a)
         aCommandOnlyWaitsSoon(env)
       },
-      task: () => '/bg sleep 120',
-      waits: 'command · sleep 120$'
+      task: leaveAQuietCommand,
+      waits: A_QUIET_COMMAND_NAMED,
+      endIt: stopTheQuietCommand
     },
     {
       agent: 'Antigravity',
@@ -1725,8 +1734,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         gitInit(env.workspaces.a)
         aCommandOnlyWaitsSoon(env)
       },
-      task: () => `/bg ${A_COMMAND_OUTLASTING_TWO_RUNS}`,
-      waits: `command · ${A_COMMAND_OUTLASTING_TWO_RUNS}$`
+      task: leaveAQuietCommand,
+      waits: A_QUIET_COMMAND_NAMED,
+      endIt: stopTheQuietCommand
     },
     {
       remote: true,
@@ -1747,7 +1757,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installFakeRemote(env)
         gitInit(remoteDir(env))
         trustClaudeOnTheMachine(env)
-        claudeLeavesAQuietShellOutlastingTwoRuns(env, machineHome(env))
+        claudeLeavesAQuietShellOutlastingTheCase(env, machineHome(env))
       },
       task: () => '/bg-shell',
       waits: 'command · npm test$'
@@ -1769,8 +1779,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installCodexOnFakeRemote(env)
         aCommandOnlyWaitsSoon(env)
       },
-      task: () => `/bg ${A_COMMAND_OUTLASTING_TWO_RUNS}`,
-      waits: `command · ${A_COMMAND_OUTLASTING_TWO_RUNS}$`
+      task: leaveAQuietCommand,
+      waits: A_QUIET_COMMAND_NAMED,
+      endIt: stopTheQuietCommand
     },
     {
       agent: 'Antigravity',
@@ -1793,15 +1804,16 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installRemoteAgy(env)
         aCommandOnlyWaitsSoon(env)
       },
-      task: () => `/bg ${A_COMMAND_OUTLASTING_TWO_RUNS}`,
-      waits: `command · ${A_COMMAND_OUTLASTING_TWO_RUNS}$`
+      task: leaveAQuietCommand,
+      waits: A_QUIET_COMMAND_NAMED,
+      endIt: stopTheQuietCommand
     }
   ]
   for (const left of LEFT_WAITING) {
     test(`${THE_RUN_WAITING_ON_WHAT_IT_LEFT}${left.agent ? ` in ${left.agent}` : ''}${left.remote ? ' on a remote workspace' : ''}: ${left.what}`, async ({
       env
     }) => {
-      test.setTimeout(300_000)
+      test.setTimeout(A_LEFT_WAITING_CASE_TAKES_AT_MOST_MS)
       left.setUp(env)
       env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
       const { app, page } = await launchLocalOrRemote(env, left.remote)
@@ -2418,7 +2430,13 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     { setUp: () => {} },
     { agent: 'Codex', setUp: (env) => installCodex(env) },
     { agent: 'Antigravity', setUp: agyRunsInPlaceSinceAScheduledRunNeverTrustsItsFreshWorktree },
-    { remote: true, setUp: trustClaudeOnTheMachine },
+    {
+      remote: true,
+      setUp: (env) => {
+        installFakeRemote(env)
+        trustClaudeOnTheMachine(env)
+      }
+    },
     { agent: 'Codex', remote: true, setUp: installCodexOnFakeRemote },
     {
       agent: 'Antigravity',
@@ -2434,7 +2452,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       env
     }) => {
       test.setTimeout(300_000)
-      if (remote) installFakeRemote(env)
       setUp(env)
       const { app, page } = await launchLocalOrRemote(env, remote)
       const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
