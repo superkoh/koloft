@@ -26,6 +26,9 @@ function recordingBinary(name: string, reply: string): { bin: string; log: strin
 
 const nothingToCleanUp = (): void => {}
 
+const codexAnswers = (text: string): string =>
+  JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })
+
 const REAL_ONE_SHOTS = { oneShot: (backend: BackendId) => EVERY_AGENTS_ONE_SHOT[backend] }
 
 const read = (file: string): string | null =>
@@ -64,7 +67,7 @@ function assistWith(
 
 describe('Koloft Assist', () => {
   it('runs with nothing chosen, on whichever tool has an account', async () => {
-    const codex = recordingBinary('codex', 'From Codex')
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
     expect((await assistWith({}, { codex: codex.bin })(JOB))?.trim()).toBe('From Codex')
   })
 
@@ -115,7 +118,7 @@ describe('Koloft Assist', () => {
   })
 
   it('never runs a tool turned off in Settings ▸ Sessions, even when it is the chosen one', async () => {
-    const codex = recordingBinary('codex', 'From Codex')
+    const codex = recordingBinary('codex', codexAnswers('From Codex'))
     const claude = recordingBinary('claude', 'From Claude')
     const reply = await assistWith({ backend: 'codex' }, { codex: codex.bin, claude: claude.bin }, [
       'codex'
@@ -135,15 +138,23 @@ describe('Koloft Assist', () => {
     expect(read(claude.log + '.stdin')).toBe(JOB.prompt)
   })
 
-  // CODEX§15
-  it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin', async () => {
-    const codex = recordingBinary('codex', 'Fix Login Crash')
+  // CODEX§15 CODEX§43
+  it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin, and answers with its last message', async () => {
+    const codex = recordingBinary(
+      'codex',
+      [
+        JSON.stringify({ type: 'thread.started', thread_id: 't' }),
+        codexAnswers('Thinking it over'),
+        codexAnswers('Fix Login Crash'),
+        JSON.stringify({ type: 'turn.completed' })
+      ].join('\n')
+    )
     const reply = await assistWith({ backend: 'codex' }, { codex: codex.bin })(JOB)
-    expect(reply?.trim()).toBe('Fix Login Crash')
+    expect(reply).toBe('Fix Login Crash')
     const argv = read(codex.log + '.argv')!
       .trim()
       .split('\n')
-    expect(argv[0]).toBe('exec')
+    expect(argv.slice(0, 2)).toEqual(['exec', '--json'])
     expect(argv).toContain('--ephemeral')
     expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-6-luna')
     const settings = argv.flatMap((a, i) => (argv[i - 1] === '-c' ? [a] : []))
@@ -156,7 +167,7 @@ describe('Koloft Assist', () => {
 
   it('runs a job on the model and effort its row picked, and on the row’s own tool', async () => {
     const claude = recordingBinary('claude', 'NEWS')
-    const codex = recordingBinary('codex', 'NEWS')
+    const codex = recordingBinary('codex', codexAnswers('NEWS'))
     await assistWith(
       { backend: 'codex', rows: { route: { backend: 'claude', model: 'opus', effort: 'high' } } },
       { claude: claude.bin, codex: codex.bin }
@@ -253,7 +264,7 @@ describe('Koloft Assist', () => {
       fs.writeFileSync(
         bin,
         `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' "$*" >> ${JSON.stringify(asked)}\n` +
-          `case "$*" in *${model}*) echo "ERROR: The '${model}' model is not supported when using Codex with a ChatGPT account." >&2; exit 1 ;; esac\necho ACT\n`,
+          `case "$*" in *${model}*) echo "ERROR: The '${model}' model is not supported when using Codex with a ChatGPT account." >&2; exit 1 ;; esac\necho '${codexAnswers('ACT')}'\n`,
         { mode: 0o755 }
       )
       return {
@@ -321,6 +332,97 @@ describe('Koloft Assist', () => {
     })
   })
 
+  // CODEX§43
+  describe('a Codex model at capacity', () => {
+    const SAYS_AT_CAPACITY = JSON.stringify({
+      type: 'error',
+      message: 'Reconnecting... 1/5 (Selected model is at capacity. Please try a different model.)'
+    })
+
+    function codexWithBusy(models: string[]): { bin: string; models: () => string[] } {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-busy-'))
+      const bin = path.join(dir, 'codex')
+      const asked = path.join(dir, 'asked')
+      const busy = models.map((m) => `*" ${m} "*`).join('|')
+      fs.writeFileSync(
+        bin,
+        `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' "$*" >> ${JSON.stringify(asked)}\n` +
+          `case " $* " in ${busy}) echo '${SAYS_AT_CAPACITY}'; exec sleep 30 ;; esac\n` +
+          `echo '${codexAnswers('ACT')}'\n`,
+        { mode: 0o755 }
+      )
+      return {
+        bin,
+        models: () =>
+          (read(asked) ?? '')
+            .trim()
+            .split('\n')
+            .map((argv) => argv.match(/-m (\S+)/)?.[1] ?? '')
+      }
+    }
+
+    it('stops the run as soon as it says so and runs once more on the model every account takes', async () => {
+      const codex = codexWithBusy(['gpt-6.1-sol'])
+      const started = Date.now()
+      const reply = await assistWith(
+        { backend: 'codex' },
+        { codex: codex.bin }
+      )({
+        ...JOB,
+        row: 'route'
+      })
+      expect(reply).toBe('ACT')
+      expect(codex.models()).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
+      expect(Date.now() - started).toBeLessThan(5_000)
+    })
+
+    it('runs once more on the model every account takes even when the owner picked the busy one', async () => {
+      const codex = codexWithBusy(['gpt-6-astra'])
+      const reply = await assistWith(
+        { backend: 'codex', rows: { route: { backend: 'codex', model: 'gpt-6-astra' } } },
+        { codex: codex.bin }
+      )({ ...JOB, row: 'route' })
+      expect(reply).toBe('ACT')
+      expect(codex.models()).toEqual(['gpt-6-astra', 'gpt-6-luna'])
+    })
+
+    it('takes an answer that only quotes the words', async () => {
+      const codex = recordingBinary(
+        'codex',
+        codexAnswers('Codex said: Selected model is at capacity. Please try a different model.')
+      )
+      const reply = await assistWith(
+        { backend: 'codex' },
+        { codex: codex.bin }
+      )({
+        ...JOB,
+        row: 'route'
+      })
+      expect(reply).toBe('Codex said: Selected model is at capacity. Please try a different model.')
+    })
+
+    it('runs only once more when the model every account takes is at capacity too', async () => {
+      const codex = codexWithBusy(['gpt-6.1-sol', 'gpt-6-luna'])
+      const reply = await assistWith(
+        { backend: 'codex' },
+        { codex: codex.bin }
+      )({
+        ...JOB,
+        row: 'route'
+      })
+      expect(reply).toBeNull()
+      expect(codex.models()).toEqual(['gpt-6.1-sol', 'gpt-6-luna'])
+    })
+
+    it('answers nothing at once, with no second run, when the busy model is already the one every account takes', async () => {
+      const codex = codexWithBusy(['gpt-6-luna'])
+      const started = Date.now()
+      expect(await assistWith({ backend: 'codex' }, { codex: codex.bin })(JOB)).toBeNull()
+      expect(codex.models()).toEqual(['gpt-6-luna'])
+      expect(Date.now() - started).toBeLessThan(5_000)
+    })
+  })
+
   describe('a Codex one-shot that is late', () => {
     const LIMIT_MS = 1000
 
@@ -361,7 +463,10 @@ describe('Koloft Assist', () => {
 
     // CODEX§15
     it('starts a second try at the time limit and answers with whichever comes back first', async () => {
-      const codex = codexThatAnswersOnTry(['exec sleep 30', 'echo From the second try'])
+      const codex = codexThatAnswersOnTry([
+        'exec sleep 30',
+        `echo '${codexAnswers('From the second try')}'`
+      ])
       const reply = await (await lateAssist(codex.bin))(JOB)
       expect(reply?.trim()).toBe('From the second try')
       expect(codex.tries()).toBe(2)
@@ -369,7 +474,7 @@ describe('Koloft Assist', () => {
 
     it('still takes the first try’s answer when it comes in after the second try started', async () => {
       const codex = codexThatAnswersOnTry([
-        `until [ "$(count_tries)" -ge 2 ]; do sleep 0.05; done; sleep ${(0.4 * LIMIT_MS) / 1000}; echo From the first try`,
+        `until [ "$(count_tries)" -ge 2 ]; do sleep 0.05; done; sleep ${(0.4 * LIMIT_MS) / 1000}; echo '${codexAnswers('From the first try')}'`,
         'exec sleep 30'
       ])
       const reply = await (await lateAssist(codex.bin))(JOB)
@@ -378,7 +483,10 @@ describe('Koloft Assist', () => {
     })
 
     it('does not try again when the first try fails before the time limit', async () => {
-      const codex = codexThatAnswersOnTry(['exit 1', 'echo From the second try'])
+      const codex = codexThatAnswersOnTry([
+        'exit 1',
+        `echo '${codexAnswers('From the second try')}'`
+      ])
       expect(await (await lateAssist(codex.bin))(JOB)).toBeNull()
       expect(codex.tries()).toBe(1)
     })
