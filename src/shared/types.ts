@@ -285,6 +285,7 @@ export interface WindowLimits {
 }
 
 export interface QuotaBucket {
+  id?: string
   label: string
   used: number
   resetsAt?: number
@@ -549,6 +550,7 @@ export interface CreateTabOptions {
   resumeSessionId?: string
   // CC§3
   worktree?: string
+  anyFreeWorktreeName?: boolean
   permission?: LaunchPermission
   model?: string
   effort?: CronEffort
@@ -578,6 +580,7 @@ export type CreateTabResult =
       id: string
       sessionId?: string
       cwd: string
+      worktree?: string
     }
   | { ok: false; code: 'invalid-args' }
 
@@ -1026,6 +1029,7 @@ export interface BrowserPageFullscreen {
 export interface BrowserPermissionRefusal {
   origin: string
   permission: string
+  guestId: number
 }
 
 export type BrowserDownloadEvent =

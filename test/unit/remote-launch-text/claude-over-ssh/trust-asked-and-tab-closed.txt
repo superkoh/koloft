@@ -45,8 +45,8 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
   esac
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
-tmux -L koloft kill-session -t k-<session id> 2>/dev/null && { printf %s k-<session id>; exit 0; }
 b="$(cat "$HOME/.koloft/tabs/$1.started-by" 2>/dev/null)"
+if { s=$(tmux -L koloft list-panes -s -t "=k-<session id>:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*/\.koloft/tabs/\([A-Za-z0-9._=-]*\)\.sh[\\"]* run.*|\1|p' | head -n 1); [ -n "$s" ] && [ "$s" != "$1" ] && [ "$s" != "$b" ]; }; then printf 'left-to-another-tab %s\n' k-<session id>; else tmux -L koloft kill-session -t k-<session id> 2>/dev/null && { printf %s k-<session id>; exit 0; }; fi
 for f in "$HOME/.koloft/tabs/$b" "$HOME/.koloft/tabs/$1"; do
 n="$(cat "$f.tmux" 2>/dev/null)"
 case "$n" in k-?*) ;; *) continue ;; esac

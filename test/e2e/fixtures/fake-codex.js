@@ -508,13 +508,11 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       // CODEX§4
-      const leftRunning = /^\/bg (.+)$/s.exec(text)
-      if (leftRunning) {
-        const command = leftRunning[1].trim()
+      const leaveRunning = (threadId, turnId, command) => {
         const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
         const item = {
           type: 'commandExecution',
-          id: 'bg-' + turn.id,
+          id: 'bg-' + turnId,
           status: 'inProgress',
           command,
           cwd: thread.cwd,
@@ -522,17 +520,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           source: 'unifiedExecStartup'
         }
         const ended = (status, exitCode) =>
-          event('item/completed', {
-            threadId: thread.id,
-            turnId: turn.id,
-            item: { ...item, status, exitCode }
-          })
-        backgroundTerminals.set(item.processId, { child, threadId: thread.id, ended })
-        event('item/started', { threadId: thread.id, turnId: turn.id, item })
+          event('item/completed', { threadId, turnId, item: { ...item, status, exitCode } })
+        backgroundTerminals.set(item.processId, { child, threadId, ended })
+        event('item/started', { threadId, turnId, item })
         child.stdout.on('data', (d) =>
           event('item/commandExecution/outputDelta', {
-            threadId: thread.id,
-            turnId: turn.id,
+            threadId,
+            turnId,
             itemId: item.id,
             delta: String(d)
           })
@@ -541,7 +535,45 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           if (backgroundTerminals.delete(item.processId))
             ended(code === 0 ? 'completed' : 'failed', code)
         })
+      }
+      const leftRunning = /^\/bg (.+)$/s.exec(text)
+      if (leftRunning) {
+        leaveRunning(thread.id, turn.id, leftRunning[1].trim())
         setTimeout(() => complete(thread, turn), 120)
+        return
+      }
+      const helperLeftRunning = /^\/helper-bg (.+)$/s.exec(text)
+      if (helperLeftRunning) {
+        const childId = crypto.randomUUID()
+        const childTurn = { id: crypto.randomUUID(), status: 'inProgress', items: [] }
+        const activity = (kind) => ({
+          threadId: thread.id,
+          turnId: turn.id,
+          item: {
+            type: 'subAgentActivity',
+            id: `helper-${kind}-${turn.id}`,
+            kind,
+            agentThreadId: childId,
+            agentPath: '/root/dev_server'
+          }
+        })
+        const childStatus = (value) =>
+          event('thread/status/changed', { threadId: childId, status: value })
+        event('item/started', activity('started'))
+        event('item/completed', activity('started'))
+        childStatus({ type: 'active', activeFlags: [] })
+        event('turn/started', { threadId: childId, turn: childTurn })
+        complete(thread, turn)
+        leaveRunning(childId, childTurn.id, helperLeftRunning[1].trim())
+        setTimeout(() => {
+          event('item/started', activity('completed'))
+          childStatus({ type: 'idle' })
+          event('turn/completed', {
+            threadId: childId,
+            turn: { ...childTurn, status: 'completed' }
+          })
+          event('item/completed', activity('completed'))
+        }, 120)
         return
       }
       // CODEX§26
@@ -665,6 +697,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text === 'close child' && spawnedChildren.has(thread.id)) {
         const childId = spawnedChildren.get(thread.id)
         // CODEX§4
+        event('thread/status/changed', { threadId: childId, status: { type: 'notLoaded' } })
         event('item/completed', {
           threadId: thread.id,
           turnId: turn.id,
@@ -675,7 +708,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             status: 'completed',
             senderThreadId: thread.id,
             receiverThreadIds: [childId],
-            agentsStates: { [childId]: { status: 'shutdown' } }
+            agentsStates: { [childId]: { status: 'completed' } }
           }
         })
         spawnedChildren.delete(thread.id)
@@ -880,7 +913,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           else begin()
           return
         }
-        startTurn(thread, text, null, (turn) => result(id, { turn }))
+        startTurn(thread, text, p.clientUserMessageId ?? null, (turn) => result(id, { turn }))
         return
       }
       // CODEX§21
@@ -1112,6 +1145,9 @@ async function startTui() {
     console.error('Codex fixture startup failure')
     process.exit(Number(read('fake-codex-exit')) || 1)
   }
+  // CODEX§42
+  process.stdout.write('\x1b[?2004h\x1b[?1004h')
+  process.on('exit', () => process.stdout.write('\x1b[?1004l\x1b[?2004l'))
   process.stdin.setRawMode?.(true)
   const resume = argv.indexOf('resume')
   if (resume >= 0 && flag('fake-codex-confirm-resume')) {
@@ -1170,7 +1206,11 @@ async function startTui() {
       ws.send(JSON.stringify({ id: requestId, method, params }))
     })
   const prompt = (text) =>
-    send('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
+    send('turn/start', {
+      threadId: thread.id,
+      clientUserMessageId: crypto.randomUUID(),
+      input: [{ type: 'text', text }]
+    })
   setInterval(() => {
     if (leaving || working || !thread || !flag('fake-codex-ask-later')) return
     fs.rmSync(file('fake-codex-ask-later'), { force: true })
@@ -1425,13 +1465,14 @@ async function startTui() {
       let pasting = false
       process.stdin.on('data', (bytes) => {
         // CODEX§23
-        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~)/)) {
+        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~|\x1b\[[IO])/)) {
           if (part === '\x1b[200~' || part === '\x1b[201~') {
             pasting = part === '\x1b[200~'
           } else if (pasting) {
             typed += part
             process.stdout.write(part.replace(/\n/g, '\r\n'))
-          } else if (typeIn(part) === 'stop') return
+          } else if (part === '\x1b[I' || part === '\x1b[O') continue
+          else if (typeIn(part) === 'stop') return
         }
       })
     } catch (error) {

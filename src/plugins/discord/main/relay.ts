@@ -94,6 +94,8 @@ export interface RelayDeps {
   withButtons(tabId: string, askId: string, view: DialogView, card: Card): Card
   askPlaced(card: Card, at: PlacedAsk | undefined): void
   handOver: Pick<HandOver, 'hand' | 'delivering'>
+  turnOver(tabId: string): boolean
+  ownerTookOver(tabId: string): void
   attachmentsDir: string
 }
 
@@ -179,6 +181,10 @@ export class DiscordRelay {
     if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
   }
 
+  private answersAnAsk(tab: string): boolean {
+    return this.d.status(tab) === 'approval' || this.d.awaitsInput(tab) || !!this.d.asks.askNow(tab)
+  }
+
   private typedMarks(quiet: boolean): HandingMarks {
     let typed: Typed | undefined
     return {
@@ -201,9 +207,11 @@ export class DiscordRelay {
     let before: DiscordAnswer | undefined
     let set: DiscordAnswer | undefined
     let turnsEnded = 0
+    let startsATurn = false
     const order = answer === 'message' ? this.plainMarks() : undefined
     return {
       handing: (tab, said) => {
+        startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
         order?.handing(tab, said)
         before = this.answering.get(tab)
         this.answersDiscord(tab, answer)
@@ -216,6 +224,9 @@ export class DiscordRelay {
         const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
         if (before && !turnUsedUp) this.answering.set(tab, before)
         else this.answering.delete(tab)
+      },
+      handed: (tab) => {
+        if (startsATurn) this.d.ownerTookOver(tab)
       }
     }
   }
@@ -466,11 +477,16 @@ export class DiscordRelay {
     if (quiet) return
     const channelId = this.d.replyChannelOf(tabId)
     if (!channelId || !reaches) return
-    if (turn.cutShort === 'failed') {
-      this.say(channelId, failedTurnDiscordText(turn))
-      return
-    }
-    if (!onlyAnsweredANudge && turn.reply.trim()) this.say(channelId, turn.reply)
+    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    const copies = this.sending.get(tabId)
+    if (!copies) return this.say(channelId, turn.reply)
+    this.cardsWaitFor(
+      tabId,
+      copies.then(() => {
+        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
+      })
+    )
   }
 
   askerName(tab: string): string {

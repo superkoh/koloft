@@ -34,7 +34,11 @@ import type { InstallTab, RunningInstall } from './toolInstall'
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
   accountViews(): AccountView[]
-  allLimitedNotice(a: AccountView, backend: BackendId): string | undefined
+  allLimitedNotice(
+    a: AccountView,
+    backend: BackendId,
+    accounts: readonly AccountView[]
+  ): string | undefined
   findAccount(name: string, kind: AccountKind): AccountMeta | undefined
   foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void
   listAccounts(): AccountMeta[]

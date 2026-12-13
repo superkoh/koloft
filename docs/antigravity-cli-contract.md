@@ -1174,7 +1174,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - The status line and title scripts (§11) get `task_count`, the conversation's
     background tasks, left out when there are none. With a daemon started: `working`
     without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`
-    ran the scripts again 0.3 s later, `idle` with no `task_count`.
+    ran the scripts again 0.3 s later, `idle` with no `task_count`. Koloft dependent: a
+    remote tab whose `task_count` falls below the tasks it shows asks
+    `ListBackgroundTasks` over SSH which one ended.
   - Without `--dangerously-skip-permissions` the daemon's `PreToolUse` comes before
     the ask (`tool_use`, `tool_confirmation_pending:true`). Declined with `4`: the next
     title input is `idle` with no `task_count`, and no other hook comes (no
@@ -1227,6 +1229,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     commands ending started no turn: their `PostToolUse` and the title scripts came, no
     model request and no `Stop` in the next 40 s. A decline followed by a typed prompt
     that ran a command left that next command's ending its turn as usual.
+- **In one reply, a background task followed by a declined command shows only in
+  `task_count`.** Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the manifest, sha512
+  checked), Docker `--network none`, the TUI in tmux in the default approval mode, a fake
+  Gemini server, every hook and title input logged, `ListBackgroundTasks` read every 2 s.
+  - A reply holding `run_command sleep 60` then `run_command echo …` (`WaitMsBeforeAsync:
+    500` each), `1` on the first ask and `4` on the second (1 run): the sleep went to the
+    background, then the echo's `PreToolUse` and ask came. After the decline nothing came on
+    the hooks: no `PreInvocation`, no `Stop`, no `PostToolUse` for the echo. The title
+    inputs: `tool_use` with no `task_count` (the first ask), `working`, `tool_use` with
+    `task_count:1` (the second ask), `working` with it, `idle` with it;
+    `ListBackgroundTasks` listed the sleep. When the sleep ended: its `PostToolUse`, one
+    title input still saying `task_count:1`, then one without it; no turn started.
+  - A reply holding `schedule {DurationSeconds: 50}` then a `run_command`, `4` on the
+    command (1 run): the timer was not asked; the title inputs said `tool_use`, `working`
+    and `idle`, each with `task_count:1`, and nothing came on the hooks after the decline.
+    When the timer fired: its `PostToolUse`, one title input still saying `task_count:1`,
+    then one without it; no turn started.
+  - `task_count` counts the conversation's own commands and timers, not its subagents'
+    commands: with a timer set by the parent and a `sleep` run by its subagent both
+    running, the parent's title input said `task_count:1`, while `ListBackgroundTasks
+    {cascadeId: <parent>}` listed both, the sleep under the subagent's `conversationId`
+    (1 run).
+  - Esc right after a command goes to the background comes too late to cut its turn
+    short: after `1` on a `run_command` with `WaitMsBeforeAsync: 500`, the
+    `PreInvocation` with `invocationNum` 1 came about 10 ms after the command went to the
+    background, before an Esc 0.6 s or 1.6 s after the `1` (2 runs). An Esc inside a
+    3000 ms `WaitMsBeforeAsync` killed the command: no process, no `task_count`, no
+    `PostToolUse`, no `Stop` (1 run).
 - **A picture path in the prompt is opened and read as a picture.** Measured 2026-11-14,
   agy 1.5.9 on macOS with a real signed-in account (a copy of the sign-in file in a
   `--gemini_dir` of its own, `WSL_INTEROP=koloft`), `agy -p … --output-format json`, 1 run
@@ -2228,6 +2258,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `3p-5h` named "Five Hour Limit Remaining", `window:"5h"`; `remaining_fraction` 1
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
+- **Which group a model draws on, and which model a tab with no `--model` runs.** agy
+  1.5.27 (the manifest's Linux arm64 build, sha512 checked), Docker `--network none`,
+  tmux, the Google route against a stand-in Google server (a made-up CA in
+  `SSL_CERT_FILE`, the hosts pointed at it, a token file, `WSL_INTEROP` set),
+  2026-12-09, one run each:
+  - The binary's own messages: a quota summary group has only a display name and its
+    buckets; a bucket has `bucketId`, `displayName`, `window`, `remainingFraction`,
+    `remainingAmount`, `disabled`, `resetTime`; the summary also has
+    `modelAvailabilities` (model → `state` OPERATIONAL / HIGH_TRAFFIC / CONGESTED and
+    `explanation`) and `bankedResets`. `fetchAvailableModels` gives each model its own
+    `quotaInfo{remainingFraction, resetTime}` and
+    `beyondModelInfo{modelId, quotaBucketTeam, quotaBucketName}`.
+  - What agy prints of them: `-p /usage --output-format json` gives each bucket's `id`
+    (the server's `bucketId`) beside the group `name`; `modelAvailabilities` is not
+    printed. `agy models` prints only `id\tlabel`, with no model's `quotaInfo`. The
+    status line and title scripts' input (§11) gains `email` and `quota`, every bucket
+    keyed by its id (`{remaining_fraction, reset_time, reset_in_seconds}`), the same
+    under a Gemini and a Claude `--model`. So no output of agy ties a model to a
+    bucket: which bucket a model draws on is the server's, per model.
+  - With no `--model`, `-p /model` and the status line name the first id of the
+    server's `agentModelSorts`, whatever `defaultAgentModelId` says (a Gemini or a
+    Claude id put first each came out first); `agy models` lists in the same order. A
+    `model` key in `settings.json` showed in `-p /config` but did not change `-p
+    /model`. On the real account (§21) every `agy models` list began with a Gemini id.
+  - Not checked: that the real server charges `claude-*` and `gpt-*` ids to the
+    buckets whose id starts `3p-` ("Claude and GPT models" on the real account) and
+    Gemini models to those starting `gemini-`. It is inferred from those names and the
+    group's; checking it needs a real account with one group used up.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
   1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
   unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and

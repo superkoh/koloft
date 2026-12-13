@@ -15,12 +15,17 @@ export const ASSIST_ANSWERS_WITHIN_MS = 2 * ASSIST_TIMEOUT_MS
 export interface AssistDeps {
   picks(): Parameters<typeof assistBackendsFor>[1]
   enabled(backend: BackendId): boolean
-  target(backend: BackendId): Promise<OneShotTarget | null>
+  target(backend: BackendId, model: string | undefined): Promise<OneShotTarget | null>
   oneShot(backend: BackendId): AgentOneShot | undefined
   onThisAccount(backend: BackendId, asked: ModelAndEffort): Promise<ModelAndEffort>
 }
 
 type OneRun = (signal: AbortSignal | undefined, timeoutMs: number) => Promise<string | null>
+
+interface WhatItSaid {
+  modelRefused: boolean
+  modelAtCapacity: boolean
+}
 
 function runOnce(
   target: OneShotTarget,
@@ -28,17 +33,20 @@ function runOnce(
   input: string,
   jobSignal: AbortSignal | undefined,
   timeoutMs: number,
-  quitSaying?: (said: string) => void
+  shot: AgentOneShot,
+  said: WhatItSaid
 ): Promise<string | null> {
   if (oneShotsEnded()) return Promise.resolve(null)
   const signal = untilKoloftQuits(jobSignal)
   return new Promise((resolve) => {
+    let soFar = ''
+    let atCapacity = false
     const child = execFile(
       target.binary,
       argv,
       { env: target.env, cwd: os.tmpdir(), timeout: timeoutMs, signal },
       (err, stdout, stderr) => {
-        if (err && !signal.aborted) {
+        if (err && !signal.aborted && !atCapacity) {
           console.error(
             '[koloft] Assist one-shot failed:',
             target.binary,
@@ -46,10 +54,18 @@ function runOnce(
             stderr.slice(-2000)
           )
         }
-        if (err && !err.killed && typeof err.code === 'number') quitSaying?.(stdout + stderr)
-        resolve(err ? null : stdout)
+        if (err && !err.killed && typeof err.code === 'number')
+          said.modelRefused ||= shot.saysItHasNoSuchModel.test(stdout + stderr)
+        resolve(err || atCapacity ? null : stdout)
       }
     )
+    child.stdout?.on('data', (chunk: string) => {
+      soFar += chunk
+      if (atCapacity || !shot.stdoutSaysItsModelIsAtCapacity.test(soFar)) return
+      atCapacity = said.modelAtCapacity = true
+      console.warn('[koloft] Assist one-shot stopped, its model is at capacity:', target.binary)
+      child.kill()
+    })
     child.stdin?.on('error', () => {})
     child.stdin?.end(input)
   })
@@ -95,7 +111,8 @@ export function koloftAssist(deps: AssistDeps): Assist {
       const shot = deps.oneShot(backend)
       if (!shot) continue
       if (oneShotsEnded()) return null
-      const target = await deps.target(backend).catch((err: unknown) => {
+      const launch = assistLaunchOn(job.row, backend, picks)
+      const target = await deps.target(backend, launch.model).catch((err: unknown) => {
         console.error('[koloft] Assist could not make its one-shot target:', backend, err)
         return null
       })
@@ -104,13 +121,12 @@ export function koloftAssist(deps: AssistDeps): Assist {
         return null
       }
       if (!target) continue
-      const launch = assistLaunchOn(job.row, backend, picks)
       const late = agentManifest(backend).flags.aOneShotRunSometimesAnswersLate
       const limitMs = late ? ASSIST_ANSWERS_WITHIN_MS : ASSIST_TIMEOUT_MS
       const started = Date.now()
       const spentMs = (): number => Date.now() - started
       const safe = EVERY_ACCOUNT_TAKES[backend]
-      let modelRefused = false
+      const said: WhatItSaid = { modelRefused: false, modelAtCapacity: false }
       const runWith =
         (with_: ModelAndEffort): OneRun =>
         (signal, timeoutMs) =>
@@ -120,7 +136,8 @@ export function koloftAssist(deps: AssistDeps): Assist {
             shot.stdin(job),
             signal,
             timeoutMs,
-            (said) => (modelRefused ||= shot.saysItHasNoSuchModel.test(said))
+            shot,
+            said
           )
       const answered = async (): Promise<string | null> => {
         const theAccountHas = await deps.onThisAccount(backend, launch)
@@ -130,8 +147,10 @@ export function koloftAssist(deps: AssistDeps): Assist {
           : runWith(theAccountHas)(job.signal, Math.max(1, ASSIST_TIMEOUT_MS - spentMs())))
         const leftMs = limitMs - spentMs()
         const tableModelRefused =
-          first === null && modelRefused && launch.modelFromTheTable && launch.model !== safe.model
-        if (!tableModelRefused || leftMs < WORTH_ANOTHER_RUN_MS || job.signal?.aborted) return first
+          said.modelRefused && launch.modelFromTheTable && launch.model !== safe.model
+        const anotherModelMayBeFree = said.modelAtCapacity && theAccountHas.model !== safe.model
+        const rerun = first === null && (tableModelRefused || anotherModelMayBeFree)
+        if (!rerun || leftMs < WORTH_ANOTHER_RUN_MS || job.signal?.aborted) return first
         const effort = launch.effortFromTheTable
           ? safe.effort
           : takenEffort(backend, safe.model, launch.effort)
