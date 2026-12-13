@@ -885,13 +885,12 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
   if (!live || !d.asking(live.tabId)) return answered(said)
   // CC§2
-  const screen = await d.screen(live.tabId)
-  if ('error' in screen) return answered(said)
-  return answered([said, '', asksWithWordsOnScreen(title), formatScreen(title, screen)].join('\n'))
+  const screen = formatScreen(title, await d.screen(live.tabId))
+  return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
 }
 
-function asksWithWordsOnScreen(name: string): string {
-  return `${name} is asking a question now. Its screen shows the question and the words just above it.`
+function waitsWithWordsOnScreen(name: string): string {
+  return `${name} is waiting for an answer now. Its screen shows what it asks and the words just above it.`
 }
 
 async function anySessionToClose(

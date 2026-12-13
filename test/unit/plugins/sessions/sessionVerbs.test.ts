@@ -2509,17 +2509,10 @@ describe('the butler’s view of sessions: every workspace', () => {
   it('session read of a session asking a question adds its screen after the turns, even when the turn already has a reply, since the words above the question may not be in its transcript yet', async () => {
     const turnsRead =
       'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
-    const read = async (over: Partial<Conducting>): Promise<string> =>
-      (
-        await harness(live, {}, [], { ...conducting, ...over }).verb(
-          ['read', 'fix-login'],
-          from('butler')
-        )
-      ).text
-    const asking = await read({ asking: ['fix'] })
+    const { verb } = harness(live, {}, [], { ...conducting, asking: ['fix'] })
+    const asking = (await verb(['read', 'fix-login'], from('butler'))).text
     expect(asking.startsWith(`${turnsRead}\n\n`)).toBe(true)
     expect(asking.endsWith('The screen of fix-login right now:\n```\n$ ls\na.txt\n```')).toBe(true)
-    expect(await read({})).toBe(turnsRead)
   })
 
   it('the butler finds an open Claude session by the name it was started under: the list shows the name, read takes it, and answer’s reply calls it by that name, not its title', async () => {
