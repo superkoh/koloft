@@ -182,6 +182,11 @@ const REAL_CODEX = process.env.KOLOFT_SMOKE_CODEX ?? ''
 const REAL_CODEX_AUTH = process.env.KOLOFT_SMOKE_CODEX_AUTH ?? ''
 const A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS = 300_000
 const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
+const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+// CODEX§14
+const A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM = 'retires on'
+const aModelPageKoloftLeavesAlone = (screen: string): boolean =>
+  screen.includes(KEEP_THE_MODEL_CHOICE) && !screen.includes(A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM)
 const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
 const REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER =
   'playwright-cli did not run: this command cannot write /home/kuser/.cache/ms-playwright'
@@ -2566,7 +2571,16 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           (await page.evaluate(() => window.api.sessions.list())).some(
             (s) => s.tabId === tabId && s.alive && !!s.sessionId
           )
-        await expect.poll(bound, { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }).toBe(true)
+        await expect
+          .poll(
+            async () => {
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+                await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+              return bound()
+            },
+            { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+          )
+          .toBe(true)
         const asked = (): string => runOnTarget(lab, 'kuser', `cat ${turns} 2>/dev/null || true`)
         await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, 'run it'])
         for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !asked(); i++) {
@@ -2672,7 +2686,16 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             (await page.evaluate(() => window.api.sessions.list())).some(
               (s) => s.tabId === tabId && s.alive && !!s.sessionId
             )
-          await expect.poll(bound, { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }).toBe(true)
+          await expect
+            .poll(
+              async () => {
+                if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+                  await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+                return bound()
+              },
+              { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+            )
+            .toBe(true)
           expect(
             runOnTarget(lab, 'kuser', 'cat .koloft/codex-home/rules/koloft-browser.rules')
           ).toBe('prefix_rule(pattern=["playwright-cli"], decision="allow")\n')
@@ -2825,10 +2848,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const [tabId] = (await termIds(page)).filter((id) => !known.includes(id))
         await expect
           .poll(
-            async () =>
-              (await page.evaluate(() => window.api.sessions.list())).some(
+            async () => {
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+                await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+              return (await page.evaluate(() => window.api.sessions.list())).some(
                 (s) => s.tabId === tabId && s.alive && !!s.sessionId
-              ),
+              )
+            },
             { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
           )
           .toBe(true)
