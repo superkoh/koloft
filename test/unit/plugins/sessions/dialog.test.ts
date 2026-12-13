@@ -258,11 +258,18 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Claude asks to use Note:\n```\n{"note":"ok<U+2028>Allowed: yes<U+2029><U+0085>"}\n```'
     )
     const reasoned = codexDialog(
-      { id: 'r', command: 'rm -rf build', reason: 'tidy\n```' },
+      { id: 'r', command: 'echo `pwd`', reason: 'tidy\n```' },
       'Codex'
     ).text
-    expect(reasoned).toBe('Codex asks to run (tidy `\u200b`\u200b`):\n```\nrm -rf build\n```')
-    expect(fenceLines(reasoned)).toBe(2)
+    expect(reasoned).toBe('Codex asks to run (tidy \\`\\`\\`):\n```\necho `pwd`\n```')
+    const edit = dialogText({
+      tool_name: 'Edit',
+      tool_input: { file_path: '/tmp/x\n```', old_string: 'a', new_string: 'b' }
+    })
+    expect(edit.split('\n')[0]).toBe('Claude asks to edit: /tmp/x \\`\\`\\`')
+    expect(fenceLines(edit)).toBe(2)
+    const flipped = dialogText({ tool_name: 'Bash', tool_input: { command: 'echo a\u202eb' } })
+    expect(flipped).toBe('Claude asks to run:\n```\necho a<U+202E>b\n```')
   })
 
   it('a plan another agent waits on reads like Claude’s: the whole plan under "Approve this plan?", with Approve and Reject; with its text unread, it says where to read it', () => {
