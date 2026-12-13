@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>用量保留界面稿</title>
+    <style>
+      :root {
+        --page-bg: #131313;
+        --page-fg: #e9e6e1;
+        --page-dim: #a29d96;
+        --page-line: #2b2a28;
+        --page-card: #1b1a19;
+        --page-accent: #e0875a;
+      }
+      body {
+        margin: 0;
+        background: var(--page-bg);
+        color: var(--page-fg);
+        font:
+          15px/1.65 -apple-system,
+          'PingFang SC',
+          'Helvetica Neue',
+          sans-serif;
+      }
+      main {
+        max-width: 1300px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      .text {
+        max-width: 960px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 40px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--page-line);
+      }
+      h3 {
+        font-size: 16px;
+        margin: 20px 0 6px;
+      }
+      .lead {
+        font-size: 17px;
+      }
+      .dim {
+        color: var(--page-dim);
+        font-size: 13px;
+      }
+      code {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 13px;
+        background: var(--page-card);
+        padding: 1px 5px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+      }
+      pre.diagram,
+      pre.term {
+        background: var(--page-card);
+        border: 1px solid var(--page-line);
+        border-radius: 10px;
+        padding: 12px 16px;
+        overflow-x: auto;
+        font: 13px/1.5 ui-monospace, Menlo, monospace;
+      }
+      pre.term {
+        background: #070708;
+        white-space: pre-wrap;
+      }
+      figure {
+        margin: 16px 0;
+        background: var(--page-card);
+        border: 1px solid var(--page-line);
+        border-radius: 10px;
+        padding: 12px;
+      }
+      figcaption {
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      figcaption .dim {
+        font-weight: 400;
+        display: block;
+      }
+      iframe.screen {
+        display: block;
+        width: 100%;
+        border: 0;
+        border-radius: 6px;
+        background: #0d0d0f;
+      }
+      .opt {
+        background: var(--page-card);
+        border: 1px solid var(--page-line);
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin: 12px 0;
+      }
+      .opt.pick {
+        border-color: var(--page-accent);
+      }
+      .opt h3 {
+        margin: 0 0 4px;
+      }
+      .tag {
+        font-size: 12px;
+        color: var(--page-accent);
+        margin-left: 6px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px;
+        border-bottom: 1px solid var(--page-line);
+      }
+      th {
+        color: var(--page-dim);
+        font-weight: 600;
+      }
+      .wrap {
+        overflow-x: auto;
+      }
+      .new {
+        outline: 2px dashed var(--page-accent);
+        outline-offset: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="text">
+        <h1>用量保留：没人看着的活，不把账号用到最后 15%</h1>
+        <p class="dim">
+          issue #1231（GitHub 上的问题单）的方案和界面稿。只是图和方案，还没写产品代码。读的是
+          <code>origin/main</code> 9c80a4a 的代码。下面的界面从真 app 拍下来的
+          DOM（网页结构）和编译后的 CSS 拼成，账号名换成了假的。这份方案已由一个独立的检查 agent 对照代码查过一遍，它找出的问题都改了。
+        </p>
+        <p class="lead">
+          一句话：打开 Settings ▸ Accounts 里新的开关「Keep a usage reserve」后，<b>定时任务</b>（和它一路起出来的会话）不会在一个
+          5 小时用量已到 85% 的账号上开始；它在 History 里记一行「等待中」，等那个窗口重置后的第一次检查再开始。你自己开的会话、你打的字，从来不拦。
+        </p>
+        <pre class="diagram">
+定时任务到点 ──► 先重新读用量 ──► 有没有账号的 5 小时用量 &lt; 85%？
+                    │
+          有 ───────┤──────► 在那个账号上开始（只从没到 85% 的账号里挑）
+                    │
+          没有 ─────┘──────► History 记「Waiting」，到最早那个重置时间后再开始
+                             （用量读不到 = 当作没满，照常开始）
+
+你开的会话 / 你点的「Run now」 ──► 照今天的样子挑账号，从来不等</pre
+        >
+
+        <h2>1. 今天是什么样（问题还在）</h2>
+        <ul>
+          <li>
+            定时任务开始前只看「有没有一个开着的账号」（<code>cronRunner.ts</code> 的
+            <code>runDue</code> → <code>noUsableAccount</code>），不看用量。
+          </li>
+          <li>
+            挑账号的代码不知道这是定时任务。三种 agent 都已经避开 5 小时用量到 <b>90%</b> 的账号（<code>FIVE_HOUR_STOP</code>），但所有账号都到了 90% 时，它还是挑最早重置的那个开始。
+          </li>
+          <li>
+            90% 以下，挑账号看<b>周用量</b>（Claude Code 打开「Prefer accounts with fable allowance」时还看 fable 额度），再加上每个账号上正开着几个会话，5 小时用量不算进去。例子（不走 fable 时）：账号 A 5 小时 87%、周 10%；账号 B 5 小时 20%、周 60%，都没开着会话。今天挑 A（周用得少），哪怕 B 的 5 小时还很空（看
+            <code>scoreSnapshot</code> 的打分推出来的，没实际跑）。所以光在定时任务开始前查一下不够，<b>挑账号那一步也要知道「这是没人看着的活」</b>。
+          </li>
+          <li>
+            所有订阅账号都到上限时，三种 agent 都会改用按量计费的账号：Claude Code 用 API key 或自定义地址账号（<code>claudeAccountPicker.ts</code>
+            <code>decide</code>，提示「every subscription rate-limited →」）；Codex 和 Antigravity 用 API key 账号（<code>keyTakesOver</code>）。半夜的定时任务就这样花了钱。
+          </li>
+          <li>
+            #668（任务跑到上限后该等还是该停）和 #304（被上限停下的会话做标记、重置时通知）都还开着，都不管「别让没人看着的活用到上限」这件事，所以 #1231 不关。
+          </li>
+          <li>issue 正文里写的 Muse 已经不是 Koloft 的 agent 了；现在只有 Claude Code、Codex、Antigravity 三种。</li>
+        </ul>
+
+        <h2>2. 界面：Settings ▸ Accounts 多一行开关</h2>
+        <p>
+          放在「Skip permission prompts」下面，和它一样是管所有 agent 的总开关（每种 agent 自己的开关在各自那一组里，这个不是）。默认关。虚线框是新加的。
+        </p>
+      </div>
+
+      <figure>
+        <figcaption>
+          Settings ▸ Accounts，开关打开时
+          <span class="dim">两个 Claude Code 账号的 5 小时都在 85% 以上：这时定时任务会等；你自己开会话照常。最上面那段说明也改了一句（看第 5 节问题 2）。</span>
+        </figcaption>
+        <iframe class="screen" data-screen="settings" style="height: 640px"></iframe>
+      </figure>
+
+      <div class="text">
+        <p>新那一行的字（app 里是英文）：</p>
+        <ul>
+          <li>标题：「Keep a usage reserve」</li>
+          <li>
+            说明：「Scheduled runs, and sessions they start, wait for the reset instead of starting on an account whose 5-hour use is 85% or more. Sessions you open and anything you type are never held. Usage Koloft has not read never holds anything.」
+          </li>
+        </ul>
+
+        <h2>3. 界面：定时任务窗口里的「等待中」</h2>
+        <p>
+          等待不是失败：任务卡片和 History 里写清楚在等到几点，用现有的黄色圆点（今天「skipped」用的那个）。开始等的那一刻要不要像今天「skipped」那样弹提示条、发一条系统通知，是第 5 节问题 4。任务卡片最后一行今天只有「last run …」或「never run」两种写法，「waiting …」是新的第三种。
+        </p>
+      </div>
+
+      <figure>
+        <figcaption>
+          等的时候
+          <span class="dim">任务卡片最后一行和 History 第一行都写「在等哪个时间」。</span>
+        </figcaption>
+        <iframe class="screen" data-screen="cron-wait" style="height: 480px"></iframe>
+      </figure>
+      <figure>
+        <figcaption>
+          重置后它开始了
+          <span class="dim">那一行变成普通的运行行，后面按今天「结果 — 补充」的写法带一句「waited for the reset」，看得出它晚开始了。时间照旧写它本该开始的时间。</span>
+        </figcaption>
+        <iframe class="screen" data-screen="cron-ran" style="height: 480px"></iframe>
+      </figure>
+
+      <div class="text">
+        <h3>定时任务被定时任务起的会话叫去「再起一个会话」时</h3>
+        <p>
+          这种会话没有「下一次检查」可等，所以 <code>koloft session new</code> 直接拒绝，并告诉它什么时候能再试。它可以自己等，也可以不用帮手把活做完。
+        </p>
+        <pre class="term">
+$ koloft session new --model opus --effort high -- "check the flaky test"
+koloft session new: every Claude Code account is at its usage reserve (5-hour use 85% or more) until 14:20.
+This session was started by a scheduled run, so it cannot start another session before then.
+Try again after 14:20, or finish the task without a helper.</pre
+        >
+
+        <h2>4. 规则细节</h2>
+        <table>
+          <tr>
+            <th>情况</th>
+            <th>保留开着时</th>
+          </tr>
+          <tr>
+            <td>定时任务到点</td>
+            <td>
+              先把这个 agent 所有账号的用量<b>重新读一遍</b>再判断（今天挑账号用的是手上已有的读数，可能是几小时前的：Claude Code 只有一个读数都没有时才等探测，最多 2 秒；Codex 和 Antigravity 先挑、挑完才在后台刷新）。然后只从 5 小时 &lt; 85% 的账号里挑（其余照旧）。一个都没有：等到最早的那个重置时间之后的第一次检查。
+            </td>
+          </tr>
+          <tr>
+            <td>用量重新读失败、读不到、或者重置时间已过</td>
+            <td>当作没满，照常开始（和今天一样）。</td>
+          </tr>
+          <tr>
+            <td>判断「能开始」之后、真正挑账号之前用量又变了</td>
+            <td>真正挑账号那一步不拒绝：它跳过 ≥ 85% 的账号，跳完一个不剩就按今天的规则挑（但不落到问题 2 说的后备账号）。所以极少数情况下会在 85% 以上开始。</td>
+          </tr>
+          <tr>
+            <td>等的时候又到点了</td>
+            <td>
+              不叠加：等待是存下来的<b>一行</b>，记着「几点再试」，不是每次检查都重新判断。中间又到点的次数记进这一行，空出来以后只开始一次。比如每天一次的任务被周上限挡了 3 天，空出来那天只跑一次，晚 3 天。
+            </td>
+          </tr>
+          <tr>
+            <td>「Once」任务</td>
+            <td>今天它一到点就把自己的开关关掉；等的时候改成真正开始时才关，所以等着的 Once 任务开关还是开的，不会显示「时间已过」。</td>
+          </tr>
+          <tr>
+            <td>「After each run…」任务</td>
+            <td>一样等；等的时间不算进「上次结束后等多久」，下一次从这次真正跑完才开始算。</td>
+          </tr>
+          <tr>
+            <td>等的时候 Koloft 重启</td>
+            <td>「Waiting」写在 History 里（存盘），重启后接着等，不会被当成「missed」。</td>
+          </tr>
+          <tr>
+            <td>等的时候你关掉任务、改它、删它，或者移除工作区</td>
+            <td>等待取消（和今天的「排队等 app 准备好」一样被清掉），「Waiting」那一行改成「Skipped — turned off while waiting」这类说明，删掉的任务连行一起没有。</td>
+          </tr>
+          <tr>
+            <td>你点「Run now」</td>
+            <td>不等，照今天的规则挑账号。如果这个任务正在等，那一行等待就取消，只跑你点的这一次，不会跑两次。</td>
+          </tr>
+          <tr>
+            <td>会话里用 <code>koloft cron run</code> 让任务马上跑</td>
+            <td>今天它和「Run now」按钮走同一条路。改成：叫它的会话按问题 1 的规则算——没人看着的会话叫的就要等，你自己的会话叫的不等。</td>
+          </tr>
+          <tr>
+            <td>已经在跑的定时任务用过了 85%</td>
+            <td>不打断，它接着用。保留只管「开始」；跑到上限以后怎么办是 #668。</td>
+          </tr>
+          <tr>
+            <td>没人看着的标签页重新接上（Koloft 重启后重新打开定时任务的标签页、标签页原地重启）</td>
+            <td>按今天的规则挑账号（今天能留在原账号就留），不等。它已经开始了，等会让它半路断掉。</td>
+          </tr>
+          <tr>
+            <td>某个账号整个到上限了（包括周上限）</td>
+            <td>当作「不能用」，也在等的理由里；这时可能要等几天，History 那一行写的是日期加时间。</td>
+          </tr>
+          <tr>
+            <td>Koloft 自己的小调用（起标题、⌘P 选路这些一次性调用）</td>
+            <td>不管，它们很小，也不是会话。</td>
+          </tr>
+        </table>
+
+        <h3>每种标签页（3 种 agent × 本机 / 远程）</h3>
+        <p class="dim">远程标签页的账号也是在这台 Mac 上挑的，所以和本机一样。</p>
+        <div class="wrap">
+          <table>
+            <tr>
+              <th>标签页</th>
+              <th>5 小时用量从哪读</th>
+              <th>保留能不能管到</th>
+            </tr>
+            <tr>
+              <td>Claude Code · 本机</td>
+              <td>探测请求带回的用量头（<code>u5</code>、<code>r5</code>，CC§7）。今天挑账号时用手上已有的读数，多旧都用；保留打开后定时任务开始前先重新读。</td>
+              <td>能。账号没有 5 小时窗口时（<code>has5h</code> 为假）只看是否到上限。</td>
+            </tr>
+            <tr>
+              <td>Claude Code · 远程</td>
+              <td>同一个挑选器，在 Mac 上挑（<code>claude/main/start.ts:194</code> <code>pickMachineAccount(pickForLaunch)</code>）。</td>
+              <td>能，和本机一样。</td>
+            </tr>
+            <tr>
+              <td>Codex · 本机</td>
+              <td>每个账号的 <code>CODEX_HOME</code> 读回的窗口，按长度认出 5 小时窗口（<code>homeRoom</code>）。今天先用手上的读数挑（多旧都用，也用存在盘上的），挑完才在后台刷新；保留打开后先重新读。</td>
+              <td>
+                部分能。台账（CODEX§15，2026-09-24 在 0.153.4 上测的）里的 Pro 登录<b>只有周窗口、没有 5 小时窗口</b>，所以 Pro 账号永远不会因为 85% 而等，只会在整个到上限时等。别的套餐有没有 5 小时窗口：没测过。
+              </td>
+            </tr>
+            <tr>
+              <td>Codex · 远程</td>
+              <td>同一个 <code>pickHome</code>，在 Mac 上挑（<code>codexSessions.ts</code> <code>prepare()</code>）。</td>
+              <td>和本机一样。</td>
+            </tr>
+            <tr>
+              <td>Antigravity · 本机</td>
+              <td>
+                <code>agy -p /usage</code> 的配额桶：每组有一个 5 小时桶（<code>gemini-5h</code>、<code>3p-5h</code>）。只看这次要用的模型那一组（<code>quotaAModelDrawsOn</code>）。读数新旧和 Codex 一样：今天先挑后刷新，保留打开后先重新读。
+              </td>
+              <td>
+                能。但「哪个模型用哪一组」是从桶的名字推出来的，没测过（AGY§23）；推错了会看错那一组。桶的窗口不是「5h」或「weekly」时认不出，当作读不到。
+              </td>
+            </tr>
+            <tr>
+              <td>Antigravity · 远程</td>
+              <td>同一个 <code>pickHome</code>，在 Mac 上挑（<code>agySessions.ts</code> <code>prepare()</code>）。</td>
+              <td>和本机一样（从和 Codex 共用的启动流程推出来的，没单独查 Antigravity 远程那条路）。</td>
+            </tr>
+            <tr>
+              <td>只有 API key 的 agent（任意一种），或 Claude Code 只有自定义地址账号</td>
+              <td>没有用量可读。</td>
+              <td>从来不等，定时任务照今天在这些账号上跑（那是你唯一给的账号）。</td>
+            </tr>
+          </table>
+        </div>
+
+        <h3>以后写代码时要动的地方（这一轮不改）</h3>
+        <ul>
+          <li>
+            「没人看着」跟着启动参数走：和今天定时任务已经带的 <code>scheduled: true</code>（<code>index.ts</code> <code>launchCronRun</code>）一样，加一个「没人看着」的标记。<code>koloft session new</code>
+            在起会话<b>之前</b>就判断叫它的会话是不是没人看着，是就把标记带上（今天「谁起的谁」要等新会话起来以后才记下，而 Codex / Antigravity 在起的那一刻就已经挑完账号，所以不能等到那时再查）。
+          </li>
+          <li>
+            Claude Code 的 <code>AccountPicker.pick</code> 和 Codex / Antigravity 共用的 <code>HomeAccountPicker.pick</code>
+            看到这个标记，跳过 5 小时 ≥ 85% 的账号，并且不落到后备账号；跳完一个不剩就按今天的规则挑，从不拒绝。重新接上的标签页（续接、重启）不带标记。
+          </li>
+          <li>
+            定时任务开始前（<code>runDue</code>）先重新读用量，再问一句「现在挑会不会落空」；落空就写「Waiting」行、存下重置时间，到了时间的那次检查再试。
+          </li>
+          <li>
+            怎么认出「从定时任务一路起出来」：往上追「谁起的谁」（<code>startedSessions.ts</code>，存盘的），追到一个定时任务起的会话（<code>cronRunner.ranTheSession</code>）就算。分不出「你让它起的」和「它自己起的」：起会话时 Koloft 打进去的第一句话，在记录里和你自己打的字一模一样（CC§27）。
+          </li>
+          <li>
+            问题 2 选 A 时，还有三处 app 里的字写着旧规则要一起改：API key 账号下面那句「Metered — used only when every subscription is rate-limited」（<code>METERED_NOTE</code>）、Accounts 页底部的说明、改用后备账号时的提示（<code>allLimitedNotice</code>）。
+          </li>
+          <li>测试：单元测试管挑选规则；e2e 用 cron、Codex、Antigravity、远程的定时任务流程各跑一次「等待 → 重置后开始」。</li>
+        </ul>
+
+        <h3>老用户升级后看到什么</h3>
+        <ul>
+          <li>开关默认关：什么都不变，除了下面问题 2 选 A 时那一条。</li>
+          <li>
+            问题 2 选 A：如果你既有订阅账号又有 API key（或 Claude Code 的自定义地址）账号，以前半夜所有订阅都满了时定时任务会改用后备账号跑；升级后它会等重置，History 里看得到「Waiting」，Accounts 页顶部那句说明也写明了。只有后备账号的人不受影响。
+          </li>
+          <li>任务、History、账号设置都原样留着，不用重新设。</li>
+        </ul>
+
+        <h2>5. 要你定的事</h2>
+
+        <h3>问题 1：什么算「没人看着」？</h3>
+        <div class="opt pick">
+          <h3>A. 定时任务，加上从定时任务一路起出来的会话<span class="tag">推荐</span></h3>
+          代码分得清（「谁起的谁」有记录）。代价：你在电脑前或在 Discord 上让一个会话去起帮手，那些帮手不算没人看着，照样可能把最后 15% 用掉；管家在你不在时替你起的会话也算「有人看着」（它不是从定时任务起的）。另外，认定时任务靠的是正在跑的那些和每个任务最近 20 行 History，很久以前那次运行留下的帮手再去起会话，就认不出来了。
+        </div>
+        <div class="opt">
+          <h3>B. 只有定时任务本身</h3>
+          最简单。代价：定时任务起的帮手会话不受管，一个夜里的任务起三个帮手，保留就没用了。
+        </div>
+        <div class="opt">
+          <h3>C. 所有用 <code>koloft session new</code> 起的会话都算</h3>
+          最省额度。代价：你自己叫会话「派个帮手」时也会被拦，你在电脑前也得等；而且分不出是你叫的还是它自己要起的（CC§27）。
+        </div>
+
+        <h3>问题 2：「没人看着的活绝不改用后备账号」在保留关掉时还算不算？</h3>
+        <p class="dim">
+          「后备账号」就是今天订阅都满了时改用的那一组：三种 agent 的 API key 账号，加上 Claude Code 的自定义地址账号（它可能是按量花钱的，也可能是你自己免费的代理，Koloft 分不出）。
+        </p>
+        <div class="opt pick">
+          <h3>A. 一直算，和保留开关无关<span class="tag">推荐</span></h3>
+          订阅都满了时，定时任务等重置，不再半夜花钱。代价：有订阅也有后备账号、靠后备账号让夜里任务不停的人，升级后任务会晚开始，挡住它的是周上限时可能晚好几天；没有开关能换回以前那样；用自定义地址做免费代理的人也会被一起挡住。只有后备账号的人不受影响。升级后看得到的提醒：Accounts 页顶部那句说明、History 的「Waiting」，以及问题 4 选 A 时的通知。
+        </div>
+        <div class="opt">
+          <h3>B. 只在保留打开时算</h3>
+          升级后什么都不变，免费代理也不受影响。代价：默认关，所以大多数人半夜还是会花到钱，issue 说的「更糟的情况」照旧。
+        </div>
+
+        <h3>问题 3：85% 只看 5 小时窗口，还是周窗口也看？</h3>
+        <div class="opt pick">
+          <h3>A. 只看 5 小时窗口（整个到上限的账号不管哪个窗口都等）<span class="tag">推荐</span></h3>
+          最多等 5 小时，和 issue 写的一样。代价：Codex Pro 这种只有周窗口的账号，85% 管不到，只在用满时等。
+        </div>
+        <div class="opt">
+          <h3>B. 周窗口到 85% 也等</h3>
+          连周额度也给你留着。代价：周用量 85% 以后，定时任务可能好几天都不开始。
+        </div>
+
+        <h3>问题 4：定时任务开始等的时候，要不要告诉你？</h3>
+        <div class="opt pick">
+          <h3>A. 和今天「skipped」一样：提示条加一条系统通知，只在开始等的那一次<span class="tag">推荐</span></h3>
+          你醒来就知道活没做、要等到几点（通知里写「Nightly tidy is waiting for the usage reserve until 14:20」这类话）。代价：一晚上几个任务都在等，就会有几条通知。
+        </div>
+        <div class="opt">
+          <h3>B. 不通知，只在任务卡片和 History 里写</h3>
+          安静。代价：你要打开定时任务窗口才知道它没跑；等的是周上限时，可能好几天没人发现。
+        </div>
+      </div>
+    </main>
+
+    <script type="text/plain" id="app-css">:root { --bg-0: #0d0d0f; --bg-1: #161618; --bg-2: #1c1c1f; --bg-3: #27272c; --bg-4: #34343a; --bg-term: #070708; --bg-side: #0f0f11; --bg-panel: #121214; --bg-panel-sunk: #0c0c0d; --term-ground: var(--bg-term); --line-layout: rgba(255, 255, 255, 0.09); --line: rgba(255, 255, 255, 0.1); --line-2: rgba(255, 255, 255, 0.17); --fg: #f3f1ee; --fg-dim: #bdb9b2; --fg-faint: #908b84; --accent: #ec9670; --accent-press: #d97757; --accent-soft: rgba(236, 150, 112, 0.18); --accent-line: rgba(236, 150, 112, 0.45); --good: #8fc69a; --good-soft: rgba(143, 198, 154, 0.16); --amber: #f0a830; --amber-soft: rgba(240, 168, 48, 0.14); --amber-line: rgba(240, 168, 48, 0.45); --good-line: rgba(143, 198, 154, 0.4); --red: #d9776a; --violet: #a99ad8; --violet-soft: rgba(169, 154, 216, 0.16); --violet-line: rgba(169, 154, 216, 0.5); --folder: #c9a06a; --fg-cold: #9a958d; --danger: #f0a0a0; --r: 9px; --r-sm: 7px; --r-lg: 12px; --shadow-lg: 0 18px 56px -16px rgba(0, 0, 0, 0.7); --ease: cubic-bezier(0.32, 0.72, 0, 1); --unknown-length-bar-at-rest-opacity: 0.55; --switch-sm-w: 30px; --font: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; --mono: 'JetBrainsMono Nerd Font', 'SF Mono', 'JetBrains Mono', Menlo, monospace; --titlebar-h: 46px; }
+* { box-sizing: border-box; }
+html, body, #root { margin: 0px; height: 100%; width: 100%; overflow: hidden; }
+body { font-family: var(--font); font-size: 14px; -webkit-font-smoothing: antialiased; color: var(--fg); background: var(--bg-0); cursor: default; user-select: none; }
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: padding-box rgba(255, 255, 255, 0.11); border-radius: 8px; border: 3px solid transparent; }
+::-webkit-scrollbar-thumb:hover { background: padding-box rgba(255, 255, 255, 0.2); }
+::-webkit-scrollbar-corner { background: transparent; }
+.mini { app-region: no-drag; display: inline-flex; align-items: center; gap: 5px; background: var(--bg-4); color: var(--fg); border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 7px 14px; font-family: var(--font); font-size: 13px; font-weight: 600; line-height: 1; letter-spacing: 0px; text-transform: none; cursor: pointer; transition: background 0.15s var(--ease),
+    color 0.15s var(--ease),
+    border-color 0.15s var(--ease); }
+.mini:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+.mini:disabled { opacity: 0.45; cursor: default; }
+.modal-backdrop { position: fixed; inset: 0px; background: rgba(8, 8, 10, 0.55); display: flex; align-items: center; justify-content: center; z-index: 100; animation: 0.18s ease 0s 1 normal both running backdropIn; }
+body:has(> .modal-backdrop:not(.in-session)) > #root, body:has(> .modal-backdrop:not(.in-session)) > .wl, body:has(> .modal-backdrop:not(.in-session)) > .wl-aside { filter: blur(6px); }
+body:has(> .modal-backdrop:not(.in-session)) > #root *, body:has(> .modal-backdrop:not(.in-session)) > #root ::before, body:has(> .modal-backdrop:not(.in-session)) > #root ::after, body:has(> .modal-backdrop:not(.in-session)) > .wl *, body:has(> .modal-backdrop:not(.in-session)) > .wl ::before, body:has(> .modal-backdrop:not(.in-session)) > .wl ::after, body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *, body:has(> .modal-backdrop:not(.in-session)) > .wl-aside ::before, body:has(> .modal-backdrop:not(.in-session)) > .wl-aside ::after { animation-play-state: paused !important; }
+.modal { width: 540px; max-width: 90vw; max-height: 84vh; display: flex; flex-direction: column; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); overflow: hidden; animation: modalIn 0.26s var(--ease) both; }
+.modal-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-dim); }
+.modal-close { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: 6px; letter-spacing: 0px; color: var(--fg-faint); cursor: pointer; transition: color 0.15s var(--ease); }
+.modal-close:hover { color: var(--accent); }
+.modal-body { overflow-y: auto; min-height: 0px; padding: 22px 20px; display: flex; flex-direction: column; gap: 22px; }
+.field-hint { font-size: 12.5px; color: var(--fg-dim); line-height: 1.6; }
+.field-hint code { font-family: var(--mono); font-size: 12px; background: var(--bg-0); padding: 1px 5px; border-radius: 4px; color: var(--fg); }
+.modal-body .mini { align-self: flex-start; }
+.flabel { font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-faint); }
+.field-hint.bad { color: var(--danger); }
+:root { --git-m: #e2b04a; --git-a: #8fc69a; --git-d: var(--red); --git-u: #6fb6a6; --git-r: #c89be0; --git-c: var(--red); }
+input.switch { appearance: none; width: 36px; height: 21px; border-radius: 999px; background: var(--bg-4); box-shadow: rgba(255, 255, 255, 0.07) 0px 0px 0px 1px inset; flex: 0 0 auto; position: relative; cursor: pointer; margin: 0px; transition: background 0.18s var(--ease); }
+input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: var(--fg); box-shadow: rgba(0, 0, 0, 0.45) 0px 1px 2px; transition: left 0.18s var(--ease); }
+input.switch:checked { background: var(--accent); box-shadow: none; }
+input.switch:checked::after { left: 17px; }
+input.switch.sm { width: var(--switch-sm-w); height: 18px; }
+input.switch.sm::after { width: 14px; height: 14px; }
+input.switch.sm:checked::after { left: 14px; }
+input.switch:disabled { opacity: 0.5; cursor: default; }
+input.switch:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-line); }
+.mini.danger { background: transparent; border-color: rgba(217, 119, 106, 0.45); color: var(--red); }
+.mini.danger:hover { background: rgba(217, 119, 106, 0.12); border-color: var(--red); color: var(--red); }
+.ibtn { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; border-radius: 6px; background: transparent; color: var(--fg-faint); cursor: pointer; padding: 0px; }
+.ibtn:hover { color: var(--accent); }
+.ibtn.danger:hover { color: var(--red); }
+.field-hint.warn { color: var(--amber); }
+.ob-choices { width: 100%; display: flex; gap: 8px; }
+.choice { flex: 1 1 0%; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-1); color: var(--fg-dim); font-family: var(--font); text-align: left; cursor: pointer; transition: border-color 0.15s var(--ease); }
+.choice:hover { border-color: var(--accent); }
+.choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.choice-t { font-size: 12.5px; font-weight: 650; color: var(--fg); }
+.choice-d { font-size: 11.5px; line-height: 1.5; color: var(--fg-faint); }
+.choice-d code { font-family: var(--mono); font-size: 11px; }
+.acct-section { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.acct-empty { font-size: 12.5px; color: var(--fg-faint); border: 1px dashed var(--line-2); border-radius: var(--r-sm); padding: 10px 12px; line-height: 1.6; }
+.acct-list { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.acct-row { display: flex; flex-direction: column; gap: 5px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--bg-2); }
+.acct-row:last-child { border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; }
+.acct-main { display: flex; align-items: center; gap: 9px; }
+.acct-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13.5px; font-weight: 700; color: var(--fg); }
+.acct-badge, .acct-status { display: inline-flex; align-items: center; align-self: center; font-family: var(--mono, ui-monospace, monospace); font-size: 10px; font-weight: 700; border-radius: 5px; padding: 1px 7px; border: 1px solid; white-space: nowrap; }
+.acct-badge.good { color: var(--good); border-color: rgba(143, 198, 154, 0.4); background: rgba(143, 198, 154, 0.12); }
+.acct-x { margin-left: auto; color: var(--fg-faint); opacity: 0.5; cursor: pointer; font-size: 13px; background: none; border: 0px; padding: 0px; display: flex; align-items: center; }
+.acct-x:hover { opacity: 1; color: var(--red); }
+.acct-meters { display: flex; align-items: center; gap: 14px; padding-left: calc(var(--switch-sm-w) + 9px); flex-wrap: wrap; }
+.acct-note { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--fg-faint); }
+.acct-meter { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--fg-faint); }
+.acct-meter .m-label { min-width: 22px; text-align: right; }
+.acct-meter .m-track { width: 54px; height: 5px; border-radius: 3px; background: var(--bg-4, #323238); overflow: hidden; flex: 0 0 auto; }
+.acct-meter .m-fill { display: block; height: 100%; border-radius: 3px; background: var(--good); }
+.acct-meter.warn .m-fill { background: var(--amber); }
+.acct-meter.bad .m-fill { background: var(--red); }
+.acct-meter .m-pct { color: var(--fg-dim); min-width: 4ch; font-variant-numeric: tabular-nums; }
+.acct-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acct-foot .mini svg { flex: 0 0 auto; }
+.modal.cronjobs { width: 640px; }
+.cronjobs .modal-body { gap: 18px; }
+.job-list { display: flex; flex-direction: column; gap: 8px; }
+.job-row { display: flex; align-items: flex-start; gap: 12px; padding: 11px 12px; background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--r); }
+.job-row.on { background: var(--accent-soft); border-color: var(--accent-line); }
+.job-row input.switch { margin-top: 6px; }
+.job-main { flex: 1 1 0%; min-width: 0px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; }
+.job-name { font-size: 14px; font-weight: 600; color: var(--fg); display: flex; align-items: center; gap: 8px; }
+.job-task { font-family: var(--mono); font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-when { font-size: 12.5px; color: var(--fg-dim); margin-top: 3px; }
+.job-last { font-family: var(--mono); font-size: 10.5px; color: var(--fg-faint); }
+.job-acts { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.job-acts .mini { padding: 6px 10px; font-size: 12px; }
+.hist { display: flex; flex-direction: column; gap: 8px; }
+.hist-list { display: flex; flex-direction: column; gap: 2px; }
+.hist-row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: var(--r-sm); }
+.hist-row:hover { background: var(--bg-3); }
+.hist-when { flex: 0 0 118px; font-family: var(--mono); font-size: 11px; color: var(--fg-faint); }
+.hist-job { flex: 0 0 auto; font-size: 13px; font-weight: 600; color: var(--fg); }
+.hist-state { flex: 1 1 0%; font-size: 13px; color: var(--fg-dim); }
+.hist-state .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; background: var(--fg-faint); }
+.hist-state .dot.ok { background: var(--good); }
+.hist-state .dot.skip { background: var(--amber); }
+.hist-state .dot.bad { background: var(--red); }
+.modal.settings-modal { width: min(92vw, 880px); height: min(86vh, 620px); max-width: none; max-height: none; flex-direction: row; background: var(--bg-1); position: relative; }
+.set-nav { width: 192px; flex: 0 0 auto; background: var(--bg-2); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+.set-brand { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-faint); font-weight: 650; padding: 2px 10px 12px; }
+.set-ni { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-sm); color: var(--fg-dim); cursor: pointer; user-select: none; font-size: 13px; font-weight: 500; transition: background 0.15s var(--ease),
+    color 0.15s var(--ease); outline: none; }
+.set-ni:hover { background: var(--bg-3); }
+.set-ni:focus-visible { box-shadow: 0 0 0 2px var(--accent-line); }
+.set-ni.on { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.set-ni svg { flex: 0 0 auto; color: var(--fg-faint); transition: color 0.15s var(--ease); }
+.set-ni.on svg { color: var(--accent); }
+.set-clear { margin-top: auto; text-align: left; background: none; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; border-radius: var(--r-sm); padding: 7px 10px; color: var(--fg-faint); font-family: var(--font); font-size: 12px; cursor: pointer; }
+.set-clear:hover { background: var(--bg-3); color: var(--fg-dim); }
+.set-main { flex: 1 1 0%; min-width: 0px; overflow-y: auto; padding: 20px 26px 24px; }
+.set-x { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; color: var(--fg-faint); background: none; border: 0px; padding: 0px; border-radius: 6px; cursor: pointer; transition: color 0.15s var(--ease); z-index: 3; }
+.set-x:hover { color: var(--accent); }
+.set-ph { padding-bottom: 12px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.set-ph h3 { margin: 0px; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+.set-ph p { margin: 3px 0px 0px; font-size: 12px; color: var(--fg-faint); line-height: 1.55; }
+.set-grp { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-faint); font-weight: 650; margin: 18px 0px -2px; }
+.set-ph + .set-grp { margin-top: 2px; }
+.set-row { display: flex; align-items: center; gap: 18px; padding: 12px 0px; border-bottom: 1px solid var(--line); }
+.set-row:last-child { border-bottom: 0px; }
+.set-lab { flex: 1 1 0%; min-width: 0px; }
+.set-lab b { display: block; font-weight: 550; font-size: 13px; color: var(--fg); }
+.set-lab small { display: block; color: var(--fg-faint); font-size: 11.5px; line-height: 1.55; margin-top: 1px; }
+.set-lab small code { font-size: 10.5px; padding: 0px 4px; }</script>
+
+    <template data-for="settings">
+      <div class="modal settings-modal" role="dialog" aria-label="Settings">
+        <nav class="set-nav" role="tablist" aria-label="Settings categories"><div class="set-brand">Settings</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7.7 1.8C4.9 2.2,2.4 4.2,1.4 6.8C1.1 7.7,1.1 8,1.1 11C1.1 14.9,1.2 15.6,2.5 17.3L3.3 18.3 2.9 19.9L2.6 21.4 2.9 21.8C3.6 22.7,3.8 22.7,6.6 21.4L9.1 20.2 12.7 20.2C17.7 20.2,19.1 19.8,21 17.8C22.8 15.8,23.1 14.8,23 10.5C22.9 7.3,22.9 7.3,22.4 6.2C21.5 4.2,19.8 2.8,17.8 2.1C16.6 1.7,9.6 1.5,7.7 1.8M7.1 4C3.9 5,2.8 7.1,3 11.9C3.1 14.5,3.4 15.5,4.7 16.9L5.5 17.6 5.2 18.8L5 20 6.7 19.2L8.5 18.3 12.3 18.3C17 18.3,17.7 18.1,19.2 16.8C20.8 15.3,21 14.7,21 10.9C21 7.3,20.8 6.5,19.3 5.2C17.8 3.9,17.7 3.8,12.4 3.8C8.9 3.8,7.6 3.8,7.1 4M11.9 6.4C11.7 6.5,11.4 7.1,11.3 7.7C10.8 9.3,10.6 9.5,9.5 9.9C9 10,8.4 10.2,8.2 10.3C7 10.6,7.4 11.4,9 11.9C10.6 12.5,10.7 12.5,11.1 13.9C11.9 16.3,12.5 16.3,13.2 13.9C13.6 12.6,13.8 12.4,15.4 11.9C17.3 11.3,17.3 10.8,15.3 10C13.5 9.4,13.6 9.5,13.1 7.9C12.7 6.5,12.4 6.1,11.9 6.4" fill-rule="evenodd"></path></svg>Welcome</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M2.9 2.5C2.1 2.8,1.7 3.3,1.3 4.1C1.1 4.6,1.1 5.7,1.1 12C1.1 20.5,1.1 20.3,2.5 21.3L3.1 21.7 11.7 21.8C20.9 21.8,21 21.8,21.9 21C23 20.1,22.9 20.4,23 12L23 4.4 22.5 3.7C22.2 3.2,21.8 2.8,21.4 2.5L20.7 2.2 12.1 2.2C4.1 2.2,3.5 2.2,2.9 2.5M3.5 4.4C3.3 4.6,3.2 4.9,3.2 5.4L3.1 6.2 12.1 6.2L21.1 6.2 21 5.5C20.8 4.1,21.5 4.2,12.1 4.2C5.4 4.2,3.7 4.2,3.5 4.4M3.1 13.7C3.1 19,3.1 19.2,3.4 19.5C3.9 20,20.2 20,20.7 19.5C20.9 19.2,21 18.8,21 13.7L21 8.3 12.1 8.3L3.1 8.3 3.1 13.7M5.5 10.7C4.9 11.3,5.1 11.7,6.5 12.8C7.2 13.3,7.8 13.8,7.8 13.8C7.8 13.8,7.2 14.3,6.5 15C5.1 16.1,5 16.4,5.4 17C5.8 17.6,6.3 17.4,8.2 15.9C10 14.4,10.3 13.9,10 13.4C9.8 13,6.3 10.3,6.1 10.3C5.9 10.3,5.7 10.5,5.5 10.7M13.5 11.5C13.2 11.8,13.1 16.5,13.4 17C13.6 17.4,14.4 17.4,14.7 17C15.1 16.4,15.1 12,14.6 11.5C14.3 11.1,13.8 11.1,13.5 11.5" fill-rule="evenodd"></path></svg>Sessions</div><div role="tab" aria-selected="true" tabindex="0" class="set-ni on"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M15.1 2.3C12 3.3,10.9 7,13 9.4L13.8 10.2 13.4 10.6C13 11,13 11.6,13.4 12C13.7 12.3,13.8 12.3,14.8 12C18.3 11.1,21 13.2,21 16.9L21 17.6 18.8 17.6C16.2 17.6,15.8 17.8,15.8 18.6C15.8 19.5,16.1 19.6,19.2 19.6L22 19.6 22.5 19.1C23 18.7,23 18.6,23 17.3C23 15.7,22.7 14.3,22.1 13.1C21.6 12.2,20.1 10.7,19.3 10.4L18.8 10.2 19.6 9.4C21.1 7.6,21.2 5.4,19.7 3.7C18.6 2.4,16.7 1.9,15.1 2.3M15.1 4.5C14.1 5.1,13.7 6.5,14.2 7.6C14.8 9.2,17.5 9.3,18.4 7.7C19.6 5.6,17.3 3.4,15.1 4.5M6.9 6.5C3.8 7.4,2.5 11.5,4.8 13.6L5.2 14 4.2 14.6C2.3 15.9,1.2 17.6,1 19.8C1 20.9,1 21,1.5 21.5L2 22 8.1 22L14.1 22 14.6 21.5C15.1 21,15.1 20.9,15.1 19.7C15 17.4,13.6 15.3,11.6 14.3L11 14 11.5 13.3C14.2 10.2,10.9 5.2,6.9 6.5M7.3 8.4C4.8 9.3,5.4 13.1,8.1 13.1C8.8 13.1,9.9 12.5,10.1 11.9C11.2 9.9,9.4 7.7,7.3 8.4M6.8 15.6C4.9 16.1,3.5 17.4,3.2 19.2L3.1 20 8.1 20L13.1 20 13 19.3C12.6 16.7,9.6 14.9,6.8 15.6" fill-rule="evenodd"></path></svg>Accounts</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M16.9 1.2C16.5 1.4,16.3 1.8,16.3 2.4L16.3 2.9 12.1 2.9L7.8 2.9 7.8 2.4C7.8 1.6,7.5 1.2,6.9 1.2C6.3 1.2,5.9 1.6,5.9 2.4L5.9 2.9 5 2.9C3.5 2.9,2.5 3.3,1.9 4.5L1.5 5.2 1.5 12.9C1.5 21.6,1.5 21.3,2.6 22.3C3.5 23.1,3.8 23.1,11.8 23.1C19.7 23.1,20.6 23,21.4 22.4C22.7 21.4,22.6 21.6,22.6 12.9C22.6 5.5,22.6 5.1,22.4 4.6C21.8 3.4,20.8 2.9,19.3 2.9L18.3 2.9 18.3 2.4C18.3 1.5,17.7 1,16.9 1.2M3.8 5.1C3.5 5.4,3.4 5.6,3.3 6.5L3.3 7.5 12 7.5L20.6 7.5 20.7 7.2C20.9 6.7,20.7 5.4,20.4 5.1C20.2 4.9,19.9 4.8,19.2 4.8L18.3 4.8 18.3 5.5C18.3 6.2,17.8 6.8,17.3 6.8C16.8 6.8,16.3 6.1,16.3 5.4L16.3 4.8 12.1 4.8L7.8 4.8 7.8 5.5C7.8 6.2,7.4 6.8,6.8 6.8C6.4 6.8,5.9 6.1,5.9 5.4L5.9 4.8 5 4.8C4.4 4.8,4 4.9,3.8 5.1M3.3 14.8C3.3 20.4,3.4 20.7,4 21C4.6 21.2,19.6 21.2,20.1 21C20.8 20.7,20.8 20.1,20.8 14.6L20.8 9.5 12.1 9.5L3.3 9.5 3.3 14.8M14.9 11.7L14.5 12.1 14.5 15.7L14.5 19.3 14.9 19.7C15.1 20,15.4 20.1,15.8 20.1C16.3 20.1,16.6 20,16.8 19.7L17.2 19.3 17.2 15.7L17.2 12.1 16.8 11.7C16.6 11.4,16.3 11.3,15.8 11.3C15.4 11.3,15.1 11.4,14.9 11.7M10.7 13.9C10.2 14.5,10.2 19.3,10.8 19.7C11.3 20.2,12.2 20.2,12.7 19.7C13.2 19.2,13.2 14.4,12.6 13.9C12.1 13.5,11.2 13.5,10.7 13.9M6.6 16.1C6.2 16.4,6.2 16.6,6.2 17.9C6.2 19.2,6.2 19.4,6.6 19.7C7.1 20.2,8 20.2,8.5 19.7C9.1 19.2,9.1 16.5,8.6 16C8.1 15.6,7.1 15.6,6.6 16.1" fill-rule="evenodd"></path></svg>Usage</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M10.7 1.9C2.7 3.4,-1.5 11.9,2.7 18.2C5.3 22.1,11.4 23.6,15.7 21.5C18.3 20.1,18.9 16.4,16.8 14.9C16.4 14.7,16.2 14.5,16.2 14.4C16.2 14.4,16.9 14.3,17.9 14.3C19.3 14.2,19.7 14.2,20.4 13.8C22.9 12.6,23.7 9.8,22.4 7.1C20.5 3.3,15.4 1.1,10.7 1.9M10.8 3.8C7.9 4.3,5.1 6.4,3.9 8.9C1.2 14.3,4.4 20,10.4 20.6L11.6 20.7 11.3 20.2C10.6 19.3,10.5 18.8,10.5 17.7C10.6 15.7,12.2 14,14.2 14C14.6 14,14.8 13.9,14.9 13.5C15.2 12.8,15.6 12.6,17.4 12.5C19.3 12.4,19.6 12.4,20.4 11.7C21.4 10.8,21.5 9.2,20.7 7.7C19 4.7,14.8 3.1,10.8 3.8M11 5.7C10.3 6.1,10.1 6.5,10.2 7.3C10.4 8.5,11.8 9.1,12.7 8.3C14.1 7.1,12.5 4.7,11 5.7M16.1 7.4C14.8 8.2,15.4 10.3,16.9 10.3C17.9 10.3,18.6 9.5,18.4 8.4C18.2 7.4,17 6.9,16.1 7.4M6.2 8.9C4.8 9.8,5.5 11.8,7.1 11.8C7.9 11.8,8.6 11.2,8.6 10.4C8.6 8.9,7.4 8.2,6.2 8.9M13.2 16.1C12.5 16.6,12.3 17,12.3 17.9C12.3 20.4,16 20.4,16.3 18C16.4 16.4,14.5 15.2,13.2 16.1" fill-rule="evenodd"></path></svg>Appearance</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6.4 1.4C3.2 1.5,2.7 1.7,1.8 3.1C1.1 4.2,1 4.6,1.1 13L1.1 20.2 1.6 21C1.9 21.5,2.5 22.1,2.9 22.4L3.6 22.9 11.7 22.9C16.2 22.9,20.1 22.9,20.4 22.8C21.2 22.7,22.7 21.3,23 20.5C23.1 20.1,23.1 17.1,23.1 11.8L23 3.7 22.5 3C21.4 1.5,21.4 1.5,14.8 1.4C11.7 1.3,7.9 1.4,6.4 1.4M4 3.8C3.4 4.3,3.4 4.6,3.4 12.2C3.4 20,3.4 20.3,4.2 20.6C4.5 20.8,7 20.8,12.3 20.8L20 20.8 20.5 20.3L21 19.8 21 12.3C21 4.4,21 4.1,20.2 3.7C19.5 3.4,4.4 3.5,4 3.8M5.8 5C4.4 5.9,4.4 6,4.4 11.7C4.4 17.5,4.4 17.5,5.8 18.5C6.7 19.1,17.6 19.1,18.5 18.5C19.9 17.5,19.9 17.5,19.9 11.8C19.9 6.2,19.9 6.1,18.8 5.1L18.2 4.6 12.3 4.6C6.5 4.6,6.4 4.6,5.8 5M6.7 7C6.6 7.3,6.5 9.1,6.5 11.9C6.5 16.2,6.5 16.4,6.9 16.6C7.5 16.9,17.2 16.8,17.5 16.5C17.9 16.2,18 7.7,17.6 7C17.4 6.5,7 6.5,6.7 7" fill-rule="evenodd"></path></svg>Shortcuts</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7.8 2.7C5.5 3.3,2.8 5.4,1.9 7.4C0.4 10.6,0.8 14.7,3 17L3.5 17.5 3.2 18.9C2.8 20.7,2.8 20.9,3.3 21.3C3.9 21.9,4.3 21.9,6.8 20.9L9 20 12.2 19.9C17 19.8,18.3 19.3,20.5 17.2C25.1 12.5,23.4 5.3,17.1 2.9C15.7 2.3,9.6 2.2,7.8 2.7M8.6 4.5C6.3 5,4.2 6.8,3.5 9.1C2.6 11.8,3 14.2,4.8 16.1C5.7 17.1,5.7 17.2,5.4 18.6L5.1 19.5 6.7 18.8L8.3 18.1 11.9 18C14.8 17.9,15.5 17.8,16.3 17.6C22.8 15.5,22.6 6.3,15.9 4.6C15 4.3,9.7 4.3,8.6 4.5M8 9.4C7.7 9.8,7.7 9.9,7.7 11.4L7.7 13 8.1 13.4C8.4 13.6,8.7 13.8,8.8 13.8C8.9 13.8,9.2 13.6,9.4 13.4L9.9 13 9.9 11.4C9.9 10,9.9 9.7,9.6 9.4C9.2 8.9,8.5 8.9,8 9.4M14.6 9.4C14.3 9.7,14.3 9.8,14.3 11.3C14.3 12.9,14.3 12.9,14.7 13.4C15.2 13.9,15.4 13.9,16 13.4L16.5 13 16.5 11.4C16.5 9.6,16.2 9,15.4 9C15.2 9,14.8 9.2,14.6 9.4" fill-rule="evenodd"></path></svg>Assist</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M14.7 1.1C13.7 1.4,13 2.4,12.3 4.8C11.9 5.9,11.6 7,11.5 7.2C11.4 7.5,11.4 7.3,11.4 6.4C11.4 4.8,11.2 4.2,10.5 3.5C9.7 2.6,9.5 2.6,6.3 2.6C3.1 2.6,2.9 2.6,2.1 3.4C1.2 4.2,1.1 4.5,1.1 7.7C1.1 10.7,1.2 11,1.9 11.8C2.8 12.7,3.2 12.8,6.2 12.8C8.8 12.8,9.1 12.8,9.6 12.5C10.4 12.1,11 11.3,11.2 10.4C11.4 9.8,11.4 9.7,11.5 9.9C12.1 10.9,12.6 11.2,15.8 12.1C18.8 12.9,19.2 12.9,20.1 12.2C21 11.6,21.3 11.1,21.9 9.2C23.3 4.5,23.3 4.2,22.1 3C21.7 2.6,21.3 2.4,18.8 1.8C15.9 1,15.5 0.9,14.7 1.1M14.9 3.3C14.7 3.6,13.3 8.1,13.3 8.6C13.3 8.8,13.4 9.1,13.5 9.2C13.9 9.5,18.6 10.7,18.9 10.6C19.3 10.5,19.4 10.4,20.3 7.4C21.2 4.3,21.4 4.5,18.4 3.7C16 3.1,15.2 3,14.9 3.3M3.6 4.7C3.2 4.9,3.1 5.5,3.1 8.2C3.2 9.9,3.2 10.4,3.4 10.5C3.5 10.6,4.8 10.6,6.3 10.6C8.8 10.7,8.9 10.6,9.1 10.4C9.3 10,9.3 5.1,9.1 4.8C8.9 4.6,4.1 4.5,3.6 4.7M2.9 13.1C2.4 13.4,1.5 14.3,1.3 14.8C1.2 15,1.1 16.4,1.1 18C1.1 21.2,1.3 21.7,2.4 22.5L3 23 6.1 23C8.3 23,9.2 23,9.6 22.8C10.2 22.6,11.1 21.5,11.2 21L11.3 20.6 11.4 21.1C11.6 21.7,12.4 22.5,13 22.8C13.2 23,14 23,16.4 23L19.4 23 20.1 22.5C21.3 21.7,21.4 21.3,21.4 18.1C21.4 15.1,21.4 14.7,20.6 13.9C19.8 13,19.5 12.9,16.3 12.9C13.8 12.9,13.4 13,12.9 13.2C12.3 13.5,11.5 14.4,11.4 14.9C11.3 15.5,11.2 15.6,11.2 15.2C11.2 14.7,10.7 14,10 13.4L9.5 13 6.4 13C4 12.9,3.2 13,2.9 13.1M3.6 15.1C3.2 15.2,3.1 15.7,3.1 18.4C3.2 20.4,3.2 20.6,3.5 20.8C3.9 21.1,8.7 21.1,9 20.8C9.3 20.5,9.3 15.6,9.1 15.2C8.9 14.9,4.1 14.8,3.6 15.1M13.7 15.1C13.4 15.3,13.3 15.4,13.3 18C13.3 20.1,13.4 20.6,13.6 20.8C13.9 21.1,18.7 21.1,19.1 20.8C19.5 20.5,19.5 15.4,19.1 15.1C18.7 14.8,14.1 14.8,13.7 15.1" fill-rule="evenodd"></path></svg>Plugins</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M10.9 1.5C10.6 1.8,10.4 2.2,10.3 2.5C10.3 2.8,10.1 3,9.7 3.1C8.3 3.6,6.9 4.8,6 6.2C5.4 7.4,5.1 8.6,5 11.4C4.9 14.3,4.9 14.2,3.4 15.9C2.2 17.2,2.1 18.1,3.1 18.9C3.6 19.3,3.7 19.3,6.1 19.3L8.7 19.3 8.9 20.2C9.3 22.4,11.6 23.7,13.5 22.7C14.6 22.2,15.4 20.9,15.4 19.7L15.4 19.3 18 19.3L20.6 19.3 21.2 18.7C22.1 17.8,22 17.2,20.7 15.8C19.4 14.3,19.3 14,19.3 11.4C19.3 8.1,18.8 6.5,17.2 4.8C16.4 4,14.8 3,14.2 3C14.1 3,14 2.8,14 2.6C14 1.3,11.9 0.6,10.9 1.5M10.5 4.9C9.2 5.3,8 6.4,7.5 7.7C7.2 8.6,7.1 9.1,7 11.6C6.9 14.5,6.7 15,5.4 16.5L4.5 17.5 12.1 17.5C20.6 17.5,19.9 17.6,18.7 16.3C17.5 15,17.4 14.6,17.3 11.5C17.2 8.5,17 7.6,16.2 6.6C15.1 5,12.6 4.2,10.5 4.9M10.8 19.7C10.8 20.3,11.3 21,11.8 21.1C12.7 21.3,13.5 20.5,13.6 19.4C13.6 19.4,12.9 19.3,12.2 19.3C10.8 19.3,10.8 19.3,10.8 19.7" fill-rule="evenodd"></path></svg>Notifications</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9.2 1.5C7.9 2.2,7.2 3.5,7.4 5L7.5 5.8 5.2 5.8C1.2 5.8,1.1 6,1 9.8C1 13.1,1 13.2,2.6 13.2C3.6 13.2,4.2 13.5,4.2 14.2C4.2 15,3.7 15.3,2.6 15.3C1.1 15.3,1 15.5,1 18.6C1 21.7,1.2 22.1,2.4 22.7C3.4 23.2,16.4 23.1,17.1 22.6C18.1 21.8,18.3 21.3,18.3 19.2L18.3 17.4 19.6 17.3C22.3 17.2,23.8 14.8,22.6 12.4C22.1 11.5,20.8 10.8,19.4 10.8L18.3 10.8 18.3 9.2C18.3 6.5,17.7 5.8,15.2 5.8L13.9 5.8 13.9 4.7C13.9 3.9,13.8 3.4,13.6 2.9C12.8 1.4,10.7 0.7,9.2 1.5M9.7 3.6C9.3 4,9.3 4.1,9.4 5.5C9.6 7.7,9.6 7.7,5.9 7.8L2.9 7.9 2.9 9.6L2.8 11.3 3.5 11.3C4.4 11.3,5.3 11.9,5.8 12.8C6.8 14.7,5.7 16.9,3.6 17.3L2.8 17.4 2.8 19C2.8 20,2.9 20.7,3 20.8C3.2 20.9,4.9 21,9.6 21C15.5 21,16 21,16.2 20.7C16.5 20.4,16.5 20,16.5 18.2C16.5 15.4,16.5 15.3,18.7 15.3C20.4 15.3,20.7 15.2,21 14.5C21.2 14.1,21.1 13.9,20.9 13.5C20.6 12.9,20.4 12.8,18.6 12.8C16.5 12.8,16.5 12.8,16.5 10.2C16.5 8.9,16.4 8.2,16.3 8C16.2 7.9,15.5 7.8,14.3 7.8C11.7 7.8,11.6 7.7,11.9 5.1C12 4.1,12 4,11.6 3.6C11 3,10.3 3,9.7 3.6" fill-rule="evenodd"></path></svg>Extensions</div><div role="tab" aria-selected="false" tabindex="-1" class="set-ni"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9.2 1.5C5.4 2.5,2.1 5.9,1.2 9.6C0.6 12.2,1.1 15.5,2.5 17.8C5.4 22.5,11.7 24.4,16.8 21.9C23.5 18.6,25 9.7,19.7 4.3C17 1.6,12.8 0.5,9.2 1.5M9.5 3.4C5.7 4.5,2.9 8.1,3 12.1C3 20.3,13 24.2,18.5 18.2C23.9 12.5,19.8 3.1,12 3.2C11.1 3.2,10 3.3,9.5 3.4M11.4 6.2C10.1 6.7,10 8.6,11.3 9.3C12.4 9.8,13.7 9,13.7 7.8C13.7 6.7,12.4 5.7,11.4 6.2M11.3 11.4C10.9 11.8,10.8 12.3,10.9 15.1C10.9 17.6,10.9 17.7,11.3 18C11.9 18.5,12.4 18.4,12.8 17.9C13.3 17.2,13.4 12,12.8 11.5C12.4 11.1,11.6 11.1,11.3 11.4" fill-rule="evenodd"></path></svg>About</div><button class="set-clear">Clear browsing data</button></nav>
+        <div class="set-main">
+          <div class="set-ph">
+            <h3>Accounts</h3>
+            <p>
+              Every session in Koloft runs on an account from its agent’s section below, never on the login already on this Mac. Each new session picks its agent’s least-used sign-in, and an API key only when every sign-in is at its limit<span class="new">, never for a scheduled run or a session one starts</span>.
+            </p>
+          </div>
+          <div class="set-row">
+            <div class="set-lab">
+              <b>Skip permission prompts</b
+              ><small
+                >Starts each new session with its agent’s own flag for this: Claude Code <code>--dangerously-skip-permissions</code>, Codex <code>-a never -s danger-full-access</code>, Antigravity <code>--dangerously-skip-permissions</code>. Never overrides permission flags you pass yourself.</small
+              >
+            </div>
+            <input role="switch" aria-checked="true" class="switch" type="checkbox" checked="" />
+          </div>
+          <div class="set-row new">
+            <div class="set-lab">
+              <b>Keep a usage reserve</b
+              ><small
+                >Scheduled runs, and sessions they start, wait for the reset instead of starting on an account whose 5-hour use is 85% or more. Sessions you open and anything you type are never held. Usage Koloft has not read never holds anything.</small
+              >
+            </div>
+            <input role="switch" aria-checked="true" class="switch" type="checkbox" checked="" />
+          </div>
+          <div class="set-row">
+            <div class="set-lab">
+              <b>Account usage</b><small>Reads again, right now, how much every enabled account of every agent has used.</small>
+            </div>
+            <button class="mini"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16.2 1.4C15.7 2,15.7 2.1,16.4 3.2C16.7 3.7,16.9 4.1,16.9 4.1C16.9 4.2,16.4 4,15.8 3.8C14.1 3.3,10.6 3.3,9 3.8C5.9 4.9,3.2 7.6,2.3 10.6C1.8 12.4,1.9 15.1,2.7 16.8C5 22.3,11 24.5,16.4 21.9C18.8 20.7,21 18,21.7 15.3C22.1 13.9,22.1 12.2,21.7 11.9C21 11.2,20.1 11.8,20.1 12.9C20.1 15.5,18.6 18.2,16.3 19.8C11 23.3,4 19.6,4 13.3C4 11,4.7 9.5,6.4 7.8C8.4 5.8,10.4 5.1,13 5.3C14.3 5.3,16.6 6,16.6 6.2C16.6 6.3,16.1 6.6,15.4 6.8C13.9 7.5,13.5 7.9,14 8.6C14.4 9.3,14.9 9.2,17.6 8.1C20.3 6.9,20.3 6.9,20.3 6.3C20.3 6,18.1 1.9,17.6 1.4C17.1 1,16.6 1,16.2 1.4" fill-rule="evenodd"></path></svg> Refresh usage</button>
+          </div>
+          <div class="set-grp">Claude</div>
+          <div class="set-row">
+            <div class="set-lab">
+              <b>Prefer accounts with fable allowance</b
+              ><small
+                >Off, accounts are picked by weekly use alone, skipping any near its 5-hour limit — use that when fable is nearly spent and one account is taking every session.</small
+              >
+            </div>
+            <input role="switch" aria-checked="true" class="switch" type="checkbox" checked="" />
+          </div>
+          <div class="acct-section">
+            <div class="acct-list">
+              <div class="acct-row">
+                <div class="acct-main">
+                  <input role="switch" aria-checked="true" class="switch sm" type="checkbox" checked="" /><span class="acct-name">work</span
+                  ><button class="acct-x" title="Delete account"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd"></path></svg></button>
+                </div>
+                <div class="acct-meters">
+                  <span class="acct-meter warn" data-win="5h"><span class="m-label">5h</span><span class="m-track"><span class="m-fill" style="width: 87%"></span></span><span class="m-pct">87%</span></span
+                  ><span class="acct-meter" data-win="7d"><span class="m-label">7d</span><span class="m-track"><span class="m-fill" style="width: 10%"></span></span><span class="m-pct">10%</span></span
+                  ><span class="acct-note">5h resets 14:20</span>
+                </div>
+              </div>
+              <div class="acct-row">
+                <div class="acct-main">
+                  <input role="switch" aria-checked="true" class="switch sm" type="checkbox" checked="" /><span class="acct-name">home</span
+                  ><button class="acct-x" title="Delete account"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd"></path></svg></button>
+                </div>
+                <div class="acct-meters">
+                  <span class="acct-meter bad" data-win="5h"><span class="m-label">5h</span><span class="m-track"><span class="m-fill" style="width: 93%"></span></span><span class="m-pct">93%</span></span
+                  ><span class="acct-meter warn" data-win="7d"><span class="m-label">7d</span><span class="m-track"><span class="m-fill" style="width: 71%"></span></span><span class="m-pct">71%</span></span
+                  ><span class="acct-note">5h resets 15:05</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button class="set-x" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd"></path></svg></button>
+      </div>
+    </template>
+
+    <template data-for="cron-wait">
+      <div class="modal cronjobs" role="dialog" aria-label="Scheduled jobs">
+        <div class="modal-header"><span>Scheduled jobs · ws-b</span><span class="modal-close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd"></path></svg></span></div>
+        <div class="modal-body">
+          <div class="job-list">
+            <div class="job-row">
+              <input role="switch" aria-checked="true" class="switch sm" type="checkbox" checked="" />
+              <div class="job-main">
+                <div class="job-name">Nightly tidy</div>
+                <div class="job-task">Tidy the open issues</div>
+                <div class="job-when">Every day at 13:00 · next tomorrow 13:00</div>
+                <div class="job-last new">waiting for the usage reserve · starts after 14:20</div>
+              </div>
+              <div class="job-acts">
+                <button class="mini"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M4.9 1.2C3.9 1.4,3.2 2,2.8 2.8C2.1 4,2.3 20.7,2.9 21.5C3.6 22.5,4.3 22.9,5.4 23C6.7 23.1,6.3 23.3,14.5 18.4C21.2 14.4,21.5 14.1,21.8 12.5C22 10.4,21.4 9.8,15.8 6.5C6.4 0.9,6.3 0.8,4.9 1.2M4.8 3.4C4.4 3.9,4.4 3.9,4.4 12.1C4.4 22.7,4.1 22.3,9.3 19.2C11 18.2,14 16.4,16 15.2C20 12.8,19.9 12.9,19.9 12.1C19.9 11.2,19.5 10.9,15.4 8.5C13.5 7.4,10.7 5.7,9 4.7C5.8 2.8,5.5 2.7,4.8 3.4" fill-rule="evenodd"></path></svg>Run now</button><button class="ibtn"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M17.6 1.3C17.3 1.4,13.8 4.8,9.9 8.8L2.6 16 1.8 18.7C0.5 23.4,0.6 23.4,5.3 22.4L7.8 21.8 15.4 14.1C20.7 8.7,23 6.3,23 6C23.2 5.2,22.7 4.4,21.2 2.9C19.3 1,18.7 0.8,17.6 1.3M17.3 4L16.2 5.1 17.6 6.4L18.9 7.8 20 6.7L21.1 5.6 19.8 4.3C19.1 3.6,18.4 3,18.4 3C18.3 3,17.8 3.5,17.3 4M9.8 11.5C7 14.3,4.7 16.7,4.7 16.8C4.7 16.9,5.4 17.5,6.1 18.2L7.5 19.4 12.5 14.3L17.5 9.2 16.1 7.8L14.8 6.5 9.8 11.5M3.8 19C3.3 20.1,3.2 20.7,3.2 20.8C3.3 20.9,5.2 20.4,5.4 20.2C5.5 20.1,4.2 18.7,4 18.7C3.9 18.7,3.8 18.8,3.8 19" fill-rule="evenodd"></path></svg></button><button class="ibtn danger"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M9.6 1.4C8.5 1.9,8 2.7,8 4L8 4.7 6.1 4.7C3.4 4.7,2.5 5.2,2.5 7C2.5 7.6,2.6 7.8,3.1 8.3L3.6 8.9 3.6 14.5C3.6 20.5,3.6 20.6,4.6 21.8C5.6 22.9,5.9 23,11.8 23C17.8 23,17.9 23,19 22C20.3 20.8,20.3 20.9,20.4 14.5L20.4 8.9 20.9 8.4C22 7.3,21.7 5.7,20.4 4.9C20.3 4.8,19.2 4.7,18.1 4.7L16.1 4.6 16 4.2C15.9 3,15.8 2.6,15.3 2C14.6 1.3,14 1.1,11.9 1.1C10.7 1.1,10.1 1.2,9.6 1.4M10 3.3C9.8 3.5,9.7 3.9,9.7 4.2L9.7 4.7 12 4.7L14.3 4.7 14.3 4.2C14.3 3.1,14 3,12 3C10.3 3,10.2 3,10 3.3M4.3 6.8C4.2 6.9,4.4 7.2,4.7 7.4C5.4 8.2,5.5 8.6,5.5 14.4C5.5 21.8,4.9 21.2,12 21.2C18.6 21.2,18.5 21.3,18.5 17.3C18.5 16,18.6 13.4,18.6 11.5L18.7 8.1 19.2 7.5C19.5 7.2,19.8 6.9,19.8 6.8C19.8 6.5,4.5 6.5,4.3 6.8M9 9.5C8.8 9.8,8.8 10.3,8.8 14.1C8.8 18.3,8.8 18.3,9.1 18.6C9.6 18.9,10 18.9,10.4 18.4L10.8 18 10.8 13.9C10.7 10,10.7 9.7,10.4 9.5C10 9.2,9.4 9.2,9 9.5M13.4 9.6C13.2 9.9,13.2 10.6,13.2 14C13.2 17.8,13.2 18,13.5 18.4C13.9 18.9,14.5 18.9,14.9 18.5C15.4 18,15.4 9.9,14.9 9.5C14.5 9.1,13.7 9.2,13.4 9.6" fill-rule="evenodd"></path></svg></button>
+              </div>
+            </div>
+          </div>
+          <button class="mini">＋ New job</button>
+          <div class="hist">
+            <span class="flabel">History · all jobs</span>
+            <div class="hist-list">
+              <div class="hist-row new">
+                <span class="hist-when">today 13:00</span><span class="hist-job">Nightly tidy</span
+                ><span class="hist-state"><span class="dot skip"></span>Waiting — every Claude Code account is at its usage reserve; starts after 14:20</span>
+              </div>
+              <div class="hist-row">
+                <span class="hist-when">yesterday 13:00</span><span class="hist-job">Nightly tidy</span
+                ><span class="hist-state"><span class="dot ok"></span>Done — closed itself</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template data-for="cron-ran">
+      <div class="modal cronjobs" role="dialog" aria-label="Scheduled jobs">
+        <div class="modal-header"><span>Scheduled jobs · ws-b</span><span class="modal-close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8" fill-rule="evenodd"></path></svg></span></div>
+        <div class="modal-body">
+          <div class="job-list">
+            <div class="job-row">
+              <input role="switch" aria-checked="true" class="switch sm" type="checkbox" checked="" />
+              <div class="job-main">
+                <div class="job-name">Nightly tidy</div>
+                <div class="job-task">Tidy the open issues</div>
+                <div class="job-when">Every day at 13:00 · next tomorrow 13:00</div>
+                <div class="job-last">last run today 13:00 · done — closed itself</div>
+              </div>
+              <div class="job-acts">
+                <button class="mini"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M4.9 1.2C3.9 1.4,3.2 2,2.8 2.8C2.1 4,2.3 20.7,2.9 21.5C3.6 22.5,4.3 22.9,5.4 23C6.7 23.1,6.3 23.3,14.5 18.4C21.2 14.4,21.5 14.1,21.8 12.5C22 10.4,21.4 9.8,15.8 6.5C6.4 0.9,6.3 0.8,4.9 1.2M4.8 3.4C4.4 3.9,4.4 3.9,4.4 12.1C4.4 22.7,4.1 22.3,9.3 19.2C11 18.2,14 16.4,16 15.2C20 12.8,19.9 12.9,19.9 12.1C19.9 11.2,19.5 10.9,15.4 8.5C13.5 7.4,10.7 5.7,9 4.7C5.8 2.8,5.5 2.7,4.8 3.4" fill-rule="evenodd"></path></svg>Run now</button><button class="ibtn"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M17.6 1.3C17.3 1.4,13.8 4.8,9.9 8.8L2.6 16 1.8 18.7C0.5 23.4,0.6 23.4,5.3 22.4L7.8 21.8 15.4 14.1C20.7 8.7,23 6.3,23 6C23.2 5.2,22.7 4.4,21.2 2.9C19.3 1,18.7 0.8,17.6 1.3M17.3 4L16.2 5.1 17.6 6.4L18.9 7.8 20 6.7L21.1 5.6 19.8 4.3C19.1 3.6,18.4 3,18.4 3C18.3 3,17.8 3.5,17.3 4M9.8 11.5C7 14.3,4.7 16.7,4.7 16.8C4.7 16.9,5.4 17.5,6.1 18.2L7.5 19.4 12.5 14.3L17.5 9.2 16.1 7.8L14.8 6.5 9.8 11.5M3.8 19C3.3 20.1,3.2 20.7,3.2 20.8C3.3 20.9,5.2 20.4,5.4 20.2C5.5 20.1,4.2 18.7,4 18.7C3.9 18.7,3.8 18.8,3.8 19" fill-rule="evenodd"></path></svg></button><button class="ibtn danger"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M9.6 1.4C8.5 1.9,8 2.7,8 4L8 4.7 6.1 4.7C3.4 4.7,2.5 5.2,2.5 7C2.5 7.6,2.6 7.8,3.1 8.3L3.6 8.9 3.6 14.5C3.6 20.5,3.6 20.6,4.6 21.8C5.6 22.9,5.9 23,11.8 23C17.8 23,17.9 23,19 22C20.3 20.8,20.3 20.9,20.4 14.5L20.4 8.9 20.9 8.4C22 7.3,21.7 5.7,20.4 4.9C20.3 4.8,19.2 4.7,18.1 4.7L16.1 4.6 16 4.2C15.9 3,15.8 2.6,15.3 2C14.6 1.3,14 1.1,11.9 1.1C10.7 1.1,10.1 1.2,9.6 1.4M10 3.3C9.8 3.5,9.7 3.9,9.7 4.2L9.7 4.7 12 4.7L14.3 4.7 14.3 4.2C14.3 3.1,14 3,12 3C10.3 3,10.2 3,10 3.3M4.3 6.8C4.2 6.9,4.4 7.2,4.7 7.4C5.4 8.2,5.5 8.6,5.5 14.4C5.5 21.8,4.9 21.2,12 21.2C18.6 21.2,18.5 21.3,18.5 17.3C18.5 16,18.6 13.4,18.6 11.5L18.7 8.1 19.2 7.5C19.5 7.2,19.8 6.9,19.8 6.8C19.8 6.5,4.5 6.5,4.3 6.8M9 9.5C8.8 9.8,8.8 10.3,8.8 14.1C8.8 18.3,8.8 18.3,9.1 18.6C9.6 18.9,10 18.9,10.4 18.4L10.8 18 10.8 13.9C10.7 10,10.7 9.7,10.4 9.5C10 9.2,9.4 9.2,9 9.5M13.4 9.6C13.2 9.9,13.2 10.6,13.2 14C13.2 17.8,13.2 18,13.5 18.4C13.9 18.9,14.5 18.9,14.9 18.5C15.4 18,15.4 9.9,14.9 9.5C14.5 9.1,13.7 9.2,13.4 9.6" fill-rule="evenodd"></path></svg></button>
+              </div>
+            </div>
+          </div>
+          <button class="mini">＋ New job</button>
+          <div class="hist">
+            <span class="flabel">History · all jobs</span>
+            <div class="hist-list">
+              <div class="hist-row new">
+                <span class="hist-when">today 13:00</span><span class="hist-job">Nightly tidy</span
+                ><span class="hist-state"><span class="dot ok"></span>Done — closed itself — waited for the reset, started 14:21</span>
+              </div>
+              <div class="hist-row">
+                <span class="hist-when">yesterday 13:00</span><span class="hist-job">Nightly tidy</span
+                ><span class="hist-state"><span class="dot ok"></span>Done — closed itself</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <script>
+      const appCss = document.getElementById('app-css').textContent
+      const frameCss =
+        'html,body{height:auto;overflow:auto}body{padding:16px;display:block}.modal{margin:0 auto}.modal.cronjobs{min-width:640px}.modal.settings-modal{min-width:880px}' +
+        '.new{outline:2px dashed #e0875a;outline-offset:3px;border-radius:4px}' +
+        '.modal.settings-modal{height:600px;width:880px;max-width:none}.modal.cronjobs{max-width:none;max-height:none}'
+      for (const frame of document.querySelectorAll('iframe[data-screen]')) {
+        const tpl = document.querySelector('template[data-for="' + frame.dataset.screen + '"]')
+        frame.srcdoc =
+          '<!doctype html><html><head><meta charset="utf-8"><style>' +
+          appCss +
+          '</style><style>' +
+          frameCss +
+          '</style></head><body>' +
+          tpl.innerHTML +
+          '</body></html>'
+      }
+    </script>
+  </body>
+</html>
