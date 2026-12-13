@@ -1,7 +1,7 @@
 import path from 'path'
 import type { McpServer } from '@shared/types'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
-import { WORDS_NOT_PROBED, type ModelAndEffort } from '@core/assistModels'
+import type { ModelAndEffort } from '@core/assistModels'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 import {
   asRecord,
@@ -16,6 +16,7 @@ import {
 } from '../../../main/mcpServers'
 import { realpathSafe } from '../../../main/projectInfo'
 import { claudeJsonPath, claudeProjectKey } from './claudeTrust'
+import { agent } from '../agent'
 
 // CC§22
 export const PROJECT_MCP_FILE = '.mcp.json'
@@ -71,11 +72,16 @@ export async function ownersClaudePlaywrightMcp(cwd: string): Promise<string[]> 
   return claudePlaywrightServers(claudeJson, projectFiles, claudeProjectKey(cwd))
 }
 
-// CC§9
+const FALLBACK_WHEN_BUSY = agent.modelEveryAccountTakes
+
+const BUSY_MODEL_FALLS_BACK_IN_THE_SAME_RUN = /(?!)/
+
+// CC§9 CC§41
 const CLAUDE_ONE_SHOT = (system: string, launch: ModelAndEffort): string[] => [
   '-p',
   ...(launch.model ? ['--model', launch.model] : []),
   ...(launch.effort ? ['--effort', launch.effort] : []),
+  ...(launch.model === FALLBACK_WHEN_BUSY ? [] : ['--fallback-model', FALLBACK_WHEN_BUSY]),
   '--no-session-persistence',
   '--setting-sources',
   '',
@@ -94,7 +100,8 @@ export const claudeOneShot: AgentOneShot = {
   answerFrom: (stdout) => stdout,
   // CC§9
   saysItHasNoSuchModel: /issue with the selected model/,
-  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
+  // CC§41
+  stdoutSaysItsModelIsAtCapacity: BUSY_MODEL_FALLS_BACK_IN_THE_SAME_RUN
 }
 
 export const claudeCatalog: AgentCatalog = {

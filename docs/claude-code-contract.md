@@ -7349,3 +7349,45 @@ followed the message opened `AskUserQuestion`. A run cost about $0.28 at list pr
 Koloft dependents: `checkYourWaitingCommands` in
 `src/plugins/sessions/shared/nudgeWords.ts`, sent by `OnlyWaiting`
 (`src/plugins/sessions/main/onlyWaiting.ts`).
+
+## §41 A busy model in `claude -p`: silent retries, and `--fallback-model` moves on in about 2 s
+
+2026-12-13, CC 2.1.346 (and 2.1.293, the oldest Koloft supports, for the fallback runs
+marked below), macOS, a temp `HOME` and `CLAUDE_CONFIG_DIR`, `ANTHROPIC_BASE_URL` at a
+local fake Messages API that answers chosen models with HTTP 529 and
+`{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` and the
+rest with a streamed reply naming the model; Assist's own argv (§9: `-p`,
+`--no-session-persistence`, `--setting-sources ''`, `--strict-mcp-config`,
+`--system-prompt`, `--tools ''`), the prompt on stdin, output read with a time stamp per
+chunk. Two sign-in routes: a made-up `CLAUDE_CODE_OAUTH_TOKEN` (what Koloft injects for
+a subscription account; the fake saw `Authorization: Bearer`) and a made-up
+`ANTHROPIC_API_KEY` (`x-api-key`).
+
+| Run | Sign-in | stdout | Exit | Requests the fake saw |
+| --- | --- | --- | --- | --- |
+| `--model opus`, opus busy | token | nothing in 25 s | killed | opus at 0, 0.6, 1.9, 4.2, 8.6, 16.9 s |
+| `--model opus`, opus busy (2.1.293) | token | nothing in 25 s | killed | — |
+| `--model opus` or `fable`, busy | API key | `API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment. If it persists, check your inference gateway (127.0.0.1:<port>).` at 1.7 s | 1 | 3 tries in 1.7 s |
+| `--model sonnet` or `haiku`, busy | API key | nothing in 20–60 s | killed | 7 tries in 36 s, gaps growing 0.6 → 17 s |
+| `--model opus --fallback-model haiku`, opus busy | token | `ANSWER from claude-haiku-5-5` at 1.7 s | 0 | opus 3 tries in 1.6 s, then haiku |
+| `--model sonnet --effort low --fallback-model haiku`, sonnet busy | token | haiku's answer at 1.7 s (4.0 s on 2.1.293) | 0 | sonnet 3 tries, then haiku with the same `output_config.effort: low` and adaptive thinking |
+| `--model opus --fallback-model haiku`, both busy | API key | nothing in 20 s | killed | opus 3, then haiku retried |
+| `--model haiku --fallback-model haiku`, haiku free / busy | token | answer at 0.06 s / nothing in 8 s | 0 / killed | no refusal of the same model twice |
+
+With `--output-format stream-json --verbose`, each retry is a stdout line as it starts:
+`{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":544,"error_status":529,"error":"overloaded",…}`
+at 0.1 s. In text output nothing reaches stdout or stderr until the run ends.
+
+So on the route Koloft uses, a busy model leaves a text-output `-p` silent past Assist's
+15 s, and the API key route's give-up line comes only for Opus and Fable; `--fallback-model`
+makes CC itself move to the named model after three tries, in the same process. The real
+service's 529 body, and whether it differs per model or plan, was not seen; the one real
+529 in a transcript on this Mac (2.1.337, interactive) reads `API Error: 529 Overloaded.
+This is a server-side issue, usually temporary — try again in a moment. If it persists,
+check https://status.claude.com.` with `apiErrorType: overloaded_error`. Whether
+`--fallback-model` also moves on after a model the account lacks (404) was not run.
+
+Koloft dependents: `CLAUDE_ONE_SHOT` in `src/agents/claude/main/claudeCatalog.ts` passes
+`--fallback-model` with the model every account takes, unless it already runs on that
+model; Koloft's own run on that model after an at-capacity line (`src/main/assist.ts`)
+never fires for Claude.

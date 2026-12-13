@@ -4,7 +4,7 @@ import type { AgentCatalog, AgentOneShot, OneShotTarget } from '@core/agent/agen
 import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import { readAgyModels } from './agyAccounts'
-import { WORDS_NOT_PROBED, withSystemFirst, type ModelAndEffort } from '@core/assistModels'
+import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import {
   asRecord,
@@ -44,7 +44,9 @@ export const agyOneShot: AgentOneShot = {
   answerFrom: agyResponse,
   // AGY§21
   saysItHasNoSuchModel: /invalid model selection/,
-  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
+  // AGY§39
+  stdoutSaysItsModelIsAtCapacity:
+    /^\{"conversation_id":"[^"]*","status":"ERROR"[^\n]*reason:MODEL_CAPACITY_EXHAUSTED/m
 }
 
 // AGY§30

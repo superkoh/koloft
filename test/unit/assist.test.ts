@@ -138,6 +138,21 @@ describe('Koloft Assist', () => {
     expect(read(claude.log + '.stdin')).toBe(JOB.prompt)
   })
 
+  // CC§41
+  it('on Claude, has the run fall back by itself to the model every account takes when the picked one is busy, and names none when it already runs on that one', async () => {
+    const argvOf = async (row: 'title' | 'route'): Promise<string[]> => {
+      const claude = recordingBinary('claude', 'ACT')
+      await assistWith({ backend: 'claude' }, { claude: claude.bin })({ ...JOB, row })
+      return read(claude.log + '.argv')!.split('\n')
+    }
+    const route = await argvOf('route')
+    expect(route[route.indexOf('--model') + 1]).toBe('sonnet')
+    expect(route[route.indexOf('--fallback-model') + 1]).toBe('haiku')
+    const title = await argvOf('title')
+    expect(title[title.indexOf('--model') + 1]).toBe('haiku')
+    expect(title).not.toContain('--fallback-model')
+  })
+
   // CODEX§15 CODEX§43
   it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin, and answers with its last message', async () => {
     const codex = recordingBinary(
@@ -437,6 +452,54 @@ describe('Koloft Assist', () => {
       expect(await assistWith({ backend: 'codex' }, { codex: codex.bin })(JOB)).toBeNull()
       expect(codex.models()).toEqual(['gpt-6-luna'])
       expect(Date.now() - started).toBeLessThan(5_000)
+    })
+  })
+
+  // AGY§39
+  describe('an Antigravity model at capacity', () => {
+    const SAYS_AT_CAPACITY = JSON.stringify({
+      conversation_id: 'c',
+      status: 'ERROR',
+      response: '',
+      error:
+        'agent executor error: generating and executing: Error 429, Message: No capacity available for model gemini-4-hydrogen on the server, Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com metadata:map[model:gemini-4-hydrogen] reason:MODEL_CAPACITY_EXHAUSTED]]',
+      finished_reason: 'error'
+    })
+
+    function agyAnswering(
+      whenModelNamed: string,
+      exitCode: number
+    ): { bin: string; runs: () => string[] } {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-busy-'))
+      const bin = path.join(dir, 'agy')
+      const runs = path.join(dir, 'runs')
+      const busy = path.join(dir, 'busy')
+      fs.writeFileSync(busy, whenModelNamed + '\n')
+      fs.writeFileSync(
+        bin,
+        `#!/bin/sh\ncase "$*" in *--model*) echo "named a model" >> ${JSON.stringify(runs)}; cat ${JSON.stringify(busy)}; exit ${exitCode} ;; esac\n` +
+          `echo "named none" >> ${JSON.stringify(runs)}\necho '{"status":"SUCCESS","response":"ACT"}'\n`,
+        { mode: 0o755 }
+      )
+      return { bin, runs: () => (read(runs) ?? '').trim().split('\n') }
+    }
+
+    it('runs once more with no model named, as soon as its model is said to be at capacity', async () => {
+      const agy = agyAnswering(SAYS_AT_CAPACITY, 3)
+      const reply = await assistWith({ backend: 'agy' }, { agy: agy.bin })(JOB)
+      expect(reply).toBe('ACT')
+      expect(agy.runs()).toEqual(['named a model', 'named none'])
+    })
+
+    it('takes an answer that only quotes the words', async () => {
+      const quoted = 'It said reason:MODEL_CAPACITY_EXHAUSTED'
+      const agy = agyAnswering(
+        JSON.stringify({ conversation_id: 'c', status: 'SUCCESS', response: quoted }),
+        0
+      )
+      const reply = await assistWith({ backend: 'agy' }, { agy: agy.bin })(JOB)
+      expect(reply).toBe(quoted)
+      expect(agy.runs()).toEqual(['named a model'])
     })
   })
 

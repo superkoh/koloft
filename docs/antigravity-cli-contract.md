@@ -3270,3 +3270,44 @@ resize also hold that probe's own later steps.
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.
+
+## §39 A busy model in `-p`: a capacity 429 ends it in under half a second, other 429s and 503s retry for 2½ minutes
+
+2026-12-13, agy 1.5.30 (Linux arm64, from the `linux_arm64.json` manifest, sha512
+checked) in Docker (`node:22-bookworm-slim`, `--network none`), the API-key route of §5
+(a fresh `--gemini_dir` holding `{"modelProvider":"gemini","trustedWorkspaces":[cwd]}`
+and `cache/onboarding.json`, a made-up `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` at a
+node fake in the same container, `AGY_CLI_DISABLE_AUTO_UPDATE=true`), Assist's form
+`-p "Reply with the single word OK." --output-format json`, with and without `--model
+gemini-4-hydrogen --effort low`; stdout and stderr time-stamped apart, killed at 60 s or
+run to the end.
+
+| The fake's answer to every request | First stdout | Exit, time | Requests |
+| --- | --- | --- | --- |
+| 429, `Status: RESOURCE_EXHAUSTED`, details holding an `ErrorInfo` with `reason: MODEL_CAPACITY_EXHAUSTED` (message `No capacity available for model <m> on the server`, or the plain quota line) | 0.18–0.40 s | 3, 0.20–0.41 s | 1 |
+| 429 with the quota line and no details, or the `No capacity …` line and no details | none before the end | 3, 144.6 / 149.7 s | 9 |
+| 503 `The model is overloaded. Please try again later.`, `UNAVAILABLE` | none before the end | 3, 148.6 s | 9 |
+
+So the reason in the details, not the words, ends the run at once. That run's stdout
+is one line written as it exits:
+`{"conversation_id":"…","status":"ERROR","response":"","error":"agent executor error:
+generating and executing: Error 429, Message: No capacity available for model … Details:
+[map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com
+metadata:map[model:…] reason:MODEL_CAPACITY_EXHAUSTED]]",…,"finished_reason":"error"}`,
+with stderr's `error: …` and `AGY_ERROR: {…"error_code":429,…"retryable":true…}` (§22)
+at the same moment. A retried 429 or 503 prints nothing on either stream until it ends;
+the second try is always 4.0 s after the first, later gaps vary. This build tries 9
+times where §22's table, from an earlier build, says 8. Every try names the same model: agy does not
+move to another one. With `--output-format stream-json` each failed try is a line
+`{"event":"step_update","step_update":{…"step_index":1,"state":"DONE","step_type":"error_message","duration_seconds":0}}`
+as it fails (0.4 s, 4.4 s, …), the same for a 429 and a 503 and with no error text.
+
+Whether Google's signed-in route sends `MODEL_CAPACITY_EXHAUSTED` when a model is busy,
+and whether agy on that route then also stops at once, is inferred, not checked (the
+`domain:cloudcode-pa.googleapis.com` is the reason's own field here, set by the fake).
+
+Koloft dependents: `stdoutSaysItsModelIsAtCapacity` in
+`src/agents/agy/main/agyCatalog.ts`; `src/main/assist.ts` then runs once more with no
+`--model`, as it does after `invalid model selection` (§21), since agy names no model
+every account takes. A busy model that only gets retried gives Assist no word within its
+15 s.

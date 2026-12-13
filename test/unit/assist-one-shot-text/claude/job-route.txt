@@ -6,6 +6,8 @@ argv:
   "sonnet"
   "--effort"
   "low"
+  "--fallback-model"
+  "haiku"
   "--no-session-persistence"
   "--setting-sources"
   ""

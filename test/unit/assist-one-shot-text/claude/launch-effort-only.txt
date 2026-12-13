@@ -4,6 +4,8 @@ argv:
   "-p"
   "--effort"
   "high"
+  "--fallback-model"
+  "haiku"
   "--no-session-persistence"
   "--setting-sources"
   ""

@@ -2,6 +2,8 @@ runs: 1
 --- run 1
 argv:
   "-p"
+  "--fallback-model"
+  "haiku"
   "--no-session-persistence"
   "--setting-sources"
   ""
