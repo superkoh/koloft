@@ -114,7 +114,7 @@ async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
   return (await row.getAttribute('data-tab-id'))!
 }
 
-const KEYS_READ_APART_MS = 80
+const KEYS_READ_APART_MS = 300
 
 async function toldTwiceAndNotAgain(told: () => number, notedCount: () => number): Promise<void> {
   await expect.poll(notedCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
@@ -132,9 +132,9 @@ const KEYS_THAT_ANSWER_ITS_QUESTION: Record<BackendId, string[]> = {
   agy: ['1']
 }
 
-const WHAT_SHOWS_ITS_QUESTION_ON_SCREEN: Record<BackendId, string | null> = {
+const WHAT_SHOWS_ITS_QUESTION_ON_SCREEN: Record<BackendId, string> = {
   claude: 'dialog on screen',
-  codex: null,
+  codex: 'Which colour do you prefer?',
   agy: 'Question 1/1:'
 }
 
@@ -149,14 +149,15 @@ async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
   const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
   const row = wsRows(page, ws).first()
   const nudgesSent = (): number => timesNoted(env, sessionId, 'told to ask the owner')
-  const questionsOnScreen = async (): Promise<number> => {
-    const shown = WHAT_SHOWS_ITS_QUESTION_ON_SCREEN[backend]
-    return shown === null ? 0 : (await terminalText(page, tabId)).split(shown).length - 1
-  }
   const questionShownTimes = (n: number): Promise<void> =>
-    WHAT_SHOWS_ITS_QUESTION_ON_SCREEN[backend] === null
-      ? Promise.resolve()
-      : expect.poll(questionsOnScreen, { timeout: 30_000 }).toBe(n)
+    expect
+      .poll(
+        async () =>
+          (await terminalText(page, tabId)).split(WHAT_SHOWS_ITS_QUESTION_ON_SCREEN[backend])
+            .length - 1,
+        { timeout: 30_000 }
+      )
+      .toBe(n)
 
   await doesATurnThatEndsAsUsual(page, tabId)
   await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
@@ -320,7 +321,7 @@ test.describe(() => {
     })
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} session that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge`, async ({
+    test(`a ${backend} session that asks after a nudge, gets answered and only talks back is told to ask again, while pressing Esc on that question brings no further nudge until the owner speaks again`, async ({
       env
     }) => {
       nudgesAfter(env)
