@@ -4139,7 +4139,7 @@ field and says so; a remote workspace's pull requests are listed by that machine
 
 - **Node 24 refuses it without `recursive`.** `fs.rmSync(link, { force: true })`, where
   `link` is a symbolic link to a folder, throws `ERR_FS_EISDIR` ("Path is a directory") on
-  Node 24.13.0; on Node 22.12.0 (the version CI runs) it removes the link.
+  Node 24.13.0; on Node 22.12.0 (the version CI ran then) it removes the link.
 - **With `recursive: true` both remove only the link**: the folder it points to and its
   files stay.
 - Measured 2026-10-26 with a scratch script: Node 24.13.0 on macOS 27.0, Node 22.12.0 in the
@@ -4906,3 +4906,23 @@ Koloft dependents: the script that stops a Claude Code background command
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.
+
+## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
+
+- **Only node-gyp 13.2.0 and later work with tar 8.** tar 8.0 removed Node streams and
+  callbacks (each command returns a promise). node-gyp 12.4.0 pipes the downloaded headers
+  into the stream `tar.extract()` used to return; node-gyp 13.2.0 is the first release
+  that asks for `tar ^8.0.2` (`npm view`, and reading `lib/install.js` of 12.4.0).
+- **node-gyp 13.2.0 does not load on Node 22.12.0.** `node-gyp install` throws
+  `TypeError: Cannot read properties of undefined (reading 'bind')` from
+  `undici/lib/interceptor/decompress.js` before any download; its undici 8 declares
+  `node >=22.19.0`. On Node 22.22.2 and 24.22.3 the same command downloads and unpacks
+  the Electron 43.9.1 headers, and on 22.22.2 `node-gyp rebuild` builds node-pty 1.1.0.
+- **node-gyp 13 declares `^22.22.2 || ^24.15.0 || >=26.0.0`**, and so do the nopt, abbrev,
+  proc-log and which it brings. Node 23, 24.0–24.14 and 25 were not tried.
+- Measured 2026-12-12 on macOS 27.2 (arm64), each Node version run with
+  `npx -p node@<version>`, node-gyp given a fresh `--devdir`.
+
+Koloft dependents: `engines` in `package.json`, the Node version of
+`.github/workflows/ci.yml` and `.github/workflows/real-window.yml`, and the `tar` and
+`node-gyp` entries of `overrides`.
