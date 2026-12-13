@@ -103,6 +103,11 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const ASKS_WHICH_COLOUR = {
+  claude: '/ask Which colour?|Red|Green',
+  codex: 'ask me',
+  agy: '/ask Which colour?|Red|Green'
+} as const
 const SHORT_BIND_DEADLINE_MS = 5_000
 const DEADLINE_FIRED_SETTLE_MS = 1_500
 
@@ -506,7 +511,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         await runIn(
           page,
           centerTerm(page),
-          news === 'fails' ? failing.line : '/ask Which colour?|Red|Green'
+          news === 'fails' ? failing.line : ASKS_WHICH_COLOUR[reported]
         )
         await expect
           .poll(() => rooms().length, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
@@ -523,7 +528,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
           .toMatch(
             news === 'fails'
               ? new RegExp(`Its turn failed: .*${asLiteralRegex(failing.reason)}`)
-              : /Which colour\?/
+              : /Which colour/
           )
         expect(peerMessages(env)).toEqual([])
       } finally {
