@@ -1,9 +1,16 @@
 import path from 'path'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { remoteBase } from '../../../main/remote/paths'
+import { sessionNamesHeartbeat } from '@agents/kit/main/sessionNamesOnTheMachine'
 import { REMOTE_CODEX_HOME } from './codexMachine'
 
 export const CODEX_ROLLOUT_FOLDERS = ['sessions', 'archived_sessions']
+
+// ADR-0039 CODEX§15 CODEX§16
+export const codexThreadNamesHeartbeat = sessionNamesHeartbeat(
+  'codex threads ',
+  `find "${REMOTE_CODEX_HOME}/${CODEX_ROLLOUT_FOLDERS[0]}" -type f`
+)
 const IN_HOME = /^\$HOME\//
 const CODEX_HOME_MIRROR = 'codex-home'
 

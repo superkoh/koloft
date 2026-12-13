@@ -69,15 +69,19 @@ import {
   agyTokenFile,
   agyTrustsFolder,
   anyAccountHomeTrusts,
+  readableOwnersSkills,
   mergeAgyHooks,
   mergeAgySettings,
   mergedAgyHooks,
   mergedAgySettings,
   ownersPlaywrightMcp,
+  ownersSkillsHere,
   ownersTitleCommand,
   prepareAgyHome,
+  skillsListNaming,
   titleCommandIn,
-  trustsIn
+  trustsIn,
+  writeSkillsList
 } from './agyAccounts'
 import { readJson } from '../../../main/jsonDrops'
 import type { StatuslinePaths } from '../../../main/statuslineParts'
@@ -119,7 +123,9 @@ import { agyFoldersToMirror } from './agyMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
+import type { SummaryRow } from './agyStore'
 import {
+  AgyMachineOutOfReach,
   agyBackgroundTasks,
   agyConversations,
   agyConversationTitle,
@@ -909,6 +915,41 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
   }
 
+  private relisting = new Map<string, Promise<boolean>>()
+
+  relistMachine(host: string): Promise<boolean> {
+    const listed = (this.relisting.get(host) ?? Promise.resolve(true)).then(() =>
+      this.listMachine(host)
+    )
+    this.relisting.set(host, listed)
+    return listed
+  }
+
+  // AGY§8
+  private async listMachine(host: string): Promise<boolean> {
+    await this.refreshing
+    const { remote } = this.deps
+    if (this.shuttingDown || !remote.connected(host)) return false
+    const startedAt = Date.now()
+    let rows: SummaryRow[]
+    try {
+      rows = await agyConversations(remote.machine(host))
+    } catch (error) {
+      return !(error instanceof AgyMachineOutOfReach)
+    }
+    if (this.shuttingDown || (this.listedAt.get(host) ?? 0) > startedAt) return true
+    const entries = historyEntries(rows).map((e) => ({ ...e, cwd: remote.keyed(host, e.cwd) }))
+    this.remoteHistory.set(host, entries)
+    this.history = new Map([
+      ...[...this.history].filter(([key]) => hostOfKey(key) !== host),
+      ...entries.map((entry): [string, HistoryEntry] => [agySessionKey(entry.id, host), entry])
+    ])
+    this.listedAt.set(host, startedAt)
+    this.rememberListedTitles(startedAt, host)
+    this.changed()
+    return true
+  }
+
   async transcriptExists(key: string): Promise<boolean> {
     if (!this.history.has(key)) await this.refreshHistory()
     return this.history.has(key)
@@ -1032,6 +1073,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     prepareAgyHome(pick.home, gemini)
     // AGY§31
     this.deps.keepSkillsIn(path.join(pick.home, AGY_SKILLS), !!agent)
+    const ownersSkills = ownersSkillsHere(gemini)
+    writeSkillsList(pick.home, ownersSkills)
     // ADR-0026 AGY§5
     const trust = [cwd, workspace].filter((d, i, all) => all.indexOf(d) === i)
     const koloftWorktreeOfTrustedWorkspace = (): boolean =>
@@ -1052,7 +1095,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       playwrightServers: ownersPlaywrightMcp(gemini),
       workbenchBrowser: !!endpoint,
       // AGY§26
-      foldersToReadWithoutAsking: [everyTabsPlaywrightOutputRealPath()]
+      foldersToReadWithoutAsking: [
+        everyTabsPlaywrightOutputRealPath(),
+        ...readableOwnersSkills(ownersSkills)
+      ]
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
@@ -1199,7 +1245,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       playwrightServers: [],
       workbenchBrowser: false,
       // AGY§26
-      foldersToReadWithoutAsking: [`${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`]
+      foldersToReadWithoutAsking: [
+        `${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`,
+        ...readableOwnersSkills(config.ownersSkills)
+      ]
     })
     const hooks = mergedAgyHooks(
       config.ownersHooks,
@@ -1230,6 +1279,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
+        skillsList:
+          config.ownersSkills && agyJsonText(skillsListNaming(config.ownersSkills.folder)),
         onboarding: readText(agyOnboardingFile(pick.home)),
         start: instructions ? sessionStartOutput(instructions) : undefined,
         koloftSkill: agentTools,

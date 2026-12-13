@@ -897,7 +897,7 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `tab-exited` | `TabEnded` | a tab's process ended; `sessionGoesOn` says the session comes back (asleep, restarting, or Koloft quitting) | Sessions core, Butler, Discord, Passwords and sign-in |
 | `tab-torn-down` | `TabEnded` | after core's own clean-up of an ended tab | Butler, Scheduled tasks |
 | `tab-forgotten` | a tab id | a sleeping tab was closed for good | Butler |
-| `turn-started` | a tab id | a prompt started a turn | Sessions core, Butler |
+| `turn-started` | a tab id | a prompt started a turn | Sessions core, Butler, Discord |
 | `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so, and `error` holds why when it failed), `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word, and `endedAfterTheNextBegan` when the turn's lines finished only after the next turn had already begun | a turn ended | Sessions core, Workbench, Butler, Discord |
 | `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core, Inbox |
 | `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Sessions core, Butler, Inbox, Scheduled tasks, Discord |

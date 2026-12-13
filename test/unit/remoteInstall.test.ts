@@ -724,6 +724,57 @@ describe('the heartbeat question', () => {
     expect(mirrors.extras).toEqual([NO_FILES_THERE])
   })
 
+  // AGY§8 CODEX§15
+  it.each([
+    {
+      agent: 'agy' as const,
+      store: path.join('.gemini', 'antigravity-cli', 'conversations'),
+      first: 'c1.db',
+      second: 'c2.db',
+      notASession: path.join('c1', 'nested.db')
+    },
+    {
+      agent: 'codex' as const,
+      store: path.join('.koloft', 'codex-home', 'sessions'),
+      first: path.join('2026', '12', '10', 'rollout-a.jsonl'),
+      second: path.join('2026', '12', '11', 'rollout-b.jsonl'),
+      notASession: null
+    }
+  ])(
+    "$agent's line on the machine changes when a session file appears in its store or leaves it, never when one grows",
+    ({ agent, store, first, second, notASession }) => {
+      const home = fs.mkdtempSync(path.join(dir, `${agent}-home-`))
+      const said = (): string[] => {
+        const cmd = heartbeatCmd(PIECES, [])
+        const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })
+        expect(res.status).toBe(0)
+        const parsed = parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'), PIECES)
+        expect(parsed.alive).toEqual([])
+        return parsed.saidByAgent.get(agent) ?? []
+      }
+      const put = (rel: string, text: string): void => {
+        fs.mkdirSync(path.dirname(path.join(home, store, rel)), { recursive: true })
+        fs.appendFileSync(path.join(home, store, rel), text)
+      }
+      const none = said()
+      expect(none).toHaveLength(1)
+      put(first, 'a')
+      const one = said()
+      expect(one).not.toEqual(none)
+      put(first, 'a turn later')
+      expect(said()).toEqual(one)
+      if (notASession) {
+        put(notASession, 'x')
+        expect(said()).toEqual(one)
+      }
+      put(second, 'b')
+      const two = said()
+      expect(two).not.toEqual(one)
+      fs.rmSync(path.join(home, store, second))
+      expect(said()).toEqual(one)
+    }
+  )
+
   it('reads the lines before the first folder as tmux session names, never a stamp line', () => {
     const parsed = parseHeartbeat(
       'stamp 1.5 3\nstamp \nk-aaa\nk-bbb\n== /home/koh/api\ngit\nworktree /home/koh/api\n\n',

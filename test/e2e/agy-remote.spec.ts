@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process'
 import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
+import { agyConversationNamesHeartbeat } from '../../src/agents/agy/main/agyMirror'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
@@ -33,6 +34,7 @@ import {
   openWorktreeSession,
   processAlive,
   readCalls,
+  restoreOffered,
   runIn,
   sendShortcut,
   switchToRow,
@@ -59,6 +61,7 @@ import {
   agyReady,
   boundRemoteSession,
   breakConnection,
+  heartbeatsAnsweredAsking,
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
@@ -88,6 +91,8 @@ const MODEL_CALL_THAT_NEVER_ANSWERS_ON_ITS_OWN_MS = '600000'
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
+
+const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
 
 const accountFolder = (env: E2EEnv, name = E2E_AGY_ACCOUNT): string =>
   path.join(machineHome(env), '.koloft', 'agy', name)
@@ -207,10 +212,13 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   test.setTimeout(240_000)
 
   // AGY§4 AGY§11 AGY§12 AGY§31
-  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
+  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill, the machine user's own ~/.gemini/config/skills named in its skills.json and readable with no ask, and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
     env
   }) => {
     setUp(env)
+    const ownersSkills = path.join(machineHome(env), '.gemini', 'config', 'skills')
+    fs.mkdirSync(path.join(ownersSkills, 'mine'), { recursive: true })
+    fs.writeFileSync(path.join(ownersSkills, 'mine', 'SKILL.md'), '---\nname: mine\n---\n')
     fs.writeFileSync(
       path.join(machineHome(env), 'fake-agy-delay'),
       TURN_LONGER_THAN_A_MIRROR_PULL_MS
@@ -227,9 +235,18 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
       const settings = JSON.parse(
         fs.readFileSync(path.join(accountFolder(env), 'antigravity-cli', 'settings.json'), 'utf8')
-      ) as { title: { command: string }; trustedWorkspaces: string[] }
+      ) as {
+        title: { command: string }
+        trustedWorkspaces: string[]
+        permissions: { allow: string[] }
+      }
       expect(settings.title.command).toMatch(/\.koloft\/m-[0-9a-f]+\/agy-title\.sh/)
       expect(settings.trustedWorkspaces).toContain(remoteDir(env))
+      const realOwnersSkills = fs.realpathSync(ownersSkills)
+      expect(
+        JSON.parse(fs.readFileSync(path.join(accountFolder(env), 'config', 'skills.json'), 'utf8'))
+      ).toEqual({ entries: [{ path: realOwnersSkills }] })
+      expect(settings.permissions.allow).toContain(`read_file(${realOwnersSkills})`)
       expect(fs.readlinkSync(path.join(accountFolder(env), 'antigravity-cli', 'brain'))).toBe(
         path.join(machineHome(env), '.gemini', 'antigravity-cli', 'brain')
       )
@@ -1365,6 +1382,58 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
           { timeout: 60_000 }
         )
         .toContain('[Approved] implementation_plan.md')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§8
+  test('an agy conversation started in a plain ssh terminal on the machine while Koloft is open turns Restore session on for the remote workspace with nothing else done, and deleting its .db there turns it off again', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'from a Koloft tab')
+      const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'from a Koloft tab' })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      await closeActiveTab(app, page)
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      const beats = (): number => heartbeatsAnsweredAsking(env, agyConversationNamesHeartbeat)
+      const beatsWhenTheTabClosed = beats()
+      await expect.poll(beats, { timeout: 60_000 }).toBeGreaterThan(beatsWhenTheTabClosed)
+      expect(await restoreOffered(page, REMOTE_WS_NAME)).toBe(false)
+
+      const machineApp = path.join(machineHome(env), '.gemini', 'antigravity-cli')
+      const ownersSettings = path.join(machineApp, 'settings.json')
+      fs.writeFileSync(
+        ownersSettings,
+        JSON.stringify({
+          ...(JSON.parse(fs.readFileSync(ownersSettings, 'utf8')) as object),
+          modelProvider: 'gemini'
+        })
+      )
+      const printed = execFileSync(
+        process.execPath,
+        [FAKE_AGY, '-p', 'started in a plain ssh terminal', '--output-format', 'json'],
+        {
+          cwd: remoteDir(env),
+          env: {
+            ...env.launchEnv,
+            HOME: machineHome(env),
+            PWD: remoteDir(env),
+            GEMINI_API_KEY: 'fake-gemini-key'
+          }
+        }
+      ).toString()
+      const id = (JSON.parse(printed) as { conversation_id: string }).conversation_id
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
+      fs.unlinkSync(path.join(machineApp, 'conversations', `${id}.db`))
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
     } finally {
       await quitAndClose(app)
     }

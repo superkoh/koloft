@@ -6,6 +6,7 @@ import {
   TAB_EXITED,
   TOOL_DONE,
   TURN_ENDED,
+  TURN_STARTED,
   type MadeLater,
   type Moments,
   type SessionStarted
@@ -47,7 +48,14 @@ export function discordFollowsEachTurn<Ask>(
   moments: Moments,
   d: {
     relay: MadeLater<{
-      turnEnded(tabId: string, turn: Turn, onlyAnsweredANudge: boolean): void
+      turnStarted(tabId: string): void
+      startedOver(tabId: string): void
+      turnEnded(
+        tabId: string,
+        turn: Turn,
+        onlyAnsweredANudge: boolean,
+        endedAfterTheNextBegan: boolean
+      ): void
       stoppedAsking(tabId: string): void
       askedAtItsState(tabId: string, ask: Ask): void
     }>
@@ -62,10 +70,20 @@ export function discordFollowsEachTurn<Ask>(
     askUnreadablySoon(tabId: string): void
   }
 ): void {
-  moments.listen(plugin.id, TURN_ENDED, ({ tabId, turn, onlyAnsweredANudge }) =>
-    d.relay()?.turnEnded(tabId, turn, onlyAnsweredANudge)
+  moments.listen(
+    plugin.id,
+    TURN_ENDED,
+    ({ tabId, turn, onlyAnsweredANudge, endedAfterTheNextBegan }) =>
+      d.relay()?.turnEnded(tabId, turn, onlyAnsweredANudge, !!endedAfterTheNextBegan)
   )
-  moments.listen(plugin.id, SESSION_BOUND, ({ tabId }) => d.typing()?.refresh(tabId))
+  moments.listen(plugin.id, TURN_STARTED, (tabId) => {
+    d.relay()?.turnStarted(tabId)
+    d.typing()?.refresh(tabId)
+  })
+  moments.listen(plugin.id, SESSION_BOUND, ({ tabId, startedOver }) => {
+    if (startedOver) d.relay()?.startedOver(tabId)
+    d.typing()?.refresh(tabId)
+  })
   moments.listen(
     plugin.id,
     SESSION_BOUND,
