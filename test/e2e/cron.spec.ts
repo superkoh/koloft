@@ -249,6 +249,11 @@ const A_LATER_END_OF_THE_FINISHED_RUN_WOULD_HAVE_SHOWN_BY_MS = 5_000
 const ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS = 5_000
 const CLOSE_RECHECK_MS = 2_000
 const A_COMMAND_ONLY_WAITS_AFTER_MS = 6_000
+const A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS = 6_000
+const A_QUIET_SHELL_ONLY_WAITS_AFTER_MS =
+  2 * A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS
+const A_COMMAND_OUTLASTING_TWO_RUNS = 'sleep 240'
+const A_COMMAND_OUTLASTING_TWO_RUNS_MS = 240_000
 const SEVERAL_CLOSE_CHECKS_MS = CLOSE_RECHECK_MS * 4
 const A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS = 600_000
 const TUI_GIVES_UP_ON_A_QUESTION_MS = 1_500
@@ -1633,6 +1638,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
   const stopTheDaemon: EndWhatItLeft = async (_page, env) =>
     fs.writeFileSync(path.join(env.home, 'stop-daemon'), '')
+  const claudeLeavesAQuietShellOutlastingTwoRuns = (env: E2EEnv, home: string): void => {
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(
+      A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS
+    )
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_QUIET_SHELL_ONLY_WAITS_AFTER_MS)
+    fs.writeFileSync(path.join(home, 'fake-claude-bg-ms'), String(A_COMMAND_OUTLASTING_TWO_RUNS_MS))
+  }
+  const aCommandOnlyWaitsSoon = (env: E2EEnv): void => {
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_COMMAND_ONLY_WAITS_AFTER_MS)
+  }
+  const A_CHECKED_COMMAND =
+    'a quiet command it was told to check, named a command and not "waiting"'
   const LEFT_WAITING: {
     agent?: JobSpec['agent']
     remote?: true
@@ -1657,6 +1674,15 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       endIt: stopEverythingItLeftWaiting
     },
     {
+      what: A_CHECKED_COMMAND,
+      setUp: (env) => {
+        gitInit(env.workspaces.a)
+        claudeLeavesAQuietShellOutlastingTwoRuns(env, env.home)
+      },
+      task: () => '/bg-shell',
+      waits: 'command · npm test$'
+    },
+    {
       agent: 'Codex',
       what: 'a helper agent that finished its turn',
       setUp: (env) => {
@@ -1669,11 +1695,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     },
     {
       agent: 'Codex',
-      what: 'a quiet command it was told to check, named a command and not "waiting"',
+      what: A_CHECKED_COMMAND,
       setUp: (env) => {
         installCodex(env)
         gitInit(env.workspaces.a)
-        env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(A_COMMAND_ONLY_WAITS_AFTER_MS)
+        aCommandOnlyWaitsSoon(env)
       },
       task: () => '/bg sleep 120',
       waits: 'command · sleep 120$'
@@ -1691,6 +1717,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       endIt: stopTheDaemon
     },
     {
+      agent: 'Antigravity',
+      what: A_CHECKED_COMMAND,
+      setUp: (env) => {
+        installAgy(env)
+        trustInAgy(env, env.workspaces.a)
+        gitInit(env.workspaces.a)
+        aCommandOnlyWaitsSoon(env)
+      },
+      task: () => `/bg ${A_COMMAND_OUTLASTING_TWO_RUNS}`,
+      waits: `command · ${A_COMMAND_OUTLASTING_TWO_RUNS}$`
+    },
+    {
       remote: true,
       what: 'a monitor',
       setUp: (env) => {
@@ -1699,8 +1737,20 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         trustClaudeOnTheMachine(env)
       },
       task: () => '/bg-monitor 2.1.329',
-      waits: 'monitor · (tail -f bot\\.log|bmon_e2e)$',
+      waits: 'monitor · tail -f bot\\.log$',
       endIt: stopEverythingItLeftWaiting
+    },
+    {
+      remote: true,
+      what: A_CHECKED_COMMAND,
+      setUp: (env) => {
+        installFakeRemote(env)
+        gitInit(remoteDir(env))
+        trustClaudeOnTheMachine(env)
+        claudeLeavesAQuietShellOutlastingTwoRuns(env, machineHome(env))
+      },
+      task: () => '/bg-shell',
+      waits: 'command · npm test$'
     },
     {
       agent: 'Codex',
@@ -1710,6 +1760,17 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       task: () => 'spawn child',
       waits: 'agent · .+',
       endIt: closeTheHelperAgent
+    },
+    {
+      agent: 'Codex',
+      remote: true,
+      what: A_CHECKED_COMMAND,
+      setUp: (env) => {
+        installCodexOnFakeRemote(env)
+        aCommandOnlyWaitsSoon(env)
+      },
+      task: () => `/bg ${A_COMMAND_OUTLASTING_TWO_RUNS}`,
+      waits: `command · ${A_COMMAND_OUTLASTING_TWO_RUNS}$`
     },
     {
       agent: 'Antigravity',
@@ -1722,6 +1783,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       task: (env) => `/bg-daemon ${untilThere(env, 'stop-daemon')}`,
       waits: 'server · while \\[ ! -f ',
       endIt: stopTheDaemon
+    },
+    {
+      agent: 'Antigravity',
+      remote: true,
+      what: A_CHECKED_COMMAND,
+      setUp: (env) => {
+        installAgy(env)
+        installRemoteAgy(env)
+        aCommandOnlyWaitsSoon(env)
+      },
+      task: () => `/bg ${A_COMMAND_OUTLASTING_TWO_RUNS}`,
+      waits: `command · ${A_COMMAND_OUTLASTING_TWO_RUNS}$`
     }
   ]
   for (const left of LEFT_WAITING) {
@@ -2339,37 +2412,51 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
   const RUNS_IN_A_FOLDER_THAT_IS_NOT_A_REPO: {
     agent?: NonNullable<JobSpec['agent']>
+    remote?: true
     setUp: (env: E2EEnv) => void
   }[] = [
     { setUp: () => {} },
-    { agent: 'Antigravity', setUp: agyRunsInPlaceSinceAScheduledRunNeverTrustsItsFreshWorktree }
+    { agent: 'Codex', setUp: (env) => installCodex(env) },
+    { agent: 'Antigravity', setUp: agyRunsInPlaceSinceAScheduledRunNeverTrustsItsFreshWorktree },
+    { remote: true, setUp: trustClaudeOnTheMachine },
+    { agent: 'Codex', remote: true, setUp: installCodexOnFakeRemote },
+    {
+      agent: 'Antigravity',
+      remote: true,
+      setUp: (env) => {
+        installAgy(env)
+        installRemoteAgy(env)
+      }
+    }
   ]
-  for (const { agent, setUp } of RUNS_IN_A_FOLDER_THAT_IS_NOT_A_REPO) {
-    test(`in ${agent ?? 'Claude'}: a run in a workspace that is not a git repo keeps the clock mark on its row once you close its tab`, async ({
+  for (const { agent, remote, setUp } of RUNS_IN_A_FOLDER_THAT_IS_NOT_A_REPO) {
+    test(`in ${agent ?? 'Claude'}${remote ? ' on a remote workspace' : ''}: a run in a workspace that is not a git repo keeps the clock mark on its row once you close its tab`, async ({
       env
     }) => {
-      test.setTimeout(180_000)
+      test.setTimeout(300_000)
+      if (remote) installFakeRemote(env)
       setUp(env)
-      const app = await launchApp(env)
+      const { app, page } = await launchLocalOrRemote(env, remote)
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
       try {
-        const page = await app.firstWindow()
         await waitBooted(page)
-        const dlg = await openCron(page, 'ws-a')
+        if (remote) await addRemoteWorkspace(page, env)
+        const dlg = await openCron(page, wsName)
         await createJob(page, dlg, { agent, name: 'Nightly report', task: 'look around' })
         await clickRunNow(page, 'Nightly report')
         await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(
           page,
           'Nightly report',
-          cronRows(page, 'ws-a')
+          cronRows(page, wsName)
         )
-        const row = wsRows(page, 'ws-a')
+        const row = wsRows(page, wsName)
         await expect(row).toHaveCount(1)
         await closeCron(page)
         await row.click()
         await expect(row).toHaveClass(/\bactive\b/)
         await sendShortcut(app, 'shortcut:close-tab')
         await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
-        await openCron(page, 'ws-a')
+        await openCron(page, wsName)
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 30_000 })
           .toBe('Closed by you')
@@ -2377,6 +2464,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await expect(row.locator('.ws-tab-cron')).toHaveCount(1)
       } finally {
         await quitAndClose(app)
+        if (remote) killFakeRemote(env)
       }
     })
   }
