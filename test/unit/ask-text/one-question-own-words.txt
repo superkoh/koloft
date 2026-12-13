@@ -66,28 +66,28 @@ this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
 Discord said: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "\u001b[A" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "\u001b[A" "1"
 --- replied "1" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "\u001b[A" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "\u001b[A" "1"
 --- answered "1" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "\u001b[A" "1"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "\u001b[A" "1"
 --- replied "Green" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "\u001b[A" "2"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "\u001b[A" "2"
 --- answered "Green" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "\u001b[A" "2"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "\u001b[A" "2"
 --- replied "Blue, please" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "Blue, please" "\r"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "Blue, please" "\r"
 --- answered "Blue, please" with koloft session answer ---
 Koloft said: (taken, no refusal)
-what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "\u0015" "Blue, please" "\r"
+what reached the agent: keys pressed: "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[B" "\u001b[A" "x" "\u0015" "Blue, please" "\r"
 --- replied "no" in the session's Discord room ---
 Discord said: reacted ✅
 handed to the session as a message: (nothing)
