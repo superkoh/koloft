@@ -4,6 +4,7 @@ import {
   AwayRooms,
   CARD_WAITED_AT_MOST_MS,
   LOOKED_AGAIN_AFTER_MS,
+  ROOM_TRIED_AT_MOST,
   stoppedWithNoRoom,
   waitsAtTheMac,
   type AwayRoomsDeps
@@ -158,24 +159,50 @@ describe('what reaches the phone of an owner who is away, with no butler woken',
     const { marks, opened, looked } = made({ askCardOnDiscord: () => 'posting' })
     marks.push(mark())
     looked()
-    vi.advanceTimersByTime(CARD_WAITED_AT_MOST_MS - LOOKED_AGAIN_AFTER_MS)
+    vi.advanceTimersByTime(CARD_WAITED_AT_MOST_MS - 2 * LOOKED_AGAIN_AFTER_MS)
     expect(opened).toEqual([])
     vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS)
     expect(opened).toEqual(['t1'])
   })
 
-  it('a room that could not be opened is tried again the next time Koloft looks', async () => {
+  it('a room that could not be opened is tried again when Koloft next looks, a few times at most, and then it is one line in the butler’s channel', async () => {
     let tries = 0
-    const { marks, looked } = made({
+    const { marks, lobby, looked } = made({
       openRoom: async () => {
         tries++
         throw new Error('Discord said no')
       }
     })
+    marks.push(mark({ asked: 'Which plan?' }))
+    for (let look = 0; look < ROOM_TRIED_AT_MOST + 2; look++) {
+      looked()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(tries).toBe(ROOM_TRIED_AT_MOST)
+    expect(lobby).toEqual([waitsAtTheMac('session t1', 'Which plan?')])
+  })
+
+  it('each session gets its own moment before Koloft acts: one that asks just before Koloft looks at another is left for the next look', () => {
+    const { awayRooms, marks, opened } = made()
+    marks.push(mark())
+    awayRooms.marked()
+    vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS - 1)
+    marks.push(mark({ tabId: 't2' }))
+    awayRooms.marked()
+    vi.advanceTimersByTime(1)
+    expect(opened).toEqual(['t1'])
+    vi.advanceTimersByTime(LOOKED_AGAIN_AFTER_MS)
+    expect(opened).toEqual(['t1', 't2'])
+  })
+
+  it('a session told of for a page that waits still gets a room when it then asks in its own dialog', () => {
+    let ownDialog = false
+    const { marks, opened, lobby, looked } = made({ asksInItsOwnDialog: () => ownDialog })
     marks.push(mark())
     looked()
-    await vi.advanceTimersByTimeAsync(0)
+    expect(lobby).toHaveLength(1)
+    ownDialog = true
     looked()
-    expect(tries).toBe(2)
+    expect(opened).toEqual(['t1'])
   })
 })

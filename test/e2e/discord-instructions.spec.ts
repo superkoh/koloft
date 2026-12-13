@@ -53,6 +53,7 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
 const A_CARD_WOULD_HAVE_LANDED_MS = 3000
+const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
 const WRITTEN = 'Answer in Chinese.'
 
 function seedBinding(env: E2EEnv, more: Parameters<typeof seedSettings>[1] = {}): void {
@@ -366,6 +367,7 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
     env
   }) => {
     seedBinding(env)
+    env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
     await withOneSession(env, async (page, fake) => {
       await startSessionIn(page, 'ws-b')
       const tabIn = async (ws: string): Promise<string> =>

@@ -102,6 +102,7 @@ const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
+const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
 const SHORT_BIND_DEADLINE_MS = 5_000
 const DEADLINE_FIRED_SETTLE_MS = 1_500
 
@@ -434,17 +435,22 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   const AGENT_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' } as const
-  for (const [reported, remote] of [
-    ['claude', false],
-    ['codex', false],
-    ['agy', false],
-    ['claude', true],
-    ['codex', true],
-    ['agy', true]
-  ] as const)
-    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room whose turn stops on an error gets a room of its own, where the failed turn is told with the reason; the turns it only finished opened no room, and the butler is told nothing`, async ({
+  for (const [reported, remote, news] of (['fails', 'asks'] as const).flatMap((news) =>
+    (
+      [
+        ['claude', false],
+        ['codex', false],
+        ['agy', false],
+        ['claude', true],
+        ['codex', true],
+        ['agy', true]
+      ] as const
+    ).map(([reported, remote]) => [reported, remote, news] as const)
+  ))
+    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room ${news === 'fails' ? 'whose turn stops on an error gets a room of its own, where the failed turn is told with the reason' : 'that asks a question gets a room of its own, with the question in it'}; the turns it only finished opened no room, and the butler is told nothing`, async ({
       env
     }) => {
+      env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
       if (remote) test.setTimeout(REMOTE_ANSWER_CASE_MS)
       const failing = FAILING_TURN[reported]
       const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
@@ -489,13 +495,19 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         if (remote && reported === 'claude')
           await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [reportedId])
 
-        holdTheFailingTurn(
-          reported,
-          remote ? machineHome(env) : env.home,
-          failingTurnShowsWorkingMs(remote)
-        )
+        if (news === 'fails')
+          holdTheFailingTurn(
+            reported,
+            remote ? machineHome(env) : env.home,
+            failingTurnShowsWorkingMs(remote)
+          )
+        await page.waitForTimeout(2 * KOLOFT_LOOKS_AGAIN_AFTER_MS)
         expect(rooms()).toEqual([])
-        await runIn(page, centerTerm(page), failing.line)
+        await runIn(
+          page,
+          centerTerm(page),
+          news === 'fails' ? failing.line : '/ask Which colour?|Red|Green'
+        )
         await expect
           .poll(() => rooms().length, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
           .toBe(1)
@@ -508,7 +520,11 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
                 .join('\n'),
             { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
           )
-          .toMatch(new RegExp(`Its turn failed: .*${asLiteralRegex(failing.reason)}`))
+          .toMatch(
+            news === 'fails'
+              ? new RegExp(`Its turn failed: .*${asLiteralRegex(failing.reason)}`)
+              : /Which colour\?/
+          )
         expect(peerMessages(env)).toEqual([])
       } finally {
         await quitAndClose(app)

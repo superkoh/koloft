@@ -2,6 +2,7 @@ import { isAFinishedTurn, type AttentionEvent } from '@shared/types'
 
 export const LOOKED_AGAIN_AFTER_MS = 5_000
 export const CARD_WAITED_AT_MOST_MS = 60_000
+export const ROOM_TRIED_AT_MOST = 3
 const ASKED_WORDS_QUOTED = 300
 
 export function quoteOf(text: string, chars: number): string {
@@ -30,13 +31,12 @@ export interface AwayRoomsDeps {
   lookedAgainAfterMs: number
 }
 
-const markId = (m: AttentionEvent): string => `${m.tabId}:${m.at}`
-
 export class AwayRooms {
   private timer: ReturnType<typeof setTimeout> | undefined
   private readonly startedAt: number
   private told = new Set<string>()
-  private waitingSince = new Map<string, number>()
+  private firstSeenAt = new Map<string, number>()
+  private roomTries = new Map<string, number>()
   private exitedWithARoom = new Set<string>()
 
   constructor(private readonly d: AwayRoomsDeps) {
@@ -47,28 +47,30 @@ export class AwayRooms {
     if (this.d.inRoom(tabId)) this.exitedWithARoom.add(tabId)
   }
 
+  private idOf(m: AttentionEvent): string {
+    const what =
+      m.kind === 'approval' && this.d.asksInItsOwnDialog(m.tabId) ? 'its-own-dialog' : m.kind
+    return `${m.tabId}:${m.at}:${what}`
+  }
+
   private needTheOwner(): AttentionEvent[] {
     if (!this.d.away() || !this.d.reachable()) return []
     const since = Math.max(this.d.lastHandsAt(), this.startedAt)
     const marks = this.d.marks()
-    const pending = new Set(marks.map(markId))
-    for (const id of this.told) if (!pending.has(id)) this.told.delete(id)
-    for (const id of this.waitingSince.keys()) if (!pending.has(id)) this.waitingSince.delete(id)
-    return marks.filter(
+    const pending = new Set(marks.map((m) => this.idOf(m)))
+    for (const known of [this.told, this.firstSeenAt, this.roomTries])
+      for (const id of [...known.keys()]) if (!pending.has(id)) known.delete(id)
+    const fresh = marks.filter(
       (m) =>
         m.at > since &&
-        !this.told.has(markId(m)) &&
+        !this.told.has(this.idOf(m)) &&
         !isAFinishedTurn(m) &&
         !this.d.butlerSide(m.tabId) &&
         !this.d.inRoom(m.tabId)
     )
-  }
-
-  private cardStillOnItsWay(m: AttentionEvent): boolean {
-    const id = markId(m)
-    const since = this.waitingSince.get(id) ?? this.d.now()
-    this.waitingSince.set(id, since)
-    return this.d.now() - since < CARD_WAITED_AT_MOST_MS
+    for (const m of fresh)
+      if (!this.firstSeenAt.has(this.idOf(m))) this.firstSeenAt.set(this.idOf(m), this.d.now())
+    return fresh
   }
 
   marked(): void {
@@ -82,9 +84,11 @@ export class AwayRooms {
   private look(): void {
     let waits = false
     for (const m of this.needTheOwner()) {
-      const id = markId(m)
+      const id = this.idOf(m)
+      const seenFor = this.d.now() - (this.firstSeenAt.get(id) ?? this.d.now())
       const card = m.kind === 'approval' ? this.d.askCardOnDiscord(m.tabId) : undefined
-      if (card === 'posting' && this.cardStillOnItsWay(m)) {
+      const cardOnItsWay = card === 'posting' && seenFor < CARD_WAITED_AT_MOST_MS
+      if (seenFor < this.d.lookedAgainAfterMs || cardOnItsWay) {
         waits = true
         continue
       }
@@ -95,8 +99,17 @@ export class AwayRooms {
           this.d.sayInLobby(stoppedWithNoRoom(this.d.nameOf(m)))
       } else if (m.kind === 'approval' && !this.d.asksInItsOwnDialog(m.tabId))
         this.d.sayInLobby(waitsAtTheMac(this.d.nameOf(m), m.asked))
-      else void this.d.openRoom(m.tabId).catch(() => void this.told.delete(id))
+      else this.openItsRoom(m, id)
     }
     if (waits) this.marked()
+  }
+
+  private openItsRoom(m: AttentionEvent, id: string): void {
+    const tries = (this.roomTries.get(id) ?? 0) + 1
+    this.roomTries.set(id, tries)
+    void this.d.openRoom(m.tabId).catch(() => {
+      if (tries < ROOM_TRIED_AT_MOST) this.told.delete(id)
+      else this.d.sayInLobby(waitsAtTheMac(this.d.nameOf(m), m.asked))
+    })
   }
 }
