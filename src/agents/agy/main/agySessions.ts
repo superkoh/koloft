@@ -11,7 +11,7 @@ import {
   type CreateTabOptions,
   type LaunchPermission
 } from '@shared/types'
-import type { Turn } from '@shared/turns'
+import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
@@ -120,6 +120,7 @@ import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
 import {
+  agyBackgroundTasks,
   agyConversations,
   agyConversationTitle,
   agyHeldElsewhere,
@@ -154,7 +155,7 @@ import type {
   StoredQuestion
 } from '@agents/kit/main/keyAnswers'
 import { pathWithDirFirst } from '../../../main/toolInstall'
-import { record } from '@core/unknownValue'
+import { nonEmptyString, record } from '@core/unknownValue'
 import { agyToolDid } from './agyToolDid'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
 import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
@@ -297,6 +298,8 @@ interface AgyRun extends StoredRun {
   mainTurnActive?: boolean
   stoppedWithWorkLeft?: boolean
   exitedAskToIdle?: boolean
+  stopError?: string
+  turnSeq?: number
   lastTool?: {
     name: string
     args: Record<string, unknown>
@@ -318,6 +321,7 @@ interface AgyRun extends StoredRun {
   wokenBySend?: Map<string, { id: string; prev: 'working' | 'waiting' }[]>
   askingCommands?: boolean
   askCommandsAgain?: { run: boolean; pruneFor?: string }
+  remoteCountAskedAbout?: string
   countsTasks?: boolean
   waiting?: AgyAsk
   stream?: { conversationId: string; close(): void }
@@ -632,6 +636,20 @@ function commandsOf(run: AgyRun, conversationId: string): [string, AgyCommand][]
   return [...(run.commands ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
 
+const TASK_OF_STEP = '/task-'
+
+function stepOfTask(taskId: string): number | undefined {
+  const at = taskId.lastIndexOf(TASK_OF_STEP)
+  const rest = at < 0 ? '' : taskId.slice(at + TASK_OF_STEP.length)
+  const step = rest ? Number(rest) : NaN
+  return Number.isInteger(step) ? step : undefined
+}
+
+function taskIdOfCall(callKey: string): string {
+  const at = callKey.lastIndexOf(':')
+  return `${callKey.slice(0, at)}${TASK_OF_STEP}${callKey.slice(at + 1)}`
+}
+
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
   return [...(run.schedules ?? [])].filter(([id]) => id.startsWith(`${conversationId}/`))
 }
@@ -716,17 +734,24 @@ function midTurn(agentState: string | undefined): boolean {
   return agentState === 'working' || agentState === 'tool_use'
 }
 
-// AGY§11 AGY§12 AGY§29
+// AGY§11 AGY§12 AGY§22 AGY§29
 function remoteStatus(run: AgyRun, read: AgyLogLine): ProgramStatus | undefined {
   if ('hook' in read) {
     if (read.hook.conversationId !== run.info?.nativeSessionId) return undefined
     if (read.hook.event === 'PreInvocation') return { state: 'working' }
-    if (read.hook.event === 'Stop') return { state: 'done' }
+    if (read.hook.event === 'Stop') {
+      if (read.hook.input.terminationReason === 'ERROR') {
+        const msg = turnErrorLine(nonEmptyString(read.hook.input.error))
+        return { state: 'error', ...(msg && { msg }) }
+      }
+      return { state: 'done' }
+    }
     return undefined
   }
   const { agentState, confirmationPending } = read.title
   const interruptedMidTurn = run.shown === 'working' && midTurn(run.lastTitleState)
-  const exitedReview = run.lastTitleState === 'reviewing' && run.shown !== 'done'
+  const exitedReview =
+    run.lastTitleState === 'reviewing' && run.shown !== 'done' && run.shown !== 'error'
   run.lastTitleState = agentState
   if (
     agentState === 'idle' &&
@@ -1379,8 +1404,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.recentSpawns = next.length ? next : undefined
       }
     }
-    if (declinedConfirm && (!taskCount || !run.api || replaying))
-      this.pruneUnconfirmedTasksFor(run, conversationId)
+    if (declinedConfirm && !taskCount) this.pruneUnconfirmedTasksFor(run, conversationId)
     if (!run.commands?.size && !run.schedules?.size) {
       if (
         run.unattributedBackground &&
@@ -1413,14 +1437,61 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (changed && !dropped && !replaying) this.publishBackground(run)
       return
     }
+    if (taskCount)
+      this.takeTasksBeforeTheCutOne(run, myCommands, mySchedules, taskCount, declinedConfirm)
     for (const [, command] of myCommands) command.shown ||= !!command.ran
     for (const [, schedule] of mySchedules) schedule.shown ||= !!schedule.ran
     this.syncWakeupPending(run)
-    if (!replaying) this.publishBackground(run)
+    if (replaying) return
+    this.publishBackground(run)
+    const shownTasks = [...myCommands, ...mySchedules].filter(([, t]) => t.shown).length
+    const countAskedAbout = `${conversationId}:${taskCount}:${shownTasks}`
+    if (
+      run.remote &&
+      taskCount !== undefined &&
+      taskCount < shownTasks &&
+      run.remoteCountAskedAbout !== countAskedAbout
+    ) {
+      run.remoteCountAskedAbout = countAskedAbout
+      this.askCommands(run)
+    }
+  }
+
+  private backgroundTasksOf(
+    run: AgyRun
+  ): ((conversationId: string) => Promise<AgyBackgroundTask[]>) | undefined {
+    const { api, remote } = run
+    if (api) return (id) => api.backgroundTasks(id)
+    if (remote)
+      return async (id) =>
+        (await agyBackgroundTasks(this.deps.remote.machine(remote.host), remote.tmuxName, id)).map(
+          ({ startTime: _onTheMachinesClock, ...task }) => task
+        )
+    return undefined
+  }
+
+  // AGY§13
+  private takeTasksBeforeTheCutOne(
+    run: AgyRun,
+    myCommands: [string, AgyCommand][],
+    mySchedules: [string, AgySchedule][],
+    taskCount: number,
+    declined: boolean
+  ): void {
+    const cutId = run.lastTool && taskIdOfCall(run.lastTool.key)
+    const replyOrder = (id: string): number => stepOfTask(id) ?? Number.MAX_SAFE_INTEGER
+    const unconfirmed = [...myCommands, ...mySchedules]
+      .filter(([, task]) => !task.ran && !task.shown)
+      .sort(([a], [b]) => replyOrder(a) - replyOrder(b))
+    const cut = unconfirmed.find(([id]) => id === cutId)
+    for (const [, task] of unconfirmed.filter((t) => t !== cut).slice(0, taskCount)) task.ran = true
+    if (declined && cut && !run.commands?.delete(cut[0])) run.schedules?.delete(cut[0])
   }
 
   // AGY§13 AGY§16
   private askCommands(run: AgyRun, pruneDeclinedFor?: string): void {
+    const backgroundTasks = this.backgroundTasksOf(run)
+    if (!backgroundTasks) return
     if (run.askingCommands) {
       run.askCommandsAgain = {
         run: true,
@@ -1432,18 +1503,18 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const conversations = new Set([...asked].map((id) => id.split('/')[0]))
     if (!conversations.size) return
     run.askingCommands = true
-    void Promise.all(
-      [...conversations].map((id) => run.api!.backgroundTasks(id).then((tasks) => ({ id, tasks })))
-    )
+    const ids = [...conversations]
+    void Promise.allSettled(ids.map((id) => backgroundTasks(id)))
       .then((lists) => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop) return
-        for (const { id, tasks } of lists) this.applyApiTasks(run, id, tasks, false, true, asked)
+        lists.forEach((list, i) => {
+          if (list.status === 'fulfilled')
+            this.applyApiTasks(run, ids[i]!, list.value, false, !run.remote, asked)
+          else if (ids[i] === pruneDeclinedFor) this.pruneUnconfirmedTasksFor(run, ids[i]!)
+        })
         this.publishBackground(run)
       })
-      .catch(() => {
-        if (!pruneDeclinedFor || this.runs.get(run.tabId) !== run || run.explicitStop) return
-        if (this.pruneUnconfirmedTasksFor(run, pruneDeclinedFor)) this.publishBackground(run)
-      })
+      .catch(() => undefined)
       .finally(() => {
         run.askingCommands = false
         const next = run.askCommandsAgain
@@ -1462,7 +1533,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     asked?: ReadonlySet<string>
   ): void {
     const live = new Set(tasks.map((t) => t.taskId))
+    const endedWhileAsked = (id: string): boolean =>
+      !!run.remote && !!asked?.has(id) && !run.commands?.has(id) && !run.schedules?.has(id)
     for (const task of tasks) {
+      if (endedWhileAsked(task.taskId)) continue
       const richLabel = (task.description || task.toolSummary || '').slice(
         0,
         BACKGROUND_LABEL_CHARS
@@ -1522,7 +1596,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }
     }
     const canDrop = (id: string, shown: boolean): boolean =>
-      !live.has(id) && (shown || (dropUnshown && (!asked || asked.has(id))))
+      !live.has(id) &&
+      (run.remote
+        ? (!asked || asked.has(id)) && (shown || dropUnshown)
+        : shown || (dropUnshown && (!asked || asked.has(id))))
     const deadCommands = commandsOf(run, conversationId)
       .filter(([id, c]) => canDrop(id, c.shown))
       .map(([id]) => id)
@@ -1751,7 +1828,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       last = remoteStatus(run, read) ?? last
       if (last) run.shown = last.state
     }
-    if (last) this.emitState(run, last.state === 'done' ? { state: 'idle' } : last)
+    if (last)
+      this.emitState(
+        run,
+        last.state === 'done' || last.state === 'error' ? { state: 'idle' } : last
+      )
     // AGY§19
     if (reviewing) void this.readPlan(run)
     this.replayTasks(run)
@@ -1761,6 +1842,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.unattributedBackground = false
     run.mainTurnActive = false
     run.exitedAskToIdle = false
+    run.stopError = undefined
+    run.turnSeq = 0
     run.pendingSpawns = undefined
     run.recentSpawns = undefined
     run.knownChildren = undefined
@@ -2554,6 +2637,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       case 'PreInvocation':
         run.mainTurnActive = true
         run.exitedAskToIdle = false
+        run.stopError = undefined
         run.lastTool = undefined
         break
       case 'PreToolUse': {
@@ -2795,13 +2879,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.deps.events(run.tabId, wroteEvent(run.touched, last, ++run.liveWrites))
   }
 
-  // AGY§12 AGY§17
+  // AGY§12 AGY§17 AGY§22
   private onStop(
     run: AgyRun,
     input: Record<string, unknown>,
     replaying = false,
     conversationId = run.info?.nativeSessionId
   ): void {
+    if (!replaying && input.terminationReason === 'ERROR')
+      run.stopError = turnErrorLine(nonEmptyString(input.error))
     if (!replaying && input.terminationReason === 'TERMINAL_CUSTOM_HOOK') {
       if (run.api) this.endCompaction(run)
       else this.deps.events(run.tabId, { type: 'compacted' })
@@ -2885,7 +2971,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.terminalState = status.state
     run.stoppedWithWorkLeft = false
     if (status.state === 'idle' || status.state === 'error') run.mainTurnActive = false
-    if (status.state === 'working') run.exitedAskToIdle = false
+    if (status.state === 'working') {
+      run.exitedAskToIdle = false
+      run.stopError = undefined
+    }
     const turn = this.deps.runtime.turn(run.tabId)
     if (
       (status.state === 'idle' || status.state === 'error') &&
@@ -2904,23 +2993,85 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     else if (!run.waiting?.plan) run.waiting = undefined
     if (status.state === 'working') this.turnStarted(run)
     if (status.state === 'done') void this.turnDone(run)
-    const event = statusEvent(status)
+    // AGY§10 AGY§22
+    const failedMsg =
+      status.state === 'error' ? turnErrorLine(run.stopError || status.msg) : undefined
+    if (failedMsg !== undefined) void this.turnDone(run, failedMsg)
+    const event = statusEvent(
+      failedMsg !== undefined ? { ...status, msg: failedMsg || undefined } : status
+    )
     if (event) this.deps.events(run.tabId, event)
   }
 
-  // AGY§8 AGY§10
-  private async turnDone(run: AgyRun): Promise<void> {
+  private emitFailedTurn(run: AgyRun, failed: string, endedAfterTheNextBegan = false): void {
+    this.deps.events(run.tabId, {
+      type: 'turn-ended',
+      turn: {
+        said: [],
+        reply: '',
+        at: Date.now(),
+        cutShort: 'failed',
+        ...(failed && { error: failed })
+      },
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+    })
+  }
+
+  // AGY§8 AGY§10 AGY§22
+  private async turnDone(run: AgyRun, failed?: string): Promise<void> {
+    const seq = run.turnSeq ?? 0
     this.endCompaction(run)
     const id = run.info?.nativeSessionId
-    if (!id) return
+    if (!id) {
+      if (failed !== undefined) this.emitFailedTurn(run, failed)
+      return
+    }
     this.chaseListedTitle(run, id, false)
     if (run.remote) await this.deps.remote.nextPull(run.remote.host)
-    if (!run.transcript || run.info?.nativeSessionId !== id) return
-    const read = await run.transcript.catchUp().catch(() => undefined)
-    if (!read) return
+    if (run.info?.nativeSessionId !== id) return
+    const nextBegan = (run.turnSeq ?? 0) !== seq
+    if (!run.transcript) {
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
+      return
+    }
+    const read = await run.transcript.catchUp(nextBegan).catch(() => undefined)
+    if (run.info?.nativeSessionId !== id) return
+    if (!read) {
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
+      return
+    }
     const { turns, tokens: t } = read
-    for (const turn of turns)
-      if (turn.reply) this.deps.events(run.tabId, { type: 'turn-ended', turn })
+    const emitTurn = (
+      turn: (typeof turns)[number],
+      extra?: { lastReply?: string; endedAfterTheNextBegan?: true }
+    ): void => {
+      const lastReply = extra?.lastReply
+      this.deps.events(run.tabId, {
+        type: 'turn-ended',
+        turn,
+        ...(lastReply !== undefined && lastReply !== turn.reply && { lastReply }),
+        ...(extra?.endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+      })
+    }
+    if (failed !== undefined) {
+      const last = turns.at(-1)
+      for (const turn of turns.slice(0, -1))
+        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+      emitTurn(
+        {
+          ...(last ?? { said: [], reply: '', at: Date.now() }),
+          cutShort: 'failed',
+          ...(failed && { error: failed })
+        },
+        {
+          lastReply: last ? run.transcript.lastReply(last) : '',
+          ...(nextBegan && { endedAfterTheNextBegan: true })
+        }
+      )
+    } else {
+      for (const turn of turns)
+        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+    }
     const tokens = {
       inTok: t.input,
       outTok: t.output,
@@ -2952,6 +3103,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§8 AGY§17
   private turnStarted(run: AgyRun): void {
+    run.turnSeq = (run.turnSeq ?? 0) + 1
     this.watchApiState(run)
     const id = run.info?.nativeSessionId
     if (
@@ -3191,7 +3343,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if (!run.waiting?.plan) {
           const turn = this.deps.runtime.turn(run.tabId)
           if (turn === 'working' || turn === 'approval' || turn === 'input')
-            this.deps.events(run.tabId, { type: 'stop' })
+            this.deps.events(run.tabId, {
+              type: 'stop',
+              ...(run.stopError !== undefined && { failed: run.stopError })
+            })
         }
       } else if (streamBusy && idleNow) {
         run.mainTurnActive = false
@@ -3211,7 +3366,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
         if (!run.waiting?.plan && (turn === 'working' || turn === 'approval' || turn === 'input')) {
           run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
-          this.deps.events(run.tabId, { type: 'stop' })
+          this.deps.events(run.tabId, {
+            type: 'stop',
+            ...(run.stopError !== undefined && { failed: run.stopError })
+          })
         }
       }
     })
@@ -3461,13 +3619,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private stoppableStep(run: AgyRun, itemId: string): number | undefined {
-    const prefix = `${run.info?.nativeSessionId}/task-`
-    const step = Number(itemId.slice(prefix.length))
     return (run.remote || run.api) &&
       run.commands?.get(itemId)?.item.kind === 'command' &&
-      itemId.startsWith(prefix) &&
-      Number.isInteger(step)
-      ? step
+      itemId.startsWith(`${run.info?.nativeSessionId}/task-`)
+      ? stepOfTask(itemId)
       : undefined
   }
 

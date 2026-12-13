@@ -31,21 +31,24 @@ export function pullToast(wsPath: string, branch: string, s: WorkspacePullSummar
 }
 
 export type FreshLineState =
-  'hidden' | 'checking' | 'ok' | 'stale-pullable' | 'stale-blocked' | 'offline'
+  'hidden' | 'checking' | 'ok' | 'stale-pullable' | 'stale-blocked' | 'offline' | 'machine-away'
 
 export function freshLineState(
   f: WorkspaceFreshness | null | undefined,
   inFlight: boolean,
   choiceKind: 'main' | 'create' | 'existing',
-  now: number
+  now: number,
+  machineAway: boolean
 ): FreshLineState {
   if (choiceKind === 'existing') return 'hidden'
   if (inFlight) return 'checking'
   if (!freshnessShown(f)) return 'hidden'
-  if (f.state === 'error') return f.behind > 0 ? 'offline' : 'hidden'
   if (f.behind === 0) {
-    return f.fetchedAt !== null && now - f.fetchedAt <= FRESH_WINDOW_MS ? 'ok' : 'hidden'
+    const fresh = f.fetchedAt !== null && now - f.fetchedAt <= FRESH_WINDOW_MS
+    return f.state !== 'error' && fresh ? 'ok' : 'hidden'
   }
+  if (machineAway) return 'machine-away'
+  if (f.state === 'error') return 'offline'
   return canPull(f) ? 'stale-pullable' : 'stale-blocked'
 }
 

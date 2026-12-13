@@ -3,17 +3,17 @@ import { useFillsOf } from './pluginUi'
 import { useStore } from './store'
 import { OWNER_ASKS, type OverTerminal, type OwnerAsks, type PageAsk } from './slots'
 
-const useEachAsker = <R>(use: (asker: OwnerAsks) => R): (R | undefined)[] =>
+const useEachAsker = <R>(use: (asker: OwnerAsks, on: boolean) => R): (R | undefined)[] =>
   useFillsOf(OWNER_ASKS, use)
 
 const NOTHING: readonly never[] = []
 
 export function useWatchOwnerAsks(): void {
-  useEachAsker((asker) => asker.useWatch())
+  useEachAsker((asker, on) => asker.useWatch(on))
 }
 
 export function useAskedTabs(): readonly { tabId: string }[] {
-  const lists = useEachAsker((asker) => asker.useAsked())
+  const lists = useEachAsker((asker, on) => asker.useAsked(on))
   const instructionAsks = useStore((s) => s.instructionAsks)
   const pageAsks = useStore((s) => s.pageAsks)
   return useMemo(
@@ -23,15 +23,15 @@ export function useAskedTabs(): readonly { tabId: string }[] {
 }
 
 export function useOverTerminal(): (tabId: string) => OverTerminal | undefined {
-  const lookups = useEachAsker((asker) => asker.useOverTerminal())
+  const lookups = useEachAsker((asker, on) => asker.useOverTerminal(on))
   return (tabId) => lookups.map((overOf) => overOf?.(tabId)).find(Boolean)
 }
 
 export function usePageAsk(ownerTab: string | null): PageAsk | undefined {
-  return useEachAsker((asker) => asker.usePageAsk(ownerTab)).find(Boolean)
+  return useEachAsker((asker, on) => asker.usePageAsk(ownerTab, on)).find(Boolean)
 }
 
 export function useHeldGuests(): readonly number[] {
-  const lists = useEachAsker((asker) => asker.useHeldGuests())
+  const lists = useEachAsker((asker, on) => asker.useHeldGuests(on))
   return useMemo(() => lists.flatMap((list) => list ?? NOTHING), lists)
 }

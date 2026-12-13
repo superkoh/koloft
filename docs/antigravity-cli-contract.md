@@ -1174,7 +1174,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - The status line and title scripts (§11) get `task_count`, the conversation's
     background tasks, left out when there are none. With a daemon started: `working`
     without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`
-    ran the scripts again 0.3 s later, `idle` with no `task_count`.
+    ran the scripts again 0.3 s later, `idle` with no `task_count`. Koloft dependent: a
+    remote tab whose `task_count` falls below the tasks it shows asks
+    `ListBackgroundTasks` over SSH which one ended.
   - Without `--dangerously-skip-permissions` the daemon's `PreToolUse` comes before
     the ask (`tool_use`, `tool_confirmation_pending:true`). Declined with `4`: the next
     title input is `idle` with no `task_count`, and no other hook comes (no
@@ -1227,6 +1229,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     commands ending started no turn: their `PostToolUse` and the title scripts came, no
     model request and no `Stop` in the next 40 s. A decline followed by a typed prompt
     that ran a command left that next command's ending its turn as usual.
+- **In one reply, a background task followed by a declined command shows only in
+  `task_count`.** Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the manifest, sha512
+  checked), Docker `--network none`, the TUI in tmux in the default approval mode, a fake
+  Gemini server, every hook and title input logged, `ListBackgroundTasks` read every 2 s.
+  - A reply holding `run_command sleep 60` then `run_command echo …` (`WaitMsBeforeAsync:
+    500` each), `1` on the first ask and `4` on the second (1 run): the sleep went to the
+    background, then the echo's `PreToolUse` and ask came. After the decline nothing came on
+    the hooks: no `PreInvocation`, no `Stop`, no `PostToolUse` for the echo. The title
+    inputs: `tool_use` with no `task_count` (the first ask), `working`, `tool_use` with
+    `task_count:1` (the second ask), `working` with it, `idle` with it;
+    `ListBackgroundTasks` listed the sleep. When the sleep ended: its `PostToolUse`, one
+    title input still saying `task_count:1`, then one without it; no turn started.
+  - A reply holding `schedule {DurationSeconds: 50}` then a `run_command`, `4` on the
+    command (1 run): the timer was not asked; the title inputs said `tool_use`, `working`
+    and `idle`, each with `task_count:1`, and nothing came on the hooks after the decline.
+    When the timer fired: its `PostToolUse`, one title input still saying `task_count:1`,
+    then one without it; no turn started.
+  - `task_count` counts the conversation's own commands and timers, not its subagents'
+    commands: with a timer set by the parent and a `sleep` run by its subagent both
+    running, the parent's title input said `task_count:1`, while `ListBackgroundTasks
+    {cascadeId: <parent>}` listed both, the sleep under the subagent's `conversationId`
+    (1 run).
+  - Esc right after a command goes to the background comes too late to cut its turn
+    short: after `1` on a `run_command` with `WaitMsBeforeAsync: 500`, the
+    `PreInvocation` with `invocationNum` 1 came about 10 ms after the command went to the
+    background, before an Esc 0.6 s or 1.6 s after the `1` (2 runs). An Esc inside a
+    3000 ms `WaitMsBeforeAsync` killed the command: no process, no `task_count`, no
+    `PostToolUse`, no `Stop` (1 run).
 - **A picture path in the prompt is opened and read as a picture.** Measured 2026-11-14,
   agy 1.5.9 on macOS with a real signed-in account (a copy of the sign-in file in a
   `--gemini_dir` of its own, `WSL_INTEROP=koloft`), `agy -p … --output-format json`, 1 run
@@ -1247,6 +1277,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Picture:` line, and the `<SKILL>` block in the same user part; `$ARGUMENTS` stays as
   written. `/nosuch do X` went as plain text, the `Picture:` line in `<USER_REQUEST>`. No
   request held `inlineData`, `fileData` or `image/png`.
+- **`CancelCascadeSteps` stops a daemon command and a subagent's command too, sent with the
+  task's own conversation id** (a plain command of the conversation itself: "Daemon
+  commands, and no Monitor" above). Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the
+  manifest, sha512 checked), the e2e Docker ssh lab image with `--network none`, agy in
+  `tmux -L koloft` with `--csrf_token` and `--dangerously-skip-permissions`, a fake Gemini
+  server whose first reply held `run_command` `perl -e 'sleep 901'` and `perl -e 'fork;
+  sleep 902'` with `IsDaemon: true`, a plain `perl -e 'sleep 903'`, and `invoke_subagent
+  {TypeName:"self", Role, Prompt}`, the subagent's first reply a plain `perl -e 'sleep 911'`
+  and a daemon `perl -e 'fork; sleep 912'`; `WaitMsBeforeAsync: 1000` each; 3 runs (the
+  first without the subagent).
+  - `ListBackgroundTasks` answered the same five tasks for the parent's id and for the
+    subagent's: the subagent's as `taskId` `<subagent id>/task-N` with its own
+    `conversationId`, and its step numbers 2 and 3 the same as two of the parent's. The
+    subagent itself is not a task (as in the subagent bullet above); its commands are.
+  - `CancelCascadeSteps {cascadeId: <the task's conversationId>, stepIndices: [N]}` stopped
+    each one, both straight to the local port and through the script Koloft runs over SSH
+    (`agyApiCmd(…, 'cancel-step')`, built from the source, exit 0), each way on each of
+    the three across the runs: the parent's daemon (3 runs), the subagent's plain command
+    and the subagent's daemon (2 runs each). The process was gone 4 s later (both
+    processes of a `fork`, stopped through the local port; not tried through the script),
+    it left `ListBackgroundTasks`, every other command ran on, agy stayed up, and the fake
+    server got no request from either conversation. The parent's plain command was left
+    running each time.
+  - `invoke_subagent` with a `toolSummary` failed validation ("additional properties
+    'toolSummary' not allowed").
+  - Not probed: a daemon or a subagent's command on the macOS build (a plain command
+    there: "Daemon commands, and no Monitor" above), a step of an old conversation after
+    `/clear`, and whether a `PostToolUse` follows.
 
 ## §14 Asks in the terminal and the keys that answer them
 
@@ -1399,6 +1457,33 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   2026-12-03; one run each. One question: one Esc drew `(skipped)`, and the model got
   `A1: User Skipped` 60 ms later and answered. Two questions: the first Esc moved to
   "Question 2/2" and sent nothing; the second sent `A1: User Skipped\nA2: User Skipped`.
+  - **What a skipped or cancelled `ask_question` writes to the transcript, hooks, 7501
+    and the local API** (2026-12-11, agy 1.5.29 darwin arm64 on macOS, a fresh
+    `--gemini_dir` with `WSL_INTEROP=1`, `AGY_CLI_OSC7501=on`, a python pty against a
+    fake Gemini server, one run each):
+    - Skipping every question with Esc (single-select, multi-select, or two questions
+      skipped in turn) writes the `GENERIC` result step as `status: "DONE"` with
+      `content` `"Created At: …\nCompleted At: …\nA1: User Skipped"` (or `A1: User
+      Skipped\nA2: User Skipped`), fires `PostToolUse` with `error: ""` and `result`
+      holding the same `A1: …` text, sends 7501 `working` then `done`, and ends with a
+      normal `Stop` (`terminationReason: "NO_TOOL_CALL"`). `GetCascadeTrajectory` marks
+      each skipped question with `"skipped": true` (whereas typing `"User Skipped"` into
+      "Your answer:" records `"writeInResponse": "User Skipped"` while writing the same
+      `A1: User Skipped` line to the transcript and `PostToolUse.result`).
+    - Skipping only one of two questions writes `A1: Apple\nA2: User Skipped` or
+      `A1: User Skipped\nA2: Large`; pressing Esc inside "Your answer:" and then picking
+      an option writes `A1: Banana`; submitting an empty write-in or an unticked
+      multi-select writes `A1: `.
+    - Cancelling via `HandleCascadeUserInteraction` (`askQuestion: { cancelled: true }`)
+      writes the `GENERIC` step as `status: "ERROR"`, `error: "user cancelled
+      ask_question"`, `content` ending in `"Encountered error in step execution: user
+      cancelled ask_question"`, fires `PostToolUse` with `error: "user cancelled
+      ask_question"` and `result: ""`, and the model still answers and finishes with
+      7501 `done` and `Stop` (`NO_TOOL_CALL`).
+    - Koloft dependent: `TranscriptFollower` marks a turn `cutShort: 'interrupted'` when
+      its last `ask_question` result either is `ERROR` with `"user cancelled
+      ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
+      both local and remote Antigravity tabs stop nudging until the owner speaks again.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
