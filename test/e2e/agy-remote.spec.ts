@@ -185,9 +185,10 @@ async function remoteAgyTabClearedThenPrompted(
     .toContain('Answer to: before clear')
   await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([`k-${before.id}`])
 
-  const sessionBeforeClear = await sessionInRow(page, rows)
+  const openTab = page.locator(`.ws-tab[data-tab-id="${before.tabId}"]`)
+  const sessionBeforeClear = await sessionInRow(page, openTab)
   await runIn(page, centerTerm(page), '/clear')
-  await untilTheRowHoldsANewSession(page, rows, sessionBeforeClear, 60_000)
+  await untilTheRowHoldsANewSession(page, openTab, sessionBeforeClear, 60_000)
   await runIn(page, centerTerm(page), 'after clear')
   const row = rows.filter({ hasText: 'after clear' })
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -600,6 +601,13 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
 
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await oneStillRunning(row).click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
+      await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+
       await runIn(page, centerTerm(page), '/subagent Check remote auth')
       await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
       await expect(row).toHaveClass(/\bst-working\b/)
@@ -610,6 +618,42 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await page.keyboard.press('Escape')
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§13 AGY§16
+  test('a dev server agy parked on the machine and then killed from its /tasks, while another command it started still runs there, leaves the row at once, the other command still shown', async ({
+    env
+  }) => {
+    setUp(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      await runIn(page, centerTerm(page), '/bg-daemon sleep 900')
+      const parked = row.locator('.ws-tab-parked')
+      await expect(parked).toHaveText('⏸ 1', { timeout: 60_000 })
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 60_000 })
+      await expect(parked).toHaveText('↻ 1 ⏸ 1')
+
+      const { tabId } = await boundRemoteSession(page, 'agy')
+      await page.evaluate((t) => window.api.terminal.write(t, '/tasks\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('k kill · esc')
+      await page.evaluate((t) => window.api.terminal.write(t, 'k'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+        .toContain('Killed sleep 900')
+      await expect(parked).toHaveText('↻ 1', { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-bg-run\b/)
+      await expect(parked).toHaveAttribute('title', 'command · sleep 600 · working')
     } finally {
       await quitAndClose(app)
     }

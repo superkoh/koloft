@@ -3,6 +3,7 @@ import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
 import type { ToolCall } from '@core/moment'
+import type { ModeClass } from '@core/agent/sessionBackends'
 import { keysFor, typedPieces } from '@core/typeKeys'
 import { CLEAR_TO_LINE_START } from '@shared/lineEditKeys'
 import { str } from '@core/whatItDid'
@@ -235,6 +236,8 @@ export function markAnswerable(regDir: string, tabId: string, on: boolean): void
   else fs.rmSync(file, { force: true })
 }
 
+// CC§14
+export const A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS = 2_000
 const ASK_SUFFIX = '.ask.json'
 const ANSWER_SUFFIX = '.answer.json'
 
@@ -260,6 +263,7 @@ interface OpenClaudeAsk {
 
 export interface ClaudeAskDeps {
   regDir(): string
+  permissionClass(tabId: string): ModeClass
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
   onScreenNoSoonerThan(tabId: string): number
@@ -274,6 +278,7 @@ export class ClaudeAsks implements AgentAsks {
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
   private askFilesRaised = new Map<string, string>()
+  private drawnDialog = new Map<string, { hook?: string; answeredAt?: number }>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -377,6 +382,12 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   onAsk(tab: string, payload: AskPayload, hook?: string): void {
+    const drawn = this.drawnDialog.get(tab)
+    if (hook && drawn && drawn.hook === undefined) drawn.hook = hook
+    const answeredBeforeItsHook =
+      drawn?.answeredAt !== undefined &&
+      Date.now() - drawn.answeredAt < A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS
+    if (hook && drawn?.hook === hook && answeredBeforeItsHook) return this.release(tab, hook)
     const raw = JSON.stringify(payload)
     const before = this.asks.get(tab)
     const same = before && before.hook === hook && before.raw === raw
@@ -484,6 +495,57 @@ export class ClaudeAsks implements AgentAsks {
       : takenAfterTheNoKey(reply)
   }
 
+  // CC§12 CC§14
+  dialogDrawn(tab: string): void {
+    this.drawnDialog.set(tab, {})
+  }
+
+  // CC§12 CC§14
+  answeredOnScreen(tab: string): void {
+    const drawn = this.drawnDialog.get(tab)
+    if (!drawn) return
+    drawn.answeredAt = Date.now()
+    if (drawn.hook && this.asks.get(tab)?.hook === drawn.hook) this.answerHook(tab, {})
+  }
+
+  // CC§13 CC§14
+  async closeItsQuestionsForAMessage(
+    tab: string,
+    s: AskServices,
+    from: ModeClass
+  ): Promise<boolean> {
+    if (from !== this.d.permissionClass(tab)) return false
+    const ask = this.openAsk(tab)
+    const untouched =
+      ask?.payload.tool_name === 'AskUserQuestion' &&
+      !ask.typing &&
+      ask.typedAt === undefined &&
+      !s.ownerTouchedSince(ask.at)
+    if (!ask || !untouched) return false
+    if (ask.hook) {
+      this.answerHook(tab, decision({ behavior: 'deny', interrupt: true }))
+      return true
+    }
+    if (s.turnOver() && !s.awaitsInput()) return false
+    const startedAt = Date.now()
+    ask.typedAt = startedAt
+    ask.typing = true
+    try {
+      const pressed = await s.type(
+        [ESC],
+        () => this.asks.get(tab) === ask && !s.ownerTouchedSince(startedAt)
+      )
+      if (pressed) ask.keysSent = true
+      else ask.typedAt = undefined
+      return pressed
+    } catch {
+      ask.typedAt = undefined
+      return false
+    } finally {
+      ask.typing = false
+    }
+  }
+
   askGone(tab: string, closed: boolean): void {
     this.given.delete(tab)
     const ask = this.asks.get(tab)
@@ -494,6 +556,7 @@ export class ClaudeAsks implements AgentAsks {
     this.given.delete(tab)
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
+    this.drawnDialog.delete(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
   }
 

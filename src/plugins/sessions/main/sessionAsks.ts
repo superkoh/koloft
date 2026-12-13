@@ -3,6 +3,7 @@ import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
 import { sleep } from '@core/sleep'
+import type { ModeClass } from '@core/agent/sessionBackends'
 import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN,
@@ -18,14 +19,14 @@ export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right 
 export const NO_LONGER_OPEN = 'This question is no longer open.'
 export const ANSWER_ON_ITS_WAY =
   'Koloft sent it an answer a moment ago and is waiting to see the session take it. Try again in a few seconds.'
-const whoElseAnswers = (question: string, byTheOverseer: boolean): string =>
-  byTheOverseer
+const whoElseAnswers = (question: string, byASession: boolean): string =>
+  byASession
     ? ''
     : composePrompt('session-answered-by-keys', { values: { 'the-question': question } })
-export const asksWhatKoloftCannotSee = (byTheOverseer = false): string =>
-  `It is waiting for an answer Koloft cannot read from here.${whoElseAnswers('it', byTheOverseer)}`
-export const inputNotProbed = (label: string, byTheOverseer = false): string =>
-  `${label} is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list.${whoElseAnswers('this one', byTheOverseer)}`
+export const asksWhatKoloftCannotSee = (byASession = false): string =>
+  `It is waiting for an answer Koloft cannot read from here.${whoElseAnswers('it', byASession)}`
+export const inputNotProbed = (label: string, byASession = false): string =>
+  `${label} is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list.${whoElseAnswers('this one', byASession)}`
 export const STARTED_IN_THE_TERMINAL =
   'You already started on this question in the terminal, so Koloft leaves it to you there.'
 export const PICKS_MAY_STILL_BE_TICKED =
@@ -60,7 +61,7 @@ export interface AskListener {
 
 export interface AnswerReader {
   toItsCard?: boolean
-  byTheOverseer?: boolean
+  byASession?: boolean
   askId?: string
   sayAsItsOwnMessage?: SaysWords
 }
@@ -159,14 +160,29 @@ export class SessionAsks {
     return !!this.agentOf(tab)?.takesAReplyNow(tab, this.services(tab))
   }
 
+  // CC§14 CODEX§20 AGY§14
+  async closeQuestionsForAMessage(tab: string, until: number, from: ModeClass): Promise<boolean> {
+    const agent = this.agentOf(tab)
+    const closing = agent?.closeItsQuestionsForAMessage(tab, this.services(tab), from)
+    if (!(await closing?.catch(() => false))) return false
+    const halfwayToTheSendersDeadline = Date.now() + (until - Date.now()) / 2
+    const giveUpAt = Math.min(
+      halfwayToTheSendersDeadline,
+      Date.now() + A_TAKEN_ANSWER_SHOWS_WITHIN_MS
+    )
+    while (this.d.status(tab) === 'approval' && Date.now() < giveUpAt)
+      await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
+    return this.d.status(tab) !== 'approval'
+  }
+
   answerSession(
     tab: string,
     reply: string,
-    { toItsCard = false, byTheOverseer = false, askId, sayAsItsOwnMessage }: AnswerReader = {}
+    { toItsCard = false, byASession = false, askId, sayAsItsOwnMessage }: AnswerReader = {}
   ): Promise<string | undefined> {
     return this.answerTaken(
       tab,
-      () => this.sendAnswer(tab, reply, toItsCard, byTheOverseer, askId),
+      () => this.sendAnswer(tab, reply, toItsCard, byASession, askId),
       sayAsItsOwnMessage
     )
   }
@@ -229,7 +245,7 @@ export class SessionAsks {
     tab: string,
     reply: string,
     toItsCard: boolean,
-    byTheOverseer: boolean,
+    byASession: boolean,
     askId: string | undefined
   ): Promise<SentAnswer> {
     const agent = this.agentOf(tab)
@@ -251,9 +267,9 @@ export class SessionAsks {
       case 'no-ask':
         return { error: SHOWS_NO_DIALOG }
       case 'cannot-read-it':
-        return { error: asksWhatKoloftCannotSee(byTheOverseer) }
+        return { error: asksWhatKoloftCannotSee(byASession) }
       case 'cannot-answer-this-kind':
-        return { error: inputNotProbed(this.whoAsks(tab), byTheOverseer) }
+        return { error: inputNotProbed(this.whoAsks(tab), byASession) }
       case 'on-its-way':
         return { error: ANSWER_ON_ITS_WAY }
       case 'started-in-the-terminal':

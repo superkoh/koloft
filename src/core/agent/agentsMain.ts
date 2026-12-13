@@ -32,6 +32,7 @@ export interface AgentOneShot {
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
   saysItHasNoSuchModel: RegExp
+  stdoutSaysItsModelIsAtCapacity: RegExp
 }
 
 export interface AgentCatalog {
@@ -44,7 +45,7 @@ export interface AgentCatalog {
 export interface SkillPackage {
   name: string
   description: string
-  koloftPromptFor: ((agent: AgentId) => string) | null
+  koloftPromptFor: ((agent: AgentId, quietTurnEnds: boolean) => string) | null
 }
 
 export interface AgentTools {
@@ -110,7 +111,7 @@ type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
 
 export interface AgentMain {
   id: AgentId
-  oneShotTarget(): Promise<OneShotTarget | null>
+  oneShotTarget(model: string | undefined): Promise<OneShotTarget | null>
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
@@ -172,8 +173,8 @@ export class AgentsMain {
     return why
   }
 
-  async oneShotTarget(id: AgentId): Promise<OneShotTarget | null> {
-    return (await this.built.get(id)?.oneShotTarget()) ?? null
+  async oneShotTarget(id: AgentId, model: string | undefined): Promise<OneShotTarget | null> {
+    return (await this.built.get(id)?.oneShotTarget(model)) ?? null
   }
 
   oneShot(id: AgentId): AgentOneShot | undefined {

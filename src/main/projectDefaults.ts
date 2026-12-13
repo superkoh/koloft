@@ -39,12 +39,17 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       ? asked.repo
       : freshRepoOf(root)
   }
-  const checkedKeyOf = async (dir: string): Promise<string> => {
+  const savedFor = (
+    saved: Record<string, SessionDefaults>,
+    root: string,
+    repo: string | null
+  ): SessionDefaults | undefined => (repo && saved[repo]) || saved[root]
+  const checkedPlaceOf = async (dir: string): Promise<{ root: string; repo: string | null }> => {
     const root = d.rootOf(dir)
     await d.reachable(root).catch(() => {
       throw new Error(SET_ONCE_CONNECTED)
     })
-    return (await freshRepoOf(root)) ?? root
+    return { root, repo: await freshRepoOf(root) }
   }
   return {
     of: async (dir) => {
@@ -52,18 +57,22 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       if (Object.keys(saved).length === 0) return undefined
       try {
         const root = d.rootOf(dir)
-        return saved[(await repoOf(root)) ?? root]
+        return savedFor(saved, root, await repoOf(root))
       } catch {
         return undefined
       }
     },
-    read: async (dir) => d.saved()[await checkedKeyOf(dir)] ?? NO_DEFAULTS,
+    read: async (dir) => {
+      const { root, repo } = await checkedPlaceOf(dir)
+      return savedFor(d.saved(), root, repo) ?? NO_DEFAULTS
+    },
     write: async (dir, next) => {
-      const key = await checkedKeyOf(dir)
+      const { root, repo } = await checkedPlaceOf(dir)
       const all = { ...d.saved() }
-      const kept = next(all[key])
-      if (kept) all[key] = kept
-      else delete all[key]
+      const kept = next(savedFor(all, root, repo))
+      if (repo && !all[repo]) delete all[root]
+      if (kept) all[repo ?? root] = kept
+      else delete all[repo ?? root]
       d.save(all)
     }
   }
