@@ -675,15 +675,24 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => ({}))
   }
 
+  // CODEX§28
+  private configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
+    const machine = parseRemoteKey(cwd)?.host
+    const ask = (rpc: CodexRpc): Promise<unknown> =>
+      rpc.request('config/read', { cwd: barePath(cwd) })
+    const read = (): Promise<unknown> =>
+      machine ? this.withMachineRpc(machine, ask) : this.withRpc(home, ask)
+    return read()
+      .catch(read)
+      .then(
+        (r) => record(record(r).config),
+        () => undefined
+      )
+  }
+
   private async browserOverrides(home: string, cwd: string): Promise<string[]> {
-    const readConfig = (): Promise<unknown> =>
-      this.withRpc(home, (rpc) => rpc.request('config/read', { cwd }))
-    // CODEX§28
-    const read = await readConfig()
-      .catch(readConfig)
-      .catch(() => undefined)
-    if (!read) return []
-    const config = record(record(read).config)
+    const config = await this.configAt(home, cwd)
+    if (!config) return []
     const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright')
     fs.mkdirSync(cacheDir, { recursive: true })
     return [
@@ -1083,6 +1092,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
+    // CODEX§17
+    const ownersOwn = instructions.length
+      ? (await this.configAt(home, cwd))?.developer_instructions
+      : undefined
+    this.assertStarting()
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]
     const builtInStatusLine = this.deps.builtInStatusLine()
@@ -1109,7 +1123,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(builtInStatusLine ? [STATUS_LINE_CONFIG] : []),
         ...browser,
         SANDBOX_NETWORK,
-        ...(instructions.length ? [developerInstructions(instructions)] : []),
+        ...(instructions.length ? [developerInstructions(instructions, ownersOwn)] : []),
         ...(opts.resumeSessionId ? permissionConfig(permissions) : []),
         CODEX_ASKS_AND_WAITS
       ]

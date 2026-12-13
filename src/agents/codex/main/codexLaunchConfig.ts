@@ -25,8 +25,9 @@ export const STATUS_LINE_CONFIG = `tui.status_line=${JSON.stringify([
 ])}`
 
 // CODEX§17
-export function developerInstructions(lines: string[]): string {
-  return `developer_instructions=${JSON.stringify(lines.join('\n\n'))}`
+export function developerInstructions(lines: string[], ownersOwn: unknown): string {
+  const own = typeof ownersOwn === 'string' && ownersOwn ? [ownersOwn] : []
+  return `developer_instructions=${JSON.stringify([...own, ...lines].join('\n\n'))}`
 }
 
 // CODEX§1

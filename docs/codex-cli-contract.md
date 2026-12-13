@@ -3604,9 +3604,19 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
 - **`-c developer_instructions="…"` on the app-server command line reaches the model**:
   it said back a word that only that text held. It still did with a real TUI connected
   through `--remote` to that app-server. The TUI's own `thread/start` did not override it.
-  The line lands at the top of the thread's developer message. That it replaces a
-  `developer_instructions` in the user's `config.toml` rather than adding to it is
-  inferred, not checked.
+  The line lands at the top of the thread's developer message.
+- **`-c developer_instructions=` replaces the one in `config.toml`; it does not add to
+  it.** 2026-12-13, Codex CLI 0.177.3 (Homebrew, macOS), no real model: `codex
+  app-server --stdio` with a scratch `HOME` and `CODEX_HOME` (a made-up API key, a
+  `config.toml` pointing `model_provider` at a local stand-in Responses server that saved
+  each request body, the folder trusted), and a JSON-RPC client sending `initialize`,
+  `thread/start` and `turn/start`. With `developer_instructions = "OWNER-…"` in
+  `config.toml` alone, the request's second `developer` item was that text. With the same
+  `config.toml` and `-c developer_instructions="KOLOFT-…"`, the second item was the `-c`
+  text alone, and the owner's text was nowhere in the request. A project's
+  `.codex/config.toml` setting `developer_instructions` won over the `CODEX_HOME` one
+  in the same way, and `config/read` with that folder as `cwd` answered the value that
+  reached the model (the project's when it had one, else the home's).
 - **A `-c developer_instructions=` of 20 KB reaches the model whole.** 2026-11-18, Codex
   CLI 0.169.0 (Homebrew, macOS), `codex exec --skip-git-repo-check` with a scratch
   `CODEX_HOME`, a `model_providers` entry pointing at a local stand-in Responses server
