@@ -54,7 +54,7 @@ export function defaultModelCard(backend: BackendId, now: string, before?: strin
       { type: 'facts', items: [...(before ? [line('Before', before)] : []), line('Now', now)] },
       {
         type: 'text',
-        text: `A ${label} tab on this Mac started with no model picked now runs ${now}. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
+        text: `A ${label} tab on this Mac started with no model picked now runs ${now}, unless ${label}'s own settings name a model. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
       }
     ]
   }

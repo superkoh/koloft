@@ -1789,8 +1789,8 @@ function tellANewDefaultModel(backend: BackendId, models: ListedModel[]): void {
     const seen = loadSettings().defaultModelsSeen
     const after = afterAModelListRead(backend, seen[backend], models)
     if (!after) return
-    if (after.card) koloftInbox.postCard(after.card)
     commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
+    if (after.card) koloftInbox.postCard(after.card)
   } catch (error) {
     console.error('[koloft] could not tell a new default model:', error)
   }
