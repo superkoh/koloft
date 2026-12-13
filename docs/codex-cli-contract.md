@@ -3616,7 +3616,9 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   text alone, and the owner's text was nowhere in the request. A project's
   `.codex/config.toml` setting `developer_instructions` won over the `CODEX_HOME` one
   in the same way, and `config/read` with that folder as `cwd` answered the value that
-  reached the model (the project's when it had one, else the home's).
+  reached the model (the project's when it had one, else the home's). With the folder
+  not trusted, the project's value reached neither the model nor `config/read`'s answer,
+  which was the home's.
 - **A `-c developer_instructions=` of 20 KB reaches the model whole.** 2026-11-18, Codex
   CLI 0.169.0 (Homebrew, macOS), `codex exec --skip-git-repo-check` with a scratch
   `CODEX_HOME`, a `model_providers` entry pointing at a local stand-in Responses server
