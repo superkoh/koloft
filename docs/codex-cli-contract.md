@@ -3616,6 +3616,16 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   text as one exact string (3 runs at 20 KB). At 30,000 and 45,000 characters it did
   too, once each; at 60,000 the end marker arrived but the exact-string match failed in 3
   of 4 runs, not looked into. `exec`, not the app-server Koloft runs.
+- **A `-c developer_instructions=` holding half an emoji alone starts, but the model gets
+  the whole text undecoded.** 2026-12-13, Codex CLI 0.177.3 (Homebrew, macOS), `codex
+  exec --skip-git-repo-check` with a scratch `CODEX_HOME` and a `model_providers` entry
+  pointing at a local stand-in Responses server that saved each request body. The value
+  was `JSON.stringify` of the text, as Koloft builds it, so a lone UTF-16 surrogate became
+  the escape `\ud83d`, which TOML does not take. Codex did not refuse it: it started and
+  sent its requests, and the `developer` item held what stood between the outer quotes
+  with no escape decoded — `first "quoted" line`, a blank line and `before-\ud83d-after`
+  arrived with a literal `\"`, a literal `\n\n` and a literal `\ud83d`. A one-line text
+  with the whole emoji in place of the half arrived as typed.
 - **The app-server Koloft runs takes a `-c developer_instructions=` of about 24 KB whole.**
   2026-11-20, Codex CLI 0.169.0 (Homebrew, macOS), `codex app-server --stdio` as Koloft
   starts it locally, with a scratch `CODEX_HOME` and `HOME`, a `model_providers` entry

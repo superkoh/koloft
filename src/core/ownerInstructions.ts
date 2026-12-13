@@ -12,13 +12,21 @@ const VERSIONS_KEPT = 20
 
 const UNSEEN_CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f]/g
 
+const HALF_OF_A_CHARACTER_ALONE = /[\ud800-\udfff]/gu
+const STANDS_FOR_A_BROKEN_CHARACTER = '�'
+
 const encoder = new TextEncoder()
 
 export const instructionsBytes = (text: string): number =>
   encoder.encode(JSON.stringify(text)).length - 2
 
+// CODEX§17
 export const cleanInstructions = (raw: string): string =>
-  raw.replace(/\r\n?/g, '\n').replace(UNSEEN_CONTROL_CHARACTERS, '').trim()
+  raw
+    .replace(/\r\n?/g, '\n')
+    .replace(UNSEEN_CONTROL_CHARACTERS, '')
+    .replace(HALF_OF_A_CHARACTER_ALONE, STANDS_FOR_A_BROKEN_CHARACTER)
+    .trim()
 
 export const textInUse = (versions: readonly InstructionsVersion[] | undefined): string =>
   versions?.at(-1)?.text ?? ''
