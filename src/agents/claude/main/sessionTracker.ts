@@ -379,6 +379,7 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   }
   const content = obj.message?.content
   if (obj.type !== 'assistant' || !Array.isArray(content)) return []
+  if (obj.message?.model === '<synthetic>' && obj.isApiErrorMessage !== true) return []
   const readsThinking = thinkingIsWrittenToTheOwner(obj.thinkingDisplay)
   return content.flatMap((b): TurnPiece[] => {
     if (b?.type === 'tool_use') return ['tool']
@@ -400,16 +401,27 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
+// CC§2
+function theTurnEndsHere(obj: TranscriptRecord | null): boolean {
+  return obj?.type === 'system' && obj.subtype === 'turn_duration' && obj.isSidechain !== true
+}
+
+function endTheTurnItsRecordsEnded(log: TurnLog, ended: TalkTurn | undefined): void {
+  if (ended && ended === log.open()) log.end(ended)
+}
+
 export function lastTurnsOfLines(
   lines: string[],
   n: number
 ): { turns: TalkTurn[]; started: number } {
   const log = new TurnLog()
   let started = 0
+  let ended: TalkTurn | undefined
   for (const line of lines) {
     const obj = parseRecord(line)
     for (const piece of claudeTurnPieces(obj)) {
       if (piece === 'tool') continue
+      endTheTurnItsRecordsEnded(log, ended)
       const before = log.open()
       log.add(piece.line, piece.midTurn)
       if (log.open() !== before) started++
@@ -423,6 +435,7 @@ export function lastTurnsOfLines(
         if (err) open.error = err
       }
     }
+    if (theTurnEndsHere(obj)) ended = log.open()
   }
   return { turns: log.last(n), started }
 }
@@ -541,6 +554,7 @@ interface Tracked {
   promptedSinceBind: boolean
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
+  historyTurnEnded?: TalkTurn
   inode?: number
   swept?: boolean
   relocatedCwd?: string
@@ -1422,6 +1436,7 @@ export class SessionTracker extends EventEmitter<{
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = undefined
     t.stopsBeforeTheirLines = []
+    t.historyTurnEnded = undefined
     t.lastTurnError = undefined
     if (!keepBindMs) {
       t.bindMs = Date.now()
@@ -1879,6 +1894,7 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = false
         t.turns.toolUsed()
       } else {
+        if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
         t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true)
         if (before && before !== t.turns.open()) {
@@ -1899,6 +1915,10 @@ export class SessionTracker extends EventEmitter<{
         failed.cutShort = 'failed'
         if (errText) failed.error = errText
       }
+    }
+    if (!t.caughtUp && theTurnEndsHere(obj)) {
+      const open = t.turns.open()
+      t.historyTurnEnded = open && open.at < t.bindMs ? open : undefined
     }
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
