@@ -67,6 +67,7 @@ import {
   textOfNoticeLines,
   remoteSentIdsFile,
   remoteSentWordsFile,
+  SENT_NOTES_KEPT_PER_TAB,
   sentWordsLine,
   type NoticeFile
 } from '../hookFiles'
@@ -499,10 +500,10 @@ const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
 cat > "$d/res-$1.json.tmp" && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`
-const appendToTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
-  `for t in "$@"; do set -- "$@" "${fileOf('$t')}"; shift; done; mkdir -p "${REMOTE_HOOK_DIR}" && tee -a "$@" >/dev/null`
-const NOTE_SENT_ID = appendToTheFileOfEveryTab(remoteSentIdsFile)
-const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
+const noteInTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
+  `for t in "$@"; do set -- "$@" "${fileOf('$t')}"; shift; done; mkdir -p "${REMOTE_HOOK_DIR}" && tee -a "$@" >/dev/null && for f in "$@"; do tail -n ${SENT_NOTES_KEPT_PER_TAB} "$f" > "$f.new" && mv -f "$f.new" "$f"; done`
+const NOTE_SENT_ID = noteInTheFileOfEveryTab(remoteSentIdsFile)
+const NOTE_SENT_WORDS = noteInTheFileOfEveryTab(remoteSentWordsFile)
 const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
 IFS= read -r fresh; IFS= read -r merged
 u="$1"; shift

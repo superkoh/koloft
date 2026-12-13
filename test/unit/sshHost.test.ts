@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'child_process'
 import { SshHost, type TabsOnMachineDeps } from '../../src/main/host/sshHost'
 import { killSessionCmd, LEFT_TO_ANOTHER_TAB, renameSessionCmd } from '../../src/main/remote/launch'
 import { tabPackageDir } from '../../src/main/remote/paths'
+import { SENT_NOTES_KEPT_PER_TAB } from '../../src/main/hookFiles'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
 import { GithubRepos } from '../../src/main/githubRepos'
@@ -805,6 +806,27 @@ printf '%s\\n' "\${5:-the session tmux picked}" >> ${JSON.stringify(killed)}
         expect(await openedNext(host, moved)).toBe('start')
       }
     )
+  })
+})
+
+// ADR-0028
+describe('what Koloft sent a remote tab, noted on the machine', () => {
+  it('goes in the file of every id of the tab, which keeps only the last notes', async () => {
+    const host = machine()
+    for (let i = 0; i <= SENT_NOTES_KEPT_PER_TAB; i++) {
+      await host.noteSent(['tabR', 'tabS'], { id: `k-${i}` })
+      await host.noteSent(['tabR'], { words: `go ${i}` })
+    }
+    const kept = (file: string): string[] =>
+      fs
+        .readFileSync(path.join(home, '.koloft', 'hook-sessions', file), 'utf8')
+        .trimEnd()
+        .split('\n')
+    const last = (line: (i: number) => string): string[] =>
+      Array.from({ length: SENT_NOTES_KEPT_PER_TAB }, (_, i) => line(i + 1))
+    expect(kept('tabR.discord-ids')).toEqual(last((i) => `k-${i}`))
+    expect(kept('tabS.discord-ids')).toEqual(last((i) => `k-${i}`))
+    expect(kept('tabR.discord-said')).toEqual(last((i) => `go ${i}`))
   })
 })
 

@@ -41,6 +41,8 @@ export function seedHandedOverOwnerWords(said: string, ownerWords: string): void
     fs.writeFileSync(said + suffix, text)
 }
 
+export const SENT_NOTES_KEPT_PER_TAB = 50
+
 export function sentIdsFile(regDir: string, tabId: string): string {
   return path.join(regDir, `${tabId}${SENT_IDS_SUFFIX}`)
 }
