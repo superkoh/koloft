@@ -24,6 +24,13 @@ export type LocalAgent = {
 const tabOfWsA = async (page: Page): Promise<string> =>
   (await wsRows(page, 'ws-a').getAttribute('data-tab-id'))!
 
+export async function startAgyInWsAAndEndItsFirstTurn(page: Page): Promise<string> {
+  await newSessionInWith(page, 'ws-a', 'Antigravity')
+  await agyReady(page)
+  await runIn(page, centerTerm(page), 'warm up')
+  return (await agyConversationOnceFirstTurnEnded(page, await tabOfWsA(page))).tabId
+}
+
 const startedThroughTheMenu =
   (backend: 'claude' | 'codex') =>
   async (page: Page, env: E2EEnv): Promise<string> => {
@@ -39,12 +46,7 @@ const EACH_AGENT: Record<BackendId, Omit<LocalAgent, 'id'>> = {
       installAgy(env)
       trustInAgy(env, env.workspaces.a)
     },
-    start: async (page) => {
-      await newSessionInWith(page, 'ws-a', 'Antigravity')
-      await agyReady(page)
-      await runIn(page, centerTerm(page), 'warm up')
-      return (await agyConversationOnceFirstTurnEnded(page, await tabOfWsA(page))).tabId
-    },
+    start: startAgyInWsAAndEndItsFirstTurn,
     typed: (command) => `/bash ${command}; ${PRINTS_SH_EXIT_THOUGH_THE_TYPED_LINE_DOES_NOT_READ_SO}`
   }
 }

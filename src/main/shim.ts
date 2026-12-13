@@ -4,11 +4,7 @@ import path from 'path'
 import { keychainNamespace } from '@shared/types'
 import type { AgentShimScript } from '@core/agent/agentsMain'
 import { OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
-import { SHARED_FOLDER_AGENT_SHIM } from './agentShim'
-import {
-  SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS,
-  writeSudoShims
-} from '@plugins/passwords/main/sudoShim'
+import { SHARED_FOLDER_AGENT_SHIM, type WriteSudoShims } from './agentShim'
 import { ghWrapperScript, gitCredentialHelperScript } from './gitCredentialScripts'
 
 export interface ShimPaths {
@@ -56,7 +52,8 @@ function pruneStale(dir: string, maxAgeMs = STALE_REGISTRATION_AGE_MS): void {
 export function setupShim(
   gitAuthDir: string,
   koloftGhFolder: string,
-  agentShims: readonly AgentShimScript[]
+  agentShims: readonly AgentShimScript[],
+  writeSudoShims: WriteSudoShims
 ): ShimPaths {
   const base = app.getPath('userData')
   const shimDir = path.join(base, 'shim')
@@ -93,7 +90,7 @@ export function setupShim(
   const agentShimPath = path.join(shimDir, 'koloft')
   fs.writeFileSync(agentShimPath, SHARED_FOLDER_AGENT_SHIM, { mode: 0o755 })
   fs.chmodSync(agentShimPath, 0o755)
-  writeSudoShims(shimDir, SUDO_FILES_WHERE_ANY_TERMINAL_IS_THE_OWNERS)
+  writeSudoShims(shimDir)
 
   const gitHelper = path.join(shimDir, 'git-credential-koloft')
   fs.writeFileSync(gitHelper, gitCredentialHelperScript(gitAuthDir), { mode: 0o755 })

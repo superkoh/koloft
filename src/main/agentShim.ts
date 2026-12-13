@@ -9,9 +9,10 @@ import { GIT_TIMEOUT_MS } from './gitStatus'
 import { NEWID_FN, NO_REPLY_ENV } from './openShimScript'
 import { REMOTE_HOOK_DIR } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
-import { SECRET_VERB, SUDO_SHIM_FILES, writeSudoShims } from '@plugins/passwords/main/sudoShim'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
-import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT } from '@core/command'
+import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
+
+export type WriteSudoShims = (shimDir: string) => void
 
 const PASS_FIELD = `\\"pass\\":\\"$(jstr "$${TAB_PASS_ENV}")\\",`
 const SHIM_POLL_MS = 50
@@ -142,6 +143,7 @@ export function writeAgentShim(
   requestDir: string,
   backend: BackendId,
   cannotWriteTheRequest: string,
+  writeSudoShims: WriteSudoShims,
   rules?: string
 ): void {
   const guide = path.join(shimDir, 'koloft-guide.txt')
@@ -151,5 +153,5 @@ export function writeAgentShim(
     folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest),
     { mode: 0o755 }
   )
-  writeSudoShims(shimDir, SUDO_SHIM_FILES)
+  writeSudoShims(shimDir)
 }

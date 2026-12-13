@@ -274,6 +274,10 @@ export class ClaudeSessionStore implements SessionRowsSource {
     return this.wsBySession.get(sessionId)
   }
 
+  isPinnedWorkspace(folder: string): boolean {
+    return this.deps.pinnedPaths().includes(folder)
+  }
+
   bucketDirOf(sessionId: string): string | undefined {
     return this.bucketDirById.get(sessionId)
   }

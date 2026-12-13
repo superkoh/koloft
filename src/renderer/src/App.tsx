@@ -423,7 +423,10 @@ export default function App(): JSX.Element {
         title: BACKEND_LABEL[backend],
         cwd: res.cwd,
         alive: true,
-        launch: launchToStartAgain(launch, res.cwd)
+        launch: launchToStartAgain(
+          { ...launch, worktree: res.worktree ?? launch.worktree },
+          res.cwd
+        )
       })
     },
     [addTab]

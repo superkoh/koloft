@@ -262,6 +262,9 @@ async function koloftHelpAnswersInCodexTab(page: Page, tabId: string): Promise<v
 const A_QUESTION_OF_ITS_OWN = '/ask Ship it?|Yes|No'
 const AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS = 15_000
 const SEVERAL_MIRROR_PULLS_MS = 30_000
+const LEFT_ALONE_BEFORE_A_NUDGE_MS = 3_000
+const THE_QUESTION_A_NUDGE_HAS_IT_ASK = '/ask Next step?|Go on|Close it'
+const A_DIALOG_ON_SCREEN = '[fake-claude] dialog on screen'
 
 const ASK_AGAIN_WORDS = JSON.stringify(
   nudgeWords({ ask: 'again' }, agentManifest('claude').questionToolName)
@@ -393,6 +396,62 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       await row.click()
       const attached = (await row.getAttribute('data-tab-id'))!
       await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain('Ship it?')
+      await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+      expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
+      expect(timesHandedItsQuestion(lab)).toBe(0)
+
+      await quitKoloft()
+      runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
+      page = await openKoloftAgain()
+      await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
+      expect(Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim())).toBe(0)
+      await wsRows(page, 'kt-key').click()
+      await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
+      await expect
+        .poll(
+          async () => (await pendingAttention(page)).find((e) => e.sessionId === sessionId)?.kind,
+          { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+        )
+        .toBe('approval')
+    })
+  })
+
+  test('E-SSH-E14: a Claude Code tab on the machine asking the question a nudge had it ask when Koloft quits is attached to again, still asking, and is not told to ask again; once tmux there dies while Koloft is closed, the reopened Koloft starts claude again and, the tab open, tells it to ask again, which it does', async ({
+    env
+  }) => {
+    const nudgedAfterOutsideThisCase = env.launchEnv.KOLOFT_NUDGE_AFTER_MS
+    env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(LEFT_ALONE_BEFORE_A_NUDGE_MS)
+    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
+      const { tabId, sessionId } = await claudeTabOnKtKey(firstWindow)
+      runOnTarget(
+        lab,
+        'kuser',
+        `touch fake-claude-resume-runs-no-turn && printf %s '${THE_QUESTION_A_NUDGE_HAS_IT_ASK}' > fake-claude-asks-when-koloft-speaks`
+      )
+      await claudeAnswersOnScreen(firstWindow, tabId, 'before the nudge')
+      await startSessionIn(firstWindow, 'ws-a')
+      await expect
+        .poll(
+          async () =>
+            (await pendingAttention(firstWindow)).find((e) => e.tabId === tabId)?.questionOfANudge,
+          { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+        )
+        .toBe(true)
+
+      await quitKoloft()
+      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = nudgedAfterOutsideThisCase
+      const panes = tmuxPanesOn(lab, 'kuser')
+      let page = await openKoloftAgain()
+      await expect
+        .poll(() => Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim()), {
+          timeout: 90_000
+        })
+        .toBe(1)
+      const row = wsRows(page, 'kt-key')
+      await expect(row).toHaveClass(/\basked\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      await row.click()
+      const attached = (await row.getAttribute('data-tab-id'))!
+      await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain(A_DIALOG_ON_SCREEN)
       await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
       expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
       expect(timesHandedItsQuestion(lab)).toBe(0)
