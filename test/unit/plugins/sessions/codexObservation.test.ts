@@ -654,6 +654,123 @@ describe('CodexObservation', () => {
     expect(f.turnDone()).toBe(1)
   })
 
+  it('says a background command printed only once its turn is over, so output inside the turn never counts as a sign of life', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    const command = { type: 'commandExecution', id: 'tick', command: 'tick', status: 'inProgress' }
+    f.server('item/started', { item: command, turnId: 'main' })
+    const delta = () =>
+      f.server('item/commandExecution/outputDelta', { turnId: 'main', itemId: 'tick', delta: 'x' })
+    const printed = () => f.events.filter((e) => e.type === 'background-printed')
+    delta()
+    expect(printed()).toEqual([])
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    const [shown] = f.background() ?? []
+    delta()
+    expect(printed()).toEqual([{ type: 'background-printed', ids: [shown.id] }])
+  })
+
+  // CODEX§4
+  describe("a command a child agent leaves running is listed with a Stop that goes to the child's thread", () => {
+    const command = {
+      type: 'commandExecution',
+      id: 'call_c3',
+      command: 'npm run dev',
+      processId: '19270',
+      source: 'unifiedExecStartup',
+      status: 'inProgress'
+    }
+    const listedWithStop = [
+      expect.objectContaining({ kind: 'command', label: 'npm run dev', stoppable: true })
+    ]
+    const commandIn = (f: ReturnType<typeof fixture>) =>
+      f.background()?.find((item) => item.kind === 'command')
+
+    it('a child spawned by a tool call: once its turn ends', () => {
+      const f = fixture()
+      f.bind()
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      })
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      expect(commandIn(f)).toBeUndefined()
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      expect(f.background()?.filter((item) => item.kind === 'command')).toEqual(listedWithStop)
+      expect(f.observer.processOf(commandIn(f)!.id)).toEqual({ threadId: B, processId: '19270' })
+    })
+
+    it('a child announced as sub-agent activity, whose end Codex sends before its last turn completes; its prints and its end still count', () => {
+      const f = fixture()
+      f.bind()
+      const activity = (kind: string) => ({
+        item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: B, agentPath: '/root/x' }
+      })
+      f.server('item/started', activity('started'))
+      f.server('item/completed', activity('started'))
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      f.server('item/started', activity('completed'))
+      f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      f.server('item/completed', activity('completed'))
+      expect(f.background()).toEqual(listedWithStop)
+      const { id } = commandIn(f)!
+      expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
+      f.server('item/commandExecution/outputDelta', { threadId: B, itemId: 'call_c3', delta: 'x' })
+      expect(f.events.filter((e) => e.type === 'background-printed')).toEqual([
+        { type: 'background-printed', ids: [id] }
+      ])
+      f.server('item/completed', {
+        threadId: B,
+        item: { ...command, status: 'failed', exitCode: -1 }
+      })
+      expect(f.background()).toEqual([])
+    })
+
+    it('and goes with its child when the session closes that child, as Codex ends the command then without a word', () => {
+      const f = fixture()
+      f.bind()
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      })
+      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+      f.server('item/started', { threadId: B, item: command })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+      expect(commandIn(f)).toBeDefined()
+      f.server('thread/status/changed', { threadId: B, status: { type: 'notLoaded' } })
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'close',
+          tool: 'closeAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'completed' } }
+        }
+      })
+      expect(f.background()).toEqual([])
+    })
+  })
+
   it('does not import arbitrary system-thread activity as a child or block completion', () => {
     const f = fixture()
     f.bind()
@@ -1156,18 +1273,40 @@ describe('CodexObservation — what each turn said', () => {
     ])
   })
 
-  it('an ended turn says when it failed or was interrupted, and says nothing of how it ended when it completed', () => {
+  it('an ended turn says when it failed or was interrupted, carries the error on both stop and turn-ended, and says nothing of how it ended when it completed', () => {
     const f = fixture()
     f.bind()
-    for (const status of ['failed', 'interrupted', 'completed']) {
+    f.server('turn/started', { turn: { id: 'failed' } })
+    f.server('item/completed', { item: userMessage('go') })
+    f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
+    f.server('thread/status/changed', { status: { type: 'systemError' } })
+    f.server('error', { willRetry: false, error: { message: 'stream cut' } })
+    f.server('turn/completed', {
+      turn: { id: 'failed', status: 'failed', error: { message: 'stream disconnected' } }
+    })
+    for (const status of ['interrupted', 'completed']) {
       f.server('turn/started', { turn: { id: status } })
       f.server('item/completed', { item: userMessage('go') })
       f.server('item/completed', { item: agentMessage('On it.', 'final_answer') })
       f.server('turn/completed', { turn: { id: status, status } })
     }
     expect(
-      f.events.flatMap((e) => (e.type === 'turn-ended' ? [e.turn.cutShort ?? 'not cut short'] : []))
-    ).toEqual(['failed', 'interrupted', 'not cut short'])
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [{ cutShort: e.turn.cutShort ?? 'not cut short', error: e.turn.error }]
+          : []
+      )
+    ).toEqual([
+      { cutShort: 'failed', error: 'stream disconnected' },
+      { cutShort: 'interrupted', error: undefined },
+      { cutShort: 'not cut short', error: undefined }
+    ])
+    expect(f.events.filter((e) => e.type === 'stop')).toEqual([
+      { type: 'stop' },
+      { type: 'stop', failed: 'stream disconnected' },
+      { type: 'stop' },
+      { type: 'stop' }
+    ])
   })
 
   it('a resumed thread starts with the turns its resume reply carried', () => {
@@ -1199,5 +1338,140 @@ describe('CodexObservation — what each turn said', () => {
     f.server('item/completed', { item: agentMessage('woke up', 'final_answer') })
     f.server('turn/completed', { turn: { id: 't2' } })
     expect(ended(f)).toEqual([{ said: [], reply: 'woke up' }])
+  })
+
+  it('turn-ended carries lastReply as the text after the last tool item, ignoring reasoning and stale background completions, and falls back to the last spoken segment before a trailing tool call', () => {
+    const f = fixture()
+    f.bind()
+    const lastReplies = () =>
+      f.events.flatMap((e) =>
+        e.type === 'turn-ended'
+          ? [
+              {
+                reply: e.turn.reply,
+                lastReply: e.lastReply,
+                cutShort: e.turn.cutShort,
+                error: e.turn.error
+              }
+            ]
+          : []
+      )
+
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/completed', { turnId: 't1', item: userMessage('check') })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: agentMessage('Checking files.', 'commentary')
+    })
+    f.server('item/started', {
+      turnId: 't1',
+      item: { type: 'commandExecution', id: 'bg1', status: 'inProgress', command: 'sleep 10' }
+    })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: agentMessage('Final answer.', 'final_answer')
+    })
+    f.server('item/completed', { turnId: 't1', item: { type: 'reasoning', id: 'r1' } })
+    f.server('turn/completed', { turn: { id: 't1', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server('item/completed', { turnId: 't2', item: userMessage('simple') })
+    f.server('item/completed', {
+      turnId: 't2',
+      item: agentMessage('Just one reply.', 'final_answer')
+    })
+    f.server('item/completed', {
+      turnId: 't1',
+      item: { type: 'commandExecution', id: 'bg1', status: 'completed', command: 'sleep 10' }
+    })
+    f.server('turn/completed', { turn: { id: 't2', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't3' } })
+    f.server('item/completed', { turnId: 't3', item: userMessage('ends on tool') })
+    f.server('item/completed', { turnId: 't3', item: agentMessage('Step 1.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't3',
+      item: { type: 'commandExecution', id: 'c1', status: 'completed', command: 'ls' }
+    })
+    f.server('item/completed', { turnId: 't3', item: agentMessage('Step 2.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't3',
+      item: { type: 'fileChange', id: 'fc1', status: 'completed', changes: [] }
+    })
+    f.server('turn/completed', { turn: { id: 't3', status: 'completed' } })
+
+    f.server('turn/started', { turn: { id: 't4' } })
+    f.server('item/completed', { turnId: 't4', item: userMessage('fails mid-turn') })
+    f.server('item/completed', { turnId: 't4', item: agentMessage('Step 1.', 'commentary') })
+    f.server('item/completed', {
+      turnId: 't4',
+      item: { type: 'mcpToolCall', id: 'm1', status: 'completed' }
+    })
+    f.server('item/completed', { turnId: 't4', item: agentMessage('Step 2.', 'commentary') })
+    f.server('turn/completed', {
+      turn: { id: 't4', status: 'failed', error: { message: 'stream cut' } }
+    })
+
+    f.server('turn/started', { turn: { id: 't5' } })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: userMessage('background completes mid-reply')
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('Starting bg.', 'commentary') })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'inProgress', command: 'sleep 2' }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: agentMessage('Findings: A, B.', 'commentary')
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'commandExecution', id: 'bg2', status: 'completed', command: 'sleep 2' }
+    })
+    f.server('item/started', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', {
+      turnId: 't5',
+      item: { type: 'subAgentActivity', id: 'sa1', kind: 'completed', agentThreadId: B }
+    })
+    f.server('item/completed', { turnId: 't5', item: agentMessage('That is all.', 'final_answer') })
+    f.server('turn/completed', { turn: { id: 't5', status: 'completed' } })
+
+    expect(lastReplies()).toEqual([
+      {
+        reply: 'Checking files.\n\nFinal answer.',
+        lastReply: 'Final answer.',
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Just one reply.',
+        lastReply: undefined,
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Step 1.\n\nStep 2.',
+        lastReply: 'Step 2.',
+        cutShort: undefined,
+        error: undefined
+      },
+      {
+        reply: 'Step 1.\n\nStep 2.',
+        lastReply: 'Step 2.',
+        cutShort: 'failed',
+        error: 'stream cut'
+      },
+      {
+        reply: 'Starting bg.\n\nFindings: A, B.\n\nThat is all.',
+        lastReply: 'Findings: A, B.\n\nThat is all.',
+        cutShort: undefined,
+        error: undefined
+      }
+    ])
   })
 })

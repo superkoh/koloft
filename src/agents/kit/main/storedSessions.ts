@@ -59,6 +59,7 @@ import {
 } from '@core/agent/sessionRuntime'
 import { rereadWhenRowsInMemoryChange } from './rowsInMemoryChanged'
 import { couldNotStopThere, isStandInTitle } from './stopFailedThere'
+import { LongOpenCommands } from './longOpenCommands'
 
 const AVAILABILITY_FAILURE_MS = 60_000
 export const EMIT_THROTTLE_MS = 500
@@ -127,7 +128,7 @@ export interface StoredSessionDeps {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string): string
+  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
   fallbackBin?: string
   gitBin?: string
   gitAccounts: { configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv }
@@ -201,6 +202,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
   private rereadWhenItsRowsChanged: () => void
+  private longOpen: LongOpenCommands
   readonly store: SessionStore
   readonly worktrees: SessionWorktrees
 
@@ -217,6 +219,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         this.rows(workspace).map((r) => (r.pending ? { ...r, mtime: undefined } : r)),
       members: () => this.members(),
       reread: () => deps.rereadRows()
+    })
+    this.longOpen = new LongOpenCommands(deps.runtime, (tabId, items) => {
+      const run = this.runs.get(tabId)
+      if (!run?.info || run.explicitStop || run.stopping) return
+      if (!deps.runtime.setBackground(tabId, items)) return
+      run.info.background = items.length ? items : undefined
+      this.changedSoon()
     })
     deps.runtime.on('status', ({ tabId, next }: StatusEdge) => {
       const run = this.runs.get(tabId)
@@ -951,15 +960,21 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (!info) return
     const runtime = this.deps.runtime
     const turn = turnOf(event)
-    if (turn) return runtime.recordTurn(run.tabId, turn)
+    if (turn) {
+      runtime.recordTurn(run.tabId, turn, false, event.type === 'stop' ? event.failed : undefined)
+      return this.longOpen.turn(run.tabId, turn)
+    }
     switch (event.type) {
       case 'compacting':
-      case 'compacted':
-        return runtime.recordCompaction(run.tabId, event)
+      case 'compacted': {
+        runtime.recordCompaction(run.tabId, event)
+        const after = runtime.turn(run.tabId)
+        return after && this.longOpen.turn(run.tabId, after)
+      }
       case 'background-changed':
-        if (!runtime.setBackground(run.tabId, event.items)) return
-        info.background = event.items.length ? event.items : undefined
-        return this.changedSoon()
+        return this.longOpen.given(run.tabId, event.items)
+      case 'background-printed':
+        return this.longOpen.printed(run.tabId, event.ids)
       case 'usage':
         info.usage = event.usage
         return this.changedSoon()
@@ -1047,6 +1062,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     run.launchName = undefined
     run.filesEvent = undefined
     this.deps.runtime.forget(run.tabId)
+    this.longOpen.forget(run.tabId)
     run.info = {
       tabId: run.tabId,
       sessionId: key,
@@ -1134,6 +1150,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           rows: req.rows,
           role: req.role,
           conductor: req.conductor,
+          quietTurnEnds: req.quietTurnEnds,
           permission: req.permission ?? m?.permission,
           trustFolder: req.trustFolder,
           model: req.model,
@@ -1157,6 +1174,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         run.releaseTools()
         this.deps.pty.kill(tabId)
         this.deps.runtime.forget(tabId)
+        this.longOpen.forget(tabId)
         const crashedWithNoRowToMark = unexpectedExit && !run.info?.sessionId
         if (!crashedWithNoRowToMark)
           this.deps.events(tabId, {

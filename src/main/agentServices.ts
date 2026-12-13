@@ -34,7 +34,11 @@ import type { InstallTab, RunningInstall } from './toolInstall'
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
   accountViews(): AccountView[]
-  allLimitedNotice(a: AccountView, backend: BackendId): string | undefined
+  allLimitedNotice(
+    a: AccountView,
+    backend: BackendId,
+    accounts: readonly AccountView[]
+  ): string | undefined
   findAccount(name: string, kind: AccountKind): AccountMeta | undefined
   foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void
   listAccounts(): AccountMeta[]
@@ -120,7 +124,7 @@ export interface KoloftStoredSessions {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string): string
+  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
   hookRegDir: string
 }
 
@@ -195,8 +199,13 @@ export interface KoloftSessions {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
-  projectPrompt(agent: BackendId, rules: string): string
-  projectPromptFile(agent: BackendId, folder: string, rules: string): string | undefined
+  projectPrompt(agent: BackendId, rules: string, quietTurnEnds?: boolean): string
+  projectPromptFile(
+    agent: BackendId,
+    folder: string,
+    rules: string,
+    quietTurnEnds?: boolean
+  ): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined

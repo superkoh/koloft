@@ -3,6 +3,7 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
@@ -133,6 +134,8 @@ async function koloftInSession(page: Page, args: string): Promise<string> {
     .toBe(before + 1)
   return (await koloftExits(page))[before]
 }
+
+const ENDING_A_TURN = 'ENDING A TURN'
 
 async function openCron(page: Page, wsName: string): Promise<Locator> {
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
@@ -1302,6 +1305,42 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     const prompt = argv[argv.indexOf('--append-system-prompt-file') + 1]
     expect(fs.readFileSync(prompt, 'utf8')).toContain('koloft session new -w')
   })
+
+  // CC§37 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session is told to end every turn asking the owner what comes next, and a session it starts with koloft session new is not`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      const prompts = (): string[] =>
+        backend === 'claude'
+          ? readCalls(env).map(({ argv }) =>
+              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+            )
+          : sessionPromptsHandedOut(env.home)[backend]
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 30_000 }).toBe(1)
+        expect(prompts()[0]).toContain(ENDING_A_TURN)
+        expect(
+          await koloftInSession(
+            page,
+            `session new ${picksFor(backend)} --backend ${backend} -- say hi`
+          )
+        ).toBe('0')
+        await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(2)
+        expect(prompts()[1]).toContain('HELPERS')
+        expect(prompts()[1]).not.toContain(ENDING_A_TURN)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // CODEX§17
   test('a Codex session gets the koloft skill through its app-server, from a folder outside the Codex home it shares with the owner’s own codex', async ({

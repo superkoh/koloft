@@ -164,7 +164,7 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
     }
   })
 
-  test('E-RW-43: the New Worktree Session dialog (C8) fetches on the machine when it opens, so its Pull & Start line counts a commit pushed since the last sweep; while the machine is away it fetches nothing and shows the last result', async ({
+  test('E-RW-43: the New Worktree Session dialog (C8) fetches on the machine when it opens, so its Pull & Start line counts a commit pushed since the last sweep; while the machine is away it fetches nothing, shows the last result with the machine named as not connected, and offers Create, not Pull', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -198,9 +198,14 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
       publishOnOrigin(author, 'while-away')
       const beforeAway = fetchesSent(env).length
       const away = await openWorktreeSession(page, REMOTE_WS_NAME)
-      await expect(away.locator('.fresh-line.stale')).toContainText(
-        'main is 3 commits behind origin/main'
-      )
+      const awayLine = away.locator('.fresh-line.stale')
+      await expect(awayLine).toContainText('main is 3 commits behind origin/main')
+      await expect(awayLine).toContainText(`${REMOTE_HOST} is not connected`)
+      await expect(dialogPrimary(away)).toContainText('Create worktree')
+      await expect(dialogPrimary(away)).not.toContainText('Pull')
+      await page.getByRole('textbox', { name: 'Worktree', exact: true }).fill('while-away')
+      await expect(dialogPrimary(away)).toContainText('Create worktree')
+      await expect(dialogPrimary(away)).toBeEnabled()
       await page.waitForTimeout(DIALOG_SETTLE_MS)
       expect(fetchesSent(env).length).toBe(beforeAway)
       await snap(page, 'E-RW-43-away')

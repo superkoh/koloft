@@ -1,4 +1,5 @@
 import type { SessionRoute } from './sessionRoute'
+import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
@@ -284,6 +285,7 @@ export interface WindowLimits {
 }
 
 export interface QuotaBucket {
+  id?: string
   label: string
   used: number
   resetsAt?: number
@@ -548,6 +550,7 @@ export interface CreateTabOptions {
   resumeSessionId?: string
   // CC§3
   worktree?: string
+  anyFreeWorktreeName?: boolean
   permission?: LaunchPermission
   model?: string
   effort?: CronEffort
@@ -561,6 +564,7 @@ export interface CreateTabOptions {
   ownerText?: string
   ownerWords?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   trustFolder?: boolean
 }
 
@@ -576,6 +580,7 @@ export type CreateTabResult =
       id: string
       sessionId?: string
       cwd: string
+      worktree?: string
     }
   | { ok: false; code: 'invalid-args' }
 
@@ -589,8 +594,16 @@ export interface AdoptableTab {
   asleep?: true
 }
 
+export interface ShellTabBack {
+  id: string
+  ownerTabId: string
+  cwd: string
+  title?: string
+}
+
 export interface TabInventoryReply {
   tabs: AdoptableTab[]
+  shells: ShellTabBack[]
   activeTabBeforeReload: string | null
 }
 
@@ -686,13 +699,14 @@ export interface ContentHit {
   text: string
 }
 
-export type AttentionKind = 'turn-done' | 'approval' | 'exited'
+export type AttentionKind = 'turn-done' | 'turn-failed' | 'approval' | 'exited'
 
 export interface AttentionSubject {
   title?: string
   sessionId?: string
   asked?: string
   questionInFull?: string
+  error?: string
 }
 
 export type SecretAskShape =
@@ -742,14 +756,20 @@ export interface OsOutletsSeenByTests {
 
 export const ATTENTION_REASON: Record<AttentionKind, string> = {
   'turn-done': 'turn done — your move',
+  'turn-failed': 'turn failed',
   approval: 'waiting for your approval',
   exited: 'session exited unexpectedly'
 }
 
 export const ASKED_BEFORE_IT_STOPPED_REASON = 'was asking you when it stopped'
 
-export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): string {
-  return e.wasAsking ? ASKED_BEFORE_IT_STOPPED_REASON : ATTENTION_REASON[e.kind]
+export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'error'>): string {
+  if (e.wasAsking) return ASKED_BEFORE_IT_STOPPED_REASON
+  if (e.kind === 'turn-failed') {
+    const why = turnErrorLine(e.error)
+    return why ? `${ATTENTION_REASON['turn-failed']}: ${why}` : ATTENTION_REASON['turn-failed']
+  }
+  return ATTENTION_REASON[e.kind]
 }
 
 export interface FlowStats {
@@ -778,10 +798,12 @@ export interface ListeningPort {
 
 export interface BackgroundItem {
   id: string
-  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate'
+  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate' | 'waiter'
   label: string
   state: 'working' | 'waiting' | 'unknown'
   ageMs?: number
+  quietMs?: number
+  stoppable?: boolean
 }
 
 export interface SessionUsage {
@@ -1007,6 +1029,7 @@ export interface BrowserPageFullscreen {
 export interface BrowserPermissionRefusal {
   origin: string
   permission: string
+  guestId: number
 }
 
 export type BrowserDownloadEvent =
@@ -1367,9 +1390,11 @@ export interface HistoryLine {
   sessionId?: string
   removed?: true
   kept?: string
-  liveState?: 'running' | 'done'
+  liveState?: 'running' | 'done' | 'failed'
+  error?: string
   letTheNextRunGo?: true
   sessionsItStartedOpen?: number
+  runsStillWaiting?: number
 }
 
 export interface CronFile {
@@ -1377,7 +1402,7 @@ export interface CronFile {
   jobs: CronJob[]
 }
 
-export type LiveState = 'launching' | 'running' | 'done'
+export type LiveState = 'launching' | 'running' | 'done' | 'failed'
 
 export interface LiveRun {
   jobId: string
@@ -1389,8 +1414,10 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started'
+  error?: string
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started' | 'after-parked-work'
   sessionsItStartedOpen?: number
+  waitsOn?: string
   letTheNextRunGo?: true
   note?: string
 }
@@ -1618,6 +1645,7 @@ export interface SessionResumeRequest {
   rebuild?: { worktreePath: string; branch: string; baseRef: string }
   role?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   permission?: LaunchPermission
   trustFolder?: boolean
   model?: string

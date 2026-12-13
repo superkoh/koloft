@@ -1,6 +1,6 @@
 import type { AccountView, BackendId, SessionInfo } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import { homeRoom } from '@shared/accountUsage'
+import { homeRoom, meteredTag, usableAccounts } from '@shared/accountUsage'
 import { EPS } from './usageProbe'
 
 export const SCORE_PER_LIVE_SESSION = 2 * EPS
@@ -20,10 +20,18 @@ export function liveSessionsPerAccount(
   return counts
 }
 
-export function allLimitedNotice(a: AccountView, backend: BackendId): string | undefined {
+export function allLimitedNotice(
+  a: AccountView,
+  backend: BackendId,
+  accounts: readonly AccountView[]
+): string | undefined {
+  const agent = BACKEND_LABEL[backend]
+  if (a.apiKey)
+    return usableAccounts(accounts, [a.kind]).some((s) => !s.apiKey)
+      ? `No ${agent} subscription account has room left for this run, so ${agent} runs on ${meteredTag(a.name)}.`
+      : undefined
   const room = homeRoom(a, Math.floor(Date.now() / 1000))
   if (!room?.walled) return undefined
-  const agent = BACKEND_LABEL[backend]
   return `Every ${agent} account is at its limit, so ${agent} runs on ${a.name}, the first to reset (${fmtReset(room.backAt)}).`
 }
 

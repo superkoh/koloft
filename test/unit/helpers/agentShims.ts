@@ -19,6 +19,23 @@ import { claudeHeartbeat } from '../../../src/agents/claude/main/machineTmp'
 import { accountsThatAreNeverAsked } from './agentAccounts'
 import { EVERY_AGENTS_ONE_SHOT } from './agentOneShots'
 import { PARTS_THE_TEST_DOES_NOT_USE } from './agentMainParts'
+import {
+  writeAgentToolsSudoShims,
+  writeSudoShimsWhereAnyTerminalIsTheOwners
+} from '../../../src/plugins/passwords/main/sudoShim'
+import { setupShim, type ShimPaths } from '../../../src/main/shim'
+import { startToolShim } from '../../../src/main/toolShim'
+import type { KoloftSessions } from '../../../src/main/agentServices'
+
+export const setupShimAsKoloftDoes = (
+  gitAuthDir: string,
+  koloftGhFolder: string,
+  agentShims: readonly AgentShimScript[]
+): ShimPaths =>
+  setupShim(gitAuthDir, koloftGhFolder, agentShims, writeSudoShimsWhereAnyTerminalIsTheOwners)
+
+export const startToolShimAsKoloftDoes: KoloftSessions['startToolShim'] = (folders, ask) =>
+  startToolShim(folders, ask, writeAgentToolsSudoShims)
 
 export const EVERY_AGENTS_TOOLS: Record<AgentId, AgentTools> = {
   claude: claudeTools,
