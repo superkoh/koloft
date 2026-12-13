@@ -282,17 +282,22 @@
           pick a colour scheme, answer Google's Terms screen and type <code>/exit</code>. Each
           account keeps its sign-in in its own folder, never in the login Keychain; your Antigravity
           conversations, rules, plugins and MCP servers (boxes of tools an agent can call) are
-          shared by every account. Or <code>Paste Gemini API key</code>: the key goes into your
-          Keychain and is handed to <code>agy</code> when a session starts. Saving it opens
-          <code>agy</code> in a terminal tab once: pick a colour scheme, answer Google's Terms
-          screen, type <code>/exit</code>, and the account is ready. An account signed in with
-          Google shows how much of its <code>5h</code> and <code>7d</code> allowance is used, in
-          Settings and in the <code>Account usage</code> panel. New Antigravity sessions pick their
-          account the way Codex sessions do, and an API key account is the same
-          <a href="#api-keys">backup</a>. The session runs in agy's full-screen mode, which does not
-          flicker, unless your own agy settings file names another mode. Switching to the other
-          mode, inline, in agy's <code>/config</code> only removes that setting, so it lasts until
-          the next launch.
+          shared by every account. Every Antigravity tab, on your Mac or on another machine, also
+          sees the skills you keep in that machine's <code>~/.gemini/config/skills</code>. Or
+          <code>Paste Gemini API key</code>: the key goes into your Keychain and is handed to
+          <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a terminal tab
+          once: pick a colour scheme, answer Google's Terms screen, type <code>/exit</code>, and the
+          account is ready. An account signed in with Google shows how much of its
+          <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
+          <code>Account usage</code> panel. New Antigravity sessions pick their account the way
+          Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
+          GPT models, so Koloft looks only at the part the session's model uses (a session with no
+          model set, or with a short model name that has no dash, counts as Gemini). An account
+          whose Gemini part is used up can still start a session on a Claude model. An API key
+          account is the same <a href="#api-keys">backup</a>. The session runs in agy's full-screen
+          mode, which does not flicker, unless your own agy settings file names another mode.
+          Switching to the other mode, inline, in agy's <code>/config</code> only removes that
+          setting, so it lasts until the next launch.
         </p>
 
         <h2 id="api-keys">API keys</h2>
@@ -301,8 +306,14 @@
           account made from a pasted key wears an <code>API KEY</code> badge and the note
           <code>Metered — used only when every subscription is rate-limited</code>. A new session
           uses it only when that agent has no sign-in Koloft can use, or when Koloft has read every
-          sign-in and all are at their limit. A sign-in Koloft has not read yet still goes first. A
-          key gets no bar of its own at the bottom of the sidebar, but when a key takes over, one
+          sign-in and all are at their limit. A sign-in Koloft has not read yet still goes first.
+          When a Codex or Antigravity session moves to a key although you have a sign-in, a short
+          message pops up and says so, for example:
+          <code
+            >No Codex subscription account has room left for this run, so Codex runs on &lt;name&gt;
+            (API key, metered).</code
+          >
+          A key gets no bar of its own at the bottom of the sidebar, but when a key takes over, one
           more full bar can light up next to that agent's bars.
         </p>
 
