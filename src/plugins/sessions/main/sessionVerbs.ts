@@ -882,7 +882,24 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   if (!found.ok) return refused(found.error)
   const { row, title } = found.value
   const turns = await d.readTurns(row.id, last)
-  return answered(turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`)
+  const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
+  // CC§2
+  const asking = turns.at(-1)?.reply
+    ? undefined
+    : d.allSessions().find((s) => s.alive && s.sessionId === row.id && d.asking(s.tabId))
+  if (!asking) return answered(said)
+  return answered(
+    [
+      said,
+      '',
+      itsReplyMayBeOnlyOnItsScreen(title),
+      formatScreen(title, await d.screen(asking.tabId))
+    ].join('\n')
+  )
+}
+
+function itsReplyMayBeOnlyOnItsScreen(name: string): string {
+  return `${name} is asking a question now, and what it said above the question may reach its transcript only once that is answered, so here is its screen too.`
 }
 
 async function anySessionToClose(

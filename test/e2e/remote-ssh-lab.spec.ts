@@ -2070,23 +2070,38 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             mirrorBytes: mirrorSize(),
             asking: (await list()).find((s) => s.tabId === real.tabId)?.asking ?? null,
             readShowsReply: said.includes(`assistant: `) && said.includes(word),
+            readShowsScreen: said.includes('here is its screen too'),
+            screenShowsReply: new RegExp(`⏺\\s*${word}`).test(said),
             read: said
           }
           log.push(entry)
           console.log(`PROBE-3414 ${JSON.stringify(entry)}`)
         }
 
-        await typeAndSubmit(page, real, `Reply with only the word ${word}.`)
+        await typeAndSubmit(
+          page,
+          real,
+          `Reply with the word ${word}, then ask me with your AskUserQuestion tool whether that word is fine.`
+        )
+        const endedBefore = claudeLastRepliesOfEndedTurnsIn(real.transcript()).length
         const asked = await expect
-          .poll(async () => (await list()).find((s) => s.tabId === real.tabId)?.asking ?? '', {
-            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
-          })
-          .toMatch(/^Asks/)
-          .then(() => true)
-          .catch(() => false)
-        if (!asked) {
+          .poll(
+            async () => {
+              const asking = (await list()).find((s) => s.tabId === real.tabId)?.asking ?? ''
+              if (asking.startsWith('Asks')) return 'asked'
+              return claudeLastRepliesOfEndedTurnsIn(real.transcript()).length > endedBefore
+                ? 'ended'
+                : ''
+            },
+            { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS }
+          )
+          .not.toBe('')
+          .then(async () => (await list()).find((s) => s.tabId === real.tabId)?.asking ?? '')
+          .catch(() => '')
+        if (!asked.startsWith('Asks')) {
+          const screen = await terminalText(page, real.tabId).catch(() => '')
           console.log(
-            `PROBE-3414 VOID no question: ${JSON.stringify(claudeRepliesIn(real.transcript()))}`
+            `PROBE-3414 VOID no question: ${JSON.stringify({ replies: claudeRepliesIn(real.transcript()), ask: askIn(real.transcript()), screen: screen.slice(-1500) })}`
           )
           return
         }
@@ -2106,7 +2121,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           .slice(0, 3)
           .filter((e) => !e.replyOnTargetBefore && !e.replyOnTargetAfter).length
         console.log(
-          `PROBE-3414 SUMMARY ${JSON.stringify({ word, held, reads: log.map((e) => [e.label, !e.replyOnTargetBefore && !e.replyOnTargetAfter, e.readShowsReply]) })}`
+          `PROBE-3414 SUMMARY ${JSON.stringify({ word, held, reads: log.map((e) => [e.label, !e.replyOnTargetBefore && !e.replyOnTargetAfter, e.readShowsReply, e.readShowsScreen, e.screenShowsReply]) })}`
         )
         await test.info().attach('probe-3414', { body: JSON.stringify(log, null, 2) })
       },

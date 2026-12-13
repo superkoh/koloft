@@ -850,9 +850,15 @@ Unless a bullet below says more, it is inferred, not checked.
 
   Koloft dependents: the real-model e2e cases read a reply only from a turn that ended,
   declining its closing question first (`declineEachQuestionThatEndsATurn` and
-  `claudeLastRepliesOfEndedTurnsIn` in `test/e2e/helpers/workbench.ts`). A reader of the
-  transcript while a question is open, such as `koloft session read`, may miss the reply
-  above it (**inferred, not checked**).
+  `claudeLastRepliesOfEndedTurnsIn` in `test/e2e/helpers/workbench.ts`). `koloft session
+  read` misses it while it is held: 2026-12-13, CC 2.1.346, the same lab and model, a
+  prompt asking for one word and then an `AskUserQuestion` about it, a second (local)
+  session running `koloft session read <id> --last 2` 5, 35 and 75 s after the question
+  showed, each read bracketed by a look at the machine's jsonl: held in 6 of 6 runs (the
+  file did not grow from the first read to the last), and in every held read the output had the owner's line and no
+  `assistant:` line; after Esc the same read showed the reply. So a read of a session that
+  asks, whose last turn has no reply, adds its screen (`readSession` in
+  `src/plugins/sessions/main/sessionVerbs.ts`).
 - **A Stop always ends a turn with lines of its own: no Stop comes twice, or after its
   turn has already ended.** Each Stop that runs a hook writes a `stop_hook_summary`
   record after its turn's records. Sweep of every main transcript on a dev Mac
