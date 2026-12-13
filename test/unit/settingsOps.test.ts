@@ -208,6 +208,34 @@ describe('U-OB-03: sanitizeLoadedSettings and the onboarding keys', () => {
   })
 })
 
+describe('sanitizeLoadedSettings and the default models Koloft has seen', () => {
+  it('an upgrade counts the defaults an agent had before as seen, for each agent turned on, so the current one is told once', () => {
+    expect(sanitizeLoadedSettings({ fontSize: 14 }).defaultModelsSeen).toEqual({
+      codex: ['gpt-6.1-sol', 'gpt-6.2-sol']
+    })
+    expect(
+      sanitizeLoadedSettings({
+        fontSize: 14,
+        sessionMethods: { defaultBackend: 'claude', enabled: { claude: true, codex: false } }
+      }).defaultModelsSeen
+    ).toEqual({})
+  })
+
+  it('a first run has seen none, and a saved list is kept with what is not a list of names dropped', () => {
+    expect(sanitizeLoadedSettings({}).defaultModelsSeen).toEqual({})
+    expect(
+      sanitizeLoadedSettings({
+        defaultModelsSeen: { codex: ['gpt-6.3-astra', 7], nobody: ['x'], agy: 'gemini' }
+      }).defaultModelsSeen
+    ).toEqual({ codex: ['gpt-6.3-astra'] })
+  })
+
+  it('only the main process writes it, and About ▸ Reset leaves it alone', () => {
+    expect(sanitizeSettingsPatch({ defaultModelsSeen: { codex: [] } })).toEqual({})
+    expect(buildResetPatch()).not.toHaveProperty('defaultModelsSeen')
+  })
+})
+
 describe('sanitizeLoadedSettings and the Assist choice', () => {
   it('reads a choice an older Koloft saved, its switch on or off, as the tool it named, and anything else — or none at all — as not chosen yet', () => {
     for (const on of [true, false])
@@ -758,7 +786,8 @@ describe('a settings file an older Koloft wrote', () => {
         !(k in older) &&
         k !== 'skipPermissionsAgreed' &&
         k !== 'onboardingSeen' &&
-        k !== 'hintsSeen'
+        k !== 'hintsSeen' &&
+        k !== 'defaultModelsSeen'
       )
         expect(loaded[k], k).toEqual(v)
   })

@@ -54,6 +54,7 @@ export interface AgentFlags {
   typesASkillOnlyByTheNameInItsFile: boolean
   refusesATypedSkillMarkedNotUserInvocable: boolean
   listsTheModelsAnAccountCanRun: boolean
+  marksItsDefaultInItsModelList: boolean
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
   aOneShotRunSometimesAnswersLate: boolean
@@ -129,6 +130,7 @@ export interface AgentManifest {
   strongestModelFamily: string
   namedModels: readonly NamedModel[]
   modelsSomeAccountsNoLongerList?: readonly string[]
+  earlierDefaultModels?: readonly string[]
   picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>
   ownSettings: Readonly<Record<string, OwnSetting>>

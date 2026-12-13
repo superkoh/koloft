@@ -1,0 +1,71 @@
+import { agentManifest } from '@core/agent/registry'
+import type { InboxCardInput } from './inbox'
+import type { ListedModel } from './sessionPicks'
+import { BACKEND_LABEL, SESSION_BACKENDS, backendIdOf } from './sessionBackend'
+import type { BackendId } from './types'
+
+export type DefaultModelsSeen = Partial<Record<BackendId, string[]>>
+
+export function cleanDefaultModelsSeen(raw: unknown): DefaultModelsSeen {
+  if (!raw || typeof raw !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(raw).flatMap(([key, ids]) =>
+      backendIdOf(key) && Array.isArray(ids)
+        ? [[key, ids.filter((id): id is string => typeof id === 'string')]]
+        : []
+    )
+  )
+}
+
+export function defaultModelsSeenBeforeThisUpgrade(
+  enabled: Record<BackendId, boolean>
+): DefaultModelsSeen {
+  return Object.fromEntries(
+    SESSION_BACKENDS.flatMap((backend) => {
+      const earlier = agentManifest(backend).earlierDefaultModels
+      return enabled[backend] && earlier ? [[backend, [...earlier]]] : []
+    })
+  )
+}
+
+const dollars = (n: number): string => {
+  const decimals = String(n).split('.')[1]?.length ?? 0
+  return `$${decimals === 0 ? n : n.toFixed(Math.max(2, decimals))}`
+}
+
+function priceLine(backend: BackendId, model: string): string {
+  const price = agentManifest(backend).pureFunctions.priceOf(model)
+  return price
+    ? `${dollars(price.inPerM)} in · ${dollars(price.cacheReadPerM)} cached · ${dollars(price.outPerM)} out`
+    : 'price not known to Koloft yet'
+}
+
+export function defaultModelCard(backend: BackendId, now: string, before?: string): InboxCardInput {
+  const label = BACKEND_LABEL[backend]
+  const line = (when: string, model: string): { text: string } => ({
+    text: `${when}: ${model} — ${priceLine(backend, model)}`
+  })
+  return {
+    key: `default-model:${backend}:${now}`,
+    title: `${label}'s default model is now ${now}`,
+    level: 'normal',
+    blocks: [
+      { type: 'facts', items: [...(before ? [line('Before', before)] : []), line('Now', now)] },
+      {
+        type: 'text',
+        text: `A ${label} tab started with no model picked now runs ${now}. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
+      }
+    ]
+  }
+}
+
+export function afterAModelListRead(
+  backend: BackendId,
+  seen: string[] | undefined,
+  listed: ListedModel[]
+): { seen: string[]; card?: InboxCardInput } | undefined {
+  const now = listed.find((m) => m.isDefault)?.id
+  if (!now || seen?.includes(now)) return undefined
+  if (!seen) return { seen: [now] }
+  return { seen: [...seen, now], card: defaultModelCard(backend, now, seen.at(-1)) }
+}

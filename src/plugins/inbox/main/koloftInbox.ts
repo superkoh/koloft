@@ -479,6 +479,10 @@ export class KoloftInbox {
     else this.askIdOfCard.set(key, askId)
   }
 
+  tellTheOwner(card: InboxCardInput): void {
+    this.d.inbox.add(KOLOFT, card)
+  }
+
   asked(tabId: string): void {
     for (const m of this.d.marks())
       if (m.tabId === tabId && m.kind === 'approval') void this.post(m, false, true)

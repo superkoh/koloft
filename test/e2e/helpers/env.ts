@@ -106,7 +106,8 @@ export function setupE2EEnv(): E2EEnv {
       onboardingSeen: true,
       accounts: [seededAccount(E2E_CLAUDE_ACCOUNT, 'apikey')],
       assist: { backend: 'claude' },
-      skipPermissionsAgreed: true
+      skipPermissionsAgreed: true,
+      defaultModelsSeen: {}
     })
   )
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true })

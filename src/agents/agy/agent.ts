@@ -139,6 +139,8 @@ export const agent = {
     refusesATypedSkillMarkedNotUserInvocable: false,
     // AGY§21
     listsTheModelsAnAccountCanRun: true,
+    // AGY§21
+    marksItsDefaultInItsModelList: false,
     // AGY§14
     aMouseClickCanAnswerItsDialog: false,
     // AGY§29

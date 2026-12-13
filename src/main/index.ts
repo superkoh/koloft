@@ -356,7 +356,8 @@ import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
 import { AgentsMain, NO_SUCH_ACTION } from '@core/agent/agentsMain'
-import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest, agentsThatSay } from '@core/agent/registry'
+import { afterAModelListRead } from '@shared/defaultModels'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -1775,10 +1776,33 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   const listed = agentsMain.listedModels(backend).catch(() => undefined)
   modelLists.set(backend, { at: Date.now(), listed })
   void listed.then((models) => {
-    if (models?.length) modelsLastRead.set(backend, models)
-    else if (modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
+    if (models?.length) {
+      modelsLastRead.set(backend, models)
+      tellANewDefaultModel(backend, models)
+    } else if (modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
   })
   return listed
+}
+
+function tellANewDefaultModel(backend: BackendId, models: ListedModel[]): void {
+  const seen = loadSettings().defaultModelsSeen
+  const after = afterAModelListRead(backend, seen[backend], models)
+  if (!after) return
+  try {
+    if (after.card) koloftInbox.tellTheOwner(after.card)
+  } catch (error) {
+    console.error('[koloft] could not post the default model card:', error)
+    return
+  }
+  commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
+}
+
+const MARK_THEIR_DEFAULT_MODEL = new Set(agentsThatSay('marksItsDefaultInItsModelList'))
+
+function readTheDefaultModelOf<T extends CreateTabOptions>(opts: T): T {
+  const backend = backendIdOf(opts.kind)
+  if (backend && !opts.model && MARK_THEIR_DEFAULT_MODEL.has(backend)) void listedModels(backend)
+  return opts
 }
 
 const THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS = 2000
@@ -4274,7 +4298,9 @@ async function launchQuietTab(
   title: string,
   more: Pick<SpawnedTab, 'jobId' | 'launch'> = {}
 ): Promise<string | null> {
-  const r = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  const r = await sessionBackends.create(
+    await withPastedPicturesOnItsMachine(readTheDefaultModelOf(options))
+  )
   if (!r.ok) return null
   const spawned: SpawnedTab = {
     id: r.id,
@@ -4771,7 +4797,7 @@ function registerIpc(): void {
     async (_e, opts: CreateTabOptions): Promise<CreateTabResult> => {
       if (opts.kind !== 'shell')
         return sessionBackends.create(
-          await withPastedPicturesOnItsMachine(await withOwnDefaults(opts))
+          await withPastedPicturesOnItsMachine(readTheDefaultModelOf(await withOwnDefaults(opts)))
         )
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
       const launch = hosts.of(requested).shell(requested)

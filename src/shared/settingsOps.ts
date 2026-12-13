@@ -9,6 +9,7 @@ import { sanitizeGitAccounts, sanitizeGitMachines, sanitizeGitPicks } from './gi
 import { assistOnMethodsThatAreOn, sanitizeAssist } from './assistPicks'
 import { backendIdOf, normalizeSessionMethods } from './sessionBackend'
 import { sanitizeSessionDefaults } from './sessionDefaults'
+import { cleanDefaultModelsSeen, defaultModelsSeenBeforeThisUpgrade } from './defaultModels'
 import { stringsIn, textsIn } from './workbenchState'
 import { registerSettings } from '@core/settings'
 import { AGENT_SETTING_DEFAULTS, AGENT_SETTINGS_KEPT_ON_RESET } from '@core/agent/registry'
@@ -38,7 +39,8 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
-  'everyWorkspaceInstructions'
+  'everyWorkspaceInstructions',
+  'defaultModelsSeen'
 ]
 
 const APP_WRITTEN_BY_MAIN_ONLY: readonly (keyof AppSettings)[] = [
@@ -48,7 +50,8 @@ const APP_WRITTEN_BY_MAIN_ONLY: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
-  'everyWorkspaceInstructions'
+  'everyWorkspaceInstructions',
+  'defaultModelsSeen'
 ]
 
 const KEPT_ON_RESET = [
@@ -87,6 +90,12 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)
+  merged.defaultModelsSeen =
+    'defaultModelsSeen' in doc
+      ? cleanDefaultModelsSeen(doc.defaultModelsSeen)
+      : Object.keys(doc).length > 0
+        ? defaultModelsSeenBeforeThisUpgrade(merged.sessionMethods.enabled)
+        : {}
   merged.workbenchWidth = sanitizeWorkbenchWidth(
     'workbenchWidth' in doc
       ? merged.workbenchWidth

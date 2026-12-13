@@ -116,18 +116,19 @@ describe('the models an account lists', () => {
         data: [
           {
             id: 'gpt-6.1-sol',
+            isDefault: true,
             supportedReasoningEfforts: [
               { reasoningEffort: 'low' },
               { reasoningEffort: 'max' },
               { reasoningEffort: 'ultra' }
             ]
           },
-          { id: 'gpt-6-luna', supportedReasoningEfforts: ['low', 'medium'] },
+          { id: 'gpt-6-luna', isDefault: false, supportedReasoningEfforts: ['low', 'medium'] },
           { displayName: 'no id' }
         ]
       })
     ).toEqual([
-      { id: 'gpt-6.1-sol', efforts: ['low', 'max'] },
+      { id: 'gpt-6.1-sol', efforts: ['low', 'max'], isDefault: true },
       { id: 'gpt-6-luna', efforts: ['low', 'medium'] }
     ])
     expect(codexListedModels({ data: [] })).toEqual([])

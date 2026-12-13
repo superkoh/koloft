@@ -87,6 +87,8 @@ export const agent = {
     { id: 'gpt-6-astra', label: 'GPT-6-Astra' },
     { id: 'gpt-6-luna', label: 'GPT-6-Luna' }
   ],
+  // CODEX§13 CODEX§14
+  earlierDefaultModels: ['gpt-6.1-sol', 'gpt-6.2-sol'],
   // CODEX§14
   picksByTaskTier: {
     'very simple': { model: 'luna', effort: 'low' },
@@ -139,6 +141,8 @@ export const agent = {
     refusesATypedSkillMarkedNotUserInvocable: false,
     // CODEX§14
     listsTheModelsAnAccountCanRun: true,
+    // CODEX§14
+    marksItsDefaultInItsModelList: true,
     // CODEX§20
     aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16

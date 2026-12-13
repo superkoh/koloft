@@ -131,19 +131,21 @@ import type { HistoryStore } from '../../../main/historyWatch'
 export function codexListedModels(reply: unknown): ListedModel[] {
   const data = (reply as { data?: unknown } | null)?.data
   if (!Array.isArray(data)) return []
-  return data.flatMap((m: { id?: unknown; supportedReasoningEfforts?: unknown }) =>
-    typeof m?.id !== 'string'
-      ? []
-      : [
-          {
-            id: m.id,
-            efforts: knownEfforts(
-              (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : []).map(
-                (e: unknown) => (e as { reasoningEffort?: unknown })?.reasoningEffort ?? e
-              )
-            )
-          }
-        ]
+  return data.flatMap(
+    (m: { id?: unknown; supportedReasoningEfforts?: unknown; isDefault?: unknown }) =>
+      typeof m?.id !== 'string'
+        ? []
+        : [
+            {
+              id: m.id,
+              efforts: knownEfforts(
+                (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : []).map(
+                  (e: unknown) => (e as { reasoningEffort?: unknown })?.reasoningEffort ?? e
+                )
+              ),
+              ...(m.isDefault === true && { isDefault: true as const })
+            }
+          ]
   )
 }
 

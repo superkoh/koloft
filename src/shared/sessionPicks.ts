@@ -36,6 +36,7 @@ export const tiersOf = (backend: BackendId): string =>
 export interface ListedModel {
   id: string
   efforts: CronEffort[]
+  isDefault?: true
 }
 
 export interface PickFacts {

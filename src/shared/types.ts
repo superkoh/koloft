@@ -381,6 +381,7 @@ export interface AppSettings {
   gitMachines: Record<string, GitMachine>
   sessionDefaults: Record<string, SessionDefaults>
   everyWorkspaceInstructions: InstructionsVersion[]
+  defaultModelsSeen: Partial<Record<BackendId, string[]>>
 }
 
 export type Settings = AppSettings & AgentSettingValues & PluginSettingValues
@@ -496,7 +497,8 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitSuggestionsDismissed: [],
   gitMachines: {},
   sessionDefaults: {},
-  everyWorkspaceInstructions: []
+  everyWorkspaceInstructions: [],
+  defaultModelsSeen: {}
 }
 
 export type BackendId = AgentId
