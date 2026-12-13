@@ -355,8 +355,8 @@ Working principles:
   A skill for this repo goes in `.agents/skills/<name>/SKILL.md`, which Codex and
   Antigravity read; Claude Code reads only `.claude/skills`, so the day the first one
   lands, probe whether a symlink there reaches it.
-- In a Claude Code worktree a guard refuses any Bash call it cannot prove stays
-  in it. This block binds you, its last line aside; long `gh` text goes in a
+- A guard refuses any Bash call it cannot prove stays in this Claude Code worktree.
+  This block binds you too, its last line aside; long `gh` text goes in a
   `--body-file`:
 
   ```
@@ -372,8 +372,9 @@ Working principles:
     node -e, sed -i, perl -pi or cat >.
   - Quote every glob, ? and sed ;: --include='*.ts', 'a?n=1', '1,8p;9,20p'.
     Unquoted, it never runs (zsh: "no matches found"); the tool may still
-    report success. Quote a spaced path: '/a b', never /a\ b.
-  - With -e, a bare pattern is a file: rg -e x -e y f.
+    report success.
+  - Quote a spaced path: '/a b', never /a\ b.
+  - rg -e x y f reads y as a file: give each one -e.
   - Never git -C another checkout: diff origin/<branch>; gh pr diff <n> > f, no path.
   - A path no tool printed is a guess (ADRs too): grep -rl 'word' src.
   - No gh api -o or --comments with --json; strings -o is offsets: use > file.
