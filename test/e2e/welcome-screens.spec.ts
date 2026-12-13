@@ -245,7 +245,7 @@ test.describe('welcome: every step, for each agent installed or not and signed i
     }
   })
 
-  test('a Codex account to sign in again: step 3 says so, steps aside for the sign-in tab, and shows the banner when it did not complete', async ({
+  test('a Codex account to sign in again: step 3 says it signs that account in again, not that it adds one, steps aside for the sign-in tab, and shows the banner when it did not complete', async ({
     env
   }) => {
     installCodexAtFixedTime(env)
@@ -271,6 +271,33 @@ test.describe('welcome: every step, for each agent installed or not and signed i
       await bar.getByRole('button', { name: 'Cancel' }).click()
       await expect(welcome(page).locator('.acct-login-state.bad')).toBeVisible({ timeout: 20_000 })
       await expectWelcome(page, 'welcome-3-codex-sign-in-failed')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('one Codex account expired and another one usable: step 3 says Codex is signed in, and neither asks to sign the expired one in again nor says Koloft adds an account', async ({
+    env
+  }) => {
+    installCodexAtFixedTime(env)
+    firstRun(env, [
+      { name: 'old', kind: 'codex-home', status: 'expired' },
+      { name: 'work', kind: 'codex-home' }
+    ])
+    codexSignIn(env, 'old', null)
+    codexSignIn(env, 'work', codexChatGpt([{ mins: 10080, usedPercent: 20, resetsInMins: 1440 }]))
+    codexHistory(env, env.workspaces.b, 'Port the parser', 600)
+    const { app, page } = await launchAtFixedTime(env)
+    try {
+      await expectStep(page, 1)
+      await nextStep(page, 2)
+      await nextStep(page, 3)
+      await expect(welcome(page).locator('.wl-seg button.on')).toContainText('Codex')
+      await expect(welcome(page).locator('.wl-sign-done')).toHaveText('Signed in to Codex', {
+        timeout: 20_000
+      })
+      await expect(welcome(page).locator('.wl-sign-note')).not.toContainText('in again')
+      await expect(welcome(page).locator('.wl-sub')).not.toContainText('adds its own account')
     } finally {
       await quitAndClose(app)
     }

@@ -24,6 +24,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'handOverLaunch'
     | 'showsAPanel'
     | 'queueDrained'
+    | 'stopBackground'
   > &
     AgentAsks,
   leftBehind: (sessionId: string) => boolean,

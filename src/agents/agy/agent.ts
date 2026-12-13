@@ -42,7 +42,7 @@ export const agent = {
   // AGY§31
   skillFolders: {
     inTheWorkspace: { skills: ['.agent/skills', '.agents/skills', '_agents/skills'], commands: [] },
-    inTheHome: { skills: [], commands: [] }
+    inTheHome: { skills: ['.gemini/config/skills'], commands: [] }
   },
   // AGY§31
   subagentFolders: ['.agent/agents', '.agents/agents', '_agents/agents'],
@@ -74,6 +74,7 @@ export const agent = {
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
   normalTaskFamilyEveryAccountHas: 'hydrogen',
+  strongestModelFamily: 'carbon',
   // AGY§21
   namedModels: [
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', notOnEveryAccount: true },
@@ -85,13 +86,12 @@ export const agent = {
   // AGY§21
   picksByTaskTier: {
     'very simple': { model: 'hydrogen', effort: 'low' },
-    normal: { model: 'neon', effort: 'medium' },
-    'very hard': { model: 'carbon', effort: 'high' }
+    normal: { model: 'neon', effort: 'high' },
+    'very hard': { model: 'neon', effort: 'xhigh' }
   },
   // AGY§21
   smallJobModels: {
     smallAndQuick: { model: 'gemini-4-hydrogen', effort: 'low' },
-    judgesAReply: { model: 'gemini-4-hydrogen', effort: 'low' },
     picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' }
   },
   ownSettings: {},
@@ -143,9 +143,14 @@ export const agent = {
     aMouseClickCanAnswerItsDialog: false,
     // AGY§29
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    // AGY§21
     aOneShotRunSometimesAnswersLate: false,
     // AGY§30
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // AGY§36
+    endsEachTurnAskingWhenTold: true,
+    // AGY§37
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

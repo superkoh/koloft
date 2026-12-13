@@ -8,7 +8,14 @@ import { butlerStart } from '@shared/butlerStart'
 import { settingsPaneName } from '@shared/settingsPanes'
 import { useInstalledBackends } from '@renderer/useInstalledBackends'
 import { useStore } from '@renderer/store'
-import { rowStateClass, shownRows, statusWithSecrets } from '@renderer/sessionRows'
+import {
+  failedTurnLine,
+  mostPressing,
+  rowStateClass,
+  shownRows,
+  statusWithSecrets,
+  unreadMarkClass
+} from '@renderer/sessionRows'
 import { useAskedTabs } from '@renderer/ownerAsks'
 import { assistInputs } from '@renderer/assistInputs'
 import { SessionBackendIcon } from '@renderer/components/SessionBackendIcon'
@@ -37,8 +44,8 @@ function useButlerFolderRows(): JSX.Element[] | null {
 }
 
 export function ButlerRow(): JSX.Element {
-  const fills = useFillsOf(ROW_EXTRAS, (f) =>
-    f.row === BUTLER_ROW_PART ? f.useExtras() : undefined
+  const fills = useFillsOf(ROW_EXTRAS, (f, on) =>
+    f.row === BUTLER_ROW_PART ? f.useExtras(on) : undefined
   ).filter((f): f is RowExtras => !!f)
   const moreMenu = fills.flatMap((f) => f.menu)
   const where = fills.map((f) => f.where).join('')
@@ -59,9 +66,12 @@ export function ButlerRow(): JSX.Element {
 
   const tabId = butlerTabOf(sessions, opened, tabs)
   const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-  const calling = attention.find(
-    (e) => (!!tabId && e.tabId === tabId) || (!!e.sessionId && butlerKeys.includes(e.sessionId))
+  const calling = mostPressing(
+    attention.filter(
+      (e) => (!!tabId && e.tabId === tabId) || (!!e.sessionId && butlerKeys.includes(e.sessionId))
+    )
   )
+  const callingClass = unreadMarkClass(calling)
 
   const item = (label: string, run: () => void, cls = 'mi', key?: string): JSX.Element => (
     <div
@@ -98,6 +108,7 @@ export function ButlerRow(): JSX.Element {
       !!tabId && !sess,
       sess?.turnOver
     ) + (tabId && tabId === activeTabId ? ' active' : '')
+  const failed = failedTurnLine(stateClass, calling)
 
   const title = (
     <>
@@ -121,19 +132,26 @@ export function ButlerRow(): JSX.Element {
         </div>
       ) : (
         <div
-          className={'ws-tab ' + stateClass}
+          className={'ws-tab ' + stateClass + (failed ? ' failed' : '')}
           data-tab-id={tabId}
           onClick={() => void openButler()}
           onContextMenu={showMenu}
         >
           <div className="ws-tab-main">
             {title}
-            {calling && <span className="ws-tab-unread" title={attentionReason(calling)} />}
+            {calling && callingClass && (
+              <span className={callingClass} title={attentionReason(calling)} />
+            )}
           </div>
           <div className="ws-tab-sub">
             <SessionBackendIcon backend={sess?.backendId ?? backend} />
             <span>{where}</span>
           </div>
+          {failed && (
+            <div className="ws-tab-act" title={failed}>
+              {failed}
+            </div>
+          )}
           {!tabId && <WhyButlerCannotStart />}
         </div>
       )}

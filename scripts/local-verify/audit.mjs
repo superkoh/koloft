@@ -33,13 +33,16 @@ export async function auditLedger({ base, since, cwd, github, run = exec }) {
         stamp: s
       })
   }
-  const noE2e = ledger.filter(
-    (e) => e.kind === LEDGER_KIND.stamp && e.at >= since && e.e2e?.reason !== undefined
-  )
-  return { unledgered, unfinished, noE2e, looked: looked.length }
+  const stampsSince = ledger.filter((e) => e.kind === LEDGER_KIND.stamp && e.at >= since)
+  const noE2e = stampsSince.filter((e) => e.e2e?.reason !== undefined)
+  const byPrRecord = stampsSince.filter((e) => e.verifiedByPrRecord)
+  return { unledgered, unfinished, noE2e, byPrRecord, looked: looked.length }
 }
 
-export function formatAudit({ unledgered, unfinished, noE2e, looked }, { base, since }) {
+export function formatAudit(
+  { unledgered, unfinished, noE2e, byPrRecord, looked },
+  { base, since }
+) {
   const lines = [
     `local-verify ledger audit of ${base} since ${since} (${looked} commits looked at):`
   ]
@@ -54,6 +57,10 @@ export function formatAudit({ unledgered, unfinished, noE2e, looked }, { base, s
   for (const e of noE2e)
     lines.push(
       `· ${e.pr ? `#${e.pr}` : 'release'} ${e.sha} merged with no e2e run: ${e.e2e.reason}`
+    )
+  for (const e of byPrRecord)
+    lines.push(
+      `· #${e.pr} ${e.sha} merged on its PR's record of the checks and unit tests passing on ${e.verifiedByPrRecord}, not verified again`
     )
   if (unledgered.length === 0 && unfinished.length === 0)
     lines.push('✓ every stamp is in the ledger, and every batch finished')

@@ -3,6 +3,8 @@ import path from 'path'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
+  CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
+  JSON_STRING_BODY,
   languageFns,
   type ArmBodies,
   messageArms,
@@ -192,9 +194,11 @@ case "$event" in
     # CC§34
     if [ "$event" = "stop-failed" ]; then
       case "$input" in *'"agent_id"'*) exit 0 ;; esac
-      event="stop"
+      msg="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"last_assistant_message"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' | LC_ALL=C sed -E 's/\\\\[nrt]/ /g' | tr -d '"\\\\[:cntrl:]')"
+      [ -n "$msg" ] || msg="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"error"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' | LC_ALL=C sed -E 's/\\\\[nrt]/ /g' | tr -d '"\\\\[:cntrl:]')"
+    else
+      msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     fi
-    msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
     bgl=""
@@ -295,7 +299,7 @@ case "$event" in
         *'"prompt":"<cross-session-message from-mode=\\"'*)
           [ -n "$id" ] && grep -qxF "$id" "$reg/$tab${SENT_IDS_SUFFIX}" 2>/dev/null && sent=1 ;;
       esac
-      case "$(prompt_body | LC_ALL=C sed -E 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//')" in
+      case "$(prompt_body | LC_ALL=C sed -E -e 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('        ', ARMS)}
         *)
           case "$input" in
@@ -309,7 +313,7 @@ ${messageArms('        ', ARMS)}
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14
-    [ "$event" = "stop" ] && rm -f "$reg/$tab.typed"
+    case "$event" in stop|stop-failed) rm -f "$reg/$tab.typed" ;; esac
     ;;
 esac
 exit 0

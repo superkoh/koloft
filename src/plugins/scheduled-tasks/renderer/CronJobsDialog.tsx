@@ -708,14 +708,14 @@ export function CronJobsDialog({
     const past: Row[] = []
     for (const job of selected ? [selected] : jobs) {
       for (const live of liveRunsOf(cron.live, job.id)) {
-        if (live.state !== 'done') continue
+        if (live.state !== 'done' && live.state !== 'failed') continue
         const words = liveWords(job, live)
         waiting.push({
           key: `${job.id}-live-${live.tabId}`,
           job: job.name,
           at: live.dueAt,
           when: describeWhen(new Date(live.dueAt), now),
-          dot: 'dot ok',
+          dot: live.state === 'failed' ? 'dot bad' : 'dot ok',
           text: live.kept
             ? `Done — not closed: ${live.kept}`
             : words.charAt(0).toUpperCase() + words.slice(1),

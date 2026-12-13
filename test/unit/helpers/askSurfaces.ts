@@ -137,6 +137,7 @@ export class AskSurfaces {
     this.terminals = new FakeTerminals('pty')
     const lifecycle: SessionLifecycle = {
       prompted: () => {},
+      didSomething: () => {},
       bound: () => {},
       exited: () => {},
       clearAttention: () => {},
@@ -168,15 +169,17 @@ export class AskSurfaces {
       void this.moments.announce(STATE_CHANGED, t)
     })
     followEachTurn(this.moments, {
-      judge: { prompted: () => {}, turnEnded: () => {} },
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => false },
+      lastReplyOf: () => undefined,
       asks: () => this.asks,
       askBeforeAsksAreMade: () => {}
     })
     followEachState(this.moments, {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
+      nudge: { dialogOpened: () => {}, dialogClosed: () => {} },
+      replies: { turnStopped: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({
@@ -249,6 +252,8 @@ export class AskSurfaces {
         },
         delivering: () => false
       },
+      turnOver: (tabId) => this.runtime.turnOver(tabId),
+      ownerTookOver: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {
@@ -295,11 +300,8 @@ export class AskSurfaces {
               : undefined
           },
           pendingAskOf: this.wiring.shownAskOf,
-          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId }),
-          butlerSide: () => false,
-          watching: () => null
+          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId })
         },
-        tookTheTurn: () => false,
         toast: () => {}
       }
     )
