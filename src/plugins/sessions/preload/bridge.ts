@@ -14,7 +14,7 @@ import type {
   SessionSearchHits,
   WorktreeInfo
 } from '@shared/types'
-import { CHANNELS, type InstructionsSaveResult } from '../shared/ipc'
+import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
 
 export interface SessionsBridge {
@@ -30,7 +30,7 @@ export interface SessionsBridge {
     resume(req: SessionResumeRequest): Promise<SessionResumeResult>
     archive(id: string): Promise<boolean>
     setResident(id: string, on: boolean): void
-    forceClose(id: string): Promise<{ ok: boolean }>
+    forceClose(id: string): Promise<ForceCloseResult>
     closingLoses(id: string, tabId: string): Promise<string[]>
     closeFully(id: string, tabId: string): Promise<void>
     // CC§2
@@ -39,6 +39,7 @@ export interface SessionsBridge {
     leftovers(): Promise<Record<string, LeftoverProcess[]>>
     onLeftovers(cb: (leftovers: Record<string, LeftoverProcess[]>) => void): () => void
     stopLeftover(sessionId: string, pid: number): Promise<boolean>
+    stopBackground(tabId: string, itemId: string): Promise<string | null>
     ports(tabId: string): Promise<ListeningPort[] | null>
     search(searchId: number, term: string): void
     onSearchHits(cb: (found: SessionSearchHits) => void): () => void
@@ -47,6 +48,7 @@ export interface SessionsBridge {
   attention: {
     list(): Promise<AttentionEvent[]>
     activeTab(id: string | null): void
+    pagesWaiting(tabIds: readonly string[]): void
     onActivateTab(cb: (tabId: string) => void): () => void
     onChanged(cb: (pending: AttentionEvent[]) => void): () => void
   }
@@ -86,6 +88,7 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
     leftovers: () => ipc.invoke(CHANNELS.leftovers),
     onLeftovers: (cb) => ipc.listen(CHANNELS.leftovers, cb),
     stopLeftover: (sessionId, pid) => ipc.invoke(CHANNELS.stopLeftover, sessionId, pid),
+    stopBackground: (tabId, itemId) => ipc.invoke(CHANNELS.stopBackground, tabId, itemId),
     ports: (tabId) => ipc.invoke(CHANNELS.ports, tabId),
     search: (searchId, term) => ipc.send(CHANNELS.search, searchId, term),
     onSearchHits: (cb) => ipc.listen(CHANNELS.searchHits, cb),
@@ -94,6 +97,7 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
   attention: {
     list: () => ipc.invoke(CHANNELS.attentionList),
     activeTab: (id) => ipc.send(CHANNELS.activeTab, id),
+    pagesWaiting: (tabIds) => ipc.send(CHANNELS.pagesWaiting, tabIds),
     onActivateTab: (cb) => ipc.listen(CHANNELS.activateTab, (p: { tabId: string }) => cb(p.tabId)),
     onChanged: (cb) => ipc.listen(CHANNELS.attentionChanged, cb)
   },

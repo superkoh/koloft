@@ -19,7 +19,7 @@ import {
   launchLine,
   windowLabel
 } from '@shared/accountUsage'
-import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import { HomeAccountPicker, type QuotaThatCounts } from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
 import {
@@ -350,12 +350,16 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
         typeof bucket.reset_time === 'string'
           ? Math.floor(Date.parse(bucket.reset_time) / 1000)
           : NaN
-      const minutes = typeof bucket.window === 'string' ? WINDOW_MINUTES[bucket.window] : undefined
+      const minutes =
+        typeof bucket.window === 'string' && Object.hasOwn(WINDOW_MINUTES, bucket.window)
+          ? WINDOW_MINUTES[bucket.window]
+          : undefined
       const label = [group.name, minutes ? windowLabel(minutes) : bucket.name]
         .filter((n) => typeof n === 'string' && n)
         .join(' · ')
       return [
         {
+          ...(typeof bucket.id === 'string' && bucket.id ? { id: bucket.id } : {}),
           label: label || 'Quota',
           used: Math.max(0, Math.min(1, 1 - left)),
           ...(Number.isFinite(reset) ? { resetsAt: reset } : {}),
@@ -364,6 +368,24 @@ export function agyQuotaFrom(stdout: string): QuotaBucket[] | undefined {
       ]
     })
   })
+}
+
+// AGY§23
+const GEMINI_BUCKET_IDS_START = 'gemini-'
+// AGY§23
+const OTHER_MAKERS_BUCKET_IDS_START = '3p-'
+
+// AGY§21 AGY§23
+function drawsOnOtherMakersQuota(model: string | undefined): boolean {
+  return !!model && model.includes('-') && !model.toLowerCase().startsWith('gemini')
+}
+
+// AGY§21 AGY§23
+export function quotaAModelDrawsOn(model: string | undefined): QuotaThatCounts {
+  const otherGroup = drawsOnOtherMakersQuota(model)
+    ? GEMINI_BUCKET_IDS_START
+    : OTHER_MAKERS_BUCKET_IDS_START
+  return (quota) => quota.filter((b) => !b.id?.startsWith(otherGroup))
 }
 
 // AGY§6
@@ -517,16 +539,22 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
   }
 
   // ADR-0030
-  function pickAgyHome(resumeSessionId?: string, onlyAsking?: boolean): AgyHomePick | undefined {
+  function pickAgyHome(
+    resumeSessionId?: string,
+    onlyAsking?: boolean,
+    model?: string
+  ): AgyHomePick | undefined {
     const agySessions = deps.agySessions()
     const sessionAccounts = deps.sessionAccounts()
     const views = accountViews()
+    const counts = quotaAModelDrawsOn(model)
     const picked = onlyAsking
-      ? agyPicker.peek(views)
+      ? agyPicker.peek(views, counts)
       : agyPicker.pick(
           views,
           sessionAccounts?.of('agy', resumeSessionId),
-          agySessions?.launchedSessions()
+          agySessions?.launchedSessions(),
+          counts
         )
     const stale = (a: AccountView): boolean =>
       Date.now() - (agyProbedAt.get(a.name) ?? 0) >
@@ -538,7 +566,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
         account: picked.name,
         home: agyHomeFor(picked.name),
         banner: launchLine(picked, Date.now()),
-        notice: allLimitedNotice(picked, 'agy')
+        notice: allLimitedNotice(picked, 'agy', views)
       }
     )
   }
@@ -660,7 +688,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
         ),
       forget: () => {},
       folderSaysItRunsOnAKey: (_kind, name) => agyKeyOnDisk(app.getPath('userData'), name),
-      standInForTheVeryHardModel: () => null
+      standInForTheStrongestModel: () => null
     } satisfies AgentAccounts
   }
 }

@@ -32,6 +32,7 @@ export interface AgentOneShot {
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
   saysItHasNoSuchModel: RegExp
+  stdoutSaysItsModelIsAtCapacity: RegExp
 }
 
 export interface AgentCatalog {
@@ -44,7 +45,7 @@ export interface AgentCatalog {
 export interface SkillPackage {
   name: string
   description: string
-  koloftPromptFor: ((agent: AgentId) => string) | null
+  koloftPromptFor: ((agent: AgentId, quietTurnEnds: boolean) => string) | null
 }
 
 export interface AgentTools {
@@ -103,14 +104,14 @@ export interface AgentAccounts {
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined
-  standInForTheVeryHardModel(): ModelPick | null
+  standInForTheStrongestModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
 
 export interface AgentMain {
   id: AgentId
-  oneShotTarget(): Promise<OneShotTarget | null>
+  oneShotTarget(model: string | undefined): Promise<OneShotTarget | null>
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
@@ -172,8 +173,8 @@ export class AgentsMain {
     return why
   }
 
-  async oneShotTarget(id: AgentId): Promise<OneShotTarget | null> {
-    return (await this.built.get(id)?.oneShotTarget()) ?? null
+  async oneShotTarget(id: AgentId, model: string | undefined): Promise<OneShotTarget | null> {
+    return (await this.built.get(id)?.oneShotTarget(model)) ?? null
   }
 
   oneShot(id: AgentId): AgentOneShot | undefined {
@@ -235,8 +236,8 @@ export class AgentsMain {
     return agent ? agent.accounts.pickForThisStart(ask) : {}
   }
 
-  standInForTheVeryHardModel(id: AgentId): ModelPick | null {
-    return this.built.get(id)?.accounts.standInForTheVeryHardModel() ?? null
+  standInForTheStrongestModel(id: AgentId): ModelPick | null {
+    return this.built.get(id)?.accounts.standInForTheStrongestModel() ?? null
   }
 
   async probeAllAccounts(): Promise<void> {

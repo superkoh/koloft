@@ -38,6 +38,7 @@ import {
 import { machinePackageFiles } from '../../src/main/remote/machinePackageFiles'
 import { makeWorld, type World } from './helpers/agentTabs'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import { sudoShimFilesForTheMachine } from '../../src/plugins/passwords/main/sudoShim'
 
 const PINNED = './machine-package'
 const PROMPT_TEXT = path.join(__dirname, 'prompt-text')
@@ -67,7 +68,7 @@ function machinePackageWith(passwords: boolean): Built {
   knowPluginStates({ [passwordsPlugin.id]: { on: passwords } })
   const pkg = buildMachinePackage(
     path.join(world.userData, 'remote', 'pkg'),
-    machinePackageFiles(everyAgentWithItsOwnToolsAndMachinePackage())
+    machinePackageFiles(everyAgentWithItsOwnToolsAndMachinePackage(), sudoShimFilesForTheMachine())
   )
   const files = fs
     .readdirSync(pkg.dir, { recursive: true, encoding: 'utf8' })

@@ -15,9 +15,13 @@ vi.mock('electron', async () => {
 })
 
 import { app } from 'electron'
-import { setupShim, type ShimPaths } from '../../src/main/shim'
-import { CANNOT_WRITE_THE_REQUEST, everyAgentsShimScripts } from './helpers/agentShims'
-import { startToolShim } from '../../src/main/toolShim'
+import type { ShimPaths } from '../../src/main/shim'
+import {
+  CANNOT_WRITE_THE_REQUEST,
+  everyAgentsShimScripts,
+  setupShimAsKoloftDoes as setupShim,
+  startToolShimAsKoloftDoes as startToolShim
+} from './helpers/agentShims'
 import type { ToolShim } from '../../src/main/agentServices'
 import { knowPluginStates } from '../../src/core/switches'
 

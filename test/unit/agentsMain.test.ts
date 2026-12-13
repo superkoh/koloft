@@ -66,7 +66,7 @@ const accountsThatSayWhoTheyAre = (id: AgentId, asked: string[]): AgentAccounts 
     asked.push(`${id} forgets why ${tabId} found no account`)
     return id === AGENT_IDS[1] ? `${id}'s reason` : undefined
   },
-  standInForTheVeryHardModel: () => ({ model: `${id}'s stand-in`, effort: 'xhigh' })
+  standInForTheStrongestModel: () => ({ model: `${id}'s stand-in`, effort: 'xhigh' })
 })
 
 const progressOf = (
@@ -114,7 +114,7 @@ describe('the agents registered with their main-process side', () => {
       })
 
     for (const id of AGENT_IDS) {
-      expect((await agents.oneShotTarget(id))?.binary).toBe(`the ${id} program`)
+      expect((await agents.oneShotTarget(id, undefined))?.binary).toBe(`the ${id} program`)
       expect(agents.oneShot(id)).toBe(EVERY_AGENTS_ONE_SHOT[id])
       expect(await agents.listedModels(id)).toEqual([{ id: `${id}'s model`, efforts: [] }])
     }
@@ -131,7 +131,7 @@ describe('the agents registered with their main-process side', () => {
       ...PARTS_THE_TEST_DOES_NOT_USE
     })
 
-    expect(await agents.oneShotTarget(AGENT_IDS[1])).toBeNull()
+    expect(await agents.oneShotTarget(AGENT_IDS[1], undefined)).toBeNull()
     expect(await agents.listedModels(AGENT_IDS[1])).toBeUndefined()
     expect(agents.oneShot(AGENT_IDS[1])).toBeUndefined()
     expect(agents.moreSkillFoldersEveryAccountReadsOnThisMac(AGENT_IDS[0])).toEqual([
@@ -174,15 +174,15 @@ describe('the agents registered with their main-process side', () => {
     )
   })
 
-  it('asks the agent that was named, and no other, what its very hard model runs on instead, and answers no stand-in for an agent that was not built', () => {
+  it('asks the agent that was named, and no other, what its strongest model runs on instead, and answers no stand-in for an agent that was not built', () => {
     const agents = agentsWithAccounts(AGENT_IDS.slice(0, 2))
 
     for (const id of AGENT_IDS.slice(0, 2))
-      expect(agents.standInForTheVeryHardModel(id)).toEqual({
+      expect(agents.standInForTheStrongestModel(id)).toEqual({
         model: `${id}'s stand-in`,
         effort: 'xhigh'
       })
-    expect(agents.standInForTheVeryHardModel(AGENT_IDS[2])).toBeNull()
+    expect(agents.standInForTheStrongestModel(AGENT_IDS[2])).toBeNull()
   })
 
   it('asks the agent that was named which account this start gets, and answers an agent that was not built, or none, with an empty answer', async () => {

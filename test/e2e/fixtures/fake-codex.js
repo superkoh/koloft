@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const readline = require('readline')
-const { execFile, spawnSync } = require('child_process')
+const { execFile, spawn, spawnSync } = require('child_process')
 
 const VERSION_AT_KOLOFTS_MINIMUM = '0.161.0'
 const FLAGS_FOLLOWED_BY_A_VALUE = ['--remote', '-C', '-c', '-m', '-a', '-s']
@@ -46,6 +46,7 @@ const sessions = path.join(codexHome, 'sessions')
 fs.mkdirSync(sessions, { recursive: true })
 const file = (name) => path.join(home, name)
 const flag = (name) => fs.existsSync(file(name))
+const SAID_BY_KOLOFT = '(From Koloft:) '
 const read = (name, fallback = '') => {
   try {
     return fs.readFileSync(file(name), 'utf8').trim()
@@ -284,6 +285,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let active
     let activeTurn
     let pendingApproval
+    const spawnedChildren = new Map()
+    const backgroundTerminals = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
       write(JSON.stringify(frame))
@@ -427,6 +430,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         process.exit(1)
       }
       runHook('UserPromptSubmit', { session_id: thread.id, cwd: thread.cwd, prompt: text })
+      const asksWhenKoloftSpeaks = read('fake-codex-asks-when-koloft-speaks')
+      if (text.includes(SAID_BY_KOLOFT) && asksWhenKoloftSpeaks) text = asksWhenKoloftSpeaks
       if (text.startsWith('open ')) {
         const shell = spawnSync(SHELL, [SHELL_FLAG, text], {
           ...inThread(thread),
@@ -500,6 +505,75 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const [, tool, rest] = ran
         const command = tool === 'koloft' ? `koloft ${rest.trim()}` : rest.trim()
         runTool(tool, command, () => complete(thread, turn))
+        return
+      }
+      // CODEX§4
+      const leaveRunning = (threadId, turnId, command) => {
+        const child = spawn(SHELL, ['-c', command], { ...inThread(thread), stdio: 'pipe' })
+        const item = {
+          type: 'commandExecution',
+          id: 'bg-' + turnId,
+          status: 'inProgress',
+          command,
+          cwd: thread.cwd,
+          processId: String(child.pid),
+          source: 'unifiedExecStartup'
+        }
+        const ended = (status, exitCode) =>
+          event('item/completed', { threadId, turnId, item: { ...item, status, exitCode } })
+        backgroundTerminals.set(item.processId, { child, threadId, ended })
+        event('item/started', { threadId, turnId, item })
+        child.stdout.on('data', (d) =>
+          event('item/commandExecution/outputDelta', {
+            threadId,
+            turnId,
+            itemId: item.id,
+            delta: String(d)
+          })
+        )
+        child.on('exit', (code) => {
+          if (backgroundTerminals.delete(item.processId))
+            ended(code === 0 ? 'completed' : 'failed', code)
+        })
+      }
+      const leftRunning = /^\/bg (.+)$/s.exec(text)
+      if (leftRunning) {
+        leaveRunning(thread.id, turn.id, leftRunning[1].trim())
+        setTimeout(() => complete(thread, turn), 120)
+        return
+      }
+      const helperLeftRunning = /^\/helper-bg (.+)$/s.exec(text)
+      if (helperLeftRunning) {
+        const childId = crypto.randomUUID()
+        const childTurn = { id: crypto.randomUUID(), status: 'inProgress', items: [] }
+        const activity = (kind) => ({
+          threadId: thread.id,
+          turnId: turn.id,
+          item: {
+            type: 'subAgentActivity',
+            id: `helper-${kind}-${turn.id}`,
+            kind,
+            agentThreadId: childId,
+            agentPath: '/root/dev_server'
+          }
+        })
+        const childStatus = (value) =>
+          event('thread/status/changed', { threadId: childId, status: value })
+        event('item/started', activity('started'))
+        event('item/completed', activity('started'))
+        childStatus({ type: 'active', activeFlags: [] })
+        event('turn/started', { threadId: childId, turn: childTurn })
+        complete(thread, turn)
+        leaveRunning(childId, childTurn.id, helperLeftRunning[1].trim())
+        setTimeout(() => {
+          event('item/started', activity('completed'))
+          childStatus({ type: 'idle' })
+          event('turn/completed', {
+            threadId: childId,
+            turn: { ...childTurn, status: 'completed' }
+          })
+          event('item/completed', activity('completed'))
+        }, 120)
         return
       }
       // CODEX§26
@@ -600,6 +674,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text.includes('spawn child')) {
         // CODEX§4
         const childId = crypto.randomUUID()
+        spawnedChildren.set(thread.id, childId)
         event('item/completed', {
           threadId: thread.id,
           turnId: turn.id,
@@ -619,6 +694,25 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           () => event('thread/status/changed', { threadId: childId, status: { type: 'idle' } }),
           Number(read('fake-codex-child-ms', '4000'))
         )
+      } else if (text === 'close child' && spawnedChildren.has(thread.id)) {
+        const childId = spawnedChildren.get(thread.id)
+        // CODEX§4
+        event('thread/status/changed', { threadId: childId, status: { type: 'notLoaded' } })
+        event('item/completed', {
+          threadId: thread.id,
+          turnId: turn.id,
+          item: {
+            type: 'collabAgentToolCall',
+            id: 'close-' + turn.id,
+            tool: 'closeAgent',
+            status: 'completed',
+            senderThreadId: thread.id,
+            receiverThreadIds: [childId],
+            agentsStates: { [childId]: { status: 'completed' } }
+          }
+        })
+        spawnedChildren.delete(thread.id)
+        setTimeout(() => complete(thread, turn), 120)
       } else if (text.startsWith('spawn task ')) {
         // CODEX§4
         const childId = crypto.randomUUID()
@@ -646,7 +740,8 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
-      else if (!text.includes('hold')) setTimeout(() => complete(thread, turn), 120)
+      else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text))
+        setTimeout(() => complete(thread, turn), 120)
     }
     return (line) => {
       let frame
@@ -818,7 +913,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           else begin()
           return
         }
-        startTurn(thread, text, null, (turn) => result(id, { turn }))
+        startTurn(thread, text, p.clientUserMessageId ?? null, (turn) => result(id, { turn }))
         return
       }
       // CODEX§21
@@ -842,6 +937,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           event('turn/completed', { threadId: thread.id, turn })
           queued.shift()?.()
         }, 120)
+        return
+      }
+      // CODEX§4
+      if (method === 'thread/backgroundTerminals/terminate') {
+        const running = backgroundTerminals.get(p.processId)
+        const terminated = running?.threadId === p.threadId
+        if (terminated) {
+          backgroundTerminals.delete(p.processId)
+          running.child.kill()
+        }
+        result(id, { terminated })
+        if (terminated) running.ended('failed', -1)
         return
       }
       if (method === 'turn/interrupt') {
@@ -1038,6 +1145,9 @@ async function startTui() {
     console.error('Codex fixture startup failure')
     process.exit(Number(read('fake-codex-exit')) || 1)
   }
+  // CODEX§42
+  process.stdout.write('\x1b[?2004h\x1b[?1004h')
+  process.on('exit', () => process.stdout.write('\x1b[?1004l\x1b[?2004l'))
   process.stdin.setRawMode?.(true)
   const resume = argv.indexOf('resume')
   if (resume >= 0 && flag('fake-codex-confirm-resume')) {
@@ -1096,7 +1206,11 @@ async function startTui() {
       ws.send(JSON.stringify({ id: requestId, method, params }))
     })
   const prompt = (text) =>
-    send('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
+    send('turn/start', {
+      threadId: thread.id,
+      clientUserMessageId: crypto.randomUUID(),
+      input: [{ type: 'text', text }]
+    })
   setInterval(() => {
     if (leaving || working || !thread || !flag('fake-codex-ask-later')) return
     fs.rmSync(file('fake-codex-ask-later'), { force: true })
@@ -1351,13 +1465,14 @@ async function startTui() {
       let pasting = false
       process.stdin.on('data', (bytes) => {
         // CODEX§23
-        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~)/)) {
+        for (const part of bytes.toString('utf8').split(/(\x1b\[20[01]~|\x1b\[[IO])/)) {
           if (part === '\x1b[200~' || part === '\x1b[201~') {
             pasting = part === '\x1b[200~'
           } else if (pasting) {
             typed += part
             process.stdout.write(part.replace(/\n/g, '\r\n'))
-          } else if (typeIn(part) === 'stop') return
+          } else if (part === '\x1b[I' || part === '\x1b[O') continue
+          else if (typeIn(part) === 'stop') return
         }
       })
     } catch (error) {

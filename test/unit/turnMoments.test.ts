@@ -13,14 +13,21 @@ import { PLUGINS } from '../../src/plugins/list'
 import { followEachTurn } from '../../src/plugins/sessions/main/sessionHooks'
 import { pickDocsOfEachTurn } from '../../src/plugins/workbench/main/sessionHooks'
 import { butlerFollowsEachTurn } from '../../src/plugins/butler/main/sessionHooks'
-import { cardEachTurnAndQuestion } from '../../src/plugins/inbox/main/sessionHooks'
+import { cardEachQuestion } from '../../src/plugins/inbox/main/sessionHooks'
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
 import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
 
 const turn = { reply: 'done', said: [] } as unknown as Turn
 
 function wired(
-  o: { handsOff?: boolean; asksMade?: boolean; butlerTab?: boolean; turnsYet?: boolean } = {}
+  o: {
+    handsOff?: boolean
+    asksMade?: boolean
+    butlerTab?: boolean
+    turnsYet?: boolean
+    startedByANudge?: boolean
+    lastReplyOf?: (turn: Turn) => string | undefined
+  } = {}
 ): {
   moments: Moments
   calls: string[]
@@ -34,17 +41,14 @@ function wired(
   const moments = new Moments(PLUGINS)
   pickDocsOfEachTurn(moments, { turnEnded: async (tabId) => say('docs.turnEnded')(tabId) })
   const turns = followEachTurn(moments, {
-    judge: {
-      turnEnded: (tabId) => say('judge.turnEnded')(tabId),
-      prompted: say('judge.prompted')
-    },
     slash: { turnEnded: (tabId) => say('slash.turnEnded')(tabId), bound: say('slash.bound') },
     replies: {
-      turnEnded: (tabId) => {
-        say('replies.turnEnded')(tabId)
+      turnEnded: (tabId, _turn, _after, lastReply) => {
+        say('replies.turnEnded')(tabId, ...(lastReply === undefined ? [] : [lastReply]))
         return !!o.handsOff
       }
     },
+    lastReplyOf: o.lastReplyOf ?? (() => undefined),
     asks: () => (o.asksMade === false ? null : {}),
     askBeforeAsksAreMade: say('row shows the ask')
   })
@@ -56,16 +60,13 @@ function wired(
       marked: () => {}
     }),
     tookTheTurn: turns.tookTheTurn,
+    startedByANudge: () => !!o.startedByANudge,
     butlerTabChanged: say('answerable synced')
   })
-  cardEachTurnAndQuestion(moments, {
-    inbox: {
-      turnEnded: say('inbox.turnEnded'),
-      asked: say('inbox.asked'),
-      rebound: say('inbox.rebound'),
-      sync: () => {}
-    },
-    tookTheTurn: turns.tookTheTurn
+  cardEachQuestion(moments, {
+    asked: say('inbox.asked'),
+    rebound: say('inbox.rebound'),
+    sync: () => {}
   })
   followEachRun(
     moments,
@@ -79,7 +80,8 @@ function wired(
   )
   discordFollowsEachTurn(moments, {
     relay: () => ({
-      turnEnded: (tabId) => say('relay.turnEnded')(tabId),
+      turnEnded: (tabId, _turn, onlyAnsweredANudge) =>
+        say('relay.turnEnded')(tabId, onlyAnsweredANudge),
       stoppedAsking: () => {},
       askedAtItsState: () => {}
     }),
@@ -97,39 +99,47 @@ function wired(
 }
 
 describe('what each plugin does when a turn starts or ends, a question is asked or a session binds', () => {
-  it('a finished turn reaches the Inbox and the butler’s away digest only after sessions core decided whether someone else took it', () => {
+  it('a finished turn reaches the butler’s away digest only after sessions core decided whether someone else took it', () => {
     for (const handsOff of [false, true]) {
       const { moments, calls } = wired({ handsOff })
-      void moments.announce(TURN_ENDED, { tabId: 't1', turn })
+      void moments.announce(TURN_ENDED, { tabId: 't1', turn, onlyAnsweredANudge: false })
       expect(calls).toEqual([
-        'judge.turnEnded t1',
         'slash.turnEnded t1',
         'replies.turnEnded t1',
         'docs.turnEnded t1',
         `digest.turnEnded t1 done ${handsOff}`,
-        `inbox.turnEnded t1 done ${handsOff}`,
-        'relay.turnEnded t1'
+        'relay.turnEnded t1 false'
       ])
     }
   })
 
-  it('who took a turn is decided anew each turn, even when the news judge fails first, and forgotten once the tab ends', async () => {
+  it('a turn that only answered Koloft’s nudge is no last reply: the away digest never hears it start or end, and Discord is told so', () => {
+    const { moments, calls } = wired({ startedByANudge: true })
+    void moments.announce(TURN_STARTED, 't1')
+    void moments.announce(TURN_ENDED, { tabId: 't1', turn, onlyAnsweredANudge: true })
+    expect(calls.filter((c) => c.startsWith('digest.'))).toEqual([])
+    expect(calls).toContain('relay.turnEnded t1 true')
+  })
+
+  it('who took a turn is decided anew each turn, even when slash commands fail first, and forgotten once the tab ends', async () => {
     const moments = new Moments(PLUGINS)
     let handsOff = true
     const turns = followEachTurn(moments, {
-      judge: {
+      slash: {
         turnEnded: () => {
-          throw new Error('the judge broke')
+          throw new Error('slash commands broke')
         },
-        prompted: () => {}
+        bound: () => {}
       },
-      slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => handsOff },
+      lastReplyOf: () => undefined,
       asks: () => null,
       askBeforeAsksAreMade: () => {}
     })
     const ended = (): Promise<unknown> =>
-      moments.announce(TURN_ENDED, { tabId: 't1', turn }).catch(() => undefined)
+      moments
+        .announce(TURN_ENDED, { tabId: 't1', turn, onlyAnsweredANudge: false })
+        .catch(() => undefined)
     await ended()
     expect(turns.tookTheTurn('t1')).toBe(true)
     handsOff = false
@@ -147,10 +157,10 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     expect(turns.tookTheTurn('t1')).toBe(false)
   })
 
-  it('a new turn tells the news judge before the away digest', () => {
+  it('a new turn tells the away digest', () => {
     const { moments, calls } = wired()
     void moments.announce(TURN_STARTED, 't1')
-    expect(calls).toEqual(['judge.prompted t1', 'digest.prompted t1'])
+    expect(calls).toEqual(['digest.prompted t1'])
   })
 
   it('a question reaches the Inbox; before the asks exist it also shows on its row', () => {
@@ -216,5 +226,22 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
     expect(calls).toContain('rooms.bound t1 true')
     expect(calls).not.toContain('typing.refresh t1')
+  })
+
+  it('hands followEachTurn’s lastReplyOf lookup to replies.turnEnded while leaving turn.reply untouched for every other plugin', () => {
+    const multi = { reply: 'Checking...\n\nAll done.', said: [] } as unknown as Turn
+    const lastReplies = new WeakMap<Turn, string>([[multi, 'All done.']])
+    const { moments, calls } = wired({
+      handsOff: true,
+      lastReplyOf: (t) => lastReplies.get(t)
+    })
+    void moments.announce(TURN_ENDED, { tabId: 't1', turn: multi, onlyAnsweredANudge: false })
+    expect(calls).toEqual([
+      'slash.turnEnded t1',
+      'replies.turnEnded t1 All done.',
+      'docs.turnEnded t1',
+      'digest.turnEnded t1 Checking...\n\nAll done. true',
+      'relay.turnEnded t1 false'
+    ])
   })
 })

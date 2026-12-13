@@ -16,6 +16,9 @@ function (ev) {
     }
     return false
   }
+  function frameOwner(el) {
+    return !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')
+  }
   function insert(text) {
     if (!text || !editable(a)) return false
     return doc.execCommand('insertText', false, text)
@@ -44,10 +47,12 @@ function (ev) {
 
   var mods = ev.modifiers || 0
   var alt = !!(mods & 1), ctrl = !!(mods & 2), meta = !!(mods & 4), shift = !!(mods & 8)
+  if ((ev.kind === 'insert' || ev.kind === 'key') && frameOwner(a)) return a
   if (ev.kind === 'insert') return insert(ev.text)
   if (ev.kind === 'mouse') {
     var x = ev.x || 0, y = ev.y || 0
     var el = doc.elementFromPoint(x, y) || doc.documentElement
+    var into = frameOwner(el) && ev.type !== 'mouseWheel'
     var btn = ev.button === 'right' ? 2 : ev.button === 'middle' ? 1 : ev.button === 'back' ? 3 : ev.button === 'forward' ? 4 : 0
     var base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -73,8 +78,13 @@ function (ev) {
         el.dispatchEvent(new MouseEvent('mouseenter', Object.assign({}, base, { bubbles: false })))
         w.__koloftHover = el
       }
+      if (into) return el
       fire('pointermove'); fire('mousemove')
       return true
+    }
+    if (into) {
+      if (ev.type === 'mousePressed') { try { el.focus({ preventScroll: true }) } catch (e) {} }
+      return el
     }
     if (ev.type === 'mousePressed') {
       fire('pointerdown')
@@ -174,7 +184,7 @@ interface MouseParams {
   deltaY?: number
 }
 
-export function inputEmulation(method: string, params: unknown): string | null {
+function inputEmulation(method: string, params: unknown): string | null {
   const p = (params ?? {}) as KeyParams
   let ev: Record<string, unknown> | null = null
   if (method === 'Input.insertText') ev = { kind: 'insert', text: p.text ?? '' }
@@ -208,4 +218,88 @@ export function inputEmulation(method: string, params: unknown): string | null {
   }
   if (!ev) return null
   return `(${EMULATOR})(${JSON.stringify(ev)})`
+}
+
+export function emulatesInput(method: string): boolean {
+  return inputEmulation(method, {}) !== null
+}
+
+export interface FrameRoutes {
+  send(method: string, params: object, sessionId: string | undefined): Promise<unknown>
+  frameSessions: Map<string, string>
+  inputWorlds: Map<string, number>
+}
+
+interface Place {
+  sessionId: string | undefined
+  frameId?: string
+}
+
+const INPUT_WORLD = 'koloft-input'
+
+async function evaluateAt(routes: FrameRoutes, place: Place, expression: string): Promise<unknown> {
+  const run = (contextId?: number): Promise<unknown> =>
+    routes.send(
+      'Runtime.evaluate',
+      contextId === undefined ? { expression } : { expression, contextId },
+      place.sessionId
+    )
+  if (!place.frameId) return run()
+  const known = routes.inputWorlds.get(place.frameId)
+  if (known !== undefined) {
+    try {
+      return await run(known)
+    } catch {
+      routes.inputWorlds.delete(place.frameId)
+    }
+  }
+  const world = (await routes
+    .send(
+      'Page.createIsolatedWorld',
+      { frameId: place.frameId, worldName: INPUT_WORLD },
+      place.sessionId
+    )
+    .catch(() => null)) as { executionContextId: number } | null
+  if (!world) return null
+  routes.inputWorlds.set(place.frameId, world.executionContextId)
+  return run(world.executionContextId)
+}
+
+// PLATFORM§16
+export async function emulateInput(
+  routes: FrameRoutes,
+  method: string,
+  params: unknown,
+  sessionId: string | undefined
+): Promise<void> {
+  const mouse = method === 'Input.dispatchMouseEvent'
+  let place: Place = { sessionId }
+  let p = (params ?? {}) as MouseParams
+  let inSessionRoot = { x: p.x ?? 0, y: p.y ?? 0 }
+  for (;;) {
+    const expression = inputEmulation(method, p) as string
+    const answer = (await evaluateAt(routes, place, expression)) as {
+      result?: { subtype?: string; objectId?: string }
+    }
+    const owner = answer?.result?.subtype === 'node' ? answer.result.objectId : undefined
+    if (!owner) return
+    const on = place.sessionId
+    const [described, box] = (await Promise.all([
+      routes.send('DOM.describeNode', { objectId: owner }, on),
+      mouse ? routes.send('DOM.getBoxModel', { objectId: owner }, on) : null
+    ]).finally(
+      () => void routes.send('Runtime.releaseObject', { objectId: owner }, on).catch(() => {})
+    )) as [{ node: { frameId?: string } }, { model: { content: number[] } } | null]
+    const frameId = described.node.frameId
+    if (!frameId) return
+    const own = routes.frameSessions.get(frameId)
+    if (box) {
+      const [left = 0, top = 0] = box.model.content
+      const x = inSessionRoot.x - left
+      const y = inSessionRoot.y - top
+      p = { ...p, x, y }
+      if (own) inSessionRoot = { x, y }
+    }
+    place = own ? { sessionId: own } : { sessionId: on, frameId }
+  }
 }

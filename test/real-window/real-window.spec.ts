@@ -63,6 +63,10 @@ import {
 } from './helpers/macInput'
 import { recordTyping, type TypingRecording } from './helpers/typingRecorder'
 
+function theOwnerIsAtTheMacSoRealFocusAloneSaysWhatTheySee(env: E2EEnv): void {
+  fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'active')
+}
+
 const test = e2eTest.extend<{
   shown: {
     app: ElectronApplication
@@ -73,6 +77,7 @@ const test = e2eTest.extend<{
   shown: async ({ env }, use, testInfo) => {
     seedSettings(env, { hintsOff: true })
     env.launchEnv.KOLOFT_TEST_REAL_WINDOW = '1'
+    theOwnerIsAtTheMacSoRealFocusAloneSaysWhatTheySee(env)
     const app = await launchApp(env)
     const page = await app.firstWindow()
     await waitBooted(page)
@@ -318,18 +323,19 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     screenshot(testInfo.outputPath('window-moved.png'))
   })
 
-  test('a turn that ends while Koloft is in the background draws its count on the Dock icon; coming back keeps it, and only the session working again clears it', async ({
+  test('a session that asks the owner while Koloft is in the background draws its count on the Dock icon; coming back keeps the count, and only the answer clears it', async ({
     shown: { app, page }
   }, testInfo) => {
     const tabId = await sessionIn(page, 'ws-a')
-    await endATurnWhileInBackground(app, page, tabId)
+    await goToBackground(app)
+    await typeInSession(page, tabId, '/bash echo hi\r')
     await allowNotificationsWhenMacOSAsks(() => dockBadgeDrawn(DOCK_NAME) === '1')
     await expect.poll(() => dockBadgeDrawn(DOCK_NAME)).toBe('1')
     screenshot(testInfo.outputPath('dock-badge.png'))
     await comeBackThroughTheDock(app)
     await page.waitForTimeout(TIME_FOR_COMING_BACK_TO_CLEAR_ANYTHING_MS)
     expect(dockBadgeDrawn(DOCK_NAME)).toBe('1')
-    await typeInSession(page, tabId, '/busy\r')
+    await typeInSession(page, tabId, '1')
     await expect.poll(() => dockBadgeDrawn(DOCK_NAME)).toBe('')
   })
 

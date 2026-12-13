@@ -220,7 +220,7 @@ describe('sanitizeLoadedSettings and the Assist choice', () => {
 
   it('keeps each job’s own pick, and drops a pick that names no tool, a model name no command line takes, and Max on a small job', () => {
     const rows = {
-      turn: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+      handover: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
       route: { backend: 'claude', model: 'has space', effort: 'max' },
       title: { backend: 'nope', model: 'haiku' },
       docs: { model: 'haiku' },
@@ -229,7 +229,7 @@ describe('sanitizeLoadedSettings and the Assist choice', () => {
     }
     expect(sanitizeLoadedSettings({ assist: { rows } }).assist).toEqual({
       rows: {
-        turn: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+        handover: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
         route: { backend: 'claude' },
         butler: { backend: 'agy', effort: 'max' }
       }

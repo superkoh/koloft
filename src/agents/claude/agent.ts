@@ -74,6 +74,7 @@ export const agent = {
   // CC§9
   envNameOfItsSessionIdInCommandsItRuns: 'CLAUDE_CODE_SESSION_ID',
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
+  strongestModelFamily: 'fable',
   namedModels: [
     { id: 'fable', label: 'Fable' },
     { id: 'opus', label: 'Opus' },
@@ -81,13 +82,12 @@ export const agent = {
   ],
   picksByTaskTier: {
     'very simple': { model: 'sonnet', effort: 'low' },
-    normal: { model: 'opus', effort: 'medium' },
-    'very hard': { model: 'fable', effort: 'high' }
+    normal: { model: 'opus', effort: 'high' },
+    'very hard': { model: 'opus', effort: 'max' }
   },
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES },
-    judgesAReply: { model: 'haiku' },
     picksFromAList: { model: 'sonnet', effort: 'low' }
   },
   ownSettings: { fablePriority: { default: true, keptOnReset: true } },
@@ -138,9 +138,14 @@ export const agent = {
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    // CC§9
     aOneShotRunSometimesAnswersLate: false,
     // CC§32
-    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false
+    aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: false,
+    // CC§37
+    endsEachTurnAskingWhenTold: true,
+    // CC§38
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

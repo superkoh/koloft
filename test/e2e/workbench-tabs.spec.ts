@@ -11,6 +11,7 @@ import {
   trustInAgy
 } from './helpers/env'
 import { startCodex } from './helpers/codex'
+import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   type AgentName,
   agentShell,
@@ -22,7 +23,6 @@ import {
   killSession,
   landsOnTheButler,
   listeningPortsOf,
-  newSessionInWith,
   openSessionTerminal,
   panelTerm,
   runIn,
@@ -737,7 +737,6 @@ const LOCAL_AGENTS: LocalAgent[] = [
   { label: 'Antigravity', startsTheServer: { by: 'the session', typed: (c) => `!${c}` } }
 ]
 
-const AN_AGY_TAB_BINDS_AT_ITS_FIRST_PROMPT = 'warm up'
 const RESTART_WITH_SERVER_UP_MS = 120_000
 
 const serverPidFile = (env: E2EEnv): string => path.join(env.home, 'server.pid')
@@ -760,14 +759,8 @@ async function startAServerIn(
   port: number
 ): Promise<{ row: Locator; tabId: string }> {
   const row = wsRows(page, 'ws-a').first()
-  if (agent.label === 'Antigravity') {
-    await newSessionInWith(page, 'ws-a', agent.label)
-    await runIn(page, centerTerm(page), AN_AGY_TAB_BINDS_AT_ITS_FIRST_PROMPT)
-    await expect(row.filter({ hasText: AN_AGY_TAB_BINDS_AT_ITS_FIRST_PROMPT })).toHaveClass(
-      /\bst-waiting\b/,
-      { timeout: 30_000 }
-    )
-  } else await startSessionIn(page, 'ws-a', newSessionMenuItem(agent.label, agent.label))
+  if (agent.label === 'Antigravity') await startAgyInWsAAndEndItsFirstTurn(page)
+  else await startSessionIn(page, 'ws-a', newSessionMenuItem(agent.label, agent.label))
   const tabId = (await row.getAttribute('data-tab-id'))!
   const server = serverWithPidFile(env, port, serverPidFile(env))
   if (agent.startsTheServer.by === 'the session')
@@ -840,11 +833,7 @@ test.describe('Workbench + menu: the ports a session’s processes listen on', (
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await newSessionInWith(page, 'ws-a', 'Antigravity')
-      await runIn(page, centerTerm(page), 'warm up')
-      await expect(wsRows(page, 'ws-a').filter({ hasText: 'warm up' })).toHaveClass(/st-waiting/, {
-        timeout: 30_000
-      })
+      await startAgyInWsAAndEndItsFirstTurn(page)
       await expect(workbenchPanel(page)).toBeVisible({ timeout: 30_000 })
       await expect((await newTabMenuPorts(page)).locator('.mi.head')).toHaveText(
         'No listening ports'

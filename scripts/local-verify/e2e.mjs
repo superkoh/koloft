@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { CI_CHECKS } from '../dev-checks.mjs'
 import { exec, git, isAncestor } from './exec.mjs'
+import { UNIT_RAN_IN_FULL, checksRanInFull } from './verify.mjs'
 
 export const E2E_RECORD_MARK = 'local-verify-e2e'
 const TRUSTED_COMMENT_AUTHOR = 'OWNER'
@@ -12,16 +14,39 @@ function escapeForHtmlComment(json) {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
 }
 
-export function e2eCommentBody({ head, specs, skipped = [], reason }) {
-  const record = specs ? { head, specs, skipped } : { head, reason }
-  const human = specs
+export function e2eCommentBody({ head, specs, skipped = [], reason, verified = null }) {
+  const record = {
+    ...(specs ? { head, specs, skipped } : { head, reason }),
+    ...(verified && { verified })
+  }
+  const lines = specs
     ? [
         `local-verify: these e2e specs passed on ${head}:`,
         ...specs.map((s) => `- \`${s}\``),
         ...(skipped.length > 0 ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)] : [])
-      ].join('\n')
-    : `local-verify: no e2e run for ${head}. Reason: ${reason}`
-  return `${human}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
+      ]
+    : [`local-verify: no e2e run for ${head}. Reason: ${reason}`]
+  if (verified)
+    lines.push(
+      '',
+      `The CI checks (${verified.checks.join(', ')}) and every unit test passed on it too.`
+    )
+  return `${lines.join('\n')}\n\n<!-- ${E2E_RECORD_MARK} ${escapeForHtmlComment(JSON.stringify(record))} -->\n`
+}
+
+// ADR-0056
+export function verifiedRecordOf(result, head) {
+  return result.ok && result.head === head ? checksRanInFull() : null
+}
+
+// ADR-0056
+export function recordCoversVerify(record) {
+  const checks = record?.verified?.checks
+  return (
+    record?.verified?.unit === UNIT_RAN_IN_FULL &&
+    Array.isArray(checks) &&
+    CI_CHECKS.every((c) => checks.includes(c.script))
+  )
 }
 
 const RECORD_ON_LAST_LINE = new RegExp(`\\n<!-- ${E2E_RECORD_MARK} (\\{.*\\}) -->\\s*$`)
@@ -131,15 +156,28 @@ export async function readE2eRecord({ pr, cwd, run = exec }) {
   return latestE2eRecord(comments)
 }
 
-export async function postE2eRecord({ pr, head, specs, skipped, reason, cwd, run = exec }) {
+export async function postE2eRecord({
+  pr,
+  head,
+  specs,
+  skipped,
+  reason,
+  verified,
+  cwd,
+  run = exec
+}) {
   const r = await run('gh', ['pr', 'comment', String(pr), '--body-file', '-'], {
     cwd,
-    input: e2eCommentBody({ head, specs, skipped, reason })
+    input: e2eCommentBody({ head, specs, skipped, reason, verified })
   })
   if (r.status !== 0) throw new Error(`could not comment on #${pr}: ${r.stderr.trim()}`)
   const url = r.stdout.trim()
   const counted = await readE2eRecord({ pr, cwd, run })
-  if (counted?.head !== head || JSON.stringify(counted.specs) !== JSON.stringify(specs))
+  if (
+    counted?.head !== head ||
+    JSON.stringify(counted.specs) !== JSON.stringify(specs) ||
+    JSON.stringify(counted.verified ?? null) !== JSON.stringify(verified ?? null)
+  )
     throw new Error(
       `posted ${url}, but it is not the record that counts: only comments by the repo's ${TRUSTED_COMMENT_AUTHOR} count, so post it signed in to gh as the owner`
     )

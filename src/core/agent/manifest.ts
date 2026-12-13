@@ -58,6 +58,8 @@ export interface AgentFlags {
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
   aOneShotRunSometimesAnswersLate: boolean
   aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
+  endsEachTurnAskingWhenTold: boolean
+  asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: boolean
 }
 
 export interface SkillFolderNames {
@@ -76,7 +78,7 @@ export interface InputBoxKeys {
   backToAnEmptyBox: readonly string[]
 }
 
-export type SmallJobKind = 'smallAndQuick' | 'judgesAReply' | 'picksFromAList'
+export type SmallJobKind = 'smallAndQuick' | 'picksFromAList'
 
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]
@@ -124,6 +126,7 @@ export interface AgentManifest {
   envNameOfItsSessionIdInCommandsItRuns: string
   modelEveryAccountTakes?: string
   normalTaskFamilyEveryAccountHas?: string
+  strongestModelFamily: string
   namedModels: readonly NamedModel[]
   modelsSomeAccountsNoLongerList?: readonly string[]
   picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>

@@ -187,12 +187,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       )
       await expect(main.getByRole('switch')).toHaveCount(0)
       await expect(main.locator('.set-grp')).toHaveText(['Small jobs'])
-      expect(await jobs()).toEqual([
-        'Always on',
-        'Name a new session',
-        'Translate a handover',
-        'After each turn'
-      ])
+      expect(await jobs()).toEqual(['Always on', 'Name a new session', 'Translate a handover'])
       await back()
 
       main = await page_('Workbench')

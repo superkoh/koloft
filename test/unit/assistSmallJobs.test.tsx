@@ -19,7 +19,7 @@ function anyApi(): unknown {
 
 const { AssistSection } = await import('../../src/renderer/src/components/settings/AssistSection')
 
-const SAVED_UNDER = ['title', 'handover', 'turn', 'docs', 'route'] as const
+const SAVED_UNDER = ['title', 'handover', 'docs', 'route'] as const
 
 afterEach(cleanup)
 
@@ -40,7 +40,6 @@ describe('Settings ▸ Assist small jobs', () => {
     expect(rows).toEqual([
       'Name a new session — A short title for a session that an agent or your butler starts.',
       'Translate a handover — The note a new session gets, in your language.',
-      'After each turn — Decides whether a reply needs you or is only news, and offers one-click answers.',
       'Pick the documents to show — Which files written in a turn are for you to read.',
       'Route what you type in ⌘P — Finds the workspace, session or feature your words are for.'
     ])
@@ -49,6 +48,11 @@ describe('Settings ▸ Assist small jobs', () => {
   it('keeps each job’s saved pick under the key it was saved under', () => {
     const rows = Object.fromEntries(SAVED_UNDER.map((id) => [id, { backend: 'codex' }]))
     expect(sanitizeAssist({ rows }).rows).toEqual(rows)
+  })
+
+  it('drops the pick saved for the job that judged each turn, which is gone, and keeps the others', () => {
+    const kept = { title: { backend: 'codex' } }
+    expect(sanitizeAssist({ rows: { ...kept, turn: { backend: 'codex' } } }).rows).toEqual(kept)
   })
 
   it('runs each job, while it has no pick, with the model and thinking it ran with before', () => {
@@ -63,7 +67,6 @@ describe('Settings ▸ Assist small jobs', () => {
     expect(table).toEqual([
       ['title', 'claude: haiku -, codex: gpt-6-luna low, agy: gemini-4-hydrogen low'],
       ['handover', 'claude: haiku -, codex: gpt-6-luna low, agy: gemini-4-hydrogen low'],
-      ['turn', 'claude: haiku -, codex: gpt-6.1-sol medium, agy: gemini-4-hydrogen low'],
       ['docs', 'claude: haiku -, codex: gpt-6-luna low, agy: gemini-4-hydrogen low'],
       ['route', 'claude: sonnet low, codex: gpt-6.1-sol low, agy: gemini-4-hydrogen low']
     ])
