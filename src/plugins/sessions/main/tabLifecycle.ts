@@ -22,7 +22,7 @@ export class TabLifecycle extends EventEmitter<{
 }> {}
 
 export interface TabSubsystems {
-  attention: Pick<AttentionTracker, 'clear' | 'tabStopping'>
+  attention: Pick<AttentionTracker, 'clear' | 'clearKeepingExit' | 'tabStopping'>
   backends: Pick<SessionBackends, 'tabExited'>
   toast: (message: string) => void
   workspaces: MadeLater<Pick<WorkspaceManager, 'sessionsChanged'>>
@@ -30,17 +30,24 @@ export interface TabSubsystems {
 }
 
 export function subscribeTabSubsystems(lifecycle: TabLifecycle, s: TabSubsystems): void {
-  lifecycle.on('stopping', (tabId, restarting) => s.attention.tabStopping(tabId, restarting))
-  lifecycle.on('stopping', (tabId, restarting) => s.announce(TAB_STOPPING, { tabId, restarting }))
+  lifecycle.on('stopping', (tabId, restarting) => {
+    s.attention.tabStopping(tabId, restarting)
+    s.announce(TAB_STOPPING, { tabId, restarting })
+  })
 
   lifecycle.on('exit', (exit) => s.announce(TAB_EXITED, exit))
 
-  lifecycle.on('teardown', ({ tabId }) => s.attention.clear(tabId))
-  lifecycle.on('teardown', (exit) => s.backends.tabExited(exit, (error) => s.toast(String(error))))
-  lifecycle.on('teardown', (exit) => s.announce(TAB_TORN_DOWN, exit))
+  lifecycle.on('teardown', (exit) => {
+    s.attention.clear(exit.tabId)
+    s.backends.tabExited(exit, (error) => s.toast(String(error)))
+    s.announce(TAB_TORN_DOWN, exit)
+  })
 
   lifecycle.on('slept', () => s.workspaces()?.sessionsChanged())
   lifecycle.on('woken', () => s.workspaces()?.sessionsChanged())
-  lifecycle.on('forgotten', (tabId) => s.announce(TAB_FORGOTTEN, tabId))
-  lifecycle.on('forgotten', () => s.workspaces()?.sessionsChanged())
+  lifecycle.on('forgotten', (tabId) => {
+    s.attention.clearKeepingExit(tabId)
+    s.announce(TAB_FORGOTTEN, tabId)
+    s.workspaces()?.sessionsChanged()
+  })
 }
