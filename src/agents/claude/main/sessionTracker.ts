@@ -797,6 +797,8 @@ export class SessionTracker extends EventEmitter<{
 
   private applyStatus(t: Tracked, turn: Turn, heldByBackground = false, failed?: string): void {
     if (this.tracked.get(t.info.tabId) !== t) return
+    if (t.compacting && turn === 'working') return
+    t.compacting = false
     this.runtime.recordTurn(t.info.tabId, turn, heldByBackground, failed)
   }
 

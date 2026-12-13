@@ -548,6 +548,27 @@ describe('a compaction the owner asked for', () => {
     expect(runtimeOf(tracker).isHeldByBackground('tabK6')).toBe(true)
   })
 
+  it('a dialog and transcript lines during the compaction do not keep the session working once it ends', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabK8', cwd, initialLines(cwd))
+    tracker.setStatus('tabK8', 'waiting')
+    tracker.receive('tabK8', hook('compacting'))
+    runtimeOf(tracker).showDialog('tabK8', true)
+    expect(status(tracker, 'tabK8')).toBe('approval')
+    appendJsonl(file, [
+      {
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'x' }] },
+        cwd
+      }
+    ])
+    await sleep(RESUME_MS * 2)
+    runtimeOf(tracker).showDialog('tabK8', false)
+    tracker.receive('tabK8', hook('compacted'))
+    expect(status(tracker, 'tabK8')).toBe('waiting')
+  })
+
   it('a second compacting before the first one ends still returns the session to how it was before both', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
