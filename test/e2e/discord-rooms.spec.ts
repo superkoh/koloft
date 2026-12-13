@@ -2,7 +2,14 @@ import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import {
+  asLiteralRegex,
+  installAgy,
+  installCodex,
+  seedSettings,
+  trustInAgy,
+  type E2EEnv
+} from './helpers/env'
 import {
   centerTerm,
   newSessionInWith,
@@ -16,7 +23,7 @@ import {
   type AgentName
 } from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
-import { FAILING_TURN, holdTheFailingTurn, literally } from './helpers/failingTurn'
+import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import {
   addRemoteWorkspace,
   agyReady,
@@ -465,6 +472,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
           await runIn(page, centerTerm(page), 'warm up')
         }
         const session = await sessionOf(page, backend)
+        if (backend !== 'codex') await itsTurnHasEnded(page, session.sessionId)
         await expect
           .poll(async () => (await sessionOf(page, backend)).status, {
             timeout: STARTS_AND_ANSWERS_MS
@@ -482,12 +490,15 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
           })
           .toBe(true)
 
-        fs.writeFileSync(path.join(env.home, 'owner-presence'), 'active')
-        holdTheFailingTurn(backend, remote ? machineHome(env) : env.home, remote)
+        holdTheFailingTurn(
+          backend,
+          remote ? machineHome(env) : env.home,
+          failingTurnShowsWorkingMs(remote)
+        )
         fake.say(OWNER, failing.line, { channelId: room.id })
         await expect
           .poll(() => inRoom(fake, room.id).join('\n'), { timeout: STARTS_AND_ANSWERS_MS })
-          .toMatch(new RegExp(`⚠ Turn failed: .*${literally(failing.reason)}`))
+          .toMatch(new RegExp(`⚠ Turn failed: .*${asLiteralRegex(failing.reason)}`))
       })
     })
 

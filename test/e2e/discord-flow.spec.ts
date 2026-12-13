@@ -5,6 +5,7 @@ import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpe
 import {
   agySessionCalls,
   agyTranscriptOf,
+  asLiteralRegex,
   installAgy,
   installCodex,
   installGhForWorkspaceA,
@@ -65,7 +66,7 @@ import {
   type CodexWireLine
 } from './helpers/codex'
 import { openPluginPage } from './helpers/extensions'
-import { FAILING_TURN, holdTheFailingTurn, literally } from './helpers/failingTurn'
+import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import type { BackendId, DiscordSettings, SessionInfo } from '../../src/shared/types'
 import { agentSessionId, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { ownerSays } from '../../src/shared/agentGuide'
@@ -580,16 +581,28 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
           .poll(async () => (await reportedSession())?.status, { timeout: 60_000 })
           .toBe('waiting')
         const reportedId = (await reportedSession())!.sessionId
+        const opensWithATurn = reported !== 'codex'
+        if (opensWithATurn)
+          await expect
+            .poll(
+              async () => (await pendingAttention(page)).some((e) => e.sessionId === reportedId),
+              { timeout: 60_000 }
+            )
+            .toBe(true)
         if (remote && reported === 'claude')
           await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [reportedId])
 
-        holdTheFailingTurn(reported, remote ? machineHome(env) : env.home, remote)
+        holdTheFailingTurn(
+          reported,
+          remote ? machineHome(env) : env.home,
+          failingTurnShowsWorkingMs(remote)
+        )
         await runIn(page, centerTerm(page), failing.line)
         await expect
           .poll(() => peerMessages(env).join('\n'), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
           .toMatch(
             new RegExp(
-              `\\(session ${literally(reportedId)}, workspace ${literally(workspace)}\\) stopped on an error: "[^"]*${literally(failing.reason)}`
+              `\\(session ${asLiteralRegex(reportedId)}, workspace ${asLiteralRegex(workspace)}\\) stopped on an error: ".*${asLiteralRegex(failing.reason)}`
             )
           )
       } finally {

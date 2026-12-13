@@ -31,12 +31,13 @@ export const FAILING_TURN: Record<
   }
 }
 
-export function holdTheFailingTurn(backend: BackendId, agentHome: string, remote: boolean): void {
-  const { holdFile, holdWaitedTimes } = FAILING_TURN[backend]
-  const held = remote
+export function failingTurnShowsWorkingMs(remote: boolean): number {
+  return remote
     ? A_REMOTE_FAILING_TURN_OUTLASTS_A_ROW_PULL_MS
     : A_LOCAL_FAILING_TURN_SHOWS_WORKING_MS
-  fs.writeFileSync(path.join(agentHome, holdFile), String(held / holdWaitedTimes))
 }
 
-export const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export function holdTheFailingTurn(backend: BackendId, agentHome: string, heldMs: number): void {
+  const { holdFile, holdWaitedTimes } = FAILING_TURN[backend]
+  fs.writeFileSync(path.join(agentHome, holdFile), String(heldMs / holdWaitedTimes))
+}

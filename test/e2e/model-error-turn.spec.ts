@@ -20,6 +20,7 @@ import {
 } from './helpers/codex'
 import {
   agySessionCalls,
+  asLiteralRegex,
   installAgy,
   installCodex,
   seedSettings,
@@ -57,7 +58,7 @@ import {
   tmuxName
 } from './helpers/remote'
 import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
-import { FAILING_TURN, literally } from './helpers/failingTurn'
+import { FAILING_TURN, holdTheFailingTurn } from './helpers/failingTurn'
 import type { BackendId } from '../../src/shared/types'
 
 const CODEX_RETRIES_BEFORE_IT_FAILS = 2
@@ -68,10 +69,7 @@ const A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS = 240_000
 const A_LOCAL_CASE_STARTS_THREE_TABS_AND_WAITS_OUT_A_SLEEP_WITHIN_MS = 120_000
 const A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS = 15_000
 const A_REMOTE_FAILING_TURN_OUTLASTS_A_ROW_PULL_AND_TWO_LOCAL_STARTS_MS = 30_000
-const CLAUDE_RATE_LIMITED = FAILING_TURN.claude.reason
-const CODEX_STREAM_CUT = FAILING_TURN.codex.reason
 const AGY_EXECUTOR_ERROR = 'agent executor error'
-const AGY_MODEL_SERVER_ERROR = FAILING_TURN.agy.reason
 const WAITING_TO_IDLE_MS = 1_000
 const IDLE_TO_SLEEP_MS = 3_000
 const PAST_SLEEP_WINDOW_MS = 4_500
@@ -151,8 +149,10 @@ for (const remote of [false, true]) {
       await runIn(page, centerTerm(page), '/rate-limited')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await expect.poll(() => attentionOf(page, tabId)).toBeUndefined()
-      await expect.poll(() => terminalText(page, tabId), { timeout }).toContain(CLAUDE_RATE_LIMITED)
-      await expectFailedRow(page, row, tabId, CLAUDE_RATE_LIMITED, timeout)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout })
+        .toContain(FAILING_TURN.claude.reason)
+      await expectFailedRow(page, row, tabId, FAILING_TURN.claude.reason, timeout)
 
       await runIn(page, centerTerm(page), '/busy')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
@@ -215,8 +215,10 @@ for (const remote of [false, true]) {
         ).toHaveCount(0)
       }
 
-      await expect(page.locator('.toast', { hasText: CODEX_STREAM_CUT })).toBeVisible({ timeout })
-      await expectFailedRow(page, row, tabId, CODEX_STREAM_CUT, timeout)
+      await expect(page.locator('.toast', { hasText: FAILING_TURN.codex.reason })).toBeVisible({
+        timeout
+      })
+      await expectFailedRow(page, row, tabId, FAILING_TURN.codex.reason, timeout)
 
       await runIn(page, centerTerm(page), '/busy')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
@@ -272,7 +274,7 @@ for (const remote of [false, true]) {
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await expect.poll(() => attentionOf(page, tabId)).toBeUndefined()
       await expect.poll(() => terminalText(page, tabId), { timeout }).toContain(AGY_EXECUTOR_ERROR)
-      await expectFailedRow(page, row, tabId, AGY_MODEL_SERVER_ERROR, timeout)
+      await expectFailedRow(page, row, tabId, FAILING_TURN.agy.reason, timeout)
 
       await runIn(page, centerTerm(page), '/busy')
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
@@ -367,10 +369,7 @@ for (const kind of EVERY_TAB_KIND) {
       const held = kind.remote
         ? A_REMOTE_FAILING_TURN_OUTLASTS_A_ROW_PULL_AND_TWO_LOCAL_STARTS_MS
         : A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS
-      fs.writeFileSync(
-        path.join(agentHome(env, kind.remote), failing.holdFile),
-        String(held / failing.holdWaitedTimes)
-      )
+      holdTheFailingTurn(kind.backend, agentHome(env, kind.remote), held)
       await runIn(page, centerTerm(page), failing.line)
       await expect(failedRow).toHaveClass(/\bst-working\b/, { timeout })
 
@@ -387,7 +386,9 @@ for (const kind of EVERY_TAB_KIND) {
         .poll(async () => (await osOutlets(app)).notifications, { timeout: 15_000 })
         .toContainEqual({
           title: (await failedRow.locator('.ws-tab-title').textContent())!,
-          body: expect.stringMatching(new RegExp(`turn failed: .*${literally(failing.reason)}`))
+          body: expect.stringMatching(
+            new RegExp(`turn failed: .*${asLiteralRegex(failing.reason)}`)
+          )
         })
 
       await expect.poll(() => processAlive(idle.pid), { timeout: 30_000 }).toBe(false)
