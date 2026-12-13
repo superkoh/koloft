@@ -2014,6 +2014,106 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  test('PROBE-3414: koloft session read while a REAL claude on the machine holds a question open', async ({
+    env
+  }) => {
+    test.skip(!HAVE_LINUX_CLAUDE, NEEDS_LINUX_CLAUDE)
+    test.setTimeout(600_000)
+    seedSettings(env, { hintsOff: true })
+    const word = `KIWI${crypto.randomBytes(2).toString('hex').toUpperCase()}`
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+        const real = await newRealSessionOnKtKey(page, lab)
+        const list = (): Promise<
+          { tabId: string; sessionId: string; alive: boolean; asking?: string }[]
+        > => page.evaluate(() => window.api.sessions.list())
+        const sessionId = (await list()).find((s) => s.tabId === real.tabId)!.sessionId
+        await startSessionIn(page, 'ws-a')
+        const localTab = (await list()).find((s) => s.alive && s.tabId !== real.tabId)!.tabId
+        const mirrorSize = (): number => {
+          const root = path.join(env.userData, 'remote')
+          if (!fs.existsSync(root)) return -1
+          const hit = fs
+            .readdirSync(root, { recursive: true, encoding: 'utf8' })
+            .find((f) => f.endsWith(`${sessionId}.jsonl`))
+          return hit ? fs.statSync(path.join(root, hit)).size : -1
+        }
+        const replyIn = (jsonl: string): boolean =>
+          claudeRepliesIn(jsonl).some((r) => r.includes(word))
+        const askIn = (jsonl: string): boolean => jsonl.includes('"name":"AskUserQuestion"')
+        const started = Date.now()
+        const log: Record<string, unknown>[] = []
+        let reads = 0
+        const read = async (label: string): Promise<void> => {
+          const before = real.transcript()
+          const out = path.join(env.home, `read-${++reads}.txt`)
+          await page.evaluate(
+            ([id, d]) => window.api.terminal.write(id, d),
+            [
+              localTab,
+              `/sh koloft session read ${sessionId} --last 2 > ${out}.tmp 2>&1; mv ${out}.tmp ${out}\r`
+            ]
+          )
+          await expect.poll(() => fs.existsSync(out), { timeout: 60_000 }).toBe(true)
+          const said = fs.readFileSync(out, 'utf8')
+          const after = real.transcript()
+          const entry = {
+            label,
+            atS: Math.round((Date.now() - started) / 1000),
+            targetBytesBefore: Buffer.byteLength(before),
+            targetBytesAfter: Buffer.byteLength(after),
+            replyOnTargetBefore: replyIn(before),
+            replyOnTargetAfter: replyIn(after),
+            askOnTargetAfter: askIn(after),
+            mirrorBytes: mirrorSize(),
+            asking: (await list()).find((s) => s.tabId === real.tabId)?.asking ?? null,
+            readShowsReply: said.includes(`assistant: `) && said.includes(word),
+            read: said
+          }
+          log.push(entry)
+          console.log(`PROBE-3414 ${JSON.stringify(entry)}`)
+        }
+
+        await typeAndSubmit(page, real, `Reply with only the word ${word}.`)
+        const asked = await expect
+          .poll(async () => (await list()).find((s) => s.tabId === real.tabId)?.asking ?? '', {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toMatch(/^Asks/)
+          .then(() => true)
+          .catch(() => false)
+        if (!asked) {
+          console.log(
+            `PROBE-3414 VOID no question: ${JSON.stringify(claudeRepliesIn(real.transcript()))}`
+          )
+          return
+        }
+        await page.waitForTimeout(5_000)
+        await read('open+5s')
+        await page.waitForTimeout(25_000)
+        await read('open+35s')
+        await page.waitForTimeout(40_000)
+        await read('open+75s')
+        await real.write('\x1b')
+        await expect.poll(() => replyIn(real.transcript()), { timeout: 60_000 }).toBe(true)
+        await expect
+          .poll(() => mirrorSize() >= Buffer.byteLength(real.transcript()), { timeout: 60_000 })
+          .toBe(true)
+        await read('after-esc')
+        const held = log
+          .slice(0, 3)
+          .filter((e) => !e.replyOnTargetBefore && !e.replyOnTargetAfter).length
+        console.log(
+          `PROBE-3414 SUMMARY ${JSON.stringify({ word, held, reads: log.map((e) => [e.label, !e.replyOnTargetBefore && !e.replyOnTargetAfter, e.readShowsReply]) })}`
+        )
+        await test.info().attach('probe-3414', { body: JSON.stringify(log, null, 2) })
+      },
+      (lab) => useRealClaudeOnTheMachine(env, lab)
+    )
+  })
+
   test('E-SSH-11: a REAL claude on the machine, in a worktree session made there through ssh and tmux, echoes with its Bash tool the port offset of that worktree’s name (opt-in, spends real money)', async ({
     env
   }) => {
