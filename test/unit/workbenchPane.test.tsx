@@ -10,6 +10,11 @@ const drawn: Record<string, number> = {}
 const guests: Record<string, { onLoading(loading: boolean): void }> = {}
 const ranInPage: string[] = []
 let pageFullscreen: (f: { guestId: number; on: boolean }) => void = () => {}
+let permissionRefused: (r: {
+  origin: string
+  permission: string
+  guestId: number
+}) => void = () => {}
 const guestIds = new Map<string, number>()
 const guestIdOfUrl = (url: string): number => {
   if (!guestIds.has(url)) guestIds.set(url, guestIds.size + 1)
@@ -99,7 +104,12 @@ const browserApi = new Proxy(api.browser as Record<string, unknown>, {
           pageFullscreen = cb
           return () => {}
         }
-      : b[k as string]
+      : k === 'onPermissionRefused'
+        ? (cb: typeof permissionRefused) => {
+            permissionRefused = cb
+            return () => {}
+          }
+        : b[k as string]
 })
 ;(window as unknown as { api: unknown }).api = new Proxy(api, {
   get: (t, k) => (k === 'browser' ? browserApi : t[k as string])
@@ -145,7 +155,11 @@ const statesFor = (p: string) =>
       recency: []
     },
     [`pty-${p}-b`]: {
-      tabs: [tab('files', 'files'), tab(`${p}-t2`, 'terminal', { cwd: '/repo' })],
+      tabs: [
+        tab('files', 'files'),
+        tab(`${p}-t2`, 'terminal', { cwd: '/repo' }),
+        tab(`${p}-w3`, 'web', { url: `http://${p}.test/three` })
+      ],
       activeId: 'files',
       recency: []
     }
@@ -157,12 +171,16 @@ function Panel({
   p,
   visible = true,
   dialogs = [],
-  onDialogAnswer
+  onDialogAnswer,
+  session = 'a',
+  onExternalOpen
 }: {
   p: string
   visible?: boolean
   dialogs?: WorkbenchPaneProps['dialogs']
   onDialogAnswer?: WorkbenchPaneProps['onDialogAnswer']
+  session?: 'a' | 'b'
+  onExternalOpen?: WorkbenchPaneProps['onExternalOpen']
 }) {
   const states = useRef(statesFor(p))
   const [shown, setShown] = useState(states.current)
@@ -180,7 +198,7 @@ function Panel({
   const fixed = useRef({ live: new Set([`pty-${p}-a`, `pty-${p}-b`]), pinned: {}, ops: [] }).current
   return (
     <WorkbenchPane
-      tabId={`pty-${p}-a`}
+      tabId={`pty-${p}-${session}`}
       states={shown}
       liveTabs={fixed.live}
       visible={visible}
@@ -189,7 +207,7 @@ function Panel({
       dialogs={dialogs}
       onUpdate={onUpdate}
       onEvicted={none}
-      onExternalOpen={none}
+      onExternalOpen={onExternalOpen ?? none}
       onCertProceed={none}
       onDialogAnswer={onDialogAnswer ?? none}
       onToggleFull={none}
@@ -197,7 +215,7 @@ function Panel({
       onEscapeFellThrough={none}
       onReturnFocus={none}
       treeRoot="/repo"
-      activeTabId={`pty-${p}-a`}
+      activeTabId={`pty-${p}-${session}`}
       pinned={fixed.pinned}
       tabForSession={() => undefined}
       cdpOps={fixed.ops}
@@ -351,5 +369,38 @@ describe('WorkbenchPane page full screen', () => {
     )
     expect(ranInPage).toEqual([expect.stringContaining('exitFullscreen')])
     expect(container.querySelector('.wb-panel.pagefull')).toBeNull()
+  })
+})
+
+describe('WorkbenchPane refusal note', () => {
+  it('a refusal from a page of a session not on screen shows no note and leaves the note shown alone; one from a page of the session on screen shows, and its button opens that page, not the page in front', async () => {
+    const p = 'wbrefused'
+    const opened: string[] = []
+    const open = (url: string): void => void opened.push(url)
+    seedSession(p)
+    const { container, rerender } = render(<Panel p={p} session="b" onExternalOpen={open} />)
+    const visit = async (id: string): Promise<void> => {
+      await act(async () => {
+        fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
+      })
+    }
+    await visit(`${p}-w3`)
+    rerender(<Panel p={p} onExternalOpen={open} />)
+    await visit(`${p}-w2`)
+    await visit(`${p}-w1`)
+    const refusedBy = (path: string) => ({
+      origin: `http://${p}.test`,
+      permission: 'display-capture',
+      guestId: guestIdOfUrl(`http://${p}.test/${path}`)
+    })
+    const note = (): HTMLElement | null => container.querySelector('.bperm.refused')
+
+    await act(async () => permissionRefused(refusedBy('three')))
+    expect(note()).toBeNull()
+
+    await act(async () => permissionRefused(refusedBy('two')))
+    await act(async () => permissionRefused(refusedBy('three')))
+    fireEvent.click(note()!.querySelector('.bperm-b')!)
+    expect(opened).toEqual([`http://${p}.test/two`])
   })
 })

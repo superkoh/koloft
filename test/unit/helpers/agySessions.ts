@@ -20,7 +20,7 @@ import type { SessionEvent } from '../../../src/shared/sessionEvent'
 import { NO_USABLE_ACCOUNT } from '../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
-import { startToolShim } from '../../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { docsWritingOn } from '../../../src/plugins/docs-writing/api'
 import { ownerTyped, type StepFixture } from './agyStore'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
@@ -83,6 +83,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   trajectory: unknown
   trajectoryHeldUntil: Promise<void> | undefined
   letTheTrajectoryGo: () => void
+  interactionHeldUntil: Promise<void> | undefined
   backgroundTasks: unknown
   streamHandler: ((res: http.ServerResponse) => void) | undefined
 }
@@ -249,6 +250,7 @@ export function useAgySessions(): void {
           return fake.streamHandler ? fake.streamHandler(res) : res.end()
         apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
+        if (method === 'HandleCascadeUserInteraction') await fake.interactionHeldUntil
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           method === 'GetCascadeTrajectory'
@@ -299,6 +301,7 @@ export function useAgySessions(): void {
     fake.assist = undefined
     fake.apiAnswers = false
     fake.trajectoryHeldUntil = undefined
+    fake.interactionHeldUntil = undefined
     fake.trajectory = undefined
     fake.backgroundTasks = {}
     fake.streamHandler = undefined

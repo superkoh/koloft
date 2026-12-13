@@ -52,7 +52,7 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { projectPrompt, projectPromptFile } from '../../src/main/agentPlugin'
-import { startToolShim } from '../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
 import type { CreateTabOptions } from '@shared/types'
@@ -63,6 +63,7 @@ import { BackgroundFile } from '../../src/main/backgroundFile'
 import { CodexSessions, type CodexSessionDeps } from '../../src/agents/codex/main/codexSessions'
 import { GithubRepos } from '../../src/main/githubRepos'
 import type { ClaudeLaunch } from '../../src/agents/claude/main/claudeLaunch'
+import type { ClaudeSessionStore } from '../../src/agents/claude/main/claudeSessionStore'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { LaunchIdentity } from '../../src/main/launchPrompt'
@@ -114,7 +115,9 @@ async function claudeTab(
   cwd: string,
   spec: Partial<CreateTabOptions>,
   withPlugin = true,
-  assist?: LaunchIdentity
+  assist?: LaunchIdentity,
+  store: ClaudeBackendDeps['store'] = () => null,
+  built?: (backend: ClaudeBackend) => void
 ): Promise<string> {
   let handed = ''
   let conductor: boolean | undefined
@@ -133,7 +136,7 @@ async function claudeTab(
         return { id: TAB }
       }
     },
-    tracker: { track: () => {}, movePick: () => {}, list: () => [] },
+    tracker: { track: () => {}, movePick: () => {}, list: () => [], infoOf: () => undefined },
     hosts: new Hosts(
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) =>
@@ -175,7 +178,7 @@ async function claudeTab(
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
       hookSettings: () => ({})
     },
-    store: () => null,
+    store,
     machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
@@ -189,6 +192,7 @@ async function claudeTab(
     playwrightMcp: async () => [],
     ptysChanged: () => {}
   } as unknown as ClaudeBackendDeps)
+  built?.(backend)
   const r = await backend.create({ kind: 'claude', cwd, ...spec })
   if (!r.ok) throw new Error(`launch refused: ${r.code}`)
   return [handed, filesUnder(regDir), filesUnder(userData), ownFile('.claude.json')].join('\n')
@@ -312,6 +316,11 @@ const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {
 
 const CODEX_TAKES_NO_NAME: Landing = { takesNothing: 'Codex takes no session name when it starts' }
 
+// CODEX§40
+const CODEX_IS_NOT_TOLD_TO_ASK: Landing = {
+  takesNothing: 'a Codex session is never told to end its turns asking'
+}
+
 const WORKTREE_OFFSET = String(portOffset('table-wt'))
 
 const FEATURES: Record<
@@ -430,6 +439,22 @@ const FEATURES: Record<
       'Codex over SSH': CONDUCTORS_RUN_ON_THIS_MAC
     }
   },
+  quietTurnEnds: {
+    spec: { quietTurnEnds: true },
+    marker: 'ENDING A TURN',
+    on: {
+      'Claude Code on this Mac': {
+        handed: ['koloft-prompt-quiet-turn-ends.md'],
+        dropped: ['koloft-prompt.md"']
+      },
+      'Claude Code over SSH': {
+        handed: ['koloft-prompt-quiet-turn-ends.md'],
+        dropped: ['koloft-prompt.md"']
+      },
+      'Codex on this Mac': CODEX_IS_NOT_TOLD_TO_ASK,
+      'Codex over SSH': CODEX_IS_NOT_TOLD_TO_ASK
+    }
+  },
   trustFolder: {
     spec: { trustFolder: true },
     marker: 'trust',
@@ -496,6 +521,40 @@ it("hands a Claude Code butler resumed on this Mac the owner's instructions of t
 it("lets a Claude Code tab on this Mac run koloft without asking only when it brings Koloft's plugin", async () => {
   expect(await claudeTab(repo, {})).toContain('"allowKoloft":true')
   expect(await claudeTab(repo, {}, false)).toContain('"allowKoloft":false')
+})
+
+it('knows the pinned workspace a Claude Code tab was started in, here and over SSH, or the workspace of the session it resumes, before any session list places it, and no workspace for a folder that is not one or once that workspace is removed', async () => {
+  const workspaceOfTheTab = async (
+    cwd: string,
+    pinned: string[],
+    { removedAfterStart = false, resumed = {} as Record<string, string> } = {}
+  ): Promise<string | undefined> => {
+    let backend: ClaudeBackend | undefined
+    const store = {
+      workspaceOf: (id: string) => resumed[id],
+      isPinnedWorkspace: (folder: string) => pinned.includes(folder),
+      isMember: () => false,
+      launchStarted: () => {}
+    } as unknown as ClaudeSessionStore
+    await claudeTab(
+      cwd,
+      { resumeSessionId: Object.keys(resumed)[0] },
+      true,
+      undefined,
+      () => store,
+      (b) => (backend = b)
+    )
+    if (removedAfterStart) pinned.length = 0
+    return backend!.workspaceOfTab(TAB)
+  }
+  const remote = `ssh://${MACHINE}${repo}`
+  const sub = path.join(repo, 'sub')
+  fs.mkdirSync(sub)
+  expect(await workspaceOfTheTab(repo, [repo])).toBe(repo)
+  expect(await workspaceOfTheTab(remote, [remote])).toBe(remote)
+  expect(await workspaceOfTheTab(repo, [])).toBeUndefined()
+  expect(await workspaceOfTheTab(repo, [repo], { removedAfterStart: true })).toBeUndefined()
+  expect(await workspaceOfTheTab(sub, [repo], { resumed: { s1: repo } })).toBe(repo)
 })
 
 it('tells a Claude Code tab on this Mac to wrap every frame in synchronized output and scroll by region, and leaves one over SSH (inside tmux, where the switch does nothing) as it was', async () => {

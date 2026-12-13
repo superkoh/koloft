@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import type { ToolShim, ToolShimAsk, ToolShimFolders } from './agentServices'
-import { writeAgentShim } from './agentShim'
+import { writeAgentShim, type WriteSudoShims } from './agentShim'
 import {
   SHORT_TMP_DIR,
   OPEN_REQUEST_FOLDER,
@@ -15,7 +15,11 @@ import { openDropHandler } from '@core/openDrop'
 import { removeOpenShim, writeOpenShim } from './openShimScript'
 
 // CODEX§12
-export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShim {
+export function startToolShim(
+  deps: ToolShimFolders,
+  opts: ToolShimAsk,
+  writeSudoShims: WriteSudoShims
+): ToolShim {
   removeFoldersLeftByEndedRuns(deps.openShimRoot, OPEN_SHIM_FOLDER)
   removeFoldersLeftByEndedRuns(SHORT_TMP_DIR, OPEN_REQUEST_FOLDER)
   const shim = writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
@@ -34,6 +38,7 @@ export function startToolShim(deps: ToolShimFolders, opts: ToolShimAsk): ToolShi
         shim.requestDir,
         opts.backend,
         opts.cannotWriteTheRequest,
+        writeSudoShims,
         opts.rules
       )
     const opens = oncePerName(() => openDropHandler(opts.open))

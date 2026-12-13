@@ -423,7 +423,10 @@ export default function App(): JSX.Element {
         title: BACKEND_LABEL[backend],
         cwd: res.cwd,
         alive: true,
-        launch: launchToStartAgain(launch, res.cwd)
+        launch: launchToStartAgain(
+          { ...launch, worktree: res.worktree ?? launch.worktree },
+          res.cwd
+        )
       })
     },
     [addTab]
@@ -1075,11 +1078,13 @@ export default function App(): JSX.Element {
       try {
         const inv = await window.api.tabs.list()
         const tabs = inv.tabs.filter((t) => !preAdoptExits.has(t.id))
-        if (!tabs.length) return
         for (const t of tabs) {
           if (t.resumeSessionId && !t.sessionId) rearmResume(t.resumeSessionId)
         }
-        useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
+        if (tabs.length) useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
+        for (const shell of inv.shells)
+          if (!preAdoptExits.has(shell.id)) useStore.getState().adoptTerminalTab(shell)
+        if (!tabs.length) return
         const live = await window.api.sessions.list()
         useStore.getState().setSessions(live)
         for (const s of live) {
