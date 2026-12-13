@@ -49,8 +49,8 @@ export const start: StartAgent = (koloft) => {
         () => userData
       ),
       search: codexSearch(() => sessions),
-      terminalSaid: () => {},
-      terminalEnded: () => {},
+      terminalSaid: (tabId, data) => sessions?.terminalSaid(tabId, data),
+      terminalEnded: (tabId) => sessions?.terminalEnded(tabId),
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
       heartbeatAnswered: relistWhenSessionNamesChange({

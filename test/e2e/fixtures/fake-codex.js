@@ -1368,9 +1368,30 @@ async function startTui() {
     })
     socket.on('open', opened)
   }
+  // CODEX§14
+  const askAboutTheRetiringModel = () =>
+    new Promise((resolve) => {
+      process.stdout.write(
+        fs.readFileSync(path.join(__dirname, 'codex-model-retirement-question.bin'))
+      )
+      process.stdin.resume()
+      const pick = (bytes) => {
+        const key = bytes.toString()
+        const kept = key === '2'
+        if (!kept && !['1', '\r', '\x1b'].includes(key)) return
+        process.stdin.off('data', pick)
+        process.stdin.pause()
+        fs.rmSync(file('fake-codex-retiring-model'), { force: true })
+        append('fake-codex-model-picks.jsonl', { pid: process.pid, kept })
+        if (!kept) process.stdout.write('\x1b[2J\x1b[H• Model changed to gpt-6.2-sol low\r\n')
+        resolve()
+      }
+      process.stdin.on('data', pick)
+    })
   attach(ws, async () => {
     try {
       await initialize()
+      if (flag('fake-codex-retiring-model')) await askAboutTheRetiringModel()
       const resume = argv.indexOf('resume')
       await open(
         resume >= 0 ? 'thread/resume' : 'thread/start',

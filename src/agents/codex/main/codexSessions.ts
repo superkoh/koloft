@@ -102,6 +102,7 @@ import { pipeSecretTo } from '../../../main/secretOnStdin'
 import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/leftovers'
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
 import { codexSessionKey } from './codexSessionKey'
+import { ModelRetirementWatch, PICK_THE_NEW_MODEL } from './modelRetirement'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
@@ -396,6 +397,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     { at: number; reading?: Promise<void>; error?: unknown }
   >()
   private machinesSwept = new Map<string, Promise<void>>()
+  private retirement = new ModelRetirementWatch()
+  private switchedModel = new WeakSet<CodexRun>()
   protected readonly cli = {
     product: 'Codex CLI',
     minVersion: MIN_CODEX_VERSION,
@@ -409,6 +412,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
+  }
+
+  // CODEX§14
+  terminalSaid(tabId: string, data: string): void {
+    const run = this.runs.get(tabId)
+    if (!run || run.info || this.switchedModel.has(run)) return
+    if (!this.retirement.asksToSwitchModel(tabId, data)) return
+    this.switchedModel.add(run)
+    this.deps.pty.write(tabId, PICK_THE_NEW_MODEL)
+  }
+
+  terminalEnded(tabId: string): void {
+    this.retirement.forget(tabId)
   }
 
   protected untestedNotice(version: string): string {

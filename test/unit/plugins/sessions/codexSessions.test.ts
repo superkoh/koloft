@@ -245,6 +245,7 @@ beforeEach(() => {
       nextId: vi.fn(() => 'pty-reserved'),
       create: vi.fn(() => ({ id: `pty-${++tab}` })),
       kill: vi.fn(),
+      write: vi.fn(),
       clearResumeIntent: vi.fn()
     } as unknown as CodexSessionDeps['pty'],
     runtime: new SessionRuntime(),
@@ -299,6 +300,26 @@ describe('CodexSessions', () => {
     })
     expect(sessions.list()[0]).toMatchObject({ sessionId: codexSessionKey(B), cwd: other })
     expect(sessions.rows(repo).map((row) => row.id)).toEqual([codexSessionKey(A)])
+  })
+
+  // CODEX§14
+  it('picks "1. Try new model" once when a Codex tab stops before its thread opens at the question about a retiring model, and presses nothing for the same rows once the thread is open', async () => {
+    const question = fs
+      .readFileSync(
+        path.join(__dirname, '../../../e2e/fixtures/codex-model-retirement-question.bin')
+      )
+      .toString('utf8')
+    const asking = await sessions.launch({ kind: 'codex', cwd: repo, firstPrompt: 'hello' })
+    const half = question.length / 2
+    sessions.terminalSaid(asking.id, question.slice(0, half))
+    sessions.terminalSaid(asking.id, question.slice(half))
+    sessions.terminalSaid(asking.id, question)
+    expect(vi.mocked(deps.pty.write).mock.calls).toEqual([[asking.id, '1']])
+
+    const open = await sessions.launch({ kind: 'codex', cwd: other })
+    bind(1, B, other)
+    sessions.terminalSaid(open.id, question)
+    expect(deps.pty.write).toHaveBeenCalledTimes(1)
   })
 
   it('starts the Codex TUI with its update notice turned off, so nothing covers a new session', async () => {

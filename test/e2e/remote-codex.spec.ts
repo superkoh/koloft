@@ -75,6 +75,7 @@ import {
   codexPromptsSent,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  modelPicks,
   pickOnItsInboxCard,
   toolApprovalAnswers,
   type CodexWireLine
@@ -288,8 +289,24 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
+  // CODEX§14 CODEX§16
+  test('E-RC-25: a Codex session there whose screen on this Mac stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts on the machine and binds', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: tuiCalls(env)[0].pid, kept: false }])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // ADR-0039 CODEX§15 CODEX§16
-  test('E-RC-14: a Codex session there whose Mac account is a pasted OpenAI API key signs the machine’s app-server in with that key, which never lands on the machine, and binds in the sidebar', async ({
+  test('E-RC-14:a Codex session there whose Mac account is a pasted OpenAI API key signs the machine’s app-server in with that key, which never lands on the machine, and binds in the sidebar', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)

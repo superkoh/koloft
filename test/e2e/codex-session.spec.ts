@@ -66,6 +66,7 @@ import {
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  modelPicks,
   pickOnItsInboxCard,
   startCodex,
   toolApprovalAnswers,
@@ -283,6 +284,24 @@ test.describe('Codex sessions through the real method chooser, process transport
         sessionId: before.sessionId
       })
       await expect(codexRows(page)).toHaveCount(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14
+  test('a Codex tab whose start stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts and binds', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const started = await startCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
     } finally {
       await quitAndClose(app)
     }

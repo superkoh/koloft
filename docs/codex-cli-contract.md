@@ -2682,12 +2682,22 @@ one run per case:
   "gpt-6.2-sol"` to the TUI home's. With the TUI and the app-server on separate homes,
   as a remote tab has them (§16), the model and effort went to the app-server's home and
   the notice to the TUI's.
-- `-m gpt-5.6-sol -c model_reasoning_effort="high"` on the TUI line asked the same, and
-  `1` ran the turn on `gpt-6.2-sol` `low`. A second start in that home with the same
-  flags asked nothing and ran `gpt-5.6-sol` `high`: once the notice is written, `-m`
-  wins again.
+- `-m gpt-5.6-sol -c model_reasoning_effort="high"` on the TUI line, in a home whose
+  `config.toml` held `model = "gpt-6.3-astra"`, asked the same; `1` ran the turn on
+  `gpt-6.2-sol` `low` and wrote `gpt-6.2-sol` over that `gpt-6.3-astra`. A second start
+  in that home with the same flags asked nothing and ran `gpt-5.6-sol` `high`: once the
+  notice is written, `-m` wins again.
 - `-m gpt-6.2-sol` with `model = "gpt-5.6-sol"` in `config.toml` asked nothing and ran
   `gpt-6.2-sol`.
+- Separate homes, as a remote tab has them: with `gpt-5.6-sol` only in the TUI home's
+  `config.toml` it asked nothing and ran the app-server home's default `gpt-6.3-astra`;
+  with `gpt-5.6-sol` in the app-server home and the notice already in the TUI home it
+  asked nothing and ran `gpt-5.6-sol`. So the question follows the app-server's model and
+  the TUI's notice.
+
+Koloft picks `1` by itself: it reads each Codex tab's raw output until the tab's thread
+opens, and once the two option rows have come, in that order, it presses `1` once for
+that run. Both are drawn by the TUI, which runs on the Mac for a remote tab too.
 
 **0.174.0 starts a launch's first turn with its model and thinking level as 0.173.0
 does** (openai/codex#64819–#64821; 2026-12-04, a python pty running Koloft's TUI flags

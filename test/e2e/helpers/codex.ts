@@ -121,6 +121,10 @@ export function codexCalls(env: E2EEnv): CodexCall[] {
   return fakeCodexLog<CodexCall>(env, 'fake-codex-calls.jsonl')
 }
 
+export function modelPicks(env: E2EEnv): { pid: number; kept: boolean }[] {
+  return fakeCodexLog(env, 'fake-codex-model-picks.jsonl')
+}
+
 export function codexRows(page: Page): Locator {
   return wsRows(page, 'ws-a').filter({
     hasNot: page.getByRole('img', { name: 'Claude', exact: true })
