@@ -528,6 +528,14 @@ export class KoloftInbox {
   rebound(oldRef: string, newKey: string): void {
     if (oldRef && oldRef !== newKey) this.d.inbox.rekeySession(oldRef, newKey)
   }
+
+  handlesPlanAgainFor(sessionId: string): boolean {
+    const prefix = `${SIGNAL_OF.approval}:${sessionId}:`
+    for (const key of this.planAskedAgain) if (key.startsWith(prefix)) return true
+    return this.d.inbox
+      .all()
+      .some((c) => isSignal(c) && c.state === 'needs-you' && c.session === sessionId && isPlan(c))
+  }
 }
 
 export function inboxFooter(card: InboxCard, lets: string[] | undefined): string {

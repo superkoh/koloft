@@ -179,7 +179,9 @@ test.describe('unexpected-exit sidebar context menu', () => {
             timeout: 15_000
           })
           .toBe(false)
-        const handed = wsRows(page, ws).filter({ hasText: /^Pick up “.+”$/ })
+        const handed = wsRows(page, ws).filter({
+          has: page.locator('.ws-tab-title', { hasText: /^Pick up “.+”$/ })
+        })
         await expect(handed).toHaveCount(1, { timeout: MESSAGE_DELIVERED_MS })
         await expect(handed).toHaveClass(/\bactive\b/)
         await expect

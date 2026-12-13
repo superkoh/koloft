@@ -47,7 +47,12 @@ export interface FullCloseTarget {
 export function fullCloseTarget(
   tab:
     | (Omit<NonNullable<Parameters<typeof closeTabIntent>[0]>, 'ended'> & {
-        ended?: { note?: string; unexpected?: boolean; overseer?: boolean }
+        ended?: {
+          note?: string
+          unexpected?: boolean
+          overseer?: boolean
+          row?: { title?: string }
+        }
         jobId?: string
         sessionId?: string
         resuming?: boolean
@@ -66,7 +71,7 @@ export function fullCloseTarget(
   return {
     tabId: tab.id,
     sessionId,
-    title: bound?.title || tab.title,
+    title: bound?.title || tab.ended?.row?.title || tab.title,
     ...(intent.kind === 'confirm' && { status: intent.status })
   }
 }

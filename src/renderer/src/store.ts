@@ -1,5 +1,11 @@
 import { BACKEND_LABEL, identityOf, sourceOf } from '@shared/sessionBackend'
-import { hasWorkbench, ipcErrorText, isSessionKind, resumeFailureMessage } from './agentUi'
+import {
+  hasWorkbench,
+  ipcErrorText,
+  isSessionKind,
+  resumeFailureMessage,
+  type SessionBackend
+} from './agentUi'
 import { create } from 'zustand'
 import { CARRY_ON } from '@core/sessionMessages'
 import type { InboxSnapshot } from '@shared/inbox'
@@ -890,11 +896,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (!at || !tab) return false
     const before = agentBeforeSessionEnded.get(id)
     const openFile = before?.openFile
-    const overseer = !!(
-      s.sessions.find((x) => x.tabId === id)?.overseer ||
-      before?.overseer ||
-      s.claimedWorkspaces.some((w) => w.workspace.path === at.wsPath)
-    )
+    const overseer = !!(s.sessions.find((x) => x.tabId === id)?.overseer || before?.overseer)
     agentBeforeSessionEnded.delete(id)
     set({
       tabs: s.tabs.map((t) =>
@@ -1541,6 +1543,23 @@ export const useActiveOpenFile = (): OpenFile | null =>
 
 export function consumeRestartExit(ptyId: string): boolean {
   return restartedPtys.delete(ptyId)
+}
+
+const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
+
+export async function launchAndAddTab(
+  launch: CreateTabOptions & { kind: SessionBackend }
+): Promise<void> {
+  const res = await window.api.terminal.create(launch)
+  if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
+  useStore.getState().addTab({
+    id: res.id,
+    kind: launch.kind,
+    title: launch.name || BACKEND_LABEL[launch.kind],
+    cwd: res.cwd,
+    alive: true,
+    launch: launchToStartAgain({ ...launch, worktree: res.worktree ?? launch.worktree }, res.cwd)
+  })
 }
 
 export function launchToStartAgain(launch: CreateTabOptions, landedIn: string): CreateTabOptions {

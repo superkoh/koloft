@@ -272,16 +272,15 @@ export class StoppedNudge {
 
   askAgain(
     tabId: string,
-    payload: ReaskPayload | { question?: string; itsOwn: boolean } = {
-      kind: 'questions',
-      itsOwn: false
-    }
+    payload: ReaskPayload = { kind: 'questions', itsOwn: false }
   ): Promise<boolean> {
-    if ('kind' in payload && payload.kind === 'plan')
+    if (payload.kind === 'plan')
       return this.tell(tabId, { ask: 'show-plan-again', plan: payload.plan })
-    const { question, itsOwn } = payload
-    const told = this.tell(tabId, { ask: 'again', ...(question && { question }) })
-    if (itsOwn) this.toldToAskItsOwnAgain.add(tabId)
+    const told = this.tell(tabId, {
+      ask: 'again',
+      ...(payload.question && { question: payload.question })
+    })
+    if (payload.itsOwn) this.toldToAskItsOwnAgain.add(tabId)
     return told
   }
 

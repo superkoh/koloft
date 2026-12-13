@@ -40,7 +40,7 @@ import type {
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
-import { launchToStartAgain, useStore, type Tab } from '../store'
+import { launchAndAddTab, useStore, type Tab } from '../store'
 import {
   askedBeforeItStopped,
   failedTurnLine,
@@ -107,7 +107,6 @@ import '../workspaceSidebar.css'
 
 const FORCE_CLOSE_FAILED_NOTICE =
   'Could not force close — the session may be running outside Koloft.'
-const HAND_OVER_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
 
 function handEndedSessionToNew(
   ended: Tab,
@@ -121,24 +120,8 @@ function handEndedSessionToNew(
   const sessionId = sess?.sessionId || ended.sessionId
   const name = `Pick up “${title}”`.slice(0, 60)
   const firstPrompt = `Pick up the work of the session “${title}”${sessionId ? ` (${sessionId})` : ''}, which stopped unexpectedly.`
-  const launch = { kind: backend, cwd: wsPath, name, firstPrompt }
-  void window.api.terminal
-    .create(launch)
-    .then((res) => {
-      if (!res.ok) throw new Error(HAND_OVER_REFUSED_NOTICE)
-      useStore.getState().addTab({
-        id: res.id,
-        kind: backend,
-        title: name,
-        cwd: res.cwd,
-        alive: true,
-        launch: launchToStartAgain(
-          { ...launch, ...(res.worktree && { worktree: res.worktree }) },
-          res.cwd
-        )
-      })
-      window.api.attention.clear(ended.id)
-    })
+  void launchAndAddTab({ kind: backend, cwd: wsPath, name, firstPrompt })
+    .then(() => window.api.attention.clear(ended.id))
     .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
 }
 

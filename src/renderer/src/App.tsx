@@ -54,6 +54,7 @@ import {
   workbenchOwnerLive,
   consumeRestartExit,
   keptTabsToClose,
+  launchAndAddTab,
   launchToStartAgain,
   conversationTabFor,
   tabForSession,
@@ -180,8 +181,6 @@ import { GLOBAL_SCOPE } from '@shared/scope'
 
 const RECENT_MAX = 3
 const CENTER_TERMINAL_MAX_COLS = 140
-
-const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
 
 const NO_WORKSPACE_NOTICE = 'No workspace yet — add one first (⇧⌘O)'
 const NO_GIT_NOTICE = 'no git repository among your workspaces — no worktrees here'
@@ -413,23 +412,9 @@ export default function App(): JSX.Element {
   )
 
   const startSession = useCallback(
-    async (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> => {
-      const launch = { kind: backend, ...opts }
-      const res = await window.api.terminal.create(launch)
-      if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
-      addTab({
-        id: res.id,
-        kind: backend,
-        title: BACKEND_LABEL[backend],
-        cwd: res.cwd,
-        alive: true,
-        launch: launchToStartAgain(
-          { ...launch, worktree: res.worktree ?? launch.worktree },
-          res.cwd
-        )
-      })
-    },
-    [addTab]
+    (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> =>
+      launchAndAddTab({ kind: backend, ...opts }),
+    []
   )
 
   const requestNew = useCallback(

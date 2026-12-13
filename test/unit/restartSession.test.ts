@@ -1413,6 +1413,21 @@ describe('restartActiveSession: resume anchor', () => {
     expect(created).toEqual([{ sessionId: 'sid-NORM', cwd: '/w' }])
 
     created = []
+    s.addTab({
+      id: 'live-1',
+      kind: 'claude',
+      title: 'Running',
+      cwd: '/w',
+      alive: true
+    })
+    s.setSessions([session('live-1', { sessionId: 'sid-LIVE', title: 'Running' })])
+    nextPty = { id: 'live-2', cwd: '/w' }
+
+    useStore.getState().restartActiveSession()
+    await settle()
+    expect(created).toEqual([{ sessionId: 'sid-LIVE', cwd: '/w' }])
+
+    created = []
     relaunched = []
     transcriptOnDisk = false
     s.addTab({
