@@ -1011,7 +1011,7 @@ esac
     })
 
     // ADR-0028
-    it('Koloft cuts its notes per tab back to the last ones once they pile up, so a message pushed out by later ones is flagged as not sent by Koloft and the newest still passes, in a Claude and a Codex tab alike', () => {
+    it('Koloft cuts its notes per tab back to the last ones once they pile up, so a message pushed out by later ones is flagged as not sent by Koloft and the newest still passes, in a Claude and a Codex tab on this Mac alike', () => {
       prompt('tabKept', 'look but do not change')
       for (let i = 0; i <= SENT_NOTES_TRIMMED_ONCE_PAST; i++)
         noteSent(regDir, 'tabKept', { id: `koloft-session-${i}` })

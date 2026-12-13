@@ -146,4 +146,4 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
   esac
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
-for t in "$@"; do set -- "$@" "$HOME/.koloft/hook-sessions/$t.discord-said"; shift; done; mkdir -p "$HOME/.koloft/hook-sessions" && tee -a "$@" >/dev/null || exit 1; for f in "$@"; do n=$(wc -l < "$f"); [ $n -gt 200 ] && tail -n 100 "$f" > "$f.$$" && mv -f "$f.$$" "$f"; done; exit 0
+for t in "$@"; do set -- "$@" "$HOME/.koloft/hook-sessions/$t.discord-said"; shift; done; mkdir -p "$HOME/.koloft/hook-sessions" && tee -a "$@" >/dev/null
