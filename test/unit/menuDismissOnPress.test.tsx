@@ -22,6 +22,9 @@ function Page() {
       <button onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
         Fold
       </button>
+      <button aria-expanded disabled>
+        More
+      </button>
       <div>Row</div>
     </>
   )
@@ -39,6 +42,18 @@ describe('a menu kept by useDismissOnOutside closes on any press outside it, bef
   it('a press on a control that stops its own press and click closes it', () => {
     render(<Page />)
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Fold' }))
+    expect(menuShown()).toBe(false)
+  })
+
+  it('a press on a disabled trigger, which gets no click, closes it', () => {
+    render(<Page />)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }))
+    expect(menuShown()).toBe(false)
+  })
+
+  it('a click with no press before it, as Enter on a button sends, still closes it', () => {
+    render(<Page />)
+    fireEvent.click(screen.getByText('Row'))
     expect(menuShown()).toBe(false)
   })
 
