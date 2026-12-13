@@ -10,6 +10,7 @@ import {
   boundSessionId,
   centerTerm,
   clickAppMenuItem,
+  nativeIdInRow,
   newSessionInWith,
   openWorktreeSession,
   runIn,
@@ -143,15 +144,6 @@ async function openChangesTyping(page: Page, agent: AgentName, line: string): Pr
     await openChanges(page, 'ws-a', agent === 'Claude' ? undefined : agent)
     await runIn(page, centerTerm(page), line)
   }
-}
-
-async function nativeIdInRow(page: Page, row: Locator): Promise<string | undefined> {
-  const tabId = await row.getAttribute('data-tab-id')
-  return page.evaluate(
-    (id) =>
-      window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.nativeSessionId),
-    tabId
-  )
 }
 
 async function relaunchWithGitLog(
