@@ -7384,10 +7384,18 @@ makes CC itself move to the named model after three tries, in the same process. 
 service's 529 body, and whether it differs per model or plan, was not seen; the one real
 529 in a transcript on this Mac (2.1.337, interactive) reads `API Error: 529 Overloaded.
 This is a server-side issue, usually temporary — try again in a moment. If it persists,
-check https://status.claude.com.` with `apiErrorType: overloaded_error`. Whether
-`--fallback-model` also moves on after a model the account lacks (404) was not run.
+check https://status.claude.com.` with `apiErrorType: overloaded_error`.
+
+A model the account lacks moves on too: `--model sonnet --effort low --fallback-model
+haiku` against a 404 `not_found_error` for sonnet answers from haiku at 0.07 s (0.4 s on
+2.1.293), one request each, and the `issue with the selected model` line is never
+printed. The effort CC hands the fallback is its own choice per model: haiku 5.5 got
+`output_config.effort`, while `--model claude-3-5-haiku-20241022 --effort max` sent
+neither `thinking` nor `output_config`. A custom endpoint whose `ANTHROPIC_DEFAULT_HAIKU_MODEL`
+is the main model makes the fallback the same model: the last table row, no refusal.
 
 Koloft dependents: `CLAUDE_ONE_SHOT` in `src/agents/claude/main/claudeCatalog.ts` passes
 `--fallback-model` with the model every account takes, unless it already runs on that
 model; Koloft's own run on that model after an at-capacity line (`src/main/assist.ts`)
-never fires for Claude.
+never fires for Claude, and its run after `issue with the selected model` (§9) is left
+for a refusal the fallback does not catch.

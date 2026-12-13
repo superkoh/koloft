@@ -45,8 +45,7 @@ export const agyOneShot: AgentOneShot = {
   // AGY§21
   saysItHasNoSuchModel: /invalid model selection/,
   // AGY§39
-  stdoutSaysItsModelIsAtCapacity:
-    /^\{"conversation_id":"[^"]*","status":"ERROR"[^\n]*reason:MODEL_CAPACITY_EXHAUSTED/m
+  stdoutSaysItsModelIsAtCapacity: /^\{[^\n]*"status":"ERROR"[^\n]*reason:MODEL_CAPACITY_EXHAUSTED/m
 }
 
 // AGY§30

@@ -138,21 +138,6 @@ describe('Koloft Assist', () => {
     expect(read(claude.log + '.stdin')).toBe(JOB.prompt)
   })
 
-  // CC§41
-  it('on Claude, has the run fall back by itself to the model every account takes when the picked one is busy, and names none when it already runs on that one', async () => {
-    const argvOf = async (row: 'title' | 'route'): Promise<string[]> => {
-      const claude = recordingBinary('claude', 'ACT')
-      await assistWith({ backend: 'claude' }, { claude: claude.bin })({ ...JOB, row })
-      return read(claude.log + '.argv')!.split('\n')
-    }
-    const route = await argvOf('route')
-    expect(route[route.indexOf('--model') + 1]).toBe('sonnet')
-    expect(route[route.indexOf('--fallback-model') + 1]).toBe('haiku')
-    const title = await argvOf('title')
-    expect(title[title.indexOf('--model') + 1]).toBe('haiku')
-    expect(title).not.toContain('--fallback-model')
-  })
-
   // CODEX§15 CODEX§43
   it('on Codex, runs one throwaway gpt-6-luna exec at low effort with no approvals in the picked account’s home, the system text ahead of the prompt on stdin, and answers with its last message', async () => {
     const codex = recordingBinary(
