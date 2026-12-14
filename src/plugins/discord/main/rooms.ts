@@ -62,6 +62,10 @@ export class Rooms {
     return (key && this.ofKey(key)) || this.unbound.get(tabId)
   }
 
+  keyOf(tabId: string): string | undefined {
+    return this.keyOfTab.get(tabId)
+  }
+
   carried(tabId: string): string | undefined {
     const room = this.ofTab(tabId)
     return room && !room.putDown ? room.threadId : undefined

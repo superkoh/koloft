@@ -708,6 +708,7 @@ export interface AttentionSubject {
   sessionId?: string
   asked?: string
   questionInFull?: string
+  planInFull?: string
   error?: string
 }
 
@@ -1126,7 +1127,9 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev'
+export type ShowCategoryShortcut = 'show-changes' | 'show-files' | 'show-web' | 'show-terminal'
+
+export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
 
 export type WindowCommand =
   'window-devtools' | 'window-zoom-in' | 'window-zoom-out' | 'window-zoom-reset'
@@ -1474,12 +1477,12 @@ export interface SessionAuxState {
   browser?: SessionBrowserState
 }
 
-export type WorkbenchTabKind = 'files' | 'web' | 'file' | 'terminal'
+export type WorkbenchTabKind = 'changes' | 'files' | 'web' | 'file' | 'terminal'
 
 export type ArtifactView = 'render' | 'diff' | 'source'
 
 export interface PersistedTab {
-  kind: Exclude<WorkbenchTabKind, 'files' | 'terminal'>
+  kind: Exclude<WorkbenchTabKind, 'changes' | 'files' | 'terminal'>
   title: string
   url?: string
   path?: string
@@ -1652,6 +1655,7 @@ export interface SessionResumeRequest {
   trustFolder?: boolean
   model?: string
   effort?: CronEffort
+  firstPrompt?: string
 }
 
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'

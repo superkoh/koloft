@@ -1,6 +1,5 @@
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
-import { ATTENTION_CHANGED, QUESTION_ASKED, SESSION_BOUND } from '@core/moment'
-import { TEXT } from './skill/text'
+import { SESSION_BOUND } from '@core/moment'
 import { CHANNELS } from './shared/ipc'
 
 export const INBOX_ROW = 'inbox-row'
@@ -10,14 +9,12 @@ export const plugin: PluginManifest = {
   formatVersion: PLUGIN_FORMAT_VERSION,
   id: 'inbox',
   name: 'Inbox',
-  does: 'The cards page, and the card a session that asks you or quit gets.',
+  does: 'The cards page for things outside your sessions that need you.',
   mandatory: true,
-  needs: ['sessions'],
-  commands: [{ verb: 'inbox' }],
-  text: TEXT,
+  needs: [],
   channels: Object.values(CHANNELS),
   moments: {
-    listens: [QUESTION_ASKED.name, SESSION_BOUND.name, ATTENTION_CHANGED.name]
+    listens: [SESSION_BOUND.name]
   },
   ui: [
     { place: 'sidebar-head', id: INBOX_ROW },

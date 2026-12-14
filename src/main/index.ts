@@ -301,7 +301,6 @@ import {
   butlersFolderClaim,
   butlersWords,
   conductorFolder,
-  DIGEST_GATHERS_MS,
   GUIDE_MOVED_NEWS,
   helperRoleOf,
   pluginsChangedNews
@@ -344,6 +343,7 @@ import {
 import type { MainIpc } from '@core/ipc'
 import type { WorktreeResource } from '@core/agent/worktreeRecords'
 import { docsWritingOn } from '@plugins/docs-writing/api'
+import type { InboxSourceHandle } from '@plugins/inbox/api'
 import {
   NUDGED_AFTER_QUIET_MS,
   ONLY_WAITING_CHECKED_EVERY_MS,
@@ -467,7 +467,7 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, askOnScreenOf } = askWiring({
   runtime: () => runtime,
   agents: () => sessionBackends
 })
@@ -482,7 +482,6 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
   localFile,
   changed: () => pushToSessions.sessions(onSessionsChanged())
 }
-const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
@@ -524,7 +523,6 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     ptyMgr.wakeReady(tabId)
   },
   exited: (tabId, subject) => {
-    if (subject.sessionId) sessionsEndedThisRun.add(subject.sessionId)
     attention.onExited(tabId, subject)
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
@@ -953,7 +951,8 @@ function followItsAsk(tabId: string): void {
     {
       ...attentionSubjectOf(tabId),
       asked: askingOf(tabId),
-      questionInFull: questionInFullOf(tabId)
+      questionInFull: questionInFullOf(tabId),
+      planInFull: planInFullOf(tabId)
     },
     whetherItAsksTheQuestionOfANudge(tabId)
   )
@@ -1003,14 +1002,28 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       status === 'working' ||
       status === 'approval' ||
       !attention.asksAgainOnceOpened(tabId) ||
+      sessionCommand.aMessageIsOnItsWay(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
     if (notNow) return
-    if (await nudge.askAgain(tabId, attention.questionToAskAgain(tabId)))
-      attention.askedAgain(tabId)
+    const reask = attention.questionToAskAgain(tabId)
+    if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
   }
+}
+
+async function sendFirstPromptAfterResume(tabId: string, prompt: string): Promise<void> {
+  const startedAt = Date.now()
+  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
+  if (attention.outlivesKoloft(tabId) || !ptyMgr.get(tabId)?.alive) return
+  if (
+    runtime.statusOf(tabId) === 'approval' ||
+    slashDeps.ownerHasUnsentWords(tabId) ||
+    (promptSentAt.get(tabId) ?? 0) >= startedAt
+  )
+    return
+  await sessionCommand.tellFromKoloft(tabId, prompt)
 }
 function pagesWaitOnTheOwner(tabIds: string[]): void {
   const changed = new Set([...tabsWithAPageWaiting, ...tabIds])
@@ -1330,14 +1343,13 @@ type RunLeftovers = Awaited<ReturnType<CronRunnerDeps['runLeftovers']>>
 let cronRunner: ReturnType<typeof buildCronRunner> | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
-type AwayDigest = ReturnType<typeof buildDigest>
 let butler: Butler | null = null
 let discordBinding: ReturnType<typeof buildDiscordBinding> | null = null
 let discordLink: ReturnType<typeof buildDiscordLink> | null = null
 let discordRelay: ReturnType<typeof buildDiscordRelay> | null = null
 let handOver: ReturnType<typeof buildHandOver> | null = null
 let sessionAsks: ReturnType<typeof buildSessionAsks> | null = null
-let awayDigest: AwayDigest | null = null
+let awayRooms: ReturnType<typeof buildAwayRooms> | null = null
 let rooms: ReturnType<typeof buildRooms> | null = null
 let instructionCards: ReturnType<typeof buildInstructionCards> | null = null
 type SecretAsks = ReturnType<typeof buildSecretAsks>
@@ -1784,13 +1796,18 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   return listed
 }
 
+let koloftInboxCards: InboxSourceHandle | null = null
+
 function tellANewDefaultModel(backend: BackendId, models: ListedModel[]): void {
   try {
     const seen = loadSettings().defaultModelsSeen
     const after = afterAModelListRead(backend, seen[backend], models)
     if (!after) return
+    if (after.card) {
+      if (!koloftInboxCards) return
+      koloftInboxCards.post(after.card)
+    }
     commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
-    if (after.card) koloftInbox.postCard(after.card)
   } catch (error) {
     console.error('[koloft] could not tell a new default model:', error)
   }
@@ -1898,6 +1915,9 @@ const sessionDeps: SessionVerbDeps = {
   pinnedWorkspaces: () => workspaceMgr?.pinnedPaths() ?? [],
   peerNames: () => sessionBackends.peerNames(),
   turnedOff: turnedOffNow,
+  sessionMethods: () => loadSettings().sessionMethods,
+  noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
+  installedBackends,
   launch: async (options) => {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
@@ -1965,72 +1985,17 @@ const sessionDeps: SessionVerbDeps = {
   ownersWords: (said) => withoutTheRelayTag(said)
 }
 
-const inboxCards: PluginStartDeps['inbox']['cards'] = {
+const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
-  sendFrom: (sender, ref, text, toItsOwnSession) =>
-    sessionCommand.sendFrom(sender, ref, text, toItsOwnSession),
-  startSession: async (spec, card, onReply) => {
-    const started = await sessionCommand.startForReply(
-      card.session ?? undefined,
-      spec,
-      ownersPermission(),
-      onReply
-    )
-    const bound = started.session && sessionOfTab(started.session)?.sessionId
-    return bound ? { ...started, session: bound } : started
+  startSession: async (request) => {
+    const started = await sessionCommand.startFromInbox(request, ownersPermission())
+    if (!started.ok) return started
+    const bound = sessionOfTab(started.sessionRef)?.sessionId
+    return bound ? { ...started, sessionRef: bound } : started
   },
-  quitting: () => quitCommitted
-}
-
-function liveSessionOf(ref: string): SessionInfo | undefined {
-  return allSessions().find((s) => s.alive && (s.tabId === ref || s.sessionId === ref))
-}
-
-type AskedSession = NonNullable<ReturnType<PluginStartDeps['inbox']['koloft']['sessionOfTab']>>
-
-function inboxSessionOfTab(tabId: string): AskedSession | undefined {
-  const s = sessionOfTab(tabId)
-  if (!s?.sessionId) return undefined
-  const ws = sessionBackends.workspaceOfTab(tabId)
-  return askedSession(s.sessionId, s.title, s.backendId, ws, ws && parseRemoteKey(ws)?.host)
-}
-
-function inboxSessionOfEndedTab(tabId: string): AskedSession | undefined {
-  const ended = attention.list().find((m) => m.tabId === tabId && m.kind === 'exited')
-  if (!ended?.sessionId || !sessionsEndedThisRun.has(ended.sessionId)) return undefined
-  const ws = workspaceMgr?.workspaceOf(ended.sessionId)
-  const identity = identityOf(ended.sessionId)
-  if (!identity) return undefined
-  const { backendId, sourceId } = identity
-  const machine = (ws && parseRemoteKey(ws)?.host) ?? (sourceId === 'local' ? undefined : sourceId)
-  return askedSession(ended.sessionId, ended.title, backendId, ws, machine)
-}
-
-function askedSession(
-  sessionId: string,
-  title: string | undefined,
-  backend: BackendId,
-  ws: string | undefined,
-  machine: string | undefined
-): AskedSession {
-  return {
-    sessionId,
-    title: shownTitle(title) ?? BACKEND_LABEL[backend],
-    backend,
-    workspace: ws ? scopeName(ws) : undefined,
-    machine
-  }
-}
-
-const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
-  marks: () => attention.list(),
-  sessionOfTab: (tabId) => inboxSessionOfTab(tabId) ?? inboxSessionOfEndedTab(tabId),
-  liveTabOf: (ref) => {
-    const s = liveSessionOf(ref)
-    return s && { tabId: s.tabId, backend: s.backendId }
-  },
-  pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
+  notifyHighCard: () => {},
+  quitting: () => quitCommitted,
+  toast: (text) => sendToRenderer(CH.toast.show, text)
 }
 
 async function answerSession(
@@ -2774,7 +2739,6 @@ app.whenReady().then(() => {
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     tabLifecycle.emit('exit', exit)
-    touchedAt.delete(e.id)
     if (!restarting) {
       earlierTabIds.delete(e.id)
       carriedAgentStart.delete(e.id)
@@ -3104,10 +3068,7 @@ app.whenReady().then(() => {
   sessionAsks = asks
   asks.listen({
     asksChanged: followItsAsk,
-    asked: (tabId) => {
-      followItsAsk(tabId)
-      koloftInbox.asked(tabId)
-    }
+    asked: followItsAsk
   })
   const ownerWaits = { waitsOnTheOwner: followItsAsk, ownerAnswered: followItsAsk }
   const secrets = buildSecretAsks({ owner: ownerWaits })
@@ -3243,38 +3204,21 @@ app.whenReady().then(() => {
     attachmentsDir
   })
   asks.watchAsks()
-  awayDigest = buildDigest({
+  const awayRoomsNow = buildAwayRooms({
     away: ownerAway,
     lastHandsAt: () => presence.lastHandsAt(),
-    reachable: () => discordConnected() && !!bindingNow.channel(),
     marks: () => attention.list(),
-    butlerSide,
-    inRoom: (tabId) => !!roomOfTab(tabId),
+    asksInItsOwnDialog: (tabId) => runtime.statusOf(tabId) === 'approval',
     askCardOnDiscord: (tabId) => {
       if (runtime.statusOf(tabId) === 'approval') return undefined
       return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
     },
-    touchedBeforeLeaving: () => touchedBefore(presence.lastHandsAt()),
-    aboutToAsk: (tabId) => nudge.willNudge(tabId),
-    sessionOf: (mark) => {
-      const s = sessionOfTab(mark.tabId)
-      const workspace = sessionBackends.workspaceOfTab(mark.tabId)
-      return {
-        title: s?.title ?? mark.title,
-        sessionId: s?.sessionId ?? mark.sessionId,
-        workspace: workspace && path.basename(workspace)
-      }
-    },
-    butlerBusy: () => {
-      const tab = butlerNow.liveTab()
-      return handOverNow.delivering(BUTLER_RECIPIENT) || (!!tab && !asks.takesCommand(tab))
-    },
-    tell: (text) => handOverNow.tell(butlerRecipient(), text, discordMarks('quiet')),
+    nameOf: (mark) => sessionOfTab(mark.tabId)?.title ?? mark.title ?? 'A session',
     now: Date.now,
-    gatherMs: cronTestMs('KOLOFT_AWAY_DIGEST_MS', DIGEST_GATHERS_MS)
+    lookedAgainAfterMs: (unlessATestSaysSo) => cronTestMs('KOLOFT_AWAY_LOOK_MS', unlessATestSaysSo)
   })
-  const digest = awayDigest
-  setInterval(() => digest.marked(), AWAY_CHECKED_EVERY_MS).unref()
+  awayRooms = awayRoomsNow
+  setInterval(() => awayRoomsNow.marked(), AWAY_CHECKED_EVERY_MS).unref()
   setInterval(
     () => nudge.check(),
     nudgeDeps.quietMs / QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE
@@ -3459,6 +3403,11 @@ app.whenReady().then(() => {
       if (hiddenByClose) return
       sendToRenderer(CH.shortcut.browser, cmd)
     },
+    (cmd, from) => {
+      if (pageRouting.keptBySignInWindow(from, 'acts-on-the-app')) return
+      if (hiddenByClose) return
+      sendToRenderer(CH.shortcut.workbench, cmd)
+    },
     loadSettings().keepAwake
   )
   applyKeepAwake(loadSettings().keepAwake)
@@ -3470,7 +3419,7 @@ app.whenReady().then(() => {
   powerMonitor.on('unlock-screen', requestWebglRepair)
   powerMonitor.on('lock-screen', () => {
     presence.screenLocked()
-    awayDigest?.marked()
+    awayRooms?.marked()
     discordRelay?.checkHeld()
     instructionCards?.checkHeld()
   })
@@ -3967,7 +3916,6 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 function archiveSession(id: string): boolean {
   const archived = sessionBackends.archive(id)
   if (archived) {
-    koloftInbox.sessionGone(id, 'Its session was deleted')
     attention.clearSession(id)
     nudge.forgetSession(id)
     startedSessions.forget(id)
@@ -4093,14 +4041,15 @@ async function endAndRemove(
   tell: (text: string) => void
 ): Promise<boolean> {
   const tabId = target.tabId ?? sleepers.tabOf(target.sessionId)
+  const liveTabId = tabId && (ptyMgr.get(tabId)?.alive || sleepers.has(tabId)) ? tabId : undefined
   const machine = parseRemoteKey(info.treeRoot)?.host
-  const runningWithNoTabOn = tabId
+  const runningWithNoTabOn = liveTabId
     ? undefined
     : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
-  const koloftEndsIt = !!tabId || !!runningWithNoTabOn
-  if (tabId) {
-    sendToRenderer(CH.tab.killedByMain, tabId)
-    await killTabPty(tabId)
+  const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
+  if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
+  if (liveTabId) {
+    await killTabPty(liveTabId)
   } else if (runningWithNoTabOn) {
     sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
@@ -4520,7 +4469,6 @@ function askUnreadablySoon(tabId: string): void {
     discordRelay?.asksUnreadably(tabId)
 }
 
-const touchedAt = new Map<string, number>()
 const keyPressedAt = new Map<string, number>()
 const enterPressedAt = new Map<string, number>()
 const wordsTypedAt = new Map<string, number>()
@@ -4550,21 +4498,10 @@ function ownerTouchedSince(tabId: string, at: number): boolean {
   const touched = ownerTouchedAt.get(tabId)
   return touched !== undefined && touched >= at && touched > (promptSentAt.get(tabId) ?? 0)
 }
-const TOUCHED_BEFORE_LEAVING_WITHIN_MS = 30 * 60_000
 
 function ownerTouched(tabId: string): void {
   if (!backendIdOf(ptyMgr.get(tabId)?.kind)) return
-  touchedAt.set(tabId, Date.now())
   rooms?.handsOn(tabId)
-}
-
-function touchedBefore(left: number): string[] {
-  return [...touchedAt].flatMap(([tabId, at]) => {
-    const title = ptyMgr.get(tabId)?.alive && sessionOfTab(tabId)?.title
-    return title && at >= left - TOUCHED_BEFORE_LEAVING_WITHIN_MS && !butlerSide(tabId)
-      ? [title]
-      : []
-  })
 }
 
 function rowOfKey(key: string | undefined): SessionRow | undefined {
@@ -4884,7 +4821,7 @@ function registerIpc(): void {
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
     sessionCommand.tabMoved(oldTabId, newTabId)
-    koloftInbox.rebound(oldTabId, newTabId)
+    rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)
     webPages.tabMoved(oldTabId, newTabId)
     secretAsks?.rehome(oldTabId, newTabId)
@@ -5353,6 +5290,8 @@ const startedPlugins: PluginsStarted = startPlugins(
         ports: sessionPorts,
         search: (searchId, term) => sessionSearch.start(searchId, term),
         attention: () => attention.list(),
+        clearAttention: (tabId) => attention.clear(tabId),
+        afterResumeFirstPrompt: (tabId, prompt) => void sendFirstPromptAfterResume(tabId, prompt),
         pagesWaiting: pagesWaitOnTheOwner,
         lookedAt: (tabId) => {
           uiActiveTabId = tabId
@@ -5449,11 +5388,7 @@ const startedPlugins: PluginsStarted = startPlugins(
     'browser-control': { cdpOps: browserControlOps },
     butler: {
       helperRole: () => helperRoleOf(loadSettings().butler),
-      eachTurn: {
-        tookTheTurn: (tabId) => startedPlugins.sessions.tookTheTurn(tabId),
-        startedByANudge: (tabId) => nudge.inANudgedTurn(tabId),
-        butlerTabChanged: syncAnswerable
-      },
+      eachTurn: { butlerTabChanged: syncAnswerable },
       channels: {
         open: () => butler?.open() ?? Promise.resolve({ ok: false, error: STILL_STARTING }),
         startFresh: () =>
@@ -5465,11 +5400,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         }
       }
     },
-    inbox: {
-      cards: inboxCards,
-      koloft: inboxKoloft,
-      toast: (text) => sendToRenderer(CH.toast.show, text)
-    },
+    inbox: inboxDeps,
     'scheduled-tasks': {
       command: cronCommand,
       channels: {
@@ -5536,6 +5467,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       findRow: (ref) => findSessionRow(sessionDeps, ref),
       backendOf: (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind),
       nameOf: (tabId, backend) => sessionOfTab(tabId)?.title || `${BACKEND_LABEL[backend]} session`,
+      workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
       turns: (key, n) => sessionBackends.turns(key, n),
       status: (tabId) => runtime.statusOf(tabId),
       asksTheOwner,
@@ -5632,7 +5564,8 @@ const {
   sessionsChangedIn
 } = startedPlugins.sessions
 const { TODO_NEWS } = startedPlugins.todo
-const { koloftInbox, flushInbox } = startedPlugins.inbox
+const { service: inboxService, rekeySessionLink, flushInbox } = startedPlugins.inbox
+koloftInboxCards = startedPlugins.sessions.connectInbox(inboxService)
 const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugins['scheduled-tasks']
 const {
   buildAsks: buildSecretAsks,
@@ -5640,7 +5573,7 @@ const {
   writeAgentToolsSudoShims,
   sudoShimFilesForTheMachine
 } = startedPlugins.passwords
-const { buildButler, buildDigest } = startedPlugins.butler
+const { buildButler } = startedPlugins.butler
 const {
   channels: {
     roomOf: roomOfTab,
@@ -5651,6 +5584,7 @@ const {
   buildDiscordBinding,
   buildDiscordLink,
   buildRooms,
+  buildAwayRooms,
   buildOldThreads,
   buildButlerTyping,
   buildAskButtons,

@@ -7,7 +7,7 @@ import {
   centerTerm,
   gitCommitAll,
   gitInit,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   layoutOnDisk,
   openMenu,
   runIn,
@@ -27,7 +27,6 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  pinnedTab,
   tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
@@ -35,9 +34,12 @@ import {
   WORKBENCH,
   browseRow,
   openInBrowse,
+  railButton,
   rowMenuItems,
   sessionWorkbenchOnDisk,
   showBrowse,
+  showCategory,
+  shownCategory,
   wbActiveTab,
   wbFrozenTabs,
   wbTabByTitle,
@@ -45,8 +47,6 @@ import {
   writeLegacyV2Layout
 } from './helpers/workbench'
 import { startEchoServer } from './helpers/fixtureServer'
-
-const FILES_LABEL = 'Files'
 
 const LATE_RELOAD_GRACE_MS = 5000
 
@@ -262,16 +262,17 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       await showWorkbench(page)
       await browseTo(page, srv.url('/a'), 'Page A')
       await browseTo(page, srv.url('/b'), 'Page B')
-      expect(await wbTabTitles(page)).toEqual([FILES_LABEL, 'Page A', 'Page B'])
+      expect(await wbTabTitles(page)).toEqual(['Page A', 'Page B'])
 
-      await pinnedTab(page).click()
+      await railButton(page, 'files').click()
       await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
       await expect(page.locator(BROWSER.addressField)).toHaveCount(0)
 
-      await wbTabByTitle(page, 'Page B').click()
+      await railButton(page, 'web').click()
       await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('web')
+      await expect(wbActiveTab(page).locator(BROWSER.tabLabel)).toHaveText('Page B')
 
-      expect(await wbTabTitles(page)).toEqual([FILES_LABEL, 'Page A', 'Page B'])
+      expect(await wbTabTitles(page)).toEqual(['Page A', 'Page B'])
     } finally {
       await srv.close()
     }
@@ -299,9 +300,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await rowA.click()
       await expect(rowA).toHaveClass(/\bactive\b/, { timeout: 20_000 })
-      await expect
-        .poll(() => wbTabTitles(page), { timeout: 20_000 })
-        .toEqual([FILES_LABEL, 'Page A', 'Page B'])
+      await expect.poll(() => wbTabTitles(page), { timeout: 20_000 }).toEqual(['Page A', 'Page B'])
       await showWorkbench(page)
 
       await expect(wbActiveTab(page).locator(BROWSER.tabLabel)).toHaveText('Page A')
@@ -349,7 +348,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
         .not.toBe('')
 
       await showWorkbench(page)
-      expect(await wbTabTitles(page)).toEqual([FILES_LABEL, 'Page A', 'Page B'])
+      expect(await wbTabTitles(page)).toEqual(['Page A', 'Page B'])
 
       await page.waitForTimeout(LATE_RELOAD_GRACE_MS)
       expect(srv.count('/a')).toBe(1)
@@ -390,12 +389,16 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       })
       await showWorkbench(page)
 
-      await expect
-        .poll(() => wbTabTitles(page), { timeout: 20_000 })
-        .toEqual([FILES_LABEL, 'Page A', 'Page B'])
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await page.waitForTimeout(LATE_RELOAD_GRACE_MS)
       expect(srv.count('/a')).toBe(loadsOfA)
       expect(srv.count('/b')).toBe(loadsOfB)
+
+      await showCategory(page, 'web')
+      await expect.poll(() => wbTabTitles(page), { timeout: 20_000 }).toEqual(['Page A', 'Page B'])
+      await expect(wbActiveTab(page).locator(BROWSER.tabLabel)).toHaveText('Page B')
+      await expect.poll(() => srv.count('/b'), { timeout: 30_000 }).toBeGreaterThan(loadsOfB)
+      expect(srv.count('/a')).toBe(loadsOfA)
       await expect(wbFrozenTabs(page)).toHaveCount(0, { timeout: 20_000 })
 
       await wbTabByTitle(page, 'Page A').click()
@@ -442,8 +445,14 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
           timeout: 60_000
         })
         await showWorkbench(page2)
-        expect(await wbTabTitles(page2)).toEqual([FILES_LABEL, 'Page A', 'Page B'])
+        await expect.poll(() => shownCategory(page2), { timeout: 20_000 }).toBe('changes')
         expect(srv.count()).toBe(0)
+
+        await showCategory(page2, 'web')
+        await expect
+          .poll(() => wbTabTitles(page2), { timeout: 20_000 })
+          .toEqual(['Page A', 'Page B'])
+        expect(srv.count('/a')).toBe(0)
       } finally {
         await app2.close().catch(() => {})
       }
@@ -481,7 +490,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       const row = wsRows(page, 'ws-a').first()
       process.kill(call.pid, 'SIGHUP')
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
-      await landsOnTheButler(page)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
       await openMenu(page, row)
       await page.locator('.menu .mi', { hasText: 'Remove from list' }).click()
       await expect(row).toHaveCount(0, { timeout: 30_000 })

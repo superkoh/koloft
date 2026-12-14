@@ -30,7 +30,7 @@ import {
   tabByTitle,
   typeAfterThePick
 } from './helpers/browser'
-import { claudePrompts } from './helpers/workbench'
+import { claudePrompts, showCategory } from './helpers/workbench'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 
 let server: FixtureServer
@@ -81,6 +81,7 @@ async function agentOpens(
   const agentPage = await browser.contexts()[0].newPage()
   await agentPage.goto(url)
   const guest = await guestByUrl(app, url)
+  await showCategory(page, 'web')
   await tabByTitle(page, title).click()
   return { browser, agentPage, guest }
 }

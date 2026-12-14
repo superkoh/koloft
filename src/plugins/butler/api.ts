@@ -6,7 +6,6 @@ export {
   pluginsChangedNews
 } from './prompts/role'
 export { butlersFolderClaim, conductorFolder } from './main/folder'
-export { DIGEST_GATHERS_MS, quoteOf } from './main/awayDigest'
 export type { OldConversationNews } from './shared/types'
 export { butlersBlock } from './main/instructionsBlock'
 export { butlersWords } from './main/sessionHooks'

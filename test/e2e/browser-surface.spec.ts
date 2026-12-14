@@ -14,7 +14,7 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  pinnedTab,
+  changesButton,
   readExternalOpens,
   readOpenCalls,
   typeInAddressBar
@@ -300,7 +300,7 @@ test.describe('Workbench web tabs: address bar and history, back/forward, reload
     await sessionWithWorkbench(page, env)
 
     await expect(openTabs(page)).toHaveCount(0)
-    await expect(pinnedTab(page)).toHaveClass(/\bon\b/)
+    await expect(changesButton(page)).toHaveClass(/\bon\b/)
 
     await newWebTab(page)
 
@@ -401,7 +401,6 @@ test.describe('Workbench web tabs: address bar and history, back/forward, reload
 
       await expect(openTabs(page)).toHaveCount(8)
       await expect(wbTabByTitle(page, 'T1')).toHaveCount(1)
-      await expect(pinnedTab(page)).toHaveCount(1)
     } finally {
       await server.close()
     }

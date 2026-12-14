@@ -29,7 +29,7 @@ import {
   waitBooted,
   wsRows
 } from './helpers/p1'
-import { newWebTab, openBrowser } from './helpers/browser'
+import { changesButton, newWebTab, openBrowser } from './helpers/browser'
 import { closeSettings, openSettings } from './helpers/extensions'
 import {
   FAILED_LOG,
@@ -42,7 +42,9 @@ import {
   WORKBENCH,
   claudePrompts,
   expectOnePromptFromTheChecks,
+  railButton,
   sendFailingChecks,
+  shownCategory,
   waitPanelAttached,
   wbTabs
 } from './helpers/workbench'
@@ -53,6 +55,8 @@ const PR_URL = `${REPO_URL}/pull/265`
 const PULLS_URL = `${REPO_URL}/pulls`
 
 const NOT_A_GITHUB_WORKSPACE = 'ws-b'
+
+const PINNED_CHANGES_AND_FILES_TABS_AHEAD_OF_WEB_TABS = 2
 
 const ONE_PASSING: FakeGhCheck[] = [
   { name: 'check', bucket: 'pass', link: `${REPO_URL}/actions/runs/1/job/2`, workflow: 'CI' }
@@ -116,14 +120,14 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     test.setTimeout(240_000)
     const started = await startWithGithub(env, NOT_A_GITHUB_WORKSPACE)
     try {
-      await expect(wbTabs(started.page).first()).toBeVisible({ timeout: 20_000 })
+      await expect(railButton(started.page, 'changes')).toBeVisible({ timeout: 20_000 })
       await expect(ghButton(started.page)).toHaveCount(0)
     } finally {
       await started.app.close().catch(() => {})
     }
   })
 
-  test('G2: a GitHub project gets a button between the branch button and the divider', async ({
+  test('G2: a GitHub project gets a button at the foot of the Workbench rail, below the branch button and the category buttons', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -132,14 +136,16 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     try {
       const gh = ghButton(page)
       await expect(gh).toBeVisible({ timeout: 30_000 })
-      await expect(gh).toHaveText('#265')
       await expect(gh).toHaveAttribute('aria-label', /Open pull request #265/)
+      await expect(gh).toHaveAttribute('title', /Open pull request #265/)
       await expect(page.locator('.wb-git')).toBeVisible({ timeout: 30_000 })
 
       const order = await page
-        .locator(`${WORKBENCH.tabStrip} .wb-pin > *`)
+        .locator(`${WORKBENCH.rail} > *`)
         .evaluateAll((els) => els.map((e) => e.className.split(/\s+/)[0]))
-      expect(order.slice(0, 3)).toEqual(['wb-tab', 'wb-git', 'wb-gh'])
+      const gap = order.indexOf('wb-rail-gap')
+      expect(new Set(order.slice(0, gap))).toEqual(new Set(['wb-rb']))
+      expect(order.slice(gap, gap + 3)).toEqual(['wb-rail-gap', 'wb-git', 'wb-gh'])
       await snap(page, 'G2-github-button')
     } finally {
       await a.close().catch(() => {})
@@ -153,16 +159,22 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const { app: a, page } = await startWithGithub(env)
     try {
       await expect(ghButton(page)).toBeVisible({ timeout: 30_000 })
+      expect(await shownCategory(page)).toBe('changes')
+      await expect(wbTabs(page)).toHaveCount(0)
+
+      await ghButton(page).click()
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
+      await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
+      await expect.poll(() => tabTargets(page)).toEqual([PR_URL])
+      await expect(wbTabs(page).first()).toHaveClass(/\bon\b/)
+
+      await changesButton(page).click()
+      await expect.poll(() => shownCategory(page)).toBe('changes')
+      await ghButton(page).click()
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
       await expect(wbTabs(page)).toHaveCount(1)
-
-      await ghButton(page).click()
-      await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
-      await expect.poll(() => tabTargets(page)).toContain(PR_URL)
-      await expect(wbTabs(page).nth(1)).toHaveClass(/\bon\b/)
-
-      await ghButton(page).click()
-      await expect(wbTabs(page)).toHaveCount(2)
-      await expect(wbTabs(page).nth(1)).toHaveClass(/\bon\b/)
+      await expect.poll(() => tabTargets(page)).toEqual([PR_URL])
+      await expect(wbTabs(page).first()).toHaveClass(/\bon\b/)
     } finally {
       await a.close().catch(() => {})
     }
@@ -189,49 +201,57 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
       ])
 
       await menu.locator('.mi', { hasText: 'Open pull requests' }).click()
-      await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
+      await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
       await expect.poll(() => tabTargets(page)).toContain(PULLS_URL)
 
       await ghButton(page).click({ button: 'right' })
       await page.locator('.wb-ghmenu .mi', { hasText: 'Open repository' }).click()
-      await expect(wbTabs(page)).toHaveCount(3, { timeout: 20_000 })
+      await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
       await expect.poll(() => tabTargets(page)).toContain(REPO_URL)
     } finally {
       await a.close().catch(() => {})
     }
   })
 
-  test('G6: the button stays at the left edge when the strip scrolls, and tab drop indexes stay model positions', async ({
+  test('G6: the button stays put in the rail, outside the strip, when the strip scrolls, and tab drop indexes stay model positions', async ({
     env
   }) => {
     test.setTimeout(240_000)
     const { app: a, page } = await startWithGithub(env)
     try {
       await expect(ghButton(page)).toBeVisible({ timeout: 30_000 })
-      for (let i = 0; i < 8; i++) await newWebTab(page)
-      await expect(wbTabs(page)).toHaveCount(9, { timeout: 20_000 })
+      const webTabs = 8
+      for (let i = 0; i < webTabs; i++) await newWebTab(page)
+      await expect(wbTabs(page)).toHaveCount(webTabs, { timeout: 20_000 })
 
       expect(
         await wbTabs(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-drop-index')))
-      ).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8'])
+      ).toEqual(
+        Array.from({ length: webTabs }, (_, i) =>
+          String(PINNED_CHANGES_AND_FILES_TABS_AHEAD_OF_WEB_TABS + i)
+        )
+      )
 
       const strip = page.locator(WORKBENCH.tabStrip)
+      await expect(strip.locator('.wb-gh')).toHaveCount(0)
+      await expect(page.locator(`${WORKBENCH.rail} .wb-gh`)).toHaveCount(1)
       await expect
         .poll(() => strip.evaluate((el) => el.scrollWidth - el.clientWidth))
         .toBeGreaterThan(0)
+      const ghBefore = await ghButton(page).boundingBox()
       await strip.evaluate((el) => {
         el.scrollLeft = el.scrollWidth
       })
+      await expect.poll(() => strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
 
-      const [stripBox, ghBox, filesBox] = await Promise.all([
+      const [stripBox, ghBox] = await Promise.all([
         strip.boundingBox(),
-        ghButton(page).boundingBox(),
-        wbTabs(page).first().boundingBox()
+        ghButton(page).boundingBox()
       ])
       expect(ghBox).not.toBeNull()
-      expect(ghBox!.x).toBeGreaterThanOrEqual(stripBox!.x)
-      expect(ghBox!.x).toBeLessThan(stripBox!.x + 160)
-      expect(filesBox!.x).toBeGreaterThanOrEqual(stripBox!.x)
+      expect(ghBox).toEqual(ghBefore)
+      expect(ghBox!.x + ghBox!.width).toBeLessThanOrEqual(stripBox!.x)
     } finally {
       await a.close().catch(() => {})
     }
@@ -244,14 +264,16 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const { app: a, page } = await startWithGithub(env)
     try {
       await expect(ghButton(page)).toBeVisible({ timeout: 30_000 })
-      await expect(wbTabs(page)).toHaveCount(1)
+      await expect(wbTabs(page)).toHaveCount(0)
 
       await ghButton(page).click()
-      await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
+      await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
+      expect(await shownCategory(page)).toBe('web')
 
       await ghButton(page).focus()
       await sendShortcut(a, 'shortcut:close-tab')
-      await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
+      await expect(wbTabs(page)).toHaveCount(0)
       await expect(ghButton(page)).toBeVisible()
       await expect(ghButton(page)).not.toHaveAttribute('draggable', 'true')
     } finally {
@@ -267,17 +289,23 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
       [wtDir]: { owner: 'acme', repo: 'widgets', branch: 'wt271', pr: 412 }
     })
     try {
-      await expect(ghButton(page)).toHaveText('#265', { timeout: 30_000 })
+      await expect(ghButton(page)).toHaveAttribute('aria-label', /pull request #265\b/, {
+        timeout: 30_000
+      })
 
       await runIn(page, centerTerm(page), '/enter-worktree wt271')
-      await expect(ghButton(page)).toHaveText('#412', { timeout: 60_000 })
+      await expect(ghButton(page)).toHaveAttribute('aria-label', /pull request #412\b/, {
+        timeout: 60_000
+      })
       await ghButton(page).click()
       await expect
         .poll(() => tabTargets(page), { timeout: 20_000 })
         .toContain('https://github.com/acme/widgets/pull/412')
 
       await runIn(page, centerTerm(page), '/exit-worktree')
-      await expect(ghButton(page)).toHaveText('#265', { timeout: 60_000 })
+      await expect(ghButton(page)).toHaveAttribute('aria-label', /pull request #265\b/, {
+        timeout: 60_000
+      })
     } finally {
       await app.close().catch(() => {})
     }

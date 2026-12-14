@@ -7,7 +7,14 @@ import { installCodex, seedSettings, setGithubFixture } from './helpers/env'
 import { hostResolverSwitch } from './helpers/fixtureServer'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { gitInit, gitMark, openGitPanel, snap, startSessionIn, wsRows } from './helpers/p1'
-import { WELCOME_PAGE, wbActiveTab, wbTabs, workbenchPanel } from './helpers/workbench'
+import {
+  WELCOME_PAGE,
+  showCategory,
+  shownCategory,
+  wbActiveTab,
+  wbTabs,
+  workbenchPanel
+} from './helpers/workbench'
 import {
   addRemoteWorkspace,
   installFakeRemote,
@@ -202,13 +209,14 @@ test.describe('Workspace GitHub counts · the counts open their lists in the wor
 
       await gitMark(page, 'repo').locator('.ws-gh > button').nth(1).click()
       await expect.poll(() => tabTargets(page)).toContain(PULLS_URL)
-      await expect(wbTabs(page)).toHaveCount(3)
+      expect(await shownCategory(page)).toBe('web')
+      await expect(wbTabs(page)).toHaveCount(2)
       await page.mouse.move(1, 1)
       await listRows(await openGitPanel(page, 'repo'))
         .first()
         .click()
       await expect(wbActiveTab(page)).toHaveAttribute('title', ISSUES_URL)
-      await expect(wbTabs(page)).toHaveCount(3)
+      await expect(wbTabs(page)).toHaveCount(2)
       await snap(page, 'T-GH-08-workspace-workbench')
 
       await quitAndClose(app)
@@ -216,7 +224,8 @@ test.describe('Workspace GitHub counts · the counts open their lists in the wor
       app = second.app
       await second.page.locator('.ws-head', { hasText: 'repo' }).click()
       await expect(workbenchPanel(second.page)).toBeVisible({ timeout: 20_000 })
-      await expect(wbTabs(second.page)).toHaveCount(3)
+      await showCategory(second.page, 'web')
+      await expect(wbTabs(second.page)).toHaveCount(2)
       await expect
         .poll(() => tabTargets(second.page))
         .toEqual(expect.arrayContaining([ISSUES_URL, PULLS_URL]))
