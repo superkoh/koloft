@@ -116,8 +116,10 @@ exec env HOME="$D/machine" "$D/bin/fish" -c "$last"
 const SSH_LINK_BROKE_EXIT = 255
 const COMMAND_NOT_FOUND_EXIT = 127
 
+const A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN = { timeout: 10_000 }
+
 const callsReach = (r: Remote, n: number): Promise<void> =>
-  vi.waitFor(() => expect(r.calls()).toBe(n))
+  vi.waitFor(() => expect(r.calls()).toBe(n), A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN)
 
 const koloft = (r: Remote, ...rest: string[]): string =>
   path.join(r.machineHome, '.koloft', ...rest)
@@ -376,8 +378,9 @@ describe('U-LINE-*: the launch line', () => {
       r.fail(4, 3)
       expect(typeLine(r, st.line()).status).toBe(3)
       await callsReach(r, 5)
-      await vi.waitFor(() =>
-        expect(left.filter((n) => !fs.existsSync(path.join(tabs, n)))).toEqual(gone)
+      await vi.waitFor(
+        () => expect(left.filter((n) => !fs.existsSync(path.join(tabs, n)))).toEqual(gone),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
       )
       expect(fs.existsSync(path.join(tabs, 'T.sh'))).toBe(true)
     }
@@ -493,7 +496,10 @@ describe('the Workbench shell of a remote session', () => {
       stdio: 'ignore'
     })
     try {
-      await vi.waitFor(() => expect(fs.existsSync(runs)).toBe(true))
+      await vi.waitFor(
+        () => expect(fs.existsSync(runs)).toBe(true),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       typeLine(r, shellLine(r))
     } finally {
       process.kill(-stillRunning.pid!)
@@ -599,7 +605,10 @@ describe('the Workbench shell of a remote session', () => {
       { argv0: 'tmux', detached: true, stdio: 'ignore' }
     )
     try {
-      await vi.waitFor(() => expect(fs.existsSync(started) && fs.existsSync(serverUp)).toBe(true))
+      await vi.waitFor(
+        () => expect(fs.existsSync(started) && fs.existsSync(serverUp)).toBe(true),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       typeLine(r, shellLine(r))
     } finally {
       process.kill(-stillRunning.pid!)
@@ -646,13 +655,13 @@ describe('the Workbench shell of a remote session', () => {
       left: ['k-live.agy-log', 'k-fresh.agy-log']
     },
     {
-      when: 'tmux says no server runs while a Koloft tmux server is running',
+      when: "no server, though Koloft's runs",
       tmux: machineTmuxThatSays('no server running on /tmp/tmux-1000/koloft'),
       koloftTmuxServerRuns: true,
       left: EVERY_HOOK_FILE_LEFT
     },
     {
-      when: 'tmux says no server runs and none is running',
+      when: 'no server, and none runs',
       tmux: machineTmuxThatSays(
         'error connecting to /tmp/tmux-1000/koloft (No such file or directory)'
       ),
@@ -688,16 +697,19 @@ describe('the Workbench shell of a remote session', () => {
         const serverUp = path.join(r.dir, 'koloft-tmux-up')
         const koloftTmuxServer = spawn(
           '/bin/sh',
-          ['-c', `: > ${JSON.stringify(serverUp)}; sleep 30`],
+          ['-c', `: > ${JSON.stringify(serverUp)}; sleep 30; :`],
           { argv0: 'tmux -L koloft new-session', detached: true, stdio: 'ignore' }
         )
         try {
-          await vi.waitFor(() => expect(fs.existsSync(serverUp)).toBe(true))
-          typeLine(r, shellLine(r))
+          await vi.waitFor(
+            () => expect(fs.existsSync(serverUp)).toBe(true),
+            A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+          )
+          expect(typeLine(r, shellLine(r)).status).toBe(0)
         } finally {
           process.kill(-koloftTmuxServer.pid!)
         }
-      } else typeLine(r, shellLine(r))
+      } else expect(typeLine(r, shellLine(r)).status).toBe(0)
       expect(files.filter((f) => fs.existsSync(f)).map((f) => path.basename(f))).toEqual(left)
     }
   )
@@ -1140,10 +1152,11 @@ describe('U-TAB-*: the tab script on the machine', () => {
   // CC§29
   it.each([
     {
-      asked: '--model fable over an Opus default',
+      asked: '--model fable, through the relay',
       claudeArgs: ['--session-id', 's1', '--model', 'fable'],
       files: OPUS_DEFAULT,
-      off: '1'
+      off: '1',
+      throughTheStatusRelay: true
     },
     {
       asked: 'a Fable default',
@@ -1153,7 +1166,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
     },
     { asked: 'an Opus default', claudeArgs: ['--session-id', 's1'], files: OPUS_DEFAULT, off: '' },
     {
-      asked: 'a resume of a session last switched to Fable over an Opus default',
+      asked: 'resumed, last on Fable',
       claudeArgs: ['--resume', 's9'],
       files: {
         ...OPUS_DEFAULT,
@@ -1166,7 +1179,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       off: '1'
     },
     {
-      asked: 'a resume of an Opus session over a Fable default',
+      asked: 'resumed, last on Opus',
       claudeArgs: ['--resume', 's9'],
       files: {
         ...FABLE_DEFAULT,
@@ -1183,8 +1196,9 @@ describe('U-TAB-*: the tab script on the machine', () => {
     }
   ])(
     "turns the advisor off for a Fable claude on the machine — asked by --model, by the resumed session's last model, or by the machine's own Claude default — and leaves it on for any other: $asked",
-    ({ claudeArgs, files, off }) => {
-      const b = onAMachineWherePython3CannotRun(box(spec({ claudeArgs })))
+    ({ claudeArgs, files, off, throughTheStatusRelay }) => {
+      const b = box(spec({ claudeArgs }))
+      if (!throughTheStatusRelay) onAMachineWherePython3CannotRun(b)
       for (const [rel, text] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(path.join(b.home, rel)), { recursive: true })
         fs.writeFileSync(path.join(b.home, rel), text)
