@@ -56,9 +56,13 @@ interface Item {
   submenu?: Item[]
 }
 
-function buildMenu(onShortcut: (action: string) => void = () => {}, keepAwake?: boolean): Item[] {
+function buildMenu(
+  onShortcut: (action: string) => void = () => {},
+  keepAwake?: boolean,
+  onShowCategory: (cmd: string) => void = () => {}
+): Item[] {
   mocks.state.template = null
-  setupAppMenu(onShortcut, () => {}, keepAwake)
+  setupAppMenu(onShortcut, () => {}, onShowCategory, keepAwake)
   const template = mocks.state.template
   if (!template) throw new Error('setupAppMenu never built a menu')
   return template as Item[]
@@ -162,10 +166,12 @@ describe('app menu: New Worktree Session', () => {
   })
 })
 
-describe('app menu: the retired New Tab / ⌘T', () => {
-  it('offers no New Tab item anywhere', () => {
-    const all = flatten(buildMenu())
-    expect(all.some((i) => /new\s*tab/i.test(i.label ?? ''))).toBe(false)
+describe('app menu: New Tab, the ⌘T of the category on screen', () => {
+  it('sits in View as New Tab, sending browser-new-tab, the one item named New Tab', () => {
+    const menu = buildMenu()
+    const named = flatten(menu).filter((i) => /^new\s*tab$/i.test(i.label ?? ''))
+    expect(named.map((i) => i.id)).toEqual(['browser-new-tab'])
+    expect(topLevel(menu, 'View').submenu!).toContain(named[0])
   })
 
   it('binds ⌘T nowhere, leaving the key to the renderer', () => {
@@ -173,6 +179,20 @@ describe('app menu: the retired New Tab / ⌘T', () => {
       (i) => i.accelerator && normalizeAccel(i.accelerator) === 'cmdorctrl+t'
     )
     expect(bound.map((i) => i.label ?? i.role)).toEqual([])
+  })
+
+  it('ships greyed and follows its own flag, so Changes on screen greys it while Focus Mode stays on', () => {
+    const enabled = (id: string): boolean | undefined => mocks.state.live.get(id)?.enabled
+    buildMenu()
+    expect(enabled('browser-new-tab')).toBe(false)
+
+    setWorkbenchAvailable(true, true, true)
+    expect(enabled('browser-new-tab')).toBe(true)
+
+    setWorkbenchAvailable(true, true, false)
+    expect(enabled('browser-new-tab')).toBe(false)
+    expect(enabled('toggle-focus-mode')).toBe(true)
+    expect(enabled('new-terminal-tab')).toBe(true)
   })
 })
 
@@ -213,15 +233,15 @@ describe('app menu: New Terminal Tab', () => {
     const enabled = (id: string): boolean | undefined => mocks.state.live.get(id)?.enabled
 
     buildMenu()
-    setWorkbenchAvailable(true, true)
+    setWorkbenchAvailable(true, true, true)
     expect(enabled('toggle-focus-mode')).toBe(true)
     expect(enabled('new-terminal-tab')).toBe(true)
 
-    setWorkbenchAvailable(true, false)
+    setWorkbenchAvailable(true, false, true)
     expect(enabled('toggle-focus-mode')).toBe(true)
     expect(enabled('new-terminal-tab')).toBe(false)
 
-    setWorkbenchAvailable(false, false)
+    setWorkbenchAvailable(false, false, false)
     expect(enabled('toggle-focus-mode')).toBe(false)
     expect(enabled('new-terminal-tab')).toBe(false)
   })
@@ -373,7 +393,8 @@ describe('app menu: the Browser commands, all forwarded to the renderer', () => 
     mocks.state.template = null
     setupAppMenu(
       () => {},
-      (cmd) => seen.push(cmd)
+      (cmd) => seen.push(cmd),
+      () => {}
     )
     const template = mocks.state.template
     if (!template) throw new Error('setupAppMenu never built a menu')
@@ -389,14 +410,6 @@ describe('app menu: the Browser commands, all forwarded to the renderer', () => 
       item!.click!()
     }
     expect(seen).toEqual(ids)
-  })
-
-  it('leaves ⌘T unbound and offers no plain New Tab item', () => {
-    const all = flatten(buildMenu())
-    expect(all.some((i) => /new\s*tab/i.test(i.label ?? ''))).toBe(false)
-    expect(
-      all.filter((i) => i.accelerator && normalizeAccel(i.accelerator) === 'cmdorctrl+t')
-    ).toEqual([])
   })
 
   it('binds ⌘F to Find (id find-in-page) and nothing else', () => {
@@ -485,16 +498,59 @@ describe('app menu: ⌘W belongs to Close Session… alone', () => {
   )
 })
 
-describe('app menu: only the four gated items ever grey out', () => {
-  it('keeps Toggle Workbench and Search Files enabled, so a greyed item never reads as a build with no Workbench; only Focus Mode, New Terminal Tab, Save and Find grey out', () => {
+describe('app menu: the Workbench categories on ⌘1 to ⌘4', () => {
+  const categories = [
+    ['show-changes', 'Changes', 'CmdOrCtrl+1'],
+    ['show-files', 'Files', 'CmdOrCtrl+2'],
+    ['show-web', 'Web Pages', 'CmdOrCtrl+3'],
+    ['show-terminal', 'Terminal', 'CmdOrCtrl+4']
+  ]
+
+  it('exposes one View item per category, each on its own digit, and forwards its id when clicked', () => {
+    const seen: string[] = []
+    const view = topLevel(
+      buildMenu(
+        () => {},
+        false,
+        (cmd) => seen.push(cmd)
+      ),
+      'View'
+    ).submenu!
+    for (const [id, label, accelerator] of categories) {
+      const item = view.find((i) => i.id === id)
+      expect(item, `no menu item with id "${id}"`).toMatchObject({ label, accelerator })
+      item!.click!()
+    }
+    expect(seen).toEqual(categories.map(([id]) => id))
+  })
+
+  it('greys out Terminal with New Terminal Tab, for a tab that can run no shell', () => {
     buildMenu()
-    setWorkbenchAvailable(false, false)
+    expect(mocks.state.live.get('show-terminal')?.enabled).toBe(false)
+    setWorkbenchAvailable(true, true, true)
+    expect(mocks.state.live.get('show-terminal')?.enabled).toBe(true)
+    setWorkbenchAvailable(true, false, true)
+    expect(mocks.state.live.get('show-terminal')?.enabled).toBe(false)
+  })
+})
+
+describe('app menu: only the six gated items ever grey out', () => {
+  it('keeps Toggle Workbench and Search Files enabled, so a greyed item never reads as a build with no Workbench; only Focus Mode, New Tab, New Terminal Tab, Terminal, Save and Find grey out', () => {
+    buildMenu()
+    setWorkbenchAvailable(false, false, false)
     setFindAvailable(false)
     const greyed = [...mocks.state.live]
       .filter(([, item]) => !item.enabled)
       .map(([id]) => id)
       .sort()
-    expect(greyed).toEqual(['find-in-page', 'new-terminal-tab', 'save', 'toggle-focus-mode'])
+    expect(greyed).toEqual([
+      'browser-new-tab',
+      'find-in-page',
+      'new-terminal-tab',
+      'save',
+      'show-terminal',
+      'toggle-focus-mode'
+    ])
   })
 })
 

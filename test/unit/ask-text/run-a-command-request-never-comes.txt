@@ -15,11 +15,6 @@ the session row's small line: (nothing)
 Discord card: body: Koloft cannot read this question from here. Ask Alfred to press its keys for you.
 Discord card: footnote: (nothing)
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” is waiting for you in its tab
-Inbox card: quote: (nothing)
-Inbox card: questions: (nothing)
-Inbox card: text: Koloft cannot show what it asks here. Open the session to answer it.
-Inbox card: buttons: (nothing)
 this ask's id: none: Koloft holds no ask it can read
 --- replied "yes" in the session's Discord room ---
 Discord said: reacted ⏳

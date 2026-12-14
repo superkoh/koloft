@@ -6,6 +6,7 @@ import { setupChangeFixture } from './helpers/filesFixture'
 import { seedEditFixture } from './helpers/editFixture'
 import {
   WORKBENCH,
+  filesHalf,
   browseRow,
   rowMenu,
   rowMenuItems,
@@ -28,8 +29,7 @@ const MARKER = 'KOLOFT_E2E_EDIT_MARKER=1'
 
 const tabReload = (page: Page): Locator =>
   page.locator('.wb-bar:not(.fv-artifact-hd) .icobtn[aria-label="Reload"]')
-const halfBtn = (page: Page, name: 'Changes' | 'Browse'): Locator =>
-  page.locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: name })
+const halfBtn = filesHalf
 
 async function browseReady(page: Page, root: string): Promise<void> {
   await showBrowse(page)
