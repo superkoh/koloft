@@ -1766,7 +1766,9 @@ async function messagesAndWaitsOn(
   expect(await koloftInSession(page, fromTab, `session send ${toSession} ${words}`)).toBe('0')
   await doesATurnThatEndsAsUsual(page, fromTab)
   await expect
-    .poll(() => notedOf(env, fromSession)('held: waits-on-other-work'), { timeout: 30_000 })
+    .poll(() => notedOf(env, fromSession)('held: waits-on-other-work'), {
+      timeout: A_NUDGE_ARRIVES_WITHIN_MS
+    })
     .toBe(true)
 }
 
