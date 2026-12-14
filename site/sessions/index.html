@@ -1100,8 +1100,9 @@
             <span class="why">(on a closed row)</span>
           </li>
           <li>
-            On a row whose agent <a href="#quit">quit on its own</a> (any of the three agents, on
-            your Mac or in a <a href="../remote/">remote folder</a>), the menu has only these:
+            On a row whose agent <a href="#quit">quit on its own with an error</a> (any of the three
+            agents, on your Mac or in a <a href="../remote/">remote folder</a>), the menu has only
+            these:
             <ul class="dash">
               <li>
                 Start again <kbd>⇧⌘R</kbd> — resumes the session in its tab, or starts it afresh
@@ -1109,9 +1110,9 @@
                 carry on where it left off.
               </li>
               <li>
-                Hand to a new session — starts a new session of the same agent in the same folder,
-                told to pick up the work of the one that stopped. The screen moves to it, and the
-                old row's ring goes.
+                Hand to a new session — starts a new session of the same agent in the folder itself
+                (not in a worktree the stopped session had), told to pick up the work of the one
+                that stopped. The screen moves to it, and the old row's ring goes.
               </li>
               <li>
                 Close — closes just the tab; the session stays in the list. A row whose agent quit
@@ -1119,7 +1120,8 @@
               </li>
               <li>
                 Close for good — the same box as <a href="#close-for-good"><kbd>⌘W</kbd></a> on a
-                running session, without starting the agent again. It is not there on a
+                running session, without starting the agent again; pressing <kbd>⌘W</kbd> on such a
+                row opens this box too. It is not there on a
                 <a href="../scheduled/">scheduled job</a>'s tab, your butler's tab, or a row whose
                 agent quit before its session ever started.
               </li>
