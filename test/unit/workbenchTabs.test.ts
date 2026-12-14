@@ -9,6 +9,7 @@ import {
   dialogHasLiveOwner,
   emptyTabSet,
   fileLabels,
+  lastUsedIn,
   liveWebTabs,
   mayDropForMemory,
   moveTab,
@@ -450,6 +451,15 @@ describe('closing a tab (FR-19)', () => {
     expect(next.activeId).toBe(FILES_TAB_ID)
   })
 
+  it('stays among tabs of the closed one’s kind: past a file tab to the next web tab, and to files, not the file tab beside it, when no web tab is left', () => {
+    const withFile = openTab(webTabs(1), { kind: 'file', path: '/ws/a.ts', source: 'agent' })
+    const set = openTab(withFile.set, { kind: 'web', url: 'http://x.test/', source: 'user' }).set
+    const [, firstWeb, , lastWeb] = set.tabs
+    const onFirst = closeTab(activateTab(set, firstWeb.id), firstWeb.id)
+    expect(onFirst.activeId).toBe(lastWeb.id)
+    expect(closeTab(onFirst, lastWeb.id).activeId).toBe(FILES_TAB_ID)
+  })
+
   it('WB-T08: closing a background tab leaves the active tab alone', () => {
     let set = webTabs(3)
     set = activateTab(set, set.tabs[3].id)
@@ -574,34 +584,70 @@ describe('retargetTab (FR-34)', () => {
   })
 })
 
+describe('lastUsedIn: the tab a category comes back to', () => {
+  it('is the page the owner last looked at, not one an agent opened behind it since', () => {
+    const read = webTabs(1)
+    const behind = openTab(read, { kind: 'web', url: 'http://localhost:9/agent', source: 'cdp' })
+    expect(lastUsedIn(behind.set, 'web')).toBe(read.activeId)
+  })
+
+  it('is a page nobody looked at yet when the category holds no other', () => {
+    const only = openTab(emptyTabSet(), {
+      kind: 'web',
+      url: 'http://localhost:9/agent',
+      source: 'cdp'
+    })
+    expect(lastUsedIn(only.set, 'web')).toBe(only.tabId)
+  })
+})
+
 describe('cycleTab (FR-53)', () => {
-  it('WB-K03: walks right from files through the strip and wraps back to it', () => {
-    const set = webTabs(2)
-    const [files, a, b] = set.tabs
-    expect(cycleTab(set, 1).activeId).toBe(files.id)
-    expect(cycleTab(cycleTab(set, 1), 1).activeId).toBe(a.id)
-    expect(cycleTab(activateTab(set, files.id), 1).activeId).toBe(a.id)
-    expect(cycleTab(activateTab(set, a.id), 1).activeId).toBe(b.id)
+  it('WB-K03: walks right through the web tabs alone and wraps, never onto the pinned tab or a file tab', () => {
+    const withFile = openTab(webTabs(3), { kind: 'file', path: '/ws/a.ts', source: 'agent' }).set
+    const [, a, b, c] = withFile.tabs
+    expect(cycleTab(activateTab(withFile, a.id), 1).activeId).toBe(b.id)
+    expect(cycleTab(activateTab(withFile, b.id), 1).activeId).toBe(c.id)
+    expect(cycleTab(activateTab(withFile, c.id), 1).activeId).toBe(a.id)
   })
 
   it('WB-K03: walks left with the same wrap', () => {
     const set = webTabs(2)
-    const [files, a, b] = set.tabs
-    expect(cycleTab(activateTab(set, files.id), -1).activeId).toBe(b.id)
+    const [, a, b] = set.tabs
+    expect(cycleTab(activateTab(set, a.id), -1).activeId).toBe(b.id)
     expect(cycleTab(activateTab(set, b.id), -1).activeId).toBe(a.id)
-    expect(cycleTab(activateTab(set, a.id), -1).activeId).toBe(files.id)
+  })
+
+  it('walks the pinned tab and the file tabs together, past the web tabs between them', () => {
+    const mixed = openTab(fileTabs(['/ws/a.ts']), {
+      kind: 'web',
+      url: 'http://x.test/',
+      source: 'agent'
+    })
+    const set = openTab(mixed.set, { kind: 'file', path: '/ws/b.ts', source: 'agent' }).set
+    const [files, a, , b] = set.tabs
+    expect(cycleTab(activateTab(set, files.id), 1).activeId).toBe(a.id)
+    expect(cycleTab(activateTab(set, a.id), 1).activeId).toBe(b.id)
+    expect(cycleTab(activateTab(set, b.id), 1).activeId).toBe(files.id)
   })
 
   it('follows the strip order after a drag, not creation order', () => {
     const set = webTabs(2)
     const reordered = moveTab(set, set.tabs[2].id, 1)
-    const walked = cycleTab(activateTab(reordered, FILES_TAB_ID), 1)
-    expect(walked.activeId).toBe(set.tabs[2].id)
+    const walked = cycleTab(activateTab(reordered, set.tabs[2].id), 1)
+    expect(walked.activeId).toBe(set.tabs[1].id)
   })
 
   it('FR-16: cycling ONTO an unread tab clears it, like any activation', () => {
-    const r = openTab(emptyTabSet(), { kind: 'web', url: 'http://x.test/a', source: 'agent' })
-    expect(cycleTab(r.set, 1).tabs[1].unread).toBe(false)
+    const r = openTab(webTabs(1), { kind: 'web', url: 'http://x.test/a', source: 'agent' })
+    const walked = cycleTab(activateTab(r.set, r.set.tabs[1].id), 1)
+    expect(walked.tabs[2].unread).toBe(false)
+  })
+
+  it('is a no-op on the only tab of its kind, whatever else is open', () => {
+    const onFiles = activateTab(webTabs(2), FILES_TAB_ID)
+    expect(cycleTab(onFiles, 1)).toBe(onFiles)
+    const onWeb = webTabs(1)
+    expect(cycleTab(onWeb, -1)).toBe(onWeb)
   })
 
   it('is a no-op when files is the only tab', () => {
@@ -666,9 +712,9 @@ describe('the web tab label (FR-27)', () => {
     expect(label('not a url')).toBe('not a url')
   })
 
-  it('always reads Files on the pinned tab', () => {
+  it('always reads Browse on the pinned tab', () => {
     const set = webTabs(1)
-    expect(tabLabel(set, set.tabs[0])).toBe('Files')
+    expect(tabLabel(set, set.tabs[0])).toBe('Browse')
   })
 })
 

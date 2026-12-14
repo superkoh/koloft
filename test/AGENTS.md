@@ -319,12 +319,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - The app has no `data-testid`s: prefer role/text/stable-class selectors. Workbench,
   Browser and edit-pane selectors are constants — `WORKBENCH` (helpers/workbench.ts),
   `BROWSER` (helpers/browser.ts), `EDIT` (helpers/editPane.ts). Their traps:
-  - The pinned `files` tab is always in the strip, so a tab count is off by one: count
-    `BROWSER.tabOpen` / `openTabs()`.
+  - The strip shows only the tabs of the category on screen (the rail: Changes, Files,
+    Web pages, Terminal), and Changes has no strip at all: `showCategory(page, …)`
+    before touching a tab, and remember that showing Web or Terminal activates its last
+    used tab, or opens one when it has none. The pinned Browse tab sits only in the
+    Files strip, so a tab count there is off by one: count `BROWSER.tabOpen` /
+    `openTabs()`.
   - Hidden things stay mounted: an inactive tab's body is `visibility: hidden`, every
     visited file tab keeps a hidden `.wb-artifact`, and every live session's terminals
-    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and click
-    `WORKBENCH.tabFiles` before touching rows in the Files tab.
+    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and call
+    `showFilesTab(page)` before touching rows in the Browse tab.
   - Shared classes: `.wb-bar` + `.wb-title` is both the reading-area header and a file
     tab's bar (`readingTitle`, `EDIT.tabEdit` / `EDIT.readEdit` say which). The Notes
     island reuses `.ed-area`, `.wb-bar`, `.wb-title`, `.icobtn` and the edit pane, so

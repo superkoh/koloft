@@ -3,7 +3,7 @@ import { test, expect } from './helpers/app'
 import { notesGutter, notesIsland, startSessionIn, waitBooted } from './helpers/p1'
 import { NOTES_HEIGHT_FLOOR } from '../../src/shared/settingsOps'
 import { setupChangeFixture } from './helpers/filesFixture'
-import { WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
+import { showCategory, workbenchIcon, workbenchPanel } from './helpers/workbench'
 import { newWebTab, activeKind } from './helpers/browser'
 
 const LAYOUT_STEP_CEILING_BETWEEN_MEASURED_17_FIXED_AND_73_UNFIXED_MS = 45
@@ -123,13 +123,7 @@ test.describe('Workbench gutter drag over a large Changes stream stays smooth', 
     const panel = workbenchPanel(page)
     if (!(await panel.isVisible())) await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
-    const pinned = page.locator(WORKBENCH.tabFiles)
-    if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
-    const changes = page
-      .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-      .filter({ hasText: 'Changes' })
-    await expect(changes).toBeVisible({ timeout: 20_000 })
-    if ((await changes.getAttribute('aria-pressed')) !== 'true') await changes.click()
+    await showCategory(page, 'changes')
   }
 
   async function bigStream(page: Page): Promise<void> {
@@ -244,7 +238,7 @@ test.describe('Workbench gutter drag over a large Changes stream stays smooth', 
       DRAG_FRAME_AVG_CEILING_BETWEEN_MEASURED_14_FIXED_AND_60_UNFIXED_MS
     )
 
-    await page.locator(WORKBENCH.tabFiles).click()
+    await showCategory(page, 'changes')
     await expect.poll(() => activeKind(page)).toBe('files')
     expect(await stream.evaluate((el) => el.scrollTop)).toBe(before)
   })
