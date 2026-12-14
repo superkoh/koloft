@@ -315,6 +315,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const canTerminal = !sessionCold && !ofWorkspace
   const category = categoryOfKind(activeKind)
   useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
+  useEffect(() => {
+    if (bodyKind !== 'files') closeFilesMenu(null)
+  }, [bodyKind, closeFilesMenu])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -1023,13 +1026,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
-    const filesOnScreen = bodyKind === 'files'
+    const browseOnScreen = bodyKind === 'files' && files.view === 'browse'
     const anyMenu =
       menuOpen ||
       dlOpen ||
       newMenuOpen ||
       partMenuOpen ||
-      (filesOnScreen && (!!files.menu || files.outlineOpen)) ||
+      !!files.menu ||
+      (browseOnScreen && files.outlineOpen) ||
       (!!activeTab && !!outlineOpen[activeTab.id])
     if (anyMenu) {
       setMenuOpen(false)
@@ -1042,7 +1046,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
-    if (filesOnScreen && files.searchOpen) {
+    if (browseOnScreen && files.searchOpen) {
       const inSearchRow = !!document.activeElement?.closest?.('.ft-search')
       if (!inSearchRow) files.toggleSearch()
       rootRef.current?.focus()

@@ -946,6 +946,43 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await escOnAPageGoesToTheSession()
   })
 
+  test('WB-R17: a Changes Filter menu left behind a web page does not come back when the agent opens a file in Browse, and a Browse outline left open hands Esc on to the session from Changes', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    const outlined = path.join(fx.root, 'outlined.md')
+    fs.writeFileSync(outlined, '# One\n\nFirst part.\n\n## Two\n\nSecond part.\n')
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+
+    const filterMenu = page.locator('.wb-panel .fv-filters')
+    await showCategory(page, 'changes')
+    await page.locator('.wb-panel .wb-bar button', { hasText: /^Filter/ }).click()
+    await expect(filterMenu).toBeVisible({ timeout: 20_000 })
+    await railButton(page, 'web').click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
+
+    await runIn(page, centerTerm(page), '/open outlined.md')
+    await expect(readingTitle(page)).toHaveText('outlined.md', { timeout: 25_000 })
+    await expect(filterMenu).toHaveCount(0)
+
+    const outlineBtn = page.locator('.wb-panel .fv-artifact-hd .icobtn[aria-label="Outline"]')
+    await expect(outlineBtn).toBeEnabled({ timeout: 20_000 })
+    await outlineBtn.click()
+    await expect(outlineBtn).toHaveClass(/\bon\b/)
+    await railButton(page, 'changes').click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
+  })
+
   test('WB-R16: a page opened from a link in Browse’s reading area has a Back to source button that returns to Browse', async ({
     page,
     env
