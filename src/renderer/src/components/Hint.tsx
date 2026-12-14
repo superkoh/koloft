@@ -202,7 +202,7 @@ export function Hint({ id, selector, n, of, onDone, onOff }: ActiveHint): JSX.El
     }
     burst()
     const mo = new MutationObserver(burst)
-    for (const root of ['.side', '.wb-rail']) {
+    for (const root of ['.side', '.wb-rail', '.wb-tabs']) {
       const el = document.querySelector(root)
       if (el) mo.observe(el, { childList: true, subtree: true, attributes: true })
     }

@@ -309,10 +309,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const category: WorkbenchCategory =
     activeKind === 'files' && files.view === 'changes' ? 'changes' : categoryOfKind(activeKind)
   const setFilesView = files.setView
+  const filesView = files.view
+  const filesViewAWebTabCameFrom = useRef<Record<string, typeof files.view>>({})
   const lastShownInFiles = useRef<Record<string, string>>({})
   useEffect(() => {
-    if (ownerTab && category === 'files') lastShownInFiles.current[ownerTab] = set.activeId
-  }, [ownerTab, category, set.activeId])
+    if (ownerTab && activeKind === 'file') lastShownInFiles.current[ownerTab] = set.activeId
+  }, [ownerTab, activeKind, set.activeId])
+  useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -464,10 +467,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
 
   const activateShown = useCallback(
     (id: string): void => {
-      if (id === FILES_TAB_ID) setFilesView('browse')
+      if (id === FILES_TAB_ID) {
+        setFilesView('browse')
+        if (ownerTab) lastShownInFiles.current[ownerTab] = FILES_TAB_ID
+      }
       activate(id)
     },
-    [activate, setFilesView]
+    [ownerTab, activate, setFilesView]
   )
 
   const closeNow = useCallback(
@@ -753,10 +759,10 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       const id = lastUsedIn(shown, next)
       if (id) activate(id)
       else if (next === 'web') newWebTab()
-      else newTerminal()
+      else if (canTerminal) useStore.getState().openTerminalTab(ownerTab, true)
       return id ?? null
     },
-    [ownerTab, setFilesView, activate, newWebTab, newTerminal]
+    [ownerTab, canTerminal, setFilesView, activate, newWebTab]
   )
 
   const enterCategory = useCallback(
@@ -765,7 +771,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       if (!id) return
       if (next === 'terminal') useStore.getState().focusPanelTerm(id)
       else if (next === 'web')
-        requestAnimationFrame(() => (els.current.get(id) ?? rootRef.current)?.focus())
+        requestAnimationFrame(() =>
+          (
+            rootRef.current?.querySelector<HTMLElement>(BOX_FIRST_FOCUSABLE) ??
+            els.current.get(id) ??
+            rootRef.current
+          )?.focus()
+        )
       else rootRef.current?.focus()
     },
     [showCategory]
@@ -1370,10 +1382,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           sourceTabId: FILES_TAB_ID,
           sourcePath: path
         },
-        (r) => applyLive(r.tabId, decision.target)
+        (r) => {
+          filesViewAWebTabCameFrom.current[r.tabId] = filesView
+          applyLive(r.tabId, decision.target)
+        }
       )
     },
-    [openHere, applyLive]
+    [openHere, applyLive, filesView]
   )
   const splitToFileTab = useCallback(
     (path: string, view: ArtifactView, scrollTop: number): void => {
@@ -1638,6 +1653,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                     <button
                       title="Back to source"
                       onClick={() => {
+                        const cameFrom = activeTab && filesViewAWebTabCameFrom.current[activeTab.id]
+                        if (backlink === FILES_TAB_ID && cameFrom) setFilesView(cameFrom)
                         activate(backlink)
                         const from = activeTab?.sourcePath
                         if (backlink === FILES_TAB_ID && from) {

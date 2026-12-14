@@ -278,22 +278,6 @@
 .wb-gh.has {
   color: var(--fg-dim);
 }
-.wb-gh .n,
-.wb-git .n {
-  font-family: var(--mono);
-  font-size: 11px;
-}
-.wb-git .n {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@container (max-width: 520px) {
-  .wb-git .n {
-    display: none;
-  }
-}
 .wb-gh.pending,
 .wb-git.pending {
   opacity: 0.45;

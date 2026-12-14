@@ -175,6 +175,7 @@ describe('the keys a focused guest must hand to Koloft before the page or a menu
     ])
     expect(guestShortcut(key('1', { shift: true }))).toBeNull()
     expect(guestShortcut(key('1', { alt: true }))).toBeNull()
+    expect(guestShortcut(key('1', { meta: false, control: true }))).toBeNull()
     expect(guestShortcut(key('5'))).toBeNull()
   })
 

@@ -401,7 +401,9 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
   )
 
   const anchored = useRef(0)
+  const landed = useRef<{ rel: string; scrollTop: number } | null>(null)
   useEffect(() => {
+    if (!anchor) anchored.current = 0
     const stream = streamEl.current
     if (!anchor || !stream || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
@@ -409,6 +411,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
+    landed.current = { rel: anchor.rel, scrollTop: stream.scrollTop }
   }, [anchor, groups])
 
   const stepped = useRef(step?.nonce ?? 0)
@@ -417,8 +420,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     if (!step || !stream || step.nonce === stepped.current) return
     stepped.current = step.nonce
     const blocks = [...stream.querySelectorAll<HTMLElement>('.cv-blk')]
-    const rel = steppedBlock(blocks, stream.scrollTop, step.dir)?.dataset.path
-    if (rel) onScrollRequest(rel)
+    const at = landed.current
+    const stillWhereItLanded = at?.scrollTop === stream.scrollTop
+    const from = stillWhereItLanded ? blocks.findIndex((b) => b.dataset.path === at?.rel) : -1
+    const next =
+      from >= 0 ? blocks[from + step.dir] : steppedBlock(blocks, stream.scrollTop, step.dir)
+    if (next?.dataset.path) onScrollRequest(next.dataset.path)
   }, [step, onScrollRequest])
 
   const toggleExpand = useCallback(

@@ -277,8 +277,10 @@ export function categoryTabs(set: WorkbenchTabSet, category: WorkbenchCategory):
 }
 
 export function lastUsedIn(set: WorkbenchTabSet, category: TabCategory): string | undefined {
-  const ids = new Set(categoryTabs(set, category).map((t) => t.id))
-  return set.recency.findLast((id) => ids.has(id))
+  const tabs = categoryTabs(set, category)
+  const seen = new Set(tabs.filter((t) => !t.unread).map((t) => t.id))
+  const all = new Set(tabs.map((t) => t.id))
+  return set.recency.findLast((id) => seen.has(id)) ?? set.recency.findLast((id) => all.has(id))
 }
 
 export function closeTab(set: WorkbenchTabSet, id: string): WorkbenchTabSet {

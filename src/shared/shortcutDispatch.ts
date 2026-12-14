@@ -63,7 +63,7 @@ export function guestShortcut(input: GuestKeyInput): GuestForwardedCommand | nul
   if (key === 'l') return 'browser-focus-address'
   if (key === 'w') return 'browser-close-tab'
   if (key === 'f') return 'find'
-  return SHOW_CATEGORY_KEYS[key] ?? null
+  return (input.meta && SHOW_CATEGORY_KEYS[key]) || null
 }
 
 // PLATFORM§7

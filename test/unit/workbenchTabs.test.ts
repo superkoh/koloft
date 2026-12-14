@@ -9,6 +9,7 @@ import {
   dialogHasLiveOwner,
   emptyTabSet,
   fileLabels,
+  lastUsedIn,
   liveWebTabs,
   mayDropForMemory,
   moveTab,
@@ -580,6 +581,23 @@ describe('retargetTab (FR-34)', () => {
   it('ignores a tab id the set does not have', () => {
     const set = fileTabs(['/ws/a.ts'])
     expect(retargetTab(set, 'gone', '/ws/b.ts').tabs).toEqual(set.tabs)
+  })
+})
+
+describe('lastUsedIn: the tab a category comes back to', () => {
+  it('is the page the owner last looked at, not one an agent opened behind it since', () => {
+    const read = webTabs(1)
+    const behind = openTab(read, { kind: 'web', url: 'http://localhost:9/agent', source: 'cdp' })
+    expect(lastUsedIn(behind.set, 'web')).toBe(read.activeId)
+  })
+
+  it('is a page nobody looked at yet when the category holds no other', () => {
+    const only = openTab(emptyTabSet(), {
+      kind: 'web',
+      url: 'http://localhost:9/agent',
+      source: 'cdp'
+    })
+    expect(lastUsedIn(only.set, 'web')).toBe(only.tabId)
   })
 })
 

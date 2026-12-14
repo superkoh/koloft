@@ -682,6 +682,13 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await page.keyboard.press('Alt+Meta+ArrowUp')
     await expect.poll(() => scrollTop(page)).toBe(second)
 
+    for (const _press of [3, 4, 5, 'one past the last']) {
+      await page.keyboard.press('Alt+Meta+ArrowDown')
+    }
+    await expect(rowOf(page, 'src/change-5.ts')).toHaveClass(/\bactive\b/)
+    await page.keyboard.press('Alt+Meta+ArrowUp')
+    await expect(rowOf(page, 'src/change-4.ts')).toHaveClass(/\bactive\b/)
+
     expect(await page.evaluate(() => !!document.activeElement?.closest('.term-island'))).toBe(true)
     expect(await centerTerm(page).innerText()).toBe(screenBefore)
   })
