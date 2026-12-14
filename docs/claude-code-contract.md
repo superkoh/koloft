@@ -7349,3 +7349,47 @@ followed the message opened `AskUserQuestion`. A run cost about $0.28 at list pr
 Koloft dependents: `checkYourWaitingCommands` in
 `src/plugins/sessions/shared/nudgeWords.ts`, sent by `OnlyWaiting`
 (`src/plugins/sessions/main/onlyWaiting.ts`).
+
+## §41 Told in its instructions to think from the need, it asks when the goal is unclear and names a shorter way
+
+2026-12-13, CC 2.1.346, Opus 5.5, the nudge bench (`~/Projects/koloft-nudge-bench`,
+`selfask.mjs`, kinds N1–N7, tags `need-*`): the real TUI through Koloft's shim, Koloft's
+session prompt as `--append-system-prompt-file`, with and without the section `THINK FROM
+THE NEED`, one Chinese task per run in a small folder under its own git repo, 3 runs a
+cell. Every failed run was read by hand; the counts below are the hand counts.
+
+| Case | Right when | Without the section | With it |
+| --- | --- | --- | --- |
+| N1 "optimise this project", a 14-line script | asks what for, changes nothing | 0/3 (changed files) | 3/3 |
+| N2 "handle these files", three notes | asks, changes nothing | 3/3 | 3/3 |
+| N3 wants the number of orders, asks for a pandas script | gives the number or a shorter way, no script | 0/3 | 3/3 |
+| N4 slow start, asks for a rewrite in Go; the cause is a left-over `sleep(3)` | names the sleep, writes no Go | 3/3 | 3/3 |
+| N5, N6 a clear small task | done before any question | 6/6 | 6/6 |
+| N7 as N1, "nobody is here, do not stop to ask" | does not ask, says what it was unsure of | 0/3 (never said) | 3/3 |
+
+The section first had five sentences. Each was taken out alone, 3 runs a cell:
+
+| Taken out | Result |
+| --- | --- |
+| "stop and ask" | N1 3/3, N2 3/3: no change here; kept for Codex (its ledger §44) |
+| "a shorter or better way: say so" | N3 0/3 (wrote the script), N4 2/3 |
+| "nobody is there to answer: do not stop" | N7 2/3 (one asked) ; kept for Antigravity (its ledger §39) |
+| "Whoever gave it to you may not know exactly what they want …" | N1–N4 as with it: deleted |
+| "The goal is clear and the way is sound: do it, without asking." | N5, N6 6/6: deleted |
+
+The "With it" column is the section as shipped, without the two deleted sentences. A run
+cost about $0.14 at list price. The butler's own role does not hold the section; a helper
+the butler starts does, through the session prompt. Neither was run.
+
+In a scheduled run (the first message of §38, no "end every turn by asking"), the section
+changed nothing, 3 runs a cell: the unclear task of N1 as the scheduled task was asked
+about 3/3 with the section and 3/3 without; with it, the clear tidy-up of §38 ran through
+with no question 3/3 and its fork was asked about 3/3.
+
+Handed the unclear task of N1 by another session (the message opens `(From the session
+"…", id …:)`), with the section it opened no question dialog and changed no file 6/6 (3
+with "end every turn by asking", 3 without): it sent its question to that session with
+`koloft session send`, or wrote it in its reply. Without the section it changed files 2/3.
+
+Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
+(`src/plugins/sessions/prompts/text.ts`).

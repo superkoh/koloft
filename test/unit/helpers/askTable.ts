@@ -41,7 +41,6 @@ vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) 
   }
 })
 import type { BackendId } from '@shared/types'
-import { UNDO_MS, type InboxAnswers } from '@shared/inbox'
 import {
   agySessionsIn,
   claudeBackendIn,
@@ -64,7 +63,6 @@ const THREAD = '22222222-2222-4222-8222-222222222222'
 const CODEX_REQUEST_ID = 7
 const ESC = '\x1b'
 const SETTLES_MS = 100
-const A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS = 1800
 const A_HOOK_SEES_ITS_ANSWER_WITHIN_MS = 2500
 const A_REPLY_IS_SEEN_WITHIN_MS = 10_000
 const AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS = 10_000
@@ -1053,33 +1051,12 @@ async function surfacesOf(kind: Kind, s: Situation): Promise<string> {
   await settledDiscordCard()
   const card = surfaces.cards.at(-1)
   surfaces.markAsking(tab)
-  await vi.waitFor(() => expect(surfaces.inboxCards().length).toBeGreaterThan(0), {
-    timeout: A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  if (surfaces.inboxCards()[0].title.includes('is waiting for you in its tab'))
-    await sleep(A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS)
-  const inbox = surfaces.inboxCards()[0]
-  const quotes = inbox.blocks.flatMap((b) => (b.type === 'quote' ? [`${b.who}: ${b.text}`] : []))
-  const choices = inbox.blocks.flatMap((b) =>
-    b.type === 'choice'
-      ? b.questions.map(
-          (q) =>
-            `“${q.text}”: options ${q.options.map((o) => o.label).join(' | ')}; several picks: ${q.multi ? 'yes' : 'no'}; own-words box: ${q.ownAnswer ? 'yes' : 'no'}`
-        )
-      : []
-  )
-  const texts = inbox.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []))
   const shown = [
     field('the raw ask', raised.raw),
     field("the session row's small line", surfaces.wiring.askingOf(tab)),
     field('Discord card: body', card?.body),
     field('Discord card: footnote', card?.footer),
     field('Discord card: buttons', card?.buttons?.map((b) => b.label).join(' | ')),
-    field('Inbox card: title', inbox.title),
-    field('Inbox card: quote', quotes.join('\n')),
-    field('Inbox card: questions', choices.join('\n')),
-    field('Inbox card: text', texts.join('\n')),
-    field('Inbox card: buttons', inbox.actions.map((a) => a.label).join(' | ')),
     field("this ask's id", raised.ids())
   ]
   if (card?.buttons?.length) shown.push(await pressFirstButton(raised, card))
@@ -1230,26 +1207,6 @@ export async function pinSituation(file: string): Promise<void> {
 }
 
 export const titleOf = (file: string): string => SITUATIONS.find((s) => s.file === file)!.title
-
-export async function heldAskAnsweredFromTheInbox(
-  file: string,
-  action: string,
-  answers: InboxAnswers
-): Promise<string[]> {
-  const raised = await raise(
-    'claude-held',
-    SITUATIONS.find((s) => s.file === file)!
-  )
-  surfaces.markAsking(raised.tab)
-  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.actions.length).toBeGreaterThan(0), {
-    timeout: A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS + A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  surfaces.pressInbox(surfaces.inboxCards()[0], action, answers)
-  await vi.waitFor(async () => expect(await raised.reached()).not.toEqual([]), {
-    timeout: UNDO_MS + A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  return raised.reached()
-}
 
 export async function pinWhenACardIsPosted(): Promise<void> {
   const parts: string[] = ['# When the Discord card is posted, for one ask to run a command']
@@ -1430,44 +1387,12 @@ async function discordCardOfTheFirstAsk(kind: Kind): Promise<string> {
   ].join('\n')
 }
 
-async function inboxCardOfTheFirstAsk(kind: Kind): Promise<string> {
-  const raised = await raise(kind, RUN_A_COMMAND)
-  const { tab } = raised
-  await settledDiscordCard()
-  surfaces.markAsking(tab)
-  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.actions.length).toBeGreaterThan(0), {
-    timeout: A_FIRST_INBOX_CARD_IS_ASKED_AGAIN_AFTER_MS + A_REPLY_IS_SEEN_WITHIN_MS
-  })
-  surfaces.pressInbox(surfaces.inboxCards()[0], 'allow')
-  const how = await raised.answeredElsewhere()
-  await raised.askedAgain()
-  const second = surfaces.asks.askNow(tab)?.id
-  const reachedBefore = (await raised.reached()).length
-  await sleep(UNDO_MS + SETTLES_MS)
-  await vi.waitFor(() => expect(surfaces.inboxCards()[0]?.press?.step).not.toBe('working'))
-  const inbox = surfaces.inboxCards()[0]
-  return [
-    `--- the first Inbox card's "Allow" pressed; within its ${UNDO_MS / 1000} s undo, the first ask ${how}, and the same ask came again ---`,
-    field('the Inbox card', `${inbox.state}, ${inbox.status}`),
-    field('the Inbox card notes', inbox.note?.text),
-    field('what reached the agent', (await raised.reached()).slice(reachedBefore).join('\n')),
-    field(
-      'the second ask',
-      surfaces.asks.askNow(tab)?.id === second ? 'still open' : 'no longer open'
-    )
-  ].join('\n')
-}
-
 export async function pinAnOldCardAfterTheSameAskAgain(): Promise<void> {
   const parts: string[] = [
     '# A card of an ask that is gone, pressed while the same ask is open again: the old card must not answer the new ask'
   ]
   for (const kind of KINDS)
-    parts.push(
-      sameOnEveryRun(
-        `## ${SECTION_TITLE[kind]}\n${await discordCardOfTheFirstAsk(kind)}\n${await inboxCardOfTheFirstAsk(kind)}`
-      )
-    )
+    parts.push(sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await discordCardOfTheFirstAsk(kind)}`))
   await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(
     `${PINNED}/two-asks-with-the-same-text.txt`
   )

@@ -110,7 +110,9 @@ import {
   showBrowse,
   showChanges,
   shownPaths,
-  wbActiveTab
+  wbActiveTab,
+  filesHalf,
+  showCategory
 } from './helpers/workbench'
 
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
@@ -383,10 +385,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         timeout: 30_000
       })
 
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
       await expect(page.locator('.wb-panel .cv-row[data-path="tracked.txt"]')).toBeVisible({
         timeout: 30_000
       })
@@ -623,6 +622,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await waitForCalls(env, 1)
       await openSessionTerminal(app, page)
       await runIn(page, panelTerm(page), 'koloft open report.html')
+      await expect(page.locator(`${BROWSER.railWeb} .wb-rb-dot`)).toHaveCount(1, {
+        timeout: 60_000
+      })
+      await showCategory(page, 'web')
       const tab = page.locator(BROWSER.tabOpen, { hasText: 'report.html' })
       await expect(tab).toHaveCount(1, { timeout: 60_000 })
       await tab.click()
@@ -710,10 +713,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await wsRows(page, REMOTE_WS_NAME).first().click()
       await expect(auxIcon(page, 'Workbench')).toHaveCount(1)
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
       const row = page.locator('.wb-panel .cv-row[data-path="tracked.txt"]')
       await expect(row).toBeVisible({ timeout: 30_000 })
 
@@ -751,10 +751,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await wsRows(page, REMOTE_WS_NAME).first().click()
       await expect(auxIcon(page, 'Workbench')).toHaveCount(1)
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
 
       const expand = page.locator('.wb-panel .cv-blk[data-path="tracked.txt"] .cv-exp:not(.cv-cmt)')
       await expect(expand).toBeVisible({ timeout: 30_000 })
@@ -857,10 +854,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         (await boundSessionId(page, tabId)) ?? ''
       )
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
       await expect(page.locator('.wb-panel .cv-blk[data-path="tracked.txt"] .cv-cmt')).toBeVisible({
         timeout: 30_000
       })
@@ -1927,6 +1921,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       )
       expect(await unwrapped('command -v claude')).toMatch(/\.koloft\/m-[0-9a-f]+\/bin\/claude/)
       expect(await unwrapped(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)
+      await showCategory(page, 'web')
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
 
       const macFile = path.join(env.home, 'only-on-the-mac.html')

@@ -53,12 +53,7 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
 const A_CARD_WOULD_HAVE_LANDED_MS = 3000
-const AWAY_DIGEST_GATHERS_MS = 500
-
-const butlerGot = (env: E2EEnv): string => {
-  const peerLog = path.join(env.home, 'fake-claude-peer.jsonl')
-  return fs.existsSync(peerLog) ? fs.readFileSync(peerLog, 'utf8') : ''
-}
+const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
 const WRITTEN = 'Answer in Chinese.'
 
 function seedBinding(env: E2EEnv, more: Parameters<typeof seedSettings>[1] = {}): void {
@@ -368,11 +363,11 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
     })
   })
 
-  test('the butler’s away digest leaves out a session whose Instructions card is already in its channel, and still names another session that changed', async ({
+  test('while the owner is away, a session whose Instructions card is already in the butler’s channel gets no room for it, and another session that asks a question gets one', async ({
     env
   }) => {
     seedBinding(env)
-    env.launchEnv.KOLOFT_AWAY_DIGEST_MS = String(AWAY_DIGEST_GATHERS_MS)
+    env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
     await withOneSession(env, async (page, fake) => {
       await startSessionIn(page, 'ws-b')
       const tabIn = async (ws: string): Promise<string> =>
@@ -381,12 +376,20 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
       const line = 'Asked while away.'
       await typeIn(page, wsA, `/koloft instructions add -- ${line}`)
       await cardFor(fake, line)
-      const before = butlerGot(env).length
-      await typeIn(page, wsB, 'one more turn')
+      const rooms = (): typeof fake.threads => fake.threads.filter((t) => t.parent_id === CHANNEL)
+      await typeIn(page, wsB, '/ask Which colour?|Red|Green')
+      await expect.poll(() => rooms().length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
       await expect
-        .poll(() => butlerGot(env).slice(before), { timeout: STARTS_AND_ANSWERS_MS })
-        .toMatch(/workspace ws-b\) finished its turn/)
-      expect(butlerGot(env)).not.toMatch(/workspace ws-a\) waits for an answer or an approval/)
+        .poll(
+          () =>
+            fake.posted
+              .filter((p) => p.channelId === rooms()[0].id)
+              .map((p) => p.content)
+              .join('\n'),
+          { timeout: STARTS_AND_ANSWERS_MS }
+        )
+        .toContain('Which colour?')
+      expect(rooms()).toHaveLength(1)
     })
   })
 

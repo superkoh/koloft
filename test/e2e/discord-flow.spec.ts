@@ -5,6 +5,7 @@ import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpe
 import {
   agySessionCalls,
   agyTranscriptOf,
+  asLiteralRegex,
   installAgy,
   installCodex,
   installGhForWorkspaceA,
@@ -28,6 +29,7 @@ import {
   waitBooted,
   waitConductorStarted,
   waitForCalls,
+  waitRemoteFakeClaudeStartupTurnsEnded,
   wsRows,
   picksFor
 } from './helpers/p1'
@@ -36,7 +38,8 @@ import {
   FAKE_BOT_ID,
   startFakeDiscord,
   type FakeDiscord,
-  type FakePost
+  type FakePost,
+  type FakeThread
 } from './helpers/fakeDiscord'
 import { startEchoServer } from './helpers/fixtureServer'
 import { runGit } from './helpers/gitFixture'
@@ -51,6 +54,7 @@ import {
   machineClaudeTranscript,
   machineCodexLog,
   machineHome,
+  mirrorProjectsRoot,
   remoteDir,
   REMOTE_WS_NAME
 } from './helpers/remote'
@@ -63,6 +67,7 @@ import {
   type CodexWireLine
 } from './helpers/codex'
 import { openPluginPage } from './helpers/extensions'
+import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import type { BackendId, DiscordSettings, SessionInfo } from '../../src/shared/types'
 import { agentSessionId, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { ownerSays } from '../../src/shared/agentGuide'
@@ -96,9 +101,14 @@ const withoutLineWraps = (screen: string): string => screen.replace(/\s/g, '')
 const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
-const AWAY_DIGEST_GATHERS_MS = 500
-const A_STOPPED_SESSION_IS_TOLD_TO_ASK_AFTER_MS = 1000
-const AWAY_DIGEST_OPENS = 'The owner is away from Koloft, and these sessions changed'
+const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
+const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY = '⌨️ **Alfred** ran /koloft diff '
+const ASKS_WHICH_COLOUR = {
+  claude: '/ask Which colour?|Red|Green',
+  codex: 'ask me',
+  agy: '/ask Which colour?|Red|Green'
+} as const
 const SHORT_BIND_DEADLINE_MS = 5_000
 const DEADLINE_FIRED_SETTLE_MS = 1_500
 
@@ -431,101 +441,97 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   const AGENT_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' } as const
-  for (const [conductor, reported, remote] of [
-    ['claude', 'claude', false],
-    ['codex', 'claude', false],
-    ['agy', 'claude', false],
-    ['claude', 'codex', false],
-    ['claude', 'agy', false],
-    ['claude', 'claude', true],
-    ['claude', 'codex', true],
-    ['claude', 'agy', true]
-  ] as const)
-    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session that finishes its turn, and answers Koloft’s nudge to ask with words only, is told to a ${conductor} butler in one quiet message that names it; the butler’s answer to that message is not posted to Discord, its answer to the owner still is`, async ({
+  for (const [reported, remote, news] of (['fails', 'asks'] as const).flatMap((news) =>
+    (
+      [
+        ['claude', false],
+        ['codex', false],
+        ['agy', false],
+        ['claude', true],
+        ['codex', true],
+        ['agy', true]
+      ] as const
+    ).map(([reported, remote]) => [reported, remote, news] as const)
+  ))
+    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room ${news === 'fails' ? 'whose turn stops on an error gets a room of its own, where the failed turn is told with the reason' : 'that asks a question gets a room of its own, with the question in it'}; the turns it only finished opened no room, and the butler is told nothing`, async ({
       env
     }) => {
-      env.launchEnv.KOLOFT_NUDGE_AFTER_MS = String(A_STOPPED_SESSION_IS_TOLD_TO_ASK_AFTER_MS)
-      const used = new Set<string>([conductor, reported])
-      if (remote) installFakeRemote(env)
+      env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
+      if (remote) test.setTimeout(REMOTE_ANSWER_CASE_MS)
+      const failing = FAILING_TURN[reported]
       const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
-      if (used.has('codex')) {
+      if (remote) installFakeRemote(env)
+      if (reported === 'codex') {
         if (remote) installCodexOnFakeRemote(env)
         else installCodex(env)
       }
-      if (used.has('agy')) {
+      if (reported === 'agy') {
         installAgy(env)
         if (remote) installRemoteAgy(env)
         else trustInAgy(env, env.workspaces.a)
       }
-      env.launchEnv.KOLOFT_AWAY_DIGEST_MS = String(AWAY_DIGEST_GATHERS_MS)
-      seedSettings(env, {
-        hintsOff: true,
-        assist: { backend: conductor },
-        discord: {
-          userId: OWNER.id,
-          userName: OWNER.username,
-          channel: { guildId: '111', channelId: CHANNEL, name: 'koloft-all' }
-        }
-      })
+      seedConductor(env, 'claude')
       const fake = await startFakeDiscord(env)
-      const { app, page } = await connected(env, fake, 1, conductor !== 'agy')
+      const { app, page } = await connected(env, fake)
+      const rooms = (): FakeThread[] => fake.threads.filter((t) => t.parent_id === CHANNEL)
       try {
         if (remote) await addRemoteWorkspace(page, env)
-        if (used.size === 1) await startSessionIn(page, workspace, { remote })
+        if (reported === 'claude') await startSessionIn(page, workspace, { remote })
         else await newSessionInWith(page, workspace, AGENT_NAME[reported])
         const reportedSession = async (): Promise<SessionInfo | undefined> =>
           (await page.evaluate(() => window.api.sessions.list())).find(
             (s) => !s.overseer && s.alive && s.sessionId
           )
-        await expect(centerTerm(page)).not.toBeEmpty({ timeout: 60_000 })
-        if (reported === 'agy') await agyReady(page)
-        else await expect.poll(reportedSession, { timeout: 60_000 }).toBeTruthy()
-        const postedBefore = said(fake).length
-        await runIn(page, centerTerm(page), 'hello')
-        // AGY§9
-        if (reported === 'agy') await expect.poll(reportedSession, { timeout: 60_000 }).toBeTruthy()
-        const reportedId = (await reportedSession())!.sessionId
-
-        const butlerKey = (): string => butlerSessionOnDisk(env)?.sessionIds[0] ?? ''
-        const butlerGot = (): string => {
-          const butlerId = agentSessionId(butlerKey())
-          if (conductor === 'agy') return butlerKey() ? agyPrompts(env, butlerId) : ''
-          if (conductor === 'claude') return peerMessages(env).join('\n')
-          return codexQueued(env)
-            .map(([, text]) => text ?? '')
-            .join('\n')
+        if (reported === 'agy') {
+          await agyReady(page)
+          await runIn(page, centerTerm(page), 'hello')
         }
         await expect
-          .poll(butlerGot, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-          .toContain(AWAY_DIGEST_OPENS)
-        expect(butlerGot()).toMatch(
-          new RegExp(
-            `\\(session ${reportedId}, workspace ${workspace}\\) finished its turn and waits`
-          )
-        )
-        if (conductor === 'claude')
+          .poll(async () => (await reportedSession())?.status, { timeout: 60_000 })
+          .toBe('waiting')
+        const reportedId = (await reportedSession())!.sessionId
+        const opensWithATurn = reported !== 'codex'
+        if (opensWithATurn)
           await expect
-            .poll(() => transcriptText(env, agentSessionId(butlerKey())), {
-              timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
-            })
-            .toContain('Peer said:')
+            .poll(
+              async () => (await pendingAttention(page)).some((e) => e.sessionId === reportedId),
+              { timeout: 60_000 }
+            )
+            .toBe(true)
+        if (remote && reported === 'claude')
+          await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [reportedId])
+
+        if (news === 'fails')
+          holdTheFailingTurn(
+            reported,
+            remote ? machineHome(env) : env.home,
+            failingTurnShowsWorkingMs(remote)
+          )
+        await page.waitForTimeout(2 * KOLOFT_LOOKS_AGAIN_AFTER_MS)
+        expect(rooms()).toEqual([])
+        await runIn(
+          page,
+          centerTerm(page),
+          news === 'fails' ? failing.line : ASKS_WHICH_COLOUR[reported]
+        )
+        await expect
+          .poll(() => rooms().length, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+          .toBe(1)
         await expect
           .poll(
-            async () =>
-              (await page.evaluate(() => window.api.sessions.list())).find((s) => s.overseer)
-                ?.status,
+            () =>
+              fake.posted
+                .filter((p) => p.channelId === rooms()[0].id)
+                .map((p) => p.content)
+                .join('\n'),
             { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
           )
-          .toBe('waiting')
-
-        fake.say(OWNER, 'ping after the digest')
-        await expect
-          .poll(() => said(fake).join('\n'), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-          .toContain('ping after the digest')
-        const leaked = said(fake)
-          .slice(postedBefore)
-          .filter((p) => p.includes(AWAY_DIGEST_OPENS) && !p.includes('ping after the digest'))
-        expect(leaked).toEqual([])
+          .toMatch(
+            news === 'fails'
+              ? new RegExp(`Its turn failed: .*${asLiteralRegex(failing.reason)}`)
+              : /Which colour/
+          )
+        expect(peerMessages(env)).toEqual([])
       } finally {
         await quitAndClose(app)
         await fake.close()
@@ -708,15 +714,24 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       expect(diff.files).toHaveLength(1)
       expect(isPng(diff.files[0].data)).toBe(true)
 
+      await expect
+        .poll(
+          () =>
+            said(fake).some((s) => s.startsWith(LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY)),
+          {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          }
+        )
+        .toBe(true)
+      const sentBefore = fake.posted.length
       await startSessionIn(page, 'ws-a')
       const roomless = await tabOf(page, (await waitForCalls(env, 1))[0].sessionId)
-      const sentBefore = fake.posted.length
       await runIn(page, centerTerm(page), `/koloft open ${path.join(dir, 'plan.html')}`)
       await expect
         .poll(() => terminalText(page, roomless), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('koloft exit=0')
       expect(await terminalText(page, roomless)).not.toContain('Sent')
-      expect(fake.posted.length).toBe(sentBefore)
+      expect(fake.posted.slice(sentBefore).map((p) => [p.channelId, p.content])).toEqual([])
     } finally {
       await quitAndClose(app)
       await fake.close()
@@ -1168,10 +1183,11 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('a Claude session’s question draws on its screen and never reaches Discord; once Koloft sees it, the butler answers it with koloft session answer, koloft session keys picks the option of the next one, the butler’s own words answer the one after, and a dialog of two questions, the second taking several picks, is answered with one line per question; the reply that ends each answered turn is handed to the butler, whose answer reaches the owner in the channel unasked, and no answer posts a card', async ({
+  test('a Claude session’s question draws on its screen and, answered before Koloft looks again for the away owner, never reaches Discord; once Koloft sees it, the butler answers it with koloft session answer, koloft session keys picks the option of the next one, the butler’s own words answer the one after, and a dialog of two questions, the second taking several picks, is answered with one line per question; the reply that ends each answered turn is handed to the butler, whose answer reaches the owner in the channel unasked, and no answer posts a card', async ({
     env
   }) => {
     test.setTimeout(FOUR_ANSWERS_HANDED_BACK_CASE_MS)
+    env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(NEVER_IN_ONE_CASE_MS)
     seedConductor(env, 'claude')
     const fake = await startFakeDiscord(env)
     const { app, page } = await connected(env, fake)

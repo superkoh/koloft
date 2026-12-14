@@ -40,6 +40,7 @@ import {
   PR_3_NPM_ERROR,
   PR_3_OF_KOLOFT,
   WORKBENCH,
+  filesHalf,
   claudePromptsIn,
   claudeRepliesIn,
   claudeLastRepliesOfEndedTurnsIn,
@@ -454,10 +455,7 @@ function aHunkCommentWaitsForEnterThenGoesAsOneMessage(
     const sessionId = (await boundSessionId(page, tabId)) ?? ''
     expect(sessionId).not.toBe('')
     await showBrowse(page)
-    await page
-      .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-      .filter({ hasText: 'Changes' })
-      .click()
+    await filesHalf(page, 'Changes').click()
     const promptsBefore = transcript.prompts(env, sessionId).length
     const repliesBefore = transcript.finalReplies(env, sessionId).length
 
