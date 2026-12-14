@@ -105,6 +105,7 @@ import {
 import { browserOpenTargetSession, overlayPresentation } from './browserOpenTarget'
 
 const FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE = { width: 1000, height: 700 }
+const WORKBENCH_RAIL_PX = 40
 const LAST_SCREEN_LINES_LOGGED = 20
 import {
   rearmResume,
@@ -1918,7 +1919,7 @@ export default function App(): JSX.Element {
                     ? { width: liveWidth.current ?? panelWidth }
                     : staged
                       ? {
-                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width,
+                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width + WORKBENCH_RAIL_PX,
                           height: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.height
                         }
                       : { width: 0 })

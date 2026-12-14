@@ -131,7 +131,7 @@ const GitButton = memo(function GitButton({
   pushing: boolean
   onMenu: () => void
 }): JSX.Element {
-  const title = `Commit or push ${label} · click for more`
+  const title = pushing ? `Pushing ${label}…` : `Commit or push ${label} · click for more`
   return (
     <button
       className={'wb-git' + (pushing ? ' pending' : '')}

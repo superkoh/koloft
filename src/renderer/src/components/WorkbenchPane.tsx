@@ -312,9 +312,16 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const filesView = files.view
   const filesViewAWebTabCameFrom = useRef<Record<string, typeof files.view>>({})
   const lastShownInFiles = useRef<Record<string, string>>({})
+  const tabTheFilesViewWasLastSeenWith = useRef('')
   useEffect(() => {
-    if (ownerTab && activeKind === 'file') lastShownInFiles.current[ownerTab] = set.activeId
-  }, [ownerTab, activeKind, set.activeId])
+    if (!ownerTab) return
+    const shownTab = `${ownerTab}\n${set.activeId}`
+    const filesViewHasCaughtUp = tabTheFilesViewWasLastSeenWith.current === shownTab
+    tabTheFilesViewWasLastSeenWith.current = shownTab
+    if (activeKind === 'file' || (filesViewHasCaughtUp && category === 'files')) {
+      lastShownInFiles.current[ownerTab] = set.activeId
+    }
+  })
   useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
@@ -758,6 +765,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       }
       const id = lastUsedIn(shown, next)
       if (id) activate(id)
+      else if (!useStore.getState().workbenchFetched[ownerTab]) return null
       else if (next === 'web') newWebTab()
       else if (canTerminal) useStore.getState().openTerminalTab(ownerTab, true)
       return id ?? null
@@ -767,10 +775,16 @@ export const WorkbenchPane = memo(function WorkbenchPane({
 
   const enterCategory = useCallback(
     (next: WorkbenchCategory): void => {
+      const caretAlreadyThere =
+        next === category && !!rootRef.current?.contains(document.activeElement)
+      if (caretAlreadyThere) return
       const id = showCategory(next)
       if (!id) return
       if (next === 'terminal') useStore.getState().focusPanelTerm(id)
-      else if (next === 'web')
+      else if (next !== 'web') rootRef.current?.focus()
+      else if (!statesRef.current[ownerTab ?? '']?.tabs.find((t) => t.id === id)?.url)
+        setAddressFocusFor(id)
+      else
         requestAnimationFrame(() =>
           (
             rootRef.current?.querySelector<HTMLElement>(BOX_FIRST_FOCUSABLE) ??
@@ -778,9 +792,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
             rootRef.current
           )?.focus()
         )
-      else rootRef.current?.focus()
     },
-    [showCategory]
+    [ownerTab, category, showCategory]
   )
 
   const showFromRail = useCallback(

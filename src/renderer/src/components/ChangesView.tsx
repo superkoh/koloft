@@ -403,7 +403,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
   const anchored = useRef(0)
   const landed = useRef<{ rel: string; scrollTop: number } | null>(null)
   useEffect(() => {
-    if (!anchor) anchored.current = 0
+    if (!anchor) {
+      anchored.current = 0
+      landed.current = null
+    }
     const stream = streamEl.current
     if (!anchor || !stream || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)

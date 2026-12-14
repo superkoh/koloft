@@ -124,7 +124,7 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
         name: 'Changes / Files / Web pages / Terminal',
         uses: [
           {
-            what: 'Opens the panel on that category and moves the caret into it. Esc sends the caret back to the conversation.'
+            what: 'Opens the panel on that category and moves the caret into it. From Changes or Files, Esc sends the caret back to the conversation.'
           },
           { where: 'Web pages, none open', what: 'Opens a new web tab.' },
           { where: 'Terminal, none open', what: 'Opens a shell.' },
