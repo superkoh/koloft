@@ -1018,12 +1018,10 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
 
 async function sendFirstPromptAfterResume(tabId: string, prompt: string): Promise<void> {
   const startedAt = Date.now()
-  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, true))) return
+  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
   if (attention.outlivesKoloft(tabId) || !ptyMgr.get(tabId)?.alive) return
-  const status = runtime.statusOf(tabId)
   if (
-    status === 'working' ||
-    status === 'approval' ||
+    runtime.statusOf(tabId) === 'approval' ||
     slashDeps.ownerHasUnsentWords(tabId) ||
     (promptSentAt.get(tabId) ?? 0) >= startedAt
   )
