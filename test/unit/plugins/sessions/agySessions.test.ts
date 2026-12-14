@@ -2598,6 +2598,24 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     ])
   })
 
+  // AGY§11 AGY§13
+  it('a subagent known only from the title input keeps the Role it was first named by when a later title input gives its Prompt in that field', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const titleSays = (role: string): Record<string, unknown> => ({
+      conversation_id: A,
+      agent_state: 'working',
+      subagents: [{ name: 'self', role, status: 'running' }]
+    })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      titleSays('probe helper')
+    ])
+    const named = { id: 'title-subagent:0', kind: 'agent', label: 'probe helper', state: 'working' }
+    expect(sessions.list()[0].background).toEqual([named])
+    mirrored(id, [titleSays('Look through the repo for every place that reads the config file')])
+    expect(sessions.list()[0].background).toEqual([named])
+  })
+
   it('StoredSessions handles compacting and compacted events for both active and idle auto-compaction', async () => {
     const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
     mirrored(id, [
