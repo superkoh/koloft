@@ -3559,11 +3559,10 @@ on a new tab; at 115,132 bytes (an argument of 118,093 bytes) the same, 1 run. *
 `exec setsid nohup codex app-server …` failed with `exec: setsid: Argument list too
 long`, and the tab script printed "[Koloft] Codex did not start on this machine:" and that
 line, 1 run. The lab's `getconf PAGE_SIZE` is 4096, and Linux caps one argument
-at 32 pages, so the limit is 131,072 bytes of the encoded argument (inferred from the page
-size, not bisected); a `"`, `\` or newline in the text counts two bytes there, as Koloft
-also counts it against the 10,000-byte limit of each owner block. Koloft's longest
-argument for a remote Codex tab at that time was 25,203 bytes (both owner blocks at their
-limits; measured from this repo's functions).
+at 32 pages counting its closing NUL, so the encoded argument, `developer_instructions=`
+included, can be at most 131,071 bytes (inferred from the page size, not bisected); a
+`"`, `\`, newline or tab in the text counts two bytes there, as Koloft also counts it
+against the 10,000-byte limit of each owner block.
 
 **What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
 codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway

@@ -4900,7 +4900,7 @@ sessions.
   settings file (a fake `apiKeyHelper` and `ANTHROPIC_BASE_URL`) and the first prompt
   were written by hand. Both times the request's last `system` block held the file's text and then the
   inline text, each as one exact substring (SHA-256 of the inline text matched), the
-  inline text last in the block. Not tried there: an inline text much longer than 7 KB.
+  inline text last in the block.
 - **On a remote machine an inline appended prompt of about 20 KB reaches the model whole
   too.** 2026-11-20, CC 2.1.329 linux-arm64 in the e2e SSH lab image, the same way as the
   bullet above (Koloft's `claudeTabSpec` + `writeTabPackage` rendered from this repo, run
@@ -4914,7 +4914,7 @@ sessions.
   held it as one exact string at its very end, after the prompt file's text, 2 of 2 runs,
   each on a new tab.
 - **On a remote machine an inline appended prompt reaches the model whole up to at least
-  110 KB; at 140 KB the launch fails, as Linux caps one argument at 128 KiB.** 2026-12-14,
+  110 KB; at 140 KB the launch fails, past Linux's cap on one argument.** 2026-12-14,
   CC 2.1.346 linux-arm64 in the e2e SSH lab image, the same way as the bullet above
   (Koloft's `claudeTabProgram` + `writeTabPackage` and the machine package from
   `machinePackageFiles`, rendered from this repo, copied in with `docker cp`, run as
@@ -4927,10 +4927,9 @@ sessions.
   140,083 bytes the tab script's `exec python3 "$M/status-relay.py" "$@"` failed with
   `exec: python3: Argument list too long` and the tab ended with exit code 126 before tmux
   kept a session, 1 run. The lab's `getconf PAGE_SIZE` is 4096, and Linux caps one
-  argument at 32 pages, 131,072 bytes (inferred from the page size, not bisected). The
-  prompt file travels as a file and is not under that cap. Koloft's longest owner text for
-  a remote Claude tab at that time was 20,083 bytes (both owner blocks at their 10,000-byte
-  limits; measured from this repo's functions).
+  argument at 32 pages counting its closing NUL, so at most 131,071 bytes of text (inferred
+  from the page size, not bisected). The prompt file travels as a file and is not under
+  that cap.
 - **A `SessionStart` hook's `additionalContext` reaches the model whole up to 10,000
   UTF-16 code units; past that only a 2 KB preview does.** 2026-11-18, CC 2.1.327
   darwin-arm64, `claude -p hello --settings <file>` with a scratch `HOME`, an
