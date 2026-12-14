@@ -1230,7 +1230,7 @@ export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed \(signal \d+\))$/
 export async function closeKeptTab(page: Page, row: Locator): Promise<void> {
   await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 40_000 })
   await openMenu(page, row)
-  await page.locator('.menu .mi', { hasText: /^Close/ }).click()
+  await page.locator('.menu .mi', { hasText: /^Close(?! for good)/ }).click()
   await expect(row.locator('.ws-tab-sub', { hasText: ENDED_ROW_NOTE })).toHaveCount(0, {
     timeout: 20_000
   })
