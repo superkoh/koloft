@@ -3624,6 +3624,8 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   three blocks of 4,300, 10,150 and 10,150 bytes, made of lines holding Chinese, `"`,
   `$HOME`, backticks, `\`, `{{x}}`, `'`, `%s`, `!!`, a tab and an emoji, joined by blank
   lines (24,604 bytes): the turn's one request held it as one exact string, 3 of 3 runs.
+  2026-12-13, Codex CLI 0.177.3, the same set-up with a first block of 9,700 bytes
+  (30,004 bytes in all): one exact string again, 3 of 3 runs. Nothing longer was tried.
 - **The developer instructions are saved with the thread and outlive a resume without
   them**, and **Codex names a thread from its first message, instructions left out.**
   Checked on 2026-10-07 with Codex CLI 0.159.3 and a real model: an app-server started
