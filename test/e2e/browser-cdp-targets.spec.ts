@@ -4,7 +4,7 @@ import { chromium, type Browser, type Page } from '@playwright/test'
 import { test, expect, launchApp } from './helpers/app'
 import { setGuestLimit, type E2EEnv } from './helpers/env'
 import { centerTerm, runIn, startSessionIn, waitBooted, waitForCalls, wsRows } from './helpers/p1'
-import { persistedTabsOnDisk } from './helpers/workbench'
+import { persistedTabsOnDisk, showCategory } from './helpers/workbench'
 import {
   BROWSER,
   addressField,
@@ -248,6 +248,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         expect(first.isClosed()).toBe(false)
         expect(second.isClosed()).toBe(false)
         await openBrowser(host)
+        await showCategory(host, 'web')
         await expect(openTabs(host)).toHaveCount(2)
 
         await second.close()
@@ -300,6 +301,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         await driven.goto(drivenUrl)
 
         await openBrowser(host)
+        await showCategory(host, 'web')
         await openTabOn(host, server.page('/u1', '<title>U1</title><body>u1</body>'))
         await expect(tabByTitle(host, 'U1')).toHaveCount(1, { timeout: 30_000 })
         await openTabOn(host, server.page('/u2', '<title>U2</title><body>u2</body>'))
@@ -463,6 +465,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         const p = await browser.contexts()[0].newPage()
         await p.goto(server.url('/a'))
         await openBrowser(page)
+        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
 
         await crashGuest(app, '/a')

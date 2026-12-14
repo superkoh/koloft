@@ -301,7 +301,6 @@ import {
   butlersFolderClaim,
   butlersWords,
   conductorFolder,
-  DIGEST_GATHERS_MS,
   GUIDE_MOVED_NEWS,
   helperRoleOf,
   pluginsChangedNews
@@ -1329,14 +1328,13 @@ type RunLeftovers = Awaited<ReturnType<CronRunnerDeps['runLeftovers']>>
 let cronRunner: ReturnType<typeof buildCronRunner> | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
-type AwayDigest = ReturnType<typeof buildDigest>
 let butler: Butler | null = null
 let discordBinding: ReturnType<typeof buildDiscordBinding> | null = null
 let discordLink: ReturnType<typeof buildDiscordLink> | null = null
 let discordRelay: ReturnType<typeof buildDiscordRelay> | null = null
 let handOver: ReturnType<typeof buildHandOver> | null = null
 let sessionAsks: ReturnType<typeof buildSessionAsks> | null = null
-let awayDigest: AwayDigest | null = null
+let awayRooms: ReturnType<typeof buildAwayRooms> | null = null
 let rooms: ReturnType<typeof buildRooms> | null = null
 let instructionCards: ReturnType<typeof buildInstructionCards> | null = null
 type SecretAsks = ReturnType<typeof buildSecretAsks>
@@ -2749,7 +2747,6 @@ app.whenReady().then(() => {
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     tabLifecycle.emit('exit', exit)
-    touchedAt.delete(e.id)
     if (!restarting) {
       earlierTabIds.delete(e.id)
       carriedAgentStart.delete(e.id)
@@ -3218,38 +3215,21 @@ app.whenReady().then(() => {
     attachmentsDir
   })
   asks.watchAsks()
-  awayDigest = buildDigest({
+  const awayRoomsNow = buildAwayRooms({
     away: ownerAway,
     lastHandsAt: () => presence.lastHandsAt(),
-    reachable: () => discordConnected() && !!bindingNow.channel(),
     marks: () => attention.list(),
-    butlerSide,
-    inRoom: (tabId) => !!roomOfTab(tabId),
+    asksInItsOwnDialog: (tabId) => runtime.statusOf(tabId) === 'approval',
     askCardOnDiscord: (tabId) => {
       if (runtime.statusOf(tabId) === 'approval') return undefined
       return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
     },
-    touchedBeforeLeaving: () => touchedBefore(presence.lastHandsAt()),
-    aboutToAsk: (tabId) => nudge.willNudge(tabId),
-    sessionOf: (mark) => {
-      const s = sessionOfTab(mark.tabId)
-      const workspace = sessionBackends.workspaceOfTab(mark.tabId)
-      return {
-        title: s?.title ?? mark.title,
-        sessionId: s?.sessionId ?? mark.sessionId,
-        workspace: workspace && path.basename(workspace)
-      }
-    },
-    butlerBusy: () => {
-      const tab = butlerNow.liveTab()
-      return handOverNow.delivering(BUTLER_RECIPIENT) || (!!tab && !asks.takesCommand(tab))
-    },
-    tell: (text) => handOverNow.tell(butlerRecipient(), text, discordMarks('quiet')),
+    nameOf: (mark) => sessionOfTab(mark.tabId)?.title ?? mark.title ?? 'A session',
     now: Date.now,
-    gatherMs: cronTestMs('KOLOFT_AWAY_DIGEST_MS', DIGEST_GATHERS_MS)
+    lookedAgainAfterMs: (unlessATestSaysSo) => cronTestMs('KOLOFT_AWAY_LOOK_MS', unlessATestSaysSo)
   })
-  const digest = awayDigest
-  setInterval(() => digest.marked(), AWAY_CHECKED_EVERY_MS).unref()
+  awayRooms = awayRoomsNow
+  setInterval(() => awayRoomsNow.marked(), AWAY_CHECKED_EVERY_MS).unref()
   setInterval(
     () => nudge.check(),
     nudgeDeps.quietMs / QUIET_CHECKED_THIS_MANY_TIMES_BEFORE_A_NUDGE
@@ -3434,6 +3414,11 @@ app.whenReady().then(() => {
       if (hiddenByClose) return
       sendToRenderer(CH.shortcut.browser, cmd)
     },
+    (cmd, from) => {
+      if (pageRouting.keptBySignInWindow(from, 'acts-on-the-app')) return
+      if (hiddenByClose) return
+      sendToRenderer(CH.shortcut.workbench, cmd)
+    },
     loadSettings().keepAwake
   )
   applyKeepAwake(loadSettings().keepAwake)
@@ -3445,7 +3430,7 @@ app.whenReady().then(() => {
   powerMonitor.on('unlock-screen', requestWebglRepair)
   powerMonitor.on('lock-screen', () => {
     presence.screenLocked()
-    awayDigest?.marked()
+    awayRooms?.marked()
     discordRelay?.checkHeld()
     instructionCards?.checkHeld()
   })
@@ -4493,7 +4478,6 @@ function askUnreadablySoon(tabId: string): void {
     discordRelay?.asksUnreadably(tabId)
 }
 
-const touchedAt = new Map<string, number>()
 const keyPressedAt = new Map<string, number>()
 const enterPressedAt = new Map<string, number>()
 const wordsTypedAt = new Map<string, number>()
@@ -4523,21 +4507,10 @@ function ownerTouchedSince(tabId: string, at: number): boolean {
   const touched = ownerTouchedAt.get(tabId)
   return touched !== undefined && touched >= at && touched > (promptSentAt.get(tabId) ?? 0)
 }
-const TOUCHED_BEFORE_LEAVING_WITHIN_MS = 30 * 60_000
 
 function ownerTouched(tabId: string): void {
   if (!backendIdOf(ptyMgr.get(tabId)?.kind)) return
-  touchedAt.set(tabId, Date.now())
   rooms?.handsOn(tabId)
-}
-
-function touchedBefore(left: number): string[] {
-  return [...touchedAt].flatMap(([tabId, at]) => {
-    const title = ptyMgr.get(tabId)?.alive && sessionOfTab(tabId)?.title
-    return title && at >= left - TOUCHED_BEFORE_LEAVING_WITHIN_MS && !butlerSide(tabId)
-      ? [title]
-      : []
-  })
 }
 
 function rowOfKey(key: string | undefined): SessionRow | undefined {
@@ -5422,11 +5395,7 @@ const startedPlugins: PluginsStarted = startPlugins(
     'browser-control': { cdpOps: browserControlOps },
     butler: {
       helperRole: () => helperRoleOf(loadSettings().butler),
-      eachTurn: {
-        tookTheTurn: (tabId) => startedPlugins.sessions.tookTheTurn(tabId),
-        startedByANudge: (tabId) => nudge.inANudgedTurn(tabId),
-        butlerTabChanged: syncAnswerable
-      },
+      eachTurn: { butlerTabChanged: syncAnswerable },
       channels: {
         open: () => butler?.open() ?? Promise.resolve({ ok: false, error: STILL_STARTING }),
         startFresh: () =>
@@ -5509,6 +5478,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       findRow: (ref) => findSessionRow(sessionDeps, ref),
       backendOf: (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind),
       nameOf: (tabId, backend) => sessionOfTab(tabId)?.title || `${BACKEND_LABEL[backend]} session`,
+      workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
       turns: (key, n) => sessionBackends.turns(key, n),
       status: (tabId) => runtime.statusOf(tabId),
       asksTheOwner,
@@ -5613,7 +5583,7 @@ const {
   writeAgentToolsSudoShims,
   sudoShimFilesForTheMachine
 } = startedPlugins.passwords
-const { buildButler, buildDigest } = startedPlugins.butler
+const { buildButler } = startedPlugins.butler
 const {
   channels: {
     roomOf: roomOfTab,
@@ -5624,6 +5594,7 @@ const {
   buildDiscordBinding,
   buildDiscordLink,
   buildRooms,
+  buildAwayRooms,
   buildOldThreads,
   buildButlerTyping,
   buildAskButtons,

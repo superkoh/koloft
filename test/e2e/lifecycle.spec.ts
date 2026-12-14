@@ -44,6 +44,8 @@ import {
   installStallingGit,
   persistedTabsOnDisk,
   sessionWorkbenchOnDisk,
+  showCategory,
+  shownCategory,
   wbTabs
 } from './helpers/workbench'
 import { agyReady, killFakeRemote, launchWithRemote, REMOTE_WS_NAME } from './helpers/remote'
@@ -159,7 +161,11 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     await snap(page, 'T-LIFE-04')
 
     await startSession(page, env, { title: 'After the exit' })
+    await expect.poll(() => shownCategory(page)).toBe('changes')
+    await expect(wbTabs(page)).toHaveCount(0)
+    await showCategory(page, 'web')
     await expect(wbTabs(page)).toHaveCount(1)
+    expect(await wbTabs(page).first().getAttribute('title')).toBeNull()
   })
 
   test('a /exit-ed session comes back through Restore session…, resuming the same id', async ({

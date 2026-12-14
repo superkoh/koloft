@@ -1,14 +1,5 @@
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
-import {
-  ATTENTION_CHANGED,
-  SESSION_BOUND,
-  SESSION_STARTING,
-  TAB_EXITED,
-  TAB_FORGOTTEN,
-  TAB_TORN_DOWN,
-  TURN_ENDED,
-  TURN_STARTED
-} from '@core/moment'
+import { SESSION_BOUND, SESSION_STARTING, TAB_FORGOTTEN, TAB_TORN_DOWN } from '@core/moment'
 import { TEXT } from './prompts/text'
 import { ASSIST_JOBS } from './shared/assistJobs'
 import { BUTLER_HOOK_RULES } from './shared/hookRules'
@@ -26,7 +17,7 @@ export const plugin: PluginManifest = {
   formatVersion: PLUGIN_FORMAT_VERSION,
   id: 'butler',
   name: 'Butler',
-  does: '{{butler-name}}’s row and page, his helpers, Ask AI in ⌘P and the away digest.',
+  does: '{{butler-name}}’s row and page, his helpers and Ask AI in ⌘P.',
   mandatory: true,
   needs: ['sessions'],
   settings: {
@@ -38,16 +29,7 @@ export const plugin: PluginManifest = {
   assistJobs: ASSIST_JOBS,
   hookMomentRules: BUTLER_HOOK_RULES,
   moments: {
-    listens: [
-      SESSION_STARTING.name,
-      TAB_EXITED.name,
-      TAB_TORN_DOWN.name,
-      TAB_FORGOTTEN.name,
-      TURN_STARTED.name,
-      TURN_ENDED.name,
-      SESSION_BOUND.name,
-      ATTENTION_CHANGED.name
-    ]
+    listens: [SESSION_STARTING.name, TAB_TORN_DOWN.name, TAB_FORGOTTEN.name, SESSION_BOUND.name]
   },
   ui: [
     { place: 'sidebar-row', id: BUTLER_ROW_PART },
