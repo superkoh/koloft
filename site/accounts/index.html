@@ -563,14 +563,12 @@
             <a href="../sessions/#instructions-ask">same way a session does</a>.
           </li>
           <li>
-            When the session tab you are looking at goes away (you close it, or its agent quits
-            cleanly), Koloft shows your butler, opening it if it was not open, once the butler is
-            set up. A tab whose agent quits with an error can stay open (see
-            <a href="../sessions/#quit">sessions</a>). When you close it, Koloft shows your butler,
-            as long as that session had started. Closing the butler's own tab does not open it
-            again; Koloft shows the newest open tab. A new session whose agent quits cleanly before
-            the session ever started (you answer "No, exit" to Antigravity's trust question, say)
-            leaves you on its folder's page, or on the newest open tab.
+            When the session tab you are looking at closes, Koloft does not open your butler: it
+            selects the row of that session's folder (see
+            <a href="../sessions/#the-sidebar">the sidebar</a>). Closing the butler's own tab, or
+            one of its helpers', shows the newest open tab. A new session whose agent quits cleanly
+            before the session ever started (you answer "No, exit" to Antigravity's trust question,
+            say) leaves you on the newest open tab, or on its folder's page when none is open.
           </li>
           <li>
             Like any session it goes to sleep after a quiet half hour, unless it has a Discord
@@ -609,10 +607,8 @@
           </li>
           <li>
             hear a session's reply: when it hands work to a session, or answers its question, Koloft
-            passes that session's reply back to it the moment the turn ends. With a Discord channel
-            bound, while you are away it also hears when a session in your folders finishes, stops
-            on an error, waits for you or stops by surprise, and writes to you there only if you are
-            needed (see
+            passes that session's reply back to it the moment the turn ends. While you are away,
+            Koloft itself, not your butler, takes a session that needs you to Discord (see
             <a href="../discord/#your-sessions">your sessions on Discord</a>)
           </li>
           <li>read, message, resume and stop sessions, and run a slash command in them</li>
