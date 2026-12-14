@@ -6641,5 +6641,6 @@ One run per case.
 
 Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
 reads an `error` with `willRetry: true` whose `codexErrorInfo` or `additionalDetails` says
-the model is at capacity as the turn waiting on a busy model, and the turn's next item or
-its end as the wait being over.
+the model is at capacity as the turn waiting on a busy model, and the turn's next item,
+token count, question to the owner, final error or end as the wait being over; a
+sub-agent's thread is not read this way.

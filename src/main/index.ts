@@ -540,7 +540,9 @@ backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 backendHooks.modelBusy = (tabId) => {
   const s = sessionOfTab(tabId)
-  const who = (s && sidebarTitle(s)) ?? `A session in ${s ? path.basename(s.treeRoot) : 'Koloft'}`
+  const who = isButlerNow(tabId)
+    ? butlerNameNow()
+    : ((s && sidebarTitle(s)) ?? `A session in ${s ? path.basename(s.treeRoot) : 'Koloft'}`)
   sendToRenderer(CH.toast.show, `${who} — ${MODEL_AT_CAPACITY}.`)
   announceNow(MODEL_BUSY, tabId)
 }

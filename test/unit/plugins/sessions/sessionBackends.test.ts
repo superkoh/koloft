@@ -383,6 +383,16 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     registry.observe('tab', { type: 'did', what: 'Ran npm test' })
     expect(sink.didSomething.mock.calls).toEqual([['tab']])
   })
+
+  it('a turn that starts waiting on a busy model tells the owner once a turn; the wait ending, or a second wait in that turn, tells nobody', () => {
+    const registry = new SessionBackends(lifecycle())
+    const told: string[] = []
+    registry.modelBusy = (tabId) => told.push(tabId)
+    registry.observe('tab', { type: 'model-busy', busy: true })
+    registry.observe('tab', { type: 'model-busy', busy: false })
+    registry.observe('tab', { type: 'model-busy', busy: true, toldInThisTurn: true })
+    expect(told).toEqual(['tab'])
+  })
 })
 
 describe('coversTerminalWhileResuming (which resuming tabs get the "Resuming" cover over their terminal)', () => {

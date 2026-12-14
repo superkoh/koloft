@@ -31,7 +31,7 @@ export type SessionEvent =
   | { type: 'exited'; clean: boolean; title?: string; sessionId?: string }
   | { type: 'turn-ended'; turn: Turn; lastReply?: string; endedAfterTheNextBegan?: boolean }
   | { type: 'did'; what: string | undefined }
-  | { type: 'model-busy'; busy: boolean }
+  | { type: 'model-busy'; busy: boolean; toldInThisTurn?: boolean }
   | {
       type: 'files-changed'
       files: PreviewItem[]

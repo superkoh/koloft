@@ -308,6 +308,7 @@ export class CodexObservation {
   private liveWrites = 0
   private planReady = false
   private waitsOnABusyModel = false
+  private toldBusyInTurn?: string
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
@@ -732,13 +733,19 @@ export class CodexObservation {
     const retried = method === 'error' && p.willRetry === true
     const busy = retried && saysTheModelIsAtCapacity(record(p.error))
     const movedOn =
-      (method === 'item/started' && item.type !== 'userMessage') ||
+      ((method === 'item/started' || method === 'item/completed') && item.type !== 'userMessage') ||
       (method === 'error' && !retried) ||
+      method === 'thread/tokenUsage/updated' ||
       method === 'turn/started' ||
-      method === 'turn/completed'
+      method === 'turn/completed' ||
+      (method !== undefined && asksTheOwner(method))
     if (busy === this.waitsOnABusyModel || (!busy && !movedOn)) return
     this.waitsOnABusyModel = busy
-    this.emit({ type: 'model-busy', busy })
+    if (!busy) return this.emit({ type: 'model-busy', busy })
+    const turnId = typeof p.turnId === 'string' ? p.turnId : undefined
+    const toldInThisTurn = turnId !== undefined && this.toldBusyInTurn === turnId
+    this.toldBusyInTurn = turnId
+    this.emit({ type: 'model-busy', busy, ...(toldInThisTurn && { toldInThisTurn }) })
   }
 
   // CODEX§12
