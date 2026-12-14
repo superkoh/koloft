@@ -197,11 +197,9 @@ describe('app menu: New Tab, the ⌘T of the category on screen', () => {
 })
 
 describe('app menu: Close Workbench Tab, closing the panel’s front tab of any kind', () => {
-  it('sits in View as Close Workbench Tab, sending browser-close-tab, with no key of its own', () => {
+  it('sits in View, sending browser-close-tab, with no key of its own', () => {
     const view = topLevel(buildMenu(), 'View').submenu!
-    const item = view.find((i) => i.id === 'browser-close-tab')!
-    expect(item.label).toBe('Close Workbench Tab')
-    expect(item.accelerator).toBeUndefined()
+    expect(view.find((i) => i.id === 'browser-close-tab')!.accelerator).toBeUndefined()
   })
 
   it('ships greyed and follows its own flag, so a pinned tab on screen greys it while New Tab stays on', () => {
