@@ -3288,4 +3288,9 @@ With "nobody is there to answer: do not stop" taken out and the rest left in, N7
 all three opened `ask_question` and changed nothing, though the task said nobody was
 there. With "a shorter or better way" taken out, N3 stayed 3/3.
 
+In a scheduled run (the first message of the Claude Code ledger §38, no "end every turn by
+asking"), the section changed nothing, 3 runs a cell: the unclear task of N1 as the
+scheduled task was asked about 3/3 with the section and 3/3 without; with it, a clear
+tidy-up ran through with no question 3/3 and its fork was asked about 3/3.
+
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).

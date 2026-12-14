@@ -7381,5 +7381,10 @@ The "With it" column is the section as shipped, without the two deleted sentence
 cost about $0.14 at list price. The butler was not run, and its role does not hold the
 section.
 
+In a scheduled run (the first message of §38, no "end every turn by asking"), the section
+changed nothing, 3 runs a cell: the unclear task of N1 as the scheduled task was asked
+about 3/3 with the section and 3/3 without; with it, the clear tidy-up of §38 ran through
+with no question 3/3 and its fork was asked about 3/3.
+
 Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
 (`src/plugins/sessions/prompts/text.ts`).
