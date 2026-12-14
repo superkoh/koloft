@@ -1,5 +1,6 @@
 import { app, Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron'
 import type { BrowserCommand, ShowCategoryShortcut } from '@shared/types'
+import { WORKBENCH_CATEGORIES } from '@shared/workbenchCategories'
 
 export type MenuShortcut =
   | 'new-session'
@@ -38,15 +39,15 @@ export function setupAppMenu(
     accelerator,
     click: (_item, win) => onBrowserCommand(id, win)
   })
-  const categoryItem = (
-    id: ShowCategoryShortcut,
-    label: string,
-    digit: number
-  ): MenuItemConstructorOptions => ({
-    id,
-    label,
+  const categoryItem = ({
+    command,
+    menuLabel,
+    digit
+  }: (typeof WORKBENCH_CATEGORIES)[number]): MenuItemConstructorOptions => ({
+    id: command,
+    label: menuLabel,
     accelerator: `CmdOrCtrl+${digit}`,
-    click: (_item, win) => onShowCategory(id, win)
+    click: (_item, win) => onShowCategory(command, win)
   })
   const shortcut =
     (action: MenuShortcut): MenuItemConstructorOptions['click'] =>
@@ -196,10 +197,9 @@ export function setupAppMenu(
         click: shortcut('toggle-sidebar')
       },
       browserItem('toggle-browser', 'Toggle Workbench', 'Shift+CmdOrCtrl+B'),
-      categoryItem('show-changes', 'Changes', 1),
-      categoryItem('show-files', 'Files', 2),
-      categoryItem('show-web', 'Web Pages', 3),
-      { ...categoryItem('show-terminal', 'Terminal', 4), enabled: false },
+      ...WORKBENCH_CATEGORIES.map((c) =>
+        c.command === 'show-terminal' ? { ...categoryItem(c), enabled: false } : categoryItem(c)
+      ),
       {
         id: 'focus-notes',
         label: 'Notes',

@@ -1,6 +1,7 @@
 import { dedupKey } from '@shared/browserRoute'
 import { basename, dirname } from '@shared/preview'
 import type { ArtifactView, PersistedTab, WorkbenchTabKind } from '@shared/types'
+import type { WorkbenchCategory } from '@shared/workbenchCategories'
 import { PERSISTED_TAB_CAP } from '@shared/workbenchState'
 
 export const KIND_TAB_CAP = PERSISTED_TAB_CAP
@@ -287,7 +288,7 @@ export function openTab(
   }
 }
 
-export type WorkbenchCategory = 'changes' | 'files' | 'web' | 'terminal'
+export type { WorkbenchCategory }
 
 export type TabCategory = Exclude<WorkbenchCategory, 'changes'>
 
