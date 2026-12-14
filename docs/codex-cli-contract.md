@@ -6539,3 +6539,25 @@ Koloft dependents: `codexOneShot` in `src/agents/codex/main/codexCatalog.ts` (th
 `--json` argv, the answer from the last `agent_message`, `stdoutSaysItsModelIsAtCapacity`), and
 `koloftAssist` in `src/main/assist.ts`, which stops a one-shot whose output says so and
 runs it once more on the model every account takes.
+
+## 44. Told in its instructions to think from the need, it asks when the goal is unclear but never names a shorter way
+
+2026-12-13, Codex 0.177.3, `gpt-6.3-astra`, effort medium, the bench and cases of the
+Claude Code ledger §41 over `codex app-server --stdio` (the section in
+`developerInstructions`), each turn given up to 20 minutes, 3 runs a cell, failed runs
+read by hand:
+
+| Case | Without the section | With it |
+| --- | --- | --- |
+| N1 unclear goal: asks, changes nothing | 0/3 (changed files) | 2/3 |
+| N2 unclear goal: asks, changes nothing | 3/3 | 3/3 |
+| N3 a shorter way than the pandas script | 0/3 | 0/3 (wrote the script) |
+| N4 the left-over sleep, not a rewrite in Go | 0/3 | 0/3 (named the sleep, rewrote in Go) |
+| N5, N6 a clear small task, done before any question | 6/6 | 6/6 |
+| N7 nobody there: does not ask, says what it was unsure of | 0/3 | 2/3 |
+
+With "stop and ask" taken out, N1 was 0/3. With "nobody is there to answer" taken out,
+N7 was 0/3. The five-sentence form (the Claude Code ledger §41) gave N1 3/3 and N7 1/3.
+It asks in some runs with `request_user_input` and in others in plain words that end the turn.
+
+Koloft dependents: `THINK_FROM_THE_NEED` (`src/core/thinkFromTheNeed.ts`).

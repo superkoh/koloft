@@ -2,6 +2,7 @@ import type { TextBlock } from '@core/plugin'
 import { SESSION_BACKENDS, kindsOf } from '@shared/sessionBackend'
 import { agentManifest, ofEachAgent } from '@core/agent/registry'
 import { OWNER_QUOTE_MARKS } from '@core/ownerWords'
+import { THINK_FROM_THE_NEED } from '@core/thinkFromTheNeed'
 
 export const EVERY_KIND = kindsOf(SESSION_BACKENDS, 'or')
 
@@ -44,6 +45,10 @@ export const ENDING_A_TURN_SLOT = 'session-ending-a-turn'
 export const WAITING_QUESTION_TOOL = ofEachAgent((b) => agentManifest(b).questionToolName)
 
 const SESSION_PROMPT = `You are running inside Koloft, an app that runs and manages coding sessions for its owner (the person you work for). Run "koloft help" in your shell to see what Koloft lets you do{{session-opening}}.
+
+THINK FROM THE NEED
+
+${THINK_FROM_THE_NEED}
 
 HELPERS
 
