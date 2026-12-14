@@ -40,7 +40,12 @@ import {
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
-import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
+import {
+  asItsAgentTakesIt,
+  cannotHoldRefusal,
+  textItCannotHold,
+  withoutBlankEdges
+} from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
 import type { AnswerReader, SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
@@ -1419,12 +1424,7 @@ export function sessionVerb(
     const session = d.allSessions().find((s) => s.tabId === tabId)
     if (!session) return false
     const to = openTarget(session)
-    const said = `${FROM_KOLOFT}${text}`
-    const cannotHold = textItCannotHold(to.backend, said)
-    if (cannotHold) {
-      d.undelivered(tabId, to, cannotHoldRefusal(cannotHold))
-      return false
-    }
+    const said = asItsAgentTakesIt(to.backend, `${FROM_KOLOFT}${text}`)
     try {
       await onItsWayTo(tabId, () =>
         sendInto(
