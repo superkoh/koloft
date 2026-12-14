@@ -45,14 +45,19 @@ async function agentOpen(page: Page, target: string): Promise<void> {
   await runIn(page, centerTerm(page), `/open ${target}`)
 }
 
+const LIVE_GUEST = '.wb-panel webview:not([style*="display: none"])'
+
 async function inGuest<T>(page: Page, expression: string): Promise<T> {
-  return page.evaluate(async (expr) => {
-    const el = document.querySelector(
-      '.wb-panel webview:not([style*="display: none"])'
-    ) as unknown as { executeJavaScript(code: string): Promise<unknown> } | null
-    if (!el) throw new Error('no live guest')
-    return el.executeJavaScript(expr) as Promise<never>
-  }, expression) as Promise<T>
+  return page.evaluate(
+    async ([selector, expr]) => {
+      const el = document.querySelector(selector) as unknown as {
+        executeJavaScript(code: string): Promise<unknown>
+      } | null
+      if (!el) throw new Error('no live guest')
+      return el.executeJavaScript(expr) as Promise<never>
+    },
+    [LIVE_GUEST, expression]
+  ) as Promise<T>
 }
 
 test.describe('Workbench web guests: no layout change tears one down, the tab cap closes, the live-guest cap only freezes', () => {
@@ -65,6 +70,7 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     await agentOpen(page, url)
     await wbTabs(page).nth(0).click()
     await expect.poll(() => server.count('/stateful'), { timeout: 30_000 }).toBeGreaterThan(0)
+    await expect(page.locator(LIVE_GUEST)).toHaveCount(1, { timeout: 30_000 })
 
     await inGuest(page, `document.getElementById('f').value = 'koloft-w04'; scrollTo(0, 900); 1`)
     await expect.poll(() => inGuest<number>(page, 'scrollY')).toBeGreaterThan(0)
