@@ -4,6 +4,7 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type { CronEffort } from './efforts'
+import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -1129,7 +1130,7 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type ShowCategoryShortcut = 'show-changes' | 'show-files' | 'show-web' | 'show-terminal'
+export type { ShowCategoryShortcut }
 
 export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
 
