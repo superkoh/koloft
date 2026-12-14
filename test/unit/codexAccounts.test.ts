@@ -617,7 +617,11 @@ describe('pickCodexHome (starting a Codex session)', () => {
       sessionAccounts: () => undefined,
       codexSharedConfig: () => path.join(dir, 'config.toml'),
       codexSessions: () =>
-        ({ readAccount, launchedSessions: () => [] }) as unknown as CodexSessions,
+        ({
+          readAccount,
+          launchedSessions: () => [],
+          availability: async () => ({ id: 'codex', available: true })
+        }) as unknown as CodexSessions,
       signInInATab: async () => {
         throw new Error('no sign-in here')
       }
