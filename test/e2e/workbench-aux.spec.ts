@@ -18,6 +18,7 @@ import {
   wsRows
 } from './helpers/p1'
 import {
+  filesHalf,
   openInBrowse,
   sessionWorkbenchOnDisk,
   waitPanelAttached,
@@ -207,7 +208,7 @@ test.describe('Workbench titlebar toggle, and the panel seam with the retired au
       await expect(workbenchPanel(page2)).toBeHidden()
       await auxIcon(page2, 'Workbench').click()
       await expect(workbenchPanel(page2)).toBeVisible({ timeout: 30_000 })
-      await expect(page2.locator(WORKBENCH.tabFiles)).toHaveCount(1)
+      await expect(filesHalf(page2, 'Changes')).toHaveAttribute('aria-pressed', 'true')
 
       await openInBrowse(page2, path.join(env.workspaces.a, 'NOTES.md'))
       await expect(page2.locator(WORKBENCH.readingTitle)).toHaveText('NOTES.md', {

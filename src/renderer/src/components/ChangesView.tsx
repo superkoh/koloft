@@ -50,6 +50,21 @@ import '../changesView.css'
 import '../fileTree.css'
 import '../inlineDiff.css'
 
+export interface ChangeStep {
+  dir: 1 | -1
+  nonce: number
+}
+
+export function steppedBlock<T extends { offsetTop: number }>(
+  blocks: readonly T[],
+  scrollTop: number,
+  dir: 1 | -1
+): T | undefined {
+  return dir > 0
+    ? blocks.find((b) => b.offsetTop > scrollTop)
+    : blocks.findLast((b) => b.offsetTop < scrollTop)
+}
+
 export interface ChangesViewProps {
   root: string
   base: string | null | undefined
@@ -61,6 +76,7 @@ export interface ChangesViewProps {
   session: SessionInfo | null
   refreshNonce: number
   anchor: { rel: string; nonce: number } | null
+  step: ChangeStep | null
   active: boolean
   onOpenWeb: (path: string) => void
   sideWidth: number
@@ -112,6 +128,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     session,
     refreshNonce,
     anchor,
+    step,
     active,
     onOpenWeb,
     sideWidth,
@@ -393,6 +410,16 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
   }, [anchor, groups])
+
+  const stepped = useRef(step?.nonce ?? 0)
+  useEffect(() => {
+    const stream = streamEl.current
+    if (!step || !stream || step.nonce === stepped.current) return
+    stepped.current = step.nonce
+    const blocks = [...stream.querySelectorAll<HTMLElement>('.cv-blk')]
+    const rel = steppedBlock(blocks, stream.scrollTop, step.dir)?.dataset.path
+    if (rel) onScrollRequest(rel)
+  }, [step, onScrollRequest])
 
   const toggleExpand = useCallback(
     (path: string): void => {

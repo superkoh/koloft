@@ -65,10 +65,12 @@ import { useStore } from '../store'
 import {
   FILES_TAB_ID,
   activateTab,
+  categoryOfKind,
   closeTab,
   cycleTab,
   dialogHasLiveOwner,
   emptyTabSet,
+  lastUsedIn,
   mayDropForMemory,
   moveTab,
   navigateTab,
@@ -80,6 +82,7 @@ import {
   setTabView,
   shortAuxCwd,
   type OpenTabResult,
+  type WorkbenchCategory,
   type WorkbenchTab,
   type WorkbenchTabSet
 } from './workbenchTabs'
@@ -88,7 +91,8 @@ import { FileTabBar, FullWidthButton } from './WorkbenchBars'
 import { WorkbenchFind } from './WorkbenchFind'
 import { useFillsOf } from '../pluginUi'
 import { WORKBENCH_PART, type WorkbenchPartView } from '../slots'
-import { NewTabMenu, PageMoreMenu } from './WorkbenchMenus'
+import { NewWebTabMenu, PageMoreMenu } from './WorkbenchMenus'
+import { WorkbenchRail } from './WorkbenchRail'
 import { WorkbenchTabStrip, type TabAudio } from './WorkbenchTabStrip'
 import { FileTabHost, TerminalHost } from './WorkbenchTabHosts'
 import { useCommentTarget } from './CommentBox'
@@ -125,9 +129,20 @@ const PART_OF_A_PLUGIN_TURNED_OFF: WorkbenchPartView = {
   closeMenu: () => {}
 }
 
+const CATEGORY_OF_COMMAND = {
+  'show-changes': 'changes',
+  'show-files': 'files',
+  'show-web': 'web',
+  'show-terminal': 'terminal'
+} as const
+
 const PREARMED_COMMANDS: ReadonlySet<WorkbenchCommandSignal['id']> = new Set([
   'find-files',
-  'browser-new-tab'
+  'browser-new-tab',
+  'show-changes',
+  'show-files',
+  'show-web',
+  'show-terminal'
 ])
 
 export interface WorkbenchPaneProps {
@@ -291,6 +306,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const sessionCold = !!ownerTab && !liveTabs.has(ownerTab)
   const ofWorkspace = isWorkspaceWorkbenchKey(ownerTab)
   const canTerminal = !sessionCold && !ofWorkspace
+  const category: WorkbenchCategory =
+    activeKind === 'files' && files.view === 'changes' ? 'changes' : categoryOfKind(activeKind)
+  const setFilesView = files.setView
+  const lastShownInFiles = useRef<Record<string, string>>({})
+  useEffect(() => {
+    if (ownerTab && category === 'files') lastShownInFiles.current[ownerTab] = set.activeId
+  }, [ownerTab, category, set.activeId])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -440,6 +462,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     [ownerTab, sessionCold, onUpdate, applyLive, makeLive, keepCaret]
   )
 
+  const activateShown = useCallback(
+    (id: string): void => {
+      if (id === FILES_TAB_ID) setFilesView('browse')
+      activate(id)
+    },
+    [activate, setFilesView]
+  )
+
   const closeNow = useCallback(
     (id: string): void => {
       if (!ownerTab || id === FILES_TAB_ID) return
@@ -466,12 +496,27 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       } else if (promoted?.kind === 'web' && promoted.url && !sessionCold) {
         if (els.current.has(promoted.id)) makeLive(promoted.id)
         else if (visible) applyLive(promoted.id, promoted.url)
+      } else if (
+        promoted?.kind === 'files' &&
+        before.tabs.find((t) => t.id === id)?.kind === 'file'
+      ) {
+        setFilesView('browse')
       }
       setLive((prev) => prev.filter((x) => x !== id))
       unstage(id)
       setVisited((prev) => prev.filter((x) => x !== id))
     },
-    [ownerTab, sessionCold, visible, onUpdate, applyLive, makeLive, keepCaret, unstage]
+    [
+      ownerTab,
+      sessionCold,
+      visible,
+      onUpdate,
+      applyLive,
+      makeLive,
+      keepCaret,
+      unstage,
+      setFilesView
+    ]
   )
 
   const close = useCallback(
@@ -693,6 +738,46 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (!ownerTab || !canTerminal) return
     useStore.getState().openTerminalTab(ownerTab)
   }, [ownerTab, canTerminal])
+
+  const showCategory = useCallback(
+    (next: WorkbenchCategory): string | null => {
+      if (!ownerTab) return null
+      const shown = statesRef.current[ownerTab] ?? NO_TABS
+      if (next === 'changes' || next === 'files') {
+        const last = next === 'files' ? lastShownInFiles.current[ownerTab] : undefined
+        const id = last && shown.tabs.some((t) => t.id === last) ? last : FILES_TAB_ID
+        if (id === FILES_TAB_ID) setFilesView(next === 'changes' ? 'changes' : 'browse')
+        activate(id)
+        return id
+      }
+      const id = lastUsedIn(shown, next)
+      if (id) activate(id)
+      else if (next === 'web') newWebTab()
+      else newTerminal()
+      return id ?? null
+    },
+    [ownerTab, setFilesView, activate, newWebTab, newTerminal]
+  )
+
+  const enterCategory = useCallback(
+    (next: WorkbenchCategory): void => {
+      const id = showCategory(next)
+      if (!id) return
+      if (next === 'terminal') useStore.getState().focusPanelTerm(id)
+      else if (next === 'web')
+        requestAnimationFrame(() => (els.current.get(id) ?? rootRef.current)?.focus())
+      else rootRef.current?.focus()
+    },
+    [showCategory]
+  )
+
+  const showFromRail = useCallback(
+    (next: WorkbenchCategory): void => {
+      if (next === 'terminal') enterCategory(next)
+      else showCategory(next)
+    },
+    [enterCategory, showCategory]
+  )
 
   const openFileTab = useCallback(
     (path: string): void => {
@@ -990,10 +1075,19 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     const el = guestOf(activeTab?.id)
     switch (command.id) {
       case 'browser-new-tab':
-        if (activeKind === 'web') newWebTab()
-        else if (activeKind === 'file') openFilePicker()
-        else if (activeKind === 'terminal') newTerminal()
-        else setNewMenuOpen(true)
+        if (category === 'files') openFilePicker()
+        else if (category === 'terminal') newTerminal()
+        else newWebTab()
+        break
+      case 'show-changes':
+      case 'show-files':
+      case 'show-web':
+      case 'show-terminal':
+        enterCategory(CATEGORY_OF_COMMAND[command.id])
+        break
+      case 'next-change':
+      case 'prev-change':
+        if (category === 'changes') files.stepChange(command.id === 'next-change' ? 1 : -1)
         break
       case 'browser-close-tab':
         if (activeTab) close(activeTab.id)
@@ -1031,8 +1125,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         break
       case 'cycle-next':
       case 'cycle-prev': {
+        if (category === 'changes') break
         const next = cycleTab(set, command.id === 'cycle-next' ? 1 : -1)
-        if (next.activeId !== set.activeId) activate(next.activeId)
+        if (next.activeId !== set.activeId) activateShown(next.activeId)
         break
       }
       case 'escape':
@@ -1050,11 +1145,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     command,
     activeTab,
     activeKind,
+    category,
     ownerTab,
     set,
     newWebTab,
     newTerminal,
     openFilePicker,
+    enterCategory,
     close,
     focusAddress,
     reload,
@@ -1063,6 +1160,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     saveActive,
     escape,
     activate,
+    activateShown,
     files,
     onUpdate
   ])
@@ -1440,12 +1538,20 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     openHere({ kind: 'web', url, source: 'user' }, (r) => {
       if (r.created || !els.current.has(r.tabId)) applyLive(r.tabId, url)
     })
-  const toggleNewMenu = useCallback((): void => {
-    setMenuOpen(false)
-    setDlOpen(false)
-    closePartMenus()
-    setNewMenuOpen((v) => !v)
-  }, [closePartMenus])
+  const newInCategory = useCallback((): void => {
+    if (category === 'files') openFilePicker()
+    else if (category === 'terminal') newTerminal()
+    else if (!canTerminal) newWebTab()
+    else {
+      setMenuOpen(false)
+      setDlOpen(false)
+      closePartMenus()
+      setNewMenuOpen((v) => !v)
+    }
+  }, [category, canTerminal, openFilePicker, newTerminal, newWebTab, closePartMenus])
+  const portsMenuOwner = newMenuOpen && category === 'web' && canTerminal ? ownerTab : null
+
+  const agentDrivesAPage = !!session?.sessionId && (pinned[session.sessionId]?.length ?? 0) > 0
 
   const fullBtn = <FullWidthButton full={full} onToggle={onToggleFull} />
 
@@ -1455,320 +1561,334 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       className={'wb-panel' + (full ? ' full' : '') + (pageFullscreen ? ' pagefull' : '')}
       data-surface={visible ? 'workbench' : undefined}
       data-kind={activeKind}
+      data-category={category}
       tabIndex={-1}
       /* PLATFORM§9 */
       style={{ visibility: visible || staged.size > 0 ? undefined : 'hidden' }}
     >
-      <WorkbenchTabStrip
-        set={set}
-        live={live}
-        everLive={everLive}
-        pinnedIds={pinnedIds}
-        dirtyIds={dirtyIds}
-        audio={audio}
-        totals={totals}
-        driving={!!session?.sessionId && (pinned[session.sessionId]?.length ?? 0) > 0}
-        pinnedParts={pinnedParts}
-        onActivate={activate}
-        onClose={close}
-        onToggleMute={toggleMute}
-        onMove={moveTabTo}
-        onNewMenu={toggleNewMenu}
+      <WorkbenchRail
+        category={category}
+        changed={changedCount}
+        unsaved={dirtyIds.size > 0}
+        unread={set.tabs.some((t) => t.kind === 'web' && t.unread)}
+        audible={set.tabs.some((t) => audio[t.id]?.audible && !audio[t.id]?.muted)}
+        driving={agentDrivesAPage}
+        terminal={canTerminal}
+        parts={pinnedParts}
+        onShow={showFromRail}
       />
-
-      {parts.map((p, i) => (
-        <Fragment key={i}>{p.layer}</Fragment>
-      ))}
-
-      {newMenuOpen && (
-        <NewTabMenu
-          liveSession={canTerminal ? ownerTab : null}
-          onClose={() => setNewMenuOpen(false)}
-          onWeb={newWebTab}
-          onFile={openFilePicker}
-          onTerminal={newTerminal}
-          onPort={openPort}
-        />
-      )}
-
-      {activeKind === 'web' ? (
-        <BrowserAddressBar
-          url={activeTab?.url ?? ''}
-          workspace={panelWorkspace}
-          machine={
-            panelMachine && loopbackPortOf(activeTab?.url ?? '') !== null ? panelMachine : null
-          }
-          loading={activeRuntime.loading}
-          canBack={activeRuntime.canBack}
-          canForward={activeRuntime.canForward}
-          inputRef={addressRef}
-          onSubmit={submitAddress}
-          onBack={() => guestOf(activeTab?.id)?.goBack()}
-          onForward={() => guestOf(activeTab?.id)?.goForward()}
-          onReload={reload}
-          onStop={() => guestOf(activeTab?.id)?.stop()}
-          onExternalOpen={() => {
-            if (activeTab?.url) onExternalOpen(activeTab.url)
-          }}
-          picking={pick.picking}
-          pickBlocked={pickBlocked}
-          onPick={pick.togglePick}
-          actions={
-            <>
-              {backlink && (
-                <div className="seg wb-backlink">
-                  <button
-                    title="Back to source"
-                    onClick={() => {
-                      activate(backlink)
-                      const from = activeTab?.sourcePath
-                      if (backlink === FILES_TAB_ID && from) {
-                        files.scrollToFile(relOf(from, treeRoot))
-                      }
-                    }}
-                  >
-                    ← Back to source
-                  </button>
-                </div>
-              )}
-              <BrowserActions />
-              {hasDownloads(downloads) && (
-                <button
-                  className="bnav"
-                  data-panel-toggle="downloads"
-                  aria-label="Downloads"
-                  title="Downloads"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setDlOpen((v) => !v)
-                  }}
-                >
-                  <IconDownload size={16} />
-                </button>
-              )}
-            </>
-          }
-          overflow={
-            <>
-              <button
-                className="bnav"
-                aria-label="More"
-                title="More"
-                onClick={() => {
-                  setDlOpen(false)
-                  setMenuOpen((v) => !v)
-                }}
-              >
-                <IconMore size={16} />
-              </button>
-              {fullBtn}
-            </>
-          }
-        />
-      ) : activeKind === 'terminal' && activeTab ? (
-        <div className="wb-bar">
-          <span className="wb-title" title={activeTab.cwd ?? ''}>
-            <span className="nm">{shortAuxCwd(activeTab.cwd ?? '')}</span>
-          </span>
-          {fullBtn}
-        </div>
-      ) : activeKind === 'file' && activeTab ? (
-        <FileTabBar
-          tabId={activeTab.id}
-          path={activeTab.path ?? ''}
-          treeRoot={treeRoot}
-          status={git[activeTab.path ?? '']}
-          added={numstat[activeTab.path ?? '']?.added ?? 0}
-          removed={numstat[activeTab.path ?? '']?.removed ?? 0}
-          caps={activeCaps}
-          editing={!!editing[activeTab.id]}
-          editProbe={editProbe}
-          outlineOpen={!!outlineOpen[activeTab.id]}
-          outlineBtnRef={outlineBtnRef}
-          full={full}
-          onToggleFull={onToggleFull}
-          onView={setActiveView}
-          onReload={reload}
-          onEnterEdit={enterEdit}
-          onExitEdit={exitEdit}
-          onToggleOutline={toggleOutline}
-        />
-      ) : (
-        <FilesBar
-          c={files}
-          changedCount={changedCount}
-          full={full}
-          onToggleFull={onToggleFull}
-          sessionOwned={!ofWorkspace}
-        />
-      )}
-
-      {dlOpen && (
-        <BrowserDownloads
-          list={downloads}
-          onReveal={(path) => window.api.os.reveal(path)}
-          onCancel={(id) => window.api.browser.cancelDownload(id)}
-          onRetry={(id) => window.api.browser.retryDownload(id)}
-          onClear={clearFinished}
-          onClose={() => setDlOpen(false)}
-        />
-      )}
-
-      {menuOpen && <PageMoreMenu url={activeTab?.url} onClose={() => setMenuOpen(false)} />}
-
-      <BrowserPermissionBar
-        ask={pagePerms.shown}
-        refusal={pagePerms.shown ? null : perms.refusal}
-        onAnswer={perms.answer}
-        onDismissRefusal={perms.dismissRefusal}
-        onEscapeHatch={(origin) => {
-          perms.dismissRefusal()
-          onExternalOpen(refusedPage?.tab.url || origin)
-        }}
-      />
-
-      {secretBarAsk?.bar}
-
-      <div className="wb-body">
-        {/* PLATFORM§9 */}
-        {mountedWebTabs.map(({ owner, tab }) => {
-          const onScreen = visible && owner === ownerTab && tab.id === set.activeId && !sessionCold
-          return (
-            <WebGuestHost
-              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}`}
-              owner={owner}
-              tabId={tab.id}
-              url={runtime[tab.id]?.pendingUrl || tab.url || ''}
-              /* PLATFORM§9 */
-              visible={onScreen || staged.has(tab.id)}
-              staged={staged.has(tab.id) && !onScreen}
-              events={guestEvents}
-            />
-          )
-        })}
-
-        {/* PLATFORM§21 */}
-        {termTabs.map(({ owner, tab }) => (
-          <TerminalHost
-            key={tab.id}
-            id={tab.id}
-            shown={owner === ownerTab && tab.id === set.activeId}
-            focusSignal={termFocus.ptyId === tab.id ? termFocus.n : NO_FOCUS_SIGNAL}
+      <div className="wb-main">
+        {category !== 'changes' && (
+          <WorkbenchTabStrip
+            set={set}
+            category={category}
+            live={live}
+            everLive={everLive}
+            pinnedIds={pinnedIds}
+            dirtyIds={dirtyIds}
+            audio={audio}
+            driving={agentDrivesAPage}
+            onActivate={activateShown}
+            onClose={close}
+            onToggleMute={toggleMute}
+            onMove={moveTabTo}
+            onNew={newInCategory}
           />
+        )}
+
+        {parts.map((p, i) => (
+          <Fragment key={i}>{p.layer}</Fragment>
         ))}
 
-        {ownerTab &&
-          fileTabs.map((t) => {
-            const unsaved = dirtyIds.has(t.id)
-            const editingHere = !!editing[t.id] && !!getEntry(ownerTab, t.id)
+        {portsMenuOwner && (
+          <NewWebTabMenu
+            liveSession={portsMenuOwner}
+            onClose={() => setNewMenuOpen(false)}
+            onWeb={newWebTab}
+            onPort={openPort}
+          />
+        )}
+
+        {activeKind === 'web' ? (
+          <BrowserAddressBar
+            url={activeTab?.url ?? ''}
+            workspace={panelWorkspace}
+            machine={
+              panelMachine && loopbackPortOf(activeTab?.url ?? '') !== null ? panelMachine : null
+            }
+            loading={activeRuntime.loading}
+            canBack={activeRuntime.canBack}
+            canForward={activeRuntime.canForward}
+            inputRef={addressRef}
+            onSubmit={submitAddress}
+            onBack={() => guestOf(activeTab?.id)?.goBack()}
+            onForward={() => guestOf(activeTab?.id)?.goForward()}
+            onReload={reload}
+            onStop={() => guestOf(activeTab?.id)?.stop()}
+            onExternalOpen={() => {
+              if (activeTab?.url) onExternalOpen(activeTab.url)
+            }}
+            picking={pick.picking}
+            pickBlocked={pickBlocked}
+            onPick={pick.togglePick}
+            actions={
+              <>
+                {backlink && (
+                  <div className="seg wb-backlink">
+                    <button
+                      title="Back to source"
+                      onClick={() => {
+                        activate(backlink)
+                        const from = activeTab?.sourcePath
+                        if (backlink === FILES_TAB_ID && from) {
+                          files.scrollToFile(relOf(from, treeRoot))
+                        }
+                      }}
+                    >
+                      ← Back to source
+                    </button>
+                  </div>
+                )}
+                <BrowserActions />
+                {hasDownloads(downloads) && (
+                  <button
+                    className="bnav"
+                    data-panel-toggle="downloads"
+                    aria-label="Downloads"
+                    title="Downloads"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setDlOpen((v) => !v)
+                    }}
+                  >
+                    <IconDownload size={16} />
+                  </button>
+                )}
+              </>
+            }
+            overflow={
+              <>
+                <button
+                  className="bnav"
+                  aria-label="More"
+                  title="More"
+                  onClick={() => {
+                    setDlOpen(false)
+                    setMenuOpen((v) => !v)
+                  }}
+                >
+                  <IconMore size={16} />
+                </button>
+                {fullBtn}
+              </>
+            }
+          />
+        ) : activeKind === 'terminal' && activeTab ? (
+          <div className="wb-bar">
+            <span className="wb-title" title={activeTab.cwd ?? ''}>
+              <span className="nm">{shortAuxCwd(activeTab.cwd ?? '')}</span>
+            </span>
+            {fullBtn}
+          </div>
+        ) : activeKind === 'file' && activeTab ? (
+          <FileTabBar
+            tabId={activeTab.id}
+            path={activeTab.path ?? ''}
+            treeRoot={treeRoot}
+            status={git[activeTab.path ?? '']}
+            added={numstat[activeTab.path ?? '']?.added ?? 0}
+            removed={numstat[activeTab.path ?? '']?.removed ?? 0}
+            caps={activeCaps}
+            editing={!!editing[activeTab.id]}
+            editProbe={editProbe}
+            outlineOpen={!!outlineOpen[activeTab.id]}
+            outlineBtnRef={outlineBtnRef}
+            full={full}
+            onToggleFull={onToggleFull}
+            onView={setActiveView}
+            onReload={reload}
+            onEnterEdit={enterEdit}
+            onExitEdit={exitEdit}
+            onToggleOutline={toggleOutline}
+          />
+        ) : (
+          <FilesBar
+            c={files}
+            totals={totals}
+            full={full}
+            onToggleFull={onToggleFull}
+            sessionOwned={!ofWorkspace}
+          />
+        )}
+
+        {dlOpen && (
+          <BrowserDownloads
+            list={downloads}
+            onReveal={(path) => window.api.os.reveal(path)}
+            onCancel={(id) => window.api.browser.cancelDownload(id)}
+            onRetry={(id) => window.api.browser.retryDownload(id)}
+            onClear={clearFinished}
+            onClose={() => setDlOpen(false)}
+          />
+        )}
+
+        {menuOpen && <PageMoreMenu url={activeTab?.url} onClose={() => setMenuOpen(false)} />}
+
+        <BrowserPermissionBar
+          ask={pagePerms.shown}
+          refusal={pagePerms.shown ? null : perms.refusal}
+          onAnswer={perms.answer}
+          onDismissRefusal={perms.dismissRefusal}
+          onEscapeHatch={(origin) => {
+            perms.dismissRefusal()
+            onExternalOpen(refusedPage?.tab.url || origin)
+          }}
+        />
+
+        {secretBarAsk?.bar}
+
+        <div className="wb-body">
+          {/* PLATFORM§9 */}
+          {mountedWebTabs.map(({ owner, tab }) => {
+            const onScreen =
+              visible && owner === ownerTab && tab.id === set.activeId && !sessionCold
             return (
-              <FileTabHost
-                key={t.id}
-                ownerTab={ownerTab}
-                tabId={t.id}
-                path={t.path ?? ''}
-                view={t.view}
-                line={t.line}
-                scrollTop={t.scrollTop}
-                shown={t.id === set.activeId}
-                editing={editingHere}
-                readingForEdit={!editingHere && !!t.path && readingForEdit[t.id] === t.path}
-                editFocus={editFocus[t.id] ?? 0}
-                editText={unsaved && !editingHere ? getEntry(ownerTab, t.id)?.text : undefined}
-                editUnsaved={unsaved}
-                wsRoot={treeRoot}
-                base={base}
-                changed={!!(t.path && git[t.path])}
-                reloadNonce={reloadNonce[t.id] ?? 0}
-                outlineOpen={!!outlineOpen[t.id]}
-                zoom={t.id === set.activeId ? zoom : null}
-                onSaved={refreshFiles}
-                onCaps={reportCaps}
-                onNavigate={retarget}
-                onBody={reportBody}
-                onZoomImage={setZoom}
-                onCloseZoom={closeZoom}
-                onOutlineClose={closeOutline}
-                onClose={close}
-                onUnmount={keepScrollTop}
-                commentTo={commentTo}
+              <WebGuestHost
+                key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}`}
+                owner={owner}
+                tabId={tab.id}
+                url={runtime[tab.id]?.pendingUrl || tab.url || ''}
+                /* PLATFORM§9 */
+                visible={onScreen || staged.has(tab.id)}
+                staged={staged.has(tab.id) && !onScreen}
+                events={guestEvents}
               />
             )
           })}
 
-        <div
-          className="wb-host"
-          style={{ visibility: activeKind === 'files' ? undefined : 'hidden' }}
-        >
-          <FilesBody
-            c={files}
-            root={treeRoot}
-            rootMissing={rootMissing}
-            session={session}
-            git={git}
-            numstat={numstat}
-            base={base}
-            firstReadFailed={firstReadFailed}
-            onReread={reread}
-            active={visible && activeKind === 'files'}
-            onBody={reportFilesBody}
-            onOpenWeb={openWebFromFiles}
-            onSplit={splitToFileTab}
-            onEdit={openForEdit}
-            onZoomImage={setZoom}
-            zoom={activeKind === 'files' ? zoom : null}
-            onCloseZoom={closeZoom}
-            commentTo={commentTo}
-          />
+          {/* PLATFORM§21 */}
+          {termTabs.map(({ owner, tab }) => (
+            <TerminalHost
+              key={tab.id}
+              id={tab.id}
+              shown={owner === ownerTab && tab.id === set.activeId}
+              focusSignal={termFocus.ptyId === tab.id ? termFocus.n : NO_FOCUS_SIGNAL}
+            />
+          ))}
+
+          {ownerTab &&
+            fileTabs.map((t) => {
+              const unsaved = dirtyIds.has(t.id)
+              const editingHere = !!editing[t.id] && !!getEntry(ownerTab, t.id)
+              return (
+                <FileTabHost
+                  key={t.id}
+                  ownerTab={ownerTab}
+                  tabId={t.id}
+                  path={t.path ?? ''}
+                  view={t.view}
+                  line={t.line}
+                  scrollTop={t.scrollTop}
+                  shown={t.id === set.activeId}
+                  editing={editingHere}
+                  readingForEdit={!editingHere && !!t.path && readingForEdit[t.id] === t.path}
+                  editFocus={editFocus[t.id] ?? 0}
+                  editText={unsaved && !editingHere ? getEntry(ownerTab, t.id)?.text : undefined}
+                  editUnsaved={unsaved}
+                  wsRoot={treeRoot}
+                  base={base}
+                  changed={!!(t.path && git[t.path])}
+                  reloadNonce={reloadNonce[t.id] ?? 0}
+                  outlineOpen={!!outlineOpen[t.id]}
+                  zoom={t.id === set.activeId ? zoom : null}
+                  onSaved={refreshFiles}
+                  onCaps={reportCaps}
+                  onNavigate={retarget}
+                  onBody={reportBody}
+                  onZoomImage={setZoom}
+                  onCloseZoom={closeZoom}
+                  onOutlineClose={closeOutline}
+                  onClose={close}
+                  onUnmount={keepScrollTop}
+                  commentTo={commentTo}
+                />
+              )
+            })}
+
+          <div
+            className="wb-host"
+            style={{ visibility: activeKind === 'files' ? undefined : 'hidden' }}
+          >
+            <FilesBody
+              c={files}
+              root={treeRoot}
+              rootMissing={rootMissing}
+              session={session}
+              git={git}
+              numstat={numstat}
+              base={base}
+              firstReadFailed={firstReadFailed}
+              onReread={reread}
+              active={visible && activeKind === 'files'}
+              onBody={reportFilesBody}
+              onOpenWeb={openWebFromFiles}
+              onSplit={splitToFileTab}
+              onEdit={openForEdit}
+              onZoomImage={setZoom}
+              zoom={activeKind === 'files' ? zoom : null}
+              onCloseZoom={closeZoom}
+              commentTo={commentTo}
+            />
+          </div>
+
+          {activeKind === 'web' && (
+            <WebPageState
+              tab={activeTab}
+              runtime={activeRuntime}
+              sessionCold={sessionCold}
+              live={!!activeTab && live.includes(activeTab.id)}
+              agentLabel={BACKEND_LABEL[ownerBackend]}
+              machine={panelMachine?.host ?? null}
+              onLoad={(t) => activate(t.id)}
+              onReloadCrashed={(t) =>
+                patchRuntime(t.id, {
+                  crashed: false,
+                  pendingUrl: t.url ?? '',
+                  mountToken: (runtime[t.id]?.mountToken ?? 0) + 1
+                })
+              }
+              onCertProceed={(t, url) => {
+                void Promise.resolve(onCertProceed(url)).then(() => {
+                  patchRuntime(t.id, { fail: null })
+                  applyLive(t.id, url)
+                })
+              }}
+              onRetry={(t, url) => applyLive(t.id, url)}
+            />
+          )}
+
+          {shownPageDialog && (
+            <BrowserModal
+              key={shownPageDialog.id}
+              dialog={shownPageDialog}
+              onAnswer={onDialogAnswer}
+              onPageIn={rootRef}
+            />
+          )}
         </div>
 
-        {activeKind === 'web' && (
-          <WebPageState
-            tab={activeTab}
-            runtime={activeRuntime}
-            sessionCold={sessionCold}
-            live={!!activeTab && live.includes(activeTab.id)}
-            agentLabel={BACKEND_LABEL[ownerBackend]}
-            machine={panelMachine?.host ?? null}
-            onLoad={(t) => activate(t.id)}
-            onReloadCrashed={(t) =>
-              patchRuntime(t.id, {
-                crashed: false,
-                pendingUrl: t.url ?? '',
-                mountToken: (runtime[t.id]?.mountToken ?? 0) + 1
-              })
-            }
-            onCertProceed={(t, url) => {
-              void Promise.resolve(onCertProceed(url)).then(() => {
-                patchRuntime(t.id, { fail: null })
-                applyLive(t.id, url)
-              })
-            }}
-            onRetry={(t, url) => applyLive(t.id, url)}
-          />
-        )}
-
-        {shownPageDialog && (
-          <BrowserModal
-            key={shownPageDialog.id}
-            dialog={shownPageDialog}
-            onAnswer={onDialogAnswer}
-            onPageIn={rootRef}
+        {findOpen && (
+          <WorkbenchFind
+            els={els}
+            bodies={bodies}
+            activeId={activeTab?.id}
+            web={activeKind === 'web'}
+            live={live}
+            focusTick={findFocusTick}
+            onClose={closeFind}
           />
         )}
       </div>
-
-      {findOpen && (
-        <WorkbenchFind
-          els={els}
-          bodies={bodies}
-          activeId={activeTab?.id}
-          web={activeKind === 'web'}
-          live={live}
-          focusTick={findFocusTick}
-          onClose={closeFind}
-        />
-      )}
     </div>
   )
 })

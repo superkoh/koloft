@@ -181,7 +181,8 @@ export function Hint({ id, selector, n, of, onDone, onOff }: ActiveHint): JSX.El
     }
     if (!cardH.current) cardH.current = cardRef.current?.offsetHeight ?? 0
     const rect = el.getBoundingClientRect()
-    const pos = place(rect, cardH.current, pointsAtASidebarRow(selector))
+    const besideItsColumn = pointsAtASidebarRow(selector) || !!el.closest('.wb-rail')
+    const pos = place(rect, cardH.current, besideItsColumn)
     if (boxRef.current && sameBox(boxRef.current, rect, pos)) return true
     boxRef.current = { rect, ...pos }
     setBox(boxRef.current)
@@ -201,7 +202,7 @@ export function Hint({ id, selector, n, of, onDone, onOff }: ActiveHint): JSX.El
     }
     burst()
     const mo = new MutationObserver(burst)
-    for (const root of ['.side', '.wb-tabs']) {
+    for (const root of ['.side', '.wb-rail']) {
       const el = document.querySelector(root)
       if (el) mo.observe(el, { childList: true, subtree: true, attributes: true })
     }

@@ -42,11 +42,13 @@ import {
   seedWorkbenchDefault,
   showBrowse,
   showChanges,
+  showFilesTab,
   shownPaths,
   waitGitQuiet,
   wbTabs,
   workbenchIcon,
-  workbenchPanel
+  workbenchPanel,
+  filesHalf
 } from './helpers/workbench'
 
 const CV = {
@@ -67,7 +69,10 @@ const CV = {
 
 const previewLabel = (page: Page): Locator => page.locator(WORKBENCH.previewDiffLabel)
 
-const badge = (page: Page): Locator => page.locator('.wb-panel .wb-tab.pinned .lb')
+const badge = (page: Page): Locator =>
+  page.locator('.wb-panel .wb-rb[data-category="changes"] .wb-rb-n')
+const titleDelta = (page: Page): Locator => page.locator('.wb-panel .wb-changes-title .ft-delta')
+const fileTabs = (page: Page): Locator => page.locator(`${WORKBENCH.tab}:not(.pinned)`)
 const reloadBtn = (page: Page): Locator => page.locator('.wb-bar .icobtn[aria-label="Reload"]')
 const baseBtn = (page: Page): Locator =>
   page.locator('.wb-bar .seg button', { hasText: /^(base|vs HEAD) ▾$/ })
@@ -231,9 +236,9 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     const seg = blk.locator(CV.blockSeg)
     expect(await seg.locator('button').allTextContents()).toEqual(['Diff', 'Source', '↗ New tab'])
 
-    const tabsBefore = await wbTabs(page).count()
     await seg.locator('button', { hasText: '↗ New tab' }).click()
-    await expect(wbTabs(page)).toHaveCount(tabsBefore + 1)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+    await expect(fileTabs(page)).toHaveCount(1)
     await expect(page.locator(WORKBENCH.viewSegOn)).toHaveText('Rendered', { timeout: 20_000 })
   })
 
@@ -384,9 +389,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await expect(baseBtn(page)).toHaveText(/^vs HEAD ▾$/)
     await waitStream(page, 12)
 
-    const bar = page
-      .locator(WORKBENCH.kindBar)
-      .filter({ has: page.locator('.seg[aria-label="Files view"]') })
+    const bar = page.locator(`${WORKBENCH.kindBar}.wb-changes-bar`)
     expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     const barBox = (await bar.boundingBox())!
     for (const button of [reloadBtn(page), page.locator(WORKBENCH.fullWidth)]) {
@@ -537,7 +540,8 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await expect(total.locator('.cv-total-n')).toHaveText('1 file')
     await expect(total.locator('.ft-delta .add')).toHaveText('+1')
     await expect(total.locator('.ft-delta .del')).toHaveText('−1')
-    await expect(badge(page)).toHaveText('5 files')
+    await expect(badge(page)).toHaveText('5')
+    await expect(titleDelta(page)).toHaveText('+4−4')
     await expect(total).not.toHaveAttribute('data-partial', '1')
 
     fx.editTracked(fx.paths.markdown)
@@ -628,7 +632,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
 
     await openChanges(page)
     await waitStream(page, 5)
-    await expect(badge(page)).toHaveText('5 files')
+    await expect(badge(page)).toHaveText('5')
 
     await rowOf(page, 'src/change-4.ts').click()
     const anchoredTop = await scrollTop(page)
@@ -647,9 +651,39 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     expect(await blockTop(page, 'src/change-4.ts')).toBe(anchorOffset)
 
     fx.addUntracked('src/zz-late.ts')
-    await expect(badge(page)).toHaveText('6 files', { timeout: 30_000 })
+    await expect(badge(page)).toHaveText('6', { timeout: 30_000 })
     await expect(rowOf(page, 'src/zz-late.ts')).toHaveCount(1)
     expect(await scrollTop(page)).toBe(anchoredTop)
+  })
+
+  test('⌥⌘↓ and ⌥⌘↑ step the stream to the next and the previous changed file while the caret stays in the session terminal, and the key never reaches the session', async ({
+    page,
+    env
+  }) => {
+    setupChangeFixture(env.workspaces.a).modifyTracked(5)
+    await openChanges(page)
+    await waitStream(page, 5)
+
+    const topOf = async (rel: string): Promise<number> => {
+      await rowOf(page, rel).click()
+      return scrollTop(page)
+    }
+    const second = await topOf('src/change-2.ts')
+    const third = await topOf('src/change-3.ts')
+    expect(third).toBeGreaterThan(second)
+    expect(await topOf('src/change-1.ts')).toBe(0)
+
+    await centerTerm(page).click()
+    const screenBefore = await centerTerm(page).innerText()
+    await page.keyboard.press('Alt+Meta+ArrowDown')
+    await expect.poll(() => scrollTop(page)).toBe(second)
+    await page.keyboard.press('Alt+Meta+ArrowDown')
+    await expect.poll(() => scrollTop(page)).toBe(third)
+    await page.keyboard.press('Alt+Meta+ArrowUp')
+    await expect.poll(() => scrollTop(page)).toBe(second)
+
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.term-island'))).toBe(true)
+    expect(await centerTerm(page).innerText()).toBe(screenBefore)
   })
 
   test('WB-C10: the badge counts every change, not the filtered ones, and survives ↻', async ({
@@ -663,24 +697,24 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
 
     await openChanges(page)
     await waitStream(page, 6)
-    await expect(badge(page)).toHaveText('6 files')
+    await expect(badge(page)).toHaveText('6')
 
     await pickChip(page, 'Type', 'docs')
     await expect.poll(() => shownPaths(page)).toEqual(['docs/guide.md', 'docs/report.html'])
-    await expect(badge(page)).toHaveText('6 files')
+    await expect(badge(page)).toHaveText('6')
 
     fx.editTracked(fx.paths.changeable[4])
-    await expect(badge(page)).toHaveText('7 files', { timeout: 30_000 })
+    await expect(badge(page)).toHaveText('7', { timeout: 30_000 })
     expect(await shownPaths(page)).toEqual(['docs/guide.md', 'docs/report.html'])
 
     await reloadBtn(page).click()
-    await expect(badge(page)).toHaveText('7 files')
+    await expect(badge(page)).toHaveText('7')
     await expect.poll(() => shownPaths(page)).toEqual(['docs/guide.md', 'docs/report.html'])
     await expect(blockOf(page, 'docs/guide.md').locator(CV.diffRow).first()).toBeVisible()
 
     await pickChip(page, 'Type', 'all')
     await expect.poll(() => shownPaths(page)).toHaveLength(7)
-    await expect(badge(page)).toHaveText('7 files')
+    await expect(badge(page)).toHaveText('7')
   })
 
   test('WB-C11: an over-sized change set shows the truncation banner and labels what was cut off', async ({
@@ -722,7 +756,8 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
       timeout: 30_000
     })
     expect(await rows(page).count()).toBe(0)
-    await expect(badge(page)).toHaveText('No changes')
+    await expect(badge(page)).toHaveCount(0)
+    await expect(page.locator('.wb-panel .wb-changes-title')).toHaveText('Changes')
 
     await baseBtn(page).click()
     await expect(filesMenu(page)).toBeVisible()
@@ -770,7 +805,8 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
       await expect(p.locator(`${WORKBENCH.artifact}:visible`)).toContainText('koloft-e2e-bravo', {
         timeout: 30_000
       })
-      await p.locator(WORKBENCH.tabFiles).click()
+      await filesHalf(p, 'Changes').click()
+      await expect(workbenchPanel(p)).toHaveAttribute('data-category', 'changes')
 
       const errors: string[] = []
       p.on('pageerror', (e) => errors.push(String(e)))
@@ -781,10 +817,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
         'This directory no longer exists.',
         { timeout: 60_000 }
       )
-      await p
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Browse' })
-        .click()
+      await showFilesTab(p)
       await expect(p.locator('.wb-panel .fv.fv-empty')).toHaveText(
         'This directory no longer exists.'
       )
@@ -1139,7 +1172,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
 
       await openFileTab(p, env, fx.paths.changeable[0])
       await expect(p.locator(WORKBENCH.viewSegOn)).toHaveText('Diff', { timeout: 30_000 })
-      await p.locator(WORKBENCH.tabFiles).click()
+      await filesHalf(p, 'Changes').click()
       await expect.poll(() => activeView(p), { timeout: 20_000 }).toBe('changes')
       await waitGitQuiet(env, { root: ws })
 
@@ -1211,9 +1244,9 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     )
     expect(blockHeaderStuckOnScreenWithoutPlaywrightScrollingIt).toBe(true)
 
-    const tabsBefore = await wbTabs(page).count()
     await seg.locator('button', { hasText: '↗ New tab' }).click()
-    await expect(wbTabs(page)).toHaveCount(tabsBefore + 1)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+    await expect(fileTabs(page)).toHaveCount(1)
 
     await expect(page.locator(WORKBENCH.tabActive)).toContainText('part-1.ts')
     await expect(page.locator(WORKBENCH.viewSegOn)).toHaveText('Source', { timeout: 20_000 })
@@ -1227,7 +1260,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
       )
       .toBe(offsetIntoBlock)
 
-    await page.locator(WORKBENCH.tabFiles).click()
+    await filesHalf(page, 'Changes').click()
     await expect(blockOf(page, subject)).toHaveCount(1)
     await expect(blockOf(page, subject).locator('.cv-src')).toBeVisible()
   })
@@ -1249,13 +1282,13 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
 
     fx.addUntracked('src/while-collapsed.ts')
     await expect(previewLabel(page)).toHaveText('3 files')
-    const previewTab = await page.locator(WORKBENCH.previewDiff).textContent()
-    expect(previewTab).toBe('3 files+2−2')
+    expect(await page.locator(WORKBENCH.previewDiff).textContent()).toBe('3 files+2−2')
 
     await clickAppMenuItem(app, page, 'toggle-browser')
     await expect.poll(() => layoutState(page)).toBe('T2')
     await expect(page.locator(WORKBENCH.previewCard)).toHaveCount(0)
-    await expect(page.locator('.wb-panel .wb-tab.pinned')).toHaveText(previewTab ?? '')
+    await expect(badge(page)).toHaveText('3')
+    await expect(titleDelta(page)).toHaveText('+2−2')
     await showChanges(page)
     await waitStream(page, 3)
     await expect(page.locator(CV.total)).toContainText('3 files')
@@ -1425,7 +1458,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     expect(await header.evaluate((el) => getComputedStyle(el).textOverflow)).toBe('clip')
   })
 
-  test('⌘F on the pinned Files tab searches the missing-worktree placeholder that replaced the stream, not the stream it replaced', async ({
+  test('⌘F on Changes searches the missing-worktree placeholder that replaced the stream, not the stream it replaced', async ({
     app,
     page,
     env
@@ -1462,7 +1495,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
       await waitBooted(page)
       await openChanges(page)
       await waitStream(page, 2)
-      await expect(badge(page)).toHaveText('2 files')
+      await expect(badge(page)).toHaveText('2')
       await expect(rowOf(page, 'src/change-1.ts').locator('.ft-gbadge')).toHaveText('M')
       const good = await rows(page).allInnerTexts()
 
@@ -1472,7 +1505,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
       await page.waitForTimeout(2 * GIT_KILLED_AFTER_MS)
 
       expect(await rows(page).allInnerTexts()).toEqual(good)
-      await expect(badge(page)).toHaveText('2 files')
+      await expect(badge(page)).toHaveText('2')
     } finally {
       await next.close().catch(() => {})
     }
@@ -1503,7 +1536,7 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
       fs.rmSync(hangFromNowOn)
       await banner.getByRole('button', { name: 'Retry' }).click()
       await waitStream(page, 2)
-      await expect(badge(page)).toHaveText('2 files')
+      await expect(badge(page)).toHaveText('2')
       await expect(banner).toHaveCount(0)
     } finally {
       await next.close().catch(() => {})

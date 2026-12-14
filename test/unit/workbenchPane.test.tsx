@@ -152,7 +152,7 @@ const statesFor = (p: string) =>
         tab(`${p}-t1`, 'terminal', { cwd: '/repo' })
       ],
       activeId: 'files',
-      recency: []
+      recency: ['files', `${p}-w1`, `${p}-w2`, `${p}-f1`, `${p}-t1`]
     },
     [`pty-${p}-b`]: {
       tabs: [
@@ -161,9 +161,22 @@ const statesFor = (p: string) =>
         tab(`${p}-w3`, 'web', { url: `http://${p}.test/three` })
       ],
       activeId: 'files',
-      recency: []
+      recency: ['files', `${p}-t2`, `${p}-w3`]
     }
   }) as unknown as WorkbenchPaneProps['states']
+
+async function showTab(container: HTMLElement, id: string): Promise<void> {
+  const inStrip = (): Element | null => container.querySelector(`[data-wb-tab-id="${id}"]`)
+  for (const category of ['files', 'web', 'terminal']) {
+    if (inStrip()) break
+    await act(async () => {
+      fireEvent.click(container.querySelector(`.wb-rb[data-category="${category}"]`)!)
+    })
+  }
+  await act(async () => {
+    fireEvent.mouseDown(inStrip()!)
+  })
+}
 
 let openFind: () => void = () => {}
 
@@ -235,11 +248,7 @@ function seedSession(p: string): void {
 async function panelOnFirstPage(p: string): Promise<HTMLElement> {
   seedSession(p)
   const { container } = render(<Panel p={p} />)
-  for (const id of [`${p}-w2`, `${p}-f1`, `${p}-w1`]) {
-    await act(async () => {
-      fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
-    })
-  }
+  for (const id of [`${p}-w2`, `${p}-f1`, `${p}-w1`]) await showTab(container, id)
   return container
 }
 
@@ -285,12 +294,6 @@ describe('WorkbenchPane: a page’s dialog', () => {
       message: 'Sure?',
       guestId: guestIdOfUrl(`http://${p}.test/${page}`)
     }) as const
-
-  const showTab = async (container: HTMLElement, id: string): Promise<void> => {
-    await act(async () => {
-      fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
-    })
-  }
 
   it('a page’s confirm shows only over that page while it is on screen, and never takes focus or Esc from the terminal; a click on the dimmed page gives it the keys and answers nothing', async () => {
     const p = 'wbdialog'
@@ -379,11 +382,7 @@ describe('WorkbenchPane refusal note', () => {
     const open = (url: string): void => void opened.push(url)
     seedSession(p)
     const { container, rerender } = render(<Panel p={p} session="b" onExternalOpen={open} />)
-    const visit = async (id: string): Promise<void> => {
-      await act(async () => {
-        fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
-      })
-    }
+    const visit = (id: string): Promise<void> => showTab(container, id)
     await visit(`${p}-w3`)
     rerender(<Panel p={p} onExternalOpen={open} />)
     await visit(`${p}-w2`)

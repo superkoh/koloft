@@ -166,6 +166,18 @@ describe('the keys a focused guest must hand to Koloft before the page or a menu
     expect(guestShortcut(key('ArrowLeft', { alt: true }))).toBe('cycle-prev')
   })
 
+  it('carries ⌘1 to ⌘4 as the four Workbench categories, so a page cannot keep them, and leaves the digit alone with ⇧ or ⌥ held', () => {
+    expect(['1', '2', '3', '4'].map((digit) => guestShortcut(key(digit)))).toEqual([
+      'show-changes',
+      'show-files',
+      'show-web',
+      'show-terminal'
+    ])
+    expect(guestShortcut(key('1', { shift: true }))).toBeNull()
+    expect(guestShortcut(key('1', { alt: true }))).toBeNull()
+    expect(guestShortcut(key('5'))).toBeNull()
+  })
+
   it('leaves a bare, shifted or option-held key to the page', () => {
     expect(guestShortcut(key('t', { meta: false }))).toBeNull()
     expect(guestShortcut(key('t', { shift: true }))).toBeNull()

@@ -15,11 +15,10 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  pinnedTab,
   rendererZoomFactor,
   typeInAddressBar
 } from './helpers/browser'
-import { WORKBENCH, openInBrowse, wbActiveTab } from './helpers/workbench'
+import { WORKBENCH, openInBrowse, railButton, showFilesTab, wbActiveTab } from './helpers/workbench'
 import {
   clickAppMenuItem,
   gitCommitAll,
@@ -102,14 +101,14 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
     })
     await expect.poll(() => codeBody.evaluate((el) => el.scrollTop)).toBe(1200)
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
-    await expect(pinnedTab(page)).toHaveClass(/\bon\b/)
+    await expect(railButton(page, 'files')).toHaveClass(/\bon\b/)
 
     await newWebTab(page)
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('web')
-    await expect(pinnedTab(page)).not.toHaveClass(/\bon\b/)
+    await expect(railButton(page, 'files')).not.toHaveClass(/\bon\b/)
     await expect(codeBody).toHaveCount(1)
 
-    await pinnedTab(page).click({ timeout: 30_000 })
+    await railButton(page, 'files').click({ timeout: 30_000 })
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
     await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('long.txt')
     await expect.poll(() => codeBody.evaluate((el) => el.scrollTop)).toBe(1200)
@@ -272,7 +271,7 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
     }
   })
 
-  test('BB-C36: ⌘W closes the current tab, and on the pinned Files tab the real ⌘W does nothing — it never falls through to close the session', async ({
+  test('BB-C36: ⌘W closes the current tab, and on the pinned Browse tab the real ⌘W does nothing — it never falls through to close the session', async ({
     app,
     page,
     env
@@ -294,7 +293,8 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
       await expect(browserSurface(page)).toBeVisible()
       await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
 
-      await pinnedTab(page).click({ timeout: 20_000 })
+      await showFilesTab(page)
+      await page.locator(WORKBENCH.tabFiles).click({ timeout: 20_000 })
       await expect
         .poll(() => activeElementInside(page, BROWSER.surface), { timeout: 20_000 })
         .toBe(true)
@@ -432,7 +432,7 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
       await searchWith(page, 'previewonlymarker')
       await expect.poll(() => findTotal(page), { timeout: 20_000 }).toBe(0)
 
-      await pinnedTab(page).click({ timeout: 30_000 })
+      await railButton(page, 'files').click({ timeout: 30_000 })
       await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
       await clickAppMenuItem(app, page, BROWSER_MENU_IDS.findInPage)
       await expect(page.locator('.find-bar:visible')).toHaveCount(1, { timeout: 20_000 })
