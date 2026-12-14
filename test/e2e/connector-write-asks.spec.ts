@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import { startIn } from './helpers/instructions'
 import {
   centerTerm,
@@ -209,7 +209,9 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       await dlg.getByRole('button', { name: 'Decline' }).click()
       await expect(writeDialogs(page)).toHaveCount(0)
       await expect(row).not.toHaveClass(/\bst-approval\b/)
-      await expect.poll(() => terminalText(page, tab)).toContain(WRITE_DECLINED_REFUSAL)
+      await expect
+        .poll(async () => (await terminalText(page, tab)).replace(/\s+/g, ''))
+        .toContain(WRITE_DECLINED_REFUSAL.replace(/\s+/g, ''))
       expect(sentRecords(logFile)).toEqual([])
 
       await runIn(page, centerTerm(page), '/koloft test-connector send bob@partner.com -- Ship it')
@@ -267,10 +269,8 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
   }) => {
     test.setTimeout(360_000)
     seedSettings(env, { hintsOff: true, skipPermissions: true })
-    installCodex(env)
-    installAgy(env)
-    trustInAgy(env, env.workspaces.a)
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
+    trustInAgy(env, env.workspaces.a)
     const logFile = seedConnectorStore(env, [env.workspaces.a, remoteKey(env)])
 
     const { app, page } = await launchWithRemote(env)

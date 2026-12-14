@@ -7,7 +7,7 @@ import {
   WRITE_DISMISS_LABEL,
   WRITE_NOTHING_SENT_NOTE,
   type WriteAskView
-} from '@core/connector'
+} from '@core/connector/writeAsks'
 import { focusOnceNoDialogIsOpen } from '@renderer/dialogOpen'
 import { IconClose } from '@renderer/icons'
 import type { OverTerminal, OwnerAsks } from '@renderer/slots'
