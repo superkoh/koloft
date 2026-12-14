@@ -21,7 +21,6 @@ import {
   discordOnDisk,
   messagingSocketIn,
   newSessionInWith,
-  PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS,
   processAlive,
   readAllCalls,
   setNextSessionTitle,
@@ -104,6 +103,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY = '⌨️ **Alfred** ran /koloft diff '
 const ASKS_WHICH_COLOUR = {
   claude: '/ask Which colour?|Red|Green',
   codex: 'ask me',
@@ -676,7 +676,6 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     runGit(dir, 'commit', '-q', '-m', 'init')
     fs.writeFileSync(path.join(dir, 'app.ts'), 'const a = 2\n')
     const { app, page } = await connected(env, fake)
-    const butlerBoundBy = Date.now()
     try {
       const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
       const shown = async (args: string, reply: string): Promise<FakePost> => {
@@ -717,14 +716,15 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await startSessionIn(page, 'ws-a')
       const roomless = await tabOf(page, (await waitForCalls(env, 1))[0].sessionId)
-      await page.waitForTimeout(
-        Math.max(
-          0,
-          butlerBoundBy +
-            PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS -
-            Date.now()
+      await expect
+        .poll(
+          () =>
+            said(fake).some((s) => s.startsWith(LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY)),
+          {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          }
         )
-      )
+        .toBe(true)
       const sentBefore = fake.posted.length
       await runIn(page, centerTerm(page), `/koloft open ${path.join(dir, 'plan.html')}`)
       await expect
