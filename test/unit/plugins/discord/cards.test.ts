@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   cardMessages,
+  inboxHighCard,
+  INBOX_HIGH_ACCENT,
   IS_COMPONENTS_V2,
   TEXT_DISPLAY_LIMIT
 } from '../../../../src/plugins/discord/main/cards'
@@ -44,5 +46,37 @@ describe('a card is a Components V2 message', () => {
       body: '| a | b |\n|---|---|\n| 1 | 2 |'
     })
     expect(texts(message)[1]).toBe('**1**\n> b: 2')
+  })
+
+  it('builds a red buttonless Inbox High alert card with source, title, location and butler footer', () => {
+    const card = inboxHighCard(
+      {
+        sourceName: 'Scheduled tasks',
+        title: 'Scheduled task “Nightly report” could not start',
+        where: { workspace: 'koloft\nmain', machine: '  buildbox  ' }
+      },
+      'Assist'
+    )
+    expect(card.accent).toBe(INBOX_HIGH_ACCENT)
+    expect(card.buttons).toBeUndefined()
+    const [message] = cardMessages(card)
+    expect(message.flags).toBe(IS_COMPONENTS_V2)
+    const [box] = message.components as Container[]
+    expect(box.components.filter((c) => c.type === 1)).toEqual([])
+    expect(texts(message)).toEqual([
+      '**Inbox · High** · Scheduled tasks',
+      'Scheduled task “Nightly report” could not start\n-# koloft main · buildbox',
+      '-# Reply here to ask Assist to handle it, or open Inbox on your Mac.'
+    ])
+
+    const noWhere = inboxHighCard(
+      {
+        sourceName: 'Koloft',
+        title: 'Check something',
+        where: {}
+      },
+      'Assist'
+    )
+    expect(noWhere.body).toBe('Check something')
   })
 })
