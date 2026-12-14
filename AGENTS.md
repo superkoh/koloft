@@ -52,12 +52,12 @@ Working principles:
   tool output, an English agent report or this English file never switch it.
   Commits, PR bodies, issues and repo files stay in English.
 - Write everything the simple way. All LLM output — session replies and every file
-  it writes — must use plain, everyday words that even a five-year-old could follow,
-  in whatever language it is writing; never pick a hard word where an easy one
-  works. Tell a change or choice by its case first: who does what, what they see.
-  A picture (mermaid or ASCII) beats a wall of text. The first time an
-  abbreviation, shorthand or number (issue #N, step 4) appears in a reply or
-  document, say what it means — e.g. "PR (pull request, a proposed code change)".
+  it writes — must use plain, everyday words that a five-year-old could follow, in
+  any language; never pick a hard word where an easy one works. Tell a change or
+  choice by its case first: who does what, what they see. A picture (mermaid or
+  ASCII) beats a wall of text. The first time an abbreviation, shorthand, number or
+  vague pointer (issue #N, step 4, "the menu") appears in a reply or document, say
+  what it means: "PR (pull request, a proposed code change)".
 - Build the smallest thing that solves the problem at hand — in the design, the
   code, and the tests alike. A branch, guard, fallback, or abstraction for a case
   that is merely imaginable, and unlikely to ever happen, is cost with no payoff:
