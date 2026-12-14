@@ -267,6 +267,33 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(seen[1].task).toContain('«keep this answer»')
   })
 
+  it('does not launch an orphan session if a card is withdrawn while beforeStart is awaiting', async () => {
+    let finishPrep!: () => void
+    const started: StartSessionRequest[] = []
+    const h = harness({
+      startSession: async (req) => {
+        started.push(req)
+        return { ok: true, sessionRef: 'tab-orphan', title: 'Orphan' }
+      }
+    })
+    const src = h.inbox.register({
+      id: 'github',
+      name: 'GitHub',
+      beforeStart: () =>
+        new Promise((resolve) => {
+          finishPrep = () => resolve({ ok: true })
+        })
+    })
+    src.post(sampleCard())
+    h.inbox.press('c1', 'review', {})
+    src.withdraw('pr-1', 'Closed upstream')
+    finishPrep()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(started).toHaveLength(0)
+    expect(h.inbox.all()[0].state).toBe('closed')
+    expect(h.inbox.all()[0].outcome).toBe('withdrawn')
+  })
+
   it('restores an interrupted press after restart with a retryable failure note', () => {
     const h1 = harness({
       startSession: () => new Promise(() => {})
@@ -375,6 +402,38 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
         []
       )
     ).toThrow(InboxError)
+
+    for (const bad of [
+      { key: 'k', title: 123, level: 'normal' },
+      { key: 'k', title: 'Empty where key', level: 'normal', where: { '': 'x' } },
+      { key: 'k', title: 'Reserved where key', level: 'normal', where: { source: 'x' } },
+      { key: 'k', title: 'Bad facts', level: 'normal', blocks: [{ type: 'facts', items: 'abc' }] },
+      {
+        key: 'k',
+        title: 'Bad fact item',
+        level: 'normal',
+        blocks: [{ type: 'facts', items: [null] }]
+      },
+      { key: 'k', title: 'Bad actions', level: 'normal', actions: 'not-array' },
+      { key: 'k', title: 'Bad suggestion', level: 'normal', suggestion: {} },
+      {
+        key: 'k',
+        title: 'Bad workspace type',
+        level: 'normal',
+        actions: [{ id: 'a', label: 'A', run: { type: 'new-session', task: 'go', workspace: 123 } }]
+      },
+      {
+        key: 'k',
+        title: 'Duplicate block id',
+        level: 'normal',
+        blocks: [
+          { type: 'input', id: 'dup' },
+          { type: 'input', id: 'dup' }
+        ]
+      }
+    ]) {
+      expect(() => checkCardBody(bad as never, [])).toThrow(InboxError)
+    }
   })
 
   it('counts, sorts, filters, and detects pickToPress cleanly in the two-state model', () => {
@@ -613,5 +672,30 @@ describe('v1 to v2 inbox.json migration', () => {
       ['pr-session-btn', 'migrated'],
       ['done-recent', 'dismissed']
     ])
+
+    const v2Again = migrateV1ToV2(v2.cards, now)
+    expect(v2Again).toEqual(v2)
+
+    const withRetryNote = migrateV1ToV2(
+      [
+        {
+          id: 'c9',
+          source: 'koloft',
+          sourceName: 'Koloft',
+          key: 'retry-note',
+          postedBy: 'sess-1',
+          title: 'Failed before upgrade',
+          level: 'normal',
+          state: 'needs-you',
+          createdAt: now - 1000,
+          stateSince: now - 1000,
+          note: { kind: 'result', outcome: 'failed', text: 'Timed out', retry: true },
+          actions: []
+        }
+      ],
+      now
+    )
+    expect(withRetryNote.cards[0].note).toEqual({ text: 'Timed out' })
+    expect(withRetryNote.cards[0].lastPress).toBeNull()
   })
 })

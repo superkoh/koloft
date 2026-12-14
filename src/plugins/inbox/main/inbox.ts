@@ -72,7 +72,12 @@ export class Inbox implements InboxService {
   }
 
   private restore(saved: SavedInbox): void {
-    for (const r of saved.settled) this.recordSettled({ ...r })
+    const sources = new Set<string>()
+    for (const r of saved.settled) {
+      this.settled.set(settledKey(r.source, r.key), { ...r })
+      sources.add(r.source)
+    }
+    for (const source of sources) this.trimSettledForSource(source)
     for (const c of saved.cards) {
       if (c.press) {
         c.lastPress = { action: c.press.action, answers: c.press.answers, try: c.press.try }
@@ -145,16 +150,20 @@ export class Inbox implements InboxService {
       if (c.state === 'closed' && now - (c.closedAt ?? now) > DONE_KEPT_MS) this.cards.delete(c.id)
   }
 
-  private recordSettled(record: SettledRecord): void {
-    this.settled.set(settledKey(record.source, record.key), record)
+  private trimSettledForSource(source: string): void {
     let count = 0
-    for (const r of this.settled.values()) if (r.source === record.source) count++
+    for (const r of this.settled.values()) if (r.source === source) count++
     if (count <= INBOX_LIMIT.settledPerSource) return
     const ofSource = [...this.settled.entries()]
-      .filter(([, r]) => r.source === record.source)
+      .filter(([, r]) => r.source === source)
       .sort((a, b) => a[1].lastSeenAt - b[1].lastSeenAt || a[1].closedAt - b[1].closedAt)
     for (let i = 0; i < count - INBOX_LIMIT.settledPerSource; i++)
       this.settled.delete(ofSource[i][0])
+  }
+
+  private recordSettled(record: SettledRecord): void {
+    this.settled.set(settledKey(record.source, record.key), record)
+    this.trimSettledForSource(record.source)
   }
 
   private emitHighNotice(card: InboxCard): void {
@@ -201,7 +210,7 @@ export class Inbox implements InboxService {
 
   private post(sourceId: string, input: InboxCardInput): PostResult {
     const src = this.requireSource(sourceId)
-    if (!input?.key || input.key.length > INBOX_LIMIT.key)
+    if (typeof input?.key !== 'string' || !input.key || input.key.length > INBOX_LIMIT.key)
       fail(`a card needs a key of 1–${INBOX_LIMIT.key} characters`)
     this.pruneCards()
     const now = this.host.now()
@@ -397,8 +406,11 @@ export class Inbox implements InboxService {
     press: InboxPress,
     beforeStart?: BeforeStartHook
   ): Promise<void> {
+    const cardSnapshot: InboxCard = { ...card, blocks: structuredClone(card.blocks) }
+    const stillActive = (): boolean =>
+      this.cards.get(card.id) === card && card.press === press && card.state !== 'closed'
     const formatTask = (template: string): string =>
-      `${envelopeHead(card, action)}\n${fillTemplate(template, card, press.answers)}`
+      `${envelopeHead(cardSnapshot, action)}\n${fillTemplate(template, cardSnapshot, press.answers)}`
     let request: StartSessionRequest = {
       task: formatTask(action.run.task),
       workspace: action.run.workspace,
@@ -410,7 +422,8 @@ export class Inbox implements InboxService {
     let outcome: StartSessionOutcome
     try {
       if (beforeStart) {
-        const pre = await beforeStart(card, action)
+        const pre = await beforeStart(cardSnapshot, action)
+        if (!stillActive()) return
         if (!pre.ok) {
           outcome = { ok: false, why: pre.why, retryHelps: true }
         } else {
@@ -425,7 +438,7 @@ export class Inbox implements InboxService {
     } catch (e) {
       outcome = { ok: false, why: `Koloft ran into an error: ${errorText(e)}`, retryHelps: true }
     }
-    if (this.cards.get(card.id) !== card || card.press !== press || card.state === 'closed') return
+    if (!stillActive()) return
     card.press = null
     if (!outcome.ok) {
       card.note = {

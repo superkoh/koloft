@@ -6,6 +6,7 @@ import {
   centerTerm,
   gitInit,
   openWorktreeSession,
+  readCalls,
   runIn,
   sendShortcut,
   startSessionIn,
@@ -190,16 +191,7 @@ test.describe('Chinese input method: an Enter pressed while a word is still bein
     await page.keyboard.press('Enter')
     await expect(wsRows(page, 'ws-a')).toHaveCount(2, { timeout: 20_000 })
     await expect
-      .poll(
-        () =>
-          fs
-            .readFileSync(env.claudeCalls, 'utf8')
-            .split('\n')
-            .filter(Boolean)
-            .map((l) => JSON.parse(l) as { firstPrompt?: string; argv: string[] })[1]
-            ?.firstPrompt ?? '',
-        { timeout: 20_000 }
-      )
+      .poll(() => readCalls(env)[1]?.firstPrompt ?? '', { timeout: 20_000 })
       .toContain(HANZI)
   })
 

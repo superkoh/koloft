@@ -273,7 +273,15 @@ export function InboxPage(): JSX.Element {
   }
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
-    if ((e.target as HTMLElement).tagName === 'INPUT' || tab === 'closed' || !picked) return
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      (e.target as HTMLElement).tagName === 'INPUT' ||
+      tab === 'closed' ||
+      !picked
+    )
+      return
     const i = list.indexOf(picked)
     if (e.key === 'ArrowDown' && list[i + 1]) setOpenId((o) => ({ ...o, [tab]: list[i + 1].id }))
     else if (e.key === 'ArrowUp' && list[i - 1]) setOpenId((o) => ({ ...o, [tab]: list[i - 1].id }))

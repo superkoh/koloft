@@ -218,5 +218,14 @@ describe('koloft inbox command (sessions plugin over InboxService)', () => {
       const res = await h.verb(['post', 'k1', '--', JSON.stringify(bad)], c1)
       expect(res.exit).toBe(EXIT_USAGE)
     }
+
+    for (const malformed of [
+      { title: 'x', level: 'normal', actions: 'bad' },
+      { title: 'x', level: 'normal', where: { source: 'spoof' } },
+      { title: 'x', level: 'normal', blocks: [{ type: 'facts', items: 'bad' }] }
+    ]) {
+      const res = await h.verb(['post', 'k1', '--', JSON.stringify(malformed)], c1)
+      expect(res.exit).not.toBe(0)
+    }
   })
 })

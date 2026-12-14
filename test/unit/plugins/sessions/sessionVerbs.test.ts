@@ -119,6 +119,7 @@ interface Conducting {
   turnedOff?: BackendId[]
   sessionMethods?: { defaultBackend: BackendId; enabled: Record<BackendId, boolean> }
   noUsableAccount?: BackendId[]
+  notInstalled?: BackendId[]
   pinnedWorkspaces?: PinnedWorkspace[]
   pickFacts?: PickFacts
   rules?: Record<string, string>
@@ -231,6 +232,12 @@ function harness(
         },
       noUsableAccount: (backend) =>
         conducting.noUsableAccount?.includes(backend) ? `No usable ${backend} account` : null,
+      installedBackends: async () =>
+        (['claude', 'codex', 'agy'] as const).map((id) =>
+          conducting.notInstalled?.includes(id)
+            ? { id, available: false, reason: `${id} is not installed` }
+            : { id, available: true }
+        ),
       projectRules: async (workspace) => conducting.rules?.[workspace],
       pickFacts: async () =>
         conducting.pickFacts ?? {
@@ -3717,9 +3724,20 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     const res3 = await hNoAcct.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res3).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Antigravity' })
     expect(hNoAcct.launched[0].kind).toBe('agy')
+
+    const hNotInstalled = harness([], {}, [], {
+      notInstalled: ['codex'],
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res4 = await hNotInstalled.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res4).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(hNotInstalled.launched[0].kind).toBe('claude')
   })
 
-  it('validates pinned workspace, worktree under pinned workspace (local and remote), and explicit backend availability', async () => {
+  it('validates pinned workspace, worktree under pinned workspace (local and remote), path normalization, and explicit backend availability', async () => {
     const remoteWs = 'ssh://devbox/home/me/app'
     const h = harness([], {}, [], {
       pinnedWorkspaces: [
@@ -3737,6 +3755,22 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
       ok: false,
       why: 'That workspace is no longer in the sidebar.'
     })
+    expect(await h.startFromInbox({ workspace: '.', task: 'Relative' }, 'default')).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(
+      await h.startFromInbox(
+        { workspace: 'ssh://devbox/home/me/app/../other', task: 'Escape' },
+        'default'
+      )
+    ).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(
+      await h.startFromInbox({ workspace: WS, worktree: '../bad', task: 'Bad wt' }, 'default')
+    ).toMatchObject({ ok: false, retryHelps: false })
     expect(
       await h.startFromInbox({ workspace: WS, backend: 'agy', task: 'Off' }, 'default')
     ).toMatchObject({ ok: false })
@@ -3744,15 +3778,24 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
       await h.startFromInbox({ workspace: WS, backend: 'unknown-tool', task: 'Bad' }, 'default')
     ).toEqual({ ok: false, why: 'Unknown session tool "unknown-tool".' })
 
+    expect(
+      await h.startFromInbox({ workspace: `${WS}/`, task: 'Trailing slash' }, 'default')
+    ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(h.launched[0]).toMatchObject({ cwd: WS, trustFolder: true })
+
     const localWt = `${WS}/.claude/worktrees/pr-42`
     expect(
       await h.startFromInbox({ workspace: localWt, name: 'PR 42', task: 'Review' }, 'default')
     ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'PR 42' })
-    expect(h.launched[0]).toMatchObject({ cwd: localWt, trustFolder: false })
+    expect(h.launched[1]).toMatchObject({ cwd: localWt, trustFolder: false })
 
-    const remoteWt = 'ssh://devbox/home/me/app/.claude/worktrees/pr-9'
+    const remoteWt = 'ssh://devbox/home/me/app/.claude/worktrees/pr-9/'
     expect(
       await h.startFromInbox({ workspace: remoteWt, task: 'Remote' }, 'default')
     ).toMatchObject({ ok: true, sessionRef: 'new-tab' })
+    expect(h.launched[2]).toMatchObject({
+      cwd: 'ssh://devbox/home/me/app/.claude/worktrees/pr-9',
+      trustFolder: false
+    })
   })
 })

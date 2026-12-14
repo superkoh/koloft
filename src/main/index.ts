@@ -1886,6 +1886,7 @@ const sessionDeps: SessionVerbDeps = {
   turnedOff: turnedOffNow,
   sessionMethods: () => loadSettings().sessionMethods,
   noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
+  installedBackends,
   launch: async (options) => {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })

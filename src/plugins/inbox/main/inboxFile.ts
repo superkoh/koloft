@@ -5,6 +5,7 @@ import {
   DONE_KEPT_MS,
   INBOX_LEVELS,
   INBOX_LIMIT,
+  INBOX_OUTCOME_KINDS,
   isAllowedBrowserUrl,
   type InboxAction,
   type InboxBlock,
@@ -47,8 +48,11 @@ function asLevel(v: unknown): InboxLevel {
 function cleanWhere(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>))
-    if (typeof v === 'string' && v) out[k] = v.slice(0, INBOX_LIMIT.whereValue)
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim()
+    if (!key || key === 'source') continue
+    if (typeof v === 'string' && v) out[key] = v.slice(0, INBOX_LIMIT.whereValue)
+  }
   return out
 }
 
@@ -192,8 +196,9 @@ function cleanSuggestion(
 function cleanNote(raw: unknown): InboxCard['note'] {
   if (!raw || typeof raw !== 'object') return null
   const n = raw as Record<string, unknown>
-  if (n.kind === 'result' && n.outcome === 'failed' && typeof n.text === 'string' && n.text)
-    return { text: n.text, ...(n.retry ? { retry: true } : {}) }
+  if (typeof n.text !== 'string' || !n.text) return null
+  if (n.kind === 'result' && n.outcome === 'failed') return { text: n.text }
+  if (!('kind' in n)) return { text: n.text }
   return null
 }
 
@@ -307,7 +312,9 @@ export function migrateV1ToV2(rawCards: unknown[], now: number): SavedInbox {
       if (now - closedAt > DONE_KEPT_MS) continue
       const closedBy = typeof c.closedBy === 'string' ? c.closedBy : null
       const actions = cleanNewSessionActions(c.actions)
-      const outcome = deriveClosedOutcome(closedBy, c.actions, links)
+      const outcome = INBOX_OUTCOME_KINDS.includes(c.outcome as InboxOutcomeKind)
+        ? (c.outcome as InboxOutcomeKind)
+        : deriveClosedOutcome(closedBy, c.actions, links)
       kept.push({
         ...base,
         suggestion: cleanSuggestion(c.suggestion, actions),

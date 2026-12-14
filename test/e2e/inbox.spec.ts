@@ -302,7 +302,7 @@ test('a card button with no backend specified uses the owner’s default agent f
   try {
     const page = await app.firstWindow()
     await waitBooted(page)
-    await startSessionIn(page, 'ws-a')
+    await startSessionIn(page, 'ws-a', { method: 'Claude' })
     const row = wsRows(page, 'ws-a').first()
     await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })
     const tabId = (await row.getAttribute('data-tab-id')) as string

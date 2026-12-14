@@ -2,9 +2,11 @@ import path from 'path'
 import {
   CRON_EFFORTS,
   isCronEffort,
+  type BackendAvailability,
   type BackendId,
   type CronEffort,
   type CreateTabOptions,
+  type HostId,
   type SessionInfo,
   type SessionMethods,
   type SessionRow,
@@ -34,6 +36,7 @@ import {
   backendIdOf,
   effectiveBackend,
   kindsOf,
+  runsItsProgramOnThisMac,
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
@@ -41,7 +44,13 @@ import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messag
 import { saidNoWithoutTheWords } from './dialog'
 import type { AnswerReader, SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
-import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
+import {
+  formatRemoteKey,
+  hostOf,
+  isRemoteKey,
+  parseRemoteKey,
+  remoteCopyText
+} from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import { ageLabel } from '@shared/freshnessOps'
 import {
@@ -387,6 +396,7 @@ export interface SessionVerbDeps extends Pick<
   turnedOff(backend: BackendId): string | null
   sessionMethods(): SessionMethods
   noUsableAccount(backend: BackendId): string | null
+  installedBackends(): Promise<BackendAvailability[]>
   pickFacts(backend: BackendId): Promise<PickFacts>
   projectRules(workspace: string): Promise<string | undefined>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
@@ -1713,6 +1723,9 @@ export function sessionVerb(
     }
   }
 
+  const normalizePosixPath = (p: string): string =>
+    path.posix.normalize(p).replace(/\/+$/, '') || '/'
+
   const resolveInboxWorkspace = async (
     raw: string | undefined
   ): Promise<
@@ -1721,39 +1734,74 @@ export function sessionVerb(
   > => {
     if (!raw) return { ok: false, why: 'This card did not say which workspace to start in.' }
     const pinned = d.pinnedWorkspaces()
-    const exact = pinned.find((w) => w.path === raw)
-    if (exact) {
-      if (exact.missing)
-        return { ok: false, why: `The folder of workspace "${exact.path}" is missing.` }
-      return { ok: true, cwd: exact.path, parentWorkspace: exact.path, isPinned: true }
-    }
     const remoteTarget = parseRemoteKey(raw)
+    if (!remoteTarget && !path.isAbsolute(raw))
+      return { ok: false, why: 'That workspace is no longer in the sidebar.' }
+    const normLocal = remoteTarget ? null : path.resolve(raw)
+    const normRemote = remoteTarget ? normalizePosixPath(remoteTarget.path) : null
+    const canonicalRemote =
+      remoteTarget && normRemote ? formatRemoteKey(remoteTarget.host, normRemote) : null
+
     for (const w of pinned) {
-      if (w.missing) continue
-      if (remoteTarget) {
+      if (remoteTarget && normRemote) {
         const remoteRoot = parseRemoteKey(w.path)
         if (!remoteRoot || remoteRoot.host !== remoteTarget.host) continue
-        const normRoot = path.posix.normalize(remoteRoot.path).replace(/\/+$/, '')
-        const normTarget = path.posix.normalize(remoteTarget.path)
-        if (normTarget.startsWith(`${normRoot}/`))
-          return { ok: true, cwd: raw, parentWorkspace: w.path, isPinned: false }
+        if (normalizePosixPath(remoteRoot.path) === normRemote) {
+          if (w.missing)
+            return { ok: false, why: `The folder of workspace "${w.path}" is missing.` }
+          return { ok: true, cwd: w.path, parentWorkspace: w.path, isPinned: true }
+        }
+      } else if (normLocal && !isRemoteKey(w.path) && path.resolve(w.path) === normLocal) {
+        if (w.missing) return { ok: false, why: `The folder of workspace "${w.path}" is missing.` }
+        return { ok: true, cwd: w.path, parentWorkspace: w.path, isPinned: true }
+      }
+    }
+
+    for (const w of pinned) {
+      if (w.missing) continue
+      if (remoteTarget && normRemote && canonicalRemote) {
+        const remoteRoot = parseRemoteKey(w.path)
+        if (!remoteRoot || remoteRoot.host !== remoteTarget.host) continue
+        const normRoot = normalizePosixPath(remoteRoot.path)
+        const childPrefix = normRoot === '/' ? '/' : `${normRoot}/`
+        if (normRemote.startsWith(childPrefix))
+          return { ok: true, cwd: canonicalRemote, parentWorkspace: w.path, isPinned: false }
         const trees = await d.worktrees(w.path)
-        if (trees.some((t) => t.dir === raw || t.dir === remoteTarget.path))
-          return { ok: true, cwd: raw, parentWorkspace: w.path, isPinned: false }
-      } else if (!isRemoteKey(w.path)) {
-        if (isUnderAnyRoot(raw, [w.path]))
-          return { ok: true, cwd: raw, parentWorkspace: w.path, isPinned: false }
+        if (
+          trees.some((t) => {
+            const parsedTree = parseRemoteKey(t.dir)
+            if (parsedTree)
+              return (
+                parsedTree.host === remoteTarget.host &&
+                normalizePosixPath(parsedTree.path) === normRemote
+              )
+            return normalizePosixPath(t.dir) === normRemote
+          })
+        )
+          return { ok: true, cwd: canonicalRemote, parentWorkspace: w.path, isPinned: false }
+      } else if (normLocal && !isRemoteKey(w.path)) {
+        if (isUnderAnyRoot(normLocal, [w.path]))
+          return { ok: true, cwd: normLocal, parentWorkspace: w.path, isPinned: false }
         const trees = await d.worktrees(w.path)
-        if (trees.some((t) => t.dir === raw))
-          return { ok: true, cwd: raw, parentWorkspace: w.path, isPinned: false }
+        if (trees.some((t) => path.resolve(t.dir) === normLocal))
+          return { ok: true, cwd: normLocal, parentWorkspace: w.path, isPinned: false }
       }
     }
     return { ok: false, why: 'That workspace is no longer in the sidebar.' }
   }
 
-  const pickInboxBackend = (
-    requested: string | undefined
-  ): { ok: true; backend: BackendId } | { ok: false; why: string } => {
+  const pickInboxBackend = async (
+    requested: string | undefined,
+    host: HostId
+  ): Promise<{ ok: true; backend: BackendId } | { ok: false; why: string }> => {
+    const availability = await d.installedBackends()
+    const byId = new Map(availability.map((a) => [a.id, a]))
+    const unusableOnHost = (backend: BackendId): string | null => {
+      if (!runsItsProgramOnThisMac(backend, host)) return null
+      const entry = byId.get(backend)
+      if (!entry || entry.available) return null
+      return entry.reason ?? `${BACKEND_LABEL[backend]} is not installed on this Mac.`
+    }
     if (requested !== undefined) {
       const resolved = backendIdOf(requested)
       if (!resolved) return { ok: false, why: `Unknown session tool "${requested}".` }
@@ -1761,11 +1809,13 @@ export function sessionVerb(
       if (off) return { ok: false, why: off }
       const noAcct = d.noUsableAccount(resolved)
       if (noAcct) return { ok: false, why: noAcct }
+      const missingCli = unusableOnHost(resolved)
+      if (missingCli) return { ok: false, why: missingCli }
       return { ok: true, backend: resolved }
     }
     const methods = d.sessionMethods()
     const available = new Set(
-      SESSION_BACKENDS.filter((b) => !d.turnedOff(b) && !d.noUsableAccount(b))
+      SESSION_BACKENDS.filter((b) => !d.turnedOff(b) && !d.noUsableAccount(b) && !unusableOnHost(b))
     )
     const backend =
       available.size > 0
@@ -1775,6 +1825,8 @@ export function sessionVerb(
     if (off) return { ok: false, why: off }
     const noAcct = d.noUsableAccount(backend)
     if (noAcct) return { ok: false, why: noAcct }
+    const missingCli = unusableOnHost(backend)
+    if (missingCli) return { ok: false, why: missingCli }
     return { ok: true, backend }
   }
 
@@ -1782,9 +1834,15 @@ export function sessionVerb(
     spec: StartSessionRequest,
     permission: 'bypass' | 'default'
   ): Promise<StartSessionOutcome> => {
+    if (spec.worktree && !isValidWorktreeName(spec.worktree))
+      return {
+        ok: false,
+        why: `"${spec.worktree}" cannot be a worktree name. Use letters, digits, dots, - and _.`,
+        retryHelps: false
+      }
     const place = await resolveInboxWorkspace(spec.workspace)
     if (!place.ok) return place
-    const picked = pickInboxBackend(spec.backend)
+    const picked = await pickInboxBackend(spec.backend, hostOf(place.cwd))
     if (!picked.ok) return picked
     const { backend } = picked
     const held = spec.name ? names.own(spec.name) : undefined

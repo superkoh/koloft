@@ -187,129 +187,234 @@ export function isAllowedBrowserUrl(raw: unknown): raw is string {
   }
 }
 
-function checkBlocks(blocks: InboxBlock[], warn: string[]): Set<string> {
-  if (blocks.length > INBOX_LIMIT.blocks)
-    fail(`at most ${INBOX_LIMIT.blocks} blocks, this card has ${blocks.length}`)
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+function optionalString(v: unknown, what: string): string | undefined {
+  if (v === undefined) return undefined
+  if (typeof v !== 'string') fail(`${what} must be a string`)
+  return v || undefined
+}
+
+function checkBlocks(
+  rawBlocks: unknown,
+  warn: string[]
+): { blocks: InboxBlock[]; answerable: Set<string> } {
+  if (!Array.isArray(rawBlocks)) fail('blocks must be an array')
+  if (rawBlocks.length > INBOX_LIMIT.blocks)
+    fail(`at most ${INBOX_LIMIT.blocks} blocks, this card has ${rawBlocks.length}`)
+  const blocks = structuredClone(rawBlocks) as InboxBlock[]
   const answerable = new Set<string>()
   for (const b of blocks) {
-    if (b.type === 'text' || b.type === 'quote') {
-      if (typeof b.text !== 'string') fail(`a ${b.type} block needs text`)
-      b.text = cut(b.text, INBOX_LIMIT.text, warn, `${b.type} text`)
+    if (!isPlainRecord(b)) fail('each block must be an object')
+    if (b.type === 'text') {
+      if (typeof b.text !== 'string') fail('a text block needs text')
+      b.text = cut(b.text, INBOX_LIMIT.text, warn, 'text text')
+    } else if (b.type === 'quote') {
+      if (typeof b.text !== 'string') fail('a quote block needs text')
+      if (typeof b.who !== 'string') fail('a quote block needs who')
+      b.text = cut(b.text, INBOX_LIMIT.text, warn, 'quote text')
     } else if (b.type === 'facts') {
-      if (!b.items?.length || b.items.length > INBOX_LIMIT.facts)
+      if (!Array.isArray(b.items) || !b.items.length || b.items.length > INBOX_LIMIT.facts)
         fail(`facts take 1–${INBOX_LIMIT.facts} items`)
+      for (const item of b.items) {
+        if (!isPlainRecord(item) || typeof item.text !== 'string') fail('each fact item needs text')
+        if (item.tone !== undefined && item.tone !== 'good' && item.tone !== 'bad')
+          fail('fact tone must be good or bad')
+      }
     } else if (b.type === 'chain') {
-      if (!b.steps || b.steps.length < 2 || b.steps.length > INBOX_LIMIT.chain)
+      if (!Array.isArray(b.steps) || b.steps.length < 2 || b.steps.length > INBOX_LIMIT.chain)
         fail(`a chain has 2–${INBOX_LIMIT.chain} steps`)
+      for (const step of b.steps) {
+        if (!isPlainRecord(step) || typeof step.text !== 'string')
+          fail('each chain step needs text')
+      }
     } else if (b.type === 'choice') {
-      if (!b.id) fail('a choice block needs an id')
-      if (!b.questions?.length || b.questions.length > INBOX_LIMIT.questions)
+      if (typeof b.id !== 'string' || !b.id) fail('a choice block needs an id')
+      if (answerable.has(b.id)) fail(`block ids must be different (${b.id})`)
+      if (
+        !Array.isArray(b.questions) ||
+        !b.questions.length ||
+        b.questions.length > INBOX_LIMIT.questions
+      )
         fail(`a choice block has 1–${INBOX_LIMIT.questions} questions`)
       for (const q of b.questions) {
-        if (!q.id || !q.text) fail('a question needs an id and text')
-        if (!q.options || q.options.length < 2 || q.options.length > INBOX_LIMIT.options)
+        if (
+          !isPlainRecord(q) ||
+          typeof q.id !== 'string' ||
+          !q.id ||
+          typeof q.text !== 'string' ||
+          !q.text
+        )
+          fail('a question needs an id and text')
+        if (
+          !Array.isArray(q.options) ||
+          q.options.length < 2 ||
+          q.options.length > INBOX_LIMIT.options
+        )
           fail(`a question has 2–${INBOX_LIMIT.options} options`)
-        if (q.recommended && (q.multi || !q.options.some((o) => o.id === q.recommended)))
+        for (const o of q.options) {
+          if (
+            !isPlainRecord(o) ||
+            typeof o.id !== 'string' ||
+            !o.id ||
+            typeof o.label !== 'string' ||
+            !o.label
+          )
+            fail('each option needs an id and label')
+        }
+        if (
+          q.recommended !== undefined &&
+          (typeof q.recommended !== 'string' ||
+            q.multi ||
+            !q.options.some((o) => o.id === q.recommended))
+        )
           fail('recommended must be an option of a pick-one question')
       }
       answerable.add(b.id)
     } else if (b.type === 'input') {
-      if (!b.id) fail('an input block needs an id')
+      if (typeof b.id !== 'string' || !b.id) fail('an input block needs an id')
+      if (answerable.has(b.id)) fail(`block ids must be different (${b.id})`)
+      if (b.placeholder !== undefined && typeof b.placeholder !== 'string')
+        fail('input placeholder must be a string')
       answerable.add(b.id)
-    } else fail(`block type ${(b as { type: string }).type} is not one the Inbox knows`)
+    } else fail(`block type ${String((b as { type?: unknown }).type)} is not one the Inbox knows`)
   }
-  return answerable
+  return { blocks, answerable }
 }
 
-function checkActions(
-  actions: InboxAction[],
-  answerable: Set<string>,
-  warn: string[]
-): InboxAction[] {
-  if (actions.length > INBOX_LIMIT.actions)
-    fail(`at most ${INBOX_LIMIT.actions} buttons, this card has ${actions.length}`)
-  if (actions.filter((a) => a.style === 'main').length > 1) fail('only one main button')
+function checkActions(rawActions: unknown, answerable: Set<string>, warn: string[]): InboxAction[] {
+  if (!Array.isArray(rawActions)) fail('actions must be an array')
+  if (rawActions.length > INBOX_LIMIT.actions)
+    fail(`at most ${INBOX_LIMIT.actions} buttons, this card has ${rawActions.length}`)
   const ids = new Set<string>()
-  return actions.map((a) => {
-    if (!a.id || ids.has(a.id)) fail(`button ids must be there and different (${a.id})`)
+  let mainCount = 0
+  return rawActions.map((item) => {
+    if (!isPlainRecord(item)) fail('each button must be an object')
+    const a = item as unknown as InboxAction
+    if (typeof a.id !== 'string' || !a.id || ids.has(a.id))
+      fail(`button ids must be there and different (${String(a.id)})`)
     ids.add(a.id)
-    if (!a.label) fail(`button ${a.id} needs a label`)
+    if (typeof a.label !== 'string' || !a.label) fail(`button ${a.id} needs a label`)
     if (a.style !== undefined && a.style !== 'main' && a.style !== 'normal')
       fail(`button ${a.id} style must be main or normal`)
-    for (const t of a.takes ?? [])
-      if (!answerable.has(t))
-        fail(`button ${a.id} takes ${t}, which is no choice or input block on this card`)
+    if (a.style === 'main' && ++mainCount > 1) fail('only one main button')
+    if (a.takes !== undefined) {
+      if (!Array.isArray(a.takes)) fail(`button ${a.id} takes must be an array`)
+      for (const t of a.takes) {
+        if (typeof t !== 'string' || !answerable.has(t))
+          fail(`button ${a.id} takes ${String(t)}, which is no choice or input block on this card`)
+      }
+    }
+    const busyText = optionalString(a.busyText, `button ${a.id} busyText`)
     const run = a.run
-    if (run?.type !== 'new-session') fail(`button ${a.id} needs run.type new-session`)
-    if (!run.task) fail(`button ${a.id} starts a session, so it needs a task`)
+    if (!isPlainRecord(run) || run.type !== 'new-session')
+      fail(`button ${a.id} needs run.type new-session`)
+    if (typeof run.task !== 'string' || !run.task)
+      fail(`button ${a.id} starts a session, so it needs a task`)
+    const workspace = optionalString(run.workspace, `button ${a.id} run.workspace`)
+    const backend = optionalString(run.backend, `button ${a.id} run.backend`)
+    const model = optionalString(run.model, `button ${a.id} run.model`)
+    const name = optionalString(run.name, `button ${a.id} run.name`)
+    const worktree = optionalString(run.worktree, `button ${a.id} run.worktree`)
     const cleanRun: InboxRun = {
       type: 'new-session',
       task: run.task,
-      ...(run.workspace ? { workspace: run.workspace } : {}),
-      ...(run.backend ? { backend: run.backend } : {}),
-      ...(run.model ? { model: run.model } : {}),
-      ...(run.name ? { name: run.name } : {}),
-      ...(run.worktree ? { worktree: run.worktree } : {})
+      ...(workspace ? { workspace } : {}),
+      ...(backend ? { backend } : {}),
+      ...(model ? { model } : {}),
+      ...(name ? { name } : {}),
+      ...(worktree ? { worktree } : {})
     }
     return {
       id: a.id,
       label: cut(a.label, INBOX_LIMIT.label, warn, 'button label'),
       ...(a.style ? { style: a.style } : {}),
       ...(a.takes?.length ? { takes: [...a.takes] } : {}),
-      ...(a.busyText ? { busyText: cut(a.busyText, INBOX_LIMIT.busy, warn, 'busy text') } : {}),
+      ...(busyText ? { busyText: cut(busyText, INBOX_LIMIT.busy, warn, 'busy text') } : {}),
       run: cleanRun
     }
   })
 }
 
-function checkLinks(links: InboxLink[], warn: string[]): InboxLink[] {
-  if (links.length > INBOX_LIMIT.links) fail(`at most ${INBOX_LIMIT.links} links`)
-  return links.map((l) => {
-    if (!l?.label) fail('each link needs a label')
+function checkLinks(rawLinks: unknown, warn: string[]): InboxLink[] {
+  if (!Array.isArray(rawLinks)) fail('links must be an array')
+  if (rawLinks.length > INBOX_LIMIT.links) fail(`at most ${INBOX_LIMIT.links} links`)
+  return rawLinks.map((item) => {
+    if (!isPlainRecord(item)) fail('each link must be an object')
+    const l = item as unknown as InboxLink
+    if (typeof l.label !== 'string' || !l.label) fail('each link needs a label')
     const to = l.to
-    if (to?.type === 'browser') {
+    let cleanTo: InboxLinkTo
+    if (isPlainRecord(to) && to.type === 'browser') {
       if (!isAllowedBrowserUrl(to.url))
         fail(`link url must start with http:// or https:// (${String(to.url)})`)
-    } else if (to?.type === 'session') {
+      cleanTo = { type: 'browser', url: to.url }
+    } else if (isPlainRecord(to) && to.type === 'session') {
       if (typeof to.session !== 'string' || !to.session) fail('a session link needs a session id')
-    } else if (to?.type === 'settings') {
+      cleanTo = { type: 'session', session: to.session }
+    } else if (isPlainRecord(to) && to.type === 'settings') {
       if (typeof to.pane !== 'string' || !to.pane) fail('a settings link needs a pane id')
+      cleanTo = { type: 'settings', pane: to.pane }
     } else {
-      fail(`link type ${(to as { type?: string } | undefined)?.type} is not one the Inbox knows`)
+      fail(
+        `link type ${String((to as { type?: unknown } | undefined)?.type)} is not one the Inbox knows`
+      )
     }
     return {
       label: cut(l.label, INBOX_LIMIT.label, warn, 'link label'),
-      to,
+      to: cleanTo,
       ...(l.auto ? { auto: true } : {})
     }
   })
 }
 
 export function checkCardBody(input: InboxCardInput, warn: string[]): InboxCardBody {
-  if (!input.title) fail('missing title')
+  if (!isPlainRecord(input)) fail('card must be an object')
+  if (typeof input.title !== 'string' || !input.title) fail('missing title')
+  if (input.status !== undefined && typeof input.status !== 'string')
+    fail('status must be a string')
   if (!INBOX_LEVELS.includes(input.level)) fail(`level must be ${INBOX_LEVELS.join(', ')}`)
+  if (input.where !== undefined && !isPlainRecord(input.where)) fail('where must be an object')
   const where: Record<string, string> = {}
-  for (const [k, v] of Object.entries(input.where ?? {}))
-    if (v) where[k] = cut(String(v), INBOX_LIMIT.whereValue, warn, `where.${k}`)
-  const blocks = structuredClone(input.blocks ?? [])
-  const answerable = checkBlocks(blocks, warn)
+  for (const [k, v] of Object.entries(input.where ?? {})) {
+    const key = k.trim()
+    if (!key || key === 'source') fail('where keys cannot be empty or "source"')
+    if (v !== undefined && v !== null && String(v))
+      where[key] = cut(String(v), INBOX_LIMIT.whereValue, warn, `where.${key}`)
+  }
+  const { blocks, answerable } = checkBlocks(input.blocks ?? [], warn)
   const actions = checkActions(input.actions ?? [], answerable, warn)
-  if (input.suggestion?.action && !actions.some((a) => a.id === input.suggestion?.action))
-    fail(`suggestion.action ${input.suggestion.action} is not a button on this card`)
+  let suggestion: { text: string; action?: string } | null = null
+  if (input.suggestion !== undefined && input.suggestion !== null) {
+    if (
+      !isPlainRecord(input.suggestion) ||
+      typeof input.suggestion.text !== 'string' ||
+      !input.suggestion.text
+    )
+      fail('suggestion needs text')
+    if (input.suggestion.action !== undefined) {
+      if (
+        typeof input.suggestion.action !== 'string' ||
+        !actions.some((a) => a.id === input.suggestion?.action)
+      )
+        fail(`suggestion.action ${String(input.suggestion.action)} is not a button on this card`)
+    }
+    suggestion = {
+      text: cut(input.suggestion.text, INBOX_LIMIT.line, warn, 'suggestion'),
+      ...(input.suggestion.action ? { action: input.suggestion.action } : {})
+    }
+  }
   const links = checkLinks(input.links ?? [], warn)
   return {
     title: cut(input.title, INBOX_LIMIT.title, warn, 'title'),
     status: cut(input.status ?? '', INBOX_LIMIT.status, warn, 'status'),
     level: input.level,
     where,
-    happenedAt: input.happenedAt ?? null,
+    happenedAt: typeof input.happenedAt === 'number' ? input.happenedAt : null,
     blocks,
-    suggestion: input.suggestion
-      ? {
-          ...input.suggestion,
-          text: cut(input.suggestion.text, INBOX_LIMIT.line, warn, 'suggestion')
-        }
-      : null,
+    suggestion,
     actions,
     links
   }

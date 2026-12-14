@@ -631,6 +631,11 @@ async function stage(kind: Kind): Promise<Stage> {
         enabled: { claude: true, codex: true, agy: true }
       }),
       noUsableAccount: () => null,
+      installedBackends: async () => [
+        { id: 'claude', available: true },
+        { id: 'codex', available: true },
+        { id: 'agy', available: true }
+      ],
       projectRules: async () => undefined,
       pickFacts: async () => ({ standInForTheStrongestModel: null }),
       launch: async () => null,
