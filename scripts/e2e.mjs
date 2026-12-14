@@ -161,7 +161,8 @@ async function run(scratch) {
   try {
     const ip = await ensureVm(stop)
     if (!stop.asked)
-      guest = runInVm({
+      guest = await runInVm({
+        stop,
         ip,
         cwd: ROOT,
         output: path.resolve(ROOT, both ? `${output}/vm` : output),
