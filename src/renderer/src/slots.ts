@@ -4,12 +4,10 @@ import { slot } from '@core/ui'
 import type { ConductorOpenResult, PaletteRequest, SessionInfo, SessionRow } from '@shared/types'
 import type { PluginPaletteAction } from '@shared/paletteFeatures'
 import type { PluginRouteKind } from '@shared/sessionRoute'
-import type { ClaimsWorkspace, LandingAfterClose } from './store'
+import type { ClaimsWorkspace } from './store'
 import type { HintWords } from './components/hintPic'
 import type { LaunchSeed, WorktreeItem } from './newSession'
 import type { Settings, WorkspaceRows } from '@shared/types'
-
-export const LANDING_AFTER_CLOSE = slot<LandingAfterClose>('landing-after-close')
 
 export const WORKSPACE_CLAIM = slot<ClaimsWorkspace>('workspace-claim')
 

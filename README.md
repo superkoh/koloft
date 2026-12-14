@@ -72,22 +72,25 @@ shell.
   butler (Koloft's own AI session, the first row of the sessions list) from your phone:
   it answers you in its channel and reaches your sessions for you. Set up in
   `Settings ▸ Plugins ▸ Discord`.
-- **Workbench panel** — one per session, with four kinds of tab:
-  - `Files` (pinned): **Changes**, the files this session touched with an inline diff,
-    and **Browse**, a tree of the workspace. A folder the agent keeps outside the project
-    shows there too, as `Scratchpad`: Claude's scratchpad, the pictures a Codex session
-    made, or an Antigravity session's own files (its plans, task lists and `scratch`
-    folder).
-  - File tabs: rendered Markdown / images / PDF, a diff view, the source, and an
-    editor with ⌘S save. An HTML file opens as a web tab.
-  - Web tabs: a real in-app browser (logins, downloads, popups, Chrome extensions) so an
-    agent's `open <url>` never has to leave the app.
-  - Terminal tabs: a shell in the session's directory (`View ▸ New Terminal Tab`, ⌃`).
+- **Workbench panel** — one per session. A column of icons on its left picks one of
+  four parts (⌘1 to ⌘4), and each part has its own tabs:
+  - **Changes**: the files this session touched with an inline diff (⌥⌘↓ and ⌥⌘↑ step
+    through them).
+  - **Files**: **Browse**, a tree of the workspace, and the files you opened as tabs:
+    rendered Markdown / images / PDF, a diff view, the source, and an editor with ⌘S
+    save. An HTML file opens as a web tab. A folder the agent keeps outside the project
+    shows in Browse too, as `Scratchpad`: Claude's scratchpad, the pictures a Codex
+    session made, or an Antigravity session's own files (its plans, task lists and
+    `scratch` folder).
+  - **Web pages**: a real in-app browser (logins, downloads, popups, Chrome extensions)
+    so an agent's `open <url>` never has to leave the app.
+  - **Terminal**: shells in the session's directory (`View ▸ New Terminal Tab`, ⌃`).
 
   Each hunk in Changes has `✎ comment` in its header, which puts that hunk and your note
-  into the session's input box. In a GitHub project a GitHub button sits next to Files:
-  the pull request and its checks, and a failing check sent to the session. Commit and
-  push sit on the branch button every git folder gets. ⇧⌘B folds
+  into the session's input box. In a GitHub project a GitHub button sits at the foot of
+  the icon column: the pull request and its checks, and a failing check sent to the
+  session. Commit and push sit on the branch button next to it, which every git folder
+  gets. ⇧⌘B folds
   the Workbench down to a small card beside the terminal.
 
   ![The Workbench's Browse view: the workspace's file tree with a Markdown file shown rendered beside it](.github/assets/screenshot-browse.png)

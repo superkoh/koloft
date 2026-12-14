@@ -99,8 +99,9 @@
           <li>
             a name, and what to run: any message, or a skill. Type <code>/</code> (for Codex,
             <code>$</code>) and the form lists the skills that agent can run in this folder, written
-            the way that agent names them. For Antigravity it lists only the skills kept in the
-            folder itself, but a message that starts with any skill's <code>/name</code> runs that
+            the way that agent names them. For Antigravity it lists the skills kept in the folder
+            itself and in <code>~/.gemini/config/skills</code> (on the other machine, for a remote
+            folder); a message that starts with any other skill's <code>/name</code> still runs that
             skill. A run's row in the sidebar shows the job's name.
           </li>
           <li>

@@ -46,7 +46,13 @@ export interface FullCloseTarget {
 
 export function fullCloseTarget(
   tab:
-    | (Parameters<typeof closeTabIntent>[0] & {
+    | (Omit<NonNullable<Parameters<typeof closeTabIntent>[0]>, 'ended'> & {
+        ended?: {
+          note?: string
+          unexpected?: boolean
+          overseer?: boolean
+          row?: { title?: string }
+        }
         jobId?: string
         sessionId?: string
         resuming?: boolean
@@ -55,16 +61,17 @@ export function fullCloseTarget(
     | undefined,
   sessions: SessionInfo[]
 ): FullCloseTarget | null {
-  if (!tab || !isSessionKind(tab.kind) || tab.ended || tab.jobId !== undefined) return null
+  const allowedEnded = !tab?.ended || tab.ended.unexpected === true
+  if (!tab || !isSessionKind(tab.kind) || !allowedEnded || tab.jobId !== undefined) return null
   const bound = sessions.find((s) => s.tabId === tab.id)
-  if (bound?.overseer) return null
-  const sessionId = bound?.sessionId || ((tab.resuming || tab.asleep) && tab.sessionId)
+  if (bound?.overseer || tab.ended?.overseer) return null
+  const sessionId = bound?.sessionId || ((tab.resuming || tab.asleep || tab.ended) && tab.sessionId)
   if (!sessionId) return null
   const intent = closeTabIntent(tab, sessions)
   return {
     tabId: tab.id,
     sessionId,
-    title: bound?.title || tab.title,
+    title: bound?.title || tab.ended?.row?.title || tab.title,
     ...(intent.kind === 'confirm' && { status: intent.status })
   }
 }

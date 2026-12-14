@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import type { ResumeFailure, SessionInfo, WorkspaceRows } from '@shared/types'
+import { CARRY_ON } from '../../src/core/sessionMessages'
+import type { CreateTabOptions, ResumeFailure, SessionInfo, WorkspaceRows } from '@shared/types'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import {
   useStore,
@@ -21,9 +22,11 @@ import {
 interface ResumeReq {
   sessionId: string
   cwd: string
+  firstPrompt?: string
 }
 
 let created: ResumeReq[]
+let relaunched: CreateTabOptions[]
 let killed: string[]
 let order: string[]
 let nextPty: { id: string; cwd: string }
@@ -69,6 +72,7 @@ const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
   created = []
+  relaunched = []
   killed = []
   order = []
   nextPty = { id: 'pty-new', cwd: '/w' }
@@ -105,6 +109,10 @@ beforeEach(() => {
       },
       workbench: { get: async () => ({ open: false, tabs: [] }), setState: () => {} },
       terminal: {
+        create: (opts: CreateTabOptions) => {
+          relaunched.push(opts)
+          return Promise.resolve({ ok: true, id: nextPty.id, cwd: nextPty.cwd })
+        },
         kill: (id: string) => {
           killed.push(id)
           order.push('kill')
@@ -1365,5 +1373,78 @@ describe('restartActiveSession: resume anchor', () => {
       sessionId: 'sid-A'
     })
     expect(after.activeTabId).toBe('snap2')
+  })
+
+  it('passes CARRY_ON as firstPrompt only when restarting an unexpectedly ended tab with a transcript, never for a plain ended tab, live tab, or relaunch without a transcript', async () => {
+    const s = useStore.getState()
+    useStore.setState({
+      workspaceRows: [{ workspace: { path: '/w' }, rows: [] }] as unknown as WorkspaceRows[]
+    })
+    s.addTab({
+      id: 'crash-1',
+      kind: 'claude',
+      title: 'Crashed run',
+      cwd: '/w',
+      alive: true,
+      launch: { kind: 'claude', cwd: '/w' }
+    })
+    s.setSessions([session('crash-1', { sessionId: 'sid-CRASH', title: 'Crashed run' })])
+    expect(s.keepEndedTab('crash-1', 'exit 1', true)).toBe(true)
+    nextPty = { id: 'crash-2', cwd: '/w' }
+
+    useStore.getState().restartActiveSession()
+    await settle()
+    expect(created).toEqual([{ sessionId: 'sid-CRASH', cwd: '/w', firstPrompt: CARRY_ON }])
+
+    created = []
+    s.addTab({
+      id: 'plain-ended-1',
+      kind: 'claude',
+      title: 'Normal end',
+      cwd: '/w',
+      alive: true
+    })
+    s.setSessions([session('plain-ended-1', { sessionId: 'sid-NORM', title: 'Normal end' })])
+    expect(s.keepEndedTab('plain-ended-1', 'done')).toBe(true)
+    nextPty = { id: 'plain-ended-2', cwd: '/w' }
+
+    useStore.getState().restartActiveSession()
+    await settle()
+    expect(created).toEqual([{ sessionId: 'sid-NORM', cwd: '/w' }])
+
+    created = []
+    s.addTab({
+      id: 'live-1',
+      kind: 'claude',
+      title: 'Running',
+      cwd: '/w',
+      alive: true
+    })
+    s.setSessions([session('live-1', { sessionId: 'sid-LIVE', title: 'Running' })])
+    nextPty = { id: 'live-2', cwd: '/w' }
+
+    useStore.getState().restartActiveSession()
+    await settle()
+    expect(created).toEqual([{ sessionId: 'sid-LIVE', cwd: '/w' }])
+
+    created = []
+    relaunched = []
+    transcriptOnDisk = false
+    s.addTab({
+      id: 'notrans-1',
+      kind: 'claude',
+      title: 'Died early',
+      cwd: '/w',
+      alive: true,
+      launch: { kind: 'claude', cwd: '/w' }
+    })
+    s.setSessions([session('notrans-1', { sessionId: 'sid-EARLY', title: 'Died early' })])
+    expect(s.keepEndedTab('notrans-1', 'exit 1', true)).toBe(true)
+    nextPty = { id: 'notrans-2', cwd: '/w' }
+
+    useStore.getState().restartActiveSession()
+    await settle()
+    expect(created).toEqual([])
+    expect(relaunched).toEqual([{ kind: 'claude', cwd: '/w' }])
   })
 })

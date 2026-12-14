@@ -400,9 +400,10 @@ describe('a secret asked while a card goes to Discord', () => {
     expect(await answer).toEqual({ typed: 'pw' })
   })
 
-  it('says its card is on Discord only once Discord took it and while the ask waits, so the butler is told of an ask the owner cannot see there, and not of one they can', async () => {
+  it('says its card is on its way to Discord, then on Discord once Discord took it and while the ask waits, and neither once Discord refused it', async () => {
     const taken = setup()
     void taken.asks.ask(ask, LONG)
+    expect(taken.secretCards.onDiscord('tab-1')).toBe('posting')
     await taken.posted()
     await settle()
     expect(taken.secretCards.onDiscord('tab-1')).toBe('posted')

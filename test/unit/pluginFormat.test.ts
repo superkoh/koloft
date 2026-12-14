@@ -262,6 +262,7 @@ interface PinnedFormats {
         sessionId?: string
         asked?: string
         questionInFull?: string
+        planInFull?: string
         error?: string
         tabId: string
         kind: 'turn-done' | 'turn-failed' | 'approval' | 'exited'
