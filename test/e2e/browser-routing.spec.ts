@@ -742,7 +742,7 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
     for (const u of await guestUrls(app)) expect(['', 'about:blank']).toContain(u)
   })
 
-  test('BB-C25: a guest `window.close()` closes only its own tab, never the host window (its second tab comes from View ▸ New Browser Tab, the one witness that menu tab commands reach the panel)', async ({
+  test('BB-C25: a guest `window.close()` closes only its own tab, never the host window (its second tab comes from View ▸ New Tab, the one witness that menu tab commands reach the panel)', async ({
     app,
     page,
     env

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  CHANGES_TAB_ID,
   FILES_TAB_ID,
   KIND_TAB_CAP,
   activateTab,
@@ -51,57 +52,63 @@ const labels = (set: WorkbenchTabSet): string[] =>
   set.tabs.filter((t) => t.kind === 'file').map((t) => tabLabel(set, t))
 
 describe('the pinned files tab (FR-02, FR-18, FR-21)', () => {
-  it('FR-02: an empty set is exactly the files tab, active and in slot 0', () => {
+  it('FR-02: an empty set is exactly the Changes and Files tabs, Changes active, in slots 0 and 1', () => {
     const set = emptyTabSet()
-    expect(set.tabs).toHaveLength(1)
-    expect(set.tabs[0]).toEqual({ id: FILES_TAB_ID, kind: 'files', title: 'Files', unread: false })
-    expect(set.activeId).toBe(FILES_TAB_ID)
-    expect(set.recency).toEqual([FILES_TAB_ID])
+    expect(set.tabs).toEqual([
+      { id: CHANGES_TAB_ID, kind: 'changes', title: 'Changes', unread: false },
+      { id: FILES_TAB_ID, kind: 'files', title: 'Files', unread: false }
+    ])
+    expect(set.activeId).toBe(CHANGES_TAB_ID)
+    expect(set.recency).toEqual([FILES_TAB_ID, CHANGES_TAB_ID])
   })
 
-  it('FR-02: stays in slot 0 however many tabs open on top of it', () => {
+  it('FR-02: stays in slot 1, after Changes, however many tabs open on top of it', () => {
     let set = webTabs(3)
     set = openTab(set, { kind: 'file', path: '/ws/a.ts', source: 'user' }).set
-    expect(set.tabs[0].id).toBe(FILES_TAB_ID)
-    expect(kinds(set)).toEqual(['files', 'web', 'web', 'web', 'file'])
+    expect(set.tabs[1].id).toBe(FILES_TAB_ID)
+    expect(kinds(set)).toEqual(['changes', 'files', 'web', 'web', 'web', 'file'])
   })
 
-  it('FR-18/WB-T01: ⌘W on files is a no-op — the set comes back untouched', () => {
+  it('FR-18/WB-T01: ⌘W on files or Changes is a no-op — the set comes back untouched', () => {
     const set = webTabs(2)
     expect(closeTab(set, FILES_TAB_ID)).toBe(set)
-    expect(closeTab(emptyTabSet(), FILES_TAB_ID).tabs).toHaveLength(1)
+    expect(closeTab(set, CHANGES_TAB_ID)).toBe(set)
+    expect(closeTab(emptyTabSet(), FILES_TAB_ID).tabs).toHaveLength(2)
   })
 
-  it('FR-21/WB-T01: files cannot be dragged out of slot 0', () => {
+  it('FR-21/WB-T01: files and Changes cannot be dragged out of their slots', () => {
     const set = webTabs(2)
-    expect(moveTab(set, FILES_TAB_ID, 1)).toBe(set)
     expect(moveTab(set, FILES_TAB_ID, 2)).toBe(set)
+    expect(moveTab(set, FILES_TAB_ID, 3)).toBe(set)
+    expect(moveTab(set, CHANGES_TAB_ID, 3)).toBe(set)
   })
 
-  it('FR-21: files cannot be displaced either — a drop on slot 0 clamps to slot 1', () => {
+  it('FR-21: files and Changes cannot be displaced either — a drop on slot 0 or 1 clamps to slot 2', () => {
     const set = webTabs(2)
-    const [, a, b] = set.tabs
-    expect(ids(moveTab(set, b.id, 0))).toEqual([FILES_TAB_ID, b.id, a.id])
+    const [, , a, b] = set.tabs
+    expect(ids(moveTab(set, b.id, 0))).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, b.id, a.id])
+    expect(ids(moveTab(set, b.id, 1))).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, b.id, a.id])
     expect(moveTab(set, a.id, 0)).toBe(set)
     expect(moveTab(set, a.id, -5)).toBe(set)
   })
 
   it('FR-21: an ordinary reorder still works, and a drop past the end clamps to it', () => {
     const set = webTabs(3)
-    const [, a, b, c] = set.tabs
-    expect(ids(moveTab(set, c.id, 1))).toEqual([FILES_TAB_ID, c.id, a.id, b.id])
-    expect(ids(moveTab(set, a.id, 99))).toEqual([FILES_TAB_ID, b.id, c.id, a.id])
-    expect(moveTab(set, c.id, 1).tabs[1]).toBe(c)
-    expect(moveTab(set, c.id, 1).activeId).toBe(set.activeId)
+    const [, , a, b, c] = set.tabs
+    expect(ids(moveTab(set, c.id, 2))).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, c.id, a.id, b.id])
+    expect(ids(moveTab(set, a.id, 99))).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, b.id, c.id, a.id])
+    expect(moveTab(set, c.id, 2).tabs[2]).toBe(c)
+    expect(moveTab(set, c.id, 2).activeId).toBe(set.activeId)
   })
 
   it('FR-21: never loses or duplicates a tab, at any drop index', () => {
     const set = webTabs(3)
-    for (const to of [-5, 0, 1, 2, 3, 99]) {
-      const moved = moveTab(set, set.tabs[1].id, to)
-      expect(moved.tabs).toHaveLength(4)
-      expect(new Set(moved.tabs.map((t) => t.id)).size).toBe(4)
-      expect(moved.tabs[0].id).toBe(FILES_TAB_ID)
+    for (const to of [-5, 0, 1, 2, 3, 4, 99]) {
+      const moved = moveTab(set, set.tabs[2].id, to)
+      expect(moved.tabs).toHaveLength(5)
+      expect(new Set(moved.tabs.map((t) => t.id)).size).toBe(5)
+      expect(moved.tabs[0].id).toBe(CHANGES_TAB_ID)
+      expect(moved.tabs[1].id).toBe(FILES_TAB_ID)
     }
   })
 
@@ -119,9 +126,9 @@ describe('opening a target that already has a tab (FR-15)', () => {
     const r = openTab(set, { kind: 'web', url: 'http://localhost:5173/t2', source: 'user' })
 
     expect(r.created).toBe(false)
-    expect(r.set.tabs).toHaveLength(3)
-    expect(r.tabId).toBe(set.tabs[2].id)
-    expect(r.set.activeId).toBe(set.tabs[2].id)
+    expect(r.set.tabs).toHaveLength(4)
+    expect(r.tabId).toBe(set.tabs[3].id)
+    expect(r.set.activeId).toBe(set.tabs[3].id)
   })
 
   it('WB-T03: an agent open of the same url only re-lights unread, never switching away', () => {
@@ -131,10 +138,10 @@ describe('opening a target that already has a tab (FR-15)', () => {
     const r = openTab(set, { kind: 'web', url: 'http://localhost:5173/t2', source: 'agent' })
 
     expect(r.created).toBe(false)
-    expect(r.set.tabs).toHaveLength(3)
+    expect(r.set.tabs).toHaveLength(4)
     expect(r.set.activeId).toBe(FILES_TAB_ID)
-    expect(r.set.tabs[2].unread).toBe(true)
-    expect(r.set.tabs[1].unread).toBe(false)
+    expect(r.set.tabs[3].unread).toBe(true)
+    expect(r.set.tabs[2].unread).toBe(false)
   })
 
   it('an agent re-open of the ACTIVE tab lights no dot — the user is already looking at it', () => {
@@ -161,7 +168,7 @@ describe('opening a target that already has a tab (FR-15)', () => {
     ]) {
       set = openTab(set, { kind: 'web', url: variant, source: 'user' }).set
     }
-    expect(set.tabs).toHaveLength(2)
+    expect(set.tabs).toHaveLength(3)
   })
 
   it('dedups a file on its EXACT path — no normalization of any kind', () => {
@@ -176,7 +183,7 @@ describe('opening a target that already has a tab (FR-15)', () => {
     const set = openTab(emptyTabSet(), { kind: 'web', url: '/ws/a.ts', source: 'user' }).set
     const r = openTab(set, { kind: 'file', path: '/ws/a.ts', source: 'user' })
     expect(r.created).toBe(true)
-    expect(kinds(r.set)).toEqual(['files', 'web', 'file'])
+    expect(kinds(r.set)).toEqual(['changes', 'files', 'web', 'file'])
   })
 
   it('FR-34: a user re-open carries a fresh anchor line onto the tab it found', () => {
@@ -188,16 +195,16 @@ describe('opening a target that already has a tab (FR-15)', () => {
     }).set
     const r = openTab(set, { kind: 'file', path: '/ws/a.ts', source: 'user', line: 40 })
     expect(r.created).toBe(false)
-    expect(r.set.tabs[1].line).toBe(40)
+    expect(r.set.tabs[2].line).toBe(40)
     expect(
-      openTab(r.set, { kind: 'file', path: '/ws/a.ts', source: 'user' }).set.tabs[1].line
+      openTab(r.set, { kind: 'file', path: '/ws/a.ts', source: 'user' }).set.tabs[2].line
     ).toBe(40)
   })
 
   it('a blank web tab has no dedup key — two ＋ presses are two tabs', () => {
     let set = openTab(emptyTabSet(), { kind: 'web', url: '', source: 'user' }).set
     set = openTab(set, { kind: 'web', url: '', source: 'user' }).set
-    expect(set.tabs).toHaveLength(3)
+    expect(set.tabs).toHaveLength(4)
     expect(urls(set)).toEqual(['', ''])
   })
 })
@@ -208,21 +215,21 @@ describe('an agent open never takes the active tab (FR-13, FR-15)', () => {
     const active = set.activeId
     set = openTab(set, { kind: 'web', url: 'http://x.test/new', source: 'agent' }).set
 
-    expect(set.tabs).toHaveLength(3)
-    expect(set.tabs[2].unread).toBe(true)
+    expect(set.tabs).toHaveLength(4)
+    expect(set.tabs[3].unread).toBe(true)
     expect(set.activeId).toBe(active)
   })
 
   it('leaves the pinned tab active when the panel has nothing else open', () => {
     const r = openTab(emptyTabSet(), { kind: 'web', url: 'http://x.test/a', source: 'agent' })
     expect(r.created).toBe(true)
-    expect(r.set.activeId).toBe(FILES_TAB_ID)
+    expect(r.set.activeId).toBe(CHANGES_TAB_ID)
   })
 
   it('a user open, by contrast, always becomes the active tab', () => {
     const r = openTab(emptyTabSet(), { kind: 'web', url: 'http://x.test/a', source: 'user' })
     expect(r.set.activeId).toBe(r.tabId)
-    expect(r.set.tabs[1].unread).toBe(false)
+    expect(r.set.tabs[2].unread).toBe(false)
   })
 })
 
@@ -278,7 +285,7 @@ describe('the unread mark clears on activation and nowhere else (FR-16)', () => 
   it('WB-T04: activating the tab clears its dot and makes it current', () => {
     const { set, unreadId } = withUnread()
     const next = activateTab(set, unreadId)
-    expect(next.tabs[1].unread).toBe(false)
+    expect(next.tabs[2].unread).toBe(false)
     expect(next.activeId).toBe(unreadId)
   })
 
@@ -286,8 +293,8 @@ describe('the unread mark clears on activation and nowhere else (FR-16)', () => 
     let set = openTab(emptyTabSet(), { kind: 'web', url: 'http://x.test/a', source: 'agent' }).set
     const second = openTab(set, { kind: 'web', url: 'http://x.test/b', source: 'agent' })
     set = activateTab(second.set, second.tabId)
-    expect(set.tabs[1].unread).toBe(true)
-    expect(set.tabs[2].unread).toBe(false)
+    expect(set.tabs[2].unread).toBe(true)
+    expect(set.tabs[3].unread).toBe(false)
   })
 
   it('survives every other mutation of the set', () => {
@@ -310,9 +317,9 @@ describe('the unread mark clears on activation and nowhere else (FR-16)', () => 
 })
 
 describe('the per-kind tab cap (FR-22, FR-23)', () => {
-  it('allows exactly KIND_TAB_CAP tabs of a kind, plus the pinned one', () => {
+  it('allows exactly KIND_TAB_CAP tabs of a kind, plus the two pinned ones', () => {
     const set = webTabs(KIND_TAB_CAP)
-    expect(set.tabs).toHaveLength(KIND_TAB_CAP + 1)
+    expect(set.tabs).toHaveLength(KIND_TAB_CAP + 2)
     expect(urls(set)).toHaveLength(8)
   })
 
@@ -328,7 +335,7 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
 
   it('WB-T10: the victim is the least recently VIEWED, not the first created', () => {
     let set = webTabs(KIND_TAB_CAP)
-    set = activateTab(set, set.tabs[1].id)
+    set = activateTab(set, set.tabs[2].id)
     set = activateTab(set, set.tabs[KIND_TAB_CAP].id)
 
     const r = openTab(set, { kind: 'web', url: 'http://localhost:5173/t9', source: 'user' })
@@ -339,12 +346,12 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
 
   it('FR-23: the evicted tab comes back whole, so the toast can name it', () => {
     let set = webTabs(KIND_TAB_CAP)
-    set = retitleTab(set, set.tabs[1].id, 'Doomed Page')
+    set = retitleTab(set, set.tabs[2].id, 'Doomed Page')
 
     const r = openTab(set, { kind: 'web', url: 'http://localhost:5173/t9', source: 'user' })
 
     expect(r.evicted).toMatchObject({
-      id: set.tabs[1].id,
+      id: set.tabs[2].id,
       kind: 'web',
       title: 'Doomed Page',
       url: 'http://localhost:5173/t1'
@@ -355,7 +362,7 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
 
   it('WB-T10: never evicts the current tab', () => {
     let set = webTabs(KIND_TAB_CAP)
-    const current = set.tabs[1]
+    const current = set.tabs[2]
     set = activateTab(set, current.id)
 
     const r = openTab(set, { kind: 'web', url: 'http://localhost:5173/t9', source: 'agent' })
@@ -370,7 +377,7 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
     for (let i = 1; i <= KIND_TAB_CAP; i++) {
       set = openTab(set, { kind: 'web', url: `http://x.test/a${i}`, source: 'agent' }).set
     }
-    expect(set.activeId).toBe(FILES_TAB_ID)
+    expect(set.activeId).toBe(CHANGES_TAB_ID)
 
     const r = openTab(set, { kind: 'web', url: 'http://x.test/a9', source: 'agent' })
     expect(r.evicted?.url).toBe('http://x.test/a1')
@@ -381,7 +388,7 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
     const file = openTab(set, { kind: 'file', path: '/ws/keep.ts', source: 'user' })
     expect(file.evicted).toBeNull()
     set = file.set
-    expect(set.tabs).toHaveLength(KIND_TAB_CAP + 2)
+    expect(set.tabs).toHaveLength(KIND_TAB_CAP + 3)
 
     const ninthWeb = openTab(set, { kind: 'web', url: 'http://localhost:5173/t9', source: 'user' })
     expect(ninthWeb.evicted?.kind).toBe('web')
@@ -406,7 +413,7 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
       set = openTab(set, { kind: 'web', url: `http://x.test/f${i}`, source: 'agent' }).set
       set = openTab(set, { kind: 'file', path: `/ws/f${i}.ts`, source: 'agent' }).set
     }
-    expect(set.tabs[0].id).toBe(FILES_TAB_ID)
+    expect(set.tabs[1].id).toBe(FILES_TAB_ID)
     expect(urls(set)).toHaveLength(KIND_TAB_CAP)
     expect(paths(set)).toHaveLength(KIND_TAB_CAP)
   })
@@ -432,47 +439,55 @@ describe('the per-kind tab cap (FR-22, FR-23)', () => {
 describe('closing a tab (FR-19)', () => {
   it('WB-T07: activates the right-hand neighbour', () => {
     let set = webTabs(3)
-    set = activateTab(set, set.tabs[2].id)
-    const next = closeTab(set, set.tabs[2].id)
-    expect(next.tabs).toHaveLength(3)
-    expect(next.activeId).toBe(set.tabs[3].id)
+    set = activateTab(set, set.tabs[3].id)
+    const next = closeTab(set, set.tabs[3].id)
+    expect(next.tabs).toHaveLength(4)
+    expect(next.activeId).toBe(set.tabs[4].id)
   })
 
   it('WB-T07: falls back to the left when the last tab closes', () => {
     let set = webTabs(3)
-    set = activateTab(set, set.tabs[3].id)
-    expect(closeTab(set, set.tabs[3].id).activeId).toBe(set.tabs[2].id)
+    set = activateTab(set, set.tabs[4].id)
+    expect(closeTab(set, set.tabs[4].id).activeId).toBe(set.tabs[3].id)
   })
 
-  it('falls back to files when the only other tab closes', () => {
+  it('falls back to the pinned tab shown last when the only other tab closes: Changes, or Browse once it was shown after Changes', () => {
     const set = webTabs(1)
-    const next = closeTab(set, set.tabs[1].id)
-    expect(next.tabs).toHaveLength(1)
-    expect(next.activeId).toBe(FILES_TAB_ID)
+    const next = closeTab(set, set.tabs[2].id)
+    expect(next.tabs).toHaveLength(2)
+    expect(next.activeId).toBe(CHANGES_TAB_ID)
+    const afterBrowse = activateTab(activateTab(set, FILES_TAB_ID), set.tabs[2].id)
+    expect(closeTab(afterBrowse, set.tabs[2].id).activeId).toBe(FILES_TAB_ID)
   })
 
-  it('stays among tabs of the closed one’s kind: past a file tab to the next web tab, and to files, not the file tab beside it, when no web tab is left', () => {
+  it('a closed file tab with no file tab left falls back to Browse, even when Changes was shown last', () => {
+    const set = activateTab(fileTabs(['/ws/a.ts']), CHANGES_TAB_ID)
+    const onFile = activateTab(set, set.tabs[2].id)
+    expect(closeTab(onFile, set.tabs[2].id).activeId).toBe(FILES_TAB_ID)
+  })
+
+  it('stays among tabs of the closed one’s kind: past a file tab to the next web tab, and to a pinned tab, not the file tab beside it, when no web tab is left', () => {
     const withFile = openTab(webTabs(1), { kind: 'file', path: '/ws/a.ts', source: 'agent' })
     const set = openTab(withFile.set, { kind: 'web', url: 'http://x.test/', source: 'user' }).set
-    const [, firstWeb, , lastWeb] = set.tabs
+    const [, , firstWeb, , lastWeb] = set.tabs
     const onFirst = closeTab(activateTab(set, firstWeb.id), firstWeb.id)
     expect(onFirst.activeId).toBe(lastWeb.id)
-    expect(closeTab(onFirst, lastWeb.id).activeId).toBe(FILES_TAB_ID)
+    expect(closeTab(onFirst, lastWeb.id).activeId).toBe(CHANGES_TAB_ID)
   })
 
   it('WB-T08: closing a background tab leaves the active tab alone', () => {
     let set = webTabs(3)
-    set = activateTab(set, set.tabs[3].id)
-    const next = closeTab(set, set.tabs[1].id)
-    expect(next.activeId).toBe(set.tabs[3].id)
-    expect(next.tabs).toHaveLength(3)
+    set = activateTab(set, set.tabs[4].id)
+    const next = closeTab(set, set.tabs[2].id)
+    expect(next.activeId).toBe(set.tabs[4].id)
+    expect(next.tabs).toHaveLength(4)
   })
 
   it('drops the closed tab from recency, so it cannot be evicted twice', () => {
     const set = webTabs(3)
-    const next = closeTab(set, set.tabs[2].id)
-    expect(next.recency).not.toContain(set.tabs[2].id)
-    expect(next.recency).toHaveLength(3)
+    const next = closeTab(set, set.tabs[3].id)
+    expect(next.recency).not.toContain(set.tabs[3].id)
+    expect(next.recency).toHaveLength(4)
   })
 
   it('ignores a tab id the set does not have', () => {
@@ -506,7 +521,7 @@ describe('the ← Back to source backlink (FR-56)', () => {
 
   it('WB-R10: a directly created web tab carries no backlink at all', () => {
     const r = openTab(emptyTabSet(), { kind: 'web', url: 'http://x.test/a', source: 'user' })
-    expect(r.set.tabs[1].sourceTabId).toBeUndefined()
+    expect(r.set.tabs[2].sourceTabId).toBeUndefined()
   })
 
   it('leaves an unrelated tab’s backlink intact when a different tab closes', () => {
@@ -530,20 +545,50 @@ describe('the ← Back to source backlink (FR-56)', () => {
       source: 'user',
       sourceTabId: FILES_TAB_ID
     })
-    expect(closeTab(r.set, FILES_TAB_ID).tabs[1].sourceTabId).toBe(FILES_TAB_ID)
+    expect(closeTab(r.set, FILES_TAB_ID).tabs[2].sourceTabId).toBe(FILES_TAB_ID)
+  })
+
+  it('a page opened again from the other of Changes and Browse goes back to the one, and the file, it was opened from last', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const fromChanges = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: CHANGES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    const fromBrowse = openTab(fromChanges.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/b.md'
+    })
+    expect(fromBrowse.created).toBe(false)
+    expect(fromBrowse.set.tabs[2]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/b.md'
+    })
+  })
+
+  it('a page opened again from elsewhere keeps the source it was first opened from', () => {
+    const source = openTab(emptyTabSet(), { kind: 'file', path: '/ws/page.md', source: 'user' })
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const first = openTab(source.set, { ...page, sourceTabId: source.tabId })
+    const again = openTab(first.set, { ...page, sourceTabId: FILES_TAB_ID })
+    expect(again.set.tabs[3].sourceTabId).toBe(source.tabId)
+    const fromChanges = openTab(emptyTabSet(), { ...page, sourceTabId: CHANGES_TAB_ID })
+    const fromFile = openTab(fromChanges.set, { ...page, sourceTabId: source.tabId })
+    expect(fromFile.set.tabs[2].sourceTabId).toBe(CHANGES_TAB_ID)
   })
 })
 
 describe('retargetTab (FR-34)', () => {
   it('moves the tab to the new path and anchor, dropping its title and view', () => {
     let set = fileTabs(['/ws/a.ts'])
-    const id = set.tabs[1].id
+    const id = set.tabs[2].id
     set = retitleTab(setTabView(set, id, 'source'), id, 'a.ts')
 
     const next = retargetTab(set, id, '/ws/b.ts', 12)
 
-    expect(next.tabs[1]).toMatchObject({ id, kind: 'file', path: '/ws/b.ts', line: 12, title: '' })
-    expect(next.tabs[1].view).toBeUndefined()
+    expect(next.tabs[2]).toMatchObject({ id, kind: 'file', path: '/ws/b.ts', line: 12, title: '' })
+    expect(next.tabs[2].view).toBeUndefined()
   })
 
   it('clears the anchor when the reference carries none', () => {
@@ -553,7 +598,7 @@ describe('retargetTab (FR-34)', () => {
       source: 'user',
       line: 7
     }).set
-    expect(retargetTab(set, set.tabs[1].id, '/ws/b.ts').tabs[1].line).toBeUndefined()
+    expect(retargetTab(set, set.tabs[2].id, '/ws/b.ts').tabs[2].line).toBeUndefined()
   })
 
   it('keeps the id and the unread mark, drops the FR-56 backlink to the old file, and touches no other tab', () => {
@@ -572,8 +617,8 @@ describe('retargetTab (FR-34)', () => {
     expect(moved.unread).toBe(true)
     expect(moved.sourceTabId).toBeUndefined()
     expect(moved.sourcePath).toBeUndefined()
-    expect(next.tabs[0]).toBe(r.set.tabs[0])
     expect(next.tabs[1]).toBe(r.set.tabs[1])
+    expect(next.tabs[2]).toBe(r.set.tabs[2])
     expect(next.activeId).toBe(r.set.activeId)
     expect(next.recency).toEqual(r.set.recency)
   })
@@ -604,7 +649,7 @@ describe('lastUsedIn: the tab a category comes back to', () => {
 describe('cycleTab (FR-53)', () => {
   it('WB-K03: walks right through the web tabs alone and wraps, never onto the pinned tab or a file tab', () => {
     const withFile = openTab(webTabs(3), { kind: 'file', path: '/ws/a.ts', source: 'agent' }).set
-    const [, a, b, c] = withFile.tabs
+    const [, , a, b, c] = withFile.tabs
     expect(cycleTab(activateTab(withFile, a.id), 1).activeId).toBe(b.id)
     expect(cycleTab(activateTab(withFile, b.id), 1).activeId).toBe(c.id)
     expect(cycleTab(activateTab(withFile, c.id), 1).activeId).toBe(a.id)
@@ -612,7 +657,7 @@ describe('cycleTab (FR-53)', () => {
 
   it('WB-K03: walks left with the same wrap', () => {
     const set = webTabs(2)
-    const [, a, b] = set.tabs
+    const [, , a, b] = set.tabs
     expect(cycleTab(activateTab(set, a.id), -1).activeId).toBe(b.id)
     expect(cycleTab(activateTab(set, b.id), -1).activeId).toBe(a.id)
   })
@@ -624,7 +669,7 @@ describe('cycleTab (FR-53)', () => {
       source: 'agent'
     })
     const set = openTab(mixed.set, { kind: 'file', path: '/ws/b.ts', source: 'agent' }).set
-    const [files, a, , b] = set.tabs
+    const [, files, a, , b] = set.tabs
     expect(cycleTab(activateTab(set, files.id), 1).activeId).toBe(a.id)
     expect(cycleTab(activateTab(set, a.id), 1).activeId).toBe(b.id)
     expect(cycleTab(activateTab(set, b.id), 1).activeId).toBe(files.id)
@@ -632,15 +677,15 @@ describe('cycleTab (FR-53)', () => {
 
   it('follows the strip order after a drag, not creation order', () => {
     const set = webTabs(2)
-    const reordered = moveTab(set, set.tabs[2].id, 1)
-    const walked = cycleTab(activateTab(reordered, set.tabs[2].id), 1)
-    expect(walked.activeId).toBe(set.tabs[1].id)
+    const reordered = moveTab(set, set.tabs[3].id, 1)
+    const walked = cycleTab(activateTab(reordered, set.tabs[3].id), 1)
+    expect(walked.activeId).toBe(set.tabs[2].id)
   })
 
   it('FR-16: cycling ONTO an unread tab clears it, like any activation', () => {
     const r = openTab(webTabs(1), { kind: 'web', url: 'http://x.test/a', source: 'agent' })
-    const walked = cycleTab(activateTab(r.set, r.set.tabs[1].id), 1)
-    expect(walked.tabs[2].unread).toBe(false)
+    const walked = cycleTab(activateTab(r.set, r.set.tabs[2].id), 1)
+    expect(walked.tabs[3].unread).toBe(false)
   })
 
   it('is a no-op on the only tab of its kind, whatever else is open', () => {
@@ -660,7 +705,7 @@ describe('cycleTab (FR-53)', () => {
 describe('the web tab label (FR-27)', () => {
   const label = (url: string, title = ''): string => {
     const r = openTab(emptyTabSet(), { kind: 'web', url, source: 'user', title })
-    return tabLabel(r.set, r.set.tabs[1])
+    return tabLabel(r.set, r.set.tabs[2])
   }
 
   it('takes the page title once the guest has reported one', () => {
@@ -694,7 +739,7 @@ describe('the web tab label (FR-27)', () => {
   it('never leaves New tab on a tab that has been sent somewhere', () => {
     const r = openTab(emptyTabSet(), { kind: 'web', url: '', source: 'user' })
     const sent = navigateTab(r.set, r.tabId, 'http://localhost:5173/b')
-    expect(tabLabel(sent, sent.tabs[1])).toBe('localhost:5173/b')
+    expect(tabLabel(sent, sent.tabs[2])).toBe('localhost:5173/b')
   })
 
   it('ellipsizes at 40 characters so a hostile url cannot flood the strip', () => {
@@ -714,7 +759,7 @@ describe('the web tab label (FR-27)', () => {
 
   it('always reads Browse on the pinned tab', () => {
     const set = webTabs(1)
-    expect(tabLabel(set, set.tabs[0])).toBe('Browse')
+    expect(tabLabel(set, set.tabs[1])).toBe('Browse')
   })
 })
 
@@ -767,7 +812,7 @@ describe('file tab labels disambiguate by parent directory (FR-27)', () => {
     const map = fileLabels(set)
     expect(Object.keys(map).sort()).toEqual(
       set.tabs
-        .slice(1)
+        .slice(2)
         .map((t) => t.id)
         .sort()
     )
@@ -783,11 +828,11 @@ describe('liveWebTabs (FR-24)', () => {
 
   it('freezes the least recently viewed once over the limit', () => {
     let set = webTabs(3)
-    set = activateTab(set, set.tabs[1].id)
+    set = activateTab(set, set.tabs[2].id)
     const live = liveWebTabs(set, 2)
-    expect(live.has(set.tabs[1].id)).toBe(true)
-    expect(live.has(set.tabs[3].id)).toBe(true)
-    expect(live.has(set.tabs[2].id)).toBe(false)
+    expect(live.has(set.tabs[2].id)).toBe(true)
+    expect(live.has(set.tabs[4].id)).toBe(true)
+    expect(live.has(set.tabs[3].id)).toBe(false)
   })
 
   it('WB-T13: the active tab stays live at a limit of one, newer arrivals notwithstanding', () => {
@@ -816,7 +861,7 @@ describe('liveWebTabs (FR-24)', () => {
   it('ranks by recency when the active tab is not a web tab at all', () => {
     let set = webTabs(3)
     set = activateTab(set, FILES_TAB_ID)
-    expect([...liveWebTabs(set, 1)]).toEqual([set.tabs[3].id])
+    expect([...liveWebTabs(set, 1)]).toEqual([set.tabs[4].id])
   })
 
   it('is empty for a set that has no web tab', () => {
@@ -852,39 +897,44 @@ describe('persistence round-trip (WB-P01)', () => {
 
   it('WB-P01: comes back in the same order with files pinned back in front', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
-    expect(kinds(set)).toEqual(['files', 'web', 'file'])
-    expect(set.tabs[1].url).toBe('http://x.test/a')
-    expect(set.tabs[1].title).toBe('Page A')
-    expect(set.tabs[2].path).toBe('/ws/src/b.ts')
-    expect(set.tabs[2].view).toBe('source')
+    expect(kinds(set)).toEqual(['changes', 'files', 'web', 'file'])
+    expect(set.tabs[2].url).toBe('http://x.test/a')
+    expect(set.tabs[2].title).toBe('Page A')
+    expect(set.tabs[3].path).toBe('/ws/src/b.ts')
+    expect(set.tabs[3].view).toBe('source')
   })
 
-  it('WB-P01: lands on files with every unread mark and backlink gone', () => {
+  it('WB-P01: lands on Changes with every unread mark and backlink gone', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
-    expect(set.activeId).toBe(FILES_TAB_ID)
+    expect(set.activeId).toBe(CHANGES_TAB_ID)
     expect(set.tabs.some((t) => t.unread)).toBe(false)
     expect(set.tabs.some((t) => t.sourceTabId !== undefined)).toBe(false)
     expect(set.tabs.some((t) => t.line !== undefined)).toBe(false)
-    expect(set.recency).toEqual(ids(set))
+    expect(set.recency).toEqual([...ids(set).slice(2), FILES_TAB_ID, CHANGES_TAB_ID])
+  })
+
+  it('after a restore, ⌘2 comes back to Browse, not to a restored file tab, and ⌘3 to the last restored page', () => {
+    const set = restoreTabSet(persistTabs(mixedSet()))
+    expect(lastUsedIn(set, 'files')).toBe(FILES_TAB_ID)
+    expect(lastUsedIn(set, 'changes')).toBe(CHANGES_TAB_ID)
+    expect(lastUsedIn(set, 'web')).toBe(set.tabs[2].id)
   })
 
   it('keeps a restored tab’s runtime fields off the other kind', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
-    expect(set.tabs[1].path).toBeUndefined()
-    expect(set.tabs[1].view).toBeUndefined()
-    expect(set.tabs[2].url).toBeUndefined()
+    expect(set.tabs[2].path).toBeUndefined()
+    expect(set.tabs[2].view).toBeUndefined()
+    expect(set.tabs[3].url).toBeUndefined()
   })
 
-  it('restores an empty document as the bare pinned tab', () => {
-    const set = restoreTabSet([])
-    expect(set.tabs).toHaveLength(1)
-    expect(set.activeId).toBe(FILES_TAB_ID)
+  it('restores an empty document as the bare pinned tabs, the same set a new session starts with', () => {
+    expect(restoreTabSet([])).toEqual(emptyTabSet())
   })
 
   it('gives every restored tab its own id, across sets', () => {
     const a = restoreTabSet([{ kind: 'web', title: 'A', url: 'http://x.test/a' }])
     const b = restoreTabSet([{ kind: 'web', title: 'A', url: 'http://x.test/a' }])
-    expect(a.tabs[1].id).not.toBe(b.tabs[1].id)
+    expect(a.tabs[2].id).not.toBe(b.tabs[2].id)
   })
 
   it('FR-22: truncates per kind at the cap a ＋ could actually have built', () => {
@@ -910,7 +960,7 @@ describe('persistence round-trip (WB-P01)', () => {
       { kind: 'files', title: 'Files' } as never,
       { kind: 'web', title: 'A', url: 'http://x.test/a' }
     ])
-    expect(kinds(set)).toEqual(['files', 'web'])
+    expect(kinds(set)).toEqual(['changes', 'files', 'web'])
   })
 })
 
@@ -1099,18 +1149,18 @@ describe('tabs with unsaved changes (B-27, B-28)', () => {
 
   it('B-28: a clean tab still retargets in place', () => {
     const set = fileTabs(['/ws/a.ts'])
-    const id = set.tabs[1].id
+    const id = set.tabs[2].id
 
     const r = retargetOrOpenTab(set, id, '/ws/b.ts', 12, () => false)
 
     expect(r.tabId).toBe(id)
-    expect(r.set.tabs).toHaveLength(2)
-    expect(r.set.tabs[1]).toMatchObject({ id, path: '/ws/b.ts', line: 12 })
+    expect(r.set.tabs).toHaveLength(3)
+    expect(r.set.tabs[2]).toMatchObject({ id, path: '/ws/b.ts', line: 12 })
   })
 
   it('B-28: with no dirty check at all it behaves exactly like retargetTab', () => {
     const set = fileTabs(['/ws/a.ts'])
-    const id = set.tabs[1].id
+    const id = set.tabs[2].id
 
     const r = retargetOrOpenTab(set, id, '/ws/b.ts', 12)
 
@@ -1120,7 +1170,7 @@ describe('tabs with unsaved changes (B-27, B-28)', () => {
 
   it('a clean tab whose target is already open in another tab lands on that tab, at the asked line, and closes', () => {
     const set = fileTabs(['/ws/a.ts', '/ws/b.ts'])
-    const [, a, b] = set.tabs
+    const [, , a, b] = set.tabs
 
     const r = retargetOrOpenTab(activateTab(set, a.id), a.id, '/ws/b.ts', 9, () => false)
 
@@ -1133,31 +1183,31 @@ describe('tabs with unsaved changes (B-27, B-28)', () => {
 
   it('B-28: a dirty tab opens a new tab instead, keeping its own text where it is', () => {
     const set = fileTabs(['/ws/a.ts'])
-    const id = set.tabs[1].id
+    const id = set.tabs[2].id
 
     const r = retargetOrOpenTab(set, id, '/ws/b.ts', 12, (t) => t === id)
 
     expect(r.tabId).not.toBe(id)
     expect(paths(r.set)).toEqual(['/ws/a.ts', '/ws/b.ts'])
-    expect(r.set.tabs[1]).toBe(set.tabs[1])
+    expect(r.set.tabs[2]).toBe(set.tabs[2])
     expect(r.set.activeId).toBe(r.tabId)
     expect(r.set.tabs.find((t) => t.id === r.tabId)).toMatchObject({ path: '/ws/b.ts', line: 12 })
   })
 
   it('B-28: a dirty tab whose target is already open focuses that tab rather than a third', () => {
     const set = fileTabs(['/ws/a.ts', '/ws/b.ts'])
-    const id = set.tabs[1].id
+    const id = set.tabs[2].id
 
     const r = retargetOrOpenTab(set, id, '/ws/b.ts', undefined, (t) => t === id)
 
-    expect(r.tabId).toBe(set.tabs[2].id)
+    expect(r.tabId).toBe(set.tabs[3].id)
     expect(paths(r.set)).toEqual(['/ws/a.ts', '/ws/b.ts'])
   })
 
   it('B-28: the open it falls back to obeys B-27 and can be refused', () => {
     const set = fullFileStrip()
 
-    const r = retargetOrOpenTab(set, set.tabs[1].id, '/ws/f9.ts', undefined, () => true)
+    const r = retargetOrOpenTab(set, set.tabs[2].id, '/ws/f9.ts', undefined, () => true)
 
     expect(r.refused).toBe('all-dirty')
     expect(r.set).toBe(set)
@@ -1189,9 +1239,9 @@ describe('a terminal tab (R2/R19)', () => {
     })
     expect(r.created).toBe(true)
     expect(r.tabId).toBe('pty-77')
-    expect(r.set.tabs.map((t) => t.id)).toEqual([FILES_TAB_ID, 'pty-77'])
+    expect(r.set.tabs.map((t) => t.id)).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, 'pty-77'])
     expect(r.set.activeId).toBe('pty-77')
-    expect(r.set.tabs[1].cwd).toBe('/w')
+    expect(r.set.tabs[2].cwd).toBe('/w')
   })
 
   it('is never deduped — two shells in one directory are two tabs, not one', () => {
@@ -1202,7 +1252,7 @@ describe('a terminal tab (R2/R19)', () => {
   it('keeps the order tabs were opened in — a later web tab goes AFTER it, not in front', () => {
     const withTerm = withShells(1)
     const after = openTab(withTerm, { kind: 'web', url: 'http://h/p', source: 'user' }).set
-    expect(after.tabs.map((t) => t.kind)).toEqual(['files', 'terminal', 'web'])
+    expect(after.tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'terminal', 'web'])
   })
 
   it('refuses the ninth instead of evicting one of the eight, which could kill a running shell (R2)', () => {
@@ -1230,16 +1280,16 @@ describe('a terminal tab (R2/R19)', () => {
       title: 'zsh',
       source: 'user'
     }).set
-    const webA = set.tabs[1].id
+    const webA = set.tabs[2].id
     const left = moveTab(set, 'pty1', 0)
-    expect(left.tabs.map((t) => t.id)).toEqual([FILES_TAB_ID, 'pty1', webA])
+    expect(left.tabs.map((t) => t.id)).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, 'pty1', webA])
     const right = moveTab(left, webA, 1)
-    expect(right.tabs.map((t) => t.id)).toEqual([FILES_TAB_ID, webA, 'pty1'])
+    expect(right.tabs.map((t) => t.id)).toEqual([CHANGES_TAB_ID, FILES_TAB_ID, webA, 'pty1'])
   })
 
   it('labels itself with its title alone (R19), never with its directory', () => {
     const set = retitleTab(withShells(1), 'pty1', 'node')
-    expect(tabLabel(set, set.tabs[1])).toBe('node')
+    expect(tabLabel(set, set.tabs[2])).toBe('node')
   })
 
   it('is never written to disk — a shell opening or closing is not a layout change', () => {
