@@ -7378,13 +7378,18 @@ The section first had five sentences. Each was taken out alone, 3 runs a cell:
 | "The goal is clear and the way is sound: do it, without asking." | N5, N6 6/6: deleted |
 
 The "With it" column is the section as shipped, without the two deleted sentences. A run
-cost about $0.14 at list price. The butler was not run, and its role does not hold the
-section.
+cost about $0.14 at list price. The butler's own role does not hold the section; a helper
+the butler starts does, through the session prompt. Neither was run.
 
 In a scheduled run (the first message of §38, no "end every turn by asking"), the section
 changed nothing, 3 runs a cell: the unclear task of N1 as the scheduled task was asked
 about 3/3 with the section and 3/3 without; with it, the clear tidy-up of §38 ran through
 with no question 3/3 and its fork was asked about 3/3.
+
+Handed the unclear task of N1 by another session (the message opens `(From the session
+"…", id …:)`), with the section it opened no question dialog and changed no file 6/6 (3
+with "end every turn by asking", 3 without): it sent its question to that session with
+`koloft session send`, or wrote it in its reply. Without the section it changed files 2/3.
 
 Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
 (`src/plugins/sessions/prompts/text.ts`).

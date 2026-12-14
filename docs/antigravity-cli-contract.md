@@ -3293,4 +3293,9 @@ asking"), the section changed nothing, 3 runs a cell: the unclear task of N1 as 
 scheduled task was asked about 3/3 with the section and 3/3 without; with it, a clear
 tidy-up ran through with no question 3/3 and its fork was asked about 3/3.
 
+Handed the unclear task of N1 by another session (the message opens `(From the session
+"…", id …:)`), with the section it opened no `ask_question` and said it changed no file
+6/6 (3 with "end every turn by asking", 3 without), and sent its question to that session
+with `koloft session send`. Without the section it changed files 1/3.
+
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
