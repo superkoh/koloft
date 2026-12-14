@@ -492,24 +492,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       } else if (promoted?.kind === 'web' && promoted.url && !sessionCold) {
         if (els.current.has(promoted.id)) makeLive(promoted.id)
         else if (visible) applyLive(promoted.id, promoted.url)
-      } else if (promoted?.id === FILES_TAB_ID) {
-        closeFilesMenu(null)
       }
       setLive((prev) => prev.filter((x) => x !== id))
       unstage(id)
       setVisited((prev) => prev.filter((x) => x !== id))
     },
-    [
-      ownerTab,
-      sessionCold,
-      visible,
-      onUpdate,
-      applyLive,
-      makeLive,
-      keepCaret,
-      unstage,
-      closeFilesMenu
-    ]
+    [ownerTab, sessionCold, visible, onUpdate, applyLive, makeLive, keepCaret, unstage]
   )
 
   const close = useCallback(
