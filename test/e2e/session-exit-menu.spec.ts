@@ -11,7 +11,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { codexCalls, startCodex } from './helpers/codex'
-import { expectBranchGone } from './helpers/gitFixture'
+import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   centerTerm,
   gitInit,
@@ -202,6 +202,9 @@ test.describe('unexpected-exit sidebar context menu', () => {
   }) => {
     seedSettings(env, { hintsOff: true })
     gitInit(env.workspaces.a)
+    fs.writeFileSync(path.join(env.workspaces.a, '.gitignore'), 'NOTES.md\n')
+    runGit(env.workspaces.a, 'add', '.gitignore')
+    runGit(env.workspaces.a, 'commit', '-m', 'ignore fixture notes')
     const wt = path.join(env.workspaces.a, '.claude', 'worktrees', 'crashed-wt')
     const dirtyFile = path.join(wt, 'uncommitted.txt')
     const app = await launchApp(env)
