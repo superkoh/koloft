@@ -33,6 +33,7 @@ import { CHANGES_MSG, type ChangeTotals } from './changesModel'
 import type { CommentTarget } from './CommentBox'
 import { BrowseView } from './BrowseView'
 import { clampSideWidth, readSideWidth, storeSideWidth } from './filesSide'
+import { FILES_TAB_ID } from './workbenchTabs'
 import {
   DEFAULT_FILTERS,
   GIT_LETTER,
@@ -48,8 +49,6 @@ import {
   type FilesTab
 } from './filesModel'
 import '../fileTree.css'
-
-export const READING_TAB_ID = 'files:reading'
 
 export interface FilesController {
   tabId: string | null
@@ -785,7 +784,7 @@ function ReadingArea({
       </div>
       <div className="wb-host fv-read-host">
         <ArtifactPane
-          tabId={READING_TAB_ID}
+          tabId={FILES_TAB_ID}
           path={file.src}
           view={c.readingView}
           wsRoot={root}

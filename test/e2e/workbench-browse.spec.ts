@@ -6,6 +6,7 @@ import type { E2EEnv } from './helpers/env'
 import {
   boundSessionId,
   centerTerm,
+  focusOwner,
   runIn,
   startSessionIn,
   termIds,
@@ -25,6 +26,7 @@ import {
   filesHalf,
   mentionPlanThenAsk,
   openInBrowse,
+  railButton,
   rowMenu,
   rowMenuItems,
   seedScratchpad,
@@ -879,5 +881,91 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
         { timeout: 20_000 }
       )
       .toBeLessThanOrEqual(2)
+  })
+
+  test('WB-R14: Back to source from a page opened in Browse leaves Changes on the row the owner last picked there', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    fx.modifyTracked(7)
+    fx.modifyHtml()
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+
+    const changesRow = (rel: string): Locator =>
+      page.locator(`.wb-panel .cv-row[data-path="${rel}"]`)
+    const htmlRow = changesRow(fx.rel(fx.paths.html))
+    const pickedRow = changesRow(fx.rel(fx.paths.changeable[6]))
+    await expect(pickedRow).toBeVisible({ timeout: 40_000 })
+    await pickedRow.click()
+    await expect(pickedRow).toHaveClass(/\bactive\b/)
+
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+    await page.locator('.wb-panel .wb-backlink button').click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('files')
+
+    await halfBtn(page, 'Changes').click()
+    await expect(pickedRow).toHaveClass(/\bactive\b/, { timeout: 20_000 })
+    await expect(htmlRow).not.toHaveClass(/\bactive\b/)
+  })
+
+  test('WB-R15: a Changes Filter menu or a Browse search row left open hands Esc on to the session once a web page is on screen', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+
+    const escOnAPageGoesToTheSession = async (): Promise<void> => {
+      await railButton(page, 'web').click()
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
+      await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+      await page.keyboard.press('Escape')
+      await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
+    }
+
+    await showCategory(page, 'changes')
+    await page.locator('.wb-panel .wb-bar button', { hasText: /^Filter/ }).click()
+    await expect(page.locator('.wb-panel .fv-filters')).toBeVisible({ timeout: 20_000 })
+    await escOnAPageGoesToTheSession()
+
+    await showBrowse(page)
+    await searchToggle(page).click()
+    await expect(searchInput(page)).toBeVisible({ timeout: 20_000 })
+    await escOnAPageGoesToTheSession()
+  })
+
+  test('WB-R16: a page opened from a link in Browse’s reading area has a Back to source button that returns to Browse', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    const linksMd = path.join(fx.root, 'backlink-links.md')
+    fs.writeFileSync(linksMd, `# Links\n\n[the report](${fx.rel(fx.paths.html)})\n`)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await browseRow(page, linksMd).click()
+    await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 25_000 })
+
+    await readingBody(page).locator('a', { hasText: 'the report' }).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+    const backlink = page.locator('.wb-panel .wb-backlink button')
+    await expect(backlink).toBeVisible({ timeout: 20_000 })
+    await backlink.click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('files')
+    await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse')
   })
 })

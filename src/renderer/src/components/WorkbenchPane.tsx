@@ -1023,13 +1023,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
+    const filesOnScreen = bodyKind === 'files'
     const anyMenu =
       menuOpen ||
       dlOpen ||
       newMenuOpen ||
       partMenuOpen ||
-      !!files.menu ||
-      files.outlineOpen ||
+      (filesOnScreen && (!!files.menu || files.outlineOpen)) ||
       (!!activeTab && !!outlineOpen[activeTab.id])
     if (anyMenu) {
       setMenuOpen(false)
@@ -1042,7 +1042,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
-    if (files.searchOpen) {
+    if (filesOnScreen && files.searchOpen) {
       const inSearchRow = !!document.activeElement?.closest?.('.ft-search')
       if (!inSearchRow) files.toggleSearch()
       rootRef.current?.focus()
@@ -1053,6 +1053,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     zoom,
     findOpen,
     closeFind,
+    bodyKind,
     menuOpen,
     dlOpen,
     newMenuOpen,
@@ -1637,7 +1638,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                       onClick={() => {
                         activate(backlink)
                         const from = activeTab?.sourcePath
-                        if (isPinnedTab(backlink) && from) {
+                        if (backlink === CHANGES_TAB_ID && from) {
                           files.scrollToFile(relOf(from, treeRoot))
                         }
                       }}
