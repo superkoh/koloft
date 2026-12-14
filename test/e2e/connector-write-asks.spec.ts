@@ -292,7 +292,8 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       }
 
       await addRemoteWorkspace(page, env)
-      const remoteTab = await startIn(page, REMOTE_WS_NAME, 'claude')
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const remoteTab = await tabIdOf(page, REMOTE_WS_NAME)
       const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
         page.locator(`[data-tab-id="${remoteTab}"]`)
       )
@@ -342,7 +343,7 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
     const presenceFile = path.join(env.home, 'presence.txt')
     fs.writeFileSync(presenceFile, 'active')
     env.launchEnv.KOLOFT_TEST_PRESENCE_FILE = presenceFile
-    env.launchEnv.KOLOFT_CONNECTOR_WRITE_ASK_MS = '60000'
+    env.launchEnv.KOLOFT_CONNECTOR_WRITE_ASK_MS = '120000'
 
     const fake = await startFakeDiscord(env)
     const app = await launchApp(env)

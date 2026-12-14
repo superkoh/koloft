@@ -27,6 +27,7 @@ export type WriteAskEnd =
 
 export interface WriteAskListener {
   asked(id: string, ask: WriteAsk): void
+  running(id: string, at: WriteAskAnsweredAt): void
   ended(id: string, end: WriteAskEnd): void
 }
 

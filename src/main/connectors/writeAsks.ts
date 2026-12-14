@@ -12,6 +12,7 @@ import {
 } from '@core/connector'
 import { errorText } from '@core/errorText'
 import type { OwnerWaits } from '@core/ownerWaits'
+import { verifyCallerStillWaiting } from '../callerLiveness'
 import type {
   ConfirmExternalWrite,
   ExternalWriteOutcome,
@@ -125,6 +126,14 @@ export class WriteAsks {
       return { decision: decisionForUnapproved(resolution.how) }
     }
 
+    const aliveNow = await verifyCallerStillWaiting(request.caller.stillWaiting).catch(() => false)
+    if (!aliveNow || entry.abandoned) {
+      this.entries.delete(id)
+      this.d.show(this.views())
+      this.notifyEnded(id, { how: entry.abandoned ? 'tab-closed' : 'stopped-waiting' })
+      return { decision: 'stopped-waiting' }
+    }
+
     let result: ConnectorRunResult
     try {
       result = await execute()
@@ -195,7 +204,8 @@ export class WriteAsks {
     entry.clearTimers()
     entry.phase = 'running'
     this.d.show(this.views())
-    if (!this.asking(entry.ask.tabId)) this.d.owner.ownerAnswered(entry.ask.tabId)
+    this.syncOwnerWait(entry.ask.tabId)
+    for (const listener of this.listeners) listener.running(id, at)
     entry.settle({ how: 'approved', at })
   }
 
@@ -244,9 +254,14 @@ export class WriteAsks {
     entry.clearTimers()
     this.entries.delete(id)
     this.d.show(this.views())
-    if (!this.asking(entry.ask.tabId)) this.d.owner.ownerAnswered(entry.ask.tabId)
+    this.syncOwnerWait(entry.ask.tabId)
     this.notifyEnded(id, resolution)
     entry.settle(resolution)
+  }
+
+  private syncOwnerWait(tabId: string): void {
+    if (this.asking(tabId)) this.d.owner.waitsOnTheOwner(tabId)
+    else this.d.owner.ownerAnswered(tabId)
   }
 
   private notifyEnded(id: string, end: WriteAskEnd): void {

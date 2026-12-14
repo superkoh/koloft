@@ -149,4 +149,23 @@ describe('WriteAskBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(dismissMock).toHaveBeenCalledWith('ask-1')
   })
+
+  it('handles Escape and Close button for pending and failed cards while ignoring Escape when running', () => {
+    const { rerender } = render(<WriteAskBar asks={[makeAsk({ phase: 'pending' })]} shown={true} />)
+    const dialog = screen.getByRole('dialog')
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(answerMock).toHaveBeenCalledWith('ask-1', false)
+
+    fireEvent.click(screen.getByLabelText('Close'))
+    expect(answerMock).toHaveBeenCalledTimes(2)
+
+    rerender(<WriteAskBar asks={[makeAsk({ phase: 'running' })]} shown={true} />)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(answerMock).toHaveBeenCalledTimes(2)
+    expect(dismissMock).not.toHaveBeenCalled()
+
+    rerender(<WriteAskBar asks={[makeAsk({ phase: 'failed', error: 'Boom' })]} shown={true} />)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(dismissMock).toHaveBeenCalledWith('ask-1')
+  })
 })

@@ -11,6 +11,7 @@ import {
 import { focusOnceNoDialogIsOpen } from '@renderer/dialogOpen'
 import { IconClose } from '@renderer/icons'
 import type { OverTerminal, OwnerAsks } from '@renderer/slots'
+import { useStore } from '@renderer/store'
 
 export const WRITE_BODY_COLLAPSE_LINES = 6
 export const WRITE_BODY_COLLAPSE_CHARS = 360
@@ -48,9 +49,13 @@ export const useAskedWriteTabs = (on: boolean): readonly WriteAskView[] =>
 
 export function useWriteOverTerminal(on: boolean): (tabId: string) => OverTerminal | undefined {
   const asks = useWriteAsks((s) => (on ? s.asks : NO_WRITE_ASKS))
+  const instructionAsks = useStore((s) => s.instructionAsks)
   return (tabId) => {
     const tabAsks = asks.filter((a) => a.tabId === tabId)
-    return tabAsks.length > 0 ? (shown) => <WriteAskBar asks={tabAsks} shown={shown} /> : undefined
+    if (tabAsks.length === 0) return undefined
+    const hasBlocking = tabAsks.some((a) => a.phase !== 'failed')
+    if (!hasBlocking && instructionAsks.some((a) => a.tabId === tabId)) return undefined
+    return (shown) => <WriteAskBar asks={tabAsks} shown={shown} />
   }
 }
 
@@ -83,21 +88,24 @@ export function collapsedBodyPreview(body: string): string {
 function WriteAskCard({
   ask,
   shown,
-  takeFocus
+  takeFocus,
+  siblingCount
 }: {
   ask: WriteAskView
   shown: boolean
   takeFocus: boolean
+  siblingCount: number
 }): JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const safeButton = useRef<HTMLButtonElement>(null)
 
   useLayoutEffect(() => {
-    if (shown && takeFocus && safeButton.current) {
-      return focusOnceNoDialogIsOpen(safeButton.current)
-    }
-    return undefined
-  }, [shown, takeFocus, ask.id, ask.phase])
+    const btn = safeButton.current
+    if (!shown || !takeFocus || !btn) return undefined
+    const stack = btn.closest('.write-ask-stack')
+    if (stack && document.activeElement && stack.contains(document.activeElement)) return undefined
+    return focusOnceNoDialogIsOpen(btn)
+  }, [shown, takeFocus, ask.id, ask.phase, siblingCount])
 
   const answer = (allowed: boolean): void => window.api.writeAsks.answer(ask.id, allowed)
   const dismiss = (): void => window.api.writeAsks.dismiss(ask.id)
@@ -229,7 +237,13 @@ export function WriteAskBar({
     <div className="modal-backdrop in-session write-ask-backdrop">
       <div className="write-ask-stack">
         {asks.map((ask) => (
-          <WriteAskCard key={ask.id} ask={ask} shown={shown} takeFocus={ask.id === focusTarget} />
+          <WriteAskCard
+            key={ask.id}
+            ask={ask}
+            shown={shown}
+            takeFocus={ask.id === focusTarget}
+            siblingCount={asks.length}
+          />
         ))}
       </div>
     </div>

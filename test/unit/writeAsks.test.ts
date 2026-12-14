@@ -23,6 +23,7 @@ import {
   WriteAsks,
   type ExternalWriteRequest
 } from '../../src/main/connectors'
+import { withAsyncLivenessCheck } from '../../src/main/callerLiveness'
 
 function makeCaller(overrides: Partial<AgentCaller> = {}): AgentCaller {
   return {
@@ -104,6 +105,7 @@ function setupAsks(opts: { waitMs?: () => number; callerCheckMs?: number } = {})
   const waits = vi.fn()
   const answered = vi.fn()
   const askedEvents: { id: string; ask: WriteAsk }[] = []
+  const runningEvents: { id: string; at: string }[] = []
   const endedEvents: { id: string; end: WriteAskEnd }[] = []
 
   const asks = new WriteAsks({
@@ -116,6 +118,7 @@ function setupAsks(opts: { waitMs?: () => number; callerCheckMs?: number } = {})
   })
   asks.listen({
     asked: (id, ask) => askedEvents.push({ id, ask }),
+    running: (id, at) => runningEvents.push({ id, at }),
     ended: (id, end) => endedEvents.push({ id, end })
   })
 
@@ -125,6 +128,7 @@ function setupAsks(opts: { waitMs?: () => number; callerCheckMs?: number } = {})
     waits,
     answered,
     askedEvents,
+    runningEvents,
     endedEvents
   }
 }
@@ -257,6 +261,33 @@ describe('WriteAsks state machine', () => {
     expect(endedEvents).toEqual([{ id, end: { how: 'stopped-waiting' } }])
   })
 
+  it('awaits async verifyStillWaiting before executing and aborts if remote caller died within poll interval', async () => {
+    const { asks, views, runningEvents, endedEvents } = setupAsks()
+    const execute = vi.fn(async () => ({ ok: true, text: 'should not run' }))
+
+    const pending = asks.confirm(
+      makeRequest({
+        caller: makeCaller({
+          stillWaiting: withAsyncLivenessCheck(
+            () => true,
+            async () => false
+          )
+        })
+      }),
+      execute
+    )
+    const id = views()[0].id
+
+    asks.answer(id, true, 'phone')
+    const outcome = await pending
+
+    expect(outcome).toEqual({ decision: 'stopped-waiting' })
+    expect(execute).not.toHaveBeenCalled()
+    expect(views()).toEqual([])
+    expect(runningEvents).toEqual([{ id, at: 'phone' }])
+    expect(endedEvents).toEqual([{ id, end: { how: 'stopped-waiting' } }])
+  })
+
   it('aborts immediately without prompting if caller already stopped waiting', async () => {
     const { asks, views, waits, askedEvents } = setupAsks()
     const execute = vi.fn(async () => ({ ok: true, text: 'should not run' }))
@@ -321,6 +352,7 @@ describe('WriteAsks state machine', () => {
     asks.answer(v1.id, true, 'computer')
     expect(await p1).toEqual({ decision: 'approved', result: { ok: true, text: 'first sent' } })
     expect(asks.asking('tab-1')).toBe(true)
+    expect(asks.summaryOf('tab-1')).toBe('Mail Service: Second')
     expect(answered).not.toHaveBeenCalledWith('tab-1')
     expect(views().map((v) => v.id)).toEqual([v2.id, v3.id])
 

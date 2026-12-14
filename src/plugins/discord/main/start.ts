@@ -497,6 +497,8 @@ export const start: PluginStart<
           void relay?.catchUp()
           void oldThreads?.archiveOnce()
           registerSlashCommands()
+          instructionCards?.checkHeld()
+          writeCards?.checkHeld()
         }
       })
       discordLink = link

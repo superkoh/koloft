@@ -5,7 +5,7 @@ import {
   SESSION_CLOSED,
   UPDATE_MESSAGE_LATER
 } from '../../src/plugins/discord/main/buttons'
-import type { Card } from '../../src/plugins/discord/main/cards'
+import { cardMessages, TEXT_DISPLAY_LIMIT, type Card } from '../../src/plugins/discord/main/cards'
 import { NO_LONGER_WAITING, type PlacedCard } from '../../src/plugins/discord/main/secretCards'
 import { DISCORD_TURNED_OFF } from '../../src/plugins/discord/main/switchOn'
 import {
@@ -15,6 +15,7 @@ import {
   WRITE_BODY_PREVIEW_LIMIT,
   WRITE_DECLINED,
   WRITE_DECLINED_ON_THE_COMPUTER,
+  WRITE_SENDING,
   WRITE_SESSION_STOPPED_WAITING,
   WRITE_STOPPED_WAITING,
   WriteCards,
@@ -110,17 +111,53 @@ describe('Discord WriteCards', () => {
     expect(formatted.length).toBeLessThan(2500)
   })
 
-  it('escapes triple backticks inside the body so the fenced block cannot break out', () => {
+  it('escapes triple backticks in both metadata and body and stays within one Discord card message', () => {
     const ask = sampleAsk({
       preview: {
         accountLabel: 'work@acme.com',
-        actionSummary: 'Post snippet',
-        target: '#dev',
-        body: 'before\n```js\nconsole.log(1)\n```\nafter'
+        actionSummary: 'Post snippet\n```evil',
+        target: `#dev · ${'recipient@example.com, '.repeat(40)}`,
+        body: '```js\nconsole.log(1)\n```\n'.repeat(120),
+        attachments: ['a.pdf', 'b```c.txt']
       }
     })
     const formatted = formatWriteAskBody(ask)
     expect(formatted.match(/```/g)).toHaveLength(2)
+    expect(formatted).toContain('**Target:** #dev ·')
+
+    const messages = cardMessages({
+      accent: 0x99aab5,
+      header: '❓ **Session Alpha · ws-a** is waiting for you.',
+      body: formatted,
+      footer: `-# ⚠ Failed: ${'E'.repeat(220)}…`
+    })
+    expect(messages).toHaveLength(1)
+    const renderedLength = JSON.stringify(messages[0]).length
+    expect(renderedLength).toBeLessThan(TEXT_DISPLAY_LIMIT + 400)
+  })
+
+  it('updates posted card immediately on running and never posts a fresh card once running', async () => {
+    const h = makeHarness()
+    const ask = sampleAsk()
+    h.pending.set('ask-run', ask)
+    h.cards.asked('ask-run', ask)
+    await vi.waitFor(() => expect(h.posted).toHaveLength(1))
+
+    h.pending.delete('ask-run')
+    h.cards.running('ask-run', 'phone')
+    await vi.waitFor(() => expect(h.edits).toHaveLength(1))
+    expect(h.edits[0].card.buttons).toEqual([])
+    expect(h.edits[0].card.footer).toBe(`-# ${WRITE_SENDING}`)
+
+    const held = makeHarness({ cardWanted: false })
+    held.pending.set('ask-held', ask)
+    held.cards.asked('ask-held', ask)
+    held.pending.delete('ask-held')
+    held.cards.running('ask-held', 'computer')
+    held.setWanted(true)
+    held.cards.checkHeld()
+    await Promise.resolve()
+    expect(held.posted).toHaveLength(0)
   })
 
   it('holds posting while the owner is at the Mac and posts once the owner goes away', async () => {
