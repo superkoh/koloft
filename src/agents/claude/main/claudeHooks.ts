@@ -53,7 +53,7 @@ export const SENT_TO_A_SESSION_EVENT = 'sent'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-// CC§1
+// CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
 SECONDS=0
 reg="$1"; tab="$2"; event="$3"
