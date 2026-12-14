@@ -1073,7 +1073,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       case 'browser-new-tab':
         if (category === 'files') openFilePicker()
         else if (category === 'terminal') newTerminal()
-        else newWebTab()
+        else if (category === 'web') newWebTab()
         break
       case 'show-changes':
       case 'show-files':
