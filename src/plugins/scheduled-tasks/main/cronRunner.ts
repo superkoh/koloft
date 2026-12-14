@@ -60,8 +60,10 @@ import {
   type Due
 } from './cronScheduler'
 import type { TidyResult } from '@core/worktree'
+import { errorText } from '@core/errorText'
 import { AGENT_NO_LONGER_SUPPORTED_NOTE } from './cronStore'
 
+const CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO = 3
 const MAX_WORKTREE_NAME = 64
 const STAMP_LEN = 12
 const MAX_HISTORY = 20
@@ -338,6 +340,7 @@ export class CronRunner {
   private live = new Map<string, LiveRun>()
   private lastNotedKept = new Map<string, string>()
   private awaitingCloseCheck = new Set<string>()
+  private closeChecksFailedInARow = new Map<string, number>()
   private killedRuns = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
@@ -422,6 +425,7 @@ export class CronRunner {
     this.live.delete(run.tabId)
     this.lastNotedKept.delete(run.tabId)
     this.awaitingCloseCheck.delete(run.tabId)
+    this.closeChecksFailedInARow.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
     if (holdsTheNextRun(run)) this.restartWait(run.jobId)
   }
@@ -804,6 +808,7 @@ export class CronRunner {
       run.state = 'running'
       delete run.error
       this.awaitingCloseCheck.delete(tabId)
+      this.closeChecksFailedInARow.delete(tabId)
       delete run.kept
       if (holdsTheNextRun(run)) this.stopClosing(run)
       this.clearTimer(tabId)
@@ -833,6 +838,7 @@ export class CronRunner {
     if (error) run.error = error
     else delete run.error
     this.awaitingCloseCheck.delete(run.tabId)
+    this.closeChecksFailedInARow.delete(run.tabId)
     delete run.kept
     this.stopClosing(run)
     this.clearTimer(run.tabId)
@@ -864,9 +870,14 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
-    const held = await this.whatHoldsItOpen(run, job).catch(() => null)
+    let checkFailed: unknown
+    const held = await this.whatHoldsItOpen(run, job).catch((error: unknown) => {
+      checkFailed = error
+      return null
+    })
     if (!this.isStillDone(run)) return
-    if (!held) return this.checkAgainLater(run)
+    if (!held) return this.couldNotCheck(run, job, checkFailed)
+    this.closeChecksFailedInARow.delete(tabId)
     this.awaitingCloseCheck.delete(tabId)
     const { busy, left, open, waitsOn } = held
     if (left.length === 0) this.lastNotedKept.delete(tabId)
@@ -906,6 +917,16 @@ export class CronRunner {
       this.push()
     }
     if (left.length > 0) this.keepOpen(run, job, left)
+    this.checkAgainLater(run)
+  }
+
+  private couldNotCheck(run: LiveRun, job: CronJob, error: unknown): void {
+    const failed = (this.closeChecksFailedInARow.get(run.tabId) ?? 0) + 1
+    this.closeChecksFailedInARow.set(run.tabId, failed)
+    if (failed >= CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO) {
+      this.awaitingCloseCheck.delete(run.tabId)
+      this.keepOpen(run, job, [`could not check its folder — ${errorText(error)}`])
+    }
     this.checkAgainLater(run)
   }
 
