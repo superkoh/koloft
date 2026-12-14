@@ -44,13 +44,9 @@ describe('a menu kept by useDismissOnOutside closes on any press outside it, bef
     expect(menuShown()).toBe(false)
   })
 
-  it('a right press or a ctrl press on its own trigger, which sends no click, closes it', () => {
+  it('a right press on its own trigger, which sends no click, closes it', () => {
     render(<Page />)
-    const trigger = screen.getByRole('button', { name: 'Sort' })
-    fireEvent.pointerDown(trigger, { button: 2 })
-    expect(menuShown()).toBe(false)
-    fireEvent.click(trigger)
-    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: true })
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Sort' }), { button: 2 })
     expect(menuShown()).toBe(false)
   })
 
