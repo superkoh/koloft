@@ -23,7 +23,6 @@ type CodexRpc = InstanceType<typeof CodexRpc>
 let directory: string
 let binary: string
 const cleanups: (() => Promise<void>)[] = []
-const ONE_SAMPLE_THEN_BOTH_STOP_PHASES_ON_A_BUSY_MACHINE_MS = 15_000
 const CHILD_SIGTERM_HANDLER_INSTALL_MS = 100
 const LINEAR_SLACK_FAR_BELOW_THE_SQUARE_OF_THE_RATIO = 3
 const RUNS_SO_ONE_BUSY_MOMENT_CANNOT_DECIDE = 3
@@ -115,6 +114,7 @@ function aProcessSampleSees(pid: number): Promise<void> {
         }
         return table
       })
+    cleanups.push(async () => sampling.mockRestore())
   })
 }
 
@@ -303,20 +303,20 @@ require(${JSON.stringify(binary)});
   })
 
   // CODEX§5
-  it(
-    'remembers a detached tool child that a process sample saw, after the app-server is killed',
-    async () => {
-      const client = rpc()
-      const tree = await client.request<{ pid: number; child: number }>('thread/read', {
-        mode: 'tree'
-      })
-      await aProcessSampleSees(tree.child)
-      await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
-      await client.close()
-      expect(() => process.kill(tree.child, 0)).toThrow()
-    },
-    ONE_SAMPLE_THEN_BOTH_STOP_PHASES_ON_A_BUSY_MACHINE_MS
-  )
+  it('remembers a detached tool child that a process sample saw, after the app-server is killed', async () => {
+    const client = rpc()
+    const tree = await client.request<{ pid: number; child: number }>('thread/read', {
+      mode: 'tree'
+    })
+    await Promise.all([
+      aProcessSampleSees(tree.child),
+      new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    ])
+    await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
+    expect(processAlive(tree.child)).toBe(true)
+    await client.close()
+    expect(() => process.kill(tree.child, 0)).toThrow()
+  })
 
   it('can retry a failed stop without forgetting owned tool processes', async () => {
     const client = rpc()
