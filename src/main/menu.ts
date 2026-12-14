@@ -213,7 +213,7 @@ export function setupAppMenu(
         click: shortcut('next-waiting-session')
       },
       { type: 'separator' },
-      browserItem('browser-new-tab', 'New Browser Tab'),
+      { ...browserItem('browser-new-tab', 'New Tab'), enabled: false },
       browserItem('browser-close-tab', 'Close Browser Tab'),
       browserItem('browser-focus-address', 'Focus Address Bar', 'CmdOrCtrl+L'),
       browserItem('browser-back', 'Back', 'CmdOrCtrl+['),
@@ -268,9 +268,15 @@ export function setupAppMenu(
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-export function setWorkbenchAvailable(available: boolean, terminal: boolean): void {
+export function setWorkbenchAvailable(
+  available: boolean,
+  terminal: boolean,
+  newTab: boolean
+): void {
   const item = Menu.getApplicationMenu()?.getMenuItemById('toggle-focus-mode')
   if (item) item.enabled = available
+  const tab = Menu.getApplicationMenu()?.getMenuItemById('browser-new-tab')
+  if (tab) tab.enabled = newTab
   for (const id of ['new-terminal-tab', 'show-terminal']) {
     const term = Menu.getApplicationMenu()?.getMenuItemById(id)
     if (term) term.enabled = terminal
