@@ -881,7 +881,7 @@ describe('CodexObservation', () => {
   })
 
   // CODEX§45
-  it('tells once that a turn waits on a model at capacity, known by the error kind or the error words, and that the wait is over once the turn moves on; a dropped stream is no busy model', () => {
+  it('tells once that a turn waits on a model at capacity, known by the error kind or the error words, and that the wait is over once the turn moves on; a dropped stream is no busy model, and no end of the wait either', () => {
     const f = fixture()
     const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
     const atCapacity = 'Selected model is at capacity. Please try a different model.'
@@ -895,6 +895,7 @@ describe('CodexObservation', () => {
     f.bind()
     f.server('turn/started', { turn: { id: 'main' } })
     retry('main', 'serverOverloaded', atCapacity)
+    retry('main', streamDropped, 'stream disconnected before completion')
     retry('main', streamDropped, atCapacity)
     expect(busy()).toEqual([true])
     f.server('item/started', { turnId: 'main', item: { type: 'agentMessage', id: 'm1' } })
@@ -906,6 +907,23 @@ describe('CodexObservation', () => {
     retry('next', streamDropped, 'stream disconnected before completion')
     expect(busy()).toEqual([true, false, true, false])
     expect(f.status()).toBe('working')
+  })
+
+  // CODEX§45
+  it('a tab that opens another thread while waiting on a busy model ends that wait, so the other thread’s own wait is told', () => {
+    const f = fixture()
+    const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
+    const atCapacity = {
+      error: { message: 'Reconnecting... 1/5', codexErrorInfo: 'serverOverloaded' },
+      willRetry: true
+    }
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('error', { ...atCapacity, turnId: 'main' })
+    f.bind(B, 2, 'thread/resume')
+    expect(busy()).toEqual([true, false])
+    f.server('error', { ...atCapacity, threadId: B, turnId: 'other' })
+    expect(busy()).toEqual([true, false, true])
   })
 
   it('does not misreport a snapshot waiting for user input as work in progress', () => {

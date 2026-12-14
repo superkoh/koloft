@@ -261,12 +261,12 @@ for (const remote of [false, true]) {
       )
 
       await runIn(page, centerTerm(page), '/model-busy')
-      await expect(row.locator('.ws-tab-act')).toHaveText(MODEL_AT_CAPACITY, { timeout })
       await expect(page.locator('.toast', { hasText: MODEL_AT_CAPACITY })).toBeVisible({
         timeout
       })
+      await expect(row.locator('.ws-tab-act')).toHaveText(MODEL_AT_CAPACITY, { timeout })
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 2 * timeout })
-      await expect(row.locator('.ws-tab-act')).not.toContainText(MODEL_AT_CAPACITY)
+      await expect(row.locator('.ws-tab-act', { hasText: MODEL_AT_CAPACITY })).toHaveCount(0)
       await expect(row).not.toHaveClass(/\bfailed\b/)
     } finally {
       await quitAndClose(app)

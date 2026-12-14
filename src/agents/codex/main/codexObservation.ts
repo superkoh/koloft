@@ -397,6 +397,10 @@ export class CodexObservation {
     this.lastTurnError = undefined
     this.pendingStopFailed = undefined
     this.mainTurn = 'ended'
+    if (this.waitsOnABusyModel) {
+      this.waitsOnABusyModel = false
+      this.emit({ type: 'model-busy', busy: false })
+    }
   }
 
   // CODEX§3
@@ -725,11 +729,11 @@ export class CodexObservation {
     p: Record<string, unknown>,
     item: Record<string, unknown>
   ): void {
-    const busy =
-      method === 'error' && p.willRetry === true && saysTheModelIsAtCapacity(record(p.error))
+    const retried = method === 'error' && p.willRetry === true
+    const busy = retried && saysTheModelIsAtCapacity(record(p.error))
     const movedOn =
       (method === 'item/started' && item.type !== 'userMessage') ||
-      method === 'error' ||
+      (method === 'error' && !retried) ||
       method === 'turn/started' ||
       method === 'turn/completed'
     if (busy === this.waitsOnABusyModel || (!busy && !movedOn)) return

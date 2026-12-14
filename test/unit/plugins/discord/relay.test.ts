@@ -1944,13 +1944,13 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
 })
 
 describe('DiscordRelay: a turn waiting on a model at capacity', () => {
-  it('tells the away owner in the session’s channel, and says nothing to an owner at the Mac', () => {
+  it('tells the away owner in the session’s channel, and says nothing for a tab with no channel or to an owner at the Mac', () => {
     let away = true
     const { relay, posts } = setup({}, [], { ownerAway: () => away })
     relay.modelBusy(TAB)
+    relay.modelBusy('a-tab-with-no-channel')
     away = false
     relay.modelBusy(TAB)
-    relay.modelBusy('another-tab')
     expect(posts.map((p) => p.text)).toEqual([`⚠ ${MODEL_AT_CAPACITY}.`])
   })
 })
