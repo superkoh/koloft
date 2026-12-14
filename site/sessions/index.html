@@ -1101,15 +1101,19 @@
             On a row whose agent <a href="#quit">quit on its own</a>, the menu has only these:
             <ul class="dash">
               <li>
-                Start again <kbd>⇧⌘R</kbd> — resumes the session in its tab. Once it is ready,
-                Koloft usually tells it to carry on where it left off.
+                Start again <kbd>⇧⌘R</kbd> — resumes the session in its tab, or starts it afresh
+                when it never started. Once a resumed session is ready, Koloft usually tells it to
+                carry on where it left off.
               </li>
               <li>
                 Hand to a new session — starts a new session of the same agent in the same folder,
                 told to pick up the work of the one that stopped. The screen moves to it, and the
                 old row's ring goes.
               </li>
-              <li>Close — closes just the tab; the session stays in the list.</li>
+              <li>
+                Close — closes just the tab; the session stays in the list. A row whose agent quit
+                before its session ever started has no session to keep, so the row goes.
+              </li>
               <li>
                 Close for good — the same box as <a href="#close-for-good"><kbd>⌘W</kbd></a> on a
                 running session, without starting the agent again. It is not there on a
