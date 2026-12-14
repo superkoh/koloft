@@ -1,3 +1,8 @@
+import { PLAN_IS_IN_ITS_SESSION } from '@core/agent/ask'
+
+export const SHOW_PLAN_AGAIN =
+  'Your session stopped while your plan waited for the owner, so it no longer shows on your screen. Ask the owner to approve the same plan again, the same way as before; if you are no longer in plan mode, enter it first.'
+
 export const askTheOwnerWhatIsNext = (questionTool: string): string =>
   `Your turn ended and nobody has spoken to you for a while. Ask the owner what comes next with ${questionTool}, in the owner's language. If work toward your task is left, offer the next steps you would take, your pick first. If the task is done, ask whether to close this session (koloft session close), and offer first the concrete things still worth doing, never a bare "keep this session". Never put closing or deleting as the first option. Do nothing else in this turn.`
 
@@ -7,6 +12,12 @@ export const askTheOwnerAboutNotClosing = (questionTool: string, why: string): s
 export const askYourQuestionAgain = (questionTool: string, question?: string): string =>
   `Koloft closed your open question; the owner did not dismiss it. Ask it again with ${questionTool}.` +
   (question ? ` Your record of this conversation may not hold it. It was:\n${question}` : '')
+
+export const showYourPlanAgain = (plan?: string): string =>
+  SHOW_PLAN_AGAIN +
+  (plan && plan !== PLAN_IS_IN_ITS_SESSION
+    ? ` Your record of this conversation may not hold it. It was:\n${plan}`
+    : '')
 
 const listOf = (commands: { id: string; label: string }[]): string =>
   commands.map((c) => `- ${c.id} · ${c.label.replace(/\s*\n\s*/g, ' ')}`).join('\n')

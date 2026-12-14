@@ -18,6 +18,7 @@ import {
   setText
 } from '../../src/renderer/src/editRegistry'
 import {
+  CHANGES_TAB_ID,
   FILES_TAB_ID,
   activateTab,
   emptyTabSet,
@@ -615,8 +616,8 @@ describe('store: opening a terminal tab', () => {
       termFocus: { ptyId: '', n: 0 }
     })
     useStore.getState().openTerminalTab('t1')
-    await vi.waitFor(() => expect(useStore.getState().workbench.t1?.tabs).toHaveLength(2))
-    const tab = useStore.getState().workbench.t1!.tabs[1]
+    await vi.waitFor(() => expect(useStore.getState().workbench.t1?.tabs).toHaveLength(3))
+    const tab = useStore.getState().workbench.t1!.tabs[2]
     expect(tab.kind).toBe('terminal')
     expect(tab.id).toBe('pty1')
     expect(tab.title).toBe('zsh')
@@ -638,7 +639,7 @@ describe('store: opening a terminal tab', () => {
     useStore.getState().openTerminalTab('t1')
     await vi.waitFor(() => expect(useStore.getState().toast).toBeTruthy())
     expect(useStore.getState().toast).toContain('Could not open a terminal')
-    expect(useStore.getState().workbench.t1?.tabs).toHaveLength(1)
+    expect(useStore.getState().workbench.t1?.tabs).toHaveLength(2)
   })
 
   it('says where the shell landed when the tab’s root has vanished, and still opens it', async () => {
@@ -655,7 +656,7 @@ describe('store: opening a terminal tab', () => {
 
     await vi.waitFor(() => expect(useStore.getState().toast).toBeTruthy())
     expect(useStore.getState().toast).toBe('Folder is gone — terminal opened in /elsewhere')
-    expect(useStore.getState().workbench.t1?.tabs[1].cwd).toBe('/elsewhere')
+    expect(useStore.getState().workbench.t1?.tabs[2].cwd).toBe('/elsewhere')
   })
 
   it('refuses the ninth with the cap notice before spawning anything', async () => {
@@ -685,7 +686,7 @@ describe('store: opening a file expands the session Workbench onto `files` (FR-5
       workbenchFetched: {}
     })
     s.setWorkbenchState(SID, { open, tabs: [{ kind: 'web', title: 'A', url: 'http://x/a' }] })
-    const web = useStore.getState().workbench[SID].tabs[1].id
+    const web = useStore.getState().workbench[SID].tabs[2].id
     s.updateWorkbenchTabs(SID, (prev) => activateTab(prev, web))
   }
 
@@ -867,11 +868,11 @@ describe('store: a shell main kept through a window reload comes back to its tab
   it('joins the strip beside the restored file tabs once the panel state is read, named as main named it, without taking the panel', async () => {
     useStore.getState().adoptTerminalTab(shell('kept1'))
     readPanel({ open: true, tabs: [{ kind: 'file', title: 'a.md', path: '/w/a.md' }] })
-    await vi.waitFor(() => expect(strip()).toHaveLength(3))
+    await vi.waitFor(() => expect(strip()).toHaveLength(4))
     const set = useStore.getState().workbench.t1!
     expect(set.tabs.find((t) => t.id === 'kept1')).toMatchObject({ title: 'vim', cwd: '/w/sub' })
     expect(set.tabs.some((t) => t.kind === 'file')).toBe(true)
-    expect(set.activeId).toBe(FILES_TAB_ID)
+    expect(set.activeId).toBe(CHANGES_TAB_ID)
     expect(rec.killed).toEqual([])
   })
 
@@ -889,7 +890,10 @@ describe('store: a shell main kept through a window reload comes back to its tab
     expect(useStore.getState().terminalExited('kept3')).toBe(true)
     readPanel({ open: true, tabs: [] })
     await vi.waitFor(() => expect(useStore.getState().workbenchFetched.t1).toBe(true))
-    expect(strip()).toEqual([{ id: FILES_TAB_ID, kind: 'files' }])
+    expect(strip()).toEqual([
+      { id: CHANGES_TAB_ID, kind: 'changes' },
+      { id: FILES_TAB_ID, kind: 'files' }
+    ])
   })
 
   it('follows its tab to the new id when a new launch of the same session takes the tab over while it waits, and is killed with it there', async () => {

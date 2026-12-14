@@ -465,10 +465,11 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } = askWiring({
-  runtime: () => runtime,
-  agents: () => sessionBackends
-})
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } =
+  askWiring({
+    runtime: () => runtime,
+    agents: () => sessionBackends
+  })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -951,7 +952,8 @@ function followItsAsk(tabId: string): void {
     {
       ...attentionSubjectOf(tabId),
       asked: askingOf(tabId),
-      questionInFull: questionInFullOf(tabId)
+      questionInFull: questionInFullOf(tabId),
+      planInFull: planInFullOf(tabId)
     },
     whetherItAsksTheQuestionOfANudge(tabId)
   )
@@ -1001,14 +1003,30 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       status === 'working' ||
       status === 'approval' ||
       !attention.asksAgainOnceOpened(tabId) ||
+      sessionCommand.aMessageIsOnItsWay(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
       !isTheTabTheOwnerPicked(tabId)
     if (notNow) return
-    if (await nudge.askAgain(tabId, attention.questionToAskAgain(tabId)))
-      attention.askedAgain(tabId)
+    const reask = attention.questionToAskAgain(tabId)
+    const sid = sessionOfTab(tabId)?.sessionId
+    if (reask.kind === 'plan' && sid && koloftInbox.handlesPlanAgainFor(sid)) return
+    if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
   }
+}
+
+async function sendFirstPromptAfterResume(tabId: string, prompt: string): Promise<void> {
+  const startedAt = Date.now()
+  if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
+  if (attention.outlivesKoloft(tabId) || !ptyMgr.get(tabId)?.alive) return
+  if (
+    runtime.statusOf(tabId) === 'approval' ||
+    slashDeps.ownerHasUnsentWords(tabId) ||
+    (promptSentAt.get(tabId) ?? 0) >= startedAt
+  )
+    return
+  await sessionCommand.tellFromKoloft(tabId, prompt)
 }
 function pagesWaitOnTheOwner(tabIds: string[]): void {
   const changed = new Set([...tabsWithAPageWaiting, ...tabIds])
@@ -4053,14 +4071,15 @@ async function endAndRemove(
   tell: (text: string) => void
 ): Promise<boolean> {
   const tabId = target.tabId ?? sleepers.tabOf(target.sessionId)
+  const liveTabId = tabId && (ptyMgr.get(tabId)?.alive || sleepers.has(tabId)) ? tabId : undefined
   const machine = parseRemoteKey(info.treeRoot)?.host
-  const runningWithNoTabOn = tabId
+  const runningWithNoTabOn = liveTabId
     ? undefined
     : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
-  const koloftEndsIt = !!tabId || !!runningWithNoTabOn
-  if (tabId) {
-    sendToRenderer(CH.tab.killedByMain, tabId)
-    await killTabPty(tabId)
+  const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
+  if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
+  if (liveTabId) {
+    await killTabPty(liveTabId)
   } else if (runningWithNoTabOn) {
     sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
@@ -5299,6 +5318,8 @@ const startedPlugins: PluginsStarted = startPlugins(
         ports: sessionPorts,
         search: (searchId, term) => sessionSearch.start(searchId, term),
         attention: () => attention.list(),
+        clearAttention: (tabId) => attention.clear(tabId),
+        afterResumeFirstPrompt: (tabId, prompt) => void sendFirstPromptAfterResume(tabId, prompt),
         pagesWaiting: pagesWaitOnTheOwner,
         lookedAt: (tabId) => {
           uiActiveTabId = tabId
