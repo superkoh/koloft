@@ -206,7 +206,7 @@ export async function closeBrowser(page: Page): Promise<void> {
   await expect.poll(() => columnOff(page), { timeout: 20_000 }).toBe(true)
 }
 
-async function showWebCategoryOpenedItsFirstTab(page: Page): Promise<boolean> {
+export async function showWebCategoryOpenedItsFirstTab(page: Page): Promise<boolean> {
   const panel = page.locator(BROWSER.surface).first()
   if ((await panel.getAttribute('data-category')) === 'web') return false
   await page.locator(BROWSER.railWeb).click()
