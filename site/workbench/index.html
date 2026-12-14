@@ -98,12 +98,13 @@
         <h2 id="rail">The icon column</h2>
         <p>
           A column of icons runs down the Workbench's left side. Each icon shows one part of the
-          Workbench, with its own row of tabs. Rest the mouse on an icon to see its name and key.
+          Workbench; every part but Changes has its own row of tabs. Rest the mouse on an icon to
+          see its name and key.
         </p>
         <ul class="dash">
           <li>
             <code>Changes</code> <kbd>⌘1</kbd>: the files this session changed. The icon carries how
-            many. Changes has no tabs.
+            many.
           </li>
           <li>
             <code>Files</code> <kbd>⌘2</kbd>: <code>Browse</code>, a tree of the folder, then a tab
@@ -167,8 +168,8 @@
             Files: <code>N files</code> with the lines added and removed, or
             <code>No changes</code>. When git has nothing to compare, as in a folder git does not
             track or one with no commit yet, just <code>Files</code>. With the Workbench open, the
-            Changes icon at the top of the icon column shows how many files changed, and the Changes
-            bar shows the lines added and removed.
+            Changes icon shows how many files changed, and the bar on top of Changes shows the lines
+            added and removed.
           </li>
           <li>
             Docs: the Markdown and HTML files the agent wrote, or opened for you with
@@ -288,9 +289,8 @@
           </li>
         </ul>
         <p>
-          File tabs sit under Files, after Browse. The <code>+</code> at the right end of their row
-          (its tip reads <code>Open file… ⌘T</code>) asks which file to open. An HTML file you pick
-          opens as a web tab under Web pages.
+          The <code>+</code> at the right end of the Files row of tabs (its tip reads
+          <code>Open file… ⌘T</code>) asks which file to open.
         </p>
         <p>
           In a Markdown file shown the way it looks (in Browse or in a file tab), select a few
@@ -421,8 +421,7 @@
         <p>
           While the session is running, <kbd>⌃`</kbd> opens a shell in its folder (up to eight), as
           does a click on the Terminal icon when none is open yet. Run a test or check git there,
-          and leave the agent's terminal to the agent. A session that is not running has no Terminal
-          icon.
+          and leave the agent's terminal to the agent.
         </p>
         <ul class="dash">
           <li>

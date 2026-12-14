@@ -227,11 +227,10 @@
             again. In a <a href="../remote/">remote folder</a>, a Claude or Antigravity session that
             kept running there still shows its question and is left alone; one whose agent died
             there while Koloft was closed, and every Codex session, asks again once you open it. A
-            plan a Claude Code or Antigravity session on your Mac was asking you to approve comes
-            back the same way: once you open it, Koloft tells it to ask you to approve the same plan
-            again. An OK to run a command, edit a file or use a tool is not asked again. After you
-            restart its tab with <kbd>⇧⌘R</kbd>, a question or plan it asked on its own is not asked
-            again.
+            plan a Claude Code or Antigravity session was waiting for you to approve comes back the
+            same way: Koloft has it ask for your OK on that plan again. An OK to run a command, edit
+            a file or use a tool is not asked again. After you restart its tab with <kbd>⇧⌘R</kbd>,
+            a question or plan it asked on its own is not asked again.
           </li>
           <li id="close-for-good">
             <kbd>⌘W</kbd> (File ▸ Close Session…) closes the session you are on for good, once you
@@ -1010,13 +1009,16 @@
         <p>
           Under the <a href="#inbox">Inbox</a> row comes your
           <a href="../accounts/#butler">butler</a>, <code>Alfred · Butler</code>, above every
-          folder. When the session tab you are looking at closes, Koloft selects the row of the
-          folder it was in, with that
-          <a href="../workbench/#folder-workbench">folder's own page and Workbench</a>, and starts
-          nothing. Koloft shows the newest open tab instead, if there is one, when that folder is no
-          longer in the list, is missing or is being removed, when the tab was your butler's or one
-          of its helpers', or when the session ended before it ever started. This is the same for
-          Claude Code, Codex and Antigravity, on your Mac and in a
+          folder.
+        </p>
+        <p>
+          When the session tab you are looking at closes, Koloft selects the row of the folder it
+          was in and shows that folder's own page (its
+          <a href="../workbench/#folder-workbench">Workbench</a> opens with <kbd>⇧⌘B</kbd>), and
+          starts nothing. Koloft shows the newest open tab instead, if there is one, when that
+          folder is no longer in the list, is missing or is being removed, when the tab was your
+          butler's or one of its helpers', or when the session ended before it ever started. This is
+          the same for Claude Code, Codex and Antigravity, on your Mac and in a
           <a href="../remote/">remote folder</a>.
         </p>
         <p>
@@ -1098,7 +1100,8 @@
             <span class="why">(on a closed row)</span>
           </li>
           <li>
-            On a row whose agent <a href="#quit">quit on its own</a>, the menu has only these:
+            On a row whose agent <a href="#quit">quit on its own</a> (any of the three agents, on
+            your Mac or in a <a href="../remote/">remote folder</a>), the menu has only these:
             <ul class="dash">
               <li>
                 Start again <kbd>⇧⌘R</kbd> — resumes the session in its tab, or starts it afresh
@@ -1121,7 +1124,6 @@
                 agent quit before its session ever started.
               </li>
             </ul>
-            All three agents do this, on your Mac and in a <a href="../remote/">remote folder</a>.
           </li>
         </ul>
 

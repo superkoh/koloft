@@ -90,7 +90,7 @@
           messages, and answers their questions the way you tell it to. Your other sessions stay off
           Discord until you want to work on one from your phone: then your butler opens a
           <a href="#rooms">room just for that session</a>. While you are away, Koloft also opens a
-          room for a session that asks you something or whose turn fails (see
+          room for a session with a question for you, or whose turn fails (see
           <a href="#your-sessions">your sessions</a>). And while you are away, a session with no
           room that needs a password, a code or a sign-in sends a 🔑 card to your butler's channel
           (see <a href="#secrets">below</a>), one that needs you to click on a web page sends a 👆
@@ -297,13 +297,13 @@ your Mac
         </p>
         <p>
           While you are away (see <a href="#at-the-mac">while you use Koloft</a>), Koloft takes your
-          sessions to Discord by itself, on your Mac and in remote folders:
+          sessions to Discord by itself:
         </p>
         <ul class="dash">
           <li>
             A session with no room that asks you something gets a <a href="#rooms">room</a> of its
-            own. Its 📍 card says <code>It is waiting for you: its question is below.</code>, and
-            the question comes under it, as a card you can answer when Koloft can read it.
+            own. Its 📍 card says <code>It is waiting for you: its question is below.</code> The
+            question comes under it, as a card you can answer when Koloft can read it.
           </li>
           <li>
             A session with no room whose turn stops on an error gets a room too. Its 📍 card says
@@ -344,8 +344,10 @@ your Mac
           Want to go on with one session from your phone? Tell your butler, like "I'll take the
           login fix". It opens that session's room and answers with its link. A room is a thread (a
           side chat) under your butler's channel, named after the session. A session your butler
-          starts while it answers you on Discord gets its room at once. The room opens with a 📍
-          card: where the session is, whether it is working, and the last thing it said.
+          starts while it answers you on Discord gets its room at once. While you are away, Koloft
+          also opens one by itself for a session that needs you (see
+          <a href="#your-sessions">your sessions</a>). The room opens with a 📍 card: where the
+          session is, whether it is working, and the last thing it said.
         </p>
         <ul class="dash">
           <li>
@@ -427,11 +429,8 @@ your Mac
           Some things only you know, and they should not sit in a chat. When a session needs one, it
           asks in its own tab in Koloft (see <a href="../agents/#secrets">how the agent asks</a>).
           While you are away, or talking to that session from Discord, a 🔑 card comes too: to the
-          session's <a href="#rooms">room</a> if it has one, or else to your butler's channel. If,
-          while you are away, the card does not reach Discord within a minute and the session has no
-          room, one line comes to your butler's channel too:
-          <code>⏳ &lt;session&gt; waits for you at the Mac: …</code> The card is headed with the
-          session's name and its folder:
+          session's <a href="#rooms">room</a> if it has one, or else to your butler's channel. The
+          card is headed with the session's name and its folder:
         </p>
         <ul class="dash">
           <li>
@@ -592,9 +591,9 @@ your Mac
               <tr>
                 <td>away lines</td>
                 <td>
-                  While you are away, one line in your butler's channel with a session's name, for a
-                  session with no room that stopped by surprise or waits for you at the Mac, and
-                  what it asked when Koloft knows it.
+                  While you are away, for a session with no room that stopped by surprise or waits
+                  for you at the Mac: one line in your butler's channel with its name, and what it
+                  asked when Koloft knows it.
                 </td>
               </tr>
               <tr>
@@ -695,9 +694,9 @@ your Mac
           <li>
             <s class="struck">post your sessions' news</s>
             <span class="why"
-              >(a turn that only finishes is not sent; a session without a room posts only when it
-              needs you while you are away, see <a href="#your-sessions">your sessions</a>; ask your
-              butler how one is doing)</span
+              >(a turn that only finishes is not sent; see
+              <a href="#your-sessions">your sessions</a> for what a session without a room posts;
+              ask your butler how one is doing)</span
             >
           </li>
           <li>
