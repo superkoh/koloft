@@ -6633,9 +6633,10 @@ One run per case.
   `gpt-6.3-astra` while it was at capacity, drew `◦ Reconnecting... 1/5 (2m …` where it
   draws `Working`; its rollout held no error. Another stalled tab drew only `Working (2m
   59s …)` and `⚠ 1 warning`, so not every stall seen that night showed this retry.
-- **The real service over the app-server: not caught yet.** 2026-12-14 13:21–13:57Z, every
-  `codex exec` probe and every app-server turn on `gpt-6.1-sol`, `gpt-6.3-astra`,
-  `gpt-6-luna`, `gpt-6.2-sol` and the default answered. That the real service's retry carries
+- **The real service over the app-server: not caught yet.** 2026-12-14 13:21–14:08Z (a
+  copied ChatGPT login), every `codex exec` probe (`gpt-6.1-sol`, `gpt-6.3-astra`,
+  `gpt-6-luna`, `gpt-6.2-sol`, the default; 3 rounds) and every app-server turn on the
+  four named models (33 rounds, one a minute) answered. That the real service's retry carries
   the capacity words in `additionalDetails` is inferred from §43's `exec --json` line, which
   prints `message (additionalDetails)`, and from the TUI line above.
 
