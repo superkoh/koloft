@@ -1078,7 +1078,7 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.jobs[0].history[0].state).toBe('finished')
   })
 
-  it('with "Close it" on, a run held by sessions it started whose check fails three times in a row says why once, and reads as held by them again, without a new word, once the check works', async () => {
+  it('with "Close it" on, a run held by sessions it started whose check fails three times in a row says why once, even across another turn, stays counted as held by them, and reads so again, without a new word, once the check works', async () => {
     let fails = false
     const h = makeHarness([makeJob({ autoClose: true })], {
       sessionsItStartedOpen: async () => {
@@ -1098,9 +1098,21 @@ describe('CronRunner — a live run growing up', () => {
     const why = 'could not check whether it can close — could not reach the host'
     expect(h.notify).toHaveBeenCalledTimes(2)
     expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.runner.state().live[0]).toMatchObject({
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2,
+      letTheNextRunGo: true
+    })
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    for (const minute of [4, 5]) await h.fireTimers(T0 + minute * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.notify).toHaveBeenCalledTimes(2)
 
     fails = false
-    await h.fireTimers(T0 + 4 * MIN)
+    await h.fireTimers(T0 + 6 * MIN)
     expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
       'done — 2 sessions it started are still open'
     )

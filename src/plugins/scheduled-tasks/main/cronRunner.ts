@@ -341,6 +341,7 @@ export class CronRunner {
   private lastNotedKept = new Map<string, string>()
   private awaitingCloseCheck = new Set<string>()
   private closeChecksFailedInARow = new Map<string, number>()
+  private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
@@ -426,6 +427,7 @@ export class CronRunner {
     this.lastNotedKept.delete(run.tabId)
     this.awaitingCloseCheck.delete(run.tabId)
     this.closeChecksFailedInARow.delete(run.tabId)
+    this.saidCouldNotCheck.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
     if (holdsTheNextRun(run)) this.restartWait(run.jobId)
   }
@@ -882,6 +884,7 @@ export class CronRunner {
       this.push()
     }
     this.closeChecksFailedInARow.delete(tabId)
+    this.saidCouldNotCheck.delete(tabId)
     this.awaitingCloseCheck.delete(tabId)
     const { busy, left, open, waitsOn } = held
     if (left.length === 0) this.lastNotedKept.delete(tabId)
@@ -928,11 +931,12 @@ export class CronRunner {
     const failed = (this.closeChecksFailedInARow.get(run.tabId) ?? 0) + 1
     this.closeChecksFailedInARow.set(run.tabId, failed)
     if (failed === CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO) {
+      const why = headlines([`could not check whether it can close — ${errorText(error)}`])
       this.awaitingCloseCheck.delete(run.tabId)
-      this.stopClosing(run)
-      run.closing = 'soon'
-      run.kept = headlines([`could not check whether it can close — ${errorText(error)}`])
-      this.sayNotClosed(job, run.kept)
+      if (run.closing === 'after-background-work') run.closing = 'soon'
+      run.kept = why
+      if (this.saidCouldNotCheck.get(run.tabId) !== why) this.sayNotClosed(job, why)
+      this.saidCouldNotCheck.set(run.tabId, why)
       this.push()
     }
     this.checkAgainLater(run)
