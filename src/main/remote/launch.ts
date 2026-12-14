@@ -163,7 +163,7 @@ export function tabScript(spec: TabSpec): string {
   // PLATFORM§35
   const attachTo = `"$(cat "${T}.tmux" 2>/dev/null || echo '${spec.tmuxName}')"`
   // ADR-0044 PLATFORM§35
-  const theNameOfThisTabsSession = `b=$(cat "${T}.started-by" 2>/dev/null); n=""; [ -n "$b" ] && for c in "$(cat "${REMOTE_TABS_DIR}/$b.tmux" 2>/dev/null)" "$(cat "${T}.tmux" 2>/dev/null)" '${spec.tmuxName}'; do [ -n "$c" ] || continue; f=$(${tabThatStartedTheSession('$c')}); [ -n "$f" ] && { [ "$f" = ${spec.tabId} ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || { n=${attachTo}; { [ -n "$b" ] || [ -s "${T}.exit" ]; } && ${anotherTabsSession('$n', spec.tabId)} && n=""; }`
+  const theNameOfThisTabsSession = `b=$(cat "${T}.started-by" 2>/dev/null); n=""; [ -n "$b" ] && for c in "$(cat "${REMOTE_TABS_DIR}/$b.tmux" 2>/dev/null)" "$(cat "${T}.tmux" 2>/dev/null)" '${spec.tmuxName}'; do [ -n "$c" ] || continue; f=$(${tabThatStartedTheSession('$c')}); [ -n "$f" ] && { [ "$f" = ${spec.tabId} ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || { n=${attachTo}; [ -n "$b" ] && ${anotherTabsSession('$n', spec.tabId)} && n=""; }`
   // PLATFORM§33 CC§3 AGY§25
   const loginPathToo = spec.loginPath ? `  PATH="$PATH":${shq(spec.loginPath)}\n` : ''
   // PLATFORM§35 PLATFORM§75 PLATFORM§78
@@ -173,6 +173,7 @@ T="${T}"
 ${REMOTE_ENV_LINES}
 if [ "$1" = run ]; then
   KOLOFT_TMUX_FOLLOW=1; export KOLOFT_TMUX_FOLLOW
+  printf %s ${spec.tabId} > "${T}.started-by"
 ${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export KOLOFT_TAB_ID PATH
   unset ${[...program.envThatWouldSignItInAsAnotherAccount, TAB_PASS_ENV].join(' ')}
   ${sourceOnceThenRemove(`${T}.env`)}

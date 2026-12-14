@@ -50,10 +50,11 @@ its session (from its first attach on) trusts neither: it takes the
 first of the two names, then the name the tab was sent with, whose tmux session, under exactly
 that name, was started by this tab or by the tab that started its session; when none is, it
 falls back to the name it read before, unless tmux says another tab started that session, and
-then it attaches to nothing. A tab that knows no such tab yet does the same last check once
-its own agent has ended (its exit file is there): a session under its name now is another
-tab's, as when that tab resumed the conversation while the link was down. Before that, its
-first attach after a restart must still reach the session the tab before it started. Its kill, last, tries the names in both files in the same order
+then it attaches to nothing. A tab's agent writes the tab's own id there as it starts, so a
+tab that started its own session does the same check: a session under its name that tmux says
+another tab started is not its own, as when that tab resumed the conversation while the link
+was down, however this tab's agent ended. Only a tab's first attach after a restart knows no
+such tab yet, and it must reach the session the tab before it started. Its kill, last, tries the names in both files in the same order
 and skips only a session tmux says another tab started, so a session whose starter tmux cannot
 tell is still ended.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
