@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { SitePermissions } from '../../../../src/plugins/workbench/main/sitePermissions'
+import { CHANNELS } from '../../../../src/plugins/workbench/shared/ipc'
 
-vi.mock('electron', () => ({
-  session: { fromPartition: () => ({}) }
-}))
-
-const { SitePermissions } = await import('../../../../src/plugins/workbench/main/sitePermissions')
-const { CHANNELS } = await import('../../../../src/plugins/workbench/shared/ipc')
+vi.mock('electron', () => ({ session: {} }))
 
 function refusedNotesFor(overlay: boolean): unknown[] {
   const pushed: unknown[] = []
