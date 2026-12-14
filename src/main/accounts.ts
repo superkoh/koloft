@@ -151,6 +151,7 @@ export function connectorSecretRead(
   connectorId: string,
   accountId: string
 ): Promise<string | null> {
+  if (!connectorId || !accountId) return Promise.resolve(null)
   return readSecret(connectorKeychainService(app.getName(), connectorId), accountId)
 }
 
@@ -159,10 +160,12 @@ export function connectorSecretWrite(
   accountId: string,
   payloadJson: string
 ): Promise<boolean> {
+  if (!connectorId || !accountId) return Promise.resolve(false)
   return writeSecret(connectorKeychainService(app.getName(), connectorId), accountId, payloadJson)
 }
 
 export function connectorSecretDelete(connectorId: string, accountId: string): Promise<boolean> {
+  if (!connectorId || !accountId) return Promise.resolve(false)
   return deleteSecret(connectorKeychainService(app.getName(), connectorId), accountId)
 }
 

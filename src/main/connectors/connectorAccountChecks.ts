@@ -3,6 +3,7 @@ import type {
   ConnectorDefinition,
   ConnectorHealthResult
 } from '@core/connector'
+import { pluginStateOf } from '@core/switches'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
 import type { ConnectorSecretStore } from './connectorSecretStore'
@@ -15,18 +16,20 @@ export interface ConnectorAccountChecksDeps {
   registry: ConnectorRegistry
   accounts: ConnectorAccountStore
   secrets: ConnectorSecretStore
+  isPluginOn?: (connectorId: string) => boolean
   now?: () => number
   firstCheckAfterMs?: number
   checkEveryMs?: number
   sameAccountGapMs?: number
   onExpired?: (account: ConnectorAccountMeta) => void
-  onReconnected?: (account: ConnectorAccountMeta) => void
+  onReconnected?: (account: ConnectorAccountMeta, previousAuthEpoch: number) => void
   onSweepDone?: () => void
 }
 
 export class ConnectorAccountChecks {
   private readonly lastStarted = new Map<string, number>()
   private readonly running = new Map<string, Promise<void>>()
+  private readonly isPluginOn: (connectorId: string) => boolean
   private readonly now: () => number
   private readonly firstCheckAfterMs: number
   private readonly checkEveryMs: number
@@ -35,6 +38,7 @@ export class ConnectorAccountChecks {
   private sweepTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly deps: ConnectorAccountChecksDeps) {
+    this.isPluginOn = deps.isPluginOn ?? ((id) => pluginStateOf(id).on)
     this.now = deps.now ?? Date.now
     this.firstCheckAfterMs = deps.firstCheckAfterMs ?? CONNECTOR_FIRST_CHECK_AFTER_MS
     this.checkEveryMs = deps.checkEveryMs ?? CONNECTOR_ACCOUNT_CHECK_EVERY_MS
@@ -71,14 +75,23 @@ export class ConnectorAccountChecks {
 
   checkOne(accountId: string, opts?: { force?: boolean }): Promise<void> {
     const pending = this.running.get(accountId)
-    if (pending) return pending
+    if (pending) {
+      if (!opts?.force) return pending
+      return pending.then(() => this.checkOne(accountId, { force: true }))
+    }
+    const account = this.deps.accounts.getAccount(accountId)
+    if (!account) return Promise.resolve()
+    const def = this.deps.registry.get(account.connectorId)
+    if (!def || !this.isPluginOn(account.connectorId)) return Promise.resolve()
     const currentNow = this.now()
     const last = this.lastStarted.get(accountId)
     if (!opts?.force && last !== undefined && currentNow - last < this.sameAccountGapMs) {
       return Promise.resolve()
     }
     this.lastStarted.set(accountId, currentNow)
-    const run = this.runCheck(accountId).finally(() => this.running.delete(accountId))
+    const run = this.runCheck(account, def).finally(() => {
+      if (this.running.get(accountId) === run) this.running.delete(accountId)
+    })
     this.running.set(accountId, run)
     return run
   }
@@ -87,40 +100,39 @@ export class ConnectorAccountChecks {
     def: ConnectorDefinition,
     account: ConnectorAccountMeta
   ): Promise<ConnectorHealthResult> {
-    const secret =
-      def.requiresSecret === false ? null : await this.deps.secrets.getSecret(def.id, account.id)
     try {
+      const secret =
+        def.requiresSecret === false ? null : await this.deps.secrets.getSecret(def.id, account.id)
       return await def.checkHealth(account, secret)
     } catch {
       return 'unknown'
     }
   }
 
-  private async runCheck(accountId: string): Promise<void> {
-    const account = this.deps.accounts.getAccount(accountId)
-    if (!account) return
-    const def = this.deps.registry.get(account.connectorId)
-    if (!def) return
+  private async runCheck(account: ConnectorAccountMeta, def: ConnectorDefinition): Promise<void> {
+    const startedEpoch = account.authEpoch
     const health = await this.probe(def, account)
     if (health === 'unknown') return
+    const latest = this.deps.accounts.getAccount(account.id)
+    if (!latest || latest.authEpoch !== startedEpoch) return
     if (health === 'offline') {
-      this.deps.accounts.setOffline(accountId, true)
+      this.deps.accounts.setOffline(account.id, true)
       return
     }
-    this.deps.accounts.setOffline(accountId, false)
-    const latest = this.deps.accounts.getAccount(accountId)
-    if (!latest) return
+    this.deps.accounts.setOffline(account.id, false)
     const prevStatus = latest.status
     if (health === 'expired') {
       if (prevStatus !== 'expired') {
-        const updated = this.deps.accounts.setStatus(accountId, 'expired')
+        const updated = this.deps.accounts.setStatus(account.id, 'expired')
         if (updated) this.deps.onExpired?.(updated)
       }
       return
     }
-    if (prevStatus !== 'ok') {
-      const updated = this.deps.accounts.setStatus(accountId, 'ok')
-      if (updated && prevStatus === 'expired') this.deps.onReconnected?.(updated)
+    if (prevStatus === 'expired') {
+      const updated = this.deps.accounts.markReconnected(account.id)
+      if (updated) this.deps.onReconnected?.(updated, startedEpoch)
+    } else if (prevStatus !== 'ok') {
+      this.deps.accounts.setStatus(account.id, 'ok')
     }
   }
 }

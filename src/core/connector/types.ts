@@ -61,7 +61,10 @@ export interface ConnectorDefinition {
   help: string
   requiresSecret?: boolean
   checkHealth(account: ConnectorAccountMeta, secret: string | null): Promise<ConnectorHealthResult>
-  classify(args: string[], account: ConnectorAccountMeta): ConnectorActionClassification
+  classify(
+    args: string[],
+    ctx: ConnectorRunContext
+  ): ConnectorActionClassification | Promise<ConnectorActionClassification>
   run(args: string[], ctx: ConnectorRunContext): Promise<ConnectorRunResult>
   guessForButler?(
     args: string[],

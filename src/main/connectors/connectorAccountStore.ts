@@ -8,20 +8,40 @@ import type {
 } from '@core/connector'
 import { PrivateRecordFile } from '@core/privateFile'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
-import { projectInfoFor } from '../projectInfo'
+import { projectInfoFor, realpathSafe } from '../projectInfo'
 import { worktreeFolderAround, worktreeHomeRoot } from '../resumePlan'
 
 const VALID_STATUSES = new Set<ConnectorAccountStatus>(['ok', 'expired', 'unverified'])
 
+function resolveThroughExistingAncestor(target: string): string {
+  const abs = path.resolve(target)
+  const suffix: string[] = []
+  let current = abs
+  while (true) {
+    try {
+      const real = fs.realpathSync(current)
+      return suffix.length > 0 ? path.join(real, ...suffix.reverse()) : real
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return abs
+      suffix.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
 export function normalizeConnectorWorkspaceKey(workspace: string): string {
   const remote = parseRemoteKey(workspace)
   if (remote) {
-    const cleanPath = remote.path.length > 1 ? remote.path.replace(/\/+$/, '') : remote.path
+    const normalized = path.posix.normalize(remote.path)
+    const cleanPath = normalized.length > 1 ? normalized.replace(/\/+$/, '') || '/' : normalized
     const worktreeFolder = worktreeFolderAround(cleanPath)
     const rootPath = (worktreeFolder && worktreeHomeRoot(worktreeFolder)) || cleanPath
     return formatRemoteKey(remote.host, rootPath)
   }
-  return projectInfoFor(workspace).root
+  if (!path.isAbsolute(workspace)) return workspace
+  const resolved = resolveThroughExistingAncestor(workspace)
+  return realpathSafe(projectInfoFor(resolved).root)
 }
 
 function isStatus(value: unknown): value is ConnectorAccountStatus {
@@ -33,7 +53,7 @@ function cleanAccount(raw: unknown): ConnectorAccountMeta | null {
   const r = raw as Record<string, unknown>
   if (
     typeof r.id !== 'string' ||
-    !r.id ||
+    !r.id.trim() ||
     typeof r.connectorId !== 'string' ||
     !r.connectorId ||
     typeof r.identityKey !== 'string' ||
@@ -61,8 +81,42 @@ function cleanAccount(raw: unknown): ConnectorAccountMeta | null {
   }
 }
 
-function cleanBindings(raw: unknown): Record<string, Record<string, string>> {
+function repairAccounts(raw: unknown): ConnectorAccountMeta[] {
+  if (!Array.isArray(raw)) return []
+  const seenIds = new Set<string>()
+  const seenIdentities = new Set<string>()
+  const hasDefault = new Set<string>()
+  const out: ConnectorAccountMeta[] = []
+  for (const item of raw) {
+    const acct = cleanAccount(item)
+    if (!acct) continue
+    const identityTuple = `${acct.connectorId}\0${acct.identityKey}`
+    if (seenIds.has(acct.id) || seenIdentities.has(identityTuple)) continue
+    seenIds.add(acct.id)
+    seenIdentities.add(identityTuple)
+    if (acct.isDefault) {
+      if (hasDefault.has(acct.connectorId)) acct.isDefault = false
+      else hasDefault.add(acct.connectorId)
+    }
+    out.push(acct)
+  }
+  return out
+}
+
+function cleanBindings(
+  raw: unknown,
+  accounts: readonly ConnectorAccountMeta[]
+): Record<string, Record<string, string>> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const validByConnector = new Map<string, Set<string>>()
+  for (const acct of accounts) {
+    let ids = validByConnector.get(acct.connectorId)
+    if (!ids) {
+      ids = new Set<string>()
+      validByConnector.set(acct.connectorId, ids)
+    }
+    ids.add(acct.id)
+  }
   const out: Record<string, Record<string, string>> = {}
   for (const [wsKey, perConnector] of Object.entries(raw as Record<string, unknown>)) {
     if (!wsKey || !perConnector || typeof perConnector !== 'object' || Array.isArray(perConnector))
@@ -71,7 +125,11 @@ function cleanBindings(raw: unknown): Record<string, Record<string, string>> {
     for (const [connectorId, accountId] of Object.entries(
       perConnector as Record<string, unknown>
     )) {
-      if (connectorId && typeof accountId === 'string' && accountId) {
+      if (
+        connectorId &&
+        typeof accountId === 'string' &&
+        validByConnector.get(connectorId)?.has(accountId)
+      ) {
         cleanPer[connectorId] = accountId
       }
     }
@@ -115,10 +173,8 @@ export class ConnectorAccountStore {
   private ensureLoaded(): ConnectorStoreFile {
     if (!this.loaded) {
       const raw = this.recordFile.get()
-      const accounts = Array.isArray(raw.accounts)
-        ? raw.accounts.map(cleanAccount).filter((a): a is ConnectorAccountMeta => a !== null)
-        : []
-      const bindings = cleanBindings(raw.bindings)
+      const accounts = repairAccounts(raw.accounts)
+      const bindings = cleanBindings(raw.bindings, accounts)
       this.data = { version: 1, accounts, bindings }
       this.loaded = true
     }
@@ -169,6 +225,13 @@ export class ConnectorAccountStore {
 
   addAccount(input: AddConnectorAccountInput): ConnectorAccountMeta {
     const data = this.ensureLoaded()
+    if (input.id !== undefined && !input.id.trim()) {
+      throw new Error('Connector account id must not be empty.')
+    }
+    const id = input.id ?? this.newId()
+    if (data.accounts.some((a) => a.id === id)) {
+      throw new Error(`Connector account id "${id}" already exists.`)
+    }
     const duplicate = data.accounts.find(
       (a) => a.connectorId === input.connectorId && a.identityKey === input.identityKey
     )
@@ -184,7 +247,7 @@ export class ConnectorAccountStore {
     }
     const ts = this.now()
     const created: ConnectorAccountMeta = {
-      id: input.id ?? this.newId(),
+      id,
       connectorId: input.connectorId,
       identityKey: input.identityKey,
       label: input.label,
@@ -274,6 +337,16 @@ export class ConnectorAccountStore {
     if (index < 0) return { removed: undefined, clearedWorkspaces: [] }
     const [removed] = data.accounts.splice(index, 1)
     this.offlineIds.delete(accountId)
+    if (removed.isDefault) {
+      const sameConnector = data.accounts.filter((a) => a.connectorId === removed.connectorId)
+      if (sameConnector.length > 0) {
+        const oldest = sameConnector.reduce((best, cur) =>
+          cur.createdAt < best.createdAt ? cur : best
+        )
+        oldest.isDefault = true
+        oldest.updatedAt = this.now()
+      }
+    }
     const clearedWorkspaces: string[] = []
     for (const [wsKey, perConnector] of Object.entries(data.bindings)) {
       let wsChanged = false

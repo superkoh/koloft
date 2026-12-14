@@ -19,6 +19,11 @@ export class ConnectorRegistry {
     if (!manifest) {
       throw new Error(`Connector "${def.id}" has no matching plugin manifest.`)
     }
+    if (manifest.kind !== 'connector') {
+      throw new Error(
+        `Connector "${def.id}" must declare kind: 'connector' in its plugin manifest.`
+      )
+    }
     const command = manifest.commands?.find((c) => c.verb === def.verb)
     if (!command) {
       throw new Error(

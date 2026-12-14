@@ -267,6 +267,9 @@ describe('U3 · keychain adapter seams', () => {
     expect(await secretStore.deleteSecret('mail-svc', 'acc-1')).toBe(true)
     expect(await connectorSecretRead('mail-svc', 'acc-1')).toBeNull()
     expect(await connectorSecretDelete('mail-svc', 'acc-1')).toBe(true)
+    expect(await connectorSecretRead('', 'acc-1')).toBeNull()
+    expect(await connectorSecretWrite('mail-svc', '', payload)).toBe(false)
+    expect(await connectorSecretDelete('', '')).toBe(false)
   })
 
   it('outside test mode the fixture is IGNORED (production refuses the plaintext seam)', async () => {

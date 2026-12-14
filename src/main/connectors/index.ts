@@ -18,5 +18,6 @@ export {
   type ConfirmExternalWrite,
   type ConnectorCommandRouterDeps,
   type ExternalWriteDecision,
+  type ExternalWriteOutcome,
   type ExternalWriteRequest
 } from './connectorCommandRouter'

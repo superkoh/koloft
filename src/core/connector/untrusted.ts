@@ -21,11 +21,7 @@ function randomToken(bytes = BOUNDARY_BYTES): string {
 function safeBoundaryToken(text: string, preferred?: string): string {
   const initial = preferred && preferred.trim().length > 0 ? preferred.trim() : randomToken()
   let candidate = initial
-  while (
-    text.includes(candidate) ||
-    text.includes(markerStart(candidate)) ||
-    text.includes(markerEnd(candidate))
-  ) {
+  while (text.includes(candidate)) {
     candidate = `${initial}-${randomToken(FALLBACK_SUFFIX_BYTES)}`
   }
   return candidate
