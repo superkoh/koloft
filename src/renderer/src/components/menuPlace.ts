@@ -15,7 +15,8 @@ export function useDismissOnOutside(
     const close = (): void => dismiss(null)
     const leftToItsOwnClick = `[data-menu="${menuName}"]:not(:disabled)`
     const onPress = (e: PointerEvent): void => {
-      if (!(e.target as Element).closest(leftToItsOwnClick)) dismiss(null)
+      const aClickFollows = e.button === 0 && !e.ctrlKey
+      if (!aClickFollows || !(e.target as Element).closest(leftToItsOwnClick)) dismiss(null)
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') dismiss(null)
