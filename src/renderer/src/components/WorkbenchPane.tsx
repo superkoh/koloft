@@ -315,9 +315,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const canTerminal = !sessionCold && !ofWorkspace
   const category = categoryOfKind(activeKind)
   useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
-  useEffect(() => {
-    if (bodyKind !== 'files') closeFilesMenu(null)
-  }, [bodyKind, closeFilesMenu])
+  useEffect(() => closeFilesMenu(null), [bodyKind, filesView, closeFilesMenu])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -1121,8 +1119,11 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         openFind()
         break
       case 'find-files':
-        if (set.activeId !== FILES_TAB_ID) activate(FILES_TAB_ID)
-        files.toggleSearch()
+        if (set.activeId === FILES_TAB_ID) files.toggleSearch()
+        else {
+          activate(FILES_TAB_ID)
+          files.openSearch()
+        }
         break
       case 'cycle-next':
       case 'cycle-prev': {

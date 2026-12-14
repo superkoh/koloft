@@ -61,6 +61,7 @@ export interface FilesController {
   setMenu: (m: FilesMenu | null) => void
   searchOpen: boolean
   toggleSearch: () => void
+  openSearch: () => void
   searchFocusNonce: number
   anchor: { rel: string; nonce: number } | null
   scrollToFile: (rel: string) => void
@@ -187,6 +188,12 @@ export function useFilesController(
     setSearchFocusNonce((n) => n + 1)
   }, [])
 
+  const openSearch = useCallback((): void => {
+    setMenu(null)
+    setSearchOpen(true)
+    setSearchFocusNonce((n) => n + 1)
+  }, [])
+
   const toggleBookmark = useCallback(
     (path: string): void => {
       if (!root) return
@@ -226,6 +233,7 @@ export function useFilesController(
       setMenu,
       searchOpen,
       toggleSearch,
+      openSearch,
       searchFocusNonce,
       anchor,
       scrollToFile,
@@ -255,6 +263,7 @@ export function useFilesController(
       menu,
       searchOpen,
       toggleSearch,
+      openSearch,
       searchFocusNonce,
       anchor,
       scrollToFile,

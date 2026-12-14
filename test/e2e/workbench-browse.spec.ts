@@ -6,6 +6,7 @@ import type { E2EEnv } from './helpers/env'
 import {
   boundSessionId,
   centerTerm,
+  clickAppMenuItem,
   focusOwner,
   runIn,
   startSessionIn,
@@ -914,7 +915,8 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect(htmlRow).not.toHaveClass(/\bactive\b/)
   })
 
-  test('WB-R15: a Changes Filter menu or a Browse search row left open hands Esc on to the session once a web page is on screen', async ({
+  test('WB-R15: a Changes Filter menu or a Browse search row left open hands Esc on to the session once a web page is on screen, and ⌘⇧F then lands on Browse with the search row still open', async ({
+    app,
     page,
     env
   }) => {
@@ -944,9 +946,15 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await searchToggle(page).click()
     await expect(searchInput(page)).toBeVisible({ timeout: 20_000 })
     await escOnAPageGoesToTheSession()
+
+    await clickAppMenuItem(app, page, 'find-files')
+    await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse', {
+      timeout: 20_000
+    })
+    await expect(searchInput(page)).toBeFocused({ timeout: 20_000 })
   })
 
-  test('WB-R17: a Changes Filter menu left behind a web page does not come back when the agent opens a file in Browse, and a Browse outline left open hands Esc on to the session from Changes', async ({
+  test('WB-R17: a Changes Filter menu never shows over Browse when the agent opens a file there, from Changes or from behind a web page, and a Browse outline left open hands Esc on to the session from Changes', async ({
     page,
     env
   }) => {
@@ -962,9 +970,18 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
 
     const filterMenu = page.locator('.wb-panel .fv-filters')
-    await showCategory(page, 'changes')
-    await page.locator('.wb-panel .wb-bar button', { hasText: /^Filter/ }).click()
-    await expect(filterMenu).toBeVisible({ timeout: 20_000 })
+    const openFilter = async (): Promise<void> => {
+      await showCategory(page, 'changes')
+      await page.locator('.wb-panel .wb-bar button', { hasText: /^Filter/ }).click()
+      await expect(filterMenu).toBeVisible({ timeout: 20_000 })
+    }
+
+    await openFilter()
+    await runIn(page, centerTerm(page), '/open README.koloft.md')
+    await expect(readingTitle(page)).toHaveText('README.koloft.md', { timeout: 25_000 })
+    await expect(filterMenu).toHaveCount(0)
+
+    await openFilter()
     await railButton(page, 'web').click()
     await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
 
