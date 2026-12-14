@@ -203,7 +203,7 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
   })
 
   it('a scheduled run that closes itself is not told while it is closing or waiting on background work, and is told to ask the owner about what holds it open once Koloft finds it cannot close', () => {
-    const { state, told, noted, nudge, after, stoppedQuietly } = world()
+    const { state, told, noted, after, stoppedQuietly } = world()
     state.stopped.closesItselfWhenDone = true
     stoppedQuietly()
     after(QUIET)
@@ -394,6 +394,9 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     after(QUIET)
     nudge.turnStarted('t1')
     nudge.dialogOpened('t1')
+    state.status.set('t1', 'approval')
+    nudge.turnStarted('t1')
+    state.status.set('t1', 'waiting')
     nudge.didSomething('t1')
     nudge.reportedToStarter('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)

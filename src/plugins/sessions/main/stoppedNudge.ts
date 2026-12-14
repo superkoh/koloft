@@ -434,7 +434,7 @@ export class StoppedNudge {
     if (dropOwed) this.clearOwed(sessionId)
   }
 
-  private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
+  private whyHeld(tabId: string, status: SessionStatus): WhyHeld | null {
     if (status !== 'waiting' && status !== 'idle') return 'working-or-asking'
     if (this.d.ownerHasUnsentWords(tabId)) return 'owner-has-unsent-words'
     if (this.d.aMessageIsOnItsWay(tabId)) return 'a-message-is-on-its-way'
