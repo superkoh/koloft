@@ -22,7 +22,7 @@ import { sanitizeLoadedSettings } from '../../../../src/shared/settingsOps'
 import type { SessionDefaults } from '../../../../src/shared/types'
 
 // CODEX§17
-const CODEX_APP_SERVER_INSTRUCTIONS_SEEN_WHOLE_BYTES = 24_604
+const CODEX_APP_SERVER_INSTRUCTIONS_SEEN_WHOLE_BYTES = 30_004
 
 const SHARED: InstructionsVersion[] = [{ text: 'Answer me in Chinese.', at: 1, by: OWNER }]
 const OWN: SessionDefaults = {

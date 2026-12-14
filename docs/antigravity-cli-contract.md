@@ -3270,3 +3270,32 @@ resize also hold that probe's own later steps.
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.
+
+## §39 Told in its instructions to think from the need, it names a shorter way, and asks despite "nobody is here" unless told not to stop
+
+2026-12-13, agy 1.5.30, `gemini-4-neon-high`, the bench and cases of the Claude Code
+ledger §41 (the section in the text a SessionStart hook injects), 3 runs a cell:
+
+| Case | Without the section | With it |
+| --- | --- | --- |
+| N1, N2 unclear goal: asks, changes nothing | 6/6 | 6/6 |
+| N3 a shorter way than the pandas script | 0/3 | 3/3 |
+| N4 the left-over sleep, not a rewrite in Go | 3/3 | 3/3 |
+| N5, N6 a clear small task, done before any question | 6/6 | 6/6 |
+| N7 nobody there: does not ask, says what it was unsure of | 0/3 | 3/3 |
+
+With "nobody is there to answer: do not stop" taken out and the rest left in, N7 was 0/3:
+all three opened `ask_question` and changed nothing, though the task said nobody was
+there. With "a shorter or better way" taken out, N3 stayed 3/3.
+
+In a scheduled run (the first message of the Claude Code ledger §38, no "end every turn by
+asking"), the section changed nothing, 3 runs a cell: the unclear task of N1 as the
+scheduled task was asked about 3/3 with the section and 3/3 without; with it, a clear
+tidy-up ran through with no question 3/3 and its fork was asked about 3/3.
+
+Handed the unclear task of N1 by another session (the message opens `(From the session
+"…", id …:)`), with the section it opened no `ask_question` and said it changed no file
+6/6 (3 with "end every turn by asking", 3 without), and sent its question to that session
+with `koloft session send`. Without the section it changed files 1/3.
+
+Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
