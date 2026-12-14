@@ -25,6 +25,8 @@ import {
   wsRows
 } from './helpers/p1'
 import { reel, refreshSiteAppCss, typeSlow } from './helpers/siteFilm'
+import { BROWSER } from './helpers/browser'
+import { showCategory } from './helpers/workbench'
 
 test.skip(
   !process.env.KOLOFT_SITE_RECORD,
@@ -44,6 +46,7 @@ export async function forecast(req: Request, res: Response) {
 
 const PARENT_PICKS_UP_THE_REPORTS_MS = 20_000
 const ASSIST_PASSES_THE_REPORT_ON_MS = 45_000
+const THE_FILM_SHOWS_THE_WEB_PAGES_DOT_FOR_MS = 1500
 
 function writeTree(dir: string, files: Record<string, string>): void {
   for (const [rel, body] of Object.entries(files)) {
@@ -381,8 +384,13 @@ test('browser: a real claude opens a page in its own Workbench, clicks Refresh a
     film.rollInBackground(600)
     await ask(page, `open ${demo.url} in the browser and tell me when the next high tide is`)
     await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+    await expect(page.locator(`${BROWSER.railWeb} .wb-rb-dot`)).toHaveCount(1, {
+      timeout: 300_000
+    })
+    await page.waitForTimeout(THE_FILM_SHOWS_THE_WEB_PAGES_DOT_FOR_MS)
+    await showCategory(page, 'web')
     const webTab = page.locator('.wb-panel .wb-tab:not(.pinned)', { hasText: 'Tidewatch' })
-    await expect(webTab).toBeVisible({ timeout: 300_000 })
+    await expect(webTab).toBeVisible({ timeout: 60_000 })
     film.mark('page')
     await webTab.click()
     await expect(row).not.toHaveClass(/\bst-working\b/, { timeout: 600_000 })
