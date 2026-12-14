@@ -1451,7 +1451,7 @@ export function sessionVerb(
         ? overseer
         : openTarget({ ...caller.session, tabId: caller.tabId })
     return d.command(caller.tabId, into ?? me, text, (said) =>
-      deliverOrReport(caller, me, `${FROM_KOLOFT}${said}`)
+      deliverOrReport(caller, me, asItsAgentTakesIt(me.backend, `${FROM_KOLOFT}${said}`))
     )
   }
 
@@ -1672,7 +1672,12 @@ export function sessionVerb(
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
         if (starter?.tabId && !starter.overseer)
-          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`, starter.tabId)
+          deliverOrReport(
+            caller,
+            starter,
+            asItsAgentTakesIt(starter.backend, `${FROM_KOLOFT}${text}`),
+            starter.tabId
+          )
       })
       return answered(
         [
