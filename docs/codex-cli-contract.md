@@ -3616,7 +3616,7 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   text as one exact string (3 runs at 20 KB). At 30,000 and 45,000 characters it did
   too, once each; at 60,000 the end marker arrived but the exact-string match failed in 3
   of 4 runs, not looked into. `exec`, not the app-server Koloft runs.
-- **The app-server Koloft runs takes a `-c developer_instructions=` of about 24 KB whole.**
+- **The app-server Koloft runs takes a `-c developer_instructions=` of about 30 KB whole.**
   2026-11-20, Codex CLI 0.169.0 (Homebrew, macOS), `codex app-server --stdio` as Koloft
   starts it locally, with a scratch `CODEX_HOME` and `HOME`, a `model_providers` entry
   pointing at a local stand-in Responses server that saved each request body, and a
@@ -6603,4 +6603,4 @@ With "stop and ask" taken out, N1 was 0/3. With "nobody is there to answer" take
 N7 was 0/3. The five-sentence form (the Claude Code ledger §41) gave N1 3/3 and N7 1/3.
 It asks in some runs with `request_user_input` and in others in plain words that end the turn.
 
-Koloft dependents: `THINK_FROM_THE_NEED` (`src/core/thinkFromTheNeed.ts`).
+Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).

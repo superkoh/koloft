@@ -7378,8 +7378,8 @@ The section first had five sentences. Each was taken out alone, 3 runs a cell:
 | "The goal is clear and the way is sound: do it, without asking." | N5, N6 6/6: deleted |
 
 The "With it" column is the section as shipped, without the two deleted sentences. A run
-cost about $0.14 at list price. The butler's role holds the same text; it was not run.
+cost about $0.14 at list price. The butler was not run, and its role does not hold the
+section.
 
-Koloft dependents: `THINK_FROM_THE_NEED` (`src/core/thinkFromTheNeed.ts`), in
-`SESSION_PROMPT` (`src/plugins/sessions/prompts/text.ts`) and the butler's role
-(`src/plugins/butler/prompts/text.ts`).
+Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
+(`src/plugins/sessions/prompts/text.ts`).

@@ -3288,4 +3288,4 @@ With "nobody is there to answer: do not stop" taken out and the rest left in, N7
 all three opened `ask_question` and changed nothing, though the task said nobody was
 there. With "a shorter or better way" taken out, N3 stayed 3/3.
 
-Koloft dependents: `THINK_FROM_THE_NEED` (`src/core/thinkFromTheNeed.ts`).
+Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
