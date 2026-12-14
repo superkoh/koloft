@@ -1451,7 +1451,7 @@ export function sessionVerb(
         ? overseer
         : openTarget({ ...caller.session, tabId: caller.tabId })
     return d.command(caller.tabId, into ?? me, text, (said) =>
-      deliverOrReport(caller, me, asItsAgentTakesIt(me.backend, `${FROM_KOLOFT}${said}`))
+      deliverOrReport(caller, me, `${FROM_KOLOFT}${said}`)
     )
   }
 
