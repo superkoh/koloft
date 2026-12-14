@@ -6604,3 +6604,42 @@ N7 was 0/3. The five-sentence form (the Claude Code ledger §41) gave N1 3/3 and
 It asks in some runs with `request_user_input` and in others in plain words that end the turn.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## 45. A tab's turn whose model is at capacity: an `error` with `willRetry: true` names it
+
+2026-12-14, codex-cli 0.177.3 (Homebrew cask, macOS 27.2), a Node client on a stdio
+`app-server` in a throwaway `CODEX_HOME` with an API-key login and `-c openai_base_url=…`
+pointed at a stand-in Responses server that answers each `response.create` on its WebSocket
+with the §43 shape (`{"type":"error","status":503,"error":{"code":"server_is_overloaded",
+"message":"Selected model is at capacity. Please try a different model.","headers":
+{"Retry-After":…}}}`); `thread/start` with `model: "gpt-6.3-astra"`, then one `turn/start`.
+One run per case.
+
+- **Each try the app-server waits out is told as an `error` of that thread and turn.**
+  `{"method":"error","params":{"error":{"message":"Reconnecting... 1/5","codexErrorInfo":
+  "serverOverloaded","additionalDetails":"Selected model is at capacity. Please try a
+  different model."},"willRetry":true,"threadId":…,"turnId":…}}`, 0.1 s after the request;
+  the thread stays `active` and nothing else comes for the wait (`Retry-After: 300`, watched
+  for 15 s).
+- **`codexErrorInfo` does not always say it; `additionalDetails` does.** With `Retry-After: 1`
+  the tries numbered `2/5` and `3/5` came with `codexErrorInfo: {"responseStreamDisconnected":
+  {"httpStatusCode":null}}` and the same capacity words in `additionalDetails`. In that run the
+  first failed try sent no `error` at all and the count started at `2/5`; why is not known.
+- **A try that then answers needs no clearing word.** After the retries the next request
+  answered: `item/started` of the `agentMessage`, then `idle` and `turn/completed`
+  `completed` with `error: null`, as a turn with no error ends. Nothing says the capacity is
+  over except that the turn moves on.
+- **The TUI draws the same words.** A real Codex tab in the 2026-12-14 test run, on
+  `gpt-6.3-astra` while it was at capacity, drew `◦ Reconnecting... 1/5 (2m …` where it
+  draws `Working`; its rollout held no error. Another stalled tab drew only `Working (2m
+  59s …)` and `⚠ 1 warning`, so not every stall seen that night showed this retry.
+- **The real service over the app-server: not caught yet.** 2026-12-14 13:21–13:57Z, every
+  `codex exec` probe and every app-server turn on `gpt-6.1-sol`, `gpt-6.3-astra`,
+  `gpt-6-luna`, `gpt-6.2-sol` and the default answered. That the real service's retry carries
+  the capacity words in `additionalDetails` is inferred from §43's `exec --json` line, which
+  prints `message (additionalDetails)`, and from the TUI line above.
+
+Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
+reads an `error` with `willRetry: true` whose `codexErrorInfo` or `additionalDetails` says
+the model is at capacity as the turn waiting on a busy model, and the turn's next item or
+its end as the wait being over.
