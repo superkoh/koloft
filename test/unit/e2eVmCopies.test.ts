@@ -67,6 +67,7 @@ describe('which copies in the test VM are removed when it has too little room', 
   it('never offers a copy that a live e2e run holds, from before its copy until its results are fetched, nor a folder above it', () => {
     expect(idle(['a', 'mine', 'b'], [], [`${FOLDER}/mine`])).toEqual([`${FOLDER}/a`, `${FOLDER}/b`])
     expect(idle(['a', 'feat'], [], [`${FOLDER}/feat/x`])).toEqual([`${FOLDER}/a`])
+    expect(idle(['issue-1', 'issue-14'], [], [`${FOLDER}/issue-14`])).toEqual([`${FOLDER}/issue-1`])
   })
 
   it('never offers a copy a process in the VM uses, even one whose name starts another', () => {
@@ -74,6 +75,5 @@ describe('which copies in the test VM are removed when it has too little room', 
     expect(idle(['issue-1', 'issue-14'], [`${FOLDER}/issue-1/node_modules/.bin/x`])).toEqual([
       `${FOLDER}/issue-14`
     ])
-    expect(idle(['issue-1', 'issue-14'], [], [`${FOLDER}/issue-14`])).toEqual([`${FOLDER}/issue-1`])
   })
 })
