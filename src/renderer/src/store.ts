@@ -53,6 +53,7 @@ import {
 import { inRoot } from './browseModel'
 import {
   activateTab as activateWbTab,
+  CHANGES_TAB_ID,
   closeTab as closeWbTab,
   cwdFallbackNotice,
   emptyTabSet,
@@ -1594,7 +1595,8 @@ export function consumeRestoreExit(ptyId: string): boolean {
 
 function revealFiles(tabId: string, view: FilesTab): void {
   const s = useStore.getState()
-  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, FILES_TAB_ID))
+  const pinned = view === 'changes' ? CHANGES_TAB_ID : FILES_TAB_ID
+  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, pinned))
   if (!s.workbenchOpen[tabId]) s.setWorkbenchOpen(tabId, true)
   useStore.setState((st) => ({
     filesReveal: {

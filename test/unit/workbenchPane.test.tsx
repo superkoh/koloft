@@ -145,6 +145,7 @@ const statesFor = (p: string) =>
   ({
     [`pty-${p}-a`]: {
       tabs: [
+        tab('changes', 'changes'),
         tab('files', 'files'),
         tab(`${p}-w1`, 'web', { url: `http://${p}.test/one` }),
         tab(`${p}-w2`, 'web', { url: `http://${p}.test/two` }),
@@ -152,16 +153,17 @@ const statesFor = (p: string) =>
         tab(`${p}-t1`, 'terminal', { cwd: '/repo' })
       ],
       activeId: 'files',
-      recency: ['files', `${p}-w1`, `${p}-w2`, `${p}-f1`, `${p}-t1`]
+      recency: ['changes', 'files', `${p}-w1`, `${p}-w2`, `${p}-f1`, `${p}-t1`]
     },
     [`pty-${p}-b`]: {
       tabs: [
+        tab('changes', 'changes'),
         tab('files', 'files'),
         tab(`${p}-t2`, 'terminal', { cwd: '/repo' }),
         tab(`${p}-w3`, 'web', { url: `http://${p}.test/three` })
       ],
       activeId: 'files',
-      recency: ['files', `${p}-t2`, `${p}-w3`]
+      recency: ['changes', 'files', `${p}-t2`, `${p}-w3`]
     }
   }) as unknown as WorkbenchPaneProps['states']
 

@@ -63,6 +63,7 @@ import { historyKey, loadHistory, remember, saveHistory } from '../browserHistor
 import { workspaceOfTab } from '../sessionRows'
 import { useStore } from '../store'
 import {
+  CHANGES_TAB_ID,
   FILES_TAB_ID,
   activateTab,
   categoryOfKind,
@@ -70,7 +71,9 @@ import {
   cycleTab,
   dialogHasLiveOwner,
   emptyTabSet,
+  isPinnedTab,
   lastUsedIn,
+  pinnedTabLastShown,
   mayDropForMemory,
   moveTab,
   navigateTab,
@@ -237,8 +240,17 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const [editTick, bumpEdit] = useReducer((n: number) => n + 1, 0)
   useEffect(() => subscribeDirty(bumpEdit), [])
 
-  const files = useFilesController(ownerTab, treeRoot)
+  const statesRef = useRef(states)
+  statesRef.current = states
+  const set = (ownerTab && states[ownerTab]) || NO_TABS
+  const activeTab = set.tabs.find((t) => t.id === set.activeId) ?? null
+  const activeKind = activeTab?.kind ?? 'changes'
+  const bodyKind = activeKind === 'changes' ? 'files' : activeKind
+  const pinnedShown = isPinnedTab(activeTab?.id) ? set.activeId : pinnedTabLastShown(set)
+  const filesView = pinnedShown === CHANGES_TAB_ID ? 'changes' : 'browse'
+  const files = useFilesController(ownerTab, treeRoot, filesView)
   const refreshFiles = files.refresh
+  const closeFilesMenu = files.setMenu
   const { git, numstat, base, head, rootMissing, watchDead, firstReadFailed, reread } =
     useGitChangeSet(treeRoot, visible, files.baseChoice, files.refreshNonce)
   const openWebHere = useRef<(url: string) => void>(() => {})
@@ -295,33 +307,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const [everLive, setEverLive] = useState<ReadonlySet<string>>(() => new Set())
   const [visited, setVisited] = useState<string[]>([])
 
-  const statesRef = useRef(states)
-  statesRef.current = states
-  const set = (ownerTab && states[ownerTab]) || NO_TABS
-  const activeTab = set.tabs.find((t) => t.id === set.activeId) ?? null
-  const activeKind = activeTab?.kind ?? 'files'
   const activeRuntime = activeTab ? (runtime[activeTab.id] ?? BLANK_RUNTIME) : BLANK_RUNTIME
   const activeCaps = (activeTab && caps[activeTab.id]) || NO_CAPS
   const editProbe = useEditProbe(activeKind === 'file' ? (activeTab?.path ?? null) : null)
   const sessionCold = !!ownerTab && !liveTabs.has(ownerTab)
   const ofWorkspace = isWorkspaceWorkbenchKey(ownerTab)
   const canTerminal = !sessionCold && !ofWorkspace
-  const category: WorkbenchCategory =
-    activeKind === 'files' && files.view === 'changes' ? 'changes' : categoryOfKind(activeKind)
-  const setFilesView = files.setView
-  const filesView = files.view
-  const filesViewAWebTabCameFrom = useRef<Record<string, typeof files.view>>({})
-  const lastShownInFiles = useRef<Record<string, string>>({})
-  const tabTheFilesViewWasLastSeenWith = useRef('')
-  useEffect(() => {
-    if (!ownerTab) return
-    const shownTab = `${ownerTab}\n${set.activeId}`
-    const filesViewHasCaughtUp = tabTheFilesViewWasLastSeenWith.current === shownTab
-    tabTheFilesViewWasLastSeenWith.current = shownTab
-    if (activeKind === 'file' || (filesViewHasCaughtUp && category === 'files')) {
-      lastShownInFiles.current[ownerTab] = set.activeId
-    }
-  })
+  const category = categoryOfKind(activeKind)
   useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
@@ -458,6 +450,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       const restore = id === shown.activeId ? () => {} : keepCaret()
       onUpdate(ownerTab, (prev) => activateTab(prev, id))
       restore()
+      if (isPinnedTab(id)) closeFilesMenu(null)
       const tab = shown.tabs.find((t) => t.id === id)
       if (!tab) return
       if (tab.kind === 'file') {
@@ -469,23 +462,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       if (tab.url && !els.current.has(id)) applyLive(id, tab.url)
       else makeLive(id)
     },
-    [ownerTab, sessionCold, onUpdate, applyLive, makeLive, keepCaret]
-  )
-
-  const activateShown = useCallback(
-    (id: string): void => {
-      if (id === FILES_TAB_ID) {
-        setFilesView('browse')
-        if (ownerTab) lastShownInFiles.current[ownerTab] = FILES_TAB_ID
-      }
-      activate(id)
-    },
-    [ownerTab, activate, setFilesView]
+    [ownerTab, sessionCold, onUpdate, applyLive, makeLive, keepCaret, closeFilesMenu]
   )
 
   const closeNow = useCallback(
     (id: string): void => {
-      if (!ownerTab || id === FILES_TAB_ID) return
+      if (!ownerTab || isPinnedTab(id)) return
       endEdit(ownerTab, id)
       setEditing((prev) => (id in prev ? { ...prev, [id]: false } : prev))
       const box: { before: WorkbenchTabSet | null; after: WorkbenchTabSet | null } = {
@@ -509,11 +491,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       } else if (promoted?.kind === 'web' && promoted.url && !sessionCold) {
         if (els.current.has(promoted.id)) makeLive(promoted.id)
         else if (visible) applyLive(promoted.id, promoted.url)
-      } else if (
-        promoted?.kind === 'files' &&
-        before.tabs.find((t) => t.id === id)?.kind === 'file'
-      ) {
-        setFilesView('browse')
+      } else if (promoted?.id === FILES_TAB_ID) {
+        closeFilesMenu(null)
       }
       setLive((prev) => prev.filter((x) => x !== id))
       unstage(id)
@@ -528,13 +507,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       makeLive,
       keepCaret,
       unstage,
-      setFilesView
+      closeFilesMenu
     ]
   )
 
   const close = useCallback(
     (id: string): void => {
-      if (!ownerTab || id === FILES_TAB_ID) return
+      if (!ownerTab || isPinnedTab(id)) return
       if (statesRef.current[ownerTab]?.tabs.find((t) => t.id === id)?.kind === 'terminal') {
         useStore.getState().closeTerminalTab(id)
         closeNow(id)
@@ -755,22 +734,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const showCategory = useCallback(
     (next: WorkbenchCategory): string | null => {
       if (!ownerTab) return null
-      const shown = statesRef.current[ownerTab] ?? NO_TABS
-      if (next === 'changes' || next === 'files') {
-        const last = next === 'files' ? lastShownInFiles.current[ownerTab] : undefined
-        const id = last && shown.tabs.some((t) => t.id === last) ? last : FILES_TAB_ID
-        if (id === FILES_TAB_ID) setFilesView(next === 'changes' ? 'changes' : 'browse')
-        activate(id)
-        return id
-      }
-      const id = lastUsedIn(shown, next)
+      const id = lastUsedIn(statesRef.current[ownerTab] ?? NO_TABS, next)
       if (id) activate(id)
       else if (!useStore.getState().workbenchFetched[ownerTab]) return null
       else if (next === 'web') newWebTab()
       else if (canTerminal) useStore.getState().openTerminalTab(ownerTab, true)
       return id ?? null
     },
-    [ownerTab, canTerminal, setFilesView, activate, newWebTab]
+    [ownerTab, canTerminal, activate, newWebTab]
   )
 
   const enterCategory = useCallback(
@@ -1021,7 +992,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       setFindFocusTick((t) => t + 1)
       return
     }
-    if (activeKind === 'files') {
+    if (bodyKind === 'files') {
       setFindOpen(true)
       setFindFocusTick((t) => t + 1)
       return
@@ -1029,7 +1000,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (!activeCaps.canFind) return
     setFindOpen(true)
     setFindFocusTick((t) => t + 1)
-  }, [activeKind, activeTab, editing, activeCaps.canFind])
+  }, [activeKind, bodyKind, activeTab, editing, activeCaps.canFind])
 
   const saveActive = useCallback((): void => {
     if (!ownerTab || !activeTab) return
@@ -1150,9 +1121,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         break
       case 'cycle-next':
       case 'cycle-prev': {
-        if (category === 'changes') break
         const next = cycleTab(set, command.id === 'cycle-next' ? 1 : -1)
-        if (next.activeId !== set.activeId) activateShown(next.activeId)
+        if (next.activeId !== set.activeId) activate(next.activeId)
         break
       }
       case 'escape':
@@ -1185,7 +1155,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     saveActive,
     escape,
     activate,
-    activateShown,
     files,
     onUpdate
   ])
@@ -1380,7 +1349,10 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     else bodies.current.delete(tabId)
   }, [])
   const reportFilesBody = useCallback(
-    (el: HTMLElement | null): void => reportBody(FILES_TAB_ID, el),
+    (el: HTMLElement | null): void => {
+      reportBody(CHANGES_TAB_ID, el)
+      reportBody(FILES_TAB_ID, el)
+    },
     [reportBody]
   )
   const openWebFromFiles = useCallback(
@@ -1392,16 +1364,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           kind: 'web',
           url: decision.target,
           source: 'user',
-          sourceTabId: FILES_TAB_ID,
+          sourceTabId: pinnedShown,
           sourcePath: path
         },
-        (r) => {
-          filesViewAWebTabCameFrom.current[r.tabId] = filesView
-          applyLive(r.tabId, decision.target)
-        }
+        (r) => applyLive(r.tabId, decision.target)
       )
     },
-    [openHere, applyLive, filesView]
+    [openHere, applyLive, pinnedShown]
   )
   const splitToFileTab = useCallback(
     (path: string, view: ArtifactView, scrollTop: number): void => {
@@ -1588,7 +1557,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       ref={rootRef}
       className={'wb-panel' + (full ? ' full' : '') + (pageFullscreen ? ' pagefull' : '')}
       data-surface={visible ? 'workbench' : undefined}
-      data-kind={activeKind}
+      data-kind={bodyKind}
       data-category={category}
       tabIndex={-1}
       /* PLATFORM§9 */
@@ -1616,7 +1585,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
             dirtyIds={dirtyIds}
             audio={audio}
             driving={agentDrivesAPage}
-            onActivate={activateShown}
+            onActivate={activate}
             onClose={close}
             onToggleMute={toggleMute}
             onMove={moveTabTo}
@@ -1666,11 +1635,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                     <button
                       title="Back to source"
                       onClick={() => {
-                        const cameFrom = activeTab && filesViewAWebTabCameFrom.current[activeTab.id]
-                        if (backlink === FILES_TAB_ID && cameFrom) setFilesView(cameFrom)
                         activate(backlink)
                         const from = activeTab?.sourcePath
-                        if (backlink === FILES_TAB_ID && from) {
+                        if (isPinnedTab(backlink) && from) {
                           files.scrollToFile(relOf(from, treeRoot))
                         }
                       }}
@@ -1847,7 +1814,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
 
           <div
             className="wb-host"
-            style={{ visibility: activeKind === 'files' ? undefined : 'hidden' }}
+            style={{ visibility: bodyKind === 'files' ? undefined : 'hidden' }}
           >
             <FilesBody
               c={files}
@@ -1859,13 +1826,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
               base={base}
               firstReadFailed={firstReadFailed}
               onReread={reread}
-              active={visible && activeKind === 'files'}
+              active={visible && bodyKind === 'files'}
               onBody={reportFilesBody}
               onOpenWeb={openWebFromFiles}
               onSplit={splitToFileTab}
               onEdit={openForEdit}
               onZoomImage={setZoom}
-              zoom={activeKind === 'files' ? zoom : null}
+              zoom={bodyKind === 'files' ? zoom : null}
               onCloseZoom={closeZoom}
               commentTo={commentTo}
             />
