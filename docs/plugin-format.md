@@ -1056,10 +1056,11 @@ export const start: PluginStart<
   `buildOldThreads`, `buildButlerTyping`, `buildAskButtons`, `buildSecretCards`,
   `buildInstructionCards`, `buildInteractions` and `buildDiscordRelay`. A builder fills in
   itself the deps that name Discord's own code (the link's events, where a room's message
-  goes, whether a card is wanted, which card a button press is for). The app's own code
-  reads five of those parts once built through a `MadeLater` getter each, which answers
-  `null` before then: `discordBinding`, `discordRelay`, `discordRooms`, `awayRooms` and
-  `instructionCards`; it keeps no copy of its own. It also gives back `startDiscord`, which
+  goes, whether a card is wanted, which card a button press is for). The app's code
+  outside its ready block reads five of those parts through a `MadeLater` getter each,
+  which answers `null` until the part is built: `discordBinding`, `discordRelay`,
+  `discordRooms`, `awayRooms` and `instructionCards`; the ready block itself uses what
+  each builder returns. It also gives back `startDiscord`, which
   the app calls once its parts are built, `followDiscordSwitch`, which it calls whenever
   the switches change, `discordOn`, `discordConnected`, `commandIntoButler`,
   `roomNoteOfKey` and `withoutTheRelayTag` for the app's own code, and the page-picture
