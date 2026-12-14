@@ -44,6 +44,7 @@ import {
   type Destination,
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
+import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
@@ -1940,5 +1941,38 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
       '⚠ Turn failed: API Error: Request rejected (429)',
       'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
     ])
+  })
+})
+
+describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
+  it('posts a buttonless card and ignores the bot message in both live onMessage and restart catchUp', async () => {
+    const botCardMessage: DiscordMessage = {
+      id: '9001',
+      channelId: CHANNEL,
+      authorId: 'bot-900',
+      bot: true,
+      content: '**Inbox · High** · Scheduled tasks',
+      attachments: []
+    }
+    const { relay, posts, sent } = setup({ lastMessageId: '9000' }, [botCardMessage])
+
+    await relay.card(
+      CHANNEL,
+      inboxHighCard(
+        {
+          sourceName: 'Scheduled tasks',
+          title: 'Scheduled task “Nightly report” could not start',
+          where: { workspace: 'koloft' }
+        },
+        'Assist'
+      )
+    )
+    expect(posts).toHaveLength(1)
+    expect(posts[0].text).toContain('**Inbox · High** · Scheduled tasks')
+
+    relay.onMessage(botCardMessage)
+    await relay.catchUp()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent).toEqual([])
   })
 })

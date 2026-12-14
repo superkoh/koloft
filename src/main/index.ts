@@ -66,7 +66,7 @@ import {
   loadLastRunPendingNudges,
   savePendingNudges
 } from './pendingNudgesFile'
-import { route, dockBadgeText, notificationTitle } from './notifyRouter'
+import { route, routeHighInboxCard, dockBadgeTextFor, notificationTitle } from './notifyRouter'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
@@ -1076,9 +1076,16 @@ const osOutletsSeenByTests: OsOutletsSeenByTests = {
 ;(globalThis as { __koloftOsOutlets?: OsOutletsSeenByTests }).__koloftOsOutlets =
   osOutletsSeenByTests
 
-function updateDockBadge(pending: AttentionEvent[]): void {
+let openHighInboxCount = (): number => 0
+let focusInboxCard = (_cardId: string): boolean => false
+let hasDiscordButlerChannel = (): boolean => false
+let postDiscordInboxHighCard: (
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+) => Promise<void> = async () => {}
+
+function updateDockBadge(pending: AttentionEvent[] = attention.list()): void {
   if (process.platform !== 'darwin') return
-  const text = dockBadgeText(sessionsAskingTheOwner(pending).length, loadSettings().dockBadge)
+  const text = dockBadgeTextFor(pending, openHighInboxCount(), loadSettings().dockBadge)
   if (OFF_SCREEN_TEST) osOutletsSeenByTests.dockBadge = text
   else app.dock?.setBadge(text)
 }
@@ -1139,8 +1146,25 @@ interface OsNotification {
   on(event: 'click', listener: () => void): unknown
 }
 
+let pendingInboxFocusCardId: string | null = null
+
+function focusInboxCardFromNotification(cardId: string): void {
+  const win = mainWindow
+  if (win && !win.isDestroyed()) {
+    showMainWindow(win)
+    win.focus()
+    app.focus({ steal: true })
+    focusInboxCard(cardId)
+    return
+  }
+  pendingInboxFocusCardId = cardId
+  createWindow()
+  app.focus({ steal: true })
+}
+
 // PLATFORM§4
 const osNotifications = new Map<string, OsNotification>()
+const osCardNotifications = new Map<string, OsNotification>()
 
 function withdrawOsNotification(tabId: string): void {
   const n = osNotifications.get(tabId)
@@ -1148,6 +1172,22 @@ function withdrawOsNotification(tabId: string): void {
   try {
     n?.close()
   } catch {}
+}
+
+function withdrawCardOsNotification(cardId: string): void {
+  const n = osCardNotifications.get(cardId)
+  osCardNotifications.delete(cardId)
+  try {
+    n?.close()
+  } catch {}
+}
+
+function retractStaleCardOsNotifications(
+  snapshot: Parameters<PluginStartDeps['inbox']['onChanged']>[0]
+): void {
+  const openIds = new Set(snapshot.cards.filter((c) => c.state === 'needs-you').map((c) => c.id))
+  for (const cardId of osCardNotifications.keys())
+    if (!openIds.has(cardId)) withdrawCardOsNotification(cardId)
 }
 
 function retractStaleOsNotifications(pending: AttentionEvent[]): void {
@@ -1171,12 +1211,17 @@ function osNotificationText(event: AttentionEvent): { title: string; body: strin
   }
 }
 
+const openTestNotifications: NotificationSeenByTests[] = []
+
 class NotificationSeenByTests implements OsNotification {
-  constructor(private readonly text: { title: string; body: string }) {}
+  private readonly clickListeners: (() => void)[] = []
+
+  constructor(readonly text: { title: string; body: string }) {}
 
   show(): void {
     osOutletsSeenByTests.notifications.push(this.text)
     osOutletsSeenByTests.inNotificationCenter.push(this.text)
+    openTestNotifications.push(this)
   }
 
   // PLATFORM§4
@@ -1184,16 +1229,58 @@ class NotificationSeenByTests implements OsNotification {
     osOutletsSeenByTests.inNotificationCenter = osOutletsSeenByTests.inNotificationCenter.filter(
       (t) => t !== this.text
     )
+    const idx = openTestNotifications.indexOf(this)
+    if (idx >= 0) openTestNotifications.splice(idx, 1)
   }
 
-  on(): this {
+  on(event: 'click', listener: () => void): this {
+    if (event === 'click') this.clickListeners.push(listener)
     return this
+  }
+
+  click(): void {
+    this.close()
+    for (const listener of [...this.clickListeners]) listener()
+  }
+}
+
+if (OFF_SCREEN_TEST) {
+  ;(
+    globalThis as { __koloftClickOsNotification?: (title: string) => boolean }
+  ).__koloftClickOsNotification = (title: string): boolean => {
+    for (let i = openTestNotifications.length - 1; i >= 0; i--) {
+      if (openTestNotifications[i].text.title === title) {
+        openTestNotifications[i].click()
+        return true
+      }
+    }
+    return false
   }
 }
 
 function osNotification(text: { title: string; body: string }): OsNotification | null {
   if (OFF_SCREEN_TEST) return new NotificationSeenByTests(text)
   return Notification.isSupported() ? new Notification(text) : null
+}
+
+function formatHighCardBody(
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+): string {
+  return [notice.sourceName, ...Object.values(notice.where).filter(Boolean)].join(' · ')
+}
+
+function showHighCardOsNotification(
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+): void {
+  const n = osNotification({ title: notice.title, body: formatHighCardBody(notice) })
+  if (!n) return
+  n.on('click', () => {
+    osCardNotifications.delete(notice.cardId)
+    focusInboxCardFromNotification(notice.cardId)
+  })
+  withdrawCardOsNotification(notice.cardId)
+  osCardNotifications.set(notice.cardId, n)
+  n.show()
 }
 
 function showOsNotification(event: AttentionEvent): void {
@@ -1962,7 +2049,15 @@ const inboxDeps: PluginStartDeps['inbox'] = {
     const bound = sessionOfTab(started.sessionRef)?.sessionId
     return bound ? { ...started, sessionRef: bound } : started
   },
-  notifyHighCard: () => {},
+  notifyHighCard: (notice) => {
+    const decision = routeHighInboxCard(windowFocused(), ownerAway(), hasDiscordButlerChannel())
+    if (decision.os) showHighCardOsNotification(notice)
+    if (decision.discord) void postDiscordInboxHighCard(notice)
+  },
+  onChanged: (snapshot) => {
+    retractStaleCardOsNotifications(snapshot)
+    updateDockBadge()
+  },
   quitting: () => quitCommitted,
   toast: (text) => sendToRenderer(CH.toast.show, text)
 }
@@ -3330,6 +3425,7 @@ app.whenReady().then(() => {
     failedTurn: (tabId) => runtime.failedTurn(tabId),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
+    inbox: inboxService,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) =>
       endpointAccountThatSetsAModel(
@@ -4810,6 +4906,11 @@ function registerIpc(): void {
     }
     const activeAsleep = restoreOpenTabs()
     cronRunner?.onRendererReady()
+    if (pendingInboxFocusCardId) {
+      const cardId = pendingInboxFocusCardId
+      pendingInboxFocusCardId = null
+      queueMicrotask(() => focusInboxCard(cardId))
+    }
     const active = activeAsleep ?? activeTabBeforeReload
     activeTabBeforeReload = null
     if (process.env.KOLOFT_TEST_NO_ADOPT === '1') {
@@ -5531,7 +5632,15 @@ const {
   sessionsChangedIn
 } = startedPlugins.sessions
 const { TODO_NEWS } = startedPlugins.todo
-const { service: inboxService, rekeySessionLink, flushInbox } = startedPlugins.inbox
+const {
+  service: inboxService,
+  rekeySessionLink,
+  openHighCount,
+  focusCard,
+  flushInbox
+} = startedPlugins.inbox
+openHighInboxCount = openHighCount
+focusInboxCard = focusCard
 startedPlugins.sessions.connectInbox(inboxService)
 const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugins['scheduled-tasks']
 const {
@@ -5563,6 +5672,8 @@ const {
   startDiscord,
   followDiscordSwitch,
   discordConnected,
+  hasButlerChannel,
+  postInboxHighCard,
   commandIntoButler,
   roomNoteOfKey,
   withoutTheRelayTag,
@@ -5571,6 +5682,8 @@ const {
   onShotPageGone,
   shootHtml
 } = startedPlugins.discord
+hasDiscordButlerChannel = hasButlerChannel
+postDiscordInboxHighCard = postInboxHighCard
 const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
   start({
     userData: app.getPath('userData'),

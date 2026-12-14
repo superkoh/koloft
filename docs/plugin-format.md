@@ -93,7 +93,7 @@ slot, of UI parts in one place, of listeners to one moment, and of Assist jobs.
 | `workbench` | Workbench | yes | — |
 | `browser-control` | Browser control | yes | `workbench` |
 | `butler` | Butler | yes | `sessions` |
-| `scheduled-tasks` | Scheduled tasks | yes | `sessions` |
+| `scheduled-tasks` | Scheduled tasks | yes | `sessions`, `inbox` |
 | `github` | GitHub | no | `sessions` |
 | `discord` | Discord | no | `butler` |
 | `todo` | Todo | no | `sessions`, `butler`, `github` |

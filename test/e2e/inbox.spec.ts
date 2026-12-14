@@ -1,8 +1,17 @@
 import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
-import { test, expect, launchApp, ownerWatchesTheWindow, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  clickOsNotification,
+  launchApp,
+  osOutlets,
+  ownerWatchesTheWindow,
+  quitAndClose
+} from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
+import { startFakeDiscord } from './helpers/fakeDiscord'
 import { codexCalls } from './helpers/codex'
 import {
   centerTerm,
@@ -11,6 +20,7 @@ import {
   startSessionIn,
   terminalText,
   waitBooted,
+  waitConductorStarted,
   waitForCalls,
   wsRows
 } from './helpers/p1'
@@ -489,5 +499,258 @@ test('migrates a v1 inbox.json to v2 on launch: drops legacy session-signal and 
     )
   } finally {
     await quitAndClose(app)
+  }
+})
+
+test('High card notifications route by focus, click opens and focuses the exact card, Dock badge counts only open High cards, and dismissing retracts stale notifications', async ({
+  app,
+  page,
+  env
+}) => {
+  await waitBooted(page)
+  await startSessionIn(page, 'ws-a')
+  const row = wsRows(page, 'ws-a').first()
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })
+  const tabId = (await row.getAttribute('data-tab-id')) as string
+
+  await runIn(
+    page,
+    centerTerm(page),
+    `/koloft inbox post norm-1 -- '{"title":"Routine update","level":"normal"}'`
+  )
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+    .toContain('Added card norm-1.')
+  expect((await osOutlets(app)).notifications.some((n) => n.title === 'Routine update')).toBe(false)
+  expect((await osOutlets(app)).dockBadge).toBe('')
+
+  await runIn(
+    page,
+    centerTerm(page),
+    `/koloft inbox post high-1 -- '{"title":"First urgent item","level":"high"}'`
+  )
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+    .toContain('Added card high-1.')
+
+  await runIn(
+    page,
+    centerTerm(page),
+    `/koloft inbox post high-2 -- '{"title":"Second urgent item","level":"high"}'`
+  )
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+    .toContain('Added card high-2.')
+
+  await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('2')
+  const outletsAfterTwo = await osOutlets(app)
+  expect(
+    outletsAfterTwo.notifications.some(
+      (n) => n.title === 'Second urgent item' && n.body === 'Koloft · ws-a'
+    )
+  ).toBe(true)
+
+  expect(await page.locator('.inbox-page').count()).toBe(0)
+  expect(await clickOsNotification(app, 'Second urgent item')).toBe(true)
+  await expect(page.locator('.inbox-page')).toBeVisible({ timeout: 10_000 })
+  await expect(inboxCard(page, 'Second urgent item')).toHaveClass(/\bfocus\b/, { timeout: 10_000 })
+
+  await inboxCard(page, 'First urgent item').locator('.ibx-dismiss').click()
+  await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('1')
+  expect(
+    (await osOutlets(app)).inNotificationCenter.some((n) => n.title === 'First urgent item')
+  ).toBe(false)
+
+  await ownerWatchesTheWindow(app, env)
+  await page.locator('.ws-tab').first().click()
+  await expect(page.locator('.inbox-page')).toHaveCount(0)
+  const notifCountBeforeFocused = (await osOutlets(app)).notifications.length
+  await runIn(
+    page,
+    centerTerm(page),
+    `/koloft inbox post high-3 -- '{"title":"Focused urgent item","level":"high"}'`
+  )
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+    .toContain('Added card high-3.')
+  await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('2')
+  expect((await osOutlets(app)).notifications.length).toBe(notifCountBeforeFocused)
+})
+
+test('scheduled tasks post High failure cards (withdrawn on bind) and Normal missed cards that run once in a new session', async ({
+  env
+}) => {
+  test.setTimeout(150_000)
+  fs.mkdirSync(env.userData, { recursive: true })
+  const past = new Date(Date.now() - 3 * 60_000)
+  const missedHHMM = `${String(past.getHours()).padStart(2, '0')}:${String(past.getMinutes()).padStart(2, '0')}`
+  seedSettings(env, {
+    hintsOff: true,
+    sessionMethods: {
+      defaultBackend: 'claude',
+      enabled: { claude: false, codex: true, agy: false }
+    }
+  })
+  fs.writeFileSync(
+    path.join(env.userData, 'cron.json'),
+    JSON.stringify({
+      version: 1,
+      jobs: [
+        {
+          id: 'job-fail',
+          workspacePath: env.workspaces.a,
+          name: 'Nightly check',
+          task: 'Run nightly checks',
+          backend: 'claude',
+          schedule: { kind: 'after', n: 1, unit: 'minutes' },
+          waitFrom: Date.now() - 5 * 60_000,
+          permission: 'same',
+          enabled: true,
+          createdAt: Date.now() - 10 * 60_000,
+          history: []
+        },
+        {
+          id: 'job-miss',
+          workspacePath: env.workspaces.a,
+          name: 'Morning sync',
+          task: 'Sync morning updates',
+          backend: 'claude',
+          schedule: { kind: 'daily', at: missedHHMM },
+          permission: 'same',
+          enabled: true,
+          createdAt: Date.now() - 24 * 60 * 60_000,
+          history: []
+        }
+      ]
+    })
+  )
+
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await openInbox(page)
+
+    const failCard = inboxCard(page, 'Scheduled task “Nightly check” could not start')
+    await expect(failCard).toBeVisible({ timeout: 30_000 })
+    await expect(failCard.locator('.ibx-lvp')).toHaveText('High')
+    const missCard = inboxCard(page, 'Missed scheduled task “Morning sync”')
+    await expect(missCard).toBeVisible({ timeout: 30_000 })
+    await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('1')
+    expect(
+      (await osOutlets(app)).notifications.some(
+        (n) =>
+          n.title === 'Scheduled task “Nightly check” could not start' &&
+          n.body === 'Scheduled tasks · ws-a'
+      )
+    ).toBe(true)
+
+    await page.evaluate(() =>
+      window.api.settings.set({
+        sessionMethods: {
+          defaultBackend: 'claude',
+          enabled: { claude: true, codex: true, agy: false }
+        }
+      })
+    )
+
+    await missCard.locator('.ibx-btn', { hasText: 'Run in a new session' }).click()
+    await waitForCalls(env, 1, NEW_SESSION_STARTS_MS)
+    await expect(missCard).toHaveCount(0)
+
+    await page.evaluate(() => window.api.cron.runNow('job-fail'))
+    await waitForCalls(env, 2, NEW_SESSION_STARTS_MS)
+    await expect(failCard).toHaveCount(0, { timeout: 20_000 })
+    await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('')
+    expect(
+      (await osOutlets(app)).inNotificationCenter.some(
+        (n) => n.title === 'Scheduled task “Nightly check” could not start'
+      )
+    ).toBe(false)
+
+    await showDone(page)
+    await expect(
+      inboxCard(page, 'Scheduled task “Nightly check” could not start').locator('.ibx-dstat')
+    ).toContainText('Started')
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+test('when the owner is away, a High Inbox card posts a buttonless alert card to the Discord butler channel without waking the butler', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const CHANNEL = '222'
+  seedSettings(env, {
+    hintsOff: true,
+    assist: { backend: 'claude' },
+    discord: {
+      userId: '555',
+      userName: 'letian',
+      channel: { guildId: '111', channelId: CHANNEL, name: 'koloft-all' }
+    }
+  })
+  const fake = await startFakeDiscord(env)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await expect.poll(() => fake.identifies, { timeout: 20_000 }).toBe(1)
+    await waitConductorStarted(env, 60_000)
+
+    await startSessionIn(page, 'ws-a')
+    const row = wsRows(page, 'ws-a').first()
+    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })
+    const tabId = (await row.getAttribute('data-tab-id')) as string
+
+    await runIn(
+      page,
+      centerTerm(page),
+      `/koloft inbox post quiet-norm -- '{"title":"Low key update","level":"normal"}'`
+    )
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+      .toContain('Added card quiet-norm.')
+
+    await runIn(
+      page,
+      centerTerm(page),
+      `/koloft inbox post urgent-disc -- '{"title":"Deploy blocked on review","level":"high"}'`
+    )
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+      .toContain('Added card urgent-disc.')
+
+    await expect
+      .poll(
+        () =>
+          fake.posted.filter(
+            (p) =>
+              p.channelId === CHANNEL &&
+              p.card === true &&
+              p.content.includes('**Inbox · High** · Koloft')
+          ).length,
+        { timeout: 15_000 }
+      )
+      .toBe(1)
+
+    const alert = fake.posted.find(
+      (p) =>
+        p.channelId === CHANNEL &&
+        p.card === true &&
+        p.content.includes('**Inbox · High** · Koloft')
+    )!
+    expect(alert.buttons).toEqual([])
+    expect(alert.content).toContain('Deploy blocked on review')
+    expect(alert.content).toContain('ws-a')
+    expect(fake.posted.some((p) => p.content.includes('Low key update'))).toBe(false)
+
+    const postsCount = fake.posted.length
+    await page.waitForTimeout(2_000)
+    expect(fake.posted.length).toBe(postsCount)
+  } finally {
+    await quitAndClose(app)
+    await fake.close()
   }
 })
