@@ -296,7 +296,7 @@ export function tabEvictedNotice(title: string): string {
 const shellOpeningFor = new Set<string>()
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
-const watchedSessionEndedIn = new Map<string, string | null>()
+const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
   string,
   Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null }
@@ -390,14 +390,24 @@ export function keepWorkspacesOutOfTheList(claims: ClaimsWorkspace): void {
   claimsWorkspace = claims
 }
 
-function listedWorkspaceHolding(s: AppState, tabId: string): string | null {
-  const byRow = workspaceOfRow(s.workspaceRows, boundSessionId(s, tabId) ?? tabId)
-  if (byRow) return byRow
-  const tab = s.tabs.find((t) => t.id === tabId)
-  return (
-    (tab && rowOfTab({ workspaceRows: s.workspaceRows, claimedWorkspaces: [] }, tab)?.wsPath) ??
-    null
-  )
+const workspaceLastHolding = new Map<string, string>()
+const workspacesBeingRemoved = new Set<string>()
+
+export function removeWorkspaceForGood(path: string): Promise<void> {
+  workspacesBeingRemoved.add(path)
+  return window.api.workspace.removeConfirmed(path)
+}
+
+function workspaceByRowOf(s: AppState, tabId: string): string | null {
+  const rowId = boundSessionId(s, tabId) ?? lastSessionId.get(tabId) ?? tabId
+  return workspaceOfRow(everyWorkspaceRows(s), rowId)
+}
+
+function noteWhereTabsAre(s: AppState): void {
+  for (const t of s.tabs) {
+    const at = workspaceByRowOf(s, t.id)
+    if (at) workspaceLastHolding.set(t.id, at)
+  }
 }
 
 function workspaceToLandOn(s: AppState, tabId: string): string | null {
@@ -405,17 +415,18 @@ function workspaceToLandOn(s: AppState, tabId: string): string | null {
   const watched =
     s.activeTabId === tabId &&
     !s.centrePage &&
+    !s.resumeLaunch &&
     (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
     !!(leaving?.sessionId || lastSessionId.get(tabId))
-  if (!watched) return null
+  if (!watched || !leaving) return null
+  const agent = tabAsItsAgent(leaving)
   const wsPath =
-    leaving?.ended?.wsPath ??
-    (watchedSessionEndedIn.has(tabId)
-      ? watchedSessionEndedIn.get(tabId)
-      : listedWorkspaceHolding(s, tabId))
-  return s.workspaceRows.some((w) => w.workspace.path === wsPath && !w.workspace.missing)
-    ? (wsPath ?? null)
-    : null
+    leaving.ended?.wsPath ??
+    workspaceByRowOf(s, tabId) ??
+    workspaceLastHolding.get(tabId) ??
+    (agent && rowOfTab(s, agent)?.wsPath)
+  const listed = s.workspaceRows.some((w) => w.workspace.path === wsPath && !w.workspace.missing)
+  return wsPath && listed && !workspacesBeingRemoved.has(wsPath) ? wsPath : null
 }
 
 function samePersistedTabs(a: WorkbenchTabSet, b: WorkbenchTabSet): boolean {
@@ -514,6 +525,7 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
+  workspaceLastHolding.delete(oldId)
   agentBeforeSessionEnded.delete(oldId)
   if (sessionId !== undefined) lastSessionId.set(newId, sessionId)
 }
@@ -847,6 +859,7 @@ export const useStore = create<AppState>((set, get) => ({
       everBoundSession.delete(id)
       lastSessionId.delete(id)
       watchedSessionEndedIn.delete(id)
+      workspaceLastHolding.delete(id)
       agentBeforeSessionEnded.delete(id)
       workbenchParked.delete(id)
       const tabs = s.tabs.filter((t) => t.id !== id)
@@ -1107,7 +1120,7 @@ export const useStore = create<AppState>((set, get) => ({
           changed = true
           if (t.id === s.activeTabId) {
             activeReverted = true
-            watchedSessionEndedIn.set(t.id, listedWorkspaceHolding(s, t.id))
+            watchedSessionEndedIn.add(t.id)
           }
           agentBeforeSessionEnded.set(t.id, {
             kind: t.kind,
@@ -1186,6 +1199,9 @@ export const useStore = create<AppState>((set, get) => ({
       endEditsOf(k)
       workbenchParked.delete(k)
     }
+    noteWhereTabsAre(s)
+    for (const p of workspacesBeingRemoved)
+      if (!all.some((w) => w.workspace.path === p)) workspacesBeingRemoved.delete(p)
     set((s) => {
       const claimed = new Set(all.filter(claimsWorkspace))
       const workspaceRows = keepUnchangedWorkspaces(

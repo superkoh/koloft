@@ -655,7 +655,7 @@ export async function landsOnTheButler(page: Page): Promise<void> {
   await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
 }
 
-export async function staysOnTheFolderPage(page: Page, wsName: string): Promise<void> {
+export async function showsTheFolderPage(page: Page, wsName: string): Promise<void> {
   await expect(page.locator('.w-empty .big')).toHaveText(wsName)
 }
 

@@ -14,7 +14,7 @@ import {
   processAlive,
   sendShortcut,
   snap,
-  staysOnTheFolderPage,
+  showsTheFolderPage,
   waitForCalls
 } from './helpers/p1'
 
@@ -149,7 +149,7 @@ test.describe('pending row: what a launch owns before Claude reports a session i
       killSession(call.pid, env)
       await closeKeptTab(page, page.locator('.ws .ws-tab'))
       await expect(page.locator('.ws .ws-tab')).toHaveCount(0, { timeout: 30_000 })
-      await staysOnTheFolderPage(page, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
     } finally {
       await app.close().catch(() => {})
     }

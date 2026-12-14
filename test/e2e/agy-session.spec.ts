@@ -58,7 +58,7 @@ import {
   sendALineErasedByCommandBackspaceThenAnother,
   sendTwoLinesJoinedByShiftEnter,
   startSessionIn,
-  staysOnTheFolderPage,
+  showsTheFolderPage,
   switchToRow,
   terminalText,
   termIds,
@@ -291,7 +291,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await page.keyboard.press('2')
 
       await expect(agyRows(page)).toHaveCount(0, { timeout: 30_000 })
-      await staysOnTheFolderPage(page, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
     } finally {
       await quitAndClose(app)
     }

@@ -33,7 +33,7 @@ import type { BackendId, BackgroundItem, HostId, MachineState, SessionRow } from
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
-import { useStore } from '../store'
+import { removeWorkspaceForGood, useStore } from '../store'
 import {
   askedBeforeItStopped,
   failedTurnLine,
@@ -1291,12 +1291,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       onCancel: () => {},
       onDiscard: () => {
         discardAll(dirty)
-        void window.api.workspace.removeConfirmed(path)
+        void removeWorkspaceForGood(path)
       },
       onSave: async () => {
         const ok = await saveAll(dirty)
         useStore.getState().setUnsavedPrompt(null)
-        if (ok) void window.api.workspace.removeConfirmed(path)
+        if (ok) void removeWorkspaceForGood(path)
       }
     })
   }
@@ -1522,7 +1522,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       discardAll(confirmRemove.dirty)
                       const p = confirmRemove.path
                       setConfirmRemove(null)
-                      void window.api.workspace.removeConfirmed(p)
+                      void removeWorkspaceForGood(p)
                     }}
                   >
                     {confirmRemove.dirty.length > 0 ? 'Discard & remove' : 'Close & remove'}
@@ -1537,7 +1537,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         void saveAll(dirty).then((ok) => {
                           setRemoving(false)
                           setConfirmRemove(null)
-                          if (ok) void window.api.workspace.removeConfirmed(p)
+                          if (ok) void removeWorkspaceForGood(p)
                         })
                       }}
                     >

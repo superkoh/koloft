@@ -105,7 +105,7 @@ import {
   settingsOnDisk,
   snap,
   startSessionIn,
-  staysOnTheFolderPage,
+  showsTheFolderPage,
   switchToRow,
   termIds,
   terminalText,
@@ -1215,7 +1215,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       )
       await closeKeptTab(page, wsRows(page, 'ws-a'))
       await expect.poll(() => termIds(page)).toHaveLength(0)
-      await staysOnTheFolderPage(page, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
       await page.waitForTimeout(CODEX_TRANSPORT_STOP_WORST_CASE_MS)
       expect(await pendingAttention(page)).toEqual([])
     } finally {
