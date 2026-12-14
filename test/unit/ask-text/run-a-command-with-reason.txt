@@ -6,11 +6,6 @@ the session row's small line: Wants to run: touch approved.txt
 Discord card: body: Claude asks to run: touch approved.txt
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: touch approved.txt
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -44,11 +39,6 @@ the session row's small line: Wants to run: touch approved.txt
 Discord card: body: Claude asks to run: touch approved.txt
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: touch approved.txt
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -83,11 +73,6 @@ the session row's small line: Wants to run: touch approved.txt
 Discord card: body: Codex asks to run: touch approved.txt (Write the probe file outside the sandbox)
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: touch approved.txt
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

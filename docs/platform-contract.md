@@ -2548,6 +2548,41 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
   ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
   E-SSH-E8.)
+- **Typed text sent into an `ssh -tt … tmux attach` whose line has gone silent is lost
+  once ssh gives up, or arrives late; text typed after ssh gave up waits in the Mac's
+  pty and reaches the next `ssh -tt`, with each Enter turned into a newline** —
+  measured with a stand-in for a remote tab's line, not the tab itself. The stand-in: a
+  pty on the Mac running `while :; do ssh -tt <Koloft's sshOptions> host 'tmux attach
+  -d -t s'; [ $? = 255 ] || exit; sleep 2; done`. Koloft's own line (`launchLine`) runs
+  the tab script, which attaches with `tmux -L koloft -u attach -d`, and prints escape
+  codes, `clear` and a notice before its `sleep 2`. The machine's pane ran `stty raw
+  -echo; cat -v > file`, so the file holds every byte the pane got. Printable markers,
+  some ending in `\r`, were typed at each moment:
+
+  | typed when | line cut by dropping packets (3 runs) | machine frozen (2 runs) |
+  |---|---|---|
+  | 3 s and 8 s after the cut, ssh still up | 5 of 6 never arrived; 1 (a 3 s one) arrived once, late, after the line came back with ssh already gone | none of 4 arrived |
+  | after ssh exited 255, during the `sleep 2` and the failed retries | arrived once each | arrived once each |
+  | while the next `ssh -tt` was connecting | arrived once | arrived once |
+
+  - In a fourth packet-drop run the line came back 20 s after the cut: the marker typed
+    3 s after the cut arrived once, and ssh never exited.
+  - ssh gave up 57–58 s after the cut. It sends a keepalive after each 15 s with nothing
+    received and quits at the fourth unanswered one, so about `ServerAliveInterval ×
+    (ServerAliveCountMax + 1)` = 60 s after the last byte it received, which came a
+    couple of seconds before the cut.
+  - A `\r` typed after ssh exited reached the pane as `\n`, every run: between two
+    `ssh -tt` the pty is back in cooked mode, whose `ICRNL` rewrites it as it is typed.
+    Control keys (Ctrl-C, Ctrl-D, Backspace), which cooked mode also acts on, were not
+    probed.
+  - No key arrived twice in any run.
+
+  "Dropping packets" is `docker network disconnect` of the machine from the network its
+  bastion reaches it on, then `connect` again (same IP); "frozen" is `docker pause` then
+  `unpause`. A bastion that froze, and a line cut on the Mac's own side, were not probed.
+  (2026-12-13, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image, a scratch Python pty
+  harness, not Koloft's own tab script.)
 
 ## §34 rsync
 

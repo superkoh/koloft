@@ -1,6 +1,13 @@
 import { BACKEND_LABEL, identityOf, sourceOf } from '@shared/sessionBackend'
-import { hasWorkbench, ipcErrorText, isSessionKind, resumeFailureMessage } from './agentUi'
+import {
+  hasWorkbench,
+  ipcErrorText,
+  isSessionKind,
+  resumeFailureMessage,
+  type SessionBackend
+} from './agentUi'
 import { create } from 'zustand'
+import { CARRY_ON } from '@core/sessionMessages'
 import type { InboxSnapshot } from '@shared/inbox'
 import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsks'
 import { DEFAULT_SETTINGS } from '@shared/settingsOps'
@@ -46,6 +53,7 @@ import {
 import { inRoot } from './browseModel'
 import {
   activateTab as activateWbTab,
+  CHANGES_TAB_ID,
   closeTab as closeWbTab,
   cwdFallbackNotice,
   emptyTabSet,
@@ -88,6 +96,8 @@ export interface TabEnded {
   note: string
   row: SessionRow
   wsPath: string
+  unexpected?: boolean
+  overseer?: true
 }
 
 export interface OpenFile {
@@ -200,7 +210,7 @@ interface AppState {
   setActive: (id: string) => void
   setTabTitle: (id: string, title: string) => void
   setTabAlive: (id: string, alive: boolean) => void
-  keepEndedTab: (id: string, note: string) => boolean
+  keepEndedTab: (id: string, note: string, unexpected?: boolean) => boolean
   setTabAsleep: (id: string) => void
 
   activateTab: (id: string) => void
@@ -277,7 +287,7 @@ interface AppState {
   focusPanelTerm: (ptyId: string) => void
 
   setPartShown: (part: string, on: boolean) => void
-  openTerminalTab: (tabId: string) => void
+  openTerminalTab: (tabId: string, unlessOneIsOpening?: boolean) => void
   adoptTerminalTab: (shell: ShellTabBack) => void
   closeTerminalTab: (ptyId: string) => void
   terminalExited: (ptyId: string) => boolean
@@ -293,12 +303,13 @@ export function tabEvictedNotice(title: string): string {
   return `Closed ${title} — ${KIND_TAB_CAP} tabs is this session's limit per kind`
 }
 
+const shellOpeningFor = new Set<string>()
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
 const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
   string,
-  Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null }
+  Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null; overseer?: true }
 >()
 const restarting = new Set<string>()
 const restartedPtys = new Set<string>()
@@ -381,17 +392,6 @@ export function tabAsItsAgent(tab: Tab | undefined): Tab | undefined {
     : tab
 }
 
-export interface LandingAfterClose {
-  isLandingTab: (s: AppState, tabId: string) => boolean
-  land: () => void
-}
-
-let landingAfterClose: LandingAfterClose | null = null
-
-export function landAfterClosingAWatchedSession(landing: LandingAfterClose): void {
-  landingAfterClose = landing
-}
-
 export type ClaimsWorkspace = (w: WorkspaceRows) => boolean
 
 let claimsWorkspace: ClaimsWorkspace = () => false
@@ -400,15 +400,45 @@ export function keepWorkspacesOutOfTheList(claims: ClaimsWorkspace): void {
   claimsWorkspace = claims
 }
 
-function watchedSessionLeaves(s: AppState, tabId: string): boolean {
+const workspaceLastHolding = new Map<string, string>()
+const workspacesBeingRemoved = new Set<string>()
+
+export function removeWorkspaceForGood(path: string): Promise<void> {
+  workspacesBeingRemoved.add(path)
+  return window.api.workspace.removeConfirmed(path).catch((e: unknown) => {
+    workspacesBeingRemoved.delete(path)
+    throw e
+  })
+}
+
+function workspaceByRowOf(s: AppState, tabId: string): string | null {
+  const rowId = boundSessionId(s, tabId) ?? lastSessionId.get(tabId) ?? tabId
+  return workspaceOfRow(everyWorkspaceRows(s), rowId)
+}
+
+function noteWhereTabsAre(s: AppState): void {
+  for (const t of s.tabs) {
+    const at = workspaceByRowOf(s, t.id)
+    if (at) workspaceLastHolding.set(t.id, at)
+  }
+}
+
+function workspaceToLandOn(s: AppState, tabId: string): string | null {
   const leaving = s.tabs.find((t) => t.id === tabId)
-  return (
-    !!landingAfterClose &&
+  const watched =
     s.activeTabId === tabId &&
+    !s.centrePage &&
     (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
-    !!(leaving?.sessionId || lastSessionId.get(tabId)) &&
-    !landingAfterClose.isLandingTab(s, tabId)
-  )
+    !!(leaving?.sessionId || lastSessionId.get(tabId))
+  if (!watched || !leaving) return null
+  const agent = tabAsItsAgent(leaving)
+  const wsPath =
+    leaving.ended?.wsPath ??
+    workspaceByRowOf(s, tabId) ??
+    workspaceLastHolding.get(tabId) ??
+    (agent && rowOfTab(s, agent)?.wsPath)
+  const listed = s.workspaceRows.some((w) => w.workspace.path === wsPath && !w.workspace.missing)
+  return wsPath && listed && !workspacesBeingRemoved.has(wsPath) ? wsPath : null
 }
 
 function samePersistedTabs(a: WorkbenchTabSet, b: WorkbenchTabSet): boolean {
@@ -507,6 +537,7 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
+  workspaceLastHolding.delete(oldId)
   agentBeforeSessionEnded.delete(oldId)
   if (sessionId !== undefined) lastSessionId.set(newId, sessionId)
 }
@@ -833,13 +864,14 @@ export const useStore = create<AppState>((set, get) => ({
     }))
   },
   removeTab: (id) => {
-    const toLand = watchedSessionLeaves(get(), id)
+    const landOn = workspaceToLandOn(get(), id)
     killTerminalsOf(id)
     endEditsOf(id)
     set((s) => {
       everBoundSession.delete(id)
       lastSessionId.delete(id)
       watchedSessionEndedIn.delete(id)
+      workspaceLastHolding.delete(id)
       agentBeforeSessionEnded.delete(id)
       workbenchParked.delete(id)
       const tabs = s.tabs.filter((t) => t.id !== id)
@@ -851,11 +883,17 @@ export const useStore = create<AppState>((set, get) => ({
           settingsOpen: s.settingsOpen || s.signIn.backToSettings
         }),
         tabs,
-        activeTabId,
+        ...(landOn
+          ? {
+              selectedWs: s.resumeLaunch ? null : landOn,
+              activeTabId: null,
+              lastWsPath: landOn,
+              workbenchFull: false
+            }
+          : { activeTabId }),
         ...workbenchStateDropped(s, [id])
       }
     })
-    if (toLand && !get().centrePage) landingAfterClose?.land()
   },
   closeTab: (id) => {
     restoreLaunches.delete(id)
@@ -875,7 +913,7 @@ export const useStore = create<AppState>((set, get) => ({
       if (!cur || cur.alive === alive || cur.asleep || cur.ended) return s
       return { tabs: s.tabs.map((t) => (t.id === id ? { ...t, alive } : t)) }
     }),
-  keepEndedTab: (id, note) => {
+  keepEndedTab: (id, note, unexpected) => {
     const s = get()
     const tab = tabAsItsAgent(s.tabs.find((t) => t.id === id))
     const sessionId = boundSessionId(s, id) ?? lastSessionId.get(id)
@@ -885,12 +923,25 @@ export const useStore = create<AppState>((set, get) => ({
         .find(({ row }) => row.id === id || row.id === sessionId) ??
       (tab && rowOfTab(s, tab))
     if (!at || !tab) return false
-    const openFile = agentBeforeSessionEnded.get(id)?.openFile
+    const before = agentBeforeSessionEnded.get(id)
+    const openFile = before?.openFile
+    const overseer = !!(s.sessions.find((x) => x.tabId === id)?.overseer || before?.overseer)
     agentBeforeSessionEnded.delete(id)
     set({
       tabs: s.tabs.map((t) =>
         t.id === id
-          ? { ...tab, alive: false, resuming: undefined, sessionId, ended: { note, ...at } }
+          ? {
+              ...tab,
+              alive: false,
+              resuming: undefined,
+              sessionId,
+              ended: {
+                note,
+                ...at,
+                ...(unexpected && { unexpected: true }),
+                ...(overseer && { overseer: true })
+              }
+            }
           : t
       ),
       ...(openFile && s.openFiles[id] === undefined
@@ -1016,8 +1067,9 @@ export const useStore = create<AppState>((set, get) => ({
           )
         }))
       }
+      const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
       void window.api.sessions
-        .resume({ sessionId: resumeId, cwd })
+        .resume({ sessionId: resumeId, cwd, ...(firstPrompt && { firstPrompt }) })
         .then((res) => {
           if (!res.ok) {
             const main =
@@ -1093,13 +1145,14 @@ export const useStore = create<AppState>((set, get) => ({
           changed = true
           if (t.id === s.activeTabId) {
             activeReverted = true
-            if (landingAfterClose && !landingAfterClose.isLandingTab(s, t.id))
-              watchedSessionEndedIn.add(t.id)
+            watchedSessionEndedIn.add(t.id)
           }
+          const prevSession = s.sessions.find((x) => x.tabId === t.id)
           agentBeforeSessionEnded.set(t.id, {
             kind: t.kind,
             title: t.title,
-            openFile: t.id === s.activeTabId ? s.openFiles[t.id] : undefined
+            openFile: t.id === s.activeTabId ? s.openFiles[t.id] : undefined,
+            ...(prevSession?.overseer && { overseer: true })
           })
           return { ...t, kind: 'shell' as TabKind, sessionId: undefined, title: 'Terminal' }
         }
@@ -1173,6 +1226,9 @@ export const useStore = create<AppState>((set, get) => ({
       endEditsOf(k)
       workbenchParked.delete(k)
     }
+    noteWhereTabsAre(s)
+    for (const p of workspacesBeingRemoved)
+      if (!all.some((w) => w.workspace.path === p)) workspacesBeingRemoved.delete(p)
     set((s) => {
       const claimed = new Set(all.filter(claimsWorkspace))
       const workspaceRows = keepUnchangedWorkspaces(
@@ -1337,8 +1393,9 @@ export const useStore = create<AppState>((set, get) => ({
       set({ partsShown: { ...get().partsShown, [part]: on } })
   },
 
-  openTerminalTab: (tabId) =>
+  openTerminalTab: (tabId, unlessOneIsOpening = false) =>
     whenWorkbenchFetched(tabId, () => {
+      if (unlessOneIsOpening && shellOpeningFor.has(tabId)) return
       const st = get()
       const base = st.workbench[tabId] ?? emptyTabSet()
       if (base.tabs.filter((t) => t.kind === 'terminal').length >= KIND_TAB_CAP) {
@@ -1351,6 +1408,7 @@ export const useStore = create<AppState>((set, get) => ({
         st.sessions.find((x) => x.tabId === tabId)?.treeRoot,
         undefined
       )
+      shellOpeningFor.add(tabId)
       void window.api.terminal
         .create({ kind: 'shell', cwd: cwd ?? window.api.home, util: true, ownerTabId: tabId })
         .then((res) => {
@@ -1381,6 +1439,7 @@ export const useStore = create<AppState>((set, get) => ({
           get().focusPanelTerm(res.id)
         })
         .catch(() => get().showToast(TERM_SPAWN_FAILED_NOTICE))
+        .finally(() => shellOpeningFor.delete(tabId))
     }),
 
   adoptTerminalTab: (shell) => {
@@ -1520,6 +1579,23 @@ export function consumeRestartExit(ptyId: string): boolean {
   return restartedPtys.delete(ptyId)
 }
 
+const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
+
+export async function launchAndAddTab(
+  launch: CreateTabOptions & { kind: SessionBackend }
+): Promise<void> {
+  const res = await window.api.terminal.create(launch)
+  if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
+  useStore.getState().addTab({
+    id: res.id,
+    kind: launch.kind,
+    title: launch.name || BACKEND_LABEL[launch.kind],
+    cwd: res.cwd,
+    alive: true,
+    launch: launchToStartAgain({ ...launch, worktree: res.worktree ?? launch.worktree }, res.cwd)
+  })
+}
+
 export function launchToStartAgain(launch: CreateTabOptions, landedIn: string): CreateTabOptions {
   const madeAWorktree =
     (launch.worktree !== undefined || launch.worktreeResourceId !== undefined) &&
@@ -1548,7 +1624,8 @@ export function consumeRestoreExit(ptyId: string): boolean {
 
 function revealFiles(tabId: string, view: FilesTab): void {
   const s = useStore.getState()
-  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, FILES_TAB_ID))
+  const pinned = view === 'changes' ? CHANGES_TAB_ID : FILES_TAB_ID
+  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, pinned))
   if (!s.workbenchOpen[tabId]) s.setWorkbenchOpen(tabId, true)
   useStore.setState((st) => ({
     filesReveal: {

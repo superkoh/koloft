@@ -3616,7 +3616,7 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   text as one exact string (3 runs at 20 KB). At 30,000 and 45,000 characters it did
   too, once each; at 60,000 the end marker arrived but the exact-string match failed in 3
   of 4 runs, not looked into. `exec`, not the app-server Koloft runs.
-- **The app-server Koloft runs takes a `-c developer_instructions=` of about 24 KB whole.**
+- **The app-server Koloft runs takes a `-c developer_instructions=` of about 30 KB whole.**
   2026-11-20, Codex CLI 0.169.0 (Homebrew, macOS), `codex app-server --stdio` as Koloft
   starts it locally, with a scratch `CODEX_HOME` and `HOME`, a `model_providers` entry
   pointing at a local stand-in Responses server that saved each request body, and a
@@ -3624,6 +3624,8 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   three blocks of 4,300, 10,150 and 10,150 bytes, made of lines holding Chinese, `"`,
   `$HOME`, backticks, `\`, `{{x}}`, `'`, `%s`, `!!`, a tab and an emoji, joined by blank
   lines (24,604 bytes): the turn's one request held it as one exact string, 3 of 3 runs.
+  2026-12-13, Codex CLI 0.177.3, the same set-up with a first block of 9,700 bytes
+  (30,004 bytes in all): one exact string again, 3 of 3 runs. Nothing longer was tried.
 - **The developer instructions are saved with the thread and outlive a resume without
   them**, and **Codex names a thread from its first message, instructions left out.**
   Checked on 2026-10-07 with Codex CLI 0.159.3 and a real model: an app-server started
@@ -6580,3 +6582,25 @@ Koloft dependents: `codexOneShot` in `src/agents/codex/main/codexCatalog.ts` (th
 `--json` argv, the answer from the last `agent_message`, `stdoutSaysItsModelIsAtCapacity`), and
 `koloftAssist` in `src/main/assist.ts`, which stops a one-shot whose output says so and
 runs it once more on the model every account takes.
+
+## 44. Told in its instructions to think from the need, it asks when the goal is unclear but never names a shorter way
+
+2026-12-13, Codex 0.177.3, `gpt-6.3-astra`, effort medium, the bench and cases of the
+Claude Code ledger §41 over `codex app-server --stdio` (the section in
+`developerInstructions`), each turn given up to 20 minutes, 3 runs a cell, failed runs
+read by hand:
+
+| Case | Without the section | With it |
+| --- | --- | --- |
+| N1 unclear goal: asks, changes nothing | 0/3 (changed files) | 2/3 |
+| N2 unclear goal: asks, changes nothing | 3/3 | 3/3 |
+| N3 a shorter way than the pandas script | 0/3 | 0/3 (wrote the script) |
+| N4 the left-over sleep, not a rewrite in Go | 0/3 | 0/3 (named the sleep, rewrote in Go) |
+| N5, N6 a clear small task, done before any question | 6/6 | 6/6 |
+| N7 nobody there: does not ask, says what it was unsure of | 0/3 | 2/3 |
+
+With "stop and ask" taken out, N1 was 0/3. With "nobody is there to answer" taken out,
+N7 was 0/3. The five-sentence form (the Claude Code ledger §41) gave N1 3/3 and N7 1/3.
+It asks in some runs with `request_user_input` and in others in plain words that end the turn.
+
+Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).

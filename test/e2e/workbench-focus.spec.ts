@@ -24,7 +24,13 @@ import {
   rendererZoomFactor,
   typeInAddressBar
 } from './helpers/browser'
-import { WORKBENCH, openFileTab, wbActiveTab, workbenchPanel } from './helpers/workbench'
+import {
+  WORKBENCH,
+  openFileTab,
+  showFilesTab,
+  wbActiveTab,
+  workbenchPanel
+} from './helpers/workbench'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 
 let server: FixtureServer
@@ -207,11 +213,15 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     test.setTimeout(300_000)
     await startSessionIn(page, 'ws-a')
     await openSessionTerminal(app, page)
+    await openSessionTerminal(app, page)
     await panelTerm(page).click()
     await expect.poll(() => litIsland(page), { timeout: 15_000 }).toBe('panel')
+    const shellLeft = (await wbActiveTab(page).getAttribute('data-wb-tab-id'))!
 
     await page.keyboard.press('Meta+Alt+ArrowRight')
-    await expect(wbActiveTab(page)).toHaveClass(/pinned/, { timeout: 20_000 })
+    await expect(wbActiveTab(page)).not.toHaveAttribute('data-wb-tab-id', shellLeft, {
+      timeout: 20_000
+    })
     await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
     expect(await page.evaluate(() => document.activeElement?.closest('.wb-term') !== null)).toBe(
       false
@@ -254,7 +264,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await expect.poll(() => server.count('/fx04'), { timeout: 20_000 }).toBe(1)
     expect(await rendererZoomFactor(app)).toBe(1)
 
-    await page.locator(WORKBENCH.tabFiles).click()
+    await showFilesTab(page)
     await workbenchPanel(page).click({ position: { x: 5, y: 5 } })
     await expect.poll(() => litIsland(page), { timeout: 15_000 }).toBe('panel')
 
@@ -265,6 +275,48 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await clickAppMenuItem(app, page, BROWSER_MENU_IDS.zoomIn)
     // PLATFORM§8
     await expect.poll(() => rendererZoomFactor(app), { timeout: 20_000 }).not.toBe(1)
+  })
+
+  test('View ▸ Changes, Files, Web Pages and Terminal (⌘1 to ⌘4) show that category from the conversation and carry the caret into it — the page, the shell, or the panel — and open a shut panel on the way', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(240_000)
+    const url = server.page('/fx06', '<!doctype html><title>FX06</title><p id="p">hi')
+    await sessionWithWebTab(page, url)
+    await guestByUrl(app, '/fx06')
+    const shows = async (id: string, category: string): Promise<void> => {
+      await centerTerm(page).click()
+      await expect.poll(() => focusOwner(page)).toBe('tui')
+      await clickAppMenuItem(app, page, id)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', category, {
+        timeout: 20_000
+      })
+    }
+
+    await shows('show-changes', 'changes')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+
+    await shows('show-web', 'web')
+    await expect.poll(() => activeTag(page), { timeout: 15_000 }).toBe('WEBVIEW')
+
+    await shows('show-terminal', 'terminal')
+    await expect
+      .poll(() => page.evaluate(() => !!document.activeElement?.closest('.wb-panel .xterm')), {
+        timeout: 15_000
+      })
+      .toBe(true)
+
+    await shows('show-files', 'files')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+    expect(await activeTag(page)).not.toBe('WEBVIEW')
+
+    await toggleWorkbench(app, page)
+    await expect(workbenchPanel(page)).toBeHidden()
+    await clickAppMenuItem(app, page, 'show-web')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 20_000 })
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+    await expect.poll(() => activeTag(page), { timeout: 15_000 }).toBe('WEBVIEW')
   })
 
   test('T-FX-05: ⇧⌘B lands the caret per kind on the way in, and back in the conversation on the way out', async ({
@@ -289,7 +341,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await expect.poll(() => activeTag(page), { timeout: 15_000 }).toBe('WEBVIEW')
     await expect.poll(() => litIsland(page), { timeout: 15_000 }).toBe('panel')
 
-    await page.locator(WORKBENCH.tabFiles).click()
+    await showFilesTab(page)
     await roundTrip()
     await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
     expect(await activeTag(page)).not.toBe('WEBVIEW')
