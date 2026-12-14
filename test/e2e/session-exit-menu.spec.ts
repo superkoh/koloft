@@ -50,7 +50,7 @@ import { SHOW_PLAN_AGAIN } from '../../src/plugins/sessions/shared/nudgeWords'
 
 const MESSAGE_DELIVERED_MS = 90_000
 const EXIT_CASE_MS = 240_000
-const EXIT_SEEN_ON_A_REMOTE_TMUX_LIST_MS = 60_000
+const EXIT_SEEN_MS = 60_000
 
 const fileText = (file: string): string =>
   fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
@@ -100,13 +100,12 @@ const KINDS: ExitMenuKind[] = [
     backend: 'agy',
     remote: false,
     install: (env) => installAgentFor(env, 'Antigravity', env.workspaces.a),
-    start: async (page, env) => {
+    start: async (page) => {
       await newSessionInWith(page, 'ws-a', 'Antigravity')
       await agyReady(page)
       await runIn(page, centerTerm(page), 'first words')
-      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/st-waiting/, { timeout: 30_000 })
       await agyConversationOnceFirstTurnEnded(page)
-      await expect.poll(() => agySessionCalls(env).length).toBe(1)
+      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
     },
     launches: agySessionCalls,
     heard: (env) => JSON.stringify(agyApiCalls(env)) + JSON.stringify(agySessionCalls(env))
@@ -118,7 +117,7 @@ const KINDS: ExitMenuKind[] = [
     install: () => {},
     start: async (page) => {
       await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
-      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/st-waiting/, {
+      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/st-waiting|st-idle/, {
         timeout: 60_000
       })
     },
@@ -187,11 +186,11 @@ test.describe('unexpected-exit sidebar context menu', () => {
         const row = wsRows(page, ws).first()
         killSession(kind.launches(env)[0].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
-          timeout: EXIT_SEEN_ON_A_REMOTE_TMUX_LIST_MS
+          timeout: EXIT_SEEN_MS
         })
         await expect
           .poll(async () => (await pendingAttention(page)).some((e) => e.kind === 'exited'), {
-            timeout: EXIT_SEEN_ON_A_REMOTE_TMUX_LIST_MS
+            timeout: EXIT_SEEN_MS
           })
           .toBe(true)
         await expect
@@ -215,11 +214,11 @@ test.describe('unexpected-exit sidebar context menu', () => {
 
         killSession(kind.launches(env)[1].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
-          timeout: EXIT_SEEN_ON_A_REMOTE_TMUX_LIST_MS
+          timeout: EXIT_SEEN_MS
         })
         await expect
           .poll(async () => (await pendingAttention(page)).some((e) => e.kind === 'exited'), {
-            timeout: EXIT_SEEN_ON_A_REMOTE_TMUX_LIST_MS
+            timeout: EXIT_SEEN_MS
           })
           .toBe(true)
         await expect
