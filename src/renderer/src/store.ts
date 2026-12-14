@@ -542,6 +542,7 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   window.api.tabs.moved(oldId, newId)
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
+  promptShownBeforeBind.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
   workspaceLastHolding.delete(oldId)
   agentBeforeSessionEnded.delete(oldId)

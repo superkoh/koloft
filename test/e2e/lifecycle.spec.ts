@@ -75,7 +75,6 @@ const ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS = 10_000
 const BIND_LATER_THAN_THE_QUIT_MS = 15_000
 const QUITS_WITHIN_MS = 30_000
 const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
-const ROOM_FOR_THE_PROMPT_STATE_AFTER_THE_BANNER_MS = 1500
 
 function openTabsOnDisk(env: E2EEnv): unknown {
   try {
@@ -788,7 +787,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
           if (kind.remote) await addRemoteWorkspace(page, env)
           await newSessionInWith(page, wsName, BACKEND_LABEL[kind.backend] as AgentName)
           await agyReady(page)
-          await page.waitForTimeout(ROOM_FOR_THE_PROMPT_STATE_AFTER_THE_BANNER_MS)
+          await page.waitForTimeout(ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS)
           expect(await aliveTabs(page)).toHaveLength(1)
 
           await sendShortcut(app, 'shortcut:close-tab')
