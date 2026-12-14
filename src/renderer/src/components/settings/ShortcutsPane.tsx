@@ -162,6 +162,7 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
           { where: 'Web pages', what: 'Opens a new web tab.' },
           { where: 'Terminal', what: 'Opens a shell.' },
           { where: 'Changes', what: 'Nothing.' },
+          { where: 'Dialog open', what: 'Nothing.' },
           { where: 'Elsewhere', what: 'Nothing.' }
         ]
       },

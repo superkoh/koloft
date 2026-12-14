@@ -7,7 +7,7 @@ import { AwayRooms, LOOKED_AGAIN_AFTER_MS, quoteOf, type AwayRoomsDeps } from '.
 import { DiscordBinding, type DiscordBindingDeps } from './binding'
 import { ButlerTyping, type ButlerTypingDeps } from './butlerTyping'
 import { AskButtons, type ButtonDeps } from './buttons'
-import { accentOf } from './cards'
+import { accentOf, inboxHighCard, type InboxHighCardAlert } from './cards'
 import { pushStatus, registerChannels, type ChannelDeps } from './channels'
 import { copyEachOpenedFile } from './copyOnOpen'
 import { registerDiscordCommand } from './discordVerb'
@@ -130,6 +130,8 @@ export const start: PluginStart<
     startDiscord(): Promise<void>
     followDiscordSwitch(): void
     discordConnected(): boolean
+    hasButlerChannel(): boolean
+    postInboxHighCard(notice: InboxHighCardAlert): Promise<void>
     commandIntoButler(text: string): string
     roomNoteOfKey(key: string): string | undefined
     withoutTheRelayTag: typeof withoutTheRelayTag
@@ -387,6 +389,20 @@ export const start: PluginStart<
     return commandInto(butlerDestination(), text)
   }
 
+  function butlerChannelId(): string | undefined {
+    return discordOn() && discordConnected && relay ? binding?.channel()?.channelId : undefined
+  }
+
+  function hasButlerChannel(): boolean {
+    return !!butlerChannelId()
+  }
+
+  async function postInboxHighCard(notice: InboxHighCardAlert): Promise<void> {
+    const channelId = butlerChannelId()
+    if (!channelId || !relay) return
+    await relay.card(channelId, inboxHighCard(notice, d.butlerName()))
+  }
+
   copyEachOpenedFile(moments, (o) => copyToPhone(o.tabId, o.target, o.view))
   giveEachStartedSessionARoom(moments, { ...d.rooms, roomFor: roomForNew })
   discordFollowsEachTurn(moments, {
@@ -562,6 +578,8 @@ export const start: PluginStart<
     startDiscord,
     followDiscordSwitch,
     discordConnected: () => discordConnected,
+    hasButlerChannel,
+    postInboxHighCard,
     commandIntoButler,
     roomNoteOfKey: (key) => {
       const room = discordOn() ? rooms?.ofKey(key) : undefined

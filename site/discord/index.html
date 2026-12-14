@@ -89,18 +89,20 @@
           phone too. It reaches your sessions for you: it starts them, reads them, sends them
           messages, and answers their questions the way you tell it to. Your other sessions stay off
           Discord until you want to work on one from your phone: then your butler opens a
-          <a href="#rooms">room just for that session</a>. One exception: while you are away, a
-          session with no room that needs a password, a code or a sign-in sends a 🔑 card to your
-          butler's channel (see <a href="#secrets">below</a>), one that needs you to click on a web
-          page sends a 👆 card (see <a href="#page-tap">robot checks</a>), and one that wants to
-          change your instructions sends a card you can agree to (see
+          <a href="#rooms">room just for that session</a>. While you are away, Koloft also opens a
+          room for a session with a question for you, or whose turn fails (see
+          <a href="#your-sessions">your sessions</a>). And while you are away, a session with no
+          room that needs a password, a code or a sign-in sends a 🔑 card to your butler's channel
+          (see <a href="#secrets">below</a>), one that needs you to click on a web page sends a 👆
+          card (see <a href="#page-tap">robot checks</a>), and one that wants to change your
+          instructions sends a card you can agree to (see
           <a href="#instructions-card">changes to your instructions</a>).
         </p>
 
         <pre
           class="ascii"
           role="img"
-          aria-label="Your phone runs the Discord app. It talks to Discord on the internet, where your private server has one channel for your butler, and under it a room for each session you take to your phone. Your Mac runs Koloft, signed in as your bot with its token. Messages in the channel go to your butler, which reaches your sessions; messages in a room go to that session."
+          aria-label="Your phone runs the Discord app. It talks to Discord on the internet, where your private server has one channel for your butler, and under it a room for each session you take to your phone, or that needs you while you are away. Your Mac runs Koloft, signed in as your bot with its token. Messages in the channel go to your butler, which reaches your sessions; messages in a room go to that session."
         >
 your phone
 +-----------------------------+
@@ -279,36 +281,55 @@ your Mac
           <code>koloft open</code> or <code>koloft diff</code> while you use Koloft waits too. If it
           then asks you something in that same turn, and that card goes to Discord, what it showed
           is sent first, then the card, if its question still waits. If the turn ends with no such
-          card, what it showed is never sent. Nor is what your butler shows while it answers
-          Koloft's quiet message about your sessions.
+          card, what it showed is never sent. Nor is what your butler shows while it answers a quiet
+          note from Koloft itself.
         </p>
 
         <h3 id="your-sessions">Your sessions</h3>
         <p>
-          A session in your folders does not post to Discord until it has a
-          <a href="#rooms">room</a>. When your butler hands a session work, Koloft hands the
-          session's reply back to the butler once its turn ends, and the butler tells you. A
-          question from a session with no room shows only at the Mac: ask your butler what it is
-          waiting on, and tell it what to pick or what to say. It reads the session's screen and
-          answers, or presses the keys, as you would at the Mac. See
+          Apart from the cases below, a session in your folders does not post to Discord until it
+          has a <a href="#rooms">room</a>. When your butler hands a session work, Koloft hands the
+          session's reply back to the butler once its turn ends, and the butler tells you. While you
+          use Koloft, a question from a session with no room shows only at the Mac: ask your butler
+          what it is waiting on, and tell it what to pick or what to say. It reads the session's
+          screen and answers, or presses the keys, as you would at the Mac. See
           <a href="../accounts/#what-it-can-do">what your butler can do</a>.
         </p>
         <p>
-          While you are away, Koloft tells your butler about your sessions, on your Mac and on
-          remote folders. When one finishes its turn, stops on an error, asks you something, or
-          stops by surprise, Koloft waits at least half a minute to gather what else happens, then
-          sends it all in one quiet message: which session, its folder, what it asks, and the start
-          of its last reply, or the error for a turn that stopped on one. Your butler decides
-          whether you need to know, and writes to you in the channel only if you do. Its answer to
-          that message is not posted, and the bot does not type. A session that finished its turn
-          and is about to be told to
-          <a href="../sessions/#what-next">ask you what comes next</a> is left out until it asks, or
-          until Koloft stops telling it because it answered without asking. Also left out: your
-          butler's own helpers, a session with its own <a href="#rooms">room</a> (unless it stops by
-          surprise), a password, code, sign-in or Instructions question whose card is already on
-          Discord, and a turn that leaves no mark on its row (see
-          <a href="../sessions/#red-dots">red dots</a>), such as one whose reply went back to
-          whoever started the session.
+          While you are away (see <a href="#at-the-mac">while you use Koloft</a>), Koloft takes your
+          sessions to Discord by itself:
+        </p>
+        <ul class="dash">
+          <li>
+            A session with no room that asks you something gets a <a href="#rooms">room</a> of its
+            own. Its 📍 card says <code>It is waiting for you: its question is below.</code> The
+            question comes under it, as a card you can answer when Koloft can read it.
+          </li>
+          <li>
+            A session with no room whose turn stops on an error gets a room too. Its 📍 card says
+            <code>Its turn failed: …</code> with the reason, when there is one.
+          </li>
+          <li>A turn that only finishes sends nothing.</li>
+          <li>
+            A session with no room that stops by surprise gets one line in your butler's channel:
+            <code>⚠ &lt;session&gt; stopped unexpectedly.</code>
+          </li>
+          <li>
+            A password, code, sign-in, robot check or Instructions question whose card is already on
+            Discord gets no room. If its card does not reach Discord, or a web page in the session's
+            Workbench waits for your OK, one line comes to your butler's channel instead:
+            <code>⏳ &lt;session&gt; waits for you at the Mac: …</code>
+          </li>
+          <li>
+            If Discord will not open the room, after a few tries the same line comes to your
+            butler's channel.
+          </li>
+        </ul>
+        <p>
+          Left out: your butler and its own helpers, a session that already has a room, and a
+          session that was already asking when you left. Your butler is not told about any of this.
+          Koloft does this the same way for every agent, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
         </p>
         <p>
           A helper your butler started in its own folder is different: its questions come to the
@@ -323,8 +344,10 @@ your Mac
           Want to go on with one session from your phone? Tell your butler, like "I'll take the
           login fix". It opens that session's room and answers with its link. A room is a thread (a
           side chat) under your butler's channel, named after the session. A session your butler
-          starts while it answers you on Discord gets its room at once. The room opens with a 📍
-          card: where the session is, whether it is working, and the last thing it said.
+          starts while it answers you on Discord gets its room at once. While you are away, Koloft
+          also opens one by itself for a session that needs you (see
+          <a href="#your-sessions">your sessions</a>). The room opens with a 📍 card: where the
+          session is, whether it is working, and the last thing it said.
         </p>
         <ul class="dash">
           <li>
@@ -406,10 +429,8 @@ your Mac
           Some things only you know, and they should not sit in a chat. When a session needs one, it
           asks in its own tab in Koloft (see <a href="../agents/#secrets">how the agent asks</a>).
           While you are away, or talking to that session from Discord, a 🔑 card comes too: to the
-          session's <a href="#rooms">room</a> if it has one, or else to your butler's channel. If
-          Discord does not take the card within a minute, Koloft also marks the session as waiting
-          for you at the Mac (see <a href="../agents/#secrets">how the agent asks</a>). The card is
-          headed with the session's name and its folder:
+          session's <a href="#rooms">room</a> if it has one, or else to your butler's channel. The
+          card is headed with the session's name and its folder:
         </p>
         <ul class="dash">
           <li>
@@ -553,17 +574,26 @@ your Mac
                 <td>butler replies</td>
                 <td>
                   Every reply your butler writes, whole, and its own question cards; while you use
-                  Koloft, only its answers to what you sent from Discord. Never its answer to
-                  Koloft's quiet message about your sessions.
+                  Koloft, only its answers to what you sent from Discord. Never its answer to a
+                  quiet note from Koloft itself.
                 </td>
               </tr>
               <tr>
                 <td>rooms</td>
                 <td>
-                  For a session you gave a room: its name, folder and agent, its replies and its
-                  question cards (held back while you use Koloft, as your butler's are), and copies
-                  of what it shows with <code>koloft open</code> or <code>koloft diff</code> (see
+                  For a session with a room (including one Koloft opened while you were away): its
+                  name, folder and agent, its replies and its question cards (held back while you
+                  use Koloft, as your butler's are), and copies of what it shows with
+                  <code>koloft open</code> or <code>koloft diff</code> (see
                   <a href="#at-the-mac">while you use Koloft</a> for when).
+                </td>
+              </tr>
+              <tr>
+                <td>away lines</td>
+                <td>
+                  While you are away, for a session with no room that stopped by surprise or waits
+                  for you at the Mac: one line in your butler's channel with its name, and what it
+                  asked when Koloft knows it.
                 </td>
               </tr>
               <tr>
@@ -618,7 +648,7 @@ your Mac
                 <td>typing</td>
                 <td>
                   While your butler works on what you sent, or while you are away, a typing signal
-                  every 8 seconds; none while it reads Koloft's quiet message about your sessions.
+                  every 8 seconds; none while it reads a quiet note from Koloft itself.
                 </td>
               </tr>
               <tr>
@@ -664,7 +694,9 @@ your Mac
           <li>
             <s class="struck">post your sessions' news</s>
             <span class="why"
-              >(a session without a room posts nothing; ask your butler how one is doing)</span
+              >(a turn that only finishes is not sent; see
+              <a href="#your-sessions">your sessions</a> for what a session without a room posts;
+              ask your butler how one is doing)</span
             >
           </li>
           <li>

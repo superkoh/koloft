@@ -103,6 +103,19 @@ export async function osOutlets(app: ElectronApplication): Promise<OsOutletsSeen
   )
 }
 
+export async function clickOsNotification(
+  app: ElectronApplication,
+  title: string
+): Promise<boolean> {
+  return app.evaluate(
+    (_electron, targetTitle) =>
+      (
+        globalThis as { __koloftClickOsNotification?: (t: string) => boolean }
+      ).__koloftClickOsNotification?.(targetTitle) ?? false,
+    title
+  )
+}
+
 export async function triggerRestart(app: ElectronApplication, times = 1): Promise<void> {
   await app.evaluate(({ Menu }, count) => {
     for (let i = 0; i < count; i++) {

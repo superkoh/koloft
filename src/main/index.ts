@@ -66,7 +66,7 @@ import {
   loadLastRunPendingNudges,
   savePendingNudges
 } from './pendingNudgesFile'
-import { route, dockBadgeText, notificationTitle } from './notifyRouter'
+import { route, routeHighInboxCard, dockBadgeTextFor, notificationTitle } from './notifyRouter'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
@@ -465,11 +465,10 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } =
-  askWiring({
-    runtime: () => runtime,
-    agents: () => sessionBackends
-  })
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, askOnScreenOf } = askWiring({
+  runtime: () => runtime,
+  agents: () => sessionBackends
+})
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -481,7 +480,6 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
   localFile,
   changed: () => pushToSessions.sessions(onSessionsChanged())
 }
-const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
@@ -523,7 +521,6 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     ptyMgr.wakeReady(tabId)
   },
   exited: (tabId, subject) => {
-    if (subject.sessionId) sessionsEndedThisRun.add(subject.sessionId)
     attention.onExited(tabId, subject)
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
@@ -1008,8 +1005,6 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       !isTheTabTheOwnerPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)
-    const sid = sessionOfTab(tabId)?.sessionId
-    if (reask.kind === 'plan' && sid && koloftInbox.handlesPlanAgainFor(sid)) return
     if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
@@ -1081,9 +1076,16 @@ const osOutletsSeenByTests: OsOutletsSeenByTests = {
 ;(globalThis as { __koloftOsOutlets?: OsOutletsSeenByTests }).__koloftOsOutlets =
   osOutletsSeenByTests
 
-function updateDockBadge(pending: AttentionEvent[]): void {
+let openHighInboxCount = (): number => 0
+let focusInboxCard = (_cardId: string): boolean => false
+let hasDiscordButlerChannel = (): boolean => false
+let postDiscordInboxHighCard: (
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+) => Promise<void> = async () => {}
+
+function updateDockBadge(pending: AttentionEvent[] = attention.list()): void {
   if (process.platform !== 'darwin') return
-  const text = dockBadgeText(sessionsAskingTheOwner(pending).length, loadSettings().dockBadge)
+  const text = dockBadgeTextFor(pending, openHighInboxCount(), loadSettings().dockBadge)
   if (OFF_SCREEN_TEST) osOutletsSeenByTests.dockBadge = text
   else app.dock?.setBadge(text)
 }
@@ -1144,15 +1146,51 @@ interface OsNotification {
   on(event: 'click', listener: () => void): unknown
 }
 
+let pendingInboxFocusCardId: string | null = null
+
+function focusInboxCardFromNotification(cardId: string): void {
+  const win = mainWindow
+  if (win && !win.isDestroyed()) {
+    showMainWindow(win)
+    win.focus()
+    app.focus({ steal: true })
+    if (rendererReady) focusInboxCard(cardId)
+    else pendingInboxFocusCardId = cardId
+    return
+  }
+  pendingInboxFocusCardId = cardId
+  createWindow()
+  app.focus({ steal: true })
+}
+
 // PLATFORM§4
 const osNotifications = new Map<string, OsNotification>()
+const osCardNotifications = new Map<string, OsNotification>()
 
-function withdrawOsNotification(tabId: string): void {
-  const n = osNotifications.get(tabId)
-  osNotifications.delete(tabId)
+function withdrawOsNotificationFrom(map: Map<string, OsNotification>, key: string): void {
+  const n = map.get(key)
+  map.delete(key)
   try {
     n?.close()
   } catch {}
+}
+
+function withdrawOsNotification(tabId: string): void {
+  withdrawOsNotificationFrom(osNotifications, tabId)
+}
+
+function withdrawCardOsNotification(cardId: string): void {
+  withdrawOsNotificationFrom(osCardNotifications, cardId)
+}
+
+function retractStaleCardOsNotifications(
+  snapshot: Parameters<PluginStartDeps['inbox']['onChanged']>[0]
+): void {
+  const openIds = new Set(
+    snapshot.cards.filter((c) => c.state === 'needs-you' && c.level === 'high').map((c) => c.id)
+  )
+  for (const cardId of osCardNotifications.keys())
+    if (!openIds.has(cardId)) withdrawCardOsNotification(cardId)
 }
 
 function retractStaleOsNotifications(pending: AttentionEvent[]): void {
@@ -1176,12 +1214,17 @@ function osNotificationText(event: AttentionEvent): { title: string; body: strin
   }
 }
 
+const openTestNotifications: NotificationSeenByTests[] = []
+
 class NotificationSeenByTests implements OsNotification {
-  constructor(private readonly text: { title: string; body: string }) {}
+  private readonly clickListeners: (() => void)[] = []
+
+  constructor(readonly text: { title: string; body: string }) {}
 
   show(): void {
     osOutletsSeenByTests.notifications.push(this.text)
     osOutletsSeenByTests.inNotificationCenter.push(this.text)
+    openTestNotifications.push(this)
   }
 
   // PLATFORM§4
@@ -1189,16 +1232,58 @@ class NotificationSeenByTests implements OsNotification {
     osOutletsSeenByTests.inNotificationCenter = osOutletsSeenByTests.inNotificationCenter.filter(
       (t) => t !== this.text
     )
+    const idx = openTestNotifications.indexOf(this)
+    if (idx >= 0) openTestNotifications.splice(idx, 1)
   }
 
-  on(): this {
+  on(event: 'click', listener: () => void): this {
+    if (event === 'click') this.clickListeners.push(listener)
     return this
+  }
+
+  click(): void {
+    this.close()
+    for (const listener of [...this.clickListeners]) listener()
+  }
+}
+
+if (OFF_SCREEN_TEST) {
+  ;(
+    globalThis as { __koloftClickOsNotification?: (title: string) => boolean }
+  ).__koloftClickOsNotification = (title: string): boolean => {
+    for (let i = openTestNotifications.length - 1; i >= 0; i--) {
+      if (openTestNotifications[i].text.title === title) {
+        openTestNotifications[i].click()
+        return true
+      }
+    }
+    return false
   }
 }
 
 function osNotification(text: { title: string; body: string }): OsNotification | null {
   if (OFF_SCREEN_TEST) return new NotificationSeenByTests(text)
   return Notification.isSupported() ? new Notification(text) : null
+}
+
+function formatHighCardBody(
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+): string {
+  return [notice.sourceName, ...Object.values(notice.where).filter(Boolean)].join(' · ')
+}
+
+function showHighCardOsNotification(
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+): void {
+  const n = osNotification({ title: notice.title, body: formatHighCardBody(notice) })
+  if (!n) return
+  n.on('click', () => {
+    osCardNotifications.delete(notice.cardId)
+    focusInboxCardFromNotification(notice.cardId)
+  })
+  withdrawCardOsNotification(notice.cardId)
+  osCardNotifications.set(notice.cardId, n)
+  n.show()
 }
 
 function showOsNotification(event: AttentionEvent): void {
@@ -1889,6 +1974,9 @@ const sessionDeps: SessionVerbDeps = {
   pinnedWorkspaces: () => workspaceMgr?.pinnedPaths() ?? [],
   peerNames: () => sessionBackends.peerNames(),
   turnedOff: turnedOffNow,
+  sessionMethods: () => loadSettings().sessionMethods,
+  noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
+  installedBackends,
   launch: async (options) => {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
@@ -1956,72 +2044,25 @@ const sessionDeps: SessionVerbDeps = {
   ownersWords: (said) => withoutTheRelayTag(said)
 }
 
-const inboxCards: PluginStartDeps['inbox']['cards'] = {
+const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
-  sendFrom: (sender, ref, text, toItsOwnSession) =>
-    sessionCommand.sendFrom(sender, ref, text, toItsOwnSession),
-  startSession: async (spec, card, onReply) => {
-    const started = await sessionCommand.startForReply(
-      card.session ?? undefined,
-      spec,
-      ownersPermission(),
-      onReply
-    )
-    const bound = started.session && sessionOfTab(started.session)?.sessionId
-    return bound ? { ...started, session: bound } : started
+  startSession: async (request) => {
+    const started = await sessionCommand.startFromInbox(request, ownersPermission())
+    if (!started.ok) return started
+    const bound = sessionOfTab(started.sessionRef)?.sessionId
+    return bound ? { ...started, sessionRef: bound } : started
   },
-  quitting: () => quitCommitted
-}
-
-function liveSessionOf(ref: string): SessionInfo | undefined {
-  return allSessions().find((s) => s.alive && (s.tabId === ref || s.sessionId === ref))
-}
-
-type AskedSession = NonNullable<ReturnType<PluginStartDeps['inbox']['koloft']['sessionOfTab']>>
-
-function inboxSessionOfTab(tabId: string): AskedSession | undefined {
-  const s = sessionOfTab(tabId)
-  if (!s?.sessionId) return undefined
-  const ws = sessionBackends.workspaceOfTab(tabId)
-  return askedSession(s.sessionId, s.title, s.backendId, ws, ws && parseRemoteKey(ws)?.host)
-}
-
-function inboxSessionOfEndedTab(tabId: string): AskedSession | undefined {
-  const ended = attention.list().find((m) => m.tabId === tabId && m.kind === 'exited')
-  if (!ended?.sessionId || !sessionsEndedThisRun.has(ended.sessionId)) return undefined
-  const ws = workspaceMgr?.workspaceOf(ended.sessionId)
-  const identity = identityOf(ended.sessionId)
-  if (!identity) return undefined
-  const { backendId, sourceId } = identity
-  const machine = (ws && parseRemoteKey(ws)?.host) ?? (sourceId === 'local' ? undefined : sourceId)
-  return askedSession(ended.sessionId, ended.title, backendId, ws, machine)
-}
-
-function askedSession(
-  sessionId: string,
-  title: string | undefined,
-  backend: BackendId,
-  ws: string | undefined,
-  machine: string | undefined
-): AskedSession {
-  return {
-    sessionId,
-    title: shownTitle(title) ?? BACKEND_LABEL[backend],
-    backend,
-    workspace: ws ? scopeName(ws) : undefined,
-    machine
-  }
-}
-
-const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
-  marks: () => attention.list(),
-  sessionOfTab: (tabId) => inboxSessionOfTab(tabId) ?? inboxSessionOfEndedTab(tabId),
-  liveTabOf: (ref) => {
-    const s = liveSessionOf(ref)
-    return s && { tabId: s.tabId, backend: s.backendId }
+  notifyHighCard: (notice) => {
+    const decision = routeHighInboxCard(windowFocused(), ownerAway(), hasDiscordButlerChannel())
+    if (decision.os) showHighCardOsNotification(notice)
+    if (decision.discord) void postDiscordInboxHighCard(notice)
   },
-  pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
+  onChanged: (snapshot) => {
+    retractStaleCardOsNotifications(snapshot)
+    updateDockBadge()
+  },
+  quitting: () => quitCommitted,
+  toast: (text) => sendToRenderer(CH.toast.show, text)
 }
 
 async function answerSession(
@@ -3094,10 +3135,7 @@ app.whenReady().then(() => {
   sessionAsks = asks
   asks.listen({
     asksChanged: followItsAsk,
-    asked: (tabId) => {
-      followItsAsk(tabId)
-      koloftInbox.asked(tabId)
-    }
+    asked: followItsAsk
   })
   const ownerWaits = { waitsOnTheOwner: followItsAsk, ownerAnswered: followItsAsk }
   const secrets = buildSecretAsks({ owner: ownerWaits })
@@ -3390,6 +3428,7 @@ app.whenReady().then(() => {
     failedTurn: (tabId) => runtime.failedTurn(tabId),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
+    inbox: inboxService,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) =>
       endpointAccountThatSetsAModel(
@@ -3945,7 +3984,6 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 function archiveSession(id: string): boolean {
   const archived = sessionBackends.archive(id)
   if (archived) {
-    koloftInbox.sessionGone(id, 'Its session was deleted')
     attention.clearSession(id)
     nudge.forgetSession(id)
     startedSessions.forget(id)
@@ -4849,7 +4887,7 @@ function registerIpc(): void {
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
     sessionCommand.tabMoved(oldTabId, newTabId)
-    koloftInbox.rebound(oldTabId, newTabId)
+    rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)
     webPages.tabMoved(oldTabId, newTabId)
     secretAsks?.rehome(oldTabId, newTabId)
@@ -4871,6 +4909,11 @@ function registerIpc(): void {
     }
     const activeAsleep = restoreOpenTabs()
     cronRunner?.onRendererReady()
+    if (pendingInboxFocusCardId) {
+      const cardId = pendingInboxFocusCardId
+      pendingInboxFocusCardId = null
+      queueMicrotask(() => focusInboxCard(cardId))
+    }
     const active = activeAsleep ?? activeTabBeforeReload
     activeTabBeforeReload = null
     if (process.env.KOLOFT_TEST_NO_ADOPT === '1') {
@@ -5428,11 +5471,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         }
       }
     },
-    inbox: {
-      cards: inboxCards,
-      koloft: inboxKoloft,
-      toast: (text) => sendToRenderer(CH.toast.show, text)
-    },
+    inbox: inboxDeps,
     'scheduled-tasks': {
       command: cronCommand,
       channels: {
@@ -5596,7 +5635,16 @@ const {
   sessionsChangedIn
 } = startedPlugins.sessions
 const { TODO_NEWS } = startedPlugins.todo
-const { koloftInbox, flushInbox } = startedPlugins.inbox
+const {
+  service: inboxService,
+  rekeySessionLink,
+  openHighCount,
+  focusCard,
+  flushInbox
+} = startedPlugins.inbox
+openHighInboxCount = openHighCount
+focusInboxCard = focusCard
+startedPlugins.sessions.connectInbox(inboxService)
 const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugins['scheduled-tasks']
 const {
   buildAsks: buildSecretAsks,
@@ -5627,6 +5675,8 @@ const {
   startDiscord,
   followDiscordSwitch,
   discordConnected,
+  hasButlerChannel,
+  postInboxHighCard,
   commandIntoButler,
   roomNoteOfKey,
   withoutTheRelayTag,
@@ -5635,6 +5685,8 @@ const {
   onShotPageGone,
   shootHtml
 } = startedPlugins.discord
+hasDiscordButlerChannel = hasButlerChannel
+postDiscordInboxHighCard = postInboxHighCard
 const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
   start({
     userData: app.getPath('userData'),

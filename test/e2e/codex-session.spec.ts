@@ -58,8 +58,8 @@ import {
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
+import { koloftInSession } from './helpers/remoteTab'
 import {
-  AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
@@ -68,7 +68,6 @@ import {
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
-  pickOnItsInboxCard,
   startCodex,
   toolApprovalAnswers,
   type CodexCall,
@@ -1491,7 +1490,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§26
-  test('a Codex MCP tool approval shows its question and tool parameters on the row and as an Inbox card with Codex’s four choices; picking Always allow there gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
+  test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
     env
   }) => {
     installCodex(env)
@@ -1499,18 +1498,24 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
       await startCodex(page, env)
       const row = codexRows(page)
+      const codexId = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.backendId === 'codex'
+      )!.sessionId
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/)
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      await pickOnItsInboxCard(page, 'Always allow')
+      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 3`)).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
-          {
-            timeout: AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS
-          }
+          { timeout: 20_000 }
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)

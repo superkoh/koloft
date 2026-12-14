@@ -10,11 +10,6 @@ Discord card: body:
     3. Olives
 Discord card: footnote: -# Reply with the numbers of the options you pick, split by commas, or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which toppings?”: options Cheese | Ham | Olives; several picks: yes; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- replied "1, 3" in the session's Discord room ---
 Discord said: reacted ✅
@@ -55,11 +50,6 @@ Discord card: body:
     3. Olives
 Discord card: footnote: -# Reply with the numbers of the options you pick, split by commas, or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which toppings?”: options Cheese | Ham | Olives; several picks: yes; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- replied "1, 3" in the session's Discord room ---
 Discord said: reacted ✅
@@ -106,11 +96,6 @@ Discord card: body:
     3. Olives
 Discord card: footnote: -# Reply with the numbers of the options you pick, split by commas, or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which toppings?”: options Cheese | Ham | Olives; several picks: yes; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- replied "1, 3" in the session's Discord room ---
 Discord said: reacted ✅
@@ -153,11 +138,6 @@ Discord card: body:
     3. Olives
 Discord card: footnote: -# Reply with the numbers of the options you pick, split by commas, or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which toppings?”: options Cheese | Ham | Olives; several picks: yes; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- replied "1, 3" in the session's Discord room ---
 Discord said: reacted ✅

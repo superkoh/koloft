@@ -103,6 +103,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY = '⌨️ **Alfred** ran /koloft diff '
 const ASKS_WHICH_COLOUR = {
   claude: '/ask Which colour?|Red|Green',
   codex: 'ask me',
@@ -713,15 +714,24 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       expect(diff.files).toHaveLength(1)
       expect(isPng(diff.files[0].data)).toBe(true)
 
+      await expect
+        .poll(
+          () =>
+            said(fake).some((s) => s.startsWith(LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY)),
+          {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          }
+        )
+        .toBe(true)
+      const sentBefore = fake.posted.length
       await startSessionIn(page, 'ws-a')
       const roomless = await tabOf(page, (await waitForCalls(env, 1))[0].sessionId)
-      const sentBefore = fake.posted.length
       await runIn(page, centerTerm(page), `/koloft open ${path.join(dir, 'plan.html')}`)
       await expect
         .poll(() => terminalText(page, roomless), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('koloft exit=0')
       expect(await terminalText(page, roomless)).not.toContain('Sent')
-      expect(fake.posted.length).toBe(sentBefore)
+      expect(fake.posted.slice(sentBefore).map((p) => [p.channelId, p.content])).toEqual([])
     } finally {
       await quitAndClose(app)
       await fake.close()

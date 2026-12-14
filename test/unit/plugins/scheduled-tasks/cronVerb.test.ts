@@ -40,6 +40,16 @@ function runnerWith(jobs: CronJob[]): CronRunner {
     store: { load: () => ({ jobs, notes: {} }), save: () => {} },
     isPinned: (p: string) => p === HERE || p === ELSEWHERE,
     gitDirExists: () => false,
+    inbox: {
+      register: () => ({
+        post: () => ({ status: 'created' as const, id: 'c1', warnings: [] }),
+        withdraw: () => false,
+        remove: () => false,
+        list: () => [],
+        markSynced: () => {},
+        unregister: () => {}
+      })
+    },
     push: () => {}
   } as unknown as RunnerDeps
   return new CronRunner(deps)

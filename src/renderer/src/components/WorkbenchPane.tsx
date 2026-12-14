@@ -15,6 +15,7 @@ import { folderFileOf, loopbackPortOf, routeFor } from '@shared/browserRoute'
 import { CDP_GUEST_ID_RETRIES, CDP_GUEST_ID_RETRY_MS } from '@shared/cdpBudget'
 import { isWebPagePath } from '@shared/preview'
 import { BACKEND_LABEL, backendIdOf } from '@shared/sessionBackend'
+import { CATEGORY_OF_COMMAND, WORKBENCH_CATEGORIES } from '@shared/workbenchCategories'
 import { isWorkspaceWorkbenchKey } from '@shared/workbenchState'
 import type {
   ArtifactView,
@@ -132,20 +133,10 @@ const PART_OF_A_PLUGIN_TURNED_OFF: WorkbenchPartView = {
   closeMenu: () => {}
 }
 
-const CATEGORY_OF_COMMAND = {
-  'show-changes': 'changes',
-  'show-files': 'files',
-  'show-web': 'web',
-  'show-terminal': 'terminal'
-} as const
-
 const PREARMED_COMMANDS: ReadonlySet<WorkbenchCommandSignal['id']> = new Set([
   'find-files',
   'browser-new-tab',
-  'show-changes',
-  'show-files',
-  'show-web',
-  'show-terminal'
+  ...WORKBENCH_CATEGORIES.map((c) => c.command)
 ])
 
 export interface WorkbenchPaneProps {

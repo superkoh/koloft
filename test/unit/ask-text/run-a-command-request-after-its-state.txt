@@ -16,11 +16,6 @@ the session row's small line: Wants to run: npm test
 Discord card: body: Codex asks to run: npm test
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: npm test
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

@@ -9,11 +9,6 @@ Discord card: body:
     2. Green — Choose green.
 Discord card: footnote: -# Reply with the number or the name of one option, or with your own answer.
 Discord card: buttons: 1. Red | 2. Green
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Answer
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
@@ -57,11 +52,6 @@ Discord card: body:
     2. Green — Choose green.
 Discord card: footnote: -# Reply with the number or the name of one option, or with your own answer.
 Discord card: buttons: 1. Red | 2. Green
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Answer
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
@@ -105,11 +95,6 @@ Discord card: body:
     2. Green — Choose green.
 Discord card: footnote: -# Reply with the number or the name of one option, or with your own answer.
 Discord card: buttons: 1. Red | 2. Green
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Answer
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
@@ -156,11 +141,6 @@ Discord card: body:
     2. Green
 Discord card: footnote: -# Reply with the number or the name of one option, or with your own answer.
 Discord card: buttons: 1. Red | 2. Green
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Answer
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
@@ -206,11 +186,6 @@ Discord card: body:
     2. Green
 Discord card: footnote: -# Reply with the number or the name of one option, or with your own answer.
 Discord card: buttons: 1. Red | 2. Green
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions: “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Answer
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "1. Red" ---
 the card now says: -# ✅ 1. Red
