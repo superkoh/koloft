@@ -53,6 +53,7 @@ import {
 import { inRoot } from './browseModel'
 import {
   activateTab as activateWbTab,
+  CHANGES_TAB_ID,
   closeTab as closeWbTab,
   cwdFallbackNotice,
   emptyTabSet,
@@ -391,17 +392,6 @@ export function tabAsItsAgent(tab: Tab | undefined): Tab | undefined {
     : tab
 }
 
-export interface LandingAfterClose {
-  isLandingTab: (s: AppState, tabId: string) => boolean
-  land: () => void
-}
-
-let landingAfterClose: LandingAfterClose | null = null
-
-export function landAfterClosingAWatchedSession(landing: LandingAfterClose): void {
-  landingAfterClose = landing
-}
-
 export type ClaimsWorkspace = (w: WorkspaceRows) => boolean
 
 let claimsWorkspace: ClaimsWorkspace = () => false
@@ -410,15 +400,45 @@ export function keepWorkspacesOutOfTheList(claims: ClaimsWorkspace): void {
   claimsWorkspace = claims
 }
 
-function watchedSessionLeaves(s: AppState, tabId: string): boolean {
+const workspaceLastHolding = new Map<string, string>()
+const workspacesBeingRemoved = new Set<string>()
+
+export function removeWorkspaceForGood(path: string): Promise<void> {
+  workspacesBeingRemoved.add(path)
+  return window.api.workspace.removeConfirmed(path).catch((e: unknown) => {
+    workspacesBeingRemoved.delete(path)
+    throw e
+  })
+}
+
+function workspaceByRowOf(s: AppState, tabId: string): string | null {
+  const rowId = boundSessionId(s, tabId) ?? lastSessionId.get(tabId) ?? tabId
+  return workspaceOfRow(everyWorkspaceRows(s), rowId)
+}
+
+function noteWhereTabsAre(s: AppState): void {
+  for (const t of s.tabs) {
+    const at = workspaceByRowOf(s, t.id)
+    if (at) workspaceLastHolding.set(t.id, at)
+  }
+}
+
+function workspaceToLandOn(s: AppState, tabId: string): string | null {
   const leaving = s.tabs.find((t) => t.id === tabId)
-  return (
-    !!landingAfterClose &&
+  const watched =
     s.activeTabId === tabId &&
+    !s.centrePage &&
     (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
-    !!(leaving?.sessionId || lastSessionId.get(tabId)) &&
-    !landingAfterClose.isLandingTab(s, tabId)
-  )
+    !!(leaving?.sessionId || lastSessionId.get(tabId))
+  if (!watched || !leaving) return null
+  const agent = tabAsItsAgent(leaving)
+  const wsPath =
+    leaving.ended?.wsPath ??
+    workspaceByRowOf(s, tabId) ??
+    workspaceLastHolding.get(tabId) ??
+    (agent && rowOfTab(s, agent)?.wsPath)
+  const listed = s.workspaceRows.some((w) => w.workspace.path === wsPath && !w.workspace.missing)
+  return wsPath && listed && !workspacesBeingRemoved.has(wsPath) ? wsPath : null
 }
 
 function samePersistedTabs(a: WorkbenchTabSet, b: WorkbenchTabSet): boolean {
@@ -517,6 +537,7 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
+  workspaceLastHolding.delete(oldId)
   agentBeforeSessionEnded.delete(oldId)
   if (sessionId !== undefined) lastSessionId.set(newId, sessionId)
 }
@@ -843,13 +864,14 @@ export const useStore = create<AppState>((set, get) => ({
     }))
   },
   removeTab: (id) => {
-    const toLand = watchedSessionLeaves(get(), id)
+    const landOn = workspaceToLandOn(get(), id)
     killTerminalsOf(id)
     endEditsOf(id)
     set((s) => {
       everBoundSession.delete(id)
       lastSessionId.delete(id)
       watchedSessionEndedIn.delete(id)
+      workspaceLastHolding.delete(id)
       agentBeforeSessionEnded.delete(id)
       workbenchParked.delete(id)
       const tabs = s.tabs.filter((t) => t.id !== id)
@@ -861,11 +883,17 @@ export const useStore = create<AppState>((set, get) => ({
           settingsOpen: s.settingsOpen || s.signIn.backToSettings
         }),
         tabs,
-        activeTabId,
+        ...(landOn
+          ? {
+              selectedWs: s.resumeLaunch ? null : landOn,
+              activeTabId: null,
+              lastWsPath: landOn,
+              workbenchFull: false
+            }
+          : { activeTabId }),
         ...workbenchStateDropped(s, [id])
       }
     })
-    if (toLand && !get().centrePage) landingAfterClose?.land()
   },
   closeTab: (id) => {
     restoreLaunches.delete(id)
@@ -1117,8 +1145,7 @@ export const useStore = create<AppState>((set, get) => ({
           changed = true
           if (t.id === s.activeTabId) {
             activeReverted = true
-            if (landingAfterClose && !landingAfterClose.isLandingTab(s, t.id))
-              watchedSessionEndedIn.add(t.id)
+            watchedSessionEndedIn.add(t.id)
           }
           const prevSession = s.sessions.find((x) => x.tabId === t.id)
           agentBeforeSessionEnded.set(t.id, {
@@ -1199,6 +1226,9 @@ export const useStore = create<AppState>((set, get) => ({
       endEditsOf(k)
       workbenchParked.delete(k)
     }
+    noteWhereTabsAre(s)
+    for (const p of workspacesBeingRemoved)
+      if (!all.some((w) => w.workspace.path === p)) workspacesBeingRemoved.delete(p)
     set((s) => {
       const claimed = new Set(all.filter(claimsWorkspace))
       const workspaceRows = keepUnchangedWorkspaces(
@@ -1594,7 +1624,8 @@ export function consumeRestoreExit(ptyId: string): boolean {
 
 function revealFiles(tabId: string, view: FilesTab): void {
   const s = useStore.getState()
-  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, FILES_TAB_ID))
+  const pinned = view === 'changes' ? CHANGES_TAB_ID : FILES_TAB_ID
+  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, pinned))
   if (!s.workbenchOpen[tabId]) s.setWorkbenchOpen(tabId, true)
   useStore.setState((st) => ({
     filesReveal: {

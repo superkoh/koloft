@@ -159,8 +159,9 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
         name: 'New tab',
         uses: [
           { where: 'Files', what: 'Asks which file to open.' },
-          { where: 'Web pages or Changes', what: 'Opens a new web tab.' },
+          { where: 'Web pages', what: 'Opens a new web tab.' },
           { where: 'Terminal', what: 'Opens a shell.' },
+          { where: 'Changes', what: 'Nothing.' },
           { where: 'Elsewhere', what: 'Nothing.' }
         ]
       },

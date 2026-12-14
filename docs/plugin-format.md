@@ -758,7 +758,6 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 
 | Slot | What a plugin puts in | Filled by |
 |---|---|---|
-| `landing-after-close` | where the window lands after the tab on screen closes; one value | Butler |
 | `workspace-claim` | `(workspace) => boolean`: a workspace the plugin shows in a row of its own. The window keeps it out of the sidebar list and puts it last when it looks through every workspace. The main process marks such a folder with `workspace.claim` (`{ by, shownAs }`), and the butler's fill checks `claim.by` against its own id | Butler |
 | `global-note` | a hook that says whether the tab on screen shows the global note instead of its workspace's | Butler |
 | `row-extras` | `{ row, useExtras(on) }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |

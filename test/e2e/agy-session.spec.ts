@@ -59,7 +59,7 @@ import {
   sendALineErasedByCommandBackspaceThenAnother,
   sendTwoLinesJoinedByShiftEnter,
   startSessionIn,
-  staysOnTheFolderPageNotTheButler,
+  showsTheFolderPage,
   switchToRow,
   terminalText,
   termIds,
@@ -275,7 +275,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test("answering No, exit to agy's trust question before it ever started a conversation puts you back on the folder page, and never opens the butler", async ({
+  test("answering No, exit to agy's trust question before it ever started a conversation puts you back on the folder page", async ({
     env
   }) => {
     installAgy(env)
@@ -292,7 +292,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await page.keyboard.press('2')
 
       await expect(agyRows(page)).toHaveCount(0, { timeout: 30_000 })
-      await staysOnTheFolderPageNotTheButler(page, env, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
     } finally {
       await quitAndClose(app)
     }

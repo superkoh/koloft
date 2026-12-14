@@ -655,17 +655,16 @@ export async function landsOnTheButler(page: Page): Promise<void> {
   await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
 }
 
-const BUTLER_WOULD_HAVE_OPENED_BY_MS = 3000
+export async function showsTheFolderPage(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.w-empty .big')).toHaveText(wsName)
+}
 
-export async function staysOnTheFolderPageNotTheButler(
-  page: Page,
-  env: E2EEnv,
-  wsName: string
-): Promise<void> {
-  await page.waitForTimeout(BUTLER_WOULD_HAVE_OPENED_BY_MS)
+export async function landsOnTheWorkspaceRow(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.ws-head', { hasText: wsName })).toHaveClass(/\bactive\b/, {
+    timeout: 60_000
+  })
   await expect(page.locator('.w-empty .big')).toHaveText(wsName)
   await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-  expect(readAllCalls(env).length - readCalls(env).length).toBe(0)
 }
 
 export function wsRows(page: Page, wsName: string): Locator {
@@ -1230,7 +1229,7 @@ export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed \(signal \d+\))$/
 export async function closeKeptTab(page: Page, row: Locator): Promise<void> {
   await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 40_000 })
   await openMenu(page, row)
-  await page.locator('.menu .mi', { hasText: /^Close/ }).click()
+  await page.locator('.menu .mi', { hasText: /^Close(?! for good)/ }).click()
   await expect(row.locator('.ws-tab-sub', { hasText: ENDED_ROW_NOTE })).toHaveCount(0, {
     timeout: 20_000
   })

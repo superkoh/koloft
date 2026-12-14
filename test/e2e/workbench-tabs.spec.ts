@@ -21,7 +21,7 @@ import {
   gitCommitAll,
   gitInit,
   killSession,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   listeningPortsOf,
   openSessionTerminal,
   panelTerm,
@@ -374,7 +374,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await closeTab(app)
 
     await expect(wsRows(page, 'ws-a')).toHaveClass(/\bcold\b/, { timeout: 20_000 })
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
   })
 
   test('WB-K01b: with the panel focused the same ⌘W closes a tab and spares the session', async ({
@@ -683,12 +683,16 @@ test.describe('Workbench commands and the panel’s first mount', () => {
     }
   })
 
-  test('the pre-armed View ▸ New Browser Tab opens a web tab on the first mount of a panel that was never shown', async ({
+  test('View ▸ New Tab and ⌘T do nothing while the panel sits on Changes, a never-shown panel included, and the row is greyed there and lit on Web pages', async ({
     env
   }) => {
     test.setTimeout(120_000)
     seedWorkbenchDefault(env, false)
     const app = await launchApp(env)
+    const newTabLit = (): Promise<boolean | undefined> =>
+      app.evaluate(
+        ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('browser-new-tab')?.enabled
+      )
     try {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
@@ -696,8 +700,23 @@ test.describe('Workbench commands and the panel’s first mount', () => {
       await expect(page.locator(WORKBENCH.column)).toHaveCount(0)
 
       await clickAppMenuItem(app, page, 'browser-new-tab')
+      await clickAppMenuItem(app, page, 'toggle-browser')
       await expect(workbenchPanel(page)).toBeVisible({ timeout: 20_000 })
-      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
+      expect(await newTabLit()).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(newTabLit, { timeout: 10_000 }).toBe(true)
+
+      await showCategory(page, 'changes')
+      await expect.poll(newTabLit, { timeout: 10_000 }).toBe(false)
+      await focusPanel(page)
+      await newTab(page)
+      await clickAppMenuItem(app, page, 'browser-new-tab')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
+
+      await showCategory(page, 'web')
       await expect(wbTabs(page)).toHaveCount(1)
     } finally {
       await quitAndClose(app)
