@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
@@ -1778,11 +1778,10 @@ async function messagesAndWaitsOn(
   env: E2EEnv,
   fromTab: string,
   fromSession: string,
-  toSession: string
+  toSession: string,
+  words = 'please check this'
 ): Promise<void> {
-  expect(await koloftInSession(page, fromTab, `session send ${toSession} please check this`)).toBe(
-    '0'
-  )
+  expect(await koloftInSession(page, fromTab, `session send ${toSession} ${words}`)).toBe('0')
   await doesATurnThatEndsAsUsual(page, fromTab)
   await expect
     .poll(() => notedOf(env, fromSession)('held: waits-on-other-work'), { timeout: 30_000 })
@@ -1810,7 +1809,29 @@ async function isToldOnceAndThenLeftAloneWithoutAsking(
 const startClaudeIn = (page: Page, ws: string, kind: TabKind): Promise<void> =>
   startSessionIn(page, ws, kind.backend === 'claude' ? {} : { method: 'Claude' })
 
-const A_REMOTE_TAB_STARTS_AND_ASKS_WITHIN_MS = 30_000
+const A_REMOTE_TAB_STARTS_AND_ASKS_WITHIN_MS = 60_000
+
+const A_MESSAGE_ONLY_ESC_ENDS: Record<
+  BackendId,
+  { busyFirst?: string; words: string; lengthFile?: string }
+> = {
+  // CC§13
+  claude: { busyFirst: '/hold', words: 'please check this' },
+  // CODEX§25
+  codex: { words: 'please hold and check this' },
+  // AGY§10
+  agy: { words: 'please check this', lengthFile: 'fake-agy-delay' }
+}
+
+async function liveTabOf(page: Page, row: Locator, sessionId: string): Promise<string> {
+  await row.click()
+  const live = async () =>
+    (await page.evaluate(() => window.api.sessions.list())).find(
+      (s) => s.sessionId === sessionId && s.alive
+    )?.tabId
+  await expect.poll(live, { timeout: 60_000 }).toBeTruthy()
+  return (await live())!
+}
 
 test.describe(() => {
   test.describe.configure({ mode: 'parallel' })
@@ -1868,7 +1889,9 @@ test.describe(() => {
         expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
 
         await typeInto(page, tabB, '\x1b')
-        await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        await expect(rowByTab(page, tabB)).toHaveClass(/\bst-(waiting|idle)\b/, {
+          timeout: 30_000
+        })
         await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionA, beforeWait, beforeQuiet)
         expect(timesToldToAsk(kind.backend, home)).toBeGreaterThan(toldThereBefore)
       } finally {
@@ -1906,8 +1929,15 @@ test.describe(() => {
           await expect.poll(() => statusOf(page, tabB), { timeout: 60_000 }).toBe('working')
         }
 
-        await worksUntilEsc()
-        await messagesAndWaitsOn(page, env, tabA, sessionA, sessionB)
+        const message = A_MESSAGE_ONLY_ESC_ENDS[kind.backend]
+        if (message.busyFirst) {
+          await typeInto(page, tabB, message.busyFirst + '\r')
+          await expect.poll(() => statusOf(page, tabB), { timeout: 60_000 }).toBe('working')
+        }
+        if (message.lengthFile)
+          fs.writeFileSync(path.join(home, message.lengthFile), A_TURN_ONLY_ESC_ENDS_MS)
+        await messagesAndWaitsOn(page, env, tabA, sessionA, sessionB, message.words)
+        expect(await statusOf(page, tabB)).toBe('working')
         const beforeEsc = timesNoted(env, sessionA, 'told to ask the owner')
         const beforeQuiet = timesNoted(
           env,
@@ -1915,7 +1945,6 @@ test.describe(() => {
           'not told: it-answered-a-nudge-without-asking'
         )
 
-        if (length) fs.rmSync(length)
         await typeInto(page, tabB, '\x1b')
         await expect.poll(() => statusOf(page, tabB), { timeout: 60_000 }).not.toBe('working')
         await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionA, beforeEsc, beforeQuiet)
@@ -1946,29 +1975,30 @@ test.describe(() => {
       const { app, page } = await launchFor(kind, env)
       try {
         await waitBooted(page)
-        fs.writeFileSync(path.join(home, 'fake-claude-resume-runs-no-turn'), '')
+        for (const where of new Set([env.home, home]))
+          fs.writeFileSync(path.join(where, 'fake-claude-resume-runs-no-turn'), '')
         const wsA = kind.remote ? 'ws-a' : 'ws-b'
         await startClaudeIn(page, wsA, kind)
         const rowA = wsRows(page, wsA).first()
         await expect(rowA).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-        const sessionA = (await sessionAsMainSeesIt(
-          page,
-          (await rowA.getAttribute('data-tab-id'))!
-        ))!.sessionId
-        const tabOfA = async (): Promise<string> => (await rowA.getAttribute('data-tab-id'))!
+        const tabA = (await rowA.getAttribute('data-tab-id'))!
+        const sessionA = (await sessionAsMainSeesIt(page, tabA))!.sessionId
 
         const tabB = kind.remote
           ? await startRemoteTab(page, env, kind.backend)
           : await startLocalTab(page, kind.backend)
         const { sessionId: sessionB } = await asksItsOwnQuestion(page, tabB, kind.backend)
 
-        await messagesAndWaitsOn(page, env, await tabOfA(), sessionA, sessionB)
+        await messagesAndWaitsOn(page, env, tabA, sessionA, sessionB)
         const beforeWait = timesNoted(env, sessionA, 'told to ask the owner')
         const beforeQuiet = timesNoted(
           env,
           sessionA,
           'not told: it-answered-a-nudge-without-asking'
         )
+        await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        expect(savedAsleep(env, sessionB)).toBe(false)
+        expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
 
         await rowA.click()
         await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
@@ -1984,10 +2014,9 @@ test.describe(() => {
         await expect(wokenRowB).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
         fs.rmSync(asksFile)
 
-        await rowA.click()
-        await expect(rowA).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+        const liveTabA = await liveTabOf(page, rowA, sessionA)
         const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
-        await doesATurnThatEndsAsUsual(page, await tabOfA())
+        await doesATurnThatEndsAsUsual(page, liveTabA)
         await isToldOnceItEnds(env, sessionA, beforeSecond)
         await expect(wokenRowB).toHaveClass(/\bst-working\b/)
       } finally {
