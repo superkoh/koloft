@@ -214,7 +214,7 @@ export function setupAppMenu(
       },
       { type: 'separator' },
       { ...browserItem('browser-new-tab', 'New Tab'), enabled: false },
-      browserItem('browser-close-tab', 'Close Browser Tab'),
+      { ...browserItem('browser-close-tab', 'Close Workbench Tab'), enabled: false },
       browserItem('browser-focus-address', 'Focus Address Bar', 'CmdOrCtrl+L'),
       browserItem('browser-back', 'Back', 'CmdOrCtrl+['),
       browserItem('browser-forward', 'Forward', 'CmdOrCtrl+]'),
@@ -271,12 +271,15 @@ export function setupAppMenu(
 export function setWorkbenchAvailable(
   available: boolean,
   terminal: boolean,
-  newTab: boolean
+  newTab: boolean,
+  closeTab: boolean
 ): void {
   const item = Menu.getApplicationMenu()?.getMenuItemById('toggle-focus-mode')
   if (item) item.enabled = available
   const tab = Menu.getApplicationMenu()?.getMenuItemById('browser-new-tab')
   if (tab) tab.enabled = newTab
+  const close = Menu.getApplicationMenu()?.getMenuItemById('browser-close-tab')
+  if (close) close.enabled = closeTab
   for (const id of ['new-terminal-tab', 'show-terminal']) {
     const term = Menu.getApplicationMenu()?.getMenuItemById(id)
     if (term) term.enabled = terminal
