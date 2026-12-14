@@ -56,6 +56,8 @@ const PULLS_URL = `${REPO_URL}/pulls`
 
 const NOT_A_GITHUB_WORKSPACE = 'ws-b'
 
+const PINNED_CHANGES_AND_FILES_TABS_AHEAD_OF_WEB_TABS = 2
+
 const ONE_PASSING: FakeGhCheck[] = [
   { name: 'check', bucket: 'pass', link: `${REPO_URL}/actions/runs/1/job/2`, workflow: 'CI' }
 ]
@@ -219,12 +221,17 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const { app: a, page } = await startWithGithub(env)
     try {
       await expect(ghButton(page)).toBeVisible({ timeout: 30_000 })
-      for (let i = 0; i < 8; i++) await newWebTab(page)
-      await expect(wbTabs(page)).toHaveCount(8, { timeout: 20_000 })
+      const webTabs = 8
+      for (let i = 0; i < webTabs; i++) await newWebTab(page)
+      await expect(wbTabs(page)).toHaveCount(webTabs, { timeout: 20_000 })
 
       expect(
         await wbTabs(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-drop-index')))
-      ).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
+      ).toEqual(
+        Array.from({ length: webTabs }, (_, i) =>
+          String(PINNED_CHANGES_AND_FILES_TABS_AHEAD_OF_WEB_TABS + i)
+        )
+      )
 
       const strip = page.locator(WORKBENCH.tabStrip)
       await expect(strip.locator('.wb-gh')).toHaveCount(0)
