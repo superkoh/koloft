@@ -1078,7 +1078,7 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect(zoomed).toHaveCount(0)
   })
 
-  test('WB-R19: an outline switched on but not drawn, because Diff is shown, hands Esc on to the session, in Browse and in a file tab', async ({
+  test('WB-R19: Esc closes an outline that is drawn, while one switched on but not drawn, because Diff is shown, hands Esc on to the session, in Browse and in a file tab', async ({
     page,
     env
   }) => {
@@ -1099,6 +1099,8 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
       await page.keyboard.press('Escape')
     }
 
+    await escClosesTheDrawnOutline(page)
+    await switchOutlineOn(page)
     await switchToDiffAndPressEsc()
     await expect
       .configure({ soft: true })
@@ -1106,6 +1108,8 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
       .toBe('tui')
 
     await openFileTab(page, env, fx.paths.markdown)
+    await switchOutlineOn(page)
+    await escClosesTheDrawnOutline(page)
     await switchOutlineOn(page)
     await switchToDiffAndPressEsc()
     await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
@@ -1153,6 +1157,17 @@ async function switchOutlineOn(page: Page): Promise<void> {
   await expect(outlineButton(page)).toBeEnabled({ timeout: 20_000 })
   await outlineButton(page).click()
   await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+}
+
+async function escClosesTheDrawnOutline(page: Page): Promise<void> {
+  const drawn = page.locator('.wb-panel .outline-list:visible')
+  await expect(drawn).toBeVisible({ timeout: 20_000 })
+  await railButton(page, 'files').click()
+  await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+  await page.keyboard.press('Escape')
+  await expect(drawn).toHaveCount(0, { timeout: 15_000 })
+  await expect(outlineButton(page)).not.toHaveClass(/\bon\b/)
+  expect(await focusOwner(page)).toBe('panel')
 }
 
 async function openGuideWithItsOutline(
