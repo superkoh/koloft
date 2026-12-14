@@ -141,6 +141,7 @@ export interface SessionLifecycle {
   open(tabId: string, target: string): void
   turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan: boolean, lastReply?: string): void
   asked(tabId: string, id: string): void
+  promptBeforeBind(tabId: string, shown: boolean): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
@@ -197,6 +198,8 @@ export class SessionBackends {
         )
       case 'asked':
         return this.lifecycle.asked(tabId, String(++this.questionsAsked))
+      case 'prompt-before-bind':
+        return this.lifecycle.promptBeforeBind(tabId, event.shown)
       case 'prompt':
         this.lifecycle.prompted(tabId)
         break

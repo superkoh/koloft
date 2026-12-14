@@ -306,6 +306,7 @@ export function tabEvictedNotice(title: string): string {
 const shellOpeningFor = new Set<string>()
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
+const promptShownBeforeBind = new Set<string>()
 const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
   string,
@@ -381,6 +382,11 @@ function rowOfTab(
   }
 }
 
+export function notePromptBeforeBind(tabId: string, shown: boolean): void {
+  if (shown) promptShownBeforeBind.add(tabId)
+  else promptShownBeforeBind.delete(tabId)
+}
+
 export function tabEverBound(tabId: string): boolean {
   return lastSessionId.has(tabId)
 }
@@ -429,7 +435,7 @@ function workspaceToLandOn(s: AppState, tabId: string): string | null {
     s.activeTabId === tabId &&
     !s.centrePage &&
     (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
-    !!(leaving?.sessionId || lastSessionId.get(tabId))
+    !!(leaving?.sessionId || lastSessionId.get(tabId) || promptShownBeforeBind.has(tabId))
   if (!watched || !leaving) return null
   const agent = tabAsItsAgent(leaving)
   const wsPath =
@@ -870,6 +876,7 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => {
       everBoundSession.delete(id)
       lastSessionId.delete(id)
+      promptShownBeforeBind.delete(id)
       watchedSessionEndedIn.delete(id)
       workspaceLastHolding.delete(id)
       agentBeforeSessionEnded.delete(id)

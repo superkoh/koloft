@@ -2969,6 +2969,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (!run.info) {
       run.statesBeforeBind = sinceThePrompt(run.statesBeforeBind ?? [], states)
       this.deps.pty.wakeReady(tabId)
+      this.deps.events(tabId, {
+        type: 'prompt-before-bind',
+        shown: this.showsPromptBeforeBind(tabId)
+      })
       return
     }
     for (const status of states) this.emitState(run, status)

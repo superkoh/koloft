@@ -1217,6 +1217,7 @@ export interface CoreApi {
     moved(oldTabId: string, newTabId: string): void
     onKilledByMain(cb: (tabId: string) => void): () => void
     onSlept(cb: (tabId: string) => void): () => void
+    onPromptBeforeBind(cb: (tabId: string, shown: boolean) => void): () => void
   }
   sessionScreenAtLoad: ScreenSize | null
   browserTabCap: number

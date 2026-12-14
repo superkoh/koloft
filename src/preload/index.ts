@@ -111,6 +111,11 @@ const api: KoloftApi = {
       const handler = (_e: unknown, tabId: string): void => cb(tabId)
       ipcRenderer.on(CH.tab.slept, handler)
       return () => ipcRenderer.removeListener(CH.tab.slept, handler)
+    },
+    onPromptBeforeBind: (cb) => {
+      const handler = (_e: unknown, tabId: string, shown: boolean): void => cb(tabId, shown)
+      ipcRenderer.on(CH.tab.promptBeforeBind, handler)
+      return () => ipcRenderer.removeListener(CH.tab.promptBeforeBind, handler)
     }
   },
   toast: {

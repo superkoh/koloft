@@ -9,6 +9,7 @@ import {
   openInterceptedFile,
   markRestoreLaunch,
   consumeRestoreExit,
+  notePromptBeforeBind,
   removeWorkspaceForGood
 } from '../../src/renderer/src/store'
 import {
@@ -1088,6 +1089,27 @@ describe('closing the session on screen selects the row of the workspace it was 
       expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
       expect(useStore.getState().lastWsPath).toBe('/w/a')
     })
+
+  it('selects the workspace of a session at its prompt with no conversation yet, found by its folder, and not while it is still starting or asking a question before it', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/other'), workspace('/w/a')] })
+    const s = useStore.getState()
+    s.addTab({ id: 'prompt-left', kind: 'claude', title: 'S', cwd: '/w/other', alive: true })
+    s.setSessions([session('prompt-left')])
+    s.addTab({ id: 'starting', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    useStore.getState().removeTab('starting')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'prompt-left' })
+
+    s.addTab({ id: 'asking', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    notePromptBeforeBind('asking', true)
+    notePromptBeforeBind('asking', false)
+    useStore.getState().removeTab('asking')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'prompt-left' })
+
+    s.addTab({ id: 'at-prompt', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    notePromptBeforeBind('at-prompt', true)
+    useStore.getState().removeTab('at-prompt')
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
 
   it('selects the workspace of a session that ended, and whose row went from the list, before its terminal exited', () => {
     useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-end-first'])] })

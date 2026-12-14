@@ -35,7 +35,8 @@ export const CH = {
   },
   tab: {
     killedByMain: 'tab:killedByMain',
-    slept: 'tab:slept'
+    slept: 'tab:slept',
+    promptBeforeBind: 'tab:promptBeforeBind'
   },
   usage: {
     read: 'usage:read',

@@ -48,7 +48,13 @@ import {
   shownCategory,
   wbTabs
 } from './helpers/workbench'
-import { agyReady, killFakeRemote, launchWithRemote, REMOTE_WS_NAME } from './helpers/remote'
+import {
+  addRemoteWorkspace,
+  agyReady,
+  killFakeRemote,
+  launchWithRemote,
+  REMOTE_WS_NAME
+} from './helpers/remote'
 import {
   EVERY_TAB_KIND_BUT_LOCAL_CLAUDE,
   kindName,
@@ -69,6 +75,7 @@ const ROOM_FOR_AN_AGENT_STARTED_HERE_OR_OVER_SSH_TO_SHOW_MS = 10_000
 const BIND_LATER_THAN_THE_QUIT_MS = 15_000
 const QUITS_WITHIN_MS = 30_000
 const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
+const ROOM_FOR_THE_PROMPT_STATE_AFTER_THE_BANNER_MS = 1500
 
 function openTabsOnDisk(env: E2EEnv): unknown {
   try {
@@ -757,6 +764,32 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
           const closing = wsRows(page, wsName).first()
           await startSessionIn(page, 'ws-b')
           await switchToRow(page, closing)
+
+          await sendShortcut(app, 'shortcut:close-tab')
+
+          await landsOnTheWorkspaceRow(page, wsName)
+          await expect(wsRows(page, 'ws-b').first()).not.toHaveClass(/\bactive\b/)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
+    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter((k) => k.backend === 'agy'))
+      test(`a ${kindName(kind)} tab closed with ⌘W at its prompt, before anything is typed and so before it holds a conversation, selects the row of its workspace, not the other session still open`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = kind.remote ? await launchWithRemote(env) : await launchBooted(env)
+        const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+        try {
+          await startSessionIn(page, 'ws-b')
+          if (kind.remote) await addRemoteWorkspace(page, env)
+          await newSessionInWith(page, wsName, BACKEND_LABEL[kind.backend] as AgentName)
+          await agyReady(page)
+          await page.waitForTimeout(ROOM_FOR_THE_PROMPT_STATE_AFTER_THE_BANNER_MS)
+          expect(await aliveTabs(page)).toHaveLength(1)
 
           await sendShortcut(app, 'shortcut:close-tab')
 
