@@ -240,8 +240,14 @@ function pullSection(
   })
 }
 
-function noteOf(notes: Record<string, string>, repo: string | null, path: string) {
-  return (repo && notes[repo]) ?? notes[path]
+type Notes = Pick<TodoVerbDeps, 'notes' | 'saveNote'>
+
+function moveFolderNoteToRepo(d: Notes, repo: string | null, path: string): void {
+  const notes = d.notes()
+  const folderNote = notes[path]
+  if (!repo || folderNote === undefined || notes[repo] !== undefined) return
+  d.saveNote(repo, folderNote)
+  d.saveNote(path, '')
 }
 
 function workspaceLine(
@@ -250,7 +256,7 @@ function workspaceLine(
   files: string[],
   now: number
 ): string {
-  const note = noteOf(notes, w.repo, w.path)
+  const note = notes[w.repo ?? w.path]
   return [
     basename(w.path),
     w.label,
@@ -317,7 +323,6 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const now = d.now()
   const sidebar = d.sidebar().filter((w) => !w.workspace.claim)
   const all = placedRows(sidebar, d.sessions())
-  const notes = d.notes()
   const [workspaces, trees, servers] = await Promise.all([
     Promise.all(
       sidebar.map(async ({ workspace, rows }): Promise<WorkspaceFacts> => ({
@@ -331,6 +336,8 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
     Promise.all(sidebar.map((w) => d.worktrees(w.workspace.path).catch(() => []))),
     d.servers().catch(() => [])
   ])
+  for (const w of workspaces) moveFolderNoteToRepo(d, w.repo, w.path)
+  const notes = d.notes()
   const treeOf = (p: PlacedRow): { dir: string; branch?: string } | undefined =>
     trees[sidebar.findIndex((w) => w.workspace.path === p.workspace)]?.find(
       (t) => t.dir === p.row.cwd
@@ -349,7 +356,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const [files, pullsOf, candidates] = await Promise.all([
     Promise.all(
       workspaces.map((w) =>
-        noteOf(notes, w.repo, w.path) === undefined
+        notes[w.repo ?? w.path] === undefined
           ? listedFiles(d, w.path).then(
               (found) => found.map((f) => f.name),
               () => []
@@ -435,14 +442,15 @@ async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   if (!found.ok) return refused(`koloft todo note: ${found.error}`)
   const repo = await d.repoOf(found.value.path).catch(() => null)
   const { path } = found.value
+  const key = repo ?? path
   const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(path)}`
-  const notes = d.notes()
+  moveFolderNoteToRepo(d, repo, path)
   if (!rest.includes('--')) {
-    const note = noteOf(notes, repo, path)
+    const note = d.notes()[key]
     return answered(note === undefined ? `The ${what} has no to-do note yet.` : note)
   }
-  if (repo && notes[repo] === undefined && notes[path] !== undefined) d.saveNote(path, '')
-  d.saveNote(repo ?? path, after)
+  d.saveNote(key, after)
+  if (repo && d.notes()[path] !== undefined) d.saveNote(path, '')
   return answered(
     after ? `Saved the to-do note of the ${what}.` : `Removed the to-do note of the ${what}.`
   )

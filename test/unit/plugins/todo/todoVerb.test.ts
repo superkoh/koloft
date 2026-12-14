@@ -596,25 +596,45 @@ describe('koloft todo note', () => {
     expect(notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
   })
 
-  it('a note written for a folder before it had a GitHub repository still shows once it has one, and moves to the repository on the next save', async () => {
-    const { run, notes } = harness({
+  const folderNoteBeforeTheRepo = (notes: Record<string, string>) =>
+    harness({
       sidebar: sidebarOf([
         [SHOP, []],
+        [SHOP_COPY, []],
         [NOTES_WS, []]
       ]),
       sessions: [],
-      repos: { [SHOP]: 'octo/shop' },
-      notes: { [SHOP]: 'Issues assigned to alice.', [NOTES_WS]: 'The TODO.md file.' }
+      repos: { [SHOP]: 'octo/shop', [SHOP_COPY]: 'octo/shop' },
+      notes
     })
-    expect((await run(['note', 'shop'])).text).toBe('Issues assigned to alice.')
-    expect((await run([])).text).toContain(
-      'to-do note (for every workspace of octo/shop): "Issues assigned to alice."'
-    )
-    await run(['note', 'shop', '--', 'Issues and pull requests assigned to alice.'])
-    expect(notes).toEqual({
-      'octo/shop': 'Issues and pull requests assigned to alice.',
+
+  it('a note written for a folder before it had a GitHub repository becomes the note of that repository, for every workspace of it, once Koloft sees the repository', async () => {
+    const shared = 'to-do note (for every workspace of octo/shop): "Issues assigned to alice."'
+    const listed = folderNoteBeforeTheRepo({
+      [SHOP]: 'Issues assigned to alice.',
       [NOTES_WS]: 'The TODO.md file.'
     })
+    expect((await listed.run([])).text.split(shared)).toHaveLength(3)
+    expect(listed.notes).toEqual({
+      'octo/shop': 'Issues assigned to alice.',
+      [NOTES_WS]: 'The TODO.md file.'
+    })
+    const asked = folderNoteBeforeTheRepo({ [SHOP]: 'Issues assigned to alice.' })
+    expect((await asked.run(['note', 'shop'])).text).toBe('Issues assigned to alice.')
+    expect(asked.notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
+  })
+
+  it('removing the note of a repository also removes an older note its folder kept from before it had the repository, so that one never comes back', async () => {
+    const { run, notes } = folderNoteBeforeTheRepo({
+      [SHOP]: 'Issues assigned to alice.',
+      'octo/shop': 'Issues and pull requests assigned to alice.'
+    })
+    expect((await run(['note', 'shop'])).text).toBe('Issues and pull requests assigned to alice.')
+    await run(['note', 'shop', '--'])
+    expect(notes).toEqual({})
+    expect((await run(['note', 'shop'])).text).toBe(
+      'The repository octo/shop has no to-do note yet.'
+    )
   })
 })
 
