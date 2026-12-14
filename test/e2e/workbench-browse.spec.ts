@@ -20,12 +20,14 @@ import { LINE42_MARKER, seedOutsideDir, setupChangeFixture } from './helpers/fil
 import {
   WORKBENCH,
   activeKind,
+  artifactBody,
   browseRow,
   browseSection,
   claudePrompts,
   expectOnePromptFromTheMention,
   filesHalf,
   mentionPlanThenAsk,
+  openFileTab,
   openInBrowse,
   railButton,
   rowMenu,
@@ -1000,7 +1002,7 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
   })
 
-  test('WB-R16: a page opened from a link in Browse’s reading area has a Back to source button that returns to Browse', async ({
+  test('WB-R16: a page opened from a link in Browse’s reading area has a Back to source button that returns to Browse and to the file that held the link; one opened from a Browse row returns to Browse as it is', async ({
     page,
     env
   }) => {
@@ -1016,10 +1018,150 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
 
     await readingBody(page).locator('a', { hasText: 'the report' }).click()
     await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+    await showBrowse(page)
+    await browseRow(page, fx.paths.readme).click()
+    await expect(readingTitle(page)).toHaveText('README.koloft.md', { timeout: 25_000 })
+    await showCategory(page, 'web')
     const backlink = page.locator('.wb-panel .wb-backlink button')
     await expect(backlink).toBeVisible({ timeout: 20_000 })
     await backlink.click()
     await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('files')
     await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse')
+    await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 20_000 })
+
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+    await backlink.click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('files')
+    await expect(readingTitle(page)).toHaveText('backlink-links.md')
+  })
+
+  test('WB-R18: an image zoomed in Browse’s reading area is put away once another tab is shown: Esc on a web page goes on to the session, and a file tab never shows the image', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+
+    const zoomed = page.locator('.wb-panel .wb-zoom')
+    const zoomTheLogo = async (): Promise<void> => {
+      await showBrowse(page)
+      await expandTo(page, fx.root, fx.paths.binary)
+      await browseRow(page, fx.paths.binary).click()
+      await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+      await readingBody(page).locator('.img-wrap img').dispatchEvent('click')
+      await expect(zoomed).toBeVisible({ timeout: 20_000 })
+    }
+
+    await zoomTheLogo()
+    await railButton(page, 'web').click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+    await page.keyboard.press('Escape')
+    await expect
+      .configure({ soft: true })
+      .poll(() => focusOwner(page), { timeout: 15_000 })
+      .toBe('tui')
+
+    await zoomTheLogo()
+    await openFileTab(page, env, fx.paths.readme)
+    await expect(artifactBody(page)).toContainText('Baseline for the Files phase', {
+      timeout: 25_000
+    })
+    await expect(zoomed).toHaveCount(0)
+  })
+
+  test('WB-R19: an outline switched on but not drawn, because Diff is shown, hands Esc on to the session, in Browse and in a file tab', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    fx.modifyMarkdown()
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await openGuideWithItsOutline(page, fx)
+
+    const switchToDiffAndPressEsc = async (): Promise<void> => {
+      await expect(viewButton(page, 'Diff')).toBeEnabled({ timeout: 20_000 })
+      await viewButton(page, 'Diff').click()
+      await expect(outlineButton(page)).toBeDisabled({ timeout: 20_000 })
+      await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+      await railButton(page, 'files').click()
+      await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+      await page.keyboard.press('Escape')
+    }
+
+    await switchToDiffAndPressEsc()
+    await expect
+      .configure({ soft: true })
+      .poll(() => focusOwner(page), { timeout: 15_000 })
+      .toBe('tui')
+
+    await openFileTab(page, env, fx.paths.markdown)
+    await switchOutlineOn(page)
+    await switchToDiffAndPressEsc()
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('tui')
+  })
+
+  test('WB-R20: Esc on a web page’s More menu closes the menu and leaves the Browse outline on', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.html)
+    await browseRow(page, fx.paths.html).click()
+    await expect.poll(() => activeKind(page), { timeout: 30_000 }).toBe('web')
+    await openGuideWithItsOutline(page, fx)
+
+    await railButton(page, 'web').click()
+    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
+    const moreMenu = page.locator('.wb-panel .bmenu[role="menu"]')
+    await page.locator('.wb-panel .bnav[aria-label="More"]').click()
+    await expect(moreMenu).toBeVisible({ timeout: 20_000 })
+    await page.keyboard.press('Escape')
+    await expect(moreMenu).toHaveCount(0)
+    await showBrowse(page)
+    await expect(readingTitle(page)).toHaveText(/guide\.md$/)
+    await expect(outlineButton(page)).toHaveClass(/\bon\b/)
   })
 })
+
+function viewButton(page: Page, label: 'Rendered' | 'Diff'): Locator {
+  return page.locator('.wb-panel .seg[aria-label="View mode"] button:visible', {
+    hasText: new RegExp(`^${label}$`)
+  })
+}
+
+function outlineButton(page: Page): Locator {
+  return page.locator('.wb-panel .icobtn[aria-label="Outline"]:visible')
+}
+
+async function switchOutlineOn(page: Page): Promise<void> {
+  await viewButton(page, 'Rendered').click()
+  await expect(outlineButton(page)).toBeEnabled({ timeout: 20_000 })
+  await outlineButton(page).click()
+  await expect(outlineButton(page)).toHaveClass(/\bon\b/)
+}
+
+async function openGuideWithItsOutline(
+  page: Page,
+  fx: ReturnType<typeof setupChangeFixture>
+): Promise<void> {
+  await showBrowse(page)
+  await expandTo(page, fx.root, fx.paths.markdown)
+  await browseRow(page, fx.paths.markdown).click()
+  await expect(readingTitle(page)).toHaveText(/guide\.md$/, { timeout: 25_000 })
+  await switchOutlineOn(page)
+}
