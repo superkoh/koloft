@@ -14,7 +14,7 @@ import {
   processAlive,
   sendShortcut,
   snap,
-  staysOnTheFolderPageNotTheButler,
+  staysOnTheFolderPage,
   waitForCalls
 } from './helpers/p1'
 
@@ -132,7 +132,7 @@ test.describe('pending row: what a launch owns before Claude reports a session i
     }
   })
 
-  test('a session you watch that is killed while still starting keeps its row; closing it puts you back on its folder page, and never opens the butler', async ({
+  test('a session you watch that is killed while still starting keeps its row; closing it puts you back on its folder page', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -149,7 +149,7 @@ test.describe('pending row: what a launch owns before Claude reports a session i
       killSession(call.pid, env)
       await closeKeptTab(page, page.locator('.ws .ws-tab'))
       await expect(page.locator('.ws .ws-tab')).toHaveCount(0, { timeout: 30_000 })
-      await staysOnTheFolderPageNotTheButler(page, env, 'ws-a')
+      await staysOnTheFolderPage(page, 'ws-a')
     } finally {
       await app.close().catch(() => {})
     }

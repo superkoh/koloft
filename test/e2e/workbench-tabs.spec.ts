@@ -21,7 +21,7 @@ import {
   gitCommitAll,
   gitInit,
   killSession,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   listeningPortsOf,
   openSessionTerminal,
   panelTerm,
@@ -374,7 +374,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await closeTab(app)
 
     await expect(wsRows(page, 'ws-a')).toHaveClass(/\bcold\b/, { timeout: 20_000 })
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
   })
 
   test('WB-K01b: with the panel focused the same ⌘W closes a tab and spares the session', async ({

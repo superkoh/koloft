@@ -7,7 +7,7 @@ import {
   centerTerm,
   gitCommitAll,
   gitInit,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   layoutOnDisk,
   openMenu,
   runIn,
@@ -490,7 +490,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       const row = wsRows(page, 'ws-a').first()
       process.kill(call.pid, 'SIGHUP')
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
-      await landsOnTheButler(page)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
       await openMenu(page, row)
       await page.locator('.menu .mi', { hasText: 'Remove from list' }).click()
       await expect(row).toHaveCount(0, { timeout: 30_000 })

@@ -296,7 +296,7 @@ export function tabEvictedNotice(title: string): string {
 const shellOpeningFor = new Set<string>()
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
-const watchedSessionEndedIn = new Set<string>()
+const watchedSessionEndedIn = new Map<string, string | null>()
 const agentBeforeSessionEnded = new Map<
   string,
   Pick<Tab, 'kind' | 'title'> & { openFile?: OpenFile | null }
@@ -382,17 +382,6 @@ export function tabAsItsAgent(tab: Tab | undefined): Tab | undefined {
     : tab
 }
 
-export interface LandingAfterClose {
-  isLandingTab: (s: AppState, tabId: string) => boolean
-  land: () => void
-}
-
-let landingAfterClose: LandingAfterClose | null = null
-
-export function landAfterClosingAWatchedSession(landing: LandingAfterClose): void {
-  landingAfterClose = landing
-}
-
 export type ClaimsWorkspace = (w: WorkspaceRows) => boolean
 
 let claimsWorkspace: ClaimsWorkspace = () => false
@@ -401,15 +390,32 @@ export function keepWorkspacesOutOfTheList(claims: ClaimsWorkspace): void {
   claimsWorkspace = claims
 }
 
-function watchedSessionLeaves(s: AppState, tabId: string): boolean {
-  const leaving = s.tabs.find((t) => t.id === tabId)
+function listedWorkspaceHolding(s: AppState, tabId: string): string | null {
+  const byRow = workspaceOfRow(s.workspaceRows, boundSessionId(s, tabId) ?? tabId)
+  if (byRow) return byRow
+  const tab = s.tabs.find((t) => t.id === tabId)
   return (
-    !!landingAfterClose &&
-    s.activeTabId === tabId &&
-    (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
-    !!(leaving?.sessionId || lastSessionId.get(tabId)) &&
-    !landingAfterClose.isLandingTab(s, tabId)
+    (tab && rowOfTab({ workspaceRows: s.workspaceRows, claimedWorkspaces: [] }, tab)?.wsPath) ??
+    null
   )
+}
+
+function workspaceToLandOn(s: AppState, tabId: string): string | null {
+  const leaving = s.tabs.find((t) => t.id === tabId)
+  const watched =
+    s.activeTabId === tabId &&
+    !s.centrePage &&
+    (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
+    !!(leaving?.sessionId || lastSessionId.get(tabId))
+  if (!watched) return null
+  const wsPath =
+    leaving?.ended?.wsPath ??
+    (watchedSessionEndedIn.has(tabId)
+      ? watchedSessionEndedIn.get(tabId)
+      : listedWorkspaceHolding(s, tabId))
+  return s.workspaceRows.some((w) => w.workspace.path === wsPath && !w.workspace.missing)
+    ? (wsPath ?? null)
+    : null
 }
 
 function samePersistedTabs(a: WorkbenchTabSet, b: WorkbenchTabSet): boolean {
@@ -834,7 +840,7 @@ export const useStore = create<AppState>((set, get) => ({
     }))
   },
   removeTab: (id) => {
-    const toLand = watchedSessionLeaves(get(), id)
+    const landOn = workspaceToLandOn(get(), id)
     killTerminalsOf(id)
     endEditsOf(id)
     set((s) => {
@@ -852,11 +858,18 @@ export const useStore = create<AppState>((set, get) => ({
           settingsOpen: s.settingsOpen || s.signIn.backToSettings
         }),
         tabs,
-        activeTabId,
+        ...(landOn
+          ? {
+              selectedWs: landOn,
+              activeTabId: null,
+              lastWsPath: landOn,
+              resumeLaunch: null,
+              workbenchFull: false
+            }
+          : { activeTabId }),
         ...workbenchStateDropped(s, [id])
       }
     })
-    if (toLand && !get().centrePage) landingAfterClose?.land()
   },
   closeTab: (id) => {
     restoreLaunches.delete(id)
@@ -1094,8 +1107,7 @@ export const useStore = create<AppState>((set, get) => ({
           changed = true
           if (t.id === s.activeTabId) {
             activeReverted = true
-            if (landingAfterClose && !landingAfterClose.isLandingTab(s, t.id))
-              watchedSessionEndedIn.add(t.id)
+            watchedSessionEndedIn.set(t.id, listedWorkspaceHolding(s, t.id))
           }
           agentBeforeSessionEnded.set(t.id, {
             kind: t.kind,
