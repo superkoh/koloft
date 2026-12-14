@@ -159,7 +159,11 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       expect(loggedExits(env)[0]).toMatch(/ claude tab \S+ exited with code 1 /)
 
       await openMenu(page, kept)
-      expect(await menuItemTexts(page)).toEqual(['Start again⇧⌘R', 'Close⌘W'])
+      expect(await menuItemTexts(page)).toEqual([
+        'Start again⇧⌘R',
+        'Hand to a new session',
+        'Close⌘W'
+      ])
       await page.locator('.menu .mi', { hasText: /^Close/ }).click()
       await expect(kept).toHaveCount(0, { timeout: 20_000 })
       await expect.poll(() => termIds(page)).toHaveLength(0)

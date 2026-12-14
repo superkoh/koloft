@@ -472,4 +472,15 @@ describe('Koloft source — an ask card answers only the ask it shows', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(w.inbox.all()).toEqual([])
   })
+
+  it('reports handlesPlanAgainFor only when an open or already-reasked plan card exists for the session', async () => {
+    const { w } = answeringWorld({
+      askOf: async () => ({ id: 'plan-1', kind: 'approval', plan: '1. Ship it' })
+    })
+    expect(w.koloft.handlesPlanAgainFor('s-t1')).toBe(false)
+    w.mark([asking])
+    await vi.waitFor(() => expect(w.inbox.all()).toHaveLength(1))
+    expect(w.koloft.handlesPlanAgainFor('s-t1')).toBe(true)
+    expect(w.koloft.handlesPlanAgainFor('s-other')).toBe(false)
+  })
 })

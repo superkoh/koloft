@@ -901,7 +901,7 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Scheduled tasks, Discord |
 | `tool-done` | `ToolDone` | a tool call finished | Sessions core, Discord |
 | `turn-over` | `TurnOver` | a turn is over for good, or starts again | Sessions core |
-| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), each turn that stopped on an error (kind `turn-failed`, with `error` saying why), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Inbox, Discord |
+| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, and `planInFull`, the plan text when what it asked was a plan approval, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), each turn that stopped on an error (kind `turn-failed`, with `error` saying why), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Inbox, Discord |
 | `tab-stopping` | `TabStopping` | a tab's process is being stopped, to close, restart or sleep | Browser control |
 | `dialog-closed` | a tab id | a Claude Code dialog closed on screen | Sessions core, Discord |
 
@@ -1168,7 +1168,7 @@ kind of `attention-changed` mark (with an optional `error` line), and an optiona
 on `turn-ended`'s turn. Version 5 took out the `judgesAReply`
 kind of small job, `turn-ended` now also carries `onlyAnsweredANudge`, and a mark of
 `attention-changed` may carry `questionOfANudge`; a mark may since also carry
-`questionInFull`, with no new version. Version 4 changed what a mark that
+`questionInFull` and `planInFull`, with no new version. Version 4 changed what a mark that
 `attention-changed` carries means: a mark asks the owner only when its kind is `approval` or it
 has `wasAsking`; any other mark is news, and `seen` says the owner has looked at it. The `fyi`
 field is gone. Version 3 took out the `sidebar-foot`

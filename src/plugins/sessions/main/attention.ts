@@ -8,6 +8,9 @@ import {
 
 export type SavedMark = AttentionEvent & { sessionId: string }
 
+export type ReaskPayload =
+  { kind: 'plan'; plan: string } | { kind: 'questions'; question?: string; itsOwn: boolean }
+
 const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
 const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
 const SEEN = { seen: true } as const
@@ -55,6 +58,7 @@ export class AttentionTracker {
               wasAsking: true,
               ...(asked && { asked }),
               ...(saved.questionInFull && { questionInFull: saved.questionInFull }),
+              ...(saved.planInFull && { planInFull: saved.planInFull }),
               ...(saved.questionOfANudge && { questionOfANudge: true })
             }
           : seen && { seen }),
@@ -108,17 +112,20 @@ export class AttentionTracker {
       const whatItShowsIsNotKnown = questionOfANudge === undefined
       const questionInFull =
         subject.questionInFull ?? (whatItShowsIsNotKnown ? cur.questionInFull : undefined)
+      const planInFull = subject.planInFull ?? (whatItShowsIsNotKnown ? cur.planInFull : undefined)
       const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
       const sameAsShown =
         asked === cur.asked &&
         questionInFull === cur.questionInFull &&
+        planInFull === cur.planInFull &&
         ofANudge === !!cur.questionOfANudge
       if (sameAsShown) return
-      const { questionOfANudge: _, questionInFull: __, ...rest } = cur
+      const { questionOfANudge: _, questionInFull: __, planInFull: ___, ...rest } = cur
       this.pending.set(tabId, {
         ...rest,
         asked,
         ...(questionInFull && { questionInFull }),
+        ...(planInFull && { planInFull }),
         ...(ofANudge && { questionOfANudge: true })
       })
       return this.onChange(this.list(), null)
@@ -210,7 +217,7 @@ export class AttentionTracker {
     if (!cur || cur.kind === 'approval' || this.itsAgentStillShowsIt(tabId, cur.sessionId))
       return false
     if (cur.questionOfANudge) return true
-    return !!cur.questionInFull && !cur.stoppedByRestart
+    return (!!cur.questionInFull || !!cur.planInFull) && !cur.stoppedByRestart
   }
 
   private itsAgentStillShowsIt(tabId: string, sessionId: string | undefined): boolean {
@@ -218,15 +225,16 @@ export class AttentionTracker {
     return (this.sessionItAttachedTo.get(tabId) ?? sessionId) === sessionId
   }
 
-  questionToAskAgain(tabId: string): { question?: string; itsOwn: boolean } {
+  questionToAskAgain(tabId: string): ReaskPayload {
     const cur = this.pending.get(tabId)
-    return { question: cur?.questionInFull, itsOwn: !cur?.questionOfANudge }
+    if (cur?.planInFull) return { kind: 'plan', plan: cur.planInFull }
+    return { kind: 'questions', question: cur?.questionInFull, itsOwn: !cur?.questionOfANudge }
   }
 
   askedAgain(tabId: string): boolean {
     const cur = this.pending.get(tabId)
     if (!cur || !this.asksAgainOnceOpened(tabId)) return false
-    const { questionOfANudge: _, questionInFull: __, ...rest } = cur
+    const { questionOfANudge: _, questionInFull: __, planInFull: ___, ...rest } = cur
     this.pending.set(tabId, rest)
     this.onChange(this.list(), null)
     return true

@@ -8,11 +8,13 @@ import {
   type InboxCardInput,
   type InboxQuestion
 } from '@shared/inbox'
+import { CARRY_ON } from '@core/sessionMessages'
 import type { PendingAsk } from '@core/agent/ask'
 import type { AnswerResult, Inbox, InboxCaller } from './inbox'
 import {
   ANSWER_NOT_TAKEN,
   PLAN_IS_IN_ITS_SESSION,
+  SHOW_PLAN_AGAIN,
   type Question,
   SHOWS_NO_DIALOG,
   NO_LONGER_OPEN
@@ -24,8 +26,7 @@ const DETAILS_RETRY_MS = 1500
 const AFTER_THE_PRESS_RECHECK_MS = 300
 export const ANSWER_NOT_TAKEN_ON_A_CARD = `${ANSWER_NOT_TAKEN} Open the session and answer it there.`
 
-export const CARRY_ON =
-  'Koloft started you again after you stopped unexpectedly. Carry on where you left off.'
+export { CARRY_ON }
 export const CLOSE_YOURSELF =
   'Wrap up and close this session: commit what is still open, then run koloft session close as your very last step. If Koloft refuses, say why and stop.'
 
@@ -96,10 +97,7 @@ export const DENY_AFTER_STOP = afterStop(
   'command',
   'The owner does not allow it: do not run it, and carry on without it.'
 )
-export const SHOW_PLAN_AGAIN = afterStop(
-  'plan',
-  'Ask the owner to approve the same plan again, the same way as before; if you are no longer in plan mode, enter it first.'
-)
+export { SHOW_PLAN_AGAIN }
 const REJECT_PLAN_AFTER_STOP = afterStop('plan', 'The owner rejects the plan: do not carry it out.')
 const APPROVE_PLAN = 'approve'
 const PLAN_QUOTE = 'Plan'
@@ -529,6 +527,14 @@ export class KoloftInbox {
 
   rebound(oldRef: string, newKey: string): void {
     if (oldRef && oldRef !== newKey) this.d.inbox.rekeySession(oldRef, newKey)
+  }
+
+  handlesPlanAgainFor(sessionId: string): boolean {
+    const prefix = `${SIGNAL_OF.approval}:${sessionId}:`
+    for (const key of this.planAskedAgain) if (key.startsWith(prefix)) return true
+    return this.d.inbox
+      .all()
+      .some((c) => isSignal(c) && c.state === 'needs-you' && c.session === sessionId && isPlan(c))
   }
 }
 
