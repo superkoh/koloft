@@ -4913,6 +4913,24 @@ sessions.
   `$(id)`, curly quotes and an emoji (19,691 bytes). The request's last `system` block
   held it as one exact string at its very end, after the prompt file's text, 2 of 2 runs,
   each on a new tab.
+- **On a remote machine an inline appended prompt reaches the model whole up to at least
+  110 KB; at 140 KB the launch fails, as Linux caps one argument at 128 KiB.** 2026-12-14,
+  CC 2.1.346 linux-arm64 in the e2e SSH lab image, the same way as the bullet above
+  (Koloft's `claudeTabProgram` + `writeTabPackage` and the machine package from
+  `machinePackageFiles`, rendered from this repo, copied in with `docker cp`, run as
+  `ssh -tt <lab> 'sh "$HOME/.koloft/tabs/<tab>.sh" start 120 40'`). The owner text was
+  `everyWorkspacePart` and `workspaceInstructionsPart` each around a block of lines holding
+  Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, `\`, curly quotes and
+  an emoji. At 46,083 bytes (with the 5,791-byte `koloft-prompt.md`, 51,874 bytes of
+  Koloft text) the request's last `system` block held it at its very end, after the prompt
+  file's text, 3 of 3 runs, each on a new tab; at 110,083 bytes the same, 1 run. At
+  140,083 bytes the tab script's `exec python3 "$M/status-relay.py" "$@"` failed with
+  `exec: python3: Argument list too long` and the tab ended with exit code 126 before tmux
+  kept a session, 1 run. The lab's `getconf PAGE_SIZE` is 4096, and Linux caps one
+  argument at 32 pages, 131,072 bytes (inferred from the page size, not bisected). The
+  prompt file travels as a file and is not under that cap. Koloft's longest owner text for
+  a remote Claude tab at that time was 20,083 bytes (both owner blocks at their 10,000-byte
+  limits; measured from this repo's functions).
 - **A `SessionStart` hook's `additionalContext` reaches the model whole up to 10,000
   UTF-16 code units; past that only a 2 KB preview does.** 2026-11-18, CC 2.1.327
   darwin-arm64, `claude -p hello --settings <file>` with a scratch `HOME`, an

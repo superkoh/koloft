@@ -3548,6 +3548,22 @@ request held the whole text as one exact string (SHA-256 matched).
 holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, curly quotes
 and an emoji (23,942 bytes in all): the one `/v1/responses` request held it as one exact
 string, last in its item, 2 of 2 runs, each on a new tab.
+2026-12-14, codex-cli 0.177.3 (`@openai/codex@0.177.3-linux-arm64`), the same lab and way
+(Koloft's `codexTabScript` and the machine package from `machinePackageFiles`, rendered
+from this repo, copied in with `docker cp`), the text `koloftPrompt('codex')`, then
+`everyWorkspacePart` and `workspaceInstructionsPart` each around a block of the same kind
+of lines, `\` added: at 51,132 bytes (a `developer_instructions=…` argument of 52,413
+bytes) the one request held it as one exact string, last in its item, 3 of 3 runs, each
+on a new tab; at 115,132 bytes (an argument of 118,093 bytes) the same, 1 run. **At
+145,132 bytes (an argument of 148,885 bytes) no app-server started**: the script's
+`exec setsid nohup codex app-server …` failed with `exec: setsid: Argument list too
+long`, and the tab script printed "[Koloft] Codex did not start on this machine:" and that
+line, 1 run. The lab's `getconf PAGE_SIZE` is 4096, and Linux caps one argument
+at 32 pages, so the limit is 131,072 bytes of the encoded argument (inferred from the page
+size, not bisected); a `"`, `\` or newline in the text counts two bytes there, as Koloft
+also counts it against the 10,000-byte limit of each owner block. Koloft's longest
+argument for a remote Codex tab at that time was 25,203 bytes (both owner blocks at their
+limits; measured from this repo's functions).
 
 **What a resumed thread says about a prompt sent into a dying line.** 2026-12-10,
 codex-cli 0.169.0 (Homebrew, macOS arm64), `app-server --listen unix://…` in a throwaway
