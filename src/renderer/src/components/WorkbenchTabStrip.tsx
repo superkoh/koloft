@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import {
   IconClose,
   IconFile,
@@ -10,12 +10,22 @@ import {
   IconWebPage
 } from '../icons'
 import type { BrowserAudioState } from '@shared/types'
-import { CHANGES_MSG, type ChangeTotals } from './changesModel'
 import { keepCaretInSessionTerminal } from '../keys'
-import { FilesTabLabel } from './FilesTabLabel'
-import { tabLabel, type WorkbenchTab, type WorkbenchTabSet } from './workbenchTabs'
+import {
+  categoryOfKind,
+  tabLabel,
+  type TabCategory,
+  type WorkbenchTab,
+  type WorkbenchTabSet
+} from './workbenchTabs'
 
 export type TabAudio = Record<string, Pick<BrowserAudioState, 'audible' | 'muted'>>
+
+const NEW_TAB_TITLE: Record<TabCategory, string> = {
+  files: 'Open file… ⌘T',
+  web: 'New web tab ⌘T',
+  terminal: 'New terminal ⌘T'
+}
 
 function pressOnTabControl(e: { stopPropagation(): void; preventDefault(): void }): void {
   e.stopPropagation()
@@ -36,34 +46,32 @@ function iconFor(t: WorkbenchTab): JSX.Element {
 
 export const WorkbenchTabStrip = memo(function WorkbenchTabStrip({
   set,
+  category,
   live,
   everLive,
   pinnedIds,
   dirtyIds,
   audio,
-  totals,
   driving,
-  pinnedParts,
   onActivate,
   onClose,
   onToggleMute,
   onMove,
-  onNewMenu
+  onNew
 }: {
   set: WorkbenchTabSet
+  category: TabCategory
   live: string[]
   everLive: ReadonlySet<string>
   pinnedIds: ReadonlySet<string>
   dirtyIds: ReadonlySet<string>
   audio: TabAudio
-  totals: ChangeTotals | null
   driving: boolean
-  pinnedParts: ReactNode
   onActivate: (id: string) => void
   onClose: (id: string) => void
   onToggleMute: (id: string) => void
   onMove: (id: string, to: number) => void
-  onNewMenu: () => void
+  onNew: () => void
 }): JSX.Element {
   const [drag, setDrag] = useState<{ id: string; over: number } | null>(null)
   const [heldWidths, setHeldWidths] = useState<Record<string, number> | null>(null)
@@ -98,11 +106,7 @@ export const WorkbenchTabStrip = memo(function WorkbenchTabStrip({
         (drag?.id === t.id ? ' dragging' : '') +
         (drag && drag.over === i && drag.id !== t.id ? ' dropbefore' : '')
       }
-      title={
-        t.kind === 'files' && totals?.files
-          ? CHANGES_MSG.totals(totals)
-          : t.url || t.path || undefined
-      }
+      title={t.url || t.path || undefined}
       data-wb-tab-id={t.id}
       style={
         heldWidths && t.id in heldWidths ? { width: heldWidths[t.id], flexShrink: 0 } : undefined
@@ -132,11 +136,7 @@ export const WorkbenchTabStrip = memo(function WorkbenchTabStrip({
       onDragEnd={() => setDrag(null)}
     >
       <span className="ic">{iconFor(t)}</span>
-      {t.kind === 'files' ? (
-        <FilesTabLabel totals={totals} />
-      ) : (
-        <span className="lb">{tabLabel(set, t)}</span>
-      )}
+      <span className="lb">{tabLabel(set, t)}</span>
       {(audio[t.id]?.audible || audio[t.id]?.muted) && (
         <span
           className={'btab-spk' + (audio[t.id]?.muted ? ' muted' : '')}
@@ -171,6 +171,12 @@ export const WorkbenchTabStrip = memo(function WorkbenchTabStrip({
     </span>
   )
 
+  const shown = set.tabs
+    .map((tab, at) => ({ tab, at }))
+    .filter(({ tab }) => categoryOfKind(tab.kind) === category)
+  const pinned = shown.filter(({ tab }) => tab.kind === 'files')
+  const closable = shown.filter(({ tab }) => tab.kind !== 'files')
+
   return (
     <div
       ref={stripRef}
@@ -185,15 +191,21 @@ export const WorkbenchTabStrip = memo(function WorkbenchTabStrip({
         strip.scrollLeft += e.deltaY
       }}
     >
-      <div className="wb-pin">
-        {set.tabs[0] && renderTab(set.tabs[0], 0)}
-        {pinnedParts}
-        {set.tabs.length > 1 && <span className="wb-sep" />}
-      </div>
-      {set.tabs.slice(1).map((t, i) => renderTab(t, i + 1))}
+      {pinned.length > 0 && (
+        <div className="wb-pin">
+          {pinned.map(({ tab, at }) => renderTab(tab, at))}
+          {closable.length > 0 && <span className="wb-sep" />}
+        </div>
+      )}
+      {closable.map(({ tab, at }) => renderTab(tab, at))}
       <div className="wb-drag" />
       <div className="wb-spill">
-        <button className="wb-new" aria-label="New tab" title="New tab ⌘T" onClick={onNewMenu}>
+        <button
+          className="wb-new"
+          aria-label="New tab"
+          title={NEW_TAB_TITLE[category]}
+          onClick={onNew}
+        >
           <IconPlus size={14} />
         </button>
         {driving && (
