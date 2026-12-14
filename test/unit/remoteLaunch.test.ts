@@ -1596,6 +1596,25 @@ cat "$p" >> "$L/prompt"
   })
 
   // ADR-0044
+  it('a tab never taken back whose agent ended while its link was down, and whose name another tab’s session took since, does not reconnect to that session but ends with its own agent’s code, and its close leaves that session running', () => {
+    const b = box(spec(), { claudeExit: 3 })
+    expect(b.run().status).toBe(3)
+    liveThere(b)
+    resumedInTabX(b, 'k-sess1')
+    const attaches = (): number => b.tmux().filter((a) => a === 'attach').length
+    const attachedBefore = attaches()
+    const reconnected = b.run('attach')
+    expect(reconnected.status).toBe(3)
+    expect(attaches()).toBe(attachedBefore)
+    const kill = spawnSync('/bin/sh', ['-c', killSessionCmd('k-sess1', undefined, 'T')], {
+      encoding: 'utf8',
+      env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+    })
+    expect(kill.stdout).toMatch(new RegExp(`\\n${LEFT_TO_ANOTHER_TAB}k-sess1\\n$`))
+    expect(sessionsLeft(b)).toEqual(['k-sess1'])
+  })
+
+  // ADR-0044
   it('closing a tab, after its agent renamed its tmux session and before Koloft learned the new name, ends that session even where tmux does not say which tab started it', () => {
     const b = box(spec())
     liveThere(b, 'k-sess2')
