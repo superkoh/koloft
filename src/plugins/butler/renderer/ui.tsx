@@ -1,11 +1,5 @@
 import { fill, type PluginUi } from '@core/ui'
-import {
-  GLOBAL_NOTE,
-  LANDING_AFTER_CLOSE,
-  PALETTE_HAND_OFF,
-  ROW_MARK,
-  WORKSPACE_CLAIM
-} from '@renderer/slots'
+import { GLOBAL_NOTE, PALETTE_HAND_OFF, ROW_MARK, WORKSPACE_CLAIM } from '@renderer/slots'
 import { isButlersWorkspace } from './butlerTabs'
 import {
   BUTLER_FRESH,
@@ -20,7 +14,7 @@ import { ButlerRow, RenameButlerDialog } from './ButlerRow'
 import { ButlerSettings } from './ButlerSettings'
 import { ButlerSetUpDialog } from './SetUpDialog'
 import { FreshConversationDialog, InstructionsDialog, InstructionsStrip } from './InstructionsStrip'
-import { butlerLanding, useButlerShowsGlobalNote } from './landing'
+import { useButlerShowsGlobalNote } from './globalNote'
 import { StartedByButler, useStartedByButler } from './startedBy'
 
 export const ui: PluginUi = {
@@ -34,7 +28,6 @@ export const ui: PluginUi = {
     [BUTLER_PAGE]: ButlerSettings
   },
   fills: [
-    fill(LANDING_AFTER_CLOSE, butlerLanding),
     fill(WORKSPACE_CLAIM, isButlersWorkspace),
     fill(GLOBAL_NOTE, useButlerShowsGlobalNote),
     fill(ROW_MARK, { at: 'sub', useMarkOf: useStartedByButler, Mark: StartedByButler }),

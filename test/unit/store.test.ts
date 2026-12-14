@@ -8,7 +8,8 @@ import {
   useStore,
   openInterceptedFile,
   markRestoreLaunch,
-  consumeRestoreExit
+  consumeRestoreExit,
+  removeWorkspaceForGood
 } from '../../src/renderer/src/store'
 import {
   allEditTabs,
@@ -1037,5 +1038,222 @@ describe('activateTab: a tab main started but has not announced yet', () => {
 
     s.addTabQuiet({ id: 'late4', kind: 'codex', title: 'Assist', cwd: '/w/b', alive: true })
     expect(useStore.getState().activeTabId).toBe('late2')
+  })
+})
+
+describe('closing the session on screen selects the row of the workspace it was in, whichever of session end and terminal exit comes first', () => {
+  const workspace = (path: string, rowIds: string[] = [], missing = false): WorkspaceRows => ({
+    workspace: { path, missing, isGit: true, hasHistory: true },
+    rows: rowIds.map((id) => ({
+      id,
+      title: 'S',
+      worktree: 'main',
+      cwd: path,
+      running: true,
+      invalidCwd: false,
+      mtime: 0,
+      backendId: 'claude',
+      host: 'local'
+    }))
+  })
+  const picked = (): { selectedWs: string | null; activeTabId: string | null } => {
+    const { selectedWs, activeTabId } = useStore.getState()
+    return { selectedWs, activeTabId }
+  }
+  beforeEach(() => {
+    useStore.setState({
+      workspaceRows: [],
+      claimedWorkspaces: [],
+      centrePage: null,
+      selectedWs: null
+    })
+  })
+
+  for (const kind of ['claude', 'codex', 'agy'] as const)
+    it(`a ${kind} session closed while on screen selects its workspace row, found by its row even when it runs in a folder outside it, and not the tab left open`, () => {
+      const id = `land-${kind}`
+      useStore.setState({
+        workspaceRows: [workspace('/w/other'), workspace('/w/a', [`sid-${id}`])]
+      })
+      const s = useStore.getState()
+      s.addTab({ id: `${id}-left`, kind, title: 'S', cwd: '/w/other', alive: true })
+      s.addTab({ id, kind, title: 'S', cwd: '/elsewhere/wt', alive: true })
+      s.setSessions([
+        { ...session(`${id}-left`), backendId: kind },
+        { ...session(id), backendId: kind }
+      ])
+
+      useStore.getState().removeTab(id)
+
+      expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+      expect(useStore.getState().lastWsPath).toBe('/w/a')
+    })
+
+  it('selects the workspace of a session that ended, and whose row went from the list, before its terminal exited', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-end-first'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'end-first', kind: 'claude', title: 'S', cwd: '/w/a/sub', alive: true })
+    s.setSessions([session('end-first')])
+    s.setSessions([])
+    s.setWorkspaceRows([workspace('/w/a')])
+    expect(useStore.getState().tabs[0].kind).toBe('shell')
+
+    useStore.getState().removeTab('end-first')
+
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
+
+  it('selects the workspace a dead tab kept on screen holds, when it is closed', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-kept'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'kept', kind: 'codex', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('kept')])
+    s.keepEndedTab('kept', 'exited (code 1)')
+    s.setSessions([])
+
+    useStore.getState().removeTab('kept')
+
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
+
+  it('falls back to the last tab left, or nothing, when the workspace is gone from the list or its folder is missing', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/gone', ['sid-miss'], true)] })
+    const s = useStore.getState()
+    s.addTab({ id: 'miss-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'miss', kind: 'claude', title: 'S', cwd: '/w/gone', alive: true })
+    s.setSessions([session('miss')])
+    useStore.getState().removeTab('miss')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'miss-left' })
+
+    s.setSessions([session('miss-left')])
+    useStore.getState().removeTab('miss-left')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: null })
+  })
+
+  it('a session in a workspace kept out of the list, like the butler’s, falls back to the last tab left, even when its folder sits inside a listed workspace', () => {
+    useStore.setState({
+      workspaceRows: [workspace('/home')],
+      claimedWorkspaces: [workspace('/home/app-data/own', ['sid-own'])]
+    })
+    const s = useStore.getState()
+    s.addTab({ id: 'own-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'own', kind: 'claude', title: 'Alfred', cwd: '/home/app-data/own', alive: true })
+    s.addTab({
+      id: 'own-2',
+      kind: 'claude',
+      title: 'Alfred',
+      cwd: '/home/app-data/own',
+      alive: true
+    })
+    s.setSessions([session('own'), session('own-2')])
+    s.setSessions([session('own')])
+
+    useStore.getState().removeTab('own-2')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'own' })
+
+    useStore.getState().removeTab('own')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'own-left' })
+  })
+
+  it('selects the workspace of a session whose row was taken from the list before its tab closed, as closing for good does, though it runs in a folder outside it', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-hidden'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'hidden-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'hidden', kind: 'codex', title: 'S', cwd: '/elsewhere/wt', alive: true })
+    s.setSessions([session('hidden')])
+    s.setWorkspaceRows([workspace('/w/a')])
+
+    useStore.getState().removeTab('hidden')
+
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
+
+  it('falls back to the last tab left when the session’s workspace is being removed', () => {
+    ;(globalThis as { window?: unknown }).window = {
+      api: { workspace: { removeConfirmed: () => Promise.resolve() } }
+    }
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-removing'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'removing-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'removing', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('removing')])
+    void removeWorkspaceForGood('/w/a')
+
+    useStore.getState().removeTab('removing')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'removing-left' })
+
+    s.setWorkspaceRows([])
+    s.setWorkspaceRows([workspace('/w/a', ['sid-removing-left'])])
+    s.setSessions([session('removing-left')])
+    useStore.getState().removeTab('removing-left')
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
+
+  it('leaves a session being resumed on screen when the tab under it closes, with no other tab under it, and its workspace the one shown if the resume goes away', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-under-resume'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'under-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'under-resume', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('under-resume')])
+    s.setResumeLaunch({ id: 'sess-cold', title: 'old session' })
+
+    useStore.getState().removeTab('under-resume')
+
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: null })
+    expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+    expect(useStore.getState().lastWsPath).toBe('/w/a')
+    useStore.setState({ resumeLaunch: null })
+  })
+
+  it('selects a workspace again once removing it failed', async () => {
+    ;(globalThis as { window?: unknown }).window = {
+      api: { workspace: { removeConfirmed: () => Promise.reject(new Error('stop failed')) } }
+    }
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-kept-listed'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'kept-listed-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'kept-listed', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('kept-listed')])
+    await expect(removeWorkspaceForGood('/w/a')).rejects.toThrow('stop failed')
+
+    useStore.getState().removeTab('kept-listed')
+
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
+
+  it('stays put when a session that ended in a background tab is picked and closed later', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-bg-ended', 'sid-bg-watched'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'bg-ended', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.addTab({ id: 'bg-watched', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('bg-ended'), session('bg-watched')])
+    s.setSessions([session('bg-watched')])
+    s.setActive('bg-ended')
+
+    useStore.getState().removeTab('bg-ended')
+
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'bg-watched' })
+  })
+
+  it('stays put when a background tab, a plain terminal that once ran an agent, or a tab under an open centre page closes', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-bg', 'sid-plain', 'sid-under'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'bg', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.addTab({ id: 'plain', kind: 'shell', title: 'Terminal', cwd: '/w/a', alive: true })
+    s.addTab({ id: 'under', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('bg'), session('plain'), session('under')])
+    s.setActive('under')
+
+    useStore.getState().removeTab('bg')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'under' })
+
+    s.setActive('plain')
+    s.setSessions([session('under')])
+    useStore.getState().removeTab('plain')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'under' })
+
+    useStore.setState({ centrePage: 'page' })
+    useStore.getState().removeTab('under')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: null })
   })
 })

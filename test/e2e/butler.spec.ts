@@ -25,6 +25,7 @@ import {
   discordOnDisk,
   closeMenu,
   FAKE_CODEX_SESSION_TITLE,
+  landsOnTheWorkspaceRow,
   menuItemTexts,
   newSessionInWith,
   notesIsland,
@@ -924,7 +925,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
     }
   })
 
-  test('closing an ordinary session’s tab lands on the butler, opening it when it was not open; closing the butler’s own tab does not open it again', async ({
+  test('closing an ordinary session’s tab selects its workspace row and leaves a closed butler closed; closing the butler’s own tab while a session is open does not open it again', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -934,16 +935,14 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await waitStartupTurnOver(page, 'ws-a')
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(wsRows(page, 'ws-a')).toHaveClass(/cold/)
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
-      await expect.poll(() => butlerCalls(env).length).toBe(1)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
+      expect(butlerCalls(env)).toHaveLength(0)
 
       await startSessionIn(page, 'ws-b')
-      await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-      await waitStartupTurnOver(page, 'ws-b')
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(wsRows(page, 'ws-b')).toHaveClass(/cold/)
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/)
-
+      await butlerRow(page).click()
+      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
+      await expect.poll(() => butlerCalls(env).length).toBe(1)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
       await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
@@ -954,7 +953,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
     }
   })
 
-  test('a watched session that ends by itself lands on the butler too; one that ends while the owner watches another leaves the screen where it is', async ({
+  test('a watched session that ends by itself selects its workspace row too; one that ends while the owner watches another leaves the screen where it is', async ({
     env
   }) => {
     const { page, close } = await launched(env)
@@ -962,7 +961,8 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await startSessionIn(page, 'ws-a')
       await runIn(page, centerTerm(page), '/exit')
       await expect(wsRows(page, 'ws-a')).toHaveCount(0, { timeout: 30_000 })
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      expect(butlerCalls(env)).toHaveLength(0)
 
       const before = readAllCalls(env).length
       await startSessionIn(page, 'ws-a')

@@ -39,6 +39,7 @@ import {
   focusOwner,
   gitInit,
   killSession,
+  landsOnTheWorkspaceRow,
   menuItemTexts,
   openMenu,
   openWorktreeSession,
@@ -1398,10 +1399,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect(row).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
 
-      await expect(page.locator('.isl-butler > .ws-tab')).toHaveClass(/\bactive\b/, {
-        timeout: 30_000
-      })
-      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual(['block'])
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual([])
       await expect(page.locator('.modal')).toHaveCount(0)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect(row.locator('.ws-tab-cron')).toHaveCount(1)
@@ -4103,10 +4102,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect(run).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(page.locator('.modal')).toHaveCount(0)
-      await expect(page.locator('.isl-butler > .ws-tab')).toHaveClass(/\bactive\b/, {
-        timeout: 30_000
-      })
-      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual(['block'])
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual([])
     } finally {
       await app.close().catch(() => {})
     }
