@@ -250,6 +250,12 @@ function moveFolderNoteToRepo(d: Notes, repo: string | null, path: string): void
   d.saveNote(path, '')
 }
 
+async function foldersOf(d: TodoVerbDeps, repo: string): Promise<string[]> {
+  const pinned = d.pinnedWorkspaces()
+  const repos = await Promise.all(pinned.map((w) => d.repoOf(w.path).catch(() => null)))
+  return pinned.filter((_, i) => repos[i] === repo).map((w) => w.path)
+}
+
 function workspaceLine(
   w: WorkspaceFacts,
   notes: Record<string, string>,
@@ -444,13 +450,14 @@ async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   const { path } = found.value
   const key = repo ?? path
   const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(path)}`
-  moveFolderNoteToRepo(d, repo, path)
+  const folders = repo ? await foldersOf(d, repo) : []
+  for (const folder of folders) moveFolderNoteToRepo(d, repo, folder)
   if (!rest.includes('--')) {
     const note = d.notes()[key]
     return answered(note === undefined ? `The ${what} has no to-do note yet.` : note)
   }
   d.saveNote(key, after)
-  if (repo && d.notes()[path] !== undefined) d.saveNote(path, '')
+  for (const folder of folders) if (d.notes()[folder] !== undefined) d.saveNote(folder, '')
   return answered(
     after ? `Saved the to-do note of the ${what}.` : `Removed the to-do note of the ${what}.`
   )

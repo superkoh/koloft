@@ -620,19 +620,21 @@ describe('koloft todo note', () => {
       [NOTES_WS]: 'The TODO.md file.'
     })
     const asked = folderNoteBeforeTheRepo({ [SHOP]: 'Issues assigned to alice.' })
-    expect((await asked.run(['note', 'shop'])).text).toBe('Issues assigned to alice.')
+    expect((await asked.run(['note', 'shop-2'])).text).toBe('Issues assigned to alice.')
     expect(asked.notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
   })
 
-  it('removing the note of a repository also removes an older note its folder kept from before it had the repository, so that one never comes back', async () => {
+  it('removing the note of a repository also removes the older notes its folders kept from before it had the repository, so none of them comes back', async () => {
     const { run, notes } = folderNoteBeforeTheRepo({
       [SHOP]: 'Issues assigned to alice.',
+      [SHOP_COPY]: 'The TODO.md file.',
       'octo/shop': 'Issues and pull requests assigned to alice.'
     })
     expect((await run(['note', 'shop'])).text).toBe('Issues and pull requests assigned to alice.')
     await run(['note', 'shop', '--'])
     expect(notes).toEqual({})
-    expect((await run(['note', 'shop'])).text).toBe(
+    await run([])
+    expect((await run(['note', 'shop-2'])).text).toBe(
       'The repository octo/shop has no to-do note yet.'
     )
   })
