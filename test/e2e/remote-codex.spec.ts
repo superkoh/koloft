@@ -81,6 +81,7 @@ import {
 } from './helpers/codex'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import { BROWSER } from './helpers/browser'
+import { showCategory } from './helpers/workbench'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 
 test.setTimeout(180_000)
@@ -1351,6 +1352,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
       const run = shellOfTheCodexOnTheMachine(page, env)
       expect(await run(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)
+      await showCategory(page, 'web')
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
       const macFile = path.join(env.home, 'only-on-the-mac.html')
       fs.writeFileSync(macFile, '<title>only-on-the-mac</title>')

@@ -286,7 +286,7 @@ interface AppState {
   focusPanelTerm: (ptyId: string) => void
 
   setPartShown: (part: string, on: boolean) => void
-  openTerminalTab: (tabId: string) => void
+  openTerminalTab: (tabId: string, unlessOneIsOpening?: boolean) => void
   adoptTerminalTab: (shell: ShellTabBack) => void
   closeTerminalTab: (ptyId: string) => void
   terminalExited: (ptyId: string) => boolean
@@ -302,6 +302,7 @@ export function tabEvictedNotice(title: string): string {
   return `Closed ${title} — ${KIND_TAB_CAP} tabs is this session's limit per kind`
 }
 
+const shellOpeningFor = new Set<string>()
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
 const watchedSessionEndedIn = new Set<string>()
@@ -1362,8 +1363,9 @@ export const useStore = create<AppState>((set, get) => ({
       set({ partsShown: { ...get().partsShown, [part]: on } })
   },
 
-  openTerminalTab: (tabId) =>
+  openTerminalTab: (tabId, unlessOneIsOpening = false) =>
     whenWorkbenchFetched(tabId, () => {
+      if (unlessOneIsOpening && shellOpeningFor.has(tabId)) return
       const st = get()
       const base = st.workbench[tabId] ?? emptyTabSet()
       if (base.tabs.filter((t) => t.kind === 'terminal').length >= KIND_TAB_CAP) {
@@ -1376,6 +1378,7 @@ export const useStore = create<AppState>((set, get) => ({
         st.sessions.find((x) => x.tabId === tabId)?.treeRoot,
         undefined
       )
+      shellOpeningFor.add(tabId)
       void window.api.terminal
         .create({ kind: 'shell', cwd: cwd ?? window.api.home, util: true, ownerTabId: tabId })
         .then((res) => {
@@ -1406,6 +1409,7 @@ export const useStore = create<AppState>((set, get) => ({
           get().focusPanelTerm(res.id)
         })
         .catch(() => get().showToast(TERM_SPAWN_FAILED_NOTICE))
+        .finally(() => shellOpeningFor.delete(tabId))
     }),
 
   adoptTerminalTab: (shell) => {

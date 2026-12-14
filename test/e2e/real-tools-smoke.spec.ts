@@ -159,6 +159,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       expect(text).toContain('Mcp')
       expect(browsersWithPlaywrightLaunchFlags().length).toBe(before)
       await openBrowser(page)
+      await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
       proc.kill()
@@ -195,6 +196,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
 
       expect(browsersWithPlaywrightLaunchFlags().length).toBe(before)
       await openBrowser(page)
+      await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
       await cli(['close'], env.home)
     } finally {
@@ -220,6 +222,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
 
       expect(browsersWithPlaywrightLaunchFlags().length).toBe(before)
       await openBrowser(page)
+      await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
       await cli(['close'], env.home, injected)
     } finally {
@@ -271,6 +274,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
         .toContain('/pop-a')
 
       await openBrowser(page)
+      await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
       await expect(openTabs(page)).toContainText('Page B')
       await wsRows(page, 'ws-a').first().click()
@@ -304,6 +308,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       'Mine'
     )
     await openBrowser(page)
+    await page.locator(BROWSER.railWeb).click()
     await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
     await cli(['close'], env.home, asTheShimInjects)
   })
@@ -362,6 +367,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       ).toBe(1)
 
       await openBrowser(page)
+      await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
       await cli(['close'], env.home)
     } finally {

@@ -28,7 +28,8 @@ import { ArtifactPane, NO_CAPS, sameCaps, type ArtifactCaps } from './ArtifactPa
 import { useEditProbe } from './EditPane'
 import { FullWidthButton } from './WorkbenchBars'
 import { keepCaretInSessionTerminal } from '../keys'
-import { ChangesView } from './ChangesView'
+import { ChangesView, type ChangeStep } from './ChangesView'
+import { CHANGES_MSG, type ChangeTotals } from './changesModel'
 import type { CommentTarget } from './CommentBox'
 import { BrowseView } from './BrowseView'
 import { clampSideWidth, readSideWidth, storeSideWidth } from './filesSide'
@@ -65,6 +66,8 @@ export interface FilesController {
   searchFocusNonce: number
   anchor: { rel: string; nonce: number } | null
   scrollToFile: (rel: string) => void
+  step: ChangeStep | null
+  stepChange: (dir: 1 | -1) => void
   refreshNonce: number
   refresh: () => void
   readingView: ArtifactView | undefined
@@ -89,6 +92,7 @@ export function useFilesController(tabId: string | null, root: string | null): F
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchFocusNonce, setSearchFocusNonce] = useState(0)
   const [anchor, setAnchor] = useState<{ rel: string; nonce: number } | null>(null)
+  const [step, setStep] = useState<ChangeStep | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [readingView, setReadingViewRaw] = useState<ArtifactView | undefined>(undefined)
   const [readingCaps, setReadingCaps] = useState<ArtifactCaps>(NO_CAPS)
@@ -208,6 +212,10 @@ export function useFilesController(tabId: string | null, root: string | null): F
     (rel: string) => setAnchor((a) => ({ rel, nonce: (a?.nonce ?? 0) + 1 })),
     []
   )
+  const stepChange = useCallback(
+    (dir: 1 | -1) => setStep((s) => ({ dir, nonce: (s?.nonce ?? 0) + 1 })),
+    []
+  )
   const refresh = useCallback(() => setRefreshNonce((n) => n + 1), [])
   const reloadReading = useCallback(() => setReadingReloadNonce((n) => n + 1), [])
 
@@ -227,6 +235,8 @@ export function useFilesController(tabId: string | null, root: string | null): F
       searchFocusNonce,
       anchor,
       scrollToFile,
+      step,
+      stepChange,
       refreshNonce,
       refresh,
       readingView,
@@ -255,6 +265,8 @@ export function useFilesController(tabId: string | null, root: string | null): F
       searchFocusNonce,
       anchor,
       scrollToFile,
+      step,
+      stepChange,
       refreshNonce,
       refresh,
       readingView,
@@ -273,7 +285,7 @@ export function useFilesController(tabId: string | null, root: string | null): F
 
 export interface FilesBarProps {
   c: FilesController
-  changedCount: number
+  totals: ChangeTotals | null
   full: boolean
   onToggleFull: () => void
   sessionOwned: boolean
@@ -281,7 +293,7 @@ export interface FilesBarProps {
 
 export const FilesBar = memo(function FilesBar({
   c,
-  changedCount,
+  totals,
   full,
   onToggleFull,
   sessionOwned
@@ -290,25 +302,21 @@ export const FilesBar = memo(function FilesBar({
     if (e.key === 'Escape') c.setMenu(null)
   }
   return (
-    <div className="wb-bar">
-      <div className="seg" role="group" aria-label="Files view">
-        <button
-          className={c.view === 'changes' ? 'on' : undefined}
-          aria-pressed={c.view === 'changes'}
-          onMouseDown={keepCaretInSessionTerminal}
-          onClick={() => c.setView('changes')}
+    <div className={'wb-bar' + (c.view === 'changes' ? ' wb-changes-bar' : '')}>
+      {c.view === 'changes' && (
+        <span
+          className="wb-changes-title"
+          title={totals?.files ? CHANGES_MSG.totals(totals) : undefined}
         >
-          Changes{changedCount > 0 && <span className="n">{changedCount}</span>}
-        </button>
-        <button
-          className={c.view === 'browse' ? 'on' : undefined}
-          aria-pressed={c.view === 'browse'}
-          onMouseDown={keepCaretInSessionTerminal}
-          onClick={() => c.setView('browse')}
-        >
-          Browse
-        </button>
-      </div>
+          Changes
+          {totals && totals.files > 0 && (
+            <span className="ft-delta">
+              <span className="add">+{totals.added}</span>
+              <span className="del">−{totals.removed}</span>
+            </span>
+          )}
+        </span>
+      )}
       <span className="cv-gap" />
       {c.view === 'changes' ? (
         <>
@@ -600,6 +608,7 @@ export const FilesBody = memo(function FilesBody({
           refreshNonce={c.refreshNonce}
           onReread={onReread}
           anchor={c.anchor}
+          step={c.step}
           active={active}
           onOpenWeb={onOpenWeb}
           onSplit={onSplit}

@@ -56,9 +56,13 @@ interface Item {
   submenu?: Item[]
 }
 
-function buildMenu(onShortcut: (action: string) => void = () => {}, keepAwake?: boolean): Item[] {
+function buildMenu(
+  onShortcut: (action: string) => void = () => {},
+  keepAwake?: boolean,
+  onShowCategory: (cmd: string) => void = () => {}
+): Item[] {
   mocks.state.template = null
-  setupAppMenu(onShortcut, () => {}, keepAwake)
+  setupAppMenu(onShortcut, () => {}, onShowCategory, keepAwake)
   const template = mocks.state.template
   if (!template) throw new Error('setupAppMenu never built a menu')
   return template as Item[]
@@ -373,7 +377,8 @@ describe('app menu: the Browser commands, all forwarded to the renderer', () => 
     mocks.state.template = null
     setupAppMenu(
       () => {},
-      (cmd) => seen.push(cmd)
+      (cmd) => seen.push(cmd),
+      () => {}
     )
     const template = mocks.state.template
     if (!template) throw new Error('setupAppMenu never built a menu')
@@ -485,8 +490,44 @@ describe('app menu: ⌘W belongs to Close Session… alone', () => {
   )
 })
 
-describe('app menu: only the four gated items ever grey out', () => {
-  it('keeps Toggle Workbench and Search Files enabled, so a greyed item never reads as a build with no Workbench; only Focus Mode, New Terminal Tab, Save and Find grey out', () => {
+describe('app menu: the Workbench categories on ⌘1 to ⌘4', () => {
+  const categories = [
+    ['show-changes', 'Changes', 'CmdOrCtrl+1'],
+    ['show-files', 'Files', 'CmdOrCtrl+2'],
+    ['show-web', 'Web Pages', 'CmdOrCtrl+3'],
+    ['show-terminal', 'Terminal', 'CmdOrCtrl+4']
+  ]
+
+  it('exposes one View item per category, each on its own digit, and forwards its id when clicked', () => {
+    const seen: string[] = []
+    const view = topLevel(
+      buildMenu(
+        () => {},
+        false,
+        (cmd) => seen.push(cmd)
+      ),
+      'View'
+    ).submenu!
+    for (const [id, label, accelerator] of categories) {
+      const item = view.find((i) => i.id === id)
+      expect(item, `no menu item with id "${id}"`).toMatchObject({ label, accelerator })
+      item!.click!()
+    }
+    expect(seen).toEqual(categories.map(([id]) => id))
+  })
+
+  it('greys out Terminal with New Terminal Tab, for a tab that can run no shell', () => {
+    buildMenu()
+    expect(mocks.state.live.get('show-terminal')?.enabled).toBe(false)
+    setWorkbenchAvailable(true, true)
+    expect(mocks.state.live.get('show-terminal')?.enabled).toBe(true)
+    setWorkbenchAvailable(true, false)
+    expect(mocks.state.live.get('show-terminal')?.enabled).toBe(false)
+  })
+})
+
+describe('app menu: only the five gated items ever grey out', () => {
+  it('keeps Toggle Workbench and Search Files enabled, so a greyed item never reads as a build with no Workbench; only Focus Mode, New Terminal Tab, Terminal, Save and Find grey out', () => {
     buildMenu()
     setWorkbenchAvailable(false, false)
     setFindAvailable(false)
@@ -494,7 +535,13 @@ describe('app menu: only the four gated items ever grey out', () => {
       .filter(([, item]) => !item.enabled)
       .map(([id]) => id)
       .sort()
-    expect(greyed).toEqual(['find-in-page', 'new-terminal-tab', 'save', 'toggle-focus-mode'])
+    expect(greyed).toEqual([
+      'find-in-page',
+      'new-terminal-tab',
+      'save',
+      'show-terminal',
+      'toggle-focus-mode'
+    ])
   })
 })
 
