@@ -1,70 +1,52 @@
 import type { PluginStart, StopOnQuit } from '@core/pluginStart'
-import type { PendingAsk } from '@core/agent/ask'
+import type { HighCardNotice, InboxService, StartSessionOutcome, StartSessionRequest } from '../api'
 import { pushChanged, registerChannels } from './channels'
-import { INBOX_SENDER, Inbox, type InboxHost } from './inbox'
+import { Inbox } from './inbox'
 import { flushInbox, loadInbox, saveInbox } from './inboxFile'
-import { registerInboxCommand } from './inboxVerb'
-import { askFrom, inboxFooter, where, KoloftInbox, type KoloftInboxDeps } from './koloftInbox'
-import { cardEachQuestion } from './sessionHooks'
-
-type SendToSession = InboxHost['sendToSession']
+import { followSessionBounds } from './sessionHooks'
 
 export interface InboxStartDeps {
-  cards: Pick<InboxHost, 'now' | 'startSession'> & {
-    sendFrom(sender: string, ...rest: Parameters<SendToSession>): ReturnType<SendToSession>
-    quitting(): boolean
-  }
-  koloft: Omit<KoloftInboxDeps, 'inbox' | 'askOf'> & {
-    pendingAskOf(tabId: string): Promise<PendingAsk | undefined>
-  }
+  now(): number
+  startSession(request: StartSessionRequest): Promise<StartSessionOutcome>
+  notifyHighCard(notice: HighCardNotice): void
+  quitting(): boolean
   toast(text: string): void
 }
 
 export const start: PluginStart<
   InboxStartDeps,
-  { koloftInbox: KoloftInbox; flushInbox: StopOnQuit }
-> = ({ commands, moments, ipc }, d) => {
+  {
+    service: InboxService
+    rekeySessionLink: (from: string, to: string) => void
+    flushInbox: StopOnQuit
+  }
+> = ({ moments, ipc }, d) => {
   const pushInbox = pushChanged(ipc)
   let pushQueued = false
-  const inbox: Inbox = new Inbox(
+  const loaded = loadInbox(d.now())
+  const inbox = new Inbox(
     {
-      now: d.cards.now,
-      sendToSession: (ref, text, toItsOwnSession) =>
-        d.cards.sendFrom(INBOX_SENDER, ref, text, toItsOwnSession),
-      answerSession: (ref, given, cardKey) => koloftInbox.answer(ref, given, cardKey),
-      startSession: d.cards.startSession,
-      footer: (card, action) => inboxFooter(card, action.lets),
+      now: d.now,
+      startSession: d.startSession,
+      notifyHighCard: d.notifyHighCard,
       changed: () => {
         if (pushQueued) return
         pushQueued = true
         queueMicrotask(() => {
           pushQueued = false
-          const now = inbox.snapshot()
-          if (!d.cards.quitting()) saveInbox(now)
-          pushInbox(now)
+          if (!d.quitting()) saveInbox(inbox.savedState())
+          pushInbox(inbox.snapshot())
         })
       }
     },
-    loadInbox()
+    loaded?.data ?? null
   )
-  const { pendingAskOf, ...koloft } = d.koloft
-  const koloftInbox = new KoloftInbox({
-    ...koloft,
-    inbox,
-    askOf: async (tabId) => {
-      const ask = await pendingAskOf(tabId)
-      return ask && { ...askFrom(ask), id: ask.id }
-    }
-  })
-
-  cardEachQuestion(moments, koloftInbox)
-  registerInboxCommand(commands, {
-    inbox: () => inbox,
-    whereOf: (caller) => {
-      const s = koloft.sessionOfTab(caller.tabId)
-      return s ? where(s) : {}
-    }
-  })
-  registerChannels(ipc, { cards: inbox, sync: () => koloftInbox.sync(), toast: d.toast })
-  return { koloftInbox, flushInbox }
+  if (loaded?.migrated && !d.quitting()) saveInbox(inbox.savedState())
+  followSessionBounds(moments, inbox)
+  registerChannels(ipc, { cards: inbox, toast: d.toast })
+  return {
+    service: inbox,
+    rekeySessionLink: (from, to) => inbox.rekeySessionLink(from, to),
+    flushInbox
+  }
 }
