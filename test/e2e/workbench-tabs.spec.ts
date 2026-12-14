@@ -11,6 +11,7 @@ import {
   trustInAgy
 } from './helpers/env'
 import { startCodex } from './helpers/codex'
+import { closeSettings, openSettings } from './helpers/extensions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   type AgentName,
@@ -636,7 +637,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
 })
 
 test.describe('Workbench commands and the panel’s first mount', () => {
-  test('a panel command picked while no panel is mounted (View ▸ Close Browser Tab on the welcome screen) does not replay when the panel first mounts', async ({
+  test('a panel command picked while no panel is mounted (View ▸ Close Workbench Tab on the welcome screen) does not replay when the panel first mounts', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -721,6 +722,70 @@ test.describe('Workbench commands and the panel’s first mount', () => {
     } finally {
       await quitAndClose(app)
     }
+  })
+
+  test('View ▸ Close Workbench Tab is greyed on Changes, on the pinned Browse tab and with the panel shut, and lit on a tab it can close, which it closes', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    seedWorkbenchDefault(env, false)
+    const app = await launchApp(env)
+    const closeLit = (): Promise<boolean | undefined> =>
+      app.evaluate(
+        ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('browser-close-tab')?.enabled
+      )
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await startSessionIn(page, 'ws-a')
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes', {
+        timeout: 20_000
+      })
+      expect(await closeLit()).toBe(false)
+
+      await showFilesTab(page)
+      await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+      expect(await closeLit()).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await clickAppMenuItem(app, page, 'browser-close-tab')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(page.locator(WORKBENCH.column)).toHaveCount(0, { timeout: 20_000 })
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('with a dialog open, View ▸ New Tab and Close Workbench Tab do nothing, as ⌘1 to ⌘4 do', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await startSessionIn(page, 'ws-a')
+    await showCategory(page, 'web')
+    await expect(wbTabs(page)).toHaveCount(1)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await expect(wbTabs(page)).toHaveCount(2)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await expect(wbTabs(page)).toHaveCount(3)
   })
 })
 

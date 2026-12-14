@@ -299,6 +299,10 @@ export function categoryShown(set: WorkbenchTabSet | undefined): WorkbenchCatego
   return categoryOfKind(set?.tabs.find((t) => t.id === set.activeId)?.kind ?? 'changes')
 }
 
+export function shownTabCloses(set: WorkbenchTabSet | undefined): boolean {
+  return !!set?.tabs.some((t) => t.id === set.activeId && !isPinnedTab(t.id))
+}
+
 export function categoryTabs(set: WorkbenchTabSet, category: WorkbenchCategory): WorkbenchTab[] {
   return set.tabs.filter((t) => categoryOfKind(t.kind) === category)
 }
