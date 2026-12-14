@@ -2543,6 +2543,41 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
   ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
   E-SSH-E8.)
+- **Typed text sent into an `ssh -tt … tmux attach` whose line has gone silent is lost
+  once ssh gives up, or arrives late; text typed after ssh gave up waits in the Mac's
+  pty and reaches the next `ssh -tt`, with each Enter turned into a newline** —
+  measured with a stand-in for a remote tab's line, not the tab itself. The stand-in: a
+  pty on the Mac running `while :; do ssh -tt <Koloft's sshOptions> host 'tmux attach
+  -d -t s'; [ $? = 255 ] || exit; sleep 2; done`. Koloft's own line (`launchLine`) runs
+  the tab script, which attaches with `tmux -L koloft -u attach -d`, and prints escape
+  codes, `clear` and a notice before its `sleep 2`. The machine's pane ran `stty raw
+  -echo; cat -v > file`, so the file holds every byte the pane got. Printable markers,
+  some ending in `\r`, were typed at each moment:
+
+  | typed when | line cut by dropping packets (3 runs) | machine frozen (2 runs) |
+  |---|---|---|
+  | 3 s and 8 s after the cut, ssh still up | 5 of 6 never arrived; 1 (a 3 s one) arrived once, late, after the line came back with ssh already gone | none of 4 arrived |
+  | after ssh exited 255, during the `sleep 2` and the failed retries | arrived once each | arrived once each |
+  | while the next `ssh -tt` was connecting | arrived once | arrived once |
+
+  - In a fourth packet-drop run the line came back 20 s after the cut: the marker typed
+    3 s after the cut arrived once, and ssh never exited.
+  - ssh gave up 57–58 s after the cut. It sends a keepalive after each 15 s with nothing
+    received and quits at the fourth unanswered one, so about `ServerAliveInterval ×
+    (ServerAliveCountMax + 1)` = 60 s after the last byte it received, which came a
+    couple of seconds before the cut.
+  - A `\r` typed after ssh exited reached the pane as `\n`, every run: between two
+    `ssh -tt` the pty is back in cooked mode, whose `ICRNL` rewrites it as it is typed.
+    Control keys (Ctrl-C, Ctrl-D, Backspace), which cooked mode also acts on, were not
+    probed.
+  - No key arrived twice in any run.
+
+  "Dropping packets" is `docker network disconnect` of the machine from the network its
+  bastion reaches it on, then `connect` again (same IP); "frozen" is `docker pause` then
+  `unpause`. A bastion that froze, and a line cut on the Mac's own side, were not probed.
+  (2026-12-13, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image, a scratch Python pty
+  harness, not Koloft's own tab script.)
 
 ## §34 rsync
 
@@ -4139,7 +4174,7 @@ field and says so; a remote workspace's pull requests are listed by that machine
 
 - **Node 24 refuses it without `recursive`.** `fs.rmSync(link, { force: true })`, where
   `link` is a symbolic link to a folder, throws `ERR_FS_EISDIR` ("Path is a directory") on
-  Node 24.13.0; on Node 22.12.0 (the version CI runs) it removes the link.
+  Node 24.13.0; on Node 22.12.0 (the version CI ran then) it removes the link.
 - **With `recursive: true` both remove only the link**: the folder it points to and its
   files stay.
 - Measured 2026-10-26 with a scratch script: Node 24.13.0 on macOS 27.0, Node 22.12.0 in the
@@ -4906,3 +4941,23 @@ Koloft dependents: the script that stops a Claude Code background command
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.
+
+## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
+
+- **Only node-gyp 13.2.0 and later work with tar 8.** tar 8.0 removed Node streams and
+  callbacks (each command returns a promise). node-gyp 12.4.0 pipes the downloaded headers
+  into the stream `tar.extract()` used to return; node-gyp 13.2.0 is the first release
+  that asks for `tar ^8.0.2` (`npm view`, and reading `lib/install.js` of 12.4.0).
+- **node-gyp 13.2.0 does not load on Node 22.12.0.** `node-gyp install` throws
+  `TypeError: Cannot read properties of undefined (reading 'bind')` from
+  `undici/lib/interceptor/decompress.js` before any download; its undici 8 declares
+  `node >=22.19.0`. On Node 22.22.2 and 24.22.3 the same command downloads and unpacks
+  the Electron 43.9.1 headers, and on 22.22.2 `node-gyp rebuild` builds node-pty 1.1.0.
+- **node-gyp 13 declares `^22.22.2 || ^24.15.0 || >=26.0.0`**, and so do the nopt, abbrev,
+  proc-log and which it brings. Node 23, 24.0–24.14 and 25 were not tried.
+- Measured 2026-12-12 on macOS 27.2 (arm64), each Node version run with
+  `npx -p node@<version>`, node-gyp given a fresh `--devdir`.
+
+Koloft dependents: `engines` in `package.json`, the Node version of
+`.github/workflows/ci.yml` and `.github/workflows/real-window.yml`, and the `tar` and
+`node-gyp` entries of `overrides`.
