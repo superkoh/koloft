@@ -205,7 +205,7 @@ export class SessionBackends {
         if (event.what !== undefined) this.lifecycle.didSomething(tabId)
         break
       case 'model-busy':
-        if (event.busy && !event.toldInThisTurn) this.modelBusy(tabId)
+        if (event.tell) this.modelBusy(tabId)
     }
     this.ownerOfTab(tabId)?.observe(tabId, event)
   }

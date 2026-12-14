@@ -388,9 +388,9 @@ describe('session lifecycle tap (one place turns a bind or an exit into attentio
     const registry = new SessionBackends(lifecycle())
     const told: string[] = []
     registry.modelBusy = (tabId) => told.push(tabId)
-    registry.observe('tab', { type: 'model-busy', busy: true })
-    registry.observe('tab', { type: 'model-busy', busy: false })
-    registry.observe('tab', { type: 'model-busy', busy: true, toldInThisTurn: true })
+    registry.observe('tab', { type: 'model-busy', busy: true, tell: true })
+    registry.observe('tab', { type: 'model-busy', busy: false, tell: false })
+    registry.observe('tab', { type: 'model-busy', busy: true, tell: false })
     expect(told).toEqual(['tab'])
   })
 })

@@ -539,11 +539,9 @@ backendHooks.endsItsTurnsQuietly = (sessionId) =>
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 backendHooks.modelBusy = (tabId) => {
-  const s = sessionOfTab(tabId)
-  const who = isButlerNow(tabId)
-    ? butlerNameNow()
-    : ((s && sidebarTitle(s)) ?? `A session in ${s ? path.basename(s.treeRoot) : 'Koloft'}`)
-  sendToRenderer(CH.toast.show, `${who} — ${MODEL_AT_CAPACITY}.`)
+  void secretAskerName(tabId).then((who) =>
+    sendToRenderer(CH.toast.show, `${who} — ${MODEL_AT_CAPACITY}.`)
+  )
   announceNow(MODEL_BUSY, tabId)
 }
 function showAskOnItsRow(tabId: string): void {

@@ -905,9 +905,11 @@ describe('CodexObservation', () => {
     retry('main', streamDropped, atCapacity)
     f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
     expect(busy()).toEqual([true, false, true, false, true, false])
-    expect(
-      f.events.flatMap((e) => (e.type === 'model-busy' && e.busy ? [!!e.toldInThisTurn] : []))
-    ).toEqual([false, true, true])
+    expect(f.events.flatMap((e) => (e.type === 'model-busy' && e.busy ? [e.tell] : []))).toEqual([
+      true,
+      false,
+      false
+    ])
     f.server('turn/started', { turn: { id: 'next' } })
     retry('next', streamDropped, 'stream disconnected before completion')
     expect(busy()).toEqual([true, false, true, false, true, false])

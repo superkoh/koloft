@@ -20,15 +20,25 @@ import { TurnLog, turnErrorLine, type SaidLine, type TurnCutShort } from '@share
 import type { Question } from '@core/agent/ask'
 import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
-
-const WORDS_OF_A_MODEL_AT_CAPACITY = /Selected model is at capacity/
+import { WORDS_OF_A_MODEL_AT_CAPACITY } from './codexCatalog'
 
 // CODEX§45
 function saysTheModelIsAtCapacity(error: Record<string, unknown>): boolean {
   return (
     error.codexErrorInfo === 'serverOverloaded' ||
     (typeof error.additionalDetails === 'string' &&
-      WORDS_OF_A_MODEL_AT_CAPACITY.test(error.additionalDetails))
+      error.additionalDetails.includes(WORDS_OF_A_MODEL_AT_CAPACITY))
+  )
+}
+
+function turnMovedOn(method: string, item: Record<string, unknown>): boolean {
+  return (
+    ((method === 'item/started' || method === 'item/completed') && item.type !== 'userMessage') ||
+    method === 'error' ||
+    method === 'thread/tokenUsage/updated' ||
+    method === 'turn/started' ||
+    method === 'turn/completed' ||
+    asksTheOwner(method)
   )
 }
 
@@ -398,10 +408,7 @@ export class CodexObservation {
     this.lastTurnError = undefined
     this.pendingStopFailed = undefined
     this.mainTurn = 'ended'
-    if (this.waitsOnABusyModel) {
-      this.waitsOnABusyModel = false
-      this.emit({ type: 'model-busy', busy: false })
-    }
+    this.endABusyModelWait()
   }
 
   // CODEX§3
@@ -730,22 +737,22 @@ export class CodexObservation {
     p: Record<string, unknown>,
     item: Record<string, unknown>
   ): void {
-    const retried = method === 'error' && p.willRetry === true
-    const busy = retried && saysTheModelIsAtCapacity(record(p.error))
-    const movedOn =
-      ((method === 'item/started' || method === 'item/completed') && item.type !== 'userMessage') ||
-      (method === 'error' && !retried) ||
-      method === 'thread/tokenUsage/updated' ||
-      method === 'turn/started' ||
-      method === 'turn/completed' ||
-      (method !== undefined && asksTheOwner(method))
-    if (busy === this.waitsOnABusyModel || (!busy && !movedOn)) return
-    this.waitsOnABusyModel = busy
-    if (!busy) return this.emit({ type: 'model-busy', busy })
-    const turnId = typeof p.turnId === 'string' ? p.turnId : undefined
-    const toldInThisTurn = turnId !== undefined && this.toldBusyInTurn === turnId
-    this.toldBusyInTurn = turnId
-    this.emit({ type: 'model-busy', busy, ...(toldInThisTurn && { toldInThisTurn }) })
+    if (!method) return
+    if (method === 'error' && p.willRetry === true) {
+      if (this.waitsOnABusyModel || !saysTheModelIsAtCapacity(record(p.error))) return
+      this.waitsOnABusyModel = true
+      const turnId = typeof p.turnId === 'string' ? p.turnId : undefined
+      const tell = turnId === undefined || this.toldBusyInTurn !== turnId
+      this.toldBusyInTurn = turnId
+      return this.emit({ type: 'model-busy', busy: true, tell })
+    }
+    if (turnMovedOn(method, item)) this.endABusyModelWait()
+  }
+
+  private endABusyModelWait(): void {
+    if (!this.waitsOnABusyModel) return
+    this.waitsOnABusyModel = false
+    this.emit({ type: 'model-busy', busy: false, tell: false })
   }
 
   // CODEX§12
