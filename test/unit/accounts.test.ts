@@ -37,6 +37,9 @@ import {
   gitTokenRead,
   gitTokenWrite,
   gitTokenDelete,
+  connectorSecretRead,
+  connectorSecretWrite,
+  connectorSecretDelete,
   listAccounts,
   upsertAccountMeta,
   removeAccountMeta,
@@ -47,11 +50,13 @@ import {
 } from '../../src/main/accounts'
 import { recordFableCapability } from '../../src/agents/claude/main/claudeAccounts'
 import {
+  connectorKeychainService,
   gitKeychainService,
   keychainNamespace,
   keychainService,
   type AccountMeta
 } from '../../src/shared/types'
+import { ConnectorSecretStore } from '../../src/main/connectors'
 
 const userData = app.getPath('userData')
 const settingsFile = path.join(userData, 'settings.json')
@@ -248,6 +253,20 @@ describe('U3 · keychain adapter seams', () => {
     await gitTokenDelete('github.com', 'bravo')
     expect(await gitTokenRead('github.com', 'bravo')).toBeNull()
     expect(await keychainRead('oauth', 'bravo')).toBe('claude-tok')
+  })
+
+  it('stores connector secrets in a per-connector Keychain service apart from agent and git tokens', async () => {
+    const payload = JSON.stringify({ accessToken: 'tok-abc', refreshToken: 'ref-xyz' })
+    expect(connectorKeychainService('koloft-dev', 'mail-svc')).toBe('koloft-dev-connector-mail-svc')
+    expect(await connectorSecretWrite('mail-svc', 'acc-1', payload)).toBe(true)
+    const stored = JSON.parse(fs.readFileSync(fixtureFile, 'utf8'))
+    expect(stored[connectorKeychainService('koloft', 'mail-svc')]).toEqual({ 'acc-1': payload })
+    expect(await connectorSecretRead('mail-svc', 'acc-1')).toBe(payload)
+    const secretStore = new ConnectorSecretStore()
+    expect(await secretStore.getSecret('mail-svc', 'acc-1')).toBe(payload)
+    expect(await secretStore.deleteSecret('mail-svc', 'acc-1')).toBe(true)
+    expect(await connectorSecretRead('mail-svc', 'acc-1')).toBeNull()
+    expect(await connectorSecretDelete('mail-svc', 'acc-1')).toBe(true)
   })
 
   it('outside test mode the fixture is IGNORED (production refuses the plaintext seam)', async () => {

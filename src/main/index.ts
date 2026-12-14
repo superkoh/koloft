@@ -116,6 +116,7 @@ import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
 import { machinePackageFiles } from './remote/machinePackageFiles'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
+import { ConnectorAccountStore } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
@@ -1429,6 +1430,7 @@ type LaunchRequest = Parameters<CronRunnerDeps['launch']>[0]
 type LaunchResult = Awaited<ReturnType<CronRunnerDeps['launch']>>
 type RunLeftovers = Awaited<ReturnType<CronRunnerDeps['runLeftovers']>>
 let cronRunner: ReturnType<typeof buildCronRunner> | null = null
+let connectorAccounts: ConnectorAccountStore | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 let butler: Butler | null = null
@@ -2876,6 +2878,9 @@ app.whenReady().then(() => {
   savedOpenTabs = readOpenTabs(openTabsPath)
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
+  connectorAccounts = new ConnectorAccountStore({
+    file: () => path.join(userData, 'connectors.json')
+  })
   const storedDeps = {
     pty: ptyMgr,
     runtime,
@@ -5121,6 +5126,7 @@ function registerIpc(): void {
     const r = workspaceMgr?.remove(p)
     if (r?.removed) {
       cronRunner?.removeWorkspace(p)
+      connectorAccounts?.removeWorkspaceBindings(p)
       for (const id of marked) attention.clearSession(id)
       for (const id of owed) nudge.forgetSession(id)
     }
@@ -5132,6 +5138,7 @@ function registerIpc(): void {
     const owed = owedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
+    connectorAccounts?.removeWorkspaceBindings(p)
     for (const id of marked) attention.clearSession(id)
     for (const id of owed) nudge.forgetSession(id)
   })
