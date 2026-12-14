@@ -877,6 +877,10 @@ export class CronRunner {
     })
     if (!this.isStillDone(run)) return
     if (!held) return this.couldNotCheck(run, job, checkFailed)
+    if (this.saidItCouldNotCheck(tabId)) {
+      delete run.kept
+      this.push()
+    }
     this.closeChecksFailedInARow.delete(tabId)
     this.awaitingCloseCheck.delete(tabId)
     const { busy, left, open, waitsOn } = held
@@ -923,11 +927,26 @@ export class CronRunner {
   private couldNotCheck(run: LiveRun, job: CronJob, error: unknown): void {
     const failed = (this.closeChecksFailedInARow.get(run.tabId) ?? 0) + 1
     this.closeChecksFailedInARow.set(run.tabId, failed)
-    if (failed >= CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO) {
+    if (failed === CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO) {
       this.awaitingCloseCheck.delete(run.tabId)
-      this.keepOpen(run, job, [`could not check its folder — ${errorText(error)}`])
+      this.stopClosing(run)
+      run.closing = 'soon'
+      run.kept = headlines([`could not check whether it can close — ${errorText(error)}`])
+      this.sayNotClosed(job, run.kept)
+      this.push()
     }
     this.checkAgainLater(run)
+  }
+
+  private saidItCouldNotCheck(tabId: string): boolean {
+    return (
+      (this.closeChecksFailedInARow.get(tabId) ?? 0) >= CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO
+    )
+  }
+
+  private sayNotClosed(job: CronJob, why: string): void {
+    this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
+    this.d.notify(job.name, `Finished, but not closed — ${why}`)
   }
 
   private checkAgainLater(run: LiveRun): void {
@@ -981,8 +1000,7 @@ export class CronRunner {
     }
     if (entering) {
       this.restartWait(job.id)
-      this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
-      this.d.notify(job.name, `Finished, but not closed — ${why}`)
+      this.sayNotClosed(job, why)
     }
     this.checkAgainLater(run)
   }
@@ -997,8 +1015,7 @@ export class CronRunner {
     run.kept = kept
     if (this.lastNotedKept.get(run.tabId) !== kept) {
       this.lastNotedKept.set(run.tabId, kept)
-      this.d.toast(`⏰ ${job.name} finished but was not closed: ${kept}`)
-      this.d.notify(job.name, `Finished, but not closed — ${kept}`)
+      this.sayNotClosed(job, kept)
     }
     this.push()
   }

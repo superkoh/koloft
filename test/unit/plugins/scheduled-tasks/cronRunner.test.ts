@@ -1037,37 +1037,78 @@ describe('CronRunner — a live run growing up', () => {
     }
   })
 
-  it('with "Close it" on, a finished run whose check of its folder fails three times in a row says once that it was not closed and why, and still closes once the check works', async () => {
-    let fails = true
+  it('with "Close it" on, a finished run whose end-of-run check fails three times in a row says once that it was not closed and why, and still closes once the check works', async () => {
+    let fails = 0
     const h = makeHarness([makeJob({ autoClose: true })], {
       whatIsLeft: async () => {
-        if (fails) throw new Error('index.lock exists\nfatal: more detail')
+        if (fails) throw new Error(`index.lock exists (${fails++})\nfatal: more detail`)
         return []
       }
     })
+    h.flags.busy = true
     await h.runner.runNow('j1')
     h.runner.onBound('tab-1', 'sess-1')
     h.runner.onStatus('tab-1', 'working', 'waiting')
     await flush()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still finishing'
+    )
+
+    h.flags.busy = false
+    fails = 1
     await h.fireTimers(T0 + 1 * MIN)
+    await h.fireTimers(T0 + 2 * MIN)
     expect(h.notify).not.toHaveBeenCalled()
     expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
 
-    await h.fireTimers(T0 + 2 * MIN)
     await h.fireTimers(T0 + 3 * MIN)
-    const why = 'could not check its folder — index.lock exists'
+    const why = 'could not check whether it can close — index.lock exists (3)'
     expect(h.closeForGood).not.toHaveBeenCalled()
     expect(h.notify.mock.calls).toEqual([['Nightly report', `Finished, but not closed — ${why}`]])
     expect(h.toasts.at(-1)).toBe(`⏰ Nightly report finished but was not closed: ${why}`)
     expect(h.runner.whyNotClosed('tab-1')).toBe(why)
 
-    fails = false
     await h.fireTimers(T0 + 4 * MIN)
+    await h.fireTimers(T0 + 5 * MIN)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = 0
+    await h.fireTimers(T0 + 6 * MIN)
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
     expect(h.jobs[0].history[0].state).toBe('finished')
   })
 
-  it('with "Close it" on, a failed check of its folder counts from zero again after one that worked or after the run works again', async () => {
+  it('with "Close it" on, a run held by sessions it started whose check fails three times in a row says why once, and reads as held by them again, without a new word, once the check works', async () => {
+    let fails = false
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      sessionsItStartedOpen: async () => {
+        if (fails) throw new Error('could not reach the host')
+        return h.flags.startedOpen
+      }
+    })
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = true
+    for (const minute of [1, 2, 3]) await h.fireTimers(T0 + minute * MIN)
+    const why = 'could not check whether it can close — could not reach the host'
+    expect(h.notify).toHaveBeenCalledTimes(2)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+
+    fails = false
+    await h.fireTimers(T0 + 4 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 2 sessions it started are still open'
+    )
+    expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
+    expect(h.notify).toHaveBeenCalledTimes(2)
+  })
+
+  it('with "Close it" on, a failed end-of-run check counts from zero again after one that worked or after the run works again', async () => {
     for (const between of ['a check that works', 'a new turn'] as const) {
       let fails = true
       const h = makeHarness([makeJob({ autoClose: true })], {
