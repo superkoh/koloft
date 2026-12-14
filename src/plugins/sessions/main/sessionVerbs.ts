@@ -1414,14 +1414,16 @@ export function sessionVerb(
       return false
     }
     try {
-      await sendInto(
-        to,
-        tabId,
-        said,
-        'koloft',
-        d.modeOf(tabId),
-        Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
-        true
+      await onItsWayTo(tabId, () =>
+        sendInto(
+          to,
+          tabId,
+          said,
+          'koloft',
+          d.modeOf(tabId),
+          Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
+          true
+        )
       )
       return true
     } catch (error) {
