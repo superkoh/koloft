@@ -185,6 +185,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       await expect(main.locator('.set-row').first()).toContainText(
         'Other parts of Koloft are built on it, so it has no switch.'
       )
+      await expect(main).toContainText('Needs Inbox.')
       await expect(main.getByRole('switch')).toHaveCount(0)
       await expect(main.locator('.set-grp')).toHaveText(['Small jobs'])
       expect(await jobs()).toEqual(['Always on', 'Name a new session', 'Translate a handover'])
@@ -196,7 +197,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
 
       main = await page_('Inbox')
       expect(await jobs()).toEqual(['Always on'])
-      await expect(main).toContainText('Needs Sessions core.')
+      await expect(main).not.toContainText('Needs ')
       await back()
 
       main = await page_('Butler')

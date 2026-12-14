@@ -2,7 +2,14 @@ import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import {
+  asLiteralRegex,
+  installAgy,
+  installCodex,
+  seedSettings,
+  trustInAgy,
+  type E2EEnv
+} from './helpers/env'
 import {
   centerTerm,
   newSessionInWith,
@@ -16,6 +23,7 @@ import {
   type AgentName
 } from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
+import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import {
   addRemoteWorkspace,
   agyReady,
@@ -441,6 +449,56 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
           })
           .toBe(true)
         expect(inRoom(fake, room.id).filter((p) => p.includes('half written'))).toEqual([])
+      })
+    })
+
+  for (const { backend, install, remote } of [
+    ...LOCAL.map((kind) => ({ ...kind, remote: false })),
+    ...REMOTE.map((kind) => ({ ...kind, remote: true }))
+  ])
+    test(`a turn of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} that the owner starts from its room and that stops on an error is told in the room as a failed turn, with the reason`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(300_000)
+      install(env)
+      if (!remote && backend === 'agy') trustInAgy(env, env.workspaces.a)
+      const failing = FAILING_TURN[backend]
+      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        if (backend === 'claude') await startSessionIn(page, ws, { remote })
+        else await newSessionInWith(page, ws, AGENT_NAME[backend])
+        if (backend === 'agy') {
+          await agyReady(page)
+          await runIn(page, centerTerm(page), 'warm up')
+        }
+        const session = await sessionOf(page, backend)
+        if (backend !== 'codex') await itsTurnHasEnded(page, session.sessionId)
+        await expect
+          .poll(async () => (await sessionOf(page, backend)).status, {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe('waiting')
+        if (remote && backend === 'claude')
+          await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [
+            session.sessionId
+          ])
+        fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
+        const room = await theRoom(fake)
+        await expect
+          .poll(() => inRoom(fake, room.id).some((p) => p.includes('where it is')), {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+
+        holdTheFailingTurn(
+          backend,
+          remote ? machineHome(env) : env.home,
+          failingTurnShowsWorkingMs(remote)
+        )
+        fake.say(OWNER, failing.line, { channelId: room.id })
+        await expect
+          .poll(() => inRoom(fake, room.id).join('\n'), { timeout: STARTS_AND_ANSWERS_MS })
+          .toMatch(new RegExp(`⚠ Turn failed: .*${asLiteralRegex(failing.reason)}`))
       })
     })
 

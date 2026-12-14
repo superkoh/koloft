@@ -49,6 +49,8 @@ export interface ChannelDeps {
   ports(tabId: string): Promise<ListeningPort[] | null>
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
+  clearAttention(tabId: string): void
+  afterResumeFirstPrompt(tabId: string, prompt: string): void
   lookedAt(tabId: string | null): void
   pagesWaiting(tabIds: string[]): void
   readDefaults(
@@ -136,11 +138,17 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     }
     return backends.resumePlan(id)
   })
-  ipc.handle(CHANNELS.resume, (req: SessionResumeRequest) => {
+  ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
-    return backends.resume(req)
+    const res = await backends.resume(req)
+    if (res.ok && typeof req.firstPrompt === 'string' && req.firstPrompt)
+      deps.afterResumeFirstPrompt(res.id, req.firstPrompt)
+    return res
   })
   ipc.handle(CHANNELS.attentionList, () => deps.attention())
+  ipc.on(CHANNELS.clearAttention, (tabId: unknown) => {
+    if (typeof tabId === 'string' && tabId) deps.clearAttention(tabId)
+  })
   ipc.on(CHANNELS.activeTab, (id: string | null) => {
     deps.lookedAt(typeof id === 'string' && id ? id : null)
   })

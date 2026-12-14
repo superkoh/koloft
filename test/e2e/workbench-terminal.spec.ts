@@ -43,10 +43,10 @@ import {
 } from './helpers/p1'
 import {
   WORKBENCH,
-  artifactBody,
-  openFileTab,
   persistedTabsOnDisk,
-  waitPanelAttached,
+  railButton,
+  shownCategory,
+  showCategory,
   wbActiveTab,
   wbTabTitles,
   wbTabs,
@@ -60,7 +60,6 @@ import {
   machineHome
 } from './helpers/remote'
 
-const FILES_LABEL = 'Files'
 const RC_FILES_RUN_LONGER_THAN_THE_TAB_TAKES_TO_SHOW_S = 3
 
 const SHELL_TITLE = 'zsh'
@@ -117,7 +116,8 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await expect(workbenchPanel(page)).toBeVisible()
       await expect(termBodies(page)).toHaveCount(1)
       await expect(page.locator(`${WORKBENCH.panel}[data-kind="terminal"]`)).toHaveCount(1)
-      expect(await wbTabTitles(page)).toEqual([FILES_LABEL, SHELL_TITLE])
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'terminal')
+      expect(await wbTabTitles(page)).toEqual([SHELL_TITLE])
       await expect(wbActiveTab(page)).toHaveText(SHELL_TITLE)
       expect(await focusInShell(page)).toBe(true)
 
@@ -130,7 +130,7 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await panelTerm(page).click()
       await newTabKey(page)
       await expect(termBodies(page)).toHaveCount(2, { timeout: 40_000 })
-      expect(await wbTabTitles(page)).toEqual([FILES_LABEL, SHELL_TITLE, SHELL_TITLE])
+      expect(await wbTabTitles(page)).toEqual([SHELL_TITLE, SHELL_TITLE])
     })
 
     test('T-WT-02: a worktree session’s terminal starts in the worktree, not the repo root', async ({
@@ -204,7 +204,7 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
   })
 
   test.describe('closing a terminal tab', () => {
-    test('T-WT-03: ⌘W in a shell kills only that shell and lands on the neighbour, then Files — and of two ⌘Ws with no click between, the second rides only the product’s own focus hand-back to the panel', async ({
+    test('T-WT-03: ⌘W in a shell kills only that shell and lands on the neighbour, then back on Changes where the session was — and of two ⌘Ws with no click between, the second rides only the product’s own focus hand-back to the panel', async ({
       app,
       page,
       env
@@ -214,9 +214,10 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       const [session] = await waitForCalls(env, 1)
       const row = wsRows(page, 'ws-a').first()
 
-      await runIn(page, centerTerm(page), '/open http://127.0.0.1:1/neighbour')
-      await expect(wbTabs(page)).toHaveCount(2, { timeout: 30_000 })
       await openSessionTerminal(app, page)
+      const neighbourPid = await panelShellPid(page, 'WT03N')
+      await openSessionTerminal(app, page)
+      await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
       const pid = await panelShellPid(page, 'WT03')
       expect(processAlive(pid)).toBe(true)
 
@@ -224,24 +225,23 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await closeTabKey(app)
 
       await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
-      await expect(termBodies(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect(termBodies(page)).toHaveCount(1, { timeout: 20_000 })
       await page.waitForTimeout(1500)
       await expect(page.locator('.modal')).toHaveCount(0)
       expect(processAlive(session.pid)).toBe(true)
+      expect(processAlive(neighbourPid)).toBe(true)
       await expect(row).not.toHaveClass(/\bcold\b/)
       await expect(centerTerm(page)).toBeVisible()
-      await expect(wbActiveTab(page)).toHaveText(/neighbour/)
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect(wbActiveTab(page)).toHaveText(SHELL_TITLE)
+      await expect(panelTerm(page)).toContainText(`WT03N_${neighbourPid}`)
 
-      await openSessionTerminal(app, page)
-      await page
-        .locator(`${WORKBENCH.panel} .wb-tab`, { hasText: /neighbour/ })
-        .locator(WORKBENCH.tabCloseIn)
-        .click()
-      await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
       await panelTerm(page).click()
       await closeTabKey(app)
-      await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
-      await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+      await expect.poll(() => processAlive(neighbourPid), { timeout: 30_000 }).toBe(false)
+      await expect(termBodies(page)).toHaveCount(0, { timeout: 20_000 })
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-kind', 'files')
 
       await openSessionTerminal(app, page)
       await openSessionTerminal(app, page)
@@ -272,60 +272,9 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await runIn(page, panelTerm(page), 'exit')
 
       await expect(termBodies(page)).toHaveCount(0, { timeout: 30_000 })
-      expect(await wbTabTitles(page)).toEqual([FILES_LABEL])
+      await expect(workbenchPanel(page)).toHaveAttribute('data-kind', 'files')
       expect(processAlive(session.pid)).toBe(true)
       await expect(centerTerm(page)).toBeVisible()
-    })
-
-    test('T-WT-04b: `exit` promotes a restored file tab with its body and the caret, not just its title', async ({
-      env
-    }) => {
-      test.setTimeout(420_000)
-      const doc = path.join(env.workspaces.a, 'wt04b.md')
-      fs.writeFileSync(doc, '# WT04B\n\nbody of the restored tab\n')
-
-      const app1 = await launchApp(env)
-      try {
-        const page1 = await app1.firstWindow()
-        await page1.waitForLoadState('domcontentloaded')
-        await expect(page1.locator('.ws-head')).toHaveCount(2, { timeout: 20_000 })
-        await startSessionIn(page1, 'ws-a')
-        const [call] = await waitForCalls(env, 1)
-        await openFileTab(page1, env, doc)
-        await expect
-          .poll(() => persistedTabsOnDisk(env, call.sessionId).length, { timeout: 30_000 })
-          .toBe(1)
-      } finally {
-        await app1.close().catch(() => {})
-      }
-
-      const app2 = await launchApp(env)
-      try {
-        const page2 = await app2.firstWindow()
-        await page2.waitForLoadState('domcontentloaded')
-        const row = wsRows(page2, 'ws-a').first()
-        await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 60_000 })
-        await row.click()
-        await waitPanelAttached(page2)
-        await expect(wbTabs(page2)).toHaveCount(2, { timeout: 30_000 })
-        await expect(wbActiveTab(page2)).toHaveClass(/pinned/)
-        await expect(artifactBody(page2)).toHaveCount(0)
-
-        await openSessionTerminal(app2, page2)
-        await panelTerm(page2).click()
-        await runIn(page2, panelTerm(page2), 'exit')
-        await expect(termBodies(page2)).toHaveCount(0, { timeout: 30_000 })
-
-        await expect(wbActiveTab(page2)).toHaveText(/wt04b/i, { timeout: 20_000 })
-        await expect(artifactBody(page2)).toHaveCount(1, { timeout: 20_000 })
-        expect(await focusOwner(page2)).toBe('panel')
-        await sendShortcut(app2, 'shortcut:close-tab')
-        await expect(wbTabs(page2)).toHaveCount(1, { timeout: 20_000 })
-        await expect(page2.locator('.modal')).toHaveCount(0)
-        await expect(row).not.toHaveClass(/\bcold\b/)
-      } finally {
-        await app2.close().catch(() => {})
-      }
     })
   })
 
@@ -510,16 +459,19 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
   })
 
   test.describe('the New Terminal Tab gate: one gate for ⌃`, the menu item and the strip’s ＋', () => {
-    test('T-WT-07: New Terminal Tab is greyed with no session, while pending and when cold, live in between', async ({
+    test('T-WT-07: New Terminal Tab is greyed with no session, while pending and when cold, live in between; with Terminal on screen, New Tab goes cold with it', async ({
       app,
       page,
       env
     }) => {
       test.setTimeout(300_000)
-      const itemEnabled = (): Promise<boolean | undefined> =>
+      const enabled = (id: string): Promise<boolean | undefined> =>
         app.evaluate(
-          ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('new-terminal-tab')?.enabled
+          ({ Menu }, mid) => Menu.getApplicationMenu()?.getMenuItemById(mid)?.enabled,
+          id
         )
+      const itemEnabled = (): Promise<boolean | undefined> => enabled('new-terminal-tab')
+      const newTabEnabled = (): Promise<boolean | undefined> => enabled('browser-new-tab')
 
       await expect(page.locator('.w-empty')).toBeVisible({ timeout: 20_000 })
       await expect.poll(itemEnabled).toBe(false)
@@ -537,10 +489,12 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await clickAppMenuItem(app, page, 'new-terminal-tab')
       await expect(termBodies(page)).toHaveCount(1, { timeout: 40_000 })
       await expect(panelTerm(page)).toBeVisible({ timeout: 40_000 })
+      await expect.poll(newTabEnabled, { timeout: 20_000 }).toBe(true)
 
       killSession(session.pid, env)
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bcold\b/, { timeout: 40_000 })
       await expect.poll(itemEnabled, { timeout: 20_000 }).toBe(false)
+      await expect.poll(newTabEnabled, { timeout: 20_000 }).toBe(false)
     })
   })
 
@@ -653,13 +607,23 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await expect
         .poll(() => terminalText(page, selected), { timeout: 40_000 })
         .toContain(`WT20SELECTED_${selectedPid}`)
+      await showCategory(page, 'terminal')
       await page.locator(`${WORKBENCH.panel} .wb-tab`, { hasText: SHELL_TITLE }).click()
       await runIn(page, panelTerm(page), 'echo WT20_B_$$')
       await expect(panelTerm(page)).toContainText(`WT20_B_${selectedPid}`, { timeout: 25_000 })
 
       await switchToRow(page, wsRows(page, 'ws-a').first())
       const shellTabs = page.locator(`${WORKBENCH.panel} .wb-tab`, { hasText: SHELL_TITLE })
-      await expect(shellTabs).toHaveCount(2, { timeout: 40_000 })
+      await expect
+        .poll(
+          async () => {
+            if ((await shownCategory(page)) !== 'terminal')
+              await railButton(page, 'terminal').click()
+            return shellTabs.count()
+          },
+          { timeout: 40_000 }
+        )
+        .toBe(2)
       await expect(shellNamed(kept)).toHaveCount(1)
       await expect(shellNamed(closed)).toHaveCount(1)
       expect(processAlive(keptPid)).toBe(true)
@@ -730,7 +694,10 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
         await expect(termBodies(page)).toHaveCount(0)
 
         await runIn(page, centerTerm(page), '/open http://127.0.0.1:1/wt12')
-        await expect(wbTabs(page)).toHaveCount(2, { timeout: 30_000 })
+        await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web', {
+          timeout: 30_000
+        })
+        await expect(wbTabs(page)).toHaveCount(1)
         await expect
           .poll(() => persistedTabsOnDisk(env, session.sessionId).length, { timeout: 30_000 })
           .toBe(1)
@@ -762,7 +729,7 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
         }
       )
       await expect(termBodies(page)).toHaveCount(8)
-      await expect(wbTabs(page)).toHaveCount(9)
+      await expect(wbTabs(page)).toHaveCount(8)
     })
   })
 

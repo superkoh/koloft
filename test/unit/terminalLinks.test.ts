@@ -42,21 +42,22 @@ beforeEach(() => {
 })
 
 describe('activateTerminalLink: a URL clicked in the terminal is a user open (§05B row 6 / F1)', () => {
-  it('opens the clicked URL as a foreground `web` tab after the pinned files tab, expanding a collapsed panel (FR-57)', () => {
+  it('opens the clicked URL as a foreground `web` tab after the pinned Changes and files tabs, expanding a collapsed panel (FR-57)', () => {
     activateTerminalLink(CLICK, 'http://localhost:5173/a')
 
     const set = useStore.getState().workbench[TAB]
-    expect(set.tabs.map((t) => t.url)).toEqual([undefined, 'http://localhost:5173/a'])
-    expect(set.activeId).toBe(set.tabs[1].id)
-    expect(set.tabs[1].unread).toBe(false)
+    expect(set.tabs.map((t) => t.url)).toEqual([undefined, undefined, 'http://localhost:5173/a'])
+    expect(set.activeId).toBe(set.tabs[2].id)
+    expect(set.tabs[2].unread).toBe(false)
     expect(useStore.getState().workbenchOpen[TAB]).toBe(true)
-    expect(useStore.getState().workbenchLoad[TAB]?.tabId).toBe(set.tabs[1].id)
+    expect(useStore.getState().workbenchLoad[TAB]?.tabId).toBe(set.tabs[2].id)
   })
 
   it('never hands the URL to the OS opener, the web-links addon default', () => {
     activateTerminalLink(CLICK, 'https://example.com/pr/1')
 
     expect(useStore.getState().workbench[TAB].tabs.map((t) => t.url)).toEqual([
+      undefined,
       undefined,
       'https://example.com/pr/1'
     ])

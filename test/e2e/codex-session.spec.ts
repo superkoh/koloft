@@ -50,14 +50,16 @@ import {
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
   showBrowse,
+  showCategory,
   wbActiveTab,
   wbUnreadTabs,
-  writePlan
+  writePlan,
+  filesHalf
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
+import { koloftInSession } from './helpers/remoteTab'
 import {
-  AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
@@ -66,7 +68,6 @@ import {
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
-  pickOnItsInboxCard,
   startCodex,
   toolApprovalAnswers,
   type CodexCall,
@@ -103,7 +104,7 @@ import {
   settingsOnDisk,
   snap,
   startSessionIn,
-  staysOnTheFolderPageNotTheButler,
+  showsTheFolderPage,
   switchToRow,
   termIds,
   terminalText,
@@ -784,9 +785,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await runIn(page, centerTerm(page), 'open README.md')
-      await page
-        .locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: 'Browse' })
-        .click()
+      await filesHalf(page, 'Browse').click()
       await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('README.md')
       await expect(page.locator(WORKBENCH.readingBody)).toContainText('koloft-e2e-alpha')
       expect(codexOpenOutputs(env)).toEqual(['koloft-open:sent\n'])
@@ -860,6 +859,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       try {
         await first.contexts()[0].newPage()
         await openBrowser(page)
+        await showCategory(page, 'web')
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         await runIn(page, centerTerm(page), '/new')
         await expect.poll(() => sentAway, { timeout: 30_000 }).toBe(true)
@@ -1198,7 +1198,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex that fails before any session binds leaves no mark behind once you close its kept tab, so the Dock badge counts nothing no row can show, and you stay on the folder page instead of the butler', async ({
+  test('a Codex that fails before any session binds leaves no mark behind once you close its kept tab, so the Dock badge counts nothing no row can show, and you stay on the folder page', async ({
     env
   }) => {
     installCodex(env)
@@ -1214,7 +1214,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       )
       await closeKeptTab(page, wsRows(page, 'ws-a'))
       await expect.poll(() => termIds(page)).toHaveLength(0)
-      await staysOnTheFolderPageNotTheButler(page, env, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
       await page.waitForTimeout(CODEX_TRANSPORT_STOP_WORST_CASE_MS)
       expect(await pendingAttention(page)).toEqual([])
     } finally {
@@ -1490,7 +1490,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§26
-  test('a Codex MCP tool approval shows its question and tool parameters on the row and as an Inbox card with Codex’s four choices; picking Always allow there gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
+  test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
     env
   }) => {
     installCodex(env)
@@ -1498,18 +1498,24 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
       await startCodex(page, env)
       const row = codexRows(page)
+      const codexId = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.backendId === 'codex'
+      )!.sessionId
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/)
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      await pickOnItsInboxCard(page, 'Always allow')
+      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 3`)).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
-          {
-            timeout: AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS
-          }
+          { timeout: 20_000 }
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)
@@ -2537,10 +2543,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
 
       const note = 'Codex keep the old name'
       const head = await commentOnFirstHunk(page, 'src/change-1.ts', note)
@@ -2660,10 +2663,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await startCodex(page, env)
       await expect(page.locator('.wb-gh .ci')).toHaveClass(/\bfail\b/, { timeout: 30_000 })
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
 
       const note = 'Codex keep the old name.'
       const head = await putCommentOnFirstHunkInSession(page, 'src/change-1.ts', note)

@@ -54,6 +54,7 @@ import {
   workbenchOwnerLive,
   consumeRestartExit,
   keptTabsToClose,
+  launchAndAddTab,
   launchToStartAgain,
   conversationTabFor,
   tabForSession,
@@ -105,6 +106,7 @@ import {
 import { browserOpenTargetSession, overlayPresentation } from './browserOpenTarget'
 
 const FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE = { width: 1000, height: 700 }
+const WORKBENCH_RAIL_PX = 40
 const LAST_SCREEN_LINES_LOGGED = 20
 import {
   rearmResume,
@@ -148,7 +150,12 @@ import { WorkbenchPane } from './components/WorkbenchPane'
 import { WorkbenchPreview } from './components/WorkbenchPreview'
 import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
-import { tabLabel, type WorkbenchTab, type WorkbenchTabSet } from './components/workbenchTabs'
+import {
+  categoryShown,
+  tabLabel,
+  type WorkbenchTab,
+  type WorkbenchTabSet
+} from './components/workbenchTabs'
 import { SettingsModal } from './components/settings/SettingsModal'
 import {
   loginClearDelay,
@@ -181,8 +188,6 @@ import { GLOBAL_SCOPE } from '@shared/scope'
 const RECENT_MAX = 3
 const CENTER_TERMINAL_MAX_COLS = 140
 
-const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
-
 const NO_WORKSPACE_NOTICE = 'No workspace yet — add one first (⇧⌘O)'
 const NO_GIT_NOTICE = 'no git repository among your workspaces — no worktrees here'
 
@@ -192,6 +197,10 @@ function caretInShell(): boolean {
 
 function focusedWorkbench(): HTMLElement | null {
   return (document.activeElement?.closest('.wb-panel[data-surface]') as HTMLElement | null) ?? null
+}
+
+function changesOnScreen(): boolean {
+  return !!document.querySelector('.wb-panel[data-surface][data-category="changes"]')
 }
 
 const NOTES_ISLAND = '.isl-notes'
@@ -413,23 +422,9 @@ export default function App(): JSX.Element {
   )
 
   const startSession = useCallback(
-    async (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> => {
-      const launch = { kind: backend, ...opts }
-      const res = await window.api.terminal.create(launch)
-      if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
-      addTab({
-        id: res.id,
-        kind: backend,
-        title: BACKEND_LABEL[backend],
-        cwd: res.cwd,
-        alive: true,
-        launch: launchToStartAgain(
-          { ...launch, worktree: res.worktree ?? launch.worktree },
-          res.cwd
-        )
-      })
-    },
-    [addTab]
+    (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> =>
+      launchAndAddTab({ kind: backend, ...opts }),
+    []
   )
 
   const requestNew = useCallback(
@@ -577,6 +572,13 @@ export default function App(): JSX.Element {
         dispatchPanel(e.key === 'ArrowRight' ? 'cycle-next' : 'cycle-prev')
         return
       }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.metaKey && e.altKey && !e.shiftKey) {
+        if (!changesOnScreen() || aDialogIsOpen()) return
+        e.preventDefault()
+        e.stopPropagation()
+        dispatchPanel(e.key === 'ArrowDown' ? 'next-change' : 'prev-change')
+        return
+      }
       if (e.key === 'Escape') {
         if (!focusedWorkbench() || caretInShell()) return
         e.preventDefault()
@@ -614,6 +616,8 @@ export default function App(): JSX.Element {
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
+          if (target.cmd === 'browser-new-tab' && categoryShown(st.workbench[tabId]) === 'changes')
+            return
           if (!panelIsOpen(st, tabId)) {
             if (target.cmd === 'browser-close-tab') return
             st.setWorkbenchOpen(tabId, true)
@@ -626,7 +630,18 @@ export default function App(): JSX.Element {
 
   // PLATFORM§7
   useEffect(() => {
-    return window.api.shortcuts.onWorkbenchShortcut(dispatchPanel)
+    return window.api.shortcuts.onWorkbenchShortcut((cmd) => {
+      if (cmd === 'cycle-next' || cmd === 'cycle-prev') {
+        dispatchPanel(cmd)
+        return
+      }
+      if (aDialogIsOpen()) return
+      const tabId = cmd === 'show-terminal' ? terminalActionTab() : panelActionTab()
+      if (!tabId) return
+      const st = useStore.getState()
+      if (!panelIsOpen(st, tabId)) st.setWorkbenchOpen(tabId, true)
+      dispatchPanel(cmd)
+    })
   }, [dispatchPanel])
 
   useEffect(() => {
@@ -1045,7 +1060,7 @@ export default function App(): JSX.Element {
       if (unexpectedExitWanted(tab, e, runStarted)) {
         const notice = unexpectedExitNotice(e, tab.kind, tabEverBound(tab.id))
         useStore.getState().showToast(notice)
-        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e))) {
+        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e), e.unexpected)) {
           void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then((lines) => {
             window.api.terminal.logUnexpectedExit({ id: e.id, lines })
             writeOnScreen(e.id, `\x1b[0m\r\n[Koloft] ${notice}\r\n`)
@@ -1344,10 +1359,13 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
+  const shownCategory = categoryShown(panelTab ? workbench[panelTab] : undefined)
+  const newTabReady =
+    shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
 
   useEffect(() => {
-    window.api.workbench.setAvailable(panelReady, terminalReady)
-  }, [panelReady, terminalReady])
+    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady)
+  }, [panelReady, terminalReady, newTabReady])
 
   useEffect(() => {
     return subscribeMenuFlags(({ editing, anyDirty }) => {
@@ -1896,7 +1914,7 @@ export default function App(): JSX.Element {
                     ? { width: liveWidth.current ?? panelWidth }
                     : staged
                       ? {
-                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width,
+                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width + WORKBENCH_RAIL_PX,
                           height: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.height
                         }
                       : { width: 0 })

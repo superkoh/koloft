@@ -6,7 +6,7 @@ import { rowsWithSub } from './helpers/blackbox'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   gitInit,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   openWorktreeSession,
   startSessionIn,
   terminalText,
@@ -74,7 +74,7 @@ test.describe('leaving a worktree session with /exit', () => {
       await exitChoosingRemove(page, tabId)
       await expect(worktreeRow(page, 'leaving')).toHaveCount(0, { timeout: 4000 })
       expect(fs.existsSync(wt)).toBe(true)
-      await landsOnTheButler(page)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
 
       await expect.poll(() => fs.existsSync(wt), { timeout: 30_000 }).toBe(false)
       await expectBranchGone(env.workspaces.a, 'worktree-leaving')

@@ -1093,6 +1093,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           await expect
             .poll(() => commandOutputsOn(lab), { timeout: A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS })
             .toContainEqual(expect.stringContaining(`Page Title: ${title}`))
+          await page.locator(BROWSER.railWeb).click()
           await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
           const opened = commandOutputsOn(lab).find((out) => out.includes(`Page Title: ${title}`))!
           expect(/\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]).toContain(
