@@ -1079,7 +1079,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
       agy starts by itself when the first of them ends; it says `true` once both have.
     - `task_count` and `ListBackgroundTasks` count the command only, never the subagent.
       The title input's `subagents` holds `{name:"self", role:<the Prompt>, status}`: the
-      `Prompt`, not the `Role`, is its `role`; in a run of the same build with one
+      `Prompt`, not the `Role`, is its `role`; in a run the same day, of the same build and setup, with one
       `invoke_subagent` (`Role: "probe helper"`, a longer `Prompt`) and no command, the
       first title input's `role` was the `Role`, and from about 0.3 s later on the
       `Prompt`. `status` went `running` → `completed`, but

@@ -708,22 +708,14 @@ function swarmMemberNames(base: string, args: Record<string, unknown>): string[]
 }
 
 // AGY§11
-function titleSubagentShortName(sub: { name?: string; role?: string }): string | undefined {
+function titleSubagentLabel(sub: { name?: string; role?: string }): string {
   const shortRole =
     sub.role && !sub.role.includes('\n') && sub.role.length <= SHORT_ROLE_MAX_CHARS
       ? sub.role.trim()
       : undefined
   const cleanName = sub.name && sub.name !== 'self' ? sub.name.trim() : undefined
-  return shortRole || cleanName || undefined
-}
-
-// AGY§11
-function titleSubagentLabel(sub: { name?: string; role?: string }): string {
   const fallbackRole = sub.role?.replace(/\s+/g, ' ').trim()
-  return (titleSubagentShortName(sub) || fallbackRole || 'Subagent').slice(
-    0,
-    BACKGROUND_LABEL_CHARS
-  )
+  return (shortRole || cleanName || fallbackRole || 'Subagent').slice(0, BACKGROUND_LABEL_CHARS)
 }
 
 function swarmMentions(text: string): { all: boolean; names: Set<string> } {
@@ -2245,9 +2237,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
             existing.state = nextState
             changed = true
           }
-          const promptWouldReplaceAName =
-            !titleSubagentShortName(sub) && existing.label !== 'Subagent'
-          if (existing.label !== label && !promptWouldReplaceAName) {
+          // AGY§13
+          if (label !== 'Subagent' && existing.label === 'Subagent') {
             existing.label = label
             changed = true
           }
