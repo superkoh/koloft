@@ -11,7 +11,8 @@ import {
   cdpEndpointOf,
   openBrowser,
   openTabs,
-  showWebCategoryOpenedItsFirstTab
+  showWebCategoryOpenedItsFirstTab,
+  tabTitles
 } from './helpers/browser'
 import { openPluginPage } from './helpers/extensions'
 import { startEchoServer } from './helpers/fixtureServer'
@@ -205,6 +206,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       await openBrowser(page)
       await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
+      await expect(openTabs(page)).toContainText('Cli')
       await cli(['close'], env.home)
     } finally {
       await server.close()
@@ -231,6 +233,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       await openBrowser(page)
       await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
+      await expect(openTabs(page)).toContainText('Opened')
       await cli(['close'], env.home, injected)
     } finally {
       await server.close()
@@ -321,6 +324,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
     await openBrowser(page)
     await page.locator(BROWSER.railWeb).click()
     await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
+    await expect(openTabs(page)).toContainText('Mine')
     await cli(['close'], env.home, asTheShimInjects)
   })
 
@@ -380,6 +384,7 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       await openBrowser(page)
       await page.locator(BROWSER.railWeb).click()
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
+      await expect(openTabs(page)).toContainText('Order')
       await cli(['close'], env.home)
     } finally {
       await server.close()
@@ -416,7 +421,8 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
       proc.kill()
 
       await openBrowser(page)
-      expect(await showWebCategoryOpenedItsFirstTab(page)).toBe(true)
+      const openedItsOwnBlankTab = await showWebCategoryOpenedItsFirstTab(page)
+      expect(openedItsOwnBlankTab, `web tabs: ${(await tabTitles(page)).join(' | ')}`).toBe(true)
     } finally {
       await server.close()
     }
@@ -443,7 +449,8 @@ test.describe('real third-party tools (playwright-mcp, playwright-cli), unmodifi
 
       expect(text).toContain('127.0.0.1:9')
       await openBrowser(page)
-      expect(await showWebCategoryOpenedItsFirstTab(page)).toBe(true)
+      const openedItsOwnBlankTab = await showWebCategoryOpenedItsFirstTab(page)
+      expect(openedItsOwnBlankTab, `web tabs: ${(await tabTitles(page)).join(' | ')}`).toBe(true)
     } finally {
       await server.close()
     }
