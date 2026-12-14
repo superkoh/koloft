@@ -3568,10 +3568,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private async waitingOnceItsQuestionIsRead(tabId: string): Promise<AgyRun | undefined> {
     const run = this.runs.get(tabId)
     const shown = run?.waiting
-    if (run && shown?.question && !shown.pending) {
+    const askId = (shown?.question ?? shown?.approval)?.id
+    if (run && askId && !shown?.pending && !shown?.plan) {
       await this.questionReadSettled(run)
-      if (this.runs.get(tabId) !== run || run.waiting?.question?.id !== shown.question.id)
-        return undefined
+      const nowId = (run.waiting?.question ?? run.waiting?.approval)?.id
+      if (this.runs.get(tabId) !== run || nowId !== askId) return undefined
     }
     return run
   }

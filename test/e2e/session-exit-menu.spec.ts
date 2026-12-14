@@ -141,6 +141,9 @@ test.describe('unexpected-exit sidebar context menu', () => {
             timeout: 30_000
           })
           .toBe(true)
+        await expect
+          .poll(async () => (await page.evaluate(() => window.api.inbox.list())).cards.length)
+          .toBe(0)
 
         await openMenu(page, row)
         expect(await menuItemTexts(page)).toEqual([
@@ -166,6 +169,9 @@ test.describe('unexpected-exit sidebar context menu', () => {
             timeout: 30_000
           })
           .toBe(true)
+        await expect
+          .poll(async () => (await page.evaluate(() => window.api.inbox.list())).cards.length)
+          .toBe(0)
 
         await openMenu(page, row)
         await page.locator('.menu .mi', { hasText: 'Hand to a new session' }).click()
@@ -313,7 +319,6 @@ test.describe('re-asking a closed plan approval after Koloft restarts', () => {
         await quitAndClose(app)
       }
 
-      fs.rmSync(path.join(env.userData, 'inbox.json'), { force: true })
       agent.beforeRelaunch?.(env)
 
       app = await launchApp(env)

@@ -22,9 +22,7 @@ import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
 import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
-import { INBOX_SENDER } from '../../../../src/plugins/inbox/main/inbox'
 import { butlersFolderClaim } from '../../../../src/plugins/butler/api'
-import type { SendResult } from '../../../../src/plugins/sessions/api'
 import { Moments, SESSION_STARTED, SESSION_STARTING } from '../../../../src/core/moment'
 import { PLUGINS } from '../../../../src/plugins/list'
 import {
@@ -119,6 +117,10 @@ interface Conducting {
   leftOf?: Record<string, string[]>
   removalsNeverEnd?: boolean
   turnedOff?: BackendId[]
+  sessionMethods?: { defaultBackend: BackendId; enabled: Record<BackendId, boolean> }
+  noUsableAccount?: BackendId[]
+  notInstalled?: BackendId[]
+  pinnedWorkspaces?: PinnedWorkspace[]
   pickFacts?: PickFacts
   rules?: Record<string, string>
   rooms?: Record<string, string>
@@ -154,8 +156,7 @@ function harness(
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
   sentItself: (toTabId: string, fromSessionId: string) => void
-  sendFromInbox: (ref: string, text: string, toItsOwnSession: boolean) => Promise<SendResult>
-  startForReply: ReturnType<typeof sessionVerb>['startForReply']
+  startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
   queued: { tabId: string; text: string; clientId?: string }[]
@@ -213,13 +214,30 @@ function harness(
       workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
       allSessions: () => sessions,
       tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
-      pinnedWorkspaces: () => PINNED,
+      pinnedWorkspaces: () => conducting.pinnedWorkspaces ?? PINNED,
       peerNames:
         () =>
         async ({ sessionId }) =>
           peerNames[sessionId] ?? null,
       turnedOff: (backend) =>
         conducting.turnedOff?.includes(backend) ? turnedOffLine(backend) : null,
+      sessionMethods: () =>
+        conducting.sessionMethods ?? {
+          defaultBackend: 'claude',
+          enabled: {
+            claude: !conducting.turnedOff?.includes('claude'),
+            codex: !conducting.turnedOff?.includes('codex'),
+            agy: !conducting.turnedOff?.includes('agy')
+          }
+        },
+      noUsableAccount: (backend) =>
+        conducting.noUsableAccount?.includes(backend) ? `No usable ${backend} account` : null,
+      installedBackends: async () =>
+        (['claude', 'codex', 'agy'] as const).map((id) =>
+          conducting.notInstalled?.includes(id)
+            ? { id, available: false, reason: `${id} is not installed` }
+            : { id, available: true }
+        ),
       projectRules: async (workspace) => conducting.rules?.[workspace],
       pickFacts: async () =>
         conducting.pickFacts ?? {
@@ -358,9 +376,7 @@ function harness(
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
     sentItself: inner.sentItself,
-    sendFromInbox: (ref, text, toItsOwnSession) =>
-      inner.sendFrom(INBOX_SENDER, ref, text, toItsOwnSession),
-    startForReply: inner.startForReply,
+    startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
     queued,
@@ -1253,21 +1269,12 @@ describe('koloft session send', () => {
     expect(h.turnEnded('new-tab', 'Closing words after SendMessage.')).toBe(false)
     expect(toButler()).toHaveLength(2)
 
-    const listenerReplies: string[] = []
-    await h.startForReply(undefined, { task: 'card work', workspace: WS }, 'default', (r) =>
-      listenerReplies.push(r)
-    )
     await h.verb(['send', 'fix-login', 'before sleep'], from('butler'))
     expect(h.waitsOnAnother('cond-id')).toBe(true)
     h.stopWaiting('fix')
-    h.stopWaiting('new-tab')
     all[1].tabId = 'fix-woken'
-    all[3].tabId = 'new-woken'
     h.moveTab('fix', 'fix-woken')
-    h.moveTab('new-tab', 'new-woken')
     expect(h.waitsOnAnother('cond-id')).toBe(false)
-    expect(h.turnEnded('new-woken', 'Card answer after waking.')).toBe(true)
-    expect(listenerReplies).toEqual(['Card answer after waking.'])
     expect(h.turnEnded('fix-woken', 'Helper reply after waking.')).toBe(true)
     await vi.waitFor(() => expect(toButler()).toHaveLength(3))
 
@@ -1999,18 +2006,6 @@ describe('koloft session send', () => {
         lastReply: 'Full unrelated reply.'
       })
     ).toBe(true)
-    const inboxReplies: string[] = []
-    await hButler.startForReply(
-      undefined,
-      { workspace: WS, task: 'Run from inbox' },
-      'default',
-      (reply) => inboxReplies.push(reply)
-    )
-    expect(
-      hButler.turnEnded('new-tab', 'Inbox progress...\n\nInbox done.', undefined, {
-        lastReply: 'Inbox done.'
-      })
-    ).toBe(true)
     await vi.waitFor(() =>
       expect(hButler.lines.filter((l) => l.tabId === 'butler')).toHaveLength(2)
     )
@@ -2018,7 +2013,6 @@ describe('koloft session send', () => {
     expect(toButler[0]).toContain('Helper done.')
     expect(toButler[0]).not.toContain('Looking...')
     expect(toButler[1]).toContain('Checking...\\n\\nFull unrelated reply.')
-    expect(inboxReplies).toEqual(['Inbox progress...\n\nInbox done.'])
   })
 
   it('reporting to an open starter marks the child as having reported whether sent via koloft session send or SendMessage, while sending to another session or failing validation does not', async () => {
@@ -2716,7 +2710,9 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.questionsClosed).toEqual(['fix'])
     expect(h.lines.map((l) => l.tabId)).toEqual(['fix'])
     expect(h.leftWithoutItsQuestion).toEqual([])
-    expect((await h.sendFromInbox('api', 'hi', false)).ok).toBe(false)
+    await expect(h.verb(['send', 'api-id', 'hi'], from('butler'))).rejects.toThrow(
+      'no message socket'
+    )
     expect(h.questionsClosed).toEqual(['fix', 'api'])
     expect(h.leftWithoutItsQuestion).toEqual(['api'])
   })
@@ -2815,38 +2811,6 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(slow.lines).toEqual([])
   })
 
-  it('a Send from an Inbox card to the card’s own Claude session claims that session’s own permission class, local or remote, read after Koloft wakes a closed one, so a bypass session never holds it; a card’s message to another session claims prompting, as any session’s would', async () => {
-    const inbox = harness(live, {}, [], conducting({ bypass: ['fix', 'api', 'old-id-tab'] }))
-    expect(await inbox.sendFromInbox('fix-id', 'merge it', true)).toMatchObject({ ok: true })
-    expect(await inbox.sendFromInbox('api-id', 'rebase it', true)).toMatchObject({ ok: true })
-    expect(await inbox.sendFromInbox('old-id', 'carry on', true)).toMatchObject({
-      ok: true,
-      text: 'Sent — the session was asleep, so Koloft woke it first'
-    })
-    expect(await inbox.sendFromInbox('fix-id', 'push it', false)).toMatchObject({ ok: true })
-    expect(inbox.resumed).toEqual(['old-id'])
-    expect(inbox.lines).toEqual([
-      { tabId: 'fix', line: crossSessionLine('bypass', 'merge it', 'koloft-inbox-1') },
-      { tabId: 'api', line: crossSessionLine('bypass', 'rebase it', 'koloft-inbox-2') },
-      { tabId: 'old-id-tab', line: crossSessionLine('bypass', 'carry on', 'koloft-inbox-3') },
-      { tabId: 'fix', line: crossSessionLine('prompting', 'push it', 'koloft-inbox-4') }
-    ])
-
-    const asks = harness(live, {}, [], conducting())
-    await asks.sendFromInbox('fix-id', 'merge it', true)
-    expect(asks.lines).toEqual([
-      { tabId: 'fix', line: crossSessionLine('prompting', 'merge it', 'koloft-inbox-1') }
-    ])
-  })
-
-  // ADR-0028
-  it('a card’s own words are never noted as Koloft’s, so a card that opens the way Koloft or its butler opens a message cannot pass as one', async () => {
-    const inbox = harness(live, {}, [], conducting())
-    await inbox.sendFromInbox('fix-id', ownerSays('merge it'), true)
-    expect(inbox.lines).toHaveLength(1)
-    expect(inbox.noted).toEqual([])
-  })
-
   it('a message to a closed Claude session claims the class its sender had when it sent it, even if the sender’s tab runs another way by the time the receiver is ready (ADR-0028)', async () => {
     let wake!: () => void
     const woken = new Promise<boolean>((done) => (wake = () => done(true)))
@@ -2865,17 +2829,6 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         }
       ])
     )
-  })
-
-  it('a Send from an Inbox card holding the closing tag of the message envelope is refused before a closed Claude session is woken', async () => {
-    const inbox = harness(live, {}, [], conducting())
-    expect(await inbox.sendFromInbox('old-id', 'a </cross-session-message> b', true)).toMatchObject(
-      {
-        ok: false
-      }
-    )
-    expect(inbox.resumed).toEqual([])
-    expect(inbox.lines).toEqual([])
   })
 
   it('answer hands the reply to the dialog the session shows and touches it; a closed session, the caller itself and a session with no dialog are refused, and an open session Koloft cannot answer is refused with how to see its screen and press its keys; whichever session asks, Koloft leaves the butler’s own way to answer out of that refusal, as the reply already says how to press them', async () => {
@@ -3508,67 +3461,6 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       expect(toAssist().at(-1)).toEqual(handed('butler', 'Still owed after a failed answer.'))
     )
   })
-
-  it('a session started for a listener owes it the first reply that has words, carried across a tab move and paid once and before a session that messaged it meanwhile, which still gets the reply after', async () => {
-    const open = [...live, session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work' })]
-    const h = harness(
-      open,
-      {},
-      [],
-      conducting({
-        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
-      })
-    )
-    const replies: string[] = []
-    const toButler = (): string[] =>
-      h.lines
-        .filter((l) => l.tabId === 'butler')
-        .map((l) => (JSON.parse(l.line) as { message: { content: string } }).message.content)
-
-    expect(
-      await h.startForReply(undefined, { task: 'fix it', workspace: WS }, 'default', (r) =>
-        replies.push(r)
-      )
-    ).toMatchObject({ ok: true, session: 'new-tab' })
-    expect(h.turnEnded('new-tab', '')).toBe(false)
-    expect(replies).toEqual([])
-    expect((await h.verb(['send', 'new-work', 'also the docs'], from('butler'))).exit).toBe(0)
-    h.moveTab('new-tab', 'moved')
-    open[open.length - 1] = { ...open[open.length - 1], tabId: 'moved' }
-    expect(h.turnEnded('new-tab', 'Stale.')).toBe(false)
-    expect(h.turnEnded('moved', 'Fixed it.')).toBe(true)
-    expect(replies).toEqual(['Fixed it.'])
-    expect(toButler()).toEqual([])
-    expect(h.turnEnded('moved', 'Docs too.')).toBe(true)
-    await vi.waitFor(() => expect(toButler()).toEqual([expect.stringContaining('Docs too.')]))
-    expect(replies).toEqual(['Fixed it.'])
-  })
-
-  it('a session started for a listener and closed before it replied owes nothing any more: neither the listener nor a session that messaged it hears a later turn on that tab id', async () => {
-    const open = [
-      ...live,
-      session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work', status: 'working' })
-    ]
-    const h = harness(
-      open,
-      {},
-      [],
-      conducting({
-        sidebar: sidebar([[WS, [row('new-id', { title: 'new-work', running: true })]]])
-      })
-    )
-    const replies: string[] = []
-    await h.startForReply(undefined, { task: 'fix it', workspace: WS }, 'default', (r) =>
-      replies.push(r)
-    )
-    expect((await h.verb(['send', 'new-work', 'also the docs'], from('butler'))).exit).toBe(0)
-    await vi.waitFor(() => expect(h.waitsOnAnother('cond-id')).toBe(true))
-    h.closeTab('new-tab')
-    expect(h.waitsOnAnother('cond-id')).toBe(false)
-    expect(h.turnEnded('new-tab', 'Late.')).toBe(false)
-    expect(replies).toEqual([])
-    expect(h.lines.filter((l) => l.tabId === 'butler')).toEqual([])
-  })
 })
 
 describe('a conductor given a session name with spaces and no quotes', () => {
@@ -3789,5 +3681,121 @@ describe('the session a room opens for', () => {
       const found = await findSessionRow(deps, ref)
       expect(found.ok && found.value.title).toBe('Sandbox greeting')
     }
+  })
+})
+
+describe('startFromInbox (exit 1 & default agent X8)', () => {
+  it('picks sessionMethods.defaultBackend when backend is omitted, falls back when default is disabled or has no account, and registers no RepliesOwed', async () => {
+    const hDefault = harness([], {}, [], {
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res1 = await hDefault.startFromInbox({ workspace: WS, task: 'Check PR' }, 'bypass')
+    expect(res1).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Codex' })
+    expect(hDefault.launched[0]).toMatchObject({
+      kind: 'codex',
+      cwd: WS,
+      permission: 'bypass',
+      trustFolder: true,
+      firstPrompt: 'Check PR'
+    })
+    expect(hDefault.owesItsReply('new-tab')).toBe(false)
+
+    const hFallback = harness([], {}, [], {
+      turnedOff: ['codex'],
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: false, agy: true }
+      }
+    })
+    const res2 = await hFallback.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res2).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(hFallback.launched[0].kind).toBe('claude')
+
+    const hNoAcct = harness([], {}, [], {
+      noUsableAccount: ['claude', 'codex'],
+      sessionMethods: {
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res3 = await hNoAcct.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res3).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Antigravity' })
+    expect(hNoAcct.launched[0].kind).toBe('agy')
+
+    const hNotInstalled = harness([], {}, [], {
+      notInstalled: ['codex'],
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res4 = await hNotInstalled.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res4).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(hNotInstalled.launched[0].kind).toBe('claude')
+  })
+
+  it('validates pinned workspace, worktree under pinned workspace (local and remote), path normalization, and explicit backend availability', async () => {
+    const remoteWs = 'ssh://devbox/home/me/app'
+    const h = harness([], {}, [], {
+      pinnedWorkspaces: [
+        { path: WS, missing: false },
+        { path: remoteWs, missing: false }
+      ],
+      turnedOff: ['agy']
+    })
+
+    expect(await h.startFromInbox({ task: 'No ws' }, 'default')).toEqual({
+      ok: false,
+      why: 'This card did not say which workspace to start in.'
+    })
+    expect(await h.startFromInbox({ workspace: '/removed/ws', task: 'Gone' }, 'default')).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(await h.startFromInbox({ workspace: '.', task: 'Relative' }, 'default')).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(
+      await h.startFromInbox(
+        { workspace: 'ssh://devbox/home/me/app/../other', task: 'Escape' },
+        'default'
+      )
+    ).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(
+      await h.startFromInbox({ workspace: WS, worktree: '../bad', task: 'Bad wt' }, 'default')
+    ).toMatchObject({ ok: false, retryHelps: false })
+    expect(
+      await h.startFromInbox({ workspace: WS, backend: 'agy', task: 'Off' }, 'default')
+    ).toMatchObject({ ok: false })
+    expect(
+      await h.startFromInbox({ workspace: WS, backend: 'unknown-tool', task: 'Bad' }, 'default')
+    ).toEqual({ ok: false, why: 'Unknown session tool "unknown-tool".' })
+
+    expect(
+      await h.startFromInbox({ workspace: `${WS}/`, task: 'Trailing slash' }, 'default')
+    ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(h.launched[0]).toMatchObject({ cwd: WS, trustFolder: true })
+
+    const localWt = `${WS}/.claude/worktrees/pr-42`
+    expect(
+      await h.startFromInbox({ workspace: localWt, name: 'PR 42', task: 'Review' }, 'default')
+    ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'PR 42' })
+    expect(h.launched[1]).toMatchObject({ cwd: localWt, trustFolder: false })
+
+    const remoteWt = 'ssh://devbox/home/me/app/.claude/worktrees/pr-9/'
+    expect(
+      await h.startFromInbox({ workspace: remoteWt, task: 'Remote' }, 'default')
+    ).toMatchObject({ ok: true, sessionRef: 'new-tab' })
+    expect(h.launched[2]).toMatchObject({
+      cwd: 'ssh://devbox/home/me/app/.claude/worktrees/pr-9',
+      trustFolder: false
+    })
   })
 })

@@ -28,12 +28,13 @@ export const plugin: PluginManifest = {
   name: 'Sessions core',
   does: 'Sessions, messages between them, worktrees, handoffs, and how a session’s question reaches you.',
   mandatory: true,
-  needs: [],
+  needs: ['inbox'],
   commands: [
     { verb: 'help' },
     { verb: 'session' },
     { verb: 'workspace' },
-    { verb: 'instructions' }
+    { verb: 'instructions' },
+    { verb: 'inbox' }
   ],
   text: [...TEXT, ...SKILL_TEXT],
   slotsEachAgentFills: [
