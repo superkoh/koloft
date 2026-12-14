@@ -1839,7 +1839,7 @@ test.describe(() => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
-    test(`a ${kindName(kind)} session that messaged another session stays awake past the idle-sleep clock while waiting on it, and is told to ask once that session stops via Esc`, async ({
+    test(`a ${kindName(kind)} session that messaged another session stays awake past the idle-sleep clock while waiting on it, is told to ask once that session stops via Esc, and is not held again when that session later works`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -1892,8 +1892,21 @@ test.describe(() => {
         await expect(rowByTab(page, tabB)).toHaveClass(/\bst-(waiting|idle)\b/, {
           timeout: 30_000
         })
+        await rowByTab(page, tabB).click()
         await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionA, beforeWait, beforeQuiet)
         expect(timesToldToAsk(kind.backend, home)).toBeGreaterThan(toldThereBefore)
+
+        await typeInto(page, tabB, '/hold\r')
+        await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+        const liveTabA = await liveTabOf(
+          page,
+          wsRows(page, kind.remote ? REMOTE_WS_NAME : 'ws-a').first(),
+          sessionA
+        )
+        const beforeSecond = timesNoted(env, sessionA, 'told to ask the owner')
+        await doesATurnThatEndsAsUsual(page, liveTabA)
+        await isToldOnceItEnds(env, sessionA, beforeSecond)
+        await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/)
       } finally {
         await quitAndClose(app)
       }
