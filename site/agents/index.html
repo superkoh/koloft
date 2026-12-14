@@ -165,10 +165,11 @@
           you are away from the Mac, or talking to that session from Discord, a card comes to
           Discord too (see <a href="../discord/#secrets">passwords and codes on Discord</a>), and
           the first answer wins. The other one closes. Whether or not a card goes to Discord, as
-          soon as it asks, the session's row gets a <a href="../sessions/#red-dots">red dot</a>, as
-          for any question. With no Discord set up, Discord turned off, or when the card does not
-          reach Discord, the box and the bar still work. Koloft does this the same way for every
-          agent, on this Mac and in a <a href="../remote/">remote folder</a>.
+          soon as it asks, the session's row gets a <a href="../sessions/#red-dots">red dot</a> and
+          a card goes to the <a href="../sessions/#inbox">Inbox</a>, as for any question. With no
+          Discord set up, Discord turned off, or when the card does not reach Discord, the box and
+          the bar still work. Koloft does this the same way for every agent, on this Mac and in a
+          <a href="../remote/">remote folder</a>.
         </p>
 
         <h3>Scheduled jobs</h3>
@@ -338,29 +339,26 @@
         </p>
         <h3 id="inbox">Inbox cards</h3>
         <p>
-          A session can put up a card in your <a href="../sessions/#inbox">Inbox</a> for something
-          outside the session that needs you, such as a pull request it made that is ready to merge.
-          Its own questions and OKs stay on its row. A card belongs to the session's folder: it
-          stays after the session closes, and every session in that folder reaches it by the same
-          key.
+          Koloft already puts a card in your <a href="../sessions/#inbox">Inbox</a> when a session
+          asks you something or stops unexpectedly. A session can also put up a card of its own,
+          when you need buttons that do something for you, such as merging a pull request it made.
         </p>
         <ul class="dash">
           <li>
-            <code>koloft inbox post &lt;key&gt; -- '&lt;card JSON&gt;'</code> — put up a card, or
-            change the open card with that key: a title, a level (<code>high</code>,
-            <code>normal</code> or <code>low</code>), what to show, buttons and links
+            <code>koloft inbox add &lt;key&gt; -- '&lt;card JSON&gt;'</code> — put up a card: a
+            title, a level (<code>high</code>, <code>normal</code> or <code>low</code>), what to
+            show, buttons and links. A button can send a message back to the session, or start a new
+            session
           </li>
           <li>
-            <code>koloft inbox close &lt;key&gt;</code> — move a card to Done, for example when it
-            was settled somewhere else
+            <code>koloft inbox update</code>, <code>move</code>, <code>delete</code> and
+            <code>list</code> — change a card, move it to <code>needs-you</code>,
+            <code>in-progress</code> or <code>closed</code>, remove it, or list its own cards
           </li>
-          <li><code>koloft inbox delete &lt;key&gt;</code> — remove a card posted by mistake</li>
-          <li><code>koloft inbox list</code> — list this folder's cards</li>
         </ul>
         <p>
-          Every button starts a new session with the task the agent wrote, and the card moves to
-          Done. That task starts with <code class="nowrap">(From Inbox:</code> and the button you
-          pressed.
+          When you press a button, the session gets a message that starts
+          <code class="nowrap">(From Inbox:</code>, and is told whether to move the card itself.
         </p>
 
         <h3 id="gh">GitHub</h3>
