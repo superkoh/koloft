@@ -764,6 +764,8 @@ export const ATTENTION_REASON: Record<AttentionKind, string> = {
 
 export const ASKED_BEFORE_IT_STOPPED_REASON = 'was asking you when it stopped'
 
+export const MODEL_AT_CAPACITY = 'The model is at capacity, you can pick another one'
+
 export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'error'>): string {
   if (e.wasAsking) return ASKED_BEFORE_IT_STOPPED_REASON
   if (e.kind === 'turn-failed') {
@@ -855,6 +857,7 @@ export interface BackendSessionInfo {
   lastWritten?: string
   liveWrites?: number
   lastAction?: string
+  modelBusy?: boolean
   account?: string
   pickedAccount?: string
   pickedAccountKind?: AccountKind

@@ -21,6 +21,17 @@ import type { Question } from '@core/agent/ask'
 import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
 
+const WORDS_OF_A_MODEL_AT_CAPACITY = /Selected model is at capacity/
+
+// CODEX§45
+function saysTheModelIsAtCapacity(error: Record<string, unknown>): boolean {
+  return (
+    error.codexErrorInfo === 'serverOverloaded' ||
+    (typeof error.additionalDetails === 'string' &&
+      WORDS_OF_A_MODEL_AT_CAPACITY.test(error.additionalDetails))
+  )
+}
+
 export function jsonRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string') return record(value)
   try {
@@ -296,6 +307,7 @@ export class CodexObservation {
   private lastWritten?: string
   private liveWrites = 0
   private planReady = false
+  private waitsOnABusyModel = false
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
@@ -536,6 +548,7 @@ export class CodexObservation {
       typeof p.threadId === 'string' && this.childRoots.get(p.threadId) === this.threadId
     if (!this.threadId || (p.threadId !== this.threadId && !ownedChild)) return
     const item = record(p.item)
+    if (!ownedChild) this.noteABusyModel(method, p, item)
     // CODEX§17
     if (
       (method === 'item/started' || method === 'item/completed') &&
@@ -704,6 +717,24 @@ export class CodexObservation {
         message
       })
     }
+  }
+
+  // CODEX§45
+  private noteABusyModel(
+    method: string | undefined,
+    p: Record<string, unknown>,
+    item: Record<string, unknown>
+  ): void {
+    const busy =
+      method === 'error' && p.willRetry === true && saysTheModelIsAtCapacity(record(p.error))
+    const movedOn =
+      (method === 'item/started' && item.type !== 'userMessage') ||
+      method === 'error' ||
+      method === 'turn/started' ||
+      method === 'turn/completed'
+    if (busy === this.waitsOnABusyModel || (!busy && !movedOn)) return
+    this.waitsOnABusyModel = busy
+    this.emit({ type: 'model-busy', busy })
   }
 
   // CODEX§12

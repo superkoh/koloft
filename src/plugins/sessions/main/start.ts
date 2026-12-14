@@ -33,6 +33,7 @@ type BackendHooks = Partial<
     | 'endsItsTurnsQuietly'
     | 'turnOver'
     | 'askingOf'
+    | 'modelBusy'
     | 'verdictsOnFilesOf'
     | 'noAccountMessage'
     | 'turnedOff'

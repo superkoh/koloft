@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { BackendId, SessionStatus } from '@shared/types'
+import { MODEL_AT_CAPACITY, type BackendId, type SessionStatus } from '@shared/types'
 
 import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { newerSnowflake } from '@plugins/discord/shared/channels'
@@ -413,6 +413,12 @@ export class DiscordRelay {
       run.took.length > 0 &&
       run.took.every((t) => t.quiet)
     )
+  }
+
+  modelBusy(tab: string): void {
+    const channelId = this.d.replyChannelOf(tab)
+    if (!channelId || !this.reaches(tab) || this.quietTurn(tab)) return
+    this.say(channelId, `⚠ ${MODEL_AT_CAPACITY}.`)
   }
 
   turnStarted(tab: string): void {

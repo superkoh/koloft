@@ -880,6 +880,34 @@ describe('CodexObservation', () => {
     expect(told()).toEqual(['quota used up'])
   })
 
+  // CODEX§45
+  it('tells once that a turn waits on a model at capacity, known by the error kind or the error words, and that the wait is over once the turn moves on; a dropped stream is no busy model', () => {
+    const f = fixture()
+    const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
+    const atCapacity = 'Selected model is at capacity. Please try a different model.'
+    const streamDropped = { responseStreamDisconnected: { httpStatusCode: null } }
+    const retry = (turnId: string, codexErrorInfo: unknown, additionalDetails: string) =>
+      f.server('error', {
+        error: { message: 'Reconnecting... 1/5', codexErrorInfo, additionalDetails },
+        willRetry: true,
+        turnId
+      })
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    retry('main', 'serverOverloaded', atCapacity)
+    retry('main', streamDropped, atCapacity)
+    expect(busy()).toEqual([true])
+    f.server('item/started', { turnId: 'main', item: { type: 'agentMessage', id: 'm1' } })
+    expect(busy()).toEqual([true, false])
+    retry('main', streamDropped, atCapacity)
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    expect(busy()).toEqual([true, false, true, false])
+    f.server('turn/started', { turn: { id: 'next' } })
+    retry('next', streamDropped, 'stream disconnected before completion')
+    expect(busy()).toEqual([true, false, true, false])
+    expect(f.status()).toBe('working')
+  })
+
   it('does not misreport a snapshot waiting for user input as work in progress', () => {
     const f = fixture()
     f.bind()

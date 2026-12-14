@@ -248,6 +248,7 @@ interface PinnedFormats {
         onlyAnsweredANudge: boolean
         endedAfterTheNextBegan?: boolean
       }
+      MODEL_BUSY: string
       QUESTION_ASKED: { tabId: string; id: string }
       SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }
       STATE_CHANGED: { tabId: string; prev: V6RunState | undefined; next: V6RunState }
@@ -323,6 +324,7 @@ const PINNED_MOMENT_NAMES: Record<keyof PinnedFormats, Pinned['heardWhileOff']> 
     'tab-forgotten': HEARD_WHILE_OFF,
     'turn-started': false,
     'turn-ended': false,
+    'model-busy': false,
     'question-asked': false,
     'session-bound': false,
     'state-changed': false,
