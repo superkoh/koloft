@@ -788,7 +788,7 @@ export async function waitStartupTurnOver(
 
 const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
 export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
-const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
+export const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
 
 function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
   if (!fs.existsSync(mirrorProjects)) return ''

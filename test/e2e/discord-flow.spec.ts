@@ -21,6 +21,7 @@ import {
   discordOnDisk,
   messagingSocketIn,
   newSessionInWith,
+  PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS,
   processAlive,
   readAllCalls,
   setNextSessionTitle,
@@ -675,6 +676,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     runGit(dir, 'commit', '-q', '-m', 'init')
     fs.writeFileSync(path.join(dir, 'app.ts'), 'const a = 2\n')
     const { app, page } = await connected(env, fake)
+    const butlerBoundBy = Date.now()
     try {
       const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
       const shown = async (args: string, reply: string): Promise<FakePost> => {
@@ -715,13 +717,21 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await startSessionIn(page, 'ws-a')
       const roomless = await tabOf(page, (await waitForCalls(env, 1))[0].sessionId)
+      await page.waitForTimeout(
+        Math.max(
+          0,
+          butlerBoundBy +
+            PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS -
+            Date.now()
+        )
+      )
       const sentBefore = fake.posted.length
       await runIn(page, centerTerm(page), `/koloft open ${path.join(dir, 'plan.html')}`)
       await expect
         .poll(() => terminalText(page, roomless), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('koloft exit=0')
       expect(await terminalText(page, roomless)).not.toContain('Sent')
-      expect(fake.posted.length).toBe(sentBefore)
+      expect(fake.posted.slice(sentBefore).map((p) => [p.channelId, p.content])).toEqual([])
     } finally {
       await quitAndClose(app)
       await fake.close()
