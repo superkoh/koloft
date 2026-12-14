@@ -595,6 +595,27 @@ describe('koloft todo note', () => {
     await run(['note', 'notes', '--'])
     expect(notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
   })
+
+  it('a note written for a folder before it had a GitHub repository still shows once it has one, and moves to the repository on the next save', async () => {
+    const { run, notes } = harness({
+      sidebar: sidebarOf([
+        [SHOP, []],
+        [NOTES_WS, []]
+      ]),
+      sessions: [],
+      repos: { [SHOP]: 'octo/shop' },
+      notes: { [SHOP]: 'Issues assigned to alice.', [NOTES_WS]: 'The TODO.md file.' }
+    })
+    expect((await run(['note', 'shop'])).text).toBe('Issues assigned to alice.')
+    expect((await run([])).text).toContain(
+      'to-do note (for every workspace of octo/shop): "Issues assigned to alice."'
+    )
+    await run(['note', 'shop', '--', 'Issues and pull requests assigned to alice.'])
+    expect(notes).toEqual({
+      'octo/shop': 'Issues and pull requests assigned to alice.',
+      [NOTES_WS]: 'The TODO.md file.'
+    })
+  })
 })
 
 describe('the text of koloft todo about work left and pull requests it could not list, pinned so that moving it changes no character', () => {

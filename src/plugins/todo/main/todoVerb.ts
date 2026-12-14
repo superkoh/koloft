@@ -240,13 +240,17 @@ function pullSection(
   })
 }
 
+function noteOf(notes: Record<string, string>, repo: string | null, path: string) {
+  return (repo && notes[repo]) ?? notes[path]
+}
+
 function workspaceLine(
   w: WorkspaceFacts,
   notes: Record<string, string>,
   files: string[],
   now: number
 ): string {
-  const note = notes[w.repo ?? w.path]
+  const note = noteOf(notes, w.repo, w.path)
   return [
     basename(w.path),
     w.label,
@@ -345,7 +349,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const [files, pullsOf, candidates] = await Promise.all([
     Promise.all(
       workspaces.map((w) =>
-        notes[w.repo ?? w.path] === undefined
+        noteOf(notes, w.repo, w.path) === undefined
           ? listedFiles(d, w.path).then(
               (found) => found.map((f) => f.name),
               () => []
@@ -430,13 +434,15 @@ async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   const found = resolveWorkspace(before[0], d.pinnedWorkspaces())
   if (!found.ok) return refused(`koloft todo note: ${found.error}`)
   const repo = await d.repoOf(found.value.path).catch(() => null)
-  const key = repo ?? found.value.path
-  const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(found.value.path)}`
+  const { path } = found.value
+  const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(path)}`
+  const notes = d.notes()
   if (!rest.includes('--')) {
-    const note = d.notes()[key]
+    const note = noteOf(notes, repo, path)
     return answered(note === undefined ? `The ${what} has no to-do note yet.` : note)
   }
-  d.saveNote(key, after)
+  if (repo && notes[repo] === undefined && notes[path] !== undefined) d.saveNote(path, '')
+  d.saveNote(repo ?? path, after)
   return answered(
     after ? `Saved the to-do note of the ${what}.` : `Removed the to-do note of the ${what}.`
   )
