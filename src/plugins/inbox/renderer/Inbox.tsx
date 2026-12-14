@@ -63,7 +63,9 @@ const focusListeners = new Set<(target: FocusTarget) => void>()
 function receiveFocus(cardId: string): void {
   const target: FocusTarget = { cardId, seq: ++focusSeq }
   pendingFocus = target
-  useStore.getState().setCentrePage(INBOX_PAGE)
+  const st = useStore.getState()
+  st.setSettingsOpen(false)
+  st.setCentrePage(INBOX_PAGE)
   for (const listener of focusListeners) listener(target)
 }
 

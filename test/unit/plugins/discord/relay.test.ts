@@ -1945,7 +1945,7 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
 })
 
 describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
-  it('posts a buttonless card and ignores the bot message in both live onMessage and restart catchUp', async () => {
+  it('posts a buttonless card and ignores the bot message in both live onMessage and restart catchUp without interfering with later owner messages', async () => {
     const botCardMessage: DiscordMessage = {
       id: '9001',
       channelId: CHANNEL,
@@ -1954,7 +1954,8 @@ describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
       content: '**Inbox · High** · Scheduled tasks',
       attachments: []
     }
-    const { relay, posts, sent } = setup({ lastMessageId: '9000' }, [botCardMessage])
+    const ownerLater: DiscordMessage = message('9002', OWNER, 'handle this')
+    const { relay, posts, sent, last } = setup({ lastMessageId: '9000' }, [botCardMessage])
 
     await relay.card(
       CHANNEL,
@@ -1974,5 +1975,13 @@ describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
     await relay.catchUp()
     await new Promise((r) => setTimeout(r, 20))
     expect(sent).toEqual([])
+    expect(posts).toHaveLength(1)
+    expect(last).toEqual(['9001'])
+
+    const withOwner = setup({ lastMessageId: '9000' }, [botCardMessage, ownerLater])
+    await withOwner.relay.catchUp()
+    expect(withOwner.posts).toEqual([{ text: OFFLINE_REPLY, replyTo: '9002' }])
+    expect(withOwner.last).toEqual(['9002'])
+    expect(withOwner.sent).toEqual([])
   })
 })

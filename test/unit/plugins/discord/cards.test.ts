@@ -53,7 +53,7 @@ describe('a card is a Components V2 message', () => {
       {
         sourceName: 'Scheduled tasks',
         title: 'Scheduled task “Nightly report” could not start',
-        where: { workspace: 'koloft', machine: 'buildbox' }
+        where: { workspace: 'koloft\nmain', machine: '  buildbox  ' }
       },
       'Assist'
     )
@@ -65,8 +65,18 @@ describe('a card is a Components V2 message', () => {
     expect(box.components.filter((c) => c.type === 1)).toEqual([])
     expect(texts(message)).toEqual([
       '**Inbox · High** · Scheduled tasks',
-      'Scheduled task “Nightly report” could not start\n-# koloft · buildbox',
+      'Scheduled task “Nightly report” could not start\n-# koloft main · buildbox',
       '-# Reply here to ask Assist to handle it, or open Inbox on your Mac.'
     ])
+
+    const noWhere = inboxHighCard(
+      {
+        sourceName: 'Koloft',
+        title: 'Check something',
+        where: {}
+      },
+      'Assist'
+    )
+    expect(noWhere.body).toBe('Check something')
   })
 })

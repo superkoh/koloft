@@ -3117,7 +3117,7 @@ describe('CronRunner — Inbox cards', () => {
     expect(h.inbox.all()).toHaveLength(0)
   })
 
-  it('posts a Normal card with Run once in a new session action when runs are missed, and never posts for skipped runs', async () => {
+  it('posts a Normal card with Run in a new session action when runs are missed, and never posts for skipped runs', async () => {
     const h = makeHarness(
       [
         makeJob({
@@ -3302,6 +3302,42 @@ describe('CronRunner — Inbox cards', () => {
         outcome: 'withdrawn',
         status: c.status
       })
+    }
+  })
+
+  it('does not post a ghost High card when an async bind-deadline trust check finishes after the task was disabled, deleted, or superseded by a bound run', async () => {
+    const cases: {
+      name: string
+      settleBeforeTrust: (h: ReturnType<typeof makeHarness>) => Promise<void> | void
+    }[] = [
+      { name: 'disabled', settleBeforeTrust: (h) => h.runner.setEnabled('j1', false) },
+      { name: 'deleted', settleBeforeTrust: (h) => h.runner.delete('j1') },
+      {
+        name: 'superseded-by-bound',
+        settleBeforeTrust: async (h) => {
+          await h.runner.runNow('j1')
+          h.runner.onBound('tab-2', 's2')
+        }
+      }
+    ]
+    for (const c of cases) {
+      let resolveTrust!: (trusted: boolean) => void
+      const h = makeHarness([makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' } })], {
+        bootTime: T0 + 6 * MIN,
+        bindDeadlineMs: 5 * SEC,
+        trusted: () => new Promise<boolean>((r) => (resolveTrust = r))
+      })
+      h.runner.start()
+      await h.tick(T0 + 10 * MIN)
+      await h.fireTimers(T0 + 10 * MIN + 5 * SEC)
+      await c.settleBeforeTrust(h)
+      await flush()
+      resolveTrust(false)
+      await flush()
+      expect(
+        h.inbox.all().filter((card) => card.state === 'needs-you'),
+        c.name
+      ).toHaveLength(0)
     }
   })
 })

@@ -40,7 +40,10 @@ export interface InboxHighCardAlert {
 }
 
 export function inboxHighCard(notice: InboxHighCardAlert, butlerName: string): Card {
-  const where = Object.values(notice.where).filter(Boolean).join(' · ')
+  const where = Object.values(notice.where)
+    .map((v) => v.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' · ')
   const body = where ? `${notice.title}\n-# ${where}` : notice.title
   return {
     accent: INBOX_HIGH_ACCENT,

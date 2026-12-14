@@ -11,7 +11,7 @@ import {
   quitAndClose
 } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
-import { startFakeDiscord } from './helpers/fakeDiscord'
+import { FAKE_BOT_ID, startFakeDiscord } from './helpers/fakeDiscord'
 import { codexCalls } from './helpers/codex'
 import {
   centerTerm,
@@ -550,6 +550,25 @@ test('High card notifications route by focus, click opens and focuses the exact 
     )
   ).toBe(true)
 
+  await runIn(
+    page,
+    centerTerm(page),
+    `/koloft inbox post high-drop -- '{"title":"Temporary alert","level":"high"}'`
+  )
+  await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('3')
+  expect(
+    (await osOutlets(app)).inNotificationCenter.some((n) => n.title === 'Temporary alert')
+  ).toBe(true)
+  await runIn(
+    page,
+    centerTerm(page),
+    `/koloft inbox post high-drop -- '{"title":"Temporary alert","level":"normal"}'`
+  )
+  await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('2')
+  expect(
+    (await osOutlets(app)).inNotificationCenter.some((n) => n.title === 'Temporary alert')
+  ).toBe(false)
+
   expect(await page.locator('.inbox-page').count()).toBe(0)
   expect(await clickOsNotification(app, 'Second urgent item')).toBe(true)
   await expect(page.locator('.inbox-page')).toBeVisible({ timeout: 10_000 })
@@ -747,8 +766,13 @@ test('when the owner is away, a High Inbox card posts a buttonless alert card to
     expect(fake.posted.some((p) => p.content.includes('Low key update'))).toBe(false)
 
     const postsCount = fake.posted.length
+    const typingCount = fake.typing.length
+    fake.say({ id: FAKE_BOT_ID, username: 'koloft-bot', bot: true }, alert.content, {
+      channelId: CHANNEL
+    })
     await page.waitForTimeout(2_000)
     expect(fake.posted.length).toBe(postsCount)
+    expect(fake.typing.length).toBe(typingCount)
   } finally {
     await quitAndClose(app)
     await fake.close()

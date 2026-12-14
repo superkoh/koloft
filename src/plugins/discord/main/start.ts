@@ -389,13 +389,16 @@ export const start: PluginStart<
     return commandInto(butlerDestination(), text)
   }
 
+  function butlerChannelId(): string | undefined {
+    return discordOn() && discordConnected && relay ? binding?.channel()?.channelId : undefined
+  }
+
   function hasButlerChannel(): boolean {
-    return discordOn() && discordConnected && !!binding?.channel()?.channelId
+    return !!butlerChannelId()
   }
 
   async function postInboxHighCard(notice: InboxHighCardAlert): Promise<void> {
-    if (!discordOn() || !discordConnected) return
-    const channelId = binding?.channel()?.channelId
+    const channelId = butlerChannelId()
     if (!channelId || !relay) return
     await relay.card(channelId, inboxHighCard(notice, d.butlerName()))
   }

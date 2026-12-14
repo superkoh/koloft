@@ -1154,7 +1154,8 @@ function focusInboxCardFromNotification(cardId: string): void {
     showMainWindow(win)
     win.focus()
     app.focus({ steal: true })
-    focusInboxCard(cardId)
+    if (rendererReady) focusInboxCard(cardId)
+    else pendingInboxFocusCardId = cardId
     return
   }
   pendingInboxFocusCardId = cardId
@@ -1166,26 +1167,28 @@ function focusInboxCardFromNotification(cardId: string): void {
 const osNotifications = new Map<string, OsNotification>()
 const osCardNotifications = new Map<string, OsNotification>()
 
-function withdrawOsNotification(tabId: string): void {
-  const n = osNotifications.get(tabId)
-  osNotifications.delete(tabId)
+function withdrawOsNotificationFrom(map: Map<string, OsNotification>, key: string): void {
+  const n = map.get(key)
+  map.delete(key)
   try {
     n?.close()
   } catch {}
 }
 
+function withdrawOsNotification(tabId: string): void {
+  withdrawOsNotificationFrom(osNotifications, tabId)
+}
+
 function withdrawCardOsNotification(cardId: string): void {
-  const n = osCardNotifications.get(cardId)
-  osCardNotifications.delete(cardId)
-  try {
-    n?.close()
-  } catch {}
+  withdrawOsNotificationFrom(osCardNotifications, cardId)
 }
 
 function retractStaleCardOsNotifications(
   snapshot: Parameters<PluginStartDeps['inbox']['onChanged']>[0]
 ): void {
-  const openIds = new Set(snapshot.cards.filter((c) => c.state === 'needs-you').map((c) => c.id))
+  const openIds = new Set(
+    snapshot.cards.filter((c) => c.state === 'needs-you' && c.level === 'high').map((c) => c.id)
+  )
   for (const cardId of osCardNotifications.keys())
     if (!openIds.has(cardId)) withdrawCardOsNotification(cardId)
 }
