@@ -263,7 +263,7 @@ function thisProcessAndItsParents(): Set<number> {
   return chain
 }
 
-const asLiteralRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const asLiteralRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export function processesNaming(pathFragment: string): number[] {
   const mine = thisProcessAndItsParents()

@@ -233,7 +233,7 @@ file, or open a server at the Mac's own address.
 
 ## Building it yourself
 
-macOS on Apple Silicon, Node 22.12 or newer.
+macOS on Apple Silicon, and Node 22 (22.22.2 or newer), 24 (24.15 or newer), or 26 and up.
 
 ```bash
 git clone https://github.com/superkoh/koloft.git
