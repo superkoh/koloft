@@ -226,8 +226,11 @@
             its line, what it asked; once you open it, Koloft hands it the question and it asks
             again. In a <a href="../remote/">remote folder</a>, a Claude or Antigravity session that
             kept running there still shows its question and is left alone; one whose agent died
-            there while Koloft was closed, and every Codex session, asks again once you open it.
-            This is for a question, not for an OK or a plan.
+            there while Koloft was closed, and every Codex session, asks again once you open it. A
+            plan a Claude Code or Antigravity session was waiting for you to approve comes back the
+            same way: Koloft has it ask for your OK on that plan again. An OK to run a command, edit
+            a file or use a tool is not asked again. After you restart its tab with <kbd>⇧⌘R</kbd>,
+            a question or plan it asked on its own is not asked again.
           </li>
           <li id="close-for-good">
             <kbd>⌘W</kbd> (File ▸ Close Session…) closes the session you are on for good, once you
@@ -253,14 +256,15 @@
                 File ▸ Close Tab closes just the tab, and the session stays in the list to resume.
               </li>
               <li>
-                On a tab with no session yet, a tab whose agent quit, a shell tab, a
+                On a tab with no session yet, a shell tab, a
                 <a href="../scheduled/">scheduled job</a>'s tab and your butler's tab,
                 <kbd>⌘W</kbd> only closes the tab.
               </li>
               <li>
                 With the keyboard in the Workbench, <kbd>⌘W</kbd> and File ▸ Close Tab close the
-                Workbench tab you are on instead (the Files tab cannot be closed). While you type in
-                the folder's <a href="../workbench/#note">note</a>, <kbd>⌘W</kbd> does nothing.
+                Workbench tab you are on instead (Changes and Browse cannot be closed). While you
+                type in the folder's <a href="../workbench/#note">note</a>, <kbd>⌘W</kbd> does
+                nothing.
               </li>
             </ul>
           </li>
@@ -1005,8 +1009,17 @@
         <p>
           Under the <a href="#inbox">Inbox</a> row comes your
           <a href="../accounts/#butler">butler</a>, <code>Alfred · Butler</code>, above every
-          folder. When the session tab you are looking at goes away, Koloft shows the butler, unless
-          that session ended before it ever started.
+          folder.
+        </p>
+        <p>
+          When the session tab you are looking at closes, Koloft selects the row of the folder it
+          was in and shows that folder's own page (its
+          <a href="../workbench/#folder-workbench">Workbench</a> opens with <kbd>⇧⌘B</kbd>), and
+          starts nothing. Koloft shows the newest open tab instead, if there is one, when that
+          folder is no longer in the list, is missing or is being removed, when the tab was your
+          butler's or one of its helpers', or when the session ended before it ever started. This is
+          the same for Claude Code, Codex and Antigravity, on your Mac and in a
+          <a href="../remote/">remote folder</a>.
         </p>
         <p>
           Scroll the list: the Inbox row stays put at the top, your butler's row scrolls away with
@@ -1087,11 +1100,32 @@
             <span class="why">(on a closed row)</span>
           </li>
           <li>
-            Start again <kbd>⇧⌘R</kbd> and Close <kbd>⌘W</kbd>
-            <span class="why"
-              >(on a row whose agent <a href="#quit">quit on its own</a>, the menu has only these
-              two)</span
-            >
+            On a row whose agent <a href="#quit">quit on its own with an error</a> (any of the three
+            agents, on your Mac or in a <a href="../remote/">remote folder</a>), the menu has only
+            these:
+            <ul class="dash">
+              <li>
+                Start again <kbd>⇧⌘R</kbd> — resumes the session in its tab, or starts it afresh
+                when it never started. Once a resumed session is ready, Koloft usually tells it to
+                carry on where it left off.
+              </li>
+              <li>
+                Hand to a new session — starts a new session of the same agent in the folder itself
+                (not in a worktree the stopped session had), told to pick up the work of the one
+                that stopped. The screen moves to it, and the old row's ring goes.
+              </li>
+              <li>
+                Close — closes just the tab; the session stays in the list. A row whose agent quit
+                before its session ever started has no session to keep, so the row goes.
+              </li>
+              <li>
+                Close for good — the same box as <a href="#close-for-good"><kbd>⌘W</kbd></a> on a
+                running session, without starting the agent again; pressing <kbd>⌘W</kbd> on such a
+                row opens this box too. It is not there on a
+                <a href="../scheduled/">scheduled job</a>'s tab, your butler's tab, or a row whose
+                agent quit before its session ever started.
+              </li>
+            </ul>
           </li>
         </ul>
 
