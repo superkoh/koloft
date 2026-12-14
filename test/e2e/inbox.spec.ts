@@ -581,8 +581,9 @@ test('High card notifications route by focus, click opens and focuses the exact 
   ).toBe(false)
 
   await ownerWatchesTheWindow(app, env)
-  await page.locator('.ws-tab').first().click()
+  await row.click()
   await expect(page.locator('.inbox-page')).toHaveCount(0)
+  await expect(centerTerm(page)).toBeVisible()
   const notifCountBeforeFocused = (await osOutlets(app)).notifications.length
   await runIn(
     page,
