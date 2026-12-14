@@ -83,6 +83,7 @@ export interface SecretCardDeps {
 interface Shown {
   ask: CardAsk
   placed?: PlacedCard
+  placing?: boolean
   footer?: string
   tapping?: boolean
 }
@@ -96,9 +97,9 @@ export class SecretCards {
 
   asked(id: string, ask: CardAsk): void {
     if (!this.d.cardWanted(ask.tabId)) return
-    const shown: Shown = { ask }
+    const shown: Shown = { ask, placing: true }
     this.shown.set(id, shown)
-    void this.placeFirstCard(id, shown)
+    void this.placeFirstCard(id, shown).finally(() => (shown.placing = false))
   }
 
   ended(id: string, how: HowItEnded, ask: CardAsk): void {
@@ -122,11 +123,12 @@ export class SecretCards {
     )
   }
 
-  onDiscord(tabId: string): 'posted' | undefined {
-    const posted = [...this.shown].some(
-      ([id, s]) => !!s.placed && (this.d.asks.pendingAsk(id) ?? s.ask).tabId === tabId
+  onDiscord(tabId: string): 'posted' | 'posting' | undefined {
+    const mine = [...this.shown].flatMap(([id, s]) =>
+      (this.d.asks.pendingAsk(id) ?? s.ask).tabId === tabId ? [s] : []
     )
-    return posted ? 'posted' : undefined
+    if (mine.some((s) => s.placed)) return 'posted'
+    return mine.some((s) => s.placing) ? 'posting' : undefined
   }
 
   private waiting(id: string): boolean {
