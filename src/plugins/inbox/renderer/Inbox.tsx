@@ -83,19 +83,23 @@ function ordered(
   return { out: all.slice(0, 2), more: all.slice(2) }
 }
 
-function openSessionRef(ref: string): void {
+async function openSessionRef(ref: string): Promise<void> {
   const st = useStore.getState()
   st.setCentrePage(null)
-  if (st.tabs.some((t) => t.id === ref)) return visitTab(ref)
+  const directTab = st.tabs.find((t) => t.id === ref || t.sessionId === ref)
+  if (directTab) return visitTab(directTab.id)
   const live = st.sessions.find((s) => s.sessionId === ref && s.alive && s.tabId)
   if (live?.tabId) return visitTab(live.tabId)
+  const fromMain = await window.api.sessions.list().catch(() => [])
+  const bound = fromMain.find((s) => s.alive && (s.sessionId === ref || s.tabId === ref))
+  if (bound?.tabId) return visitTab(bound.tabId)
   if (!openRowOfSession(ref)) st.showToast('That session is not in the sidebar any more.')
 }
 
 function openLink(l: InboxLink): void {
   if (l.to.type === 'browser') window.api.browser.openExternal(l.to.url)
   else if (l.to.type === 'settings') useStore.getState().openSettingsPane(l.to.pane)
-  else openSessionRef(l.to.session)
+  else void openSessionRef(l.to.session)
 }
 
 function byText(card: InboxCard): string {

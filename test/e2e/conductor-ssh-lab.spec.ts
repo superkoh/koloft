@@ -52,6 +52,7 @@ const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
 const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
 const NEVER_MADE = 'never-made-by-a-refused-command.txt'
 const RESULT_CARD_OF_A_FAKES_KOLOFT_LINE = '⌨️ **Alfred** ran /koloft session '
+const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const ARROW_DOWN = '\x1b[B'
 
 test.describe.configure({ timeout: 420_000 })
@@ -179,7 +180,9 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
   }) => {
     await withRemoteWorkspaceConductor(
       env,
-      () => undefined,
+      () => {
+        env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(NEVER_IN_ONE_CASE_MS)
+      },
       async ({ page, lab, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
         await waitStartupTurnOver(page, 'kt-key')
