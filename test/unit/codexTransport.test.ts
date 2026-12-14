@@ -6,6 +6,7 @@ import { once } from 'events'
 import WebSocket from 'ws'
 import type { CodexFrame } from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
+import { sharedProcessTable } from '../../src/main/processTable'
 
 const PROCESS_SAMPLE_MS = 1000
 process.env.KOLOFT_CODEX_PROCESS_SAMPLE_MS = String(PROCESS_SAMPLE_MS)
@@ -22,7 +23,7 @@ type CodexRpc = InstanceType<typeof CodexRpc>
 let directory: string
 let binary: string
 const cleanups: (() => Promise<void>)[] = []
-const LONGER_THAN_ONE_PROCESS_SAMPLE_MS = PROCESS_SAMPLE_MS * 1.5
+const ONE_SAMPLE_THEN_BOTH_STOP_PHASES_ON_A_BUSY_MACHINE_MS = 15_000
 const CHILD_SIGTERM_HANDLER_INSTALL_MS = 100
 const LINEAR_SLACK_FAR_BELOW_THE_SQUARE_OF_THE_RATIO = 3
 const RUNS_SO_ONE_BUSY_MOMENT_CANNOT_DECIDE = 3
@@ -99,6 +100,22 @@ function processAlive(pid: number): boolean {
   } catch {
     return false
   }
+}
+
+function aProcessSampleSees(pid: number): Promise<void> {
+  const takeRound = sharedProcessTable.eachRound
+  return new Promise((resolve) => {
+    const sampling = vi
+      .spyOn(sharedProcessTable, 'eachRound')
+      .mockImplementation(async (periodMs) => {
+        const table = await takeRound(periodMs)
+        if (table?.byPid.has(pid)) {
+          sampling.mockRestore()
+          setTimeout(resolve)
+        }
+        return table
+      })
+  })
 }
 
 function nextFrame(socket: WebSocket): Promise<CodexFrame> {
@@ -286,16 +303,20 @@ require(${JSON.stringify(binary)});
   })
 
   // CODEX§5
-  it('remembers detached tool ownership after the app-server is killed', async () => {
-    const client = rpc()
-    const tree = await client.request<{ pid: number; child: number }>('thread/read', {
-      mode: 'tree'
-    })
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_ONE_PROCESS_SAMPLE_MS))
-    await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
-    await client.close()
-    expect(() => process.kill(tree.child, 0)).toThrow()
-  })
+  it(
+    'remembers a detached tool child that a process sample saw, after the app-server is killed',
+    async () => {
+      const client = rpc()
+      const tree = await client.request<{ pid: number; child: number }>('thread/read', {
+        mode: 'tree'
+      })
+      await aProcessSampleSees(tree.child)
+      await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
+      await client.close()
+      expect(() => process.kill(tree.child, 0)).toThrow()
+    },
+    ONE_SAMPLE_THEN_BOTH_STOP_PHASES_ON_A_BUSY_MACHINE_MS
+  )
 
   it('can retry a failed stop without forgetting owned tool processes', async () => {
     const client = rpc()
