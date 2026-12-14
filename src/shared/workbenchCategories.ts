@@ -17,11 +17,11 @@ export const WORKBENCH_CATEGORIES = [
   }
 ] as const
 
-type CategoryRow = (typeof WORKBENCH_CATEGORIES)[number]
+export type WorkbenchCategoryRow = (typeof WORKBENCH_CATEGORIES)[number]
 
-export type WorkbenchCategory = CategoryRow['category']
+export type WorkbenchCategory = WorkbenchCategoryRow['category']
 
-export type ShowCategoryShortcut = CategoryRow['command']
+export type ShowCategoryShortcut = WorkbenchCategoryRow['command']
 
 export const COMMAND_OF_DIGIT: ReadonlyMap<string, ShowCategoryShortcut> = new Map(
   WORKBENCH_CATEGORIES.map((c) => [c.digit, c.command])

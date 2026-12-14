@@ -1,6 +1,6 @@
 import { app, Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron'
 import type { BrowserCommand, ShowCategoryShortcut } from '@shared/types'
-import { WORKBENCH_CATEGORIES } from '@shared/workbenchCategories'
+import { WORKBENCH_CATEGORIES, type WorkbenchCategoryRow } from '@shared/workbenchCategories'
 
 export type MenuShortcut =
   | 'new-session'
@@ -43,7 +43,7 @@ export function setupAppMenu(
     command,
     menuLabel,
     digit
-  }: (typeof WORKBENCH_CATEGORIES)[number]): MenuItemConstructorOptions => ({
+  }: WorkbenchCategoryRow): MenuItemConstructorOptions => ({
     id: command,
     label: menuLabel,
     accelerator: `CmdOrCtrl+${digit}`,
