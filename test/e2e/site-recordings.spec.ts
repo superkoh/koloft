@@ -46,6 +46,7 @@ export async function forecast(req: Request, res: Response) {
 
 const PARENT_PICKS_UP_THE_REPORTS_MS = 20_000
 const ASSIST_PASSES_THE_REPORT_ON_MS = 45_000
+
 function writeTree(dir: string, files: Record<string, string>): void {
   for (const [rel, body] of Object.entries(files)) {
     const full = path.join(dir, rel)
@@ -386,10 +387,10 @@ test('browser: a real claude opens a page in its own Workbench, clicks Refresh a
       `${BROWSER.railWeb} .wb-rb-dot, ${WORKBENCH.panel}[data-category="web"]`
     )
     await expect(pageInBackgroundOrLanded.first()).toBeAttached({ timeout: 300_000 })
-    film.mark('page')
     await showCategory(page, 'web')
     const webTab = page.locator('.wb-panel .wb-tab:not(.pinned)', { hasText: 'Tidewatch' })
     await expect(webTab).toBeVisible({ timeout: 300_000 })
+    film.mark('page')
     await webTab.click()
     await expect(row).not.toHaveClass(/\bst-working\b/, { timeout: 600_000 })
     await page.waitForTimeout(3000)
