@@ -68,7 +68,7 @@ function pinnedTabs(): WorkbenchTab[] {
 const PINNED_RECENCY = [FILES_TAB_ID, CHANGES_TAB_ID]
 
 export function emptyTabSet(): WorkbenchTabSet {
-  return { tabs: pinnedTabs(), activeId: CHANGES_TAB_ID, recency: PINNED_RECENCY }
+  return { tabs: pinnedTabs(), activeId: CHANGES_TAB_ID, recency: [...PINNED_RECENCY] }
 }
 
 export function pinnedTabLastShown(set: WorkbenchTabSet): string {
@@ -203,19 +203,13 @@ export function openTab(
     hasTarget && opts.source !== 'cdp' ? set.tabs.find((t) => sameTarget(t, opts)) : undefined
   if (hit) {
     if (opts.source === 'user') {
-      const backTo =
-        isPinnedTab(hit.sourceTabId) && isPinnedTab(opts.sourceTabId)
-          ? opts.sourceTabId
-          : hit.sourceTabId
-      const patched =
-        opts.line === undefined && backTo === hit.sourceTabId
-          ? set
-          : {
-              ...set,
-              tabs: set.tabs.map((t) =>
-                t.id === hit.id ? { ...t, line: opts.line ?? t.line, sourceTabId: backTo } : t
-              )
-            }
+      const repointed = isPinnedTab(hit.sourceTabId) && isPinnedTab(opts.sourceTabId)
+      const found = {
+        ...hit,
+        line: opts.line ?? hit.line,
+        ...(repointed && { sourceTabId: opts.sourceTabId, sourcePath: opts.sourcePath })
+      }
+      const patched = { ...set, tabs: set.tabs.map((t) => (t.id === hit.id ? found : t)) }
       return { set: activateTab(patched, hit.id), tabId: hit.id, created: false, evicted: null }
     }
     const at = opts.agentOpenedAt

@@ -1109,7 +1109,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         break
       case 'cycle-next':
       case 'cycle-prev': {
-        if (category === 'changes') break
         const next = cycleTab(set, command.id === 'cycle-next' ? 1 : -1)
         if (next.activeId !== set.activeId) activate(next.activeId)
         break

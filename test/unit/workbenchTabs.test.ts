@@ -548,12 +548,23 @@ describe('the ← Back to source backlink (FR-56)', () => {
     expect(closeTab(r.set, FILES_TAB_ID).tabs[2].sourceTabId).toBe(FILES_TAB_ID)
   })
 
-  it('a page opened again from the other of Changes and Browse goes back to the one it was opened from last', () => {
+  it('a page opened again from the other of Changes and Browse goes back to the one, and the file, it was opened from last', () => {
     const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
-    const fromChanges = openTab(emptyTabSet(), { ...page, sourceTabId: CHANGES_TAB_ID })
-    const fromBrowse = openTab(fromChanges.set, { ...page, sourceTabId: FILES_TAB_ID })
+    const fromChanges = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: CHANGES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    const fromBrowse = openTab(fromChanges.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/b.md'
+    })
     expect(fromBrowse.created).toBe(false)
-    expect(fromBrowse.set.tabs[2].sourceTabId).toBe(FILES_TAB_ID)
+    expect(fromBrowse.set.tabs[2]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/b.md'
+    })
   })
 
   it('a page opened again from elsewhere keeps the source it was first opened from', () => {
