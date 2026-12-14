@@ -497,6 +497,11 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
       const row = agyRows(page)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      await expect
+        .poll(() => apiCalls(env).some((c) => c.method === 'StreamAgentStateUpdates'), {
+          timeout: 30_000
+        })
+        .toBe(true)
       const answers = (): unknown[] =>
         apiCalls(env)
           .filter((c) => c.method === 'HandleCascadeUserInteraction')
