@@ -766,7 +766,7 @@ test.describe('Workbench commands and the panel’s first mount', () => {
       await expect(wbTabs(page)).toHaveCount(1)
       await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
       await clickAppMenuItem(app, page, 'toggle-browser')
-      await expect(page.locator(WORKBENCH.column)).toHaveCount(0, { timeout: 20_000 })
+      await expect.poll(() => layoutState(page), { timeout: 20_000 }).toBe('T1')
       await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
     } finally {
       await quitAndClose(app)
