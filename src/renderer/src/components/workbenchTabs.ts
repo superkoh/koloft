@@ -295,10 +295,8 @@ export function categoryOfKind(kind: WorkbenchTabKind): WorkbenchCategory {
   return kind === 'file' ? 'files' : kind
 }
 
-export function newTabWorksIn(set: WorkbenchTabSet | undefined): boolean {
-  return (
-    categoryOfKind(set?.tabs.find((t) => t.id === set.activeId)?.kind ?? 'changes') !== 'changes'
-  )
+export function categoryShown(set: WorkbenchTabSet | undefined): WorkbenchCategory {
+  return categoryOfKind(set?.tabs.find((t) => t.id === set.activeId)?.kind ?? 'changes')
 }
 
 export function categoryTabs(set: WorkbenchTabSet, category: WorkbenchCategory): WorkbenchTab[] {

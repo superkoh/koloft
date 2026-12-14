@@ -151,7 +151,7 @@ import { WorkbenchPreview } from './components/WorkbenchPreview'
 import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
 import {
-  newTabWorksIn,
+  categoryShown,
   tabLabel,
   type WorkbenchTab,
   type WorkbenchTabSet
@@ -616,7 +616,8 @@ export default function App(): JSX.Element {
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
-          if (target.cmd === 'browser-new-tab' && !newTabWorksIn(st.workbench[tabId])) return
+          if (target.cmd === 'browser-new-tab' && categoryShown(st.workbench[tabId]) === 'changes')
+            return
           if (!panelIsOpen(st, tabId)) {
             if (target.cmd === 'browser-close-tab') return
             st.setWorkbenchOpen(tabId, true)
@@ -1358,7 +1359,9 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
-  const newTabReady = panelReady && !!panelTab && newTabWorksIn(workbench[panelTab])
+  const shownCategory = categoryShown(panelTab ? workbench[panelTab] : undefined)
+  const newTabReady =
+    shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
 
   useEffect(() => {
     window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady)

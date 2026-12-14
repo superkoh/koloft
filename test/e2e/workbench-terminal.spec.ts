@@ -459,16 +459,19 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
   })
 
   test.describe('the New Terminal Tab gate: one gate for ⌃`, the menu item and the strip’s ＋', () => {
-    test('T-WT-07: New Terminal Tab is greyed with no session, while pending and when cold, live in between', async ({
+    test('T-WT-07: New Terminal Tab is greyed with no session, while pending and when cold, live in between; with Terminal on screen, New Tab goes cold with it', async ({
       app,
       page,
       env
     }) => {
       test.setTimeout(300_000)
-      const itemEnabled = (): Promise<boolean | undefined> =>
+      const enabled = (id: string): Promise<boolean | undefined> =>
         app.evaluate(
-          ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('new-terminal-tab')?.enabled
+          ({ Menu }, mid) => Menu.getApplicationMenu()?.getMenuItemById(mid)?.enabled,
+          id
         )
+      const itemEnabled = (): Promise<boolean | undefined> => enabled('new-terminal-tab')
+      const newTabEnabled = (): Promise<boolean | undefined> => enabled('browser-new-tab')
 
       await expect(page.locator('.w-empty')).toBeVisible({ timeout: 20_000 })
       await expect.poll(itemEnabled).toBe(false)
@@ -486,10 +489,12 @@ test.describe('Workbench terminal tabs: a shell is a tab owned by a conversation
       await clickAppMenuItem(app, page, 'new-terminal-tab')
       await expect(termBodies(page)).toHaveCount(1, { timeout: 40_000 })
       await expect(panelTerm(page)).toBeVisible({ timeout: 40_000 })
+      await expect.poll(newTabEnabled, { timeout: 20_000 }).toBe(true)
 
       killSession(session.pid, env)
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bcold\b/, { timeout: 40_000 })
       await expect.poll(itemEnabled, { timeout: 20_000 }).toBe(false)
+      await expect.poll(newTabEnabled, { timeout: 20_000 }).toBe(false)
     })
   })
 
