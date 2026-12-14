@@ -714,8 +714,6 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       expect(diff.files).toHaveLength(1)
       expect(isPng(diff.files[0].data)).toBe(true)
 
-      await startSessionIn(page, 'ws-a')
-      const roomless = await tabOf(page, (await waitForCalls(env, 1))[0].sessionId)
       await expect
         .poll(
           () =>
@@ -726,6 +724,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         )
         .toBe(true)
       const sentBefore = fake.posted.length
+      await startSessionIn(page, 'ws-a')
+      const roomless = await tabOf(page, (await waitForCalls(env, 1))[0].sessionId)
       await runIn(page, centerTerm(page), `/koloft open ${path.join(dir, 'plan.html')}`)
       await expect
         .poll(() => terminalText(page, roomless), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
