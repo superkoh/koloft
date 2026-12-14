@@ -395,7 +395,10 @@ const workspacesBeingRemoved = new Set<string>()
 
 export function removeWorkspaceForGood(path: string): Promise<void> {
   workspacesBeingRemoved.add(path)
-  return window.api.workspace.removeConfirmed(path)
+  return window.api.workspace.removeConfirmed(path).catch((e: unknown) => {
+    workspacesBeingRemoved.delete(path)
+    throw e
+  })
 }
 
 function workspaceByRowOf(s: AppState, tabId: string): string | null {
@@ -415,7 +418,6 @@ function workspaceToLandOn(s: AppState, tabId: string): string | null {
   const watched =
     s.activeTabId === tabId &&
     !s.centrePage &&
-    !s.resumeLaunch &&
     (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
     !!(leaving?.sessionId || lastSessionId.get(tabId))
   if (!watched || !leaving) return null
@@ -873,10 +875,9 @@ export const useStore = create<AppState>((set, get) => ({
         tabs,
         ...(landOn
           ? {
-              selectedWs: landOn,
+              selectedWs: s.resumeLaunch ? null : landOn,
               activeTabId: null,
               lastWsPath: landOn,
-              resumeLaunch: null,
               workbenchFull: false
             }
           : { activeTabId }),

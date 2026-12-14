@@ -1185,9 +1185,10 @@ describe('closing the session on screen selects the row of the workspace it was 
     expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
   })
 
-  it('leaves a session being resumed on screen when the tab under it closes', () => {
+  it('leaves a session being resumed on screen when the tab under it closes, with no other tab under it, and its workspace the one shown if the resume goes away', () => {
     useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-under-resume'])] })
     const s = useStore.getState()
+    s.addTab({ id: 'under-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
     s.addTab({ id: 'under-resume', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
     s.setSessions([session('under-resume')])
     s.setResumeLaunch({ id: 'sess-cold', title: 'old session' })
@@ -1196,7 +1197,24 @@ describe('closing the session on screen selects the row of the workspace it was 
 
     expect(picked()).toEqual({ selectedWs: null, activeTabId: null })
     expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+    expect(useStore.getState().lastWsPath).toBe('/w/a')
     useStore.setState({ resumeLaunch: null })
+  })
+
+  it('selects a workspace again once removing it failed', async () => {
+    ;(globalThis as { window?: unknown }).window = {
+      api: { workspace: { removeConfirmed: () => Promise.reject(new Error('stop failed')) } }
+    }
+    useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-kept-listed'])] })
+    const s = useStore.getState()
+    s.addTab({ id: 'kept-listed-left', kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+    s.addTab({ id: 'kept-listed', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setSessions([session('kept-listed')])
+    await expect(removeWorkspaceForGood('/w/a')).rejects.toThrow('stop failed')
+
+    useStore.getState().removeTab('kept-listed')
+
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
   })
 
   it('stays put when a session that ended in a background tab is picked and closed later', () => {
