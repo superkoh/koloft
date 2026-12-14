@@ -8,11 +8,6 @@ Discord card: body:
     {"host":"example.com"}
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to use a tool
-Inbox card: quote: mcp__probe__ping: {"host":"example.com"}
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -48,11 +43,6 @@ Discord card: body:
     {"host":"example.com"}
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to use a tool
-Inbox card: quote: mcp__probe__ping: {"host":"example.com"}
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -95,14 +85,6 @@ Discord card: body:
     4. Cancel — Cancel this tool call
 Discord card: footnote: -# Reply with the number or the name of one option.
 Discord card: buttons: 1. Allow | 2. Allow for this session | 3. Always allow | 4. Cancel
-Inbox card: title: “Fix the docs” asks a question
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Allow the probe MCP server to run tool "ping"?
-    
-    host: example.com”: options Allow | Allow for this session | Always allow | Cancel; several picks: no; own-words box: no
-Inbox card: text: (nothing)
-Inbox card: buttons: Answer
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "1. Allow" ---
 the card now says: -# ✅ 1. Allow
@@ -140,11 +122,6 @@ Discord card: body:
     {"host":"example.com"}
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to use a tool
-Inbox card: quote: probe/ping: {"host":"example.com"}
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -183,11 +160,6 @@ Discord card: body:
     {"host":"example.com"}
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to use a tool
-Inbox card: quote: probe/ping: {"host":"example.com"}
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

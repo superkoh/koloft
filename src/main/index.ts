@@ -465,11 +465,10 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, shownAskOf, askOnScreenOf } =
-  askWiring({
-    runtime: () => runtime,
-    agents: () => sessionBackends
-  })
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, askOnScreenOf } = askWiring({
+  runtime: () => runtime,
+  agents: () => sessionBackends
+})
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -481,7 +480,6 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
   localFile,
   changed: () => pushToSessions.sessions(onSessionsChanged())
 }
-const sessionsEndedThisRun = new Set<string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
@@ -523,7 +521,6 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     ptyMgr.wakeReady(tabId)
   },
   exited: (tabId, subject) => {
-    if (subject.sessionId) sessionsEndedThisRun.add(subject.sessionId)
     attention.onExited(tabId, subject)
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
@@ -1008,8 +1005,6 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       !isTheTabTheOwnerPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)
-    const sid = sessionOfTab(tabId)?.sessionId
-    if (reask.kind === 'plan' && sid && koloftInbox.handlesPlanAgainFor(sid)) return
     if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
   } finally {
     askingAgain.delete(tabId)
@@ -1889,6 +1884,8 @@ const sessionDeps: SessionVerbDeps = {
   pinnedWorkspaces: () => workspaceMgr?.pinnedPaths() ?? [],
   peerNames: () => sessionBackends.peerNames(),
   turnedOff: turnedOffNow,
+  sessionMethods: () => loadSettings().sessionMethods,
+  noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
   launch: async (options) => {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
@@ -1956,72 +1953,17 @@ const sessionDeps: SessionVerbDeps = {
   ownersWords: (said) => withoutTheRelayTag(said)
 }
 
-const inboxCards: PluginStartDeps['inbox']['cards'] = {
+const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
-  sendFrom: (sender, ref, text, toItsOwnSession) =>
-    sessionCommand.sendFrom(sender, ref, text, toItsOwnSession),
-  startSession: async (spec, card, onReply) => {
-    const started = await sessionCommand.startForReply(
-      card.session ?? undefined,
-      spec,
-      ownersPermission(),
-      onReply
-    )
-    const bound = started.session && sessionOfTab(started.session)?.sessionId
-    return bound ? { ...started, session: bound } : started
+  startSession: async (request) => {
+    const started = await sessionCommand.startFromInbox(request, ownersPermission())
+    if (!started.ok) return started
+    const bound = sessionOfTab(started.sessionRef)?.sessionId
+    return bound ? { ...started, sessionRef: bound } : started
   },
-  quitting: () => quitCommitted
-}
-
-function liveSessionOf(ref: string): SessionInfo | undefined {
-  return allSessions().find((s) => s.alive && (s.tabId === ref || s.sessionId === ref))
-}
-
-type AskedSession = NonNullable<ReturnType<PluginStartDeps['inbox']['koloft']['sessionOfTab']>>
-
-function inboxSessionOfTab(tabId: string): AskedSession | undefined {
-  const s = sessionOfTab(tabId)
-  if (!s?.sessionId) return undefined
-  const ws = sessionBackends.workspaceOfTab(tabId)
-  return askedSession(s.sessionId, s.title, s.backendId, ws, ws && parseRemoteKey(ws)?.host)
-}
-
-function inboxSessionOfEndedTab(tabId: string): AskedSession | undefined {
-  const ended = attention.list().find((m) => m.tabId === tabId && m.kind === 'exited')
-  if (!ended?.sessionId || !sessionsEndedThisRun.has(ended.sessionId)) return undefined
-  const ws = workspaceMgr?.workspaceOf(ended.sessionId)
-  const identity = identityOf(ended.sessionId)
-  if (!identity) return undefined
-  const { backendId, sourceId } = identity
-  const machine = (ws && parseRemoteKey(ws)?.host) ?? (sourceId === 'local' ? undefined : sourceId)
-  return askedSession(ended.sessionId, ended.title, backendId, ws, machine)
-}
-
-function askedSession(
-  sessionId: string,
-  title: string | undefined,
-  backend: BackendId,
-  ws: string | undefined,
-  machine: string | undefined
-): AskedSession {
-  return {
-    sessionId,
-    title: shownTitle(title) ?? BACKEND_LABEL[backend],
-    backend,
-    workspace: ws ? scopeName(ws) : undefined,
-    machine
-  }
-}
-
-const inboxKoloft: PluginStartDeps['inbox']['koloft'] = {
-  marks: () => attention.list(),
-  sessionOfTab: (tabId) => inboxSessionOfTab(tabId) ?? inboxSessionOfEndedTab(tabId),
-  liveTabOf: (ref) => {
-    const s = liveSessionOf(ref)
-    return s && { tabId: s.tabId, backend: s.backendId }
-  },
-  pendingAskOf: shownAskOf,
-  answer: (tabId, reply, askId) => answerSession(tabId, reply, { askId })
+  notifyHighCard: () => {},
+  quitting: () => quitCommitted,
+  toast: (text) => sendToRenderer(CH.toast.show, text)
 }
 
 async function answerSession(
@@ -3094,10 +3036,7 @@ app.whenReady().then(() => {
   sessionAsks = asks
   asks.listen({
     asksChanged: followItsAsk,
-    asked: (tabId) => {
-      followItsAsk(tabId)
-      koloftInbox.asked(tabId)
-    }
+    asked: followItsAsk
   })
   const ownerWaits = { waitsOnTheOwner: followItsAsk, ownerAnswered: followItsAsk }
   const secrets = buildSecretAsks({ owner: ownerWaits })
@@ -3945,7 +3884,6 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 function archiveSession(id: string): boolean {
   const archived = sessionBackends.archive(id)
   if (archived) {
-    koloftInbox.sessionGone(id, 'Its session was deleted')
     attention.clearSession(id)
     nudge.forgetSession(id)
     startedSessions.forget(id)
@@ -4849,7 +4787,7 @@ function registerIpc(): void {
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
     sessionCommand.tabMoved(oldTabId, newTabId)
-    koloftInbox.rebound(oldTabId, newTabId)
+    rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)
     webPages.tabMoved(oldTabId, newTabId)
     secretAsks?.rehome(oldTabId, newTabId)
@@ -5428,11 +5366,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         }
       }
     },
-    inbox: {
-      cards: inboxCards,
-      koloft: inboxKoloft,
-      toast: (text) => sendToRenderer(CH.toast.show, text)
-    },
+    inbox: inboxDeps,
     'scheduled-tasks': {
       command: cronCommand,
       channels: {
@@ -5596,7 +5530,8 @@ const {
   sessionsChangedIn
 } = startedPlugins.sessions
 const { TODO_NEWS } = startedPlugins.todo
-const { koloftInbox, flushInbox } = startedPlugins.inbox
+const { service: inboxService, rekeySessionLink, flushInbox } = startedPlugins.inbox
+startedPlugins.sessions.connectInbox(inboxService)
 const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugins['scheduled-tasks']
 const {
   buildAsks: buildSecretAsks,

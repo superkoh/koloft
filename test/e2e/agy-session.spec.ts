@@ -12,6 +12,7 @@ import {
   ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
+import { koloftInSession } from './helpers/remoteTab'
 import {
   E2E_AGY_ACCOUNT,
   UNPACKAGED_BUILD_AGY_SVC,
@@ -474,7 +475,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§26
-  test('a file outside its workspace agy asks to read shows the row as wanting to read it; Deny on the Inbox card declines it through the local API, so agy never reads it and the row leaves waiting for approval, and Allow lets the next ask read it, after which the row says it read that file', async ({
+  test('a file outside its workspace agy asks to read shows the row as wanting to read it; answering no with koloft session answer declines it through the local API, so agy never reads it and the row leaves waiting for approval, and answering yes lets the next ask read it, after which the row says it read that file', async ({
     env
   }) => {
     installAgy(env)
@@ -486,22 +487,24 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
       await startAgy(page, env)
       await runIn(page, centerTerm(page), 'first turn')
-      const { tabId } = await agyConversationOnceFirstTurnEnded(page)
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
       const row = agyRows(page)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      await page.locator('.ibx-entry').click()
-      const button = (name: RegExp): Locator =>
-        page.locator('.inbox-page .ibx-item .ibx-btn', { hasText: name }).first()
       const answers = (): unknown[] =>
         apiCalls(env)
           .filter((c) => c.method === 'HandleCascadeUserInteraction')
           .map((c) => (c.body as { interaction?: unknown }).interaction)
 
       for (const [verdict, allow] of [
-        [/^Deny$/, false],
-        [/^Allow$/, true]
+        ['no', false],
+        ['yes', true]
       ] as const) {
         await page.evaluate(
           (t) => window.api.terminal.write(t, '/read ../agy-outside.txt\r'),
@@ -509,7 +512,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         )
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
         await expect(row.locator('.ws-tab-act')).toHaveText('Wants to read: agy-outside.txt')
-        await button(verdict).click()
+        expect(await koloftInSession(page, helperTab, `session answer ${id} ${verdict}`)).toBe('0')
         await expect
           .poll(answers)
           .toContainEqual(expect.objectContaining({ permission: { allow } }))

@@ -1,0 +1,73 @@
+// ADR-0058
+import type {
+  InboxAction,
+  InboxCard,
+  InboxCardInput,
+  InboxLevel,
+  InboxOutcomeKind,
+  InboxState
+} from '@shared/inbox'
+
+export type BeforeStartResult =
+  { ok: true; workspace?: string; worktree?: string; task?: string } | { ok: false; why: string }
+
+export type BeforeStartHook = (
+  card: Readonly<InboxCard>,
+  action: Readonly<InboxAction>
+) => Promise<BeforeStartResult>
+
+export type PostResult =
+  | { status: 'created' | 'updated'; id: string; warnings: string[] }
+  | { status: 'settled'; outcome: InboxOutcomeKind; closedAt: number }
+
+export interface InboxCardView {
+  id: string
+  key: string
+  state: InboxState
+  level: InboxLevel
+  title: string
+  status: string
+  outcome?: InboxOutcomeKind
+  closedAt: number | null
+  session?: string
+}
+
+export interface InboxSourceHandle {
+  post(input: InboxCardInput): PostResult
+  withdraw(key: string, reason?: string): boolean
+  remove(key: string): boolean
+  list(filter?: { state?: InboxState }): InboxCardView[]
+  markSynced(): void
+  unregister(): void
+}
+
+export interface InboxSourceDef {
+  id: string
+  name: string
+  beforeStart?: BeforeStartHook
+}
+
+export interface InboxService {
+  register(def: InboxSourceDef): InboxSourceHandle
+}
+
+export interface StartSessionRequest {
+  task: string
+  workspace?: string
+  backend?: string
+  model?: string
+  name?: string
+  worktree?: string
+}
+
+export type StartSessionOutcome =
+  { ok: true; sessionRef: string; title: string } | { ok: false; why: string; retryHelps?: boolean }
+
+export interface HighCardNotice {
+  cardId: string
+  source: string
+  sourceName: string
+  key: string
+  title: string
+  where: Record<string, string>
+}

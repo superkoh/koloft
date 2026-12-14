@@ -135,16 +135,50 @@ test.describe('Chinese input method: an Enter pressed while a word is still bein
     }
   })
 
-  test('in an Inbox question card’s own-answer box, the Enter inside the composition sends nothing; the next Enter answers with the word', async ({
-    page
+  test('in an Inbox choice card’s own-answer box, the Enter inside the composition sends nothing; the next Enter starts the new session with the word', async ({
+    page,
+    env
   }) => {
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     const row = wsRows(page, 'ws-a').first()
     await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 15_000 })
     const tabId = (await row.getAttribute('data-tab-id')) as string
-    await runIn(page, centerTerm(page), '/ask Which colour?|Red|Green')
-    await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 15_000 })
+    const choiceCard = JSON.stringify({
+      title: 'Pick a colour',
+      level: 'normal',
+      blocks: [
+        {
+          type: 'choice',
+          id: 'q',
+          questions: [
+            {
+              id: 'c',
+              text: 'Which colour?',
+              multi: false,
+              ownAnswer: true,
+              options: [
+                { id: 'r', label: 'Red' },
+                { id: 'g', label: 'Green' }
+              ]
+            }
+          ]
+        }
+      ],
+      actions: [
+        {
+          id: 'go',
+          label: 'Start',
+          style: 'main',
+          takes: ['q'],
+          run: { type: 'new-session', task: 'Use colour: {answer:q}' }
+        }
+      ]
+    })
+    await runIn(page, centerTerm(page), `/koloft inbox post pick-col -- '${choiceCard}'`)
+    await expect
+      .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+      .toContain('Added card pick-col.')
     await page.locator('.ibx-entry').click()
     const card = page.locator('.inbox-page .ibx-item.focus')
     const own = card.getByPlaceholder(/Type your own answer/)
@@ -152,11 +186,21 @@ test.describe('Chinese input method: an Enter pressed while a word is still bein
     const cdp = await composeThenPressEnter(page, PINYIN)
     await commit(cdp, HANZI)
     await expect(own).toHaveValue(HANZI)
-    await expect(card.locator('.ibx-undo')).toHaveCount(0)
+    await expect(wsRows(page, 'ws-a')).toHaveCount(1)
     await page.keyboard.press('Enter')
-    await expect(card.locator('.ibx-undo')).toBeVisible()
-    await expect.poll(() => terminalText(page, tabId), { timeout: 20_000 }).toContain(HANZI)
-    expect(await terminalText(page, tabId)).not.toContain(PINYIN)
+    await expect(wsRows(page, 'ws-a')).toHaveCount(2, { timeout: 20_000 })
+    await expect
+      .poll(
+        () =>
+          fs
+            .readFileSync(env.claudeCalls, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((l) => JSON.parse(l) as { firstPrompt?: string; argv: string[] })[1]
+            ?.firstPrompt ?? '',
+        { timeout: 20_000 }
+      )
+      .toContain(HANZI)
   })
 
   test('in the C8 New Worktree Session dialog, the Enter inside the composition creates nothing; the next Enter starts in the worktree with the whole name', async ({

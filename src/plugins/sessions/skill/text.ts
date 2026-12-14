@@ -8,6 +8,7 @@ import {
 } from '@shared/sessionBackend'
 import { listsModels } from '@shared/sessionPicks'
 import { agentManifest } from '@core/agent/registry'
+import { OWNER_QUOTE_MARKS } from '@core/ownerWords'
 import { EVERY_KIND, PICKED_FLAGS } from '../prompts/text'
 
 const ALL_KINDS = kindsOf(SESSION_BACKENDS, 'and')
@@ -113,6 +114,26 @@ ${SESSIONS}{{koloft-help-inbox}}{{koloft-help-passwords}}{{koloft-help-chat}}{{k
 const KOLOFT_SKILL =
   "Use the koloft command to ask Koloft, the app this session runs in, to {{koloft-skill-workbench}}{{koloft-skill-cron}}list, start, message, run slash commands in, see the screen of, press keys in, answer, resume and stop sessions, read what a session said, close this session and its worktree for good, read or change the owner's instructions for this workspace{{koloft-skill-or-list}}.{{koloft-skill-web-pages}} Read this before running any koloft{{koloft-skill-web-pages-command}} command."
 
+const KOLOFT_HELP_INBOX = `
+
+INBOX
+
+The Inbox is the owner's list of things outside open sessions that need their attention, a page in Koloft. A session's own questions, approvals and unexpected stops stay on its sidebar row — do not post an Inbox card for those. Post a card only when something needs follow-up outside this session (for example, a finished report or pull request with buttons that start a new session to act on it). Cards stay in the Inbox after your session closes, and sessions in the same workspace (across worktrees) share one key namespace while different workspaces stay isolated. Every button on a card starts a new session with the task you give (with the owner's own words between ${OWNER_QUOTE_MARKS}) and moves the card straight to Done.
+
+koloft inbox post <key> -- '<card JSON>'
+    Post a card, or replace an open card with that key in this workspace (alias: add). Once a card has been closed or dismissed, posting the same key again is a no-op — use a new key for a new update. Fields: title (one line, required); level (high, normal or low: high only when something is blocked until the owner acts, low for news); status (a few words); blocks, a list of: {"type":"text","text":"…"}, {"type":"quote","who":"…","text":"…"}, {"type":"facts","items":[{"text":"…","tone":"good|bad"}]}, {"type":"chain","steps":[{"text":"…"}]}, {"type":"choice","id":"…","questions":[{"id":"…","text":"…","multi":false,"ownAnswer":true,"options":[{"id":"…","label":"…"}]}]}, {"type":"input","id":"…","placeholder":"…","required":false}; actions, buttons, each {"id":"…","label":"…","style":"main|normal","takes":["<block id>"],"run":{"type":"new-session","task":"<what the new session is told; {answer:<block id>} puts in what the owner picked or wrote>"}} (workspace defaults to this session's workspace); links: {"label":"…","to":{"type":"browser","url":"https://…"}} or {"type":"session","session":"<id>"} or {"type":"settings","pane":"accounts"}. Text is the owner's language.
+    Example: koloft inbox post pr-812 -- '{"title":"Pull request 812 is ready to merge","level":"normal","blocks":[{"type":"facts","items":[{"text":"checks pass","tone":"good"}]}],"actions":[{"id":"merge","label":"Merge it","style":"main","run":{"type":"new-session","task":"Merge pull request 812."}}],"links":[{"label":"Pull request","to":{"type":"browser","url":"https://github.com/o/r/pull/812"}}]}'
+
+koloft inbox close <key> [-- "<status>"]
+    Withdraw an open card in this workspace to Done (for example, when the matter was settled elsewhere).
+    Example: koloft inbox close pr-812 -- "Merged"
+
+koloft inbox delete <key>
+    Delete a card and its dedup record in this workspace, when it was posted by mistake.
+
+koloft inbox list [needs-you|closed]
+    List this workspace's cards.`
+
 export const TEXT: readonly TextBlock[] = [
   { slot: 'koloft-help', text: KOLOFT_HELP },
   {
@@ -122,5 +143,6 @@ export const TEXT: readonly TextBlock[] = [
 
 `
   },
+  { slot: 'koloft-help-inbox', text: KOLOFT_HELP_INBOX },
   { slot: 'koloft-skill', text: KOLOFT_SKILL }
 ]

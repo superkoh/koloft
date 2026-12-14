@@ -13,7 +13,7 @@ import { PLUGINS } from '../../src/plugins/list'
 import { followEachTurn } from '../../src/plugins/sessions/main/sessionHooks'
 import { pickDocsOfEachTurn } from '../../src/plugins/workbench/main/sessionHooks'
 import { butlerFollowsEachTurn } from '../../src/plugins/butler/main/sessionHooks'
-import { cardEachQuestion } from '../../src/plugins/inbox/main/sessionHooks'
+import { followSessionBounds } from '../../src/plugins/inbox/main/sessionHooks'
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
 import { discordFollowsEachTurn } from '../../src/plugins/discord/main/sessionHooks'
 
@@ -55,10 +55,8 @@ function wired(
     butler: () => ({ onBound: say('butler.onBound'), isButlerTab: () => !!o.butlerTab }),
     butlerTabChanged: say('answerable synced')
   })
-  cardEachQuestion(moments, {
-    asked: say('inbox.asked'),
-    rebound: say('inbox.rebound'),
-    sync: () => {}
+  followSessionBounds(moments, {
+    rekeySessionLink: say('inbox.rekeySessionLink')
   })
   followEachRun(
     moments,
@@ -162,10 +160,10 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
   })
 
-  it('a question reaches the Inbox; before the asks exist it also shows on its row', () => {
+  it('a question before the asks exist shows on its row, and once asks exist no listener duplicates it', () => {
     for (const [asksMade, heard] of [
-      [true, ['inbox.asked t1']],
-      [false, ['row shows the ask t1', 'inbox.asked t1']]
+      [true, []],
+      [false, ['row shows the ask t1']]
     ] as const) {
       const { moments, calls } = wired({ asksMade })
       void moments.announce(QUESTION_ASKED, { tabId: 't1', id: '1' })
@@ -173,7 +171,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     }
   })
 
-  it('a bind reaches slash commands, the butler, the Inbox, scheduled runs and Discord; the butler’s own tab also syncs the answerable marks', async () => {
+  it('a bind reaches the Inbox, slash commands, the butler, scheduled runs and Discord; the butler’s own tab also syncs the answerable marks', async () => {
     for (const butlerTab of [false, true]) {
       const { moments, calls, settle } = wired({ butlerTab })
       void moments.announce(SESSION_BOUND, {
@@ -184,10 +182,10 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
       })
       await settle()
       expect(calls).toEqual([
+        'inbox.rekeySessionLink t1 k1',
         'slash.bound t1 k1',
         'butler.onBound t1 k1',
         ...(butlerTab ? ['answerable synced'] : []),
-        'inbox.rebound t1 k1',
         'cron.onBound t1 k1',
         'typing.refresh t1',
         'rooms.bound t1 true'

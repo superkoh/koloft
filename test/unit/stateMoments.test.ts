@@ -11,7 +11,6 @@ import {
 import { PLUGINS } from '../../src/plugins/list'
 import { followEachState } from '../../src/plugins/sessions/main/sessionHooks'
 import { butlerFollowsEachTurn } from '../../src/plugins/butler/main/sessionHooks'
-import { cardEachQuestion } from '../../src/plugins/inbox/main/sessionHooks'
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
 import {
   discordFollowsEachTurn,
@@ -48,7 +47,6 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
     marked: say('awayRooms.marked'),
     tabExited: () => {}
   }))
-  cardEachQuestion(moments, { asked: () => {}, rebound: () => {}, sync: say('inbox.sync') })
   followEachRun(
     moments,
     () => ({
@@ -152,10 +150,10 @@ describe('what each plugin does when a session changes state, finishes a tool, e
     expect(calls).toEqual(['asks.dialogGone t1 true', 'buttons.check t1'])
   })
 
-  it('a turn over for good reaches slash commands; changed marks reach the Inbox and the rooms opened for an away owner', () => {
+  it('a turn over for good reaches slash commands; changed marks reach the rooms opened for an away owner', () => {
     const { moments, calls } = wired()
     void moments.announce(TURN_OVER, { tabId: 't1', over: true })
     void moments.announce(ATTENTION_CHANGED, [])
-    expect(calls).toEqual(['slash.turnOver t1 true', 'inbox.sync', 'awayRooms.marked'])
+    expect(calls).toEqual(['slash.turnOver t1 true', 'awayRooms.marked'])
   })
 })

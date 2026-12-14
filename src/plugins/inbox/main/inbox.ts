@@ -1,11 +1,8 @@
 import {
-  CARD_SESSION,
   DONE_KEPT_MS,
   INBOX_LIMIT,
-  UNDO_MS,
   answersComplete,
   checkCardBody,
-  checkTargetInput,
   envelopeHead,
   fail,
   fillTemplate,
@@ -13,320 +10,353 @@ import {
   type InboxAction,
   type InboxAnswers,
   type InboxCard,
-  type InboxCardBody,
   type InboxCardInput,
-  type InboxLevel,
   type InboxLink,
-  type InboxOutcome,
+  type InboxOutcomeKind,
+  type InboxPress,
   type InboxSnapshot,
   type InboxState,
-  type InboxTarget
+  type SettledRecord
 } from '@shared/inbox'
-import type { ReplyListener, SendResult, StartResult, StartSpec } from '@plugins/sessions/api'
-
-export const INBOX_SENDER = 'inbox'
-
-export interface InboxCaller {
-  source: string
-  as?: string
-}
-
-export interface AnswerResult {
-  ok: boolean
-  elsewhere?: boolean
-  why?: string
-  retryHelps?: boolean
-}
+import { errorText } from '@core/errorText'
+import type {
+  BeforeStartHook,
+  HighCardNotice,
+  InboxCardView,
+  InboxService,
+  InboxSourceDef,
+  InboxSourceHandle,
+  PostResult,
+  StartSessionOutcome,
+  StartSessionRequest
+} from '../api'
+import { INBOX_FILE_VERSION, type SavedInbox } from './inboxFile'
 
 export interface InboxHost {
   now(): number
-  sendToSession(session: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
-  answerSession(
-    session: string,
-    answer: { answers?: InboxAnswers[string]; pick?: string },
-    cardKey: string
-  ): Promise<AnswerResult>
-  startSession(spec: StartSpec, card: InboxCard, onReply: ReplyListener): Promise<StartResult>
-  footer(card: InboxCard, action: InboxAction): string
+  startSession(request: StartSessionRequest): Promise<StartSessionOutcome>
+  notifyHighCard(notice: HighCardNotice): void
   changed(): void
 }
 
-interface Result {
-  outcome: InboxOutcome
-  text: string
-  retryHelps?: boolean
+interface RegisteredSource {
+  name: string
+  beforeStart?: BeforeStartHook
 }
 
-// ADR-0028
-function goesToItsOwnSession(card: InboxCard, to: string): boolean {
-  return to === card.session && (card.postedBy === null || card.postedBy === to)
+function settledKey(source: string, key: string): string {
+  return `${source}\0${key}`
 }
 
-// ADR-0049
-export class Inbox {
-  private sources = new Map<string, string>()
+function autoSessionOf(card: InboxCard): string | undefined {
+  const auto = card.links.find((l) => l.auto && l.to.type === 'session')
+  return auto && auto.to.type === 'session' ? auto.to.session : undefined
+}
+
+function cutStatus(text: string): string {
+  return text.length <= INBOX_LIMIT.status ? text : `${text.slice(0, INBOX_LIMIT.status - 1)}…`
+}
+
+// ADR-0058
+export class Inbox implements InboxService {
+  private sources = new Map<string, RegisteredSource>()
   private cards = new Map<string, InboxCard>()
-  private timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private settled = new Map<string, SettledRecord>()
   private seq = 0
 
   constructor(
     private host: InboxHost,
-    saved: InboxSnapshot | null = null
+    saved: SavedInbox | null = null
   ) {
     if (saved) this.restore(saved)
   }
 
-  private restore(saved: InboxSnapshot): void {
+  private restore(saved: SavedInbox): void {
+    for (const r of saved.settled) this.recordSettled({ ...r })
     for (const c of saved.cards) {
       if (c.press) {
-        c.note = {
-          kind: 'result',
-          outcome: 'failed',
-          retry: true,
-          text:
-            c.press.step === 'working'
-              ? 'Koloft restarted, so it does not know whether this finished — have a look'
-              : 'Koloft quit before this was sent, so nothing was sent'
-        }
         c.lastPress = { action: c.press.action, answers: c.press.answers, try: c.press.try }
+        c.press = null
+        c.note = {
+          text: 'Koloft restarted while starting the session — check your sidebar or try again',
+          retry: true
+        }
       }
-      c.press = null
       this.cards.set(c.id, c)
       this.seq = Math.max(this.seq, Number(c.id.slice(1)) || 0)
     }
-    this.prune()
+    this.pruneCards()
   }
 
   snapshot(): InboxSnapshot {
     return { cards: [...this.cards.values()], ready: [...this.sources.keys()] }
   }
 
+  savedState(): SavedInbox {
+    return {
+      version: INBOX_FILE_VERSION,
+      cards: [...this.cards.values()],
+      settled: [...this.settled.values()]
+    }
+  }
+
   all(): InboxCard[] {
     return [...this.cards.values()]
+  }
+
+  settledRecords(): SettledRecord[] {
+    return [...this.settled.values()]
   }
 
   isReady(sourceId: string): boolean {
     return this.sources.has(sourceId)
   }
 
-  register(def: { id: string; name: string }): void {
+  register(def: InboxSourceDef): InboxSourceHandle {
     if (!def.id || !def.name) fail('a source needs an id and a name')
     const name = def.name.slice(0, INBOX_LIMIT.name)
-    this.sources.set(def.id, name)
+    this.sources.set(def.id, { name, beforeStart: def.beforeStart })
     for (const c of this.cards.values()) if (c.source === def.id) c.sourceName = name
     this.host.changed()
-  }
-
-  unregister(id: string): void {
-    if (!this.sources.delete(id)) fail(`source ${id} is not registered`)
-    for (const c of this.cards.values()) {
-      if (c.source !== id || c.state === 'closed') continue
-      this.cancelPress(c, null)
-      this.setState(
-        c,
-        { state: 'closed', status: 'Source is gone' },
-        'inbox',
-        'its source unregistered'
-      )
+    return {
+      post: (input) => this.post(def.id, input),
+      withdraw: (key, reason) => this.withdraw(def.id, key, reason),
+      remove: (key) => this.remove(def.id, key),
+      list: (filter) => this.listForSource(def.id, filter),
+      markSynced: () => this.markSynced(def.id),
+      unregister: () => this.unregister(def.id)
     }
-    this.host.changed()
   }
 
-  private source(caller: InboxCaller): { id: string; name: string } {
-    const name = this.sources.get(caller.source)
-    if (name === undefined) fail(`source ${caller.source} is not registered with the Inbox`)
-    return { id: caller.source, name }
+  private requireSource(sourceId: string): RegisteredSource {
+    const src = this.sources.get(sourceId)
+    if (!src) fail(`source ${sourceId} is not registered with the Inbox`)
+    return src
   }
 
-  find(caller: InboxCaller, key: string): InboxCard | undefined {
-    for (const c of this.cards.values())
-      if (c.source === caller.source && c.key === key && c.postedBy === (caller.as ?? null))
-        return c
+  private findCard(sourceId: string, key: string): InboxCard | undefined {
+    for (const c of this.cards.values()) if (c.source === sourceId && c.key === key) return c
     return undefined
   }
 
-  private prune(): void {
+  private pruneCards(): void {
     const now = this.host.now()
     for (const c of this.cards.values())
       if (c.state === 'closed' && now - (c.closedAt ?? now) > DONE_KEPT_MS) this.cards.delete(c.id)
   }
 
-  add(
-    caller: InboxCaller,
-    input: InboxCardInput
-  ): { id: string; created: boolean; warnings: string[] } {
-    const source = this.source(caller)
+  private recordSettled(record: SettledRecord): void {
+    this.settled.set(settledKey(record.source, record.key), record)
+    let count = 0
+    for (const r of this.settled.values()) if (r.source === record.source) count++
+    if (count <= INBOX_LIMIT.settledPerSource) return
+    const ofSource = [...this.settled.entries()]
+      .filter(([, r]) => r.source === record.source)
+      .sort((a, b) => a[1].lastSeenAt - b[1].lastSeenAt || a[1].closedAt - b[1].closedAt)
+    for (let i = 0; i < count - INBOX_LIMIT.settledPerSource; i++)
+      this.settled.delete(ofSource[i][0])
+  }
+
+  private emitHighNotice(card: InboxCard): void {
+    this.host.notifyHighCard({
+      cardId: card.id,
+      source: card.source,
+      sourceName: card.sourceName,
+      key: card.key,
+      title: card.title,
+      where: { ...card.where }
+    })
+  }
+
+  private closeCard(
+    card: InboxCard,
+    outcome: InboxOutcomeKind,
+    status: string,
+    by: string,
+    why: string | null,
+    session?: string
+  ): void {
+    const now = this.host.now()
+    const cleanStatus = cutStatus(status)
+    card.history = [
+      { at: now, from: card.state, to: 'closed' as const, status: cleanStatus, by, why },
+      ...card.history
+    ].slice(0, 20)
+    card.status = cleanStatus
+    card.state = 'closed'
+    card.stateSince = now
+    card.closedAt = now
+    card.closedBy = by
+    card.outcome = outcome
+    const ref = session ?? autoSessionOf(card)
+    this.recordSettled({
+      source: card.source,
+      key: card.key,
+      outcome,
+      closedAt: now,
+      lastSeenAt: now,
+      ...(ref ? { session: ref } : {})
+    })
+  }
+
+  private post(sourceId: string, input: InboxCardInput): PostResult {
+    const src = this.requireSource(sourceId)
     if (!input?.key || input.key.length > INBOX_LIMIT.key)
       fail(`a card needs a key of 1–${INBOX_LIMIT.key} characters`)
-    this.prune()
-    let existing = this.find(caller, input.key)
-    if (existing?.state === 'closed') {
-      this.cards.delete(existing.id)
-      existing = undefined
+    this.pruneCards()
+    const now = this.host.now()
+    const existing = this.findCard(sourceId, input.key)
+    if (existing?.state === 'needs-you') {
+      const warnings: string[] = []
+      const body = checkCardBody(input, warnings)
+      const becameHigh = existing.level !== 'high' && body.level === 'high'
+      Object.assign(existing, body)
+      this.host.changed()
+      if (becameHigh) this.emitHighNotice(existing)
+      return { status: 'updated', id: existing.id, warnings }
     }
-    const state = input.state ?? existing?.state ?? 'needs-you'
-    checkTargetInput(state)
-    if (!existing && state === 'closed') fail('a new card cannot start closed')
+    if (existing?.state === 'closed') {
+      const outcome = existing.outcome ?? 'withdrawn'
+      const closedAt = existing.closedAt ?? now
+      const existingSettled = this.settled.get(settledKey(sourceId, input.key))
+      if (existingSettled) existingSettled.lastSeenAt = now
+      else
+        this.recordSettled({
+          source: sourceId,
+          key: input.key,
+          outcome,
+          closedAt,
+          lastSeenAt: now,
+          ...(autoSessionOf(existing) ? { session: autoSessionOf(existing) } : {})
+        })
+      this.host.changed()
+      return { status: 'settled', outcome, closedAt }
+    }
+    const tomb = this.settled.get(settledKey(sourceId, input.key))
+    if (tomb) {
+      tomb.lastSeenAt = now
+      this.host.changed()
+      return { status: 'settled', outcome: tomb.outcome, closedAt: tomb.closedAt }
+    }
     const warnings: string[] = []
     const body = checkCardBody(input, warnings)
-    const now = this.host.now()
-    if (!existing) {
-      const open = this.all().filter((c) => c.source === source.id && c.state !== 'closed').length
-      if (open >= INBOX_LIMIT.openCardsPerSource)
-        fail(`source ${source.id} already has ${INBOX_LIMIT.openCardsPerSource} open cards`)
-      const card: InboxCard = {
-        ...body,
-        id: `c${++this.seq}`,
-        source: source.id,
-        sourceName: source.name,
-        key: input.key,
-        postedBy: caller.as ?? null,
-        createdAt: now,
-        state,
-        stateSince: now,
-        closedAt: null,
-        closedBy: null,
-        history: [],
-        grants: [],
-        press: null,
-        note: null,
-        lastPress: null,
-        yourLevel: null,
-        movedToTopAt: null
-      }
-      this.cards.set(card.id, card)
-      this.host.changed()
-      return { id: card.id, created: true, warnings }
+    const open = this.all().filter((c) => c.source === sourceId && c.state !== 'closed').length
+    if (open >= INBOX_LIMIT.openCardsPerSource)
+      fail(`source ${sourceId} already has ${INBOX_LIMIT.openCardsPerSource} open cards`)
+    const card: InboxCard = {
+      ...body,
+      id: `c${++this.seq}`,
+      source: sourceId,
+      sourceName: src.name,
+      key: input.key,
+      createdAt: now,
+      state: 'needs-you',
+      stateSince: now,
+      closedAt: null,
+      closedBy: null,
+      outcome: null,
+      history: [],
+      press: null,
+      note: null,
+      lastPress: null
     }
-    this.touch(existing)
-    Object.assign(existing, body)
-    if (existing.state !== state)
-      this.setState(existing, { state }, caller.as ?? 'source', input.why ?? null)
+    this.cards.set(card.id, card)
     this.host.changed()
-    return { id: existing.id, created: false, warnings }
+    if (card.level === 'high') this.emitHighNotice(card)
+    return { status: 'created', id: card.id, warnings }
   }
 
-  update(caller: InboxCaller, key: string, patch: Partial<InboxCardInput>): { warnings: string[] } {
-    this.source(caller)
-    const card = this.find(caller, key)
-    if (!card) fail(`you have no card with key ${key}`)
-    if (card.state === 'closed') fail('the card is already closed')
-    if ('state' in patch) fail('use move to change the state')
-    const keys: (keyof InboxCardBody)[] = [
-      'title',
-      'status',
-      'level',
-      'where',
-      'session',
-      'happenedAt',
-      'blocks',
-      'suggestion',
-      'actions',
-      'links'
-    ]
-    const merged: InboxCardInput = { key, title: card.title, level: card.level }
-    for (const k of keys) (merged as Record<string, unknown>)[k] = card[k]
-    for (const [k, v] of Object.entries(patch)) {
-      if (k === 'key') continue
-      if (!keys.includes(k as keyof InboxCardBody)) fail(`${k} is not a field you can change`)
-      ;(merged as Record<string, unknown>)[k] = v === null ? undefined : v
+  private withdraw(sourceId: string, key: string, reason?: string): boolean {
+    this.requireSource(sourceId)
+    const card = this.findCard(sourceId, key)
+    if (!card || card.state !== 'needs-you') return false
+    card.press = null
+    card.note = null
+    const cleanReason = reason?.trim() || null
+    this.closeCard(card, 'withdrawn', cleanReason ?? 'Closed', 'source', cleanReason)
+    this.host.changed()
+    return true
+  }
+
+  private remove(sourceId: string, key: string): boolean {
+    this.requireSource(sourceId)
+    let removed = false
+    const card = this.findCard(sourceId, key)
+    if (card) {
+      card.press = null
+      this.cards.delete(card.id)
+      removed = true
     }
-    const warnings: string[] = []
-    const body = checkCardBody(merged, warnings)
-    this.touch(card)
-    Object.assign(card, body)
-    this.host.changed()
-    return { warnings }
+    if (this.settled.delete(settledKey(sourceId, key))) removed = true
+    if (removed) this.host.changed()
+    return removed
   }
 
-  move(caller: InboxCaller, key: string, to: InboxTarget | string, why?: string): void {
-    const t = checkTargetInput(to)
-    const own = this.find(caller, key)
-    const handed = caller.as
-      ? this.all().find(
-          (c) => c.key === key && c.state !== 'closed' && c.grants.some((g) => g.to === caller.as)
-        )
-      : undefined
-    const card = own && own.state !== 'closed' ? own : (handed ?? own)
-    if (!card) fail(`you have no card with key ${key}`)
-    const granted = card.grants.some((g) => g.to === caller.as && g.states.includes(t.state))
-    if (card !== own && !granted) fail('this card is not yours, and nobody let you move it there')
-    if (card.state === 'closed') fail('the card is already closed')
-    this.touch(card)
-    this.setState(card, t, caller.as ?? 'source', why ?? null)
-    this.host.changed()
-  }
-
-  delete(caller: InboxCaller, key: string): void {
-    this.source(caller)
-    const card = this.find(caller, key)
-    if (!card) fail(`you have no card with key ${key}`)
-    this.cancelPress(card, null)
-    this.cards.delete(card.id)
-    this.host.changed()
-  }
-
-  list(caller: InboxCaller, state?: InboxState): InboxCard[] {
-    const source = this.source(caller)
-    return this.all().filter(
-      (c) =>
-        c.source === source.id &&
-        (!state || c.state === state) &&
-        c.postedBy === (caller.as ?? null)
-    )
-  }
-
-  private touch(card: InboxCard): void {
-    if (card.press && card.press.step !== 'working')
-      this.cancelPress(card, {
-        kind: 'changed',
-        text: 'This card just changed, so your press was not sent — have another look'
+  private listForSource(sourceId: string, filter?: { state?: InboxState }): InboxCardView[] {
+    this.requireSource(sourceId)
+    this.pruneCards()
+    return this.all()
+      .filter((c) => c.source === sourceId && (!filter?.state || c.state === filter.state))
+      .map((c) => {
+        const session = autoSessionOf(c)
+        return {
+          id: c.id,
+          key: c.key,
+          state: c.state,
+          level: c.level,
+          title: c.title,
+          status: c.status,
+          ...(c.outcome ? { outcome: c.outcome } : {}),
+          closedAt: c.closedAt,
+          ...(session ? { session } : {})
+        }
       })
   }
 
-  private setState(card: InboxCard, t: InboxTarget, by: string, why: string | null): void {
+  private markSynced(sourceId: string): void {
+    this.requireSource(sourceId)
     const now = this.host.now()
-    card.history = [
-      { at: now, from: card.state, to: t.state, status: t.status ?? card.status, by, why },
-      ...card.history
-    ].slice(0, 20)
-    if (t.status) card.status = t.status
-    if (card.state !== t.state) {
-      card.state = t.state
-      card.stateSince = now
+    let changed = false
+    for (const [k, r] of this.settled.entries()) {
+      if (r.source === sourceId && now - r.lastSeenAt > DONE_KEPT_MS) {
+        this.settled.delete(k)
+        changed = true
+      }
     }
-    if (t.state === 'closed') {
-      card.closedAt = now
-      card.closedBy = by
-      card.grants = []
+    const beforeCards = this.cards.size
+    this.pruneCards()
+    if (this.cards.size !== beforeCards) changed = true
+    if (changed) this.host.changed()
+  }
+
+  private unregister(sourceId: string): void {
+    if (!this.sources.delete(sourceId)) fail(`source ${sourceId} is not registered`)
+    for (const c of this.cards.values()) {
+      if (c.source !== sourceId || c.state === 'closed') continue
+      c.press = null
+      c.note = null
+      this.closeCard(c, 'withdrawn', 'Source is gone', 'inbox', 'its source unregistered')
     }
+    this.host.changed()
   }
 
   dismiss(cardId: string): void {
     const card = this.cards.get(cardId)
     if (!card || card.state === 'closed' || card.press) return
-    this.setState(card, { state: 'closed', status: 'Dismissed' }, 'you', null)
-    this.host.changed()
-  }
-
-  setYourLevel(cardId: string, level: InboxLevel | null): void {
-    const card = this.cards.get(cardId)
-    if (!card) return
-    card.yourLevel = level && level !== card.level ? level : null
-    this.host.changed()
-  }
-
-  moveToTop(cardId: string): void {
-    const card = this.cards.get(cardId)
-    if (!card) return
-    card.movedToTopAt = this.host.now()
+    card.note = null
+    this.closeCard(card, 'dismissed', 'Dismissed', 'you', null)
     this.host.changed()
   }
 
   clearNotes(): void {
-    for (const c of this.cards.values())
-      if (c.note?.kind === 'changed' || (c.note?.kind === 'result' && !c.note.retry)) c.note = null
-    this.host.changed()
+    let cleared = false
+    for (const c of this.cards.values()) {
+      if (c.note && !c.note.retry) {
+        c.note = null
+        cleared = true
+      }
+    }
+    if (cleared) this.host.changed()
   }
 
   press(
@@ -337,7 +367,9 @@ export class Inbox {
   ): void {
     const card = this.cards.get(cardId)
     if (!card) fail('no such card')
-    if (!this.isReady(card.source)) fail('this source is not ready yet')
+    if (card.state === 'closed') fail('this card is already closed')
+    const src = this.sources.get(card.source)
+    if (!src) fail('this source is not ready yet')
     if (card.press) fail('this card is busy with another press')
     const action = visibleActions(card).find((a) => a.id === actionId)
     if (!action) fail(`button ${actionId} is not on this card now`)
@@ -345,30 +377,12 @@ export class Inbox {
     for (const id of action.takes ?? []) if (answers[id] !== undefined) taken[id] = answers[id]
     if (!answersComplete(card, action, taken)) fail('answer every question first')
     const tries = opts.retry && card.lastPress?.action === actionId ? card.lastPress.try + 1 : 1
+    const press: InboxPress = { action: actionId, answers: taken, try: tries }
     card.note = null
-    card.press = {
-      action: actionId,
-      step: action.style === 'danger' && !opts.retry ? 'confirm' : 'waiting',
-      answers: taken,
-      try: tries
-    }
-    if (card.press.step === 'waiting') this.startWait(card)
+    card.press = press
+    card.lastPress = { action: press.action, answers: press.answers, try: press.try }
     this.host.changed()
-  }
-
-  confirm(cardId: string): void {
-    const card = this.cards.get(cardId)
-    if (card?.press?.step !== 'confirm') return
-    card.press.step = 'waiting'
-    this.startWait(card)
-    this.host.changed()
-  }
-
-  undo(cardId: string): void {
-    const card = this.cards.get(cardId)
-    if (!card?.press || card.press.step === 'working') return
-    this.cancelPress(card, null)
-    this.host.changed()
+    void this.runPress(card, action, press, src.beforeStart)
   }
 
   retry(cardId: string): void {
@@ -377,135 +391,84 @@ export class Inbox {
       this.press(cardId, card.lastPress.action, card.lastPress.answers, { retry: true })
   }
 
-  private startWait(card: InboxCard): void {
-    if (!card.press) return
-    card.press.until = this.host.now() + UNDO_MS
-    this.timers.set(
-      card.id,
-      setTimeout(() => void this.fire(card.id), UNDO_MS)
-    )
-  }
-
-  private cancelPress(card: InboxCard, note: InboxCard['note']): void {
-    clearTimeout(this.timers.get(card.id))
-    this.timers.delete(card.id)
-    if (card.press?.step === 'working') return
-    card.press = null
-    if (note) card.note = note
-  }
-
-  private async fire(cardId: string): Promise<void> {
-    this.timers.delete(cardId)
-    const card = this.cards.get(cardId)
-    if (card?.press?.step !== 'waiting') return
-    const action = card.actions.find((a) => a.id === card.press?.action)
-    if (!action) return
-    const press = card.press
-    press.step = 'working'
-    card.lastPress = { action: action.id, answers: press.answers, try: press.try }
-    this.host.changed()
-    let result: Result
-    try {
-      result = await this.dispatch(card, action, press.answers)
-    } catch (e) {
-      result = { outcome: 'failed', text: `Koloft ran into an error: ${(e as Error).message}` }
-    }
-    if (this.cards.get(cardId) === card && card.press === press) this.finish(card, action, result)
-  }
-
-  private async dispatch(
+  private async runPress(
     card: InboxCard,
     action: InboxAction,
-    answers: InboxAnswers
-  ): Promise<Result> {
-    const run = action.run
-    const wrap = (body: string): string =>
-      `${envelopeHead(card, action)}\n${fillTemplate(body, card, answers)}\n${this.host.footer(card, action)}`
-    if (run.type === 'session') {
-      const to = run.session === CARD_SESSION ? card.session : run.session
-      if (!to) return { outcome: 'failed', text: 'This card names no session' }
-      if (run.answer) {
-        const isBlock = card.blocks.some((b) => 'id' in b && b.id === run.answer)
-        const r = await this.host.answerSession(
-          to,
-          isBlock ? { answers: answers[run.answer] } : { pick: run.answer },
-          card.key
-        )
-        if (r.elsewhere)
-          return { outcome: 'elsewhere', text: r.why ?? 'It was already answered somewhere else' }
-        if (!r.ok)
-          return {
-            outcome: 'failed',
-            text: r.why ?? 'Koloft could not answer it',
-            retryHelps: r.retryHelps
-          }
-        return { outcome: 'done', text: 'Answered — it is working again' }
-      }
-      const sent = await this.host.sendToSession(
-        to,
-        wrap(run.message ?? ''),
-        goesToItsOwnSession(card, to)
-      )
-      if (!sent.ok)
-        return { outcome: 'failed', text: sent.why ?? 'Koloft could not reach the session' }
-      this.grant(card, action, sent.session ?? to)
-      return { outcome: 'done', text: sent.text ?? 'Sent to the session' }
+    press: InboxPress,
+    beforeStart?: BeforeStartHook
+  ): Promise<void> {
+    const formatTask = (template: string): string =>
+      `${envelopeHead(card, action)}\n${fillTemplate(template, card, press.answers)}`
+    let request: StartSessionRequest = {
+      task: formatTask(action.run.task),
+      workspace: action.run.workspace,
+      backend: action.run.backend,
+      model: action.run.model,
+      name: action.run.name,
+      worktree: action.run.worktree
     }
-    const cardId = card.id
-    const started = await this.host.startSession(
-      { ...run, task: wrap(run.task) },
-      card,
-      (reply) => {
-        const replied = this.cards.get(cardId)
-        if (!replied) return
-        replied.note = { kind: 'reply', text: reply }
-        this.host.changed()
+    let outcome: StartSessionOutcome
+    try {
+      if (beforeStart) {
+        const pre = await beforeStart(card, action)
+        if (!pre.ok) {
+          outcome = { ok: false, why: pre.why, retryHelps: true }
+        } else {
+          if (pre.workspace !== undefined) request = { ...request, workspace: pre.workspace }
+          if (pre.worktree !== undefined) request = { ...request, worktree: pre.worktree }
+          if (pre.task !== undefined) request = { ...request, task: formatTask(pre.task) }
+          outcome = await this.host.startSession(request)
+        }
+      } else {
+        outcome = await this.host.startSession(request)
       }
-    )
-    if (!started.ok || !started.session)
-      return { outcome: 'failed', text: started.why ?? 'Koloft could not start a session' }
-    this.grant(card, action, started.session)
+    } catch (e) {
+      outcome = { ok: false, why: `Koloft ran into an error: ${errorText(e)}`, retryHelps: true }
+    }
+    if (this.cards.get(card.id) !== card || card.press !== press || card.state === 'closed') return
+    card.press = null
+    if (!outcome.ok) {
+      card.note = {
+        text: outcome.why || 'Koloft could not start a session',
+        retry: outcome.retryHelps !== false
+      }
+      this.host.changed()
+      return
+    }
     const opened: InboxLink = {
-      label: `Open “${started.name ?? 'new session'}”`,
-      to: { type: 'session', session: started.session },
+      label: `Open “${outcome.title}”`,
+      to: { type: 'session', session: outcome.sessionRef },
       auto: true
     }
     card.links = [...card.links.filter((l) => !l.auto), opened].slice(-INBOX_LIMIT.links)
-    return { outcome: 'done', text: `Started “${started.name ?? 'a new session'}”` }
-  }
-
-  private grant(card: InboxCard, action: InboxAction, session: string): void {
-    if (action.lets?.length)
-      card.grants = [
-        ...card.grants.filter((g) => g.to !== session),
-        { to: session, states: action.lets }
-      ]
-  }
-
-  private finish(card: InboxCard, action: InboxAction, result: Result): void {
-    const { outcome } = result
-    card.press = null
-    card.note = {
-      kind: 'result',
-      outcome,
-      text: result.text,
-      retry: outcome === 'failed' && result.retryHelps !== false
-    }
-    const t = action.then?.[outcome]
-    if (t && card.state !== 'closed' && (t.state !== card.state || t.status))
-      this.setState(card, t, action.id, null)
+    card.note = null
+    this.closeCard(
+      card,
+      'handed-off',
+      `Handed to “${outcome.title}”`,
+      action.id,
+      null,
+      outcome.sessionRef
+    )
     this.host.changed()
   }
 
-  rekeySession(from: string, to: string): void {
+  rekeySessionLink(from: string, to: string): void {
+    if (!from || from === to) return
     let moved = 0
-    const swap = (ref: string): string => (ref === from ? (moved++, to) : ref)
     for (const c of this.cards.values()) {
-      if (c.session) c.session = swap(c.session)
-      if (c.postedBy) c.postedBy = swap(c.postedBy)
-      for (const g of c.grants) g.to = swap(g.to)
-      for (const l of c.links)
-        if ('session' in l.to) l.to = { ...l.to, session: swap(l.to.session) }
+      for (const l of c.links) {
+        if (l.to.type === 'session' && l.to.session === from) {
+          l.to = { type: 'session', session: to }
+          moved++
+        }
+      }
+    }
+    for (const r of this.settled.values()) {
+      if (r.session === from) {
+        r.session = to
+        moved++
+      }
     }
     if (moved) this.host.changed()
   }

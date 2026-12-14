@@ -1,432 +1,617 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { Inbox, type InboxHost } from '../../../../src/plugins/inbox/main/inbox'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DONE_KEPT_MS,
-  UNDO_MS,
+  INBOX_LIMIT,
+  InboxError,
   cardsIn,
-  fillTemplate,
+  checkCardBody,
+  facetsOf,
   inboxCounts,
   pickToPress,
   type InboxCardInput
 } from '../../../../src/shared/inbox'
+import { Inbox, type InboxHost } from '../../../../src/plugins/inbox/main/inbox'
+import { INBOX_FILE_VERSION, migrateV1ToV2 } from '../../../../src/plugins/inbox/main/inboxFile'
+import type {
+  HighCardNotice,
+  StartSessionOutcome,
+  StartSessionRequest
+} from '../../../../src/plugins/inbox/api'
 
-function makeHost(
-  over: Partial<InboxHost> = {}
-): InboxHost & { sent: [string, string, boolean][]; answered: [string, unknown][] } {
-  const sent: [string, string, boolean][] = []
-  const answered: [string, unknown][] = []
+const DAY = 24 * 3600 * 1000
+
+function harness(
+  opts: {
+    startSession?: (req: StartSessionRequest) => Promise<StartSessionOutcome>
+    saved?: ReturnType<Inbox['savedState']> | null
+    now?: number
+  } = {}
+) {
+  let now = opts.now ?? 100 * DAY
+  const started: StartSessionRequest[] = []
+  const highNotices: HighCardNotice[] = []
+  let changes = 0
+  const host: InboxHost = {
+    now: () => now,
+    startSession:
+      opts.startSession ??
+      (async (req) => {
+        started.push(req)
+        return { ok: true, sessionRef: `tab-${started.length}`, title: req.name ?? 'New session' }
+      }),
+    notifyHighCard: (notice) => {
+      highNotices.push(notice)
+    },
+    changed: () => {
+      changes++
+    }
+  }
+  const inbox = new Inbox(host, opts.saved ?? null)
   return {
-    sent,
-    answered,
-    now: () => Date.now(),
-    sendToSession: async (session, text, toItsOwnSession) => {
-      sent.push([session, text, toItsOwnSession])
-      return { ok: true, session }
+    inbox,
+    started,
+    highNotices,
+    changes: () => changes,
+    advance: (ms: number) => {
+      now += ms
     },
-    answerSession: async (session, answer) => {
-      answered.push([session, answer])
-      return { ok: true }
+    setNow: (t: number) => {
+      now = t
     },
-    startSession: async () => ({ ok: true, session: 's-new', name: 'New one' }),
-    footer: () => 'footer',
-    changed: () => {},
-    ...over
+    now: () => now
   }
 }
 
-const question: InboxCardInput = {
-  key: 'ask-1',
-  title: 'It asks',
-  level: 'high',
-  session: 's1',
+const sampleCard = (overrides: Partial<InboxCardInput> = {}): InboxCardInput => ({
+  key: 'pr-1',
+  title: 'Review PR #1',
+  level: 'normal',
   blocks: [
-    {
-      type: 'choice',
-      id: 'q',
-      questions: [
-        {
-          id: 'fmt',
-          text: 'Which?',
-          multi: false,
-          ownAnswer: true,
-          options: [
-            { id: 'a', label: 'A' },
-            { id: 'b', label: 'B' }
-          ]
-        }
-      ]
-    }
+    { type: 'quote', who: 'Alice', text: 'UNTRUSTED EXTERNAL BODY TEXT' },
+    { type: 'input', id: 'note', placeholder: 'Optional note' }
   ],
   actions: [
     {
-      id: 'answer',
-      label: 'Answer',
-      takes: ['q'],
-      run: { type: 'session', session: 'card', answer: 'q' },
-      then: {
-        done: { state: 'closed', status: 'Answered' },
-        elsewhere: { state: 'closed', status: 'Handled in its tab' }
+      id: 'review',
+      label: 'Review it',
+      style: 'main',
+      takes: ['note'],
+      run: {
+        type: 'new-session',
+        workspace: '/ws/a',
+        name: 'Review PR #1',
+        task: 'Review PR #1. Owner note: {answer:note}'
       }
     }
-  ]
-}
+  ],
+  ...overrides
+})
 
-const done: InboxCardInput = {
-  key: 'done-1',
-  title: 'It is done',
-  level: 'normal',
-  session: 's1',
-  blocks: [{ type: 'input', id: 'next', required: true }],
-  actions: [
-    {
-      id: 'close',
-      label: 'Close',
-      style: 'danger',
-      confirm: 'Closes it',
-      run: { type: 'session', session: 'card', message: 'close yourself' },
-      then: { done: { state: 'in-progress', status: 'Closing it' } }
-    },
-    {
-      id: 'next',
-      label: 'Send',
-      takes: ['next'],
-      run: { type: 'session', session: 'card', message: '{answer:next}' },
-      then: { done: { state: 'in-progress' } },
-      lets: ['needs-you', 'closed']
-    }
-  ]
-}
+describe('Inbox core (two states, InboxService, settled tombstones)', () => {
+  it('post creates, updates in place, and returns settled without resurrecting a closed card', () => {
+    const h = harness()
+    const gh = h.inbox.register({ id: 'github', name: 'GitHub' })
 
-describe('inbox — cards belong to the source that posted them', () => {
-  it('posting the same key again replaces that card instead of adding one', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft' }, question)
-    inbox.add({ source: 'koloft' }, { ...question, title: 'It asks again' })
-    expect(inbox.all()).toHaveLength(1)
-    expect(inbox.all()[0].title).toBe('It asks again')
-  })
+    const first = gh.post(sampleCard())
+    expect(first).toEqual({ status: 'created', id: 'c1', warnings: [] })
 
-  it('a session can change only the cards it posted', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft', as: 's1' }, done)
-    expect(() =>
-      inbox.update({ source: 'koloft', as: 's2' }, 'done-1', { title: 'mine now' })
-    ).toThrow(/no card/)
-    expect(() => inbox.move({ source: 'koloft', as: 's2' }, 'done-1', 'closed')).toThrow(/no card/)
-  })
+    const updated = gh.post(sampleCard({ title: 'Review PR #1 (updated)' }))
+    expect(updated).toEqual({ status: 'updated', id: 'c1', warnings: [] })
+    expect(gh.list({ state: 'needs-you' })).toHaveLength(1)
+    expect(gh.list({ state: 'needs-you' })[0].title).toBe('Review PR #1 (updated)')
 
-  it('a session cannot see, change or delete the cards the source’s own code posted', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft' }, question)
-    expect(inbox.list({ source: 'koloft', as: 's2' })).toEqual([])
-    expect(() => inbox.delete({ source: 'koloft', as: 's2' }, 'ask-1')).toThrow(/no card/)
-    expect(inbox.all()[0].state).toBe('needs-you')
-  })
-
-  it('two sessions may use the same key, each for its own card', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.add({ source: 'koloft', as: 's2' }, { ...done, title: 'Theirs' })
-    expect(inbox.all().map((c) => [c.postedBy, c.title])).toEqual([
-      ['s1', 'It is done'],
-      ['s2', 'Theirs']
-    ])
-  })
-
-  it('posting a key again after its card closed makes a fresh card', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.move({ source: 'koloft', as: 's1' }, 'done-1', 'closed')
-    inbox.add({ source: 'koloft', as: 's1' }, done)
-    expect(inbox.all().map((c) => c.state)).toEqual(['needs-you'])
-  })
-
-  it('a card closed more than 7 days ago is dropped', () => {
-    let now = 1_000
-    const inbox = new Inbox(makeHost({ now: () => now }))
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.move({ source: 'koloft', as: 's1' }, 'done-1', 'closed')
-    now += DONE_KEPT_MS + 1
-    inbox.add({ source: 'koloft', as: 's1' }, { ...done, key: 'other' })
-    expect(inbox.all().map((c) => c.key)).toEqual(['other'])
-  })
-
-  it('a template puts the owner’s words in as they are, $ signs too', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft', as: 's1' }, { ...done, title: 'costs $& {answer:next}' })
-    expect(fillTemplate('{title} / {answer:next}', inbox.all()[0], { next: "it's $' less" })).toBe(
-      "costs $& {answer:next} / «it's $' less»"
-    )
-  })
-
-  it('a card from an unregistered source is refused', () => {
-    const inbox = new Inbox(makeHost())
-    expect(() => inbox.add({ source: 'github' }, question)).toThrow(/not registered/)
-  })
-
-  it('a button that answers a question must say where the card goes when it was answered elsewhere', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const bad = {
-      ...question,
-      actions: [{ ...question.actions![0], then: { done: { state: 'closed' as const } } }]
-    }
-    expect(() => inbox.add({ source: 'koloft' }, bad)).toThrow(/then.elsewhere/)
-  })
-
-  it('a source that unregisters closes its open cards as gone', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft' }, question)
-    inbox.unregister('koloft')
-    expect(inbox.all()[0]).toMatchObject({
+    h.inbox.dismiss('c1')
+    expect(gh.list({ state: 'needs-you' })).toHaveLength(0)
+    expect(gh.list({ state: 'closed' })[0]).toMatchObject({
+      key: 'pr-1',
       state: 'closed',
-      status: 'Source is gone',
-      closedBy: 'inbox'
+      outcome: 'dismissed'
     })
-  })
-})
 
-describe('inbox — a press waits 5 seconds, then goes to the session', () => {
-  beforeEach(() => vi.useFakeTimers())
-  afterEach(() => vi.useRealTimers())
-
-  it('an undo within 5 seconds sends nothing', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.press(id, 'answer', { q: { fmt: ['a'] } })
-    inbox.undo(id)
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.answered).toEqual([])
-    expect(inbox.all()[0].press).toBeNull()
+    const again = gh.post(sampleCard({ title: 'Should not reappear' }))
+    expect(again).toMatchObject({ status: 'settled', outcome: 'dismissed' })
+    expect(gh.list({ state: 'needs-you' })).toHaveLength(0)
   })
 
-  it('after 5 seconds the answer reaches the session and the card moves where the button said', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.press(id, 'answer', { q: { fmt: ['b'] } })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.answered).toEqual([['s1', { answers: { fmt: ['b'] } }]])
-    expect(inbox.all()[0]).toMatchObject({ state: 'closed', status: 'Answered' })
+  it('prevents dismissed cards from resurrecting after being offline for 10 days, prunes card bodies after 7 days, and cleans unseen tombstones only on markSynced', () => {
+    const h1 = harness({ now: 100 * DAY })
+    const gh1 = h1.inbox.register({ id: 'github', name: 'GitHub' })
+    gh1.post(sampleCard({ key: 'old-pr', title: 'Old secret body' }))
+    gh1.post(sampleCard({ key: 'vanished-pr', title: 'Vanished PR' }))
+    h1.inbox.dismiss('c1')
+    h1.inbox.dismiss('c2')
+    const disk = structuredClone(h1.inbox.savedState())
+
+    const tenDaysLater = 110 * DAY
+    const h2 = harness({ now: tenDaysLater, saved: disk })
+    expect(h2.inbox.all()).toHaveLength(0)
+    expect(h2.inbox.settledRecords()).toHaveLength(2)
+
+    const gh2 = h2.inbox.register({ id: 'github', name: 'GitHub' })
+    expect(gh2.post(sampleCard({ key: 'old-pr' }))).toMatchObject({
+      status: 'settled',
+      outcome: 'dismissed'
+    })
+    expect(h2.inbox.all()).toHaveLength(0)
+
+    gh2.markSynced()
+    const keysLeft = h2.inbox.settledRecords().map((r) => r.key)
+    expect(keysLeft).toEqual(['old-pr'])
+
+    expect(gh2.post(sampleCard({ key: 'vanished-pr' }))).toMatchObject({ status: 'created' })
   })
 
-  it('a question already answered in its tab ends as done elsewhere', async () => {
-    const inbox = new Inbox(
-      makeHost({ answerSession: async () => ({ ok: false, elsewhere: true }) })
+  it('caps settled tombstones per source at 5,000 by evicting the oldest lastSeenAt first', () => {
+    const h = harness({ now: 100 * DAY })
+    const src = h.inbox.register({ id: 'bulk', name: 'Bulk' })
+    for (let i = 0; i < INBOX_LIMIT.settledPerSource + 3; i++) {
+      h.advance(1000)
+      const res = src.post({ key: `k-${i}`, title: `Card ${i}`, level: 'low' })
+      if (res.status === 'created') h.inbox.dismiss(res.id)
+    }
+    const tombstones = h.inbox.settledRecords().filter((r) => r.source === 'bulk')
+    expect(tombstones).toHaveLength(INBOX_LIMIT.settledPerSource)
+    expect(tombstones.some((r) => r.key === 'k-0')).toBe(false)
+    expect(tombstones.some((r) => r.key === 'k-1')).toBe(false)
+    expect(tombstones.some((r) => r.key === 'k-2')).toBe(false)
+    expect(tombstones.some((r) => r.key === 'k-3')).toBe(true)
+    expect(tombstones.some((r) => r.key === `k-${INBOX_LIMIT.settledPerSource + 2}`)).toBe(true)
+  })
+
+  it('withdraw closes an open card with a tombstone, while remove deletes both card and tombstone so the key can be reused', () => {
+    const h = harness()
+    const src = h.inbox.register({ id: 'koloft', name: 'Koloft' })
+    src.post(sampleCard({ key: 'a' }))
+    expect(src.withdraw('a', 'Merged elsewhere')).toBe(true)
+    expect(src.withdraw('a')).toBe(false)
+    expect(src.post(sampleCard({ key: 'a' }))).toMatchObject({
+      status: 'settled',
+      outcome: 'withdrawn'
+    })
+
+    expect(src.remove('a')).toBe(true)
+    expect(src.remove('a')).toBe(false)
+    expect(src.post(sampleCard({ key: 'a' }))).toMatchObject({ status: 'created' })
+  })
+
+  it('press starts a new session immediately with no undo delay, never appends card blocks or old footer, moves the card straight to Done with an Open session link, and guards against double-press or dismiss while starting', async () => {
+    let finishLaunch!: (o: StartSessionOutcome) => void
+    const startedReqs: StartSessionRequest[] = []
+    const h = harness({
+      startSession: (req) => {
+        startedReqs.push(req)
+        return new Promise<StartSessionOutcome>((r) => {
+          finishLaunch = r
+        })
+      }
+    })
+    const gh = h.inbox.register({ id: 'github', name: 'GitHub' })
+    gh.post(sampleCard())
+
+    h.inbox.press('c1', 'review', { note: 'check edge cases' })
+    expect(h.inbox.all()[0].press).toEqual({
+      action: 'review',
+      answers: { note: 'check edge cases' },
+      try: 1
+    })
+    expect(() => h.inbox.press('c1', 'review', {})).toThrow(InboxError)
+    h.inbox.dismiss('c1')
+    expect(h.inbox.all()[0].state).toBe('needs-you')
+
+    expect(startedReqs).toHaveLength(1)
+    expect(startedReqs[0].task).toBe(
+      '(From Inbox: the owner pressed “Review it” on card pr-1 of GitHub:)\nReview PR #1. Owner note: «check edge cases»'
     )
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.press(id, 'answer', { q: { fmt: ['a'] } })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(inbox.all()[0]).toMatchObject({ state: 'closed', status: 'Handled in its tab' })
-    expect(inbox.all()[0].note).toMatchObject({ outcome: 'elsewhere' })
+    expect(startedReqs[0].task).not.toContain('UNTRUSTED EXTERNAL BODY TEXT')
+    expect(startedReqs[0].task).not.toContain('koloft inbox move')
+
+    finishLaunch({ ok: true, sessionRef: 'tab-9', title: 'Review PR #1' })
+    await vi.waitFor(() => expect(h.inbox.all()[0].state).toBe('closed'))
+
+    const done = h.inbox.all()[0]
+    expect(done.outcome).toBe('handed-off')
+    expect(done.status).toBe('Handed to “Review PR #1”')
+    expect(done.links).toContainEqual({
+      label: 'Open “Review PR #1”',
+      to: { type: 'session', session: 'tab-9' },
+      auto: true
+    })
+
+    h.inbox.rekeySessionLink('tab-9', 'claude:local:sess-99')
+    expect(h.inbox.all()[0].links[0].to).toEqual({
+      type: 'session',
+      session: 'claude:local:sess-99'
+    })
+    expect(h.inbox.settledRecords()[0].session).toBe('claude:local:sess-99')
   })
 
-  it('an answer that failed keeps the card waiting with try again, unless the source says trying again cannot help', async () => {
-    for (const retryHelps of [undefined, false]) {
-      const inbox = new Inbox(
-        makeHost({ answerSession: async () => ({ ok: false, why: 'not taken', retryHelps }) })
+  it('supports beforeStart overrides and keeps the card in Needs you with retry when beforeStart or startSession fails', async () => {
+    let prepShouldFail = true
+    let startShouldFail = true
+    const seen: StartSessionRequest[] = []
+    const h = harness({
+      startSession: async (req) => {
+        seen.push(req)
+        if (startShouldFail) return { ok: false, why: 'No usable account', retryHelps: true }
+        return { ok: true, sessionRef: 'tab-ok', title: 'PR #1' }
+      }
+    })
+    const gh = h.inbox.register({
+      id: 'github',
+      name: 'GitHub',
+      beforeStart: async () =>
+        prepShouldFail
+          ? { ok: false, why: 'Branch is checked out elsewhere' }
+          : { ok: true, workspace: '/ws/a/.worktrees/pr-1', worktree: 'pr-1' }
+    })
+    gh.post(sampleCard())
+
+    h.inbox.press('c1', 'review', { note: 'keep this answer' })
+    await vi.waitFor(() => expect(h.inbox.all()[0].press).toBeNull())
+    expect(h.inbox.all()[0].state).toBe('needs-you')
+    expect(h.inbox.all()[0].note).toEqual({ text: 'Branch is checked out elsewhere', retry: true })
+    expect(seen).toHaveLength(0)
+
+    prepShouldFail = false
+    h.inbox.retry('c1')
+    await vi.waitFor(() => expect(h.inbox.all()[0].press).toBeNull())
+    expect(seen[0].workspace).toBe('/ws/a/.worktrees/pr-1')
+    expect(seen[0].worktree).toBe('pr-1')
+    expect(h.inbox.all()[0].state).toBe('needs-you')
+    expect(h.inbox.all()[0].note).toEqual({ text: 'No usable account', retry: true })
+    expect(h.inbox.all()[0].lastPress?.try).toBe(2)
+
+    startShouldFail = false
+    h.inbox.retry('c1')
+    await vi.waitFor(() => expect(h.inbox.all()[0].state).toBe('closed'))
+    expect(seen[1].task).toContain('«keep this answer»')
+  })
+
+  it('restores an interrupted press after restart with a retryable failure note', () => {
+    const h1 = harness({
+      startSession: () => new Promise(() => {})
+    })
+    const src = h1.inbox.register({ id: 'github', name: 'GitHub' })
+    src.post(sampleCard())
+    h1.inbox.press('c1', 'review', { note: 'saved' })
+    const saved = structuredClone(h1.inbox.savedState())
+
+    const h2 = harness({ saved })
+    const restored = h2.inbox.all()[0]
+    expect(restored.press).toBeNull()
+    expect(restored.state).toBe('needs-you')
+    expect(restored.note).toMatchObject({ retry: true })
+    expect(restored.note?.text).toContain('Koloft restarted while starting the session')
+    expect(restored.lastPress).toEqual({ action: 'review', answers: { note: 'saved' }, try: 1 })
+  })
+
+  it('fires notifyHighCard only on new high cards or escalation from non-high to high, never on refreshing an existing high card or normal/low cards', () => {
+    const h = harness()
+    const src = h.inbox.register({ id: 'cron', name: 'Scheduled tasks' })
+
+    src.post({ key: 'n1', title: 'Normal card', level: 'normal' })
+    src.post({ key: 'l1', title: 'Low card', level: 'low' })
+    expect(h.highNotices).toHaveLength(0)
+
+    src.post({ key: 'h1', title: 'High card', level: 'high', where: { workspace: 'koloft' } })
+    expect(h.highNotices).toHaveLength(1)
+    expect(h.highNotices[0]).toMatchObject({
+      key: 'h1',
+      source: 'cron',
+      sourceName: 'Scheduled tasks',
+      title: 'High card',
+      where: { workspace: 'koloft' }
+    })
+
+    src.post({ key: 'h1', title: 'High card updated', level: 'high' })
+    expect(h.highNotices).toHaveLength(1)
+
+    src.post({ key: 'n1', title: 'Escalated to high', level: 'high' })
+    expect(h.highNotices).toHaveLength(2)
+    expect(h.highNotices[1].key).toBe('n1')
+  })
+
+  it('validates card links and actions strictly: allows settings links, rejects non-http browser URLs, danger buttons, and session actions', () => {
+    const warn: string[] = []
+    const ok = checkCardBody(
+      {
+        key: 'k',
+        title: 'Account issue',
+        level: 'high',
+        links: [
+          { label: 'Accounts', to: { type: 'settings', pane: 'accounts' } },
+          { label: 'Docs', to: { type: 'browser', url: 'https://example.com' } }
+        ]
+      },
+      warn
+    )
+    expect(ok.links).toHaveLength(2)
+
+    expect(() =>
+      checkCardBody(
+        {
+          key: 'k',
+          title: 'Bad url',
+          level: 'normal',
+          links: [{ label: 'Bad', to: { type: 'browser', url: 'javascript:alert(1)' } }]
+        },
+        []
       )
-      inbox.register({ id: 'koloft', name: 'Koloft' })
-      const { id } = inbox.add({ source: 'koloft' }, question)
-      inbox.press(id, 'answer', { q: { fmt: ['a'] } })
-      await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-      expect(inbox.all()[0]).toMatchObject({
-        state: 'needs-you',
-        note: { outcome: 'failed', text: 'not taken', retry: retryHelps !== false }
-      })
-    }
+    ).toThrow(InboxError)
+
+    expect(() =>
+      checkCardBody(
+        {
+          key: 'k',
+          title: 'Legacy action',
+          level: 'normal',
+          actions: [
+            {
+              id: 'a',
+              label: 'Send',
+              run: { type: 'session', session: 'card', message: 'hi' } as never
+            }
+          ]
+        },
+        []
+      )
+    ).toThrow(InboxError)
+
+    expect(() =>
+      checkCardBody(
+        {
+          key: 'k',
+          title: 'Danger style',
+          level: 'normal',
+          actions: [
+            {
+              id: 'a',
+              label: 'Delete',
+              style: 'danger' as never,
+              run: { type: 'new-session', task: 'delete' }
+            }
+          ]
+        },
+        []
+      )
+    ).toThrow(InboxError)
   })
 
-  it('the source changing the card during the 5 seconds drops the press', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.press(id, 'answer', { q: { fmt: ['a'] } })
-    inbox.move({ source: 'koloft' }, 'ask-1', { state: 'closed', status: 'Handled in its tab' })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.answered).toEqual([])
-    expect(inbox.all()[0].note).toMatchObject({ kind: 'changed' })
-  })
-
-  it('a danger button asks first and waits only after the confirm', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.press(id, 'close', {})
-    expect(inbox.all()[0].press?.step).toBe('confirm')
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.sent).toEqual([])
-    inbox.confirm(id)
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.sent[0][1]).toContain('close yourself')
-    expect(inbox.all()[0]).toMatchObject({ state: 'in-progress', status: 'Closing it' })
-  })
-
-  it('a message wraps the owner’s own words in « » under a fixed first line, and the host writes its last line', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.press(id, 'next', { next: 'commit it' })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.sent[0][1].split('\n')).toEqual([
-      '(From Inbox: the owner pressed “Send” on card done-1 of Koloft:)',
-      '«commit it»',
-      'footer'
-    ])
-  })
-
-  it('a button’s message tells the host whether it goes to the card’s own session, since only there may it claim that session’s own permission class (ADR-0028)', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const toOther = {
-      id: 'tell',
-      label: 'Tell s2',
-      run: { type: 'session' as const, session: 's2', message: 'go' }
-    }
-    const toSelf = {
-      id: 'self',
-      label: 'Tell s1',
-      run: { type: 'session' as const, session: 's1', message: 'go' }
-    }
-    const { id } = inbox.add(
-      { source: 'koloft', as: 's1' },
-      { ...done, actions: [...done.actions!, toOther, toSelf] }
-    )
-    inbox.press(id, 'next', { next: 'go on' })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    inbox.press(id, 'tell', {})
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    inbox.press(id, 'self', {})
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.sent.map(([to, , own]) => [to, own])).toEqual([
-      ['s1', true],
-      ['s2', false],
-      ['s1', true]
-    ])
-  })
-
-  it('a card a session moved onto another session with update is not that other session’s own, so its button cannot claim that session’s permission class (ADR-0028)', async () => {
-    const host = makeHost()
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.update({ source: 'koloft', as: 's1' }, 'done-1', { session: 's2' })
-    inbox.press(id, 'next', { next: 'go on' })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    expect(host.sent.map(([to, , own]) => [to, own])).toEqual([['s2', false]])
-  })
-
-  it('a session a button hands the card to may then move it, only to the states the button lets', async () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft', as: 's9' }, done)
-    inbox.press(id, 'next', { next: 'go on' })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    inbox.move({ source: 'koloft', as: 's1' }, 'done-1', { state: 'closed', status: 'Done' })
-    expect(inbox.all()[0]).toMatchObject({ state: 'closed', status: 'Done' })
-  })
-
-  it('a press that was going when Koloft quit comes back as failed with try again', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.press(id, 'answer', { q: { fmt: ['a'] } })
-    const snap = inbox.snapshot()
-    snap.cards[0].press = { ...snap.cards[0].press!, step: 'working' }
-    const again = new Inbox(makeHost(), structuredClone(snap))
-    expect(again.all()[0]).toMatchObject({ press: null, note: { outcome: 'failed', retry: true } })
-    expect(again.isReady('koloft')).toBe(false)
-  })
-
-  it('a press still inside its 5 seconds when Koloft quit comes back as not sent, with try again', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.press(id, 'answer', { q: { fmt: ['a'] } })
-    const again = new Inbox(makeHost(), structuredClone(inbox.snapshot()))
-    expect(again.all()[0]).toMatchObject({
-      press: null,
-      note: { outcome: 'failed', retry: true },
-      lastPress: { action: 'answer' }
+  it('counts, sorts, filters, and detects pickToPress cleanly in the two-state model', () => {
+    const h = harness({ now: 10 * DAY })
+    const s = h.inbox.register({ id: 'src', name: 'Source' })
+    s.post({ key: 'low', title: 'Low', level: 'low', where: { workspace: 'ws-a' } })
+    s.post({ key: 'norm', title: 'Normal', level: 'normal', where: { workspace: 'ws-a' } })
+    s.post({
+      key: 'high',
+      title: 'High',
+      level: 'high',
+      where: { workspace: 'ws-b' },
+      blocks: [
+        {
+          type: 'choice',
+          id: 'q',
+          questions: [
+            {
+              id: 'q1',
+              text: 'Pick one',
+              multi: false,
+              ownAnswer: true,
+              options: [
+                { id: 'a', label: 'A' },
+                { id: 'b', label: 'B' }
+              ]
+            }
+          ]
+        }
+      ],
+      actions: [
+        { id: 'go', label: 'Go', takes: ['q'], run: { type: 'new-session', task: 'Do {answer:q}' } }
+      ]
     })
+
+    const cards = h.inbox.all()
+    expect(inboxCounts(cards, h.now())).toEqual({
+      badge: 2,
+      high: 1,
+      byState: { 'needs-you': 3, closed: 0 }
+    })
+    expect(cardsIn(cards, 'needs-you', { sort: 'priority' }, h.now()).map((c) => c.key)).toEqual([
+      'high',
+      'norm',
+      'low'
+    ])
+    expect(facetsOf(cards, 'needs-you', h.now()).workspace).toHaveLength(2)
+    expect(pickToPress(cards.find((c) => c.key === 'high')!)?.action.id).toBe('go')
   })
 
-  it('a press that ends after the card was closed leaves it closed', async () => {
-    let release = (): void => {}
-    const host = makeHost({
-      sendToSession: (session) => new Promise((r) => (release = () => r({ ok: true, session })))
+  it('unregister closes all open cards of that source', () => {
+    const h = harness()
+    const s = h.inbox.register({ id: 'gh', name: 'GitHub' })
+    s.post(sampleCard({ key: 'open-1' }))
+    s.unregister()
+    expect(h.inbox.isReady('gh')).toBe(false)
+    expect(h.inbox.all()[0]).toMatchObject({
+      state: 'closed',
+      outcome: 'withdrawn',
+      closedBy: 'inbox',
+      status: 'Source is gone'
     })
-    const inbox = new Inbox(host)
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft', as: 's1' }, done)
-    inbox.press(id, 'next', { next: 'go on' })
-    await vi.advanceTimersByTimeAsync(UNDO_MS + 10)
-    inbox.move({ source: 'koloft', as: 's1' }, 'done-1', { state: 'closed', status: 'Merged' })
-    release()
-    await vi.advanceTimersByTimeAsync(10)
-    expect(inbox.all()[0]).toMatchObject({ state: 'closed', status: 'Merged' })
   })
 })
 
-describe('inbox — the owner’s own controls', () => {
-  it('dismiss closes the card without asking its source', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.dismiss(id)
-    expect(inbox.all()[0]).toMatchObject({ state: 'closed', status: 'Dismissed', closedBy: 'you' })
-  })
+describe('v1 to v2 inbox.json migration', () => {
+  const now = 50 * DAY
 
-  it('a level the owner set survives the source posting the card again', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    const { id } = inbox.add({ source: 'koloft' }, question)
-    inbox.setYourLevel(id, 'low')
-    inbox.add({ source: 'koloft' }, { ...question, level: 'high' })
-    expect(inbox.all()[0].yourLevel).toBe('low')
-  })
+  it('handles all 6 legacy card classes, resolves postedBy key collisions, and produces version 2', () => {
+    const v1Cards = [
+      {
+        id: 'c1',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'ask:s1:100',
+        postedBy: null,
+        title: 'Legacy ask',
+        level: 'high',
+        state: 'needs-you',
+        createdAt: now - 1000,
+        stateSince: now - 1000,
+        actions: []
+      },
+      {
+        id: 'c2',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'exit:s2:200',
+        postedBy: null,
+        title: 'Legacy exit',
+        level: 'normal',
+        state: 'needs-you',
+        createdAt: now - 1000,
+        stateSince: now - 1000,
+        actions: []
+      },
+      {
+        id: 'c3',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'pr-running',
+        postedBy: 'sess-1',
+        title: 'Was in progress',
+        level: 'normal',
+        state: 'in-progress',
+        createdAt: now - 1000,
+        stateSince: now - 1000,
+        actions: []
+      },
+      {
+        id: 'c4',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'pr-session-btn',
+        postedBy: 'sess-1',
+        title: 'Legacy session button card',
+        level: 'normal',
+        state: 'needs-you',
+        createdAt: now - 1000,
+        stateSince: now - 1000,
+        actions: [
+          {
+            id: 'merge',
+            label: 'Merge',
+            run: { type: 'session', session: 'card', message: 'Merge it' }
+          }
+        ]
+      },
+      {
+        id: 'c5',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'dup-key',
+        postedBy: 'sess-old',
+        title: 'Earlier new-session card',
+        level: 'normal',
+        yourLevel: 'high',
+        movedToTopAt: now - 500,
+        grants: [{ to: 's', states: ['closed'] }],
+        session: 'sess-old',
+        state: 'needs-you',
+        createdAt: now - 5000,
+        stateSince: now - 5000,
+        press: { action: 'go', step: 'waiting', answers: {}, try: 1 },
+        actions: [
+          {
+            id: 'go',
+            label: 'Go',
+            style: 'danger',
+            confirm: 'Sure?',
+            in: ['needs-you'],
+            then: { done: { state: 'closed' } },
+            lets: ['closed'],
+            run: { type: 'new-session', task: 'Run it', workspace: '/ws/a' }
+          }
+        ]
+      },
+      {
+        id: 'c6',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'dup-key',
+        postedBy: 'sess-new',
+        title: 'Newer new-session card',
+        level: 'high',
+        state: 'needs-you',
+        createdAt: now - 1000,
+        stateSince: now - 1000,
+        actions: [{ id: 'go', label: 'Go', run: { type: 'new-session', task: 'Run newer' } }]
+      },
+      {
+        id: 'c7',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'done-recent',
+        postedBy: 'sess-1',
+        title: 'Recent dismissed card',
+        level: 'normal',
+        state: 'closed',
+        createdAt: now - 2 * DAY,
+        stateSince: now - 2 * DAY,
+        closedAt: now - 2 * DAY,
+        closedBy: 'you',
+        actions: []
+      },
+      {
+        id: 'c8',
+        source: 'koloft',
+        sourceName: 'Koloft',
+        key: 'done-expired',
+        postedBy: 'sess-1',
+        title: 'Expired closed card',
+        level: 'normal',
+        state: 'closed',
+        createdAt: now - 10 * DAY,
+        stateSince: now - 10 * DAY,
+        closedAt: now - (DONE_KEPT_MS + 1000),
+        closedBy: 'you',
+        actions: []
+      }
+    ]
 
-  it('the badge counts cards that need you, but not low ones', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft' }, question)
-    inbox.add({ source: 'koloft' }, { ...question, key: 'fyi', level: 'low' })
-    expect(inboxCounts(inbox.all(), Date.now())).toMatchObject({ badge: 1, high: 1 })
-  })
+    const v2 = migrateV1ToV2(v1Cards, now)
+    expect(v2.version).toBe(INBOX_FILE_VERSION)
+    expect(v2.cards.map((c) => c.id)).toEqual(['c4', 'c5', 'c6', 'c7'])
 
-  it('priority order puts high first, then the oldest', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft' }, { ...question, key: 'n', level: 'normal', happenedAt: 1 })
-    inbox.add({ source: 'koloft' }, { ...question, key: 'h', level: 'high', happenedAt: 5 })
-    inbox.add({ source: 'koloft' }, { ...question, key: 'h0', level: 'high', happenedAt: 2 })
-    expect(cardsIn(inbox.all(), 'needs-you', {}, Date.now()).map((c) => c.key)).toEqual([
-      'h0',
-      'h',
-      'n'
+    const migrated = v2.cards.find((c) => c.id === 'c4')!
+    expect(migrated).toMatchObject({
+      state: 'closed',
+      status: 'Closed on update',
+      outcome: 'migrated',
+      closedBy: 'inbox',
+      actions: []
+    })
+
+    const earlier = v2.cards.find((c) => c.id === 'c5')!
+    const newer = v2.cards.find((c) => c.id === 'c6')!
+    expect(newer.key).toBe('dup-key')
+    expect(earlier.key).toBe('dup-key~c5')
+    expect(earlier.press).toBeNull()
+    expect(earlier.actions[0]).toEqual({
+      id: 'go',
+      label: 'Go',
+      style: 'normal',
+      run: { type: 'new-session', task: 'Run it', workspace: '/ws/a' }
+    })
+    expect('yourLevel' in earlier).toBe(false)
+    expect('movedToTopAt' in earlier).toBe(false)
+    expect('postedBy' in earlier).toBe(false)
+    expect('grants' in earlier).toBe(false)
+
+    const recentDone = v2.cards.find((c) => c.id === 'c7')!
+    expect(recentDone.outcome).toBe('dismissed')
+
+    expect(v2.settled.map((r) => [r.key, r.outcome])).toEqual([
+      ['pr-session-btn', 'migrated'],
+      ['done-recent', 'dismissed']
     ])
-  })
-
-  it('the only button of a card, taking one pick-one question, is pressed by picking an option', () => {
-    const inbox = new Inbox(makeHost())
-    inbox.register({ id: 'koloft', name: 'Koloft' })
-    inbox.add({ source: 'koloft' }, question)
-    expect(pickToPress(inbox.all()[0])?.action.id).toBe('answer')
   })
 })
