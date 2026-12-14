@@ -14,6 +14,7 @@ import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/
 import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
+import { runtimePluginsWithTestConnector } from './connectors/testConnector'
 
 export type WriteSudoShims = (shimDir: string) => void
 
@@ -113,7 +114,9 @@ fi
 exit "$code"
 `
 
-export function buildSharedFolderAgentShim(plugins: readonly PluginManifest[] = PLUGINS): string {
+export function buildSharedFolderAgentShim(
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
+): string {
   return `${HEAD}
 if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || [ -z "$KOLOFT_PID" ] || ! kill -0 "$KOLOFT_PID" 2>/dev/null; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
@@ -128,7 +131,9 @@ ${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins))}`
 export const SHARED_FOLDER_AGENT_SHIM = buildSharedFolderAgentShim()
 
 // ADR-0052
-export function buildRemoteAgentShim(plugins: readonly PluginManifest[] = PLUGINS): string {
+export function buildRemoteAgentShim(
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
+): string {
   return `${HEAD}
 if [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session." >&2
@@ -168,7 +173,7 @@ export function folderAgentShim(
   requestDir: string,
   guide: string,
   cannotWriteTheRequest: string,
-  plugins: readonly PluginManifest[] = PLUGINS
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
 case "\${1:-help}" in help|--help) cat ${shq(guide)}; exit 0 ;; esac
@@ -189,7 +194,7 @@ export function writeAgentShim(
   cannotWriteTheRequest: string,
   writeSudoShims: WriteSudoShims,
   rules?: string,
-  plugins: readonly PluginManifest[] = PLUGINS
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): void {
   const guide = path.join(shimDir, 'koloft-guide.txt')
   fs.writeFileSync(guide, agentGuide(rules) + '\n')

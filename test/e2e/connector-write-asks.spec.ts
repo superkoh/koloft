@@ -1,0 +1,437 @@
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Locator, Page } from '@playwright/test'
+import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
+import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { startIn } from './helpers/instructions'
+import {
+  centerTerm,
+  runIn,
+  startSessionIn,
+  terminalText,
+  waitBooted,
+  waitConductorStarted,
+  wsRows
+} from './helpers/p1'
+import {
+  OTHER_AGENTS_ON_THE_MACHINE,
+  REMOTE_WS_NAME,
+  addRemoteWorkspace,
+  killFakeRemote,
+  launchWithRemote,
+  machineHome,
+  remoteKey,
+  sshCommands
+} from './helpers/remote'
+import { startFakeDiscord, type FakeDiscord, type FakePost } from './helpers/fakeDiscord'
+import { WRITE_DECLINED_REFUSAL, type ConnectorStoreFile } from '../../src/core/connector'
+import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
+import {
+  WRITE_ALLOWED,
+  WRITE_BODY_PREVIEW_LIMIT,
+  WRITE_DECLINED_ON_THE_COMPUTER,
+  WRITE_STOPPED_WAITING
+} from '../../src/plugins/discord/main/writeCards'
+
+test.setTimeout(240_000)
+test.afterEach(({ env }) => killFakeRemote(env))
+
+const OWNER = { id: '555', username: 'letian' }
+const CHANNEL = '222'
+const ACCOUNT_ID = 'test-acc-1'
+const ACCOUNT_LABEL = 'work@acme.com'
+const ASK_APPEARS_MS = 20_000
+const STARTS_AND_ANSWERS_MS = 90_000
+const NO_CARD_WINDOW_MS = 3000
+
+interface SentRecord {
+  connectorId: string
+  accountId: string
+  accountLabel: string
+  workspaceKey: string
+  target: string
+  body: string
+  attachments: string[]
+  at: number
+}
+
+function seedConnectorStore(env: E2EEnv, workspaceKeys: string[]): string {
+  const logFile = path.join(env.home, 'test-connector-sent.jsonl')
+  const store: ConnectorStoreFile = {
+    version: 1,
+    accounts: [
+      {
+        id: ACCOUNT_ID,
+        connectorId: TEST_CONNECTOR_ID,
+        identityKey: ACCOUNT_LABEL,
+        label: ACCOUNT_LABEL,
+        isDefault: true,
+        status: 'ok',
+        offline: false,
+        authEpoch: 1,
+        createdAt: 1,
+        updatedAt: 1
+      }
+    ],
+    bindings: Object.fromEntries(
+      workspaceKeys.map((ws) => [
+        ws.startsWith('ssh://') ? ws : fs.realpathSync(ws),
+        { [TEST_CONNECTOR_ID]: ACCOUNT_ID }
+      ])
+    )
+  }
+  fs.mkdirSync(env.userData, { recursive: true })
+  fs.writeFileSync(path.join(env.userData, 'connectors.json'), JSON.stringify(store, null, 2))
+  env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+  env.launchEnv.KOLOFT_TEST_CONNECTOR_LOG = logFile
+  return logFile
+}
+
+function sentRecords(logFile: string): SentRecord[] {
+  if (!fs.existsSync(logFile)) return []
+  return fs
+    .readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as SentRecord)
+}
+
+const writeDialogs = (page: Page): Locator =>
+  page.getByRole('dialog', { name: 'Confirm external write: Test Service' })
+
+const tabIdOf = async (page: Page, wsName: string): Promise<string> =>
+  (await wsRows(page, wsName).first().getAttribute('data-tab-id'))!
+
+function waitingRemoteShim(env: E2EEnv, marker: string): { pid: number; file: string } {
+  const dir = path.join(machineHome(env), '.koloft', 'hook-sessions')
+  for (const name of fs.readdirSync(dir)) {
+    if (!/^req-.+\.json$/.test(name)) continue
+    const file = path.join(dir, name)
+    const req = JSON.parse(fs.readFileSync(file, 'utf8')) as { argv: string[]; pid: number }
+    if (req.argv.join(' ').includes(marker)) return { pid: req.pid, file }
+  }
+  throw new Error(`no remote shim waiting with: ${marker}`)
+}
+
+function stopRemoteShim(env: E2EEnv, pid: number, signal: NodeJS.Signals): void {
+  const cmd = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
+  // PLATFORM§3
+  expect(cmd.stdout).toContain(env.home)
+  process.kill(pid, signal)
+}
+
+function seedDiscordBinding(env: E2EEnv): void {
+  seedSettings(env, {
+    hintsOff: true,
+    skipPermissions: true,
+    assist: { backend: 'claude' },
+    discord: {
+      userId: OWNER.id,
+      userName: OWNER.username,
+      channel: { guildId: '111', channelId: CHANNEL, name: 'koloft-all' }
+    }
+  })
+}
+
+const discordCardsFor = (fake: FakeDiscord, needle: string): FakePost[] =>
+  fake.posted.filter((p) => p.channelId === CHANNEL && p.content.includes(needle))
+
+async function waitDiscordCard(fake: FakeDiscord, needle: string): Promise<FakePost> {
+  await expect
+    .poll(() => discordCardsFor(fake, needle).length, { timeout: STARTS_AND_ANSWERS_MS })
+    .toBe(1)
+  return discordCardsFor(fake, needle)[0]
+}
+
+const cardEditText = (fake: FakeDiscord, card: FakePost): string =>
+  fake.edits
+    .filter((e) => e.id === card.id)
+    .map((e) => e.content)
+    .join('\n')
+
+async function expectCardEnded(fake: FakeDiscord, card: FakePost, footer: string): Promise<void> {
+  await expect.poll(() => cardEditText(fake, card)).toContain(`-# ${footer}`)
+  expect(fake.edits.filter((e) => e.id === card.id).at(-1)?.buttons ?? []).toEqual([])
+}
+
+function pressCard(fake: FakeDiscord, card: FakePost, label: string): void {
+  fake.press(
+    OWNER,
+    card.buttons!.find((b) => b.label === label)!,
+    card.channelId
+  )
+}
+
+test.describe('connector external-write confirmations (WriteAsks)', () => {
+  test('enforces desktop confirmation even with skipPermissions on: expands long body, lists attachments, declines with refusal text, allows and logs, surfaces execution failures, and handles concurrent asks independently', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true, skipPermissions: true })
+    const logFile = seedConnectorStore(env, [env.workspaces.a])
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const tab = await tabIdOf(page, 'ws-a')
+      const row = wsRows(page, 'ws-a').and(page.locator(`[data-tab-id="${tab}"]`))
+
+      await runIn(page, centerTerm(page), '/koloft test-connector read')
+      await expect.poll(() => terminalText(page, tab)).toContain(`Read as ${ACCOUNT_LABEL}`)
+      await expect(writeDialogs(page)).toHaveCount(0)
+
+      const tailMarker = 'LONG_BODY_TAIL_MARKER'
+      const longBody = `${'hello '.repeat(75)}${tailMarker}`
+      await runIn(
+        page,
+        centerTerm(page),
+        `/koloft test-connector send bob@partner.com --attach q4.pdf --attach notes.txt -- ${longBody}`
+      )
+
+      const dlg = writeDialogs(page).first()
+      await expect(dlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+      await expect(row).toHaveClass(/\bst-approval\b/)
+      await expect
+        .poll(async () => (await osOutlets(app)).notifications.map((n) => n.body))
+        .toContain('waiting for your approval · ws-a')
+
+      await expect(dlg).toContainText('Test Service')
+      await expect(dlg).toContainText(ACCOUNT_LABEL)
+      await expect(dlg).toContainText('bob@partner.com')
+      await expect(dlg).toContainText('q4.pdf')
+      await expect(dlg).toContainText('notes.txt')
+      await expect(dlg).not.toContainText(tailMarker)
+
+      await dlg.getByRole('button', { name: 'Show full text' }).click()
+      await expect(dlg).toContainText(tailMarker)
+
+      await dlg.getByRole('button', { name: 'Decline' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expect(row).not.toHaveClass(/\bst-approval\b/)
+      await expect.poll(() => terminalText(page, tab)).toContain(WRITE_DECLINED_REFUSAL)
+      expect(sentRecords(logFile)).toEqual([])
+
+      await runIn(page, centerTerm(page), '/koloft test-connector send bob@partner.com -- Ship it')
+      await expect(dlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+      await dlg.getByRole('button', { name: 'Allow' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expect.poll(() => sentRecords(logFile).length).toBe(1)
+      expect(sentRecords(logFile)[0]).toMatchObject({
+        accountLabel: ACCOUNT_LABEL,
+        target: 'bob@partner.com',
+        body: 'Ship it'
+      })
+      await expect.poll(() => terminalText(page, tab)).toContain('Sent to bob@partner.com')
+
+      await runIn(
+        page,
+        centerTerm(page),
+        '/koloft test-connector send bob@partner.com --fail 429-rate-limited -- Retry later'
+      )
+      await expect(dlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+      await dlg.getByRole('button', { name: 'Allow' }).click()
+      await expect(dlg.getByRole('alert')).toContainText('429-rate-limited')
+      await expect.poll(() => terminalText(page, tab)).toContain('429-rate-limited')
+      await dlg.getByRole('button', { name: 'Dismiss' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+
+      await runIn(
+        page,
+        centerTerm(page),
+        '/sh koloft test-connector send first@acme.com -- One & koloft test-connector send second@acme.com -- Two & wait'
+      )
+      await expect(writeDialogs(page)).toHaveCount(2, { timeout: ASK_APPEARS_MS })
+      const firstCard = writeDialogs(page).filter({ hasText: 'first@acme.com' })
+      const secondCard = writeDialogs(page).filter({ hasText: 'second@acme.com' })
+      await expect(firstCard).toBeVisible()
+      await expect(secondCard).toBeVisible()
+
+      await firstCard.getByRole('button', { name: 'Decline' }).click()
+      await expect(writeDialogs(page)).toHaveCount(1)
+      await expect(secondCard).toBeVisible()
+      await expect(row).toHaveClass(/\bst-approval\b/)
+
+      await secondCard.getByRole('button', { name: 'Allow' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expect(row).not.toHaveClass(/\bst-approval\b/)
+      await expect.poll(() => sentRecords(logFile).length).toBe(2)
+      expect(sentRecords(logFile)[1].target).toBe('second@acme.com')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('works across Codex and Antigravity locally and over remote SSH, cancelling automatically when a remote caller disconnects', async ({
+    env
+  }) => {
+    test.setTimeout(360_000)
+    seedSettings(env, { hintsOff: true, skipPermissions: true })
+    installCodex(env)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
+    const logFile = seedConnectorStore(env, [env.workspaces.a, remoteKey(env)])
+
+    const { app, page } = await launchWithRemote(env)
+    try {
+      for (const backend of ['codex', 'agy'] as const) {
+        await startIn(page, 'ws-a', backend)
+        await runIn(
+          page,
+          centerTerm(page),
+          `/koloft test-connector send ${backend}@local.test -- From ${backend}`
+        )
+        const dlg = writeDialogs(page).first()
+        await expect(dlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+        await dlg.getByRole('button', { name: 'Allow' }).click()
+        await expect(writeDialogs(page)).toHaveCount(0)
+        await expect
+          .poll(() => sentRecords(logFile).some((r) => r.target === `${backend}@local.test`))
+          .toBe(true)
+      }
+
+      await addRemoteWorkspace(page, env)
+      const remoteTab = await startIn(page, REMOTE_WS_NAME, 'claude')
+      const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
+        page.locator(`[data-tab-id="${remoteTab}"]`)
+      )
+      await runIn(
+        page,
+        centerTerm(page),
+        '/koloft test-connector send remote@partner.test -- Remote hello'
+      )
+      const remoteDlg = writeDialogs(page).first()
+      await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+      await expect(remoteRow).toHaveClass(/\bst-approval\b/)
+      await remoteDlg.getByRole('button', { name: 'Allow' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expect
+        .poll(() => sentRecords(logFile).some((r) => r.target === 'remote@partner.test'))
+        .toBe(true)
+
+      const countBeforeDisconnect = sentRecords(logFile).length
+      const callerChecksBefore = sshCommands(env, 'end').filter((c) =>
+        c.includes('ps -o args=')
+      ).length
+      await runIn(
+        page,
+        centerTerm(page),
+        '/koloft test-connector send dropped@partner.test -- Never send this'
+      )
+      await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+      const shim = waitingRemoteShim(env, 'dropped@partner.test')
+      await expect
+        .poll(() => sshCommands(env, 'end').filter((c) => c.includes('ps -o args=')).length)
+        .toBeGreaterThan(callerChecksBefore)
+
+      stopRemoteShim(env, shim.pid, 'SIGTERM')
+      await expect(writeDialogs(page)).toHaveCount(0, { timeout: ASK_APPEARS_MS })
+      await expect(remoteRow).not.toHaveClass(/\bst-approval\b/)
+      expect(sentRecords(logFile).length).toBe(countBeforeDisconnect)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('posts Discord approval cards when away, syncs Allow/Decline/failures/timeouts in both directions, and keeps key fields intact when truncating long bodies', async ({
+    env
+  }) => {
+    seedDiscordBinding(env)
+    const logFile = seedConnectorStore(env, [env.workspaces.a])
+    const presenceFile = path.join(env.home, 'presence.txt')
+    fs.writeFileSync(presenceFile, 'active')
+    env.launchEnv.KOLOFT_TEST_PRESENCE_FILE = presenceFile
+    env.launchEnv.KOLOFT_CONNECTOR_WRITE_ASK_MS = '60000'
+
+    const fake = await startFakeDiscord(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => fake.identifies).toBe(1)
+      await waitConductorStarted(env, STARTS_AND_ANSWERS_MS)
+      await startSessionIn(page, 'ws-a')
+
+      const longBody = 'z'.repeat(WRITE_BODY_PREVIEW_LIMIT + 120)
+      await runIn(
+        page,
+        centerTerm(page),
+        `/koloft test-connector send phone@partner.com --attach spec.pdf -- ${longBody}`
+      )
+      await expect(writeDialogs(page)).toHaveCount(1, { timeout: ASK_APPEARS_MS })
+      await page.waitForTimeout(NO_CARD_WINDOW_MS)
+      expect(discordCardsFor(fake, 'phone@partner.com')).toEqual([])
+
+      fs.writeFileSync(presenceFile, 'idle')
+      const phoneCard = await waitDiscordCard(fake, 'phone@partner.com')
+      expect(phoneCard.content).toContain(`**Account:** ${ACCOUNT_LABEL}`)
+      expect(phoneCard.content).toContain('**Target:** phone@partner.com')
+      expect(phoneCard.content).toContain('**Attachments:** spec.pdf')
+      expect(phoneCard.content).toContain('truncated — 120 more characters')
+
+      pressCard(fake, phoneCard, 'Allow')
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expectCardEnded(fake, phoneCard, WRITE_ALLOWED)
+      await expect.poll(() => sentRecords(logFile).length).toBe(1)
+      expect(sentRecords(logFile)[0].target).toBe('phone@partner.com')
+
+      await runIn(
+        page,
+        centerTerm(page),
+        '/koloft test-connector send desktop-decline@partner.com -- Stop here'
+      )
+      const declineCard = await waitDiscordCard(fake, 'desktop-decline@partner.com')
+      await writeDialogs(page).first().getByRole('button', { name: 'Decline' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expectCardEnded(fake, declineCard, WRITE_DECLINED_ON_THE_COMPUTER)
+      expect(sentRecords(logFile).length).toBe(1)
+
+      await runIn(
+        page,
+        centerTerm(page),
+        '/koloft test-connector send fail@partner.com --fail 503-upstream -- Fail on phone'
+      )
+      const failCard = await waitDiscordCard(fake, 'fail@partner.com')
+      pressCard(fake, failCard, 'Allow')
+      await expectCardEnded(fake, failCard, '⚠ Failed: 503-upstream')
+      await expect(writeDialogs(page).first().getByRole('alert')).toContainText('503-upstream')
+      await writeDialogs(page).first().getByRole('button', { name: 'Dismiss' }).click()
+      await expect(writeDialogs(page)).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
+  test('times out and removes buttons on both desktop and Discord without executing the write', async ({
+    env
+  }) => {
+    seedDiscordBinding(env)
+    const logFile = seedConnectorStore(env, [env.workspaces.a])
+    env.launchEnv.KOLOFT_CONNECTOR_WRITE_ASK_MS = '6000'
+
+    const fake = await startFakeDiscord(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => fake.identifies).toBe(1)
+      await waitConductorStarted(env, STARTS_AND_ANSWERS_MS)
+      await startSessionIn(page, 'ws-a')
+
+      await runIn(
+        page,
+        centerTerm(page),
+        '/koloft test-connector send nobody@partner.com -- Wait until timeout'
+      )
+      const card = await waitDiscordCard(fake, 'nobody@partner.com')
+      await expectCardEnded(fake, card, WRITE_STOPPED_WAITING)
+      await expect(writeDialogs(page)).toHaveCount(0)
+      expect(sentRecords(logFile)).toEqual([])
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+})

@@ -115,8 +115,20 @@ import {
 import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
 import { machinePackageFiles } from './remote/machinePackageFiles'
+import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
-import { ConnectorAccountStore } from './connectors'
+import {
+  ConnectorAccountStore,
+  ConnectorCommandRouter,
+  ConnectorRegistry,
+  ConnectorSecretStore,
+  TEST_CONNECTOR_ID,
+  TEST_CONNECTOR_VERB,
+  WriteAsks,
+  createTestConnectorDefinition,
+  runtimePluginsWithTestConnector,
+  testConnectorEnabled
+} from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
@@ -939,6 +951,7 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
     runtime.statusOf(tabId) === 'approval' ||
     asksForASecret(tabId) ||
     !!instructionAsks?.asking(tabId) ||
+    !!connectorWriteAsks?.asking(tabId) ||
     tabsWithAPageWaiting.has(tabId)
   )
 }
@@ -949,7 +962,7 @@ function followItsAsk(tabId: string): void {
     true,
     {
       ...attentionSubjectOf(tabId),
-      asked: askingOf(tabId),
+      asked: askingOf(tabId) ?? connectorWriteAsks?.summaryOf(tabId),
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
@@ -978,6 +991,7 @@ function sleepsWithItsQuestion(tabId: string): boolean {
     askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
+    !connectorWriteAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
   )
 }
@@ -1431,6 +1445,10 @@ type LaunchResult = Awaited<ReturnType<CronRunnerDeps['launch']>>
 type RunLeftovers = Awaited<ReturnType<CronRunnerDeps['runLeftovers']>>
 let cronRunner: ReturnType<typeof buildCronRunner> | null = null
 let connectorAccounts: ConnectorAccountStore | null = null
+let connectorRegistry: ConnectorRegistry | null = null
+let connectorSecrets: ConnectorSecretStore | null = null
+let connectorWriteAsks: WriteAsks | null = null
+let connectorRouter: ConnectorCommandRouter | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 let butler: Butler | null = null
@@ -1442,6 +1460,7 @@ let sessionAsks: ReturnType<typeof buildSessionAsks> | null = null
 let awayRooms: ReturnType<typeof buildAwayRooms> | null = null
 let rooms: ReturnType<typeof buildRooms> | null = null
 let instructionCards: ReturnType<typeof buildInstructionCards> | null = null
+let writeCards: ReturnType<typeof buildWriteCards> | null = null
 type SecretAsks = ReturnType<typeof buildSecretAsks>
 type OwnerAsk = Parameters<SecretAsks['ask']>[0]
 type SecretAnswer = Awaited<ReturnType<SecretAsks['ask']>>
@@ -1714,7 +1733,8 @@ function notesFileOfScope(scope: string): string | undefined {
     : undefined
 }
 
-const commands = new Commands(PLUGINS)
+const runtimePlugins = runtimePluginsWithTestConnector(PLUGINS)
+const commands = new Commands(runtimePlugins)
 
 const workbenchCommands: PluginStartDeps['workbench']['commands'] = {
   open: async (tabId, target, view) => {
@@ -2807,6 +2827,7 @@ app.whenReady().then(() => {
       ...(unexpected ? { unexpected } : {})
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
+    connectorWriteAsks?.forget(e.id)
     tabLifecycle.emit('exit', exit)
     if (!restarting) {
       earlierTabIds.delete(e.id)
@@ -3150,6 +3171,32 @@ app.whenReady().then(() => {
     told: (text) => sendToRenderer(CH.toast.show, text)
   })
   instructionAsks = instructions
+  const writeAsksNow = new WriteAsks({
+    show: (asks) => sendToRenderer(CH.writeAsks.asks, asks),
+    owner: ownerWaits,
+    waitMs: () => cronTestMs('KOLOFT_CONNECTOR_WRITE_ASK_MS', CONNECTOR_WRITE_ASK_WAIT_MS),
+    nameOf: (caller) =>
+      isButlerNow(caller.tabId)
+        ? butlerNameNow()
+        : (sidebarTitle(caller.session) ?? BACKEND_LABEL[caller.session.backendId])
+  })
+  connectorWriteAsks = writeAsksNow
+  connectorRegistry = new ConnectorRegistry(runtimePlugins)
+  connectorSecrets = new ConnectorSecretStore()
+  connectorRouter = new ConnectorCommandRouter({
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    isButler: (caller) => isButlerNow(caller.tabId),
+    workspaceOfTab: pinnedWorkspaceOfTab,
+    confirmExternalWrite: writeAsksNow.confirm
+  })
+  if (testConnectorEnabled()) {
+    connectorRegistry.register(createTestConnectorDefinition(process.env.KOLOFT_TEST_CONNECTOR_LOG))
+    commands.register({
+      [TEST_CONNECTOR_VERB]: connectorRouter.createVerb(TEST_CONNECTOR_ID)
+    })
+  }
   const link = buildDiscordLink({
     lockFile: path.join(userData, 'discord.lock'),
     pidAlive,
@@ -3225,24 +3272,37 @@ app.whenReady().then(() => {
   })
   secrets.listen(cards)
   secretAsks = secrets
+  const placeTabAskCard = async (
+    tabId: string,
+    card: Parameters<Parameters<typeof buildInstructionCards>[0]['place']>[1]
+  ) => {
+    const channelId = roomOfTab(tabId) ?? bindingNow.channel()?.channelId
+    if (!channelId) return undefined
+    const name =
+      butlerSide(tabId) || roomOfTab(tabId)
+        ? (discordRelay?.askerName(tabId) ?? butlerNameNow())
+        : await secretAskerName(tabId)
+    const messageId = (await link.card(channelId, card(name))).at(-1)
+    return messageId ? { channelId, messageId, name } : undefined
+  }
   const instructionCardsNow = buildInstructionCards({
     asks: instructions,
     owner: () => bindingNow.owner(),
-    place: async (tabId, card) => {
-      const channelId = roomOfTab(tabId) ?? bindingNow.channel()?.channelId
-      if (!channelId) return undefined
-      const name =
-        butlerSide(tabId) || roomOfTab(tabId)
-          ? (discordRelay?.askerName(tabId) ?? butlerNameNow())
-          : await secretAskerName(tabId)
-      const messageId = (await link.card(channelId, card(name))).at(-1)
-      return messageId ? { channelId, messageId, name } : undefined
-    },
+    place: placeTabAskCard,
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card),
     respond: (i, body) => link.respond(i, body)
   })
   instructions.listen(instructionCardsNow)
   instructionCards = instructionCardsNow
+  const writeCardsNow = buildWriteCards({
+    asks: writeAsksNow,
+    owner: () => bindingNow.owner(),
+    place: placeTabAskCard,
+    edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card),
+    respond: (i, body) => link.respond(i, body)
+  })
+  writeAsksNow.listen(writeCardsNow)
+  writeCards = writeCardsNow
   buildInteractions({
     owner: () => bindingNow.owner(),
     submit: (i) => cards.submit(i),
@@ -3283,7 +3343,14 @@ app.whenReady().then(() => {
     asksInItsOwnDialog: (tabId) => runtime.statusOf(tabId) === 'approval',
     askCardOnDiscord: (tabId) => {
       if (runtime.statusOf(tabId) === 'approval') return undefined
-      return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
+      const states = [
+        asksForASecret(tabId) ? cards.onDiscord(tabId) : undefined,
+        writeAsksNow.asking(tabId) ? writeCardsNow.onDiscord(tabId) : undefined,
+        instructionAsks?.asking(tabId) ? instructionCardsNow.onDiscord(tabId) : undefined
+      ]
+      if (states.includes('posted')) return 'posted'
+      if (states.includes('posting')) return 'posting'
+      return undefined
     },
     nameOf: (mark) => sessionOfTab(mark.tabId)?.title ?? mark.title ?? 'A session',
     now: Date.now,
@@ -3495,6 +3562,7 @@ app.whenReady().then(() => {
     awayRooms?.marked()
     discordRelay?.checkHeld()
     instructionCards?.checkHeld()
+    writeCards?.checkHeld()
   })
   powerMonitor.on('resume', () => void freshness?.sweep({ host: null }))
   // PLATFORM§3
@@ -4897,12 +4965,23 @@ function registerIpc(): void {
     webPages.tabMoved(oldTabId, newTabId)
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
+    connectorWriteAsks?.rehome(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
       carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
       carriedAgentStart.delete(oldTabId)
       markAttached(oldTabId, false)
     }
+  })
+
+  ipcMain.handle(CH.writeAsks.list, () => connectorWriteAsks?.views() ?? [])
+  ipcMain.on(CH.writeAsks.answer, (_e, id: unknown, allowed: unknown) => {
+    if (typeof id === 'string' && typeof allowed === 'boolean') {
+      connectorWriteAsks?.answer(id, allowed, 'computer')
+    }
+  })
+  ipcMain.on(CH.writeAsks.dismiss, (_e, id: unknown) => {
+    if (typeof id === 'string') connectorWriteAsks?.dismiss(id)
   })
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
@@ -5676,6 +5755,7 @@ const {
   buildAskButtons,
   buildSecretCards,
   buildInstructionCards,
+  buildWriteCards,
   buildInteractions,
   buildDiscordRelay,
   discordOn,

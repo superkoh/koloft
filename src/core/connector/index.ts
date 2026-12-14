@@ -11,6 +11,18 @@ export {
   type ConnectorStoreFile,
   type WriteConfirmationPreview
 } from './types'
+export {
+  WRITE_ALLOW_LABEL,
+  WRITE_DECLINE_LABEL,
+  WRITE_DISMISS_LABEL,
+  WRITE_NOTHING_SENT_NOTE,
+  type WriteAsk,
+  type WriteAskAnsweredAt,
+  type WriteAskEnd,
+  type WriteAskListener,
+  type WriteAskPhase,
+  type WriteAskView
+} from './writeAsks'
 export { UNTRUSTED_OUTPUT_NOTICE, wrapUntrustedOutput } from './untrusted'
 export {
   BUTLER_ONLY_ACCOUNTS_REFUSAL,

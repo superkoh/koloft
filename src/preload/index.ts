@@ -22,6 +22,7 @@ import type {
   UpdateCheckResult,
   WorkspaceRows
 } from '@shared/types'
+import type { WriteAskView } from '@core/connector'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -365,6 +366,16 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.webgl.repair, handler)
       return () => ipcRenderer.removeListener(CH.webgl.repair, handler)
     }
+  },
+  writeAsks: {
+    list: () => ipcRenderer.invoke(CH.writeAsks.list),
+    onAsks: (cb) => {
+      const handler = (_e: unknown, asks: WriteAskView[]): void => cb(asks)
+      ipcRenderer.on(CH.writeAsks.asks, handler)
+      return () => ipcRenderer.removeListener(CH.writeAsks.asks, handler)
+    },
+    answer: (id, allowed) => ipcRenderer.send(CH.writeAsks.answer, id, allowed),
+    dismiss: (id) => ipcRenderer.send(CH.writeAsks.dismiss, id)
   }
 }
 
