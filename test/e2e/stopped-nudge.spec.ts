@@ -1407,16 +1407,7 @@ test.describe(() => {
       await typeInto(page, tabB, '\x1b')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
       const beforeQuiet = timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking')
-      await expect
-        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
-          timeout: A_NUDGE_ARRIVES_WITHIN_MS
-        })
-        .toBeGreaterThanOrEqual(beforeWait + 1)
-      await expect
-        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
-          timeout: A_NUDGE_ARRIVES_WITHIN_MS
-        })
-        .toBe(beforeQuiet + 1)
+      await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionA, beforeWait, beforeQuiet)
 
       await typeInto(page, tabB, '/hold\r')
       await expect(rowByTab(page, tabB)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
@@ -1482,16 +1473,7 @@ test.describe(() => {
 
       await expect.poll(() => savedAsleep(env, sessionB), { timeout: 60_000 }).toBe(true)
       expect(savedAsleep(env, sessionA)).toBe(false)
-      await expect
-        .poll(() => timesNoted(env, sessionA, 'told to ask the owner'), {
-          timeout: A_NUDGE_ARRIVES_WITHIN_MS
-        })
-        .toBeGreaterThanOrEqual(beforeWait + 1)
-      await expect
-        .poll(() => timesNoted(env, sessionA, 'not told: it-answered-a-nudge-without-asking'), {
-          timeout: A_NUDGE_ARRIVES_WITHIN_MS
-        })
-        .toBe(beforeQuiet + 1)
+      await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionA, beforeWait, beforeQuiet)
 
       const asksFile = path.join(env.home, 'fake-claude-asks-when-koloft-speaks')
       fs.writeFileSync(asksFile, '/hold')
@@ -1913,7 +1895,7 @@ test.describe(() => {
     })
 
   for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
-    test(`a session that messaged a ${kindName(kind)} session while it worked stops waiting once Esc ends that session's turn without a normal turn end, and is not held again when that session later works`, async ({
+    test(`a session that messaged a ${kindName(kind)} session while it worked stops waiting once Esc cuts that session's turn short, and is not held again when that session later works`, async ({
       env
     }) => {
       nudgesAfter(env)
