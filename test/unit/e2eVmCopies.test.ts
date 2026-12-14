@@ -2,12 +2,18 @@ import { describe, it, expect } from 'vitest'
 // @ts-expect-error
 import * as untyped from '../../scripts/e2e/vm.mjs'
 
-const { copiesOfGoneWorktrees } = untyped as {
+const { copiesOfGoneWorktrees, idleCopiesOfOtherWorktrees } = untyped as {
   copiesOfGoneWorktrees: (input: {
     folder: string
     listed: string
     inUse: string
     existsHere: (p: string) => boolean
+  }) => string[]
+  idleCopiesOfOtherWorktrees: (input: {
+    folder: string
+    oldestFirst: string
+    inUse: string
+    own: string
   }) => string[]
 }
 
@@ -42,5 +48,31 @@ describe('which copies in the test VM are removed before a copy', () => {
   it('does not take a copy whose name starts another one for that one in use', () => {
     expect(picked(['issue-1', 'issue-14'], [`n${FOLDER}/issue-14`])).toEqual([`${FOLDER}/issue-1`])
     expect(picked(['issue-1', 'issue-14'], [`n${FOLDER}/issue-1`])).toEqual([`${FOLDER}/issue-14`])
+  })
+})
+
+describe('which copies in the test VM are removed when it has too little room', () => {
+  const own = `${FOLDER}/mine`
+  const idle = (oldestFirst: string[], inUse: string[]): string[] =>
+    idleCopiesOfOtherWorktrees({
+      folder: FOLDER,
+      oldestFirst: oldestFirst.join('\n') + '\n',
+      inUse: inUse.join('\n'),
+      own
+    })
+
+  it('offers the copies of worktrees still on this Mac, least recently run first', () => {
+    expect(idle(['kept', 'b', 'a'], [])).toEqual([`${FOLDER}/kept`, `${FOLDER}/b`, `${FOLDER}/a`])
+  })
+
+  it('never offers the copy this run is about to use', () => {
+    expect(idle(['a', 'mine', 'b'], [])).toEqual([`${FOLDER}/a`, `${FOLDER}/b`])
+  })
+
+  it('never offers a copy a process in the VM uses, even one whose name starts another', () => {
+    expect(idle(['issue-1', 'issue-14'], [`n${FOLDER}/issue-14`])).toEqual([`${FOLDER}/issue-1`])
+    expect(idle(['issue-1', 'issue-14'], [`${FOLDER}/issue-1/node_modules/.bin/x`])).toEqual([
+      `${FOLDER}/issue-14`
+    ])
   })
 })

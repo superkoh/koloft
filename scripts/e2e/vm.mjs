@@ -259,33 +259,54 @@ function rsync(from, to) {
   )
 }
 
-export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
-  const usedBy = (copy) =>
-    new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(inUse)
-  return listed
+const unusedIn = (inUse) => (copy) =>
+  !new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(inUse)
+
+const copiesIn = (folder, listed) =>
+  listed
     .split('\n')
     .filter(Boolean)
     .map((name) => path.join(folder, name))
-    .filter((copy) => !existsHere(copy) && !usedBy(copy))
+
+export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
+  return copiesIn(folder, listed)
+    .filter(unusedIn(inUse))
+    .filter((copy) => !existsHere(copy))
+}
+
+export function idleCopiesOfOtherWorktrees({ folder, oldestFirst, inUse, own }) {
+  return copiesIn(folder, oldestFirst)
+    .filter(unusedIn(inUse))
+    .filter((copy) => copy !== own)
+}
+
+function copiesFolder(cwd) {
+  const { mainRoot } = worktreeOf(cwd)
+  return mainRoot ? path.join(mainRoot, WORKTREES) : null
+}
+
+function processesInVm(ip, whatIsLeft) {
+  const r = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
+    maxBuffer: PROCESS_LIST_MAX_BYTES
+  })
+  if (r.status === 0 && r.stdout.trim()) return r.stdout
+  console.log(
+    `e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${r.error?.message ?? `exit ${r.status}`})`
+  )
+  return null
 }
 
 function removeCopiesOfGoneWorktrees(ip, cwd) {
-  const { mainRoot } = worktreeOf(cwd)
-  if (!mainRoot) return
-  const folder = path.join(mainRoot, WORKTREES)
+  const folder = copiesFolder(cwd)
+  if (!folder) return
   const listed = ssh(ip, KIT, `ls -1 ${quote(folder)}`)
   if (listed.status !== 0) return
   const goneAndUnused = (inUse) =>
     copiesOfGoneWorktrees({ folder, listed: listed.stdout, inUse, existsHere: fs.existsSync })
   if (goneAndUnused('').length === 0) return
-  const inUse = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
-    maxBuffer: PROCESS_LIST_MAX_BYTES
-  })
-  if (inUse.status !== 0 || !inUse.stdout.trim())
-    return console.log(
-      `e2e: left old copies in ${VM_NAME}: could not tell which are in use (${inUse.error?.message ?? `exit ${inUse.status}`})`
-    )
-  const gone = goneAndUnused(inUse.stdout)
+  const inUse = processesInVm(ip, 'old copies')
+  if (!inUse) return
+  const gone = goneAndUnused(inUse)
   if (gone.length === 0) return
   const removed = ssh(ip, KIT, `sudo rm -rf ${gone.map(quote).join(' ')}`)
   console.log(
@@ -293,6 +314,32 @@ function removeCopiesOfGoneWorktrees(ip, cwd) {
       ? `e2e: removed from ${VM_NAME} the copies of worktrees gone from this Mac: ${gone.join(', ')}`
       : `e2e: could not remove old copies from ${VM_NAME}: ${removed.stderr.trim()}`
   )
+}
+
+function makeRoomFromIdleCopies(ip, cwd, room) {
+  const folder = copiesFolder(cwd)
+  if (!folder) return room
+  const removed = []
+  while (room && room.freeGib < room.neededGib) {
+    const listed = ssh(ip, KIT, `ls -1tr ${quote(folder)}`)
+    if (listed.status !== 0) break
+    const inUse = processesInVm(ip, 'idle copies')
+    if (!inUse) break
+    const [oldest] = idleCopiesOfOtherWorktrees({
+      folder,
+      oldestFirst: listed.stdout,
+      inUse,
+      own: cwd
+    })
+    if (!oldest || ssh(ip, KIT, `sudo rm -rf ${quote(oldest)}`).status !== 0) break
+    removed.push(oldest)
+    room = roomForTheCopy(ip, cwd)
+  }
+  if (removed.length > 0)
+    console.log(
+      `e2e: made room in ${VM_NAME} by removing idle copies of other worktrees, least recently run first: ${removed.join(', ')}`
+    )
+  return room
 }
 
 function roomForTheCopy(ip, cwd) {
@@ -314,7 +361,7 @@ function roomForTheCopy(ip, cwd) {
 function copyIntoVm(ip, cwd) {
   ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
   removeCopiesOfGoneWorktrees(ip, cwd)
-  const room = roomForTheCopy(ip, cwd)
+  const room = makeRoomFromIdleCopies(ip, cwd, roomForTheCopy(ip, cwd))
   if (room && room.freeGib < room.neededGib)
     throw new Error(
       `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
@@ -343,6 +390,7 @@ export function runInVm({ ip, cwd, output, playwrightArgs, tests, env, withRepor
     path.join(runDir, 'run.sh'),
     `#!/bin/zsh
 cd ${quote(cwd)} || exit 1
+touch .
 export TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)
 ${exports}
 exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quote).join(' ')}
