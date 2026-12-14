@@ -1255,6 +1255,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const run = agentShell(page, tabId, KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS)
         const opened = (await run(`playwright-cli open ${url} && echo opened`)).replace(/\n/g, '')
         expect(opened).toContain(`Page Title: ${title}`)
+        await page.locator(BROWSER.railWeb).click()
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         const snapshot = /\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]
         expect(snapshot).toContain(`.koloft/playwright-output/${tabId}/`)
