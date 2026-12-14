@@ -84,6 +84,10 @@ export function gitKeychainService(appName: string, host: string): string {
   return `${keychainNamespace(appName)}-git-${host.toLowerCase()}`
 }
 
+export function connectorKeychainService(appName: string, connectorId: string): string {
+  return `${keychainNamespace(appName)}-connector-${connectorId.toLowerCase()}`
+}
+
 export interface GitAuthor {
   name: string
   email: string
