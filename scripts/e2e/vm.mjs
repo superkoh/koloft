@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { lockHolder, tryLock, unlock } from '../local-verify/lock.mjs'
-import { worktreeOf } from '../worktree-deps-state.mjs'
+import { isAlive, worktreeOf } from '../worktree-deps-state.mjs'
 import {
   BASE_IMAGE,
   GUEST_HOME,
@@ -33,6 +33,9 @@ const READY_FILE = path.join(KIT, 'ready')
 const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
+const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
+const COPIES_LOCK_RETRY_MS = 200
+const LEASE_FILE = 'copy'
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
@@ -274,10 +277,30 @@ export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
     .filter((copy) => !existsHere(copy))
 }
 
-export function idleCopiesOfOtherWorktrees({ folder, oldestFirst, inUse, own }) {
-  return copiesIn(folder, oldestFirst)
-    .filter(unusedIn(inUse))
-    .filter((copy) => copy !== own)
+export function idleCopies({ folder, oldestFirst, inUse, leased }) {
+  return copiesIn(folder, oldestFirst).filter(unusedIn([inUse, ...leased].join('\n')))
+}
+
+function withCopiesLock(work) {
+  const nap = new Int32Array(new SharedArrayBuffer(4))
+  while (!tryLock(COPIES_LOCK_FILE, { kind: 'copies' }))
+    Atomics.wait(nap, 0, 0, COPIES_LOCK_RETRY_MS)
+  try {
+    return work()
+  } finally {
+    unlock(COPIES_LOCK_FILE)
+  }
+}
+
+function leasedCopies() {
+  const runs = path.join(SHARED, 'runs')
+  if (!fs.existsSync(runs)) return []
+  return fs
+    .readdirSync(runs)
+    .filter((runId) => isAlive(Number.parseInt(runId, 10)))
+    .map((runId) => path.join(runs, runId, LEASE_FILE))
+    .filter((lease) => fs.existsSync(lease))
+    .map((lease) => fs.readFileSync(lease, 'utf8'))
 }
 
 function copiesFolder(cwd) {
@@ -320,24 +343,31 @@ function makeRoomFromIdleCopies(ip, cwd, room) {
   const folder = copiesFolder(cwd)
   if (!folder) return room
   const removed = []
-  while (room && room.freeGib < room.neededGib) {
+  const removeOldestIdle = () => {
     const listed = ssh(ip, KIT, `ls -1tr ${quote(folder)}`)
-    if (listed.status !== 0) break
+    if (listed.status !== 0) return false
     const inUse = processesInVm(ip, 'idle copies')
-    if (!inUse) break
-    const [oldest] = idleCopiesOfOtherWorktrees({
+    if (!inUse) return false
+    const [oldest] = idleCopies({
       folder,
       oldestFirst: listed.stdout,
       inUse,
-      own: cwd
+      leased: leasedCopies()
     })
-    if (!oldest || ssh(ip, KIT, `sudo rm -rf ${quote(oldest)}`).status !== 0) break
+    if (!oldest) return false
+    const r = ssh(ip, KIT, `sudo rm -rf ${quote(oldest)}`)
+    if (r.status !== 0) {
+      console.log(`e2e: could not remove ${oldest} from ${VM_NAME}: ${r.stderr.trim()}`)
+      return false
+    }
     removed.push(oldest)
-    room = roomForTheCopy(ip, cwd)
+    return true
   }
+  while (room && room.freeGib < room.neededGib && withCopiesLock(removeOldestIdle))
+    room = roomForTheCopy(ip, cwd)
   if (removed.length > 0)
     console.log(
-      `e2e: made room in ${VM_NAME} by removing idle copies of other worktrees, least recently run first: ${removed.join(', ')}`
+      `e2e: made room in ${VM_NAME} by removing idle copies of other worktrees, oldest first: ${removed.join(', ')}`
     )
   return room
 }
@@ -372,11 +402,20 @@ function copyIntoVm(ip, cwd) {
 
 // PLATFORM§85
 export function runInVm({ ip, cwd, output, playwrightArgs, tests, env, withReport, stdio }) {
-  copyIntoVm(ip, cwd)
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   const runDir = path.join(SHARED, 'runs', runId)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
-  fs.mkdirSync(runDir, { recursive: true })
+  const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
+  withCopiesLock(() => {
+    fs.mkdirSync(runDir, { recursive: true })
+    fs.writeFileSync(path.join(runDir, LEASE_FILE), cwd)
+  })
+  try {
+    copyIntoVm(ip, cwd)
+  } catch (error) {
+    forget()
+    throw error
+  }
   fs.writeFileSync(path.join(runDir, 'list.txt'), tests.join('\n') + '\n')
   const guestEnv = {
     ...env,
@@ -409,6 +448,6 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
       fs.mkdirSync(output, { recursive: true })
       rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
     },
-    forget: () => fs.rmSync(runDir, { recursive: true, force: true })
+    forget
   }
 }
