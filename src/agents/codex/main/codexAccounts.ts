@@ -4,6 +4,7 @@ import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/account
 import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
+import { CODEX_NOT_INSTALLED } from '../shared/codexMinimum'
 import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
@@ -238,7 +239,13 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       )
     } catch {
       codexReadTriedAt.set(name, Date.now())
-      usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
+      const availability = await codexSessions.availability().catch(() => undefined)
+      const missing =
+        availability?.available === false && availability.reason === CODEX_NOT_INSTALLED
+      usageViews.set(key, {
+        ...usageViews.get(key),
+        probeError: missing ? 'program-missing' : 'network'
+      })
     }
     pushHomeAccount(name, 'codex-home')
   }

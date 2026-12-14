@@ -2,7 +2,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { codexEnvironment } from './codexTransport'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
-import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from './codexMinimum'
+import { CODEX_NOT_INSTALLED, TESTED_CODEX_LINE } from '../shared/codexMinimum'
 
 const exec = promisify(execFile)
 
@@ -13,7 +13,7 @@ const CODEX: CliSpec = {
   testCommandEnv: 'KOLOFT_CODEX_CMD',
   name: 'Codex',
   cliName: 'Codex CLI',
-  notInstalled: `Install Codex CLI ${MIN_CODEX_VERSION} or newer to start Codex sessions.`,
+  notInstalled: CODEX_NOT_INSTALLED,
   environment: (env) => codexEnvironment(env),
   version: /codex-cli (\d+)\.(\d+)\.(\d+)/,
   // CODEX§7

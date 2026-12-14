@@ -9,6 +9,7 @@ import {
   prepareCodexHome
 } from '../../src/agents/codex/main/codexAccounts'
 import { USE_A_SAVED_RESET } from '../../src/agents/codex/shared/savedResets'
+import { CODEX_NOT_INSTALLED } from '../../src/agents/codex/shared/codexMinimum'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
 import { allLimitedNotice } from '../../src/main/accountPicker'
@@ -543,6 +544,41 @@ describe('probeCodexAccounts (a probe round of every Codex account)', () => {
     logged.mockRestore()
     await probeCodexAccounts()
     expect(readAccount).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    [CODEX_NOT_INSTALLED, 'program-missing'],
+    ['Could not load the shell environment.', 'network']
+  ])('an account whose codex cannot be run because %j is marked %s', async (reason, probeError) => {
+    const acct = account('work')
+    const usageViews = new Map<string, Partial<AccountView>>()
+    const { probeCodexAccounts } = codexHomeAccounts({
+      app: { getPath: () => '/nowhere' },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      codexSharedConfig: () => '/nowhere/config.toml',
+      codexSessions: () =>
+        ({
+          readAccount: async () => {
+            throw new Error(reason)
+          },
+          availability: async () => ({ id: 'codex', available: false, reason })
+        }) as unknown as CodexSessions,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    await probeCodexAccounts()
+    expect(usageViews.get('codex-home:work')?.probeError).toBe(probeError)
   })
 })
 

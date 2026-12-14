@@ -1,4 +1,4 @@
-import type { AccountView, LimitWindow, WindowLimits } from '@shared/types'
+import type { AccountView, LimitWindow, ProbeErrorKind, WindowLimits } from '@shared/types'
 import {
   FIVE_HOUR_MINUTES,
   METERED_NOTE,
@@ -22,6 +22,11 @@ import { API_KEY_BADGE, keyTakesOver, lineUnder, pillSpoken } from '@agents/kit/
 import { agent } from '../agent'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 import { codexHeaviest, codexPoolSnapshot, codexResetOffered } from '../shared/usageMeters'
+import { CODEX_NOT_INSTALLED } from '../shared/codexMinimum'
+
+function failureLabel(e: ProbeErrorKind): string {
+  return e === 'program-missing' ? CODEX_NOT_INSTALLED : probeErrorLabel(e)
+}
 
 // CODEX§15
 function balanceLabel(l: WindowLimits, nowMs: number): string {
@@ -79,7 +84,7 @@ function insteadOfBars(a: AccountView, signedOut: string): UsageText | null {
   if (a.status !== 'ok') return [signedOut]
   if (a.apiKey && !a.probeError) return [METERED_NOTE]
   if (a.limits && a.limits.windows.length > 0) return null
-  return [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet']
+  return [a.probeError ? failureLabel(a.probeError) : 'Not probed yet']
 }
 
 function paneOf(a: AccountView, nowMs: number): UsageBody {
@@ -127,7 +132,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     }),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: l && a.probeError ? probeErrorLabel(a.probeError) : null,
+    failureBesideBars: l && a.probeError ? failureLabel(a.probeError) : null,
     action: resetAction(a, walled)
   }
 }

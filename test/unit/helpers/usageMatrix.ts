@@ -141,6 +141,7 @@ export const CODEX_SETS: Record<string, AccountView[]> = {
     view('stale', 'codex-home', { limits: limits({ at: NOW - 30 * MIN * 1000 }) }),
     view('flaky', 'codex-home', { limits: limits({}), probeError: 'network' }),
     view('offline', 'codex-home', { probeError: 'network' }),
+    view('no-codex', 'codex-home', { probeError: 'program-missing' }),
     view('new', 'codex-home'),
     view('signed-out', 'codex-home', { status: 'expired' }),
     view('pending', 'codex-home', { status: 'unverified', limits: limits({}) }),
