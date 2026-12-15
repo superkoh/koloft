@@ -75,7 +75,7 @@ export interface ChannelDeps {
   pickFile(): Promise<string | null>
   state(sessionId: string): SessionWorkbenchState | undefined
   setState(sessionId: string, state: SessionWorkbenchState): void
-  setAvailable(available: boolean, terminal: boolean, newTab: boolean): void
+  setAvailable(available: boolean, terminal: boolean, newTab: boolean, closeTab: boolean): void
   setFindAvailable(available: boolean): void
   setSaveAvailable(available: boolean): void
   setDirtyTabs(ids: string[]): void
@@ -89,9 +89,12 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (!state || typeof state !== 'object' || !Array.isArray(state.tabs)) return
     deps.setState(sessionId, state)
   })
-  ipc.on(CHANNELS.available, (available: unknown, terminal: unknown, newTab: unknown) => {
-    deps.setAvailable(available === true, terminal === true, newTab === true)
-  })
+  ipc.on(
+    CHANNELS.available,
+    (available: unknown, terminal: unknown, newTab: unknown, closeTab: unknown) => {
+      deps.setAvailable(available === true, terminal === true, newTab === true, closeTab === true)
+    }
+  )
   ipc.on(CHANNELS.findAvailable, (available: unknown) => {
     deps.setFindAvailable(available === true)
   })

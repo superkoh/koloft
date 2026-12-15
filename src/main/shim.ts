@@ -4,7 +4,7 @@ import path from 'path'
 import { keychainNamespace } from '@shared/types'
 import type { AgentShimScript } from '@core/agent/agentsMain'
 import { OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
-import { SHARED_FOLDER_AGENT_SHIM, type WriteSudoShims } from './agentShim'
+import { buildSharedFolderAgentShim, type WriteSudoShims } from './agentShim'
 import { ghWrapperScript, gitCredentialHelperScript } from './gitCredentialScripts'
 
 export interface ShimPaths {
@@ -88,7 +88,7 @@ export function setupShim(
   fs.rmSync(path.join(shimDir, 'muse'), { force: true })
 
   const agentShimPath = path.join(shimDir, 'koloft')
-  fs.writeFileSync(agentShimPath, SHARED_FOLDER_AGENT_SHIM, { mode: 0o755 })
+  fs.writeFileSync(agentShimPath, buildSharedFolderAgentShim(), { mode: 0o755 })
   fs.chmodSync(agentShimPath, 0o755)
   writeSudoShims(shimDir)
 

@@ -144,6 +144,7 @@ import { pickerRows, pullable, skipPicker, type PickerMode } from './workspacePi
 import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
+import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { WorkbenchPane } from './components/WorkbenchPane'
@@ -152,6 +153,7 @@ import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
 import {
   categoryShown,
+  shownTabCloses,
   tabLabel,
   type WorkbenchTab,
   type WorkbenchTabSet
@@ -348,6 +350,7 @@ export default function App(): JSX.Element {
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
   const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
+  const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -587,7 +590,7 @@ export default function App(): JSX.Element {
       }
       if (e.key !== 't' && e.key !== 'T') return
       if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      if (!focusedWorkbench()) return
+      if (!focusedWorkbench() || aDialogIsOpen()) return
       e.preventDefault()
       dispatchPanel('browser-new-tab')
     }
@@ -613,6 +616,7 @@ export default function App(): JSX.Element {
         else toggleFull()
       } else if (target.to === 'browser') {
         if (target.cmd === 'browser-new-tab' || target.cmd === 'browser-close-tab') {
+          if (aDialogIsOpen()) return
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
@@ -1359,13 +1363,16 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
-  const shownCategory = categoryShown(panelTab ? workbench[panelTab] : undefined)
+  const panelSet = panelTab ? workbench[panelTab] : undefined
+  const shownCategory = categoryShown(panelSet)
   const newTabReady =
     shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
+  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
+  const closeTabReady = panelReady && panelOpen && shownTabCloses(panelSet)
 
   useEffect(() => {
-    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady)
-  }, [panelReady, terminalReady, newTabReady])
+    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady, closeTabReady)
+  }, [panelReady, terminalReady, newTabReady, closeTabReady])
 
   useEffect(() => {
     return subscribeMenuFlags(({ editing, anyDirty }) => {
@@ -1392,7 +1399,6 @@ export default function App(): JSX.Element {
     welcomeRoot
   )
 
-  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
   const panelShown = panelOpen || panelFull
   // ADR-0011
@@ -1646,6 +1652,7 @@ export default function App(): JSX.Element {
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
             onSessionDefaults={setDefaultsWs}
+            onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
             <button
@@ -2059,6 +2066,13 @@ export default function App(): JSX.Element {
               key={defaultsWs}
               wsPath={defaultsWs}
               onClose={() => setDefaultsWs(null)}
+            />
+          )}
+          {connectorsWs && (
+            <WorkspaceConnectorsDialog
+              key={connectorsWs}
+              wsPath={connectorsWs}
+              onClose={() => setConnectorsWs(null)}
             />
           )}
           <ResumeDialog />

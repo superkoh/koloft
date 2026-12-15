@@ -143,6 +143,7 @@ interface AppState {
   settings: Settings
   settingsOpen: boolean
   settingsPane: SettingsPaneId | null
+  settingsNavSeq: number
   settingsFocus: SettingsFocus
   welcomeActive: boolean
   welcomeReplay: boolean
@@ -764,6 +765,7 @@ export const useStore = create<AppState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   settingsOpen: false,
   settingsPane: null,
+  settingsNavSeq: 0,
   settingsFocus: null,
   gitAccountsMachine: undefined,
   welcomeActive: false,
@@ -1173,22 +1175,33 @@ export const useStore = create<AppState>((set, get) => ({
   setInbox: (inbox) => set({ inbox }),
   setCentrePage: (centrePage) => set({ centrePage }),
   setSettings: (settings) => set({ settings }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen, settingsPane: null }),
-  openSettingsPane: (settingsPane) => set({ settingsOpen: true, settingsPane }),
+  setSettingsOpen: (settingsOpen) =>
+    set((s) =>
+      settingsOpen
+        ? s.settingsOpen
+          ? {}
+          : { settingsOpen: true, settingsPane: null }
+        : { settingsOpen: false, settingsPane: null }
+    ),
+  openSettingsPane: (settingsPane) =>
+    set((s) => ({ settingsOpen: true, settingsPane, settingsNavSeq: s.settingsNavSeq + 1 })),
   setSettingsFocus: (settingsFocus) => set({ settingsFocus }),
   openGitAccounts: (focus, machine) =>
-    set({
+    set((s) => ({
+      settingsPane: 'connectors',
+      settingsNavSeq: s.settingsNavSeq + 1,
       settingsFocus: focus ?? 'git-accounts',
       gitAccountsMachine: machine,
       settingsOpen: true
-    }),
+    })),
   setWelcomeActive: (welcomeActive) => set({ welcomeActive }),
   setWelcomeReplay: (welcomeReplay) => set({ welcomeReplay }),
   setAccounts: (accounts) => set({ accounts }),
   showSignInTab: (tabId) =>
     set((s) => ({
       signIn: { tabId, backToSettings: s.settingsOpen },
-      settingsOpen: false
+      settingsOpen: false,
+      settingsPane: null
     })),
   openSignInTab: ({ tabId, cwd }, title) => {
     get().showSignInTab(tabId)

@@ -66,7 +66,7 @@ import {
   loadLastRunPendingNudges,
   savePendingNudges
 } from './pendingNudgesFile'
-import { route, dockBadgeText, notificationTitle } from './notifyRouter'
+import { route, routeHighInboxCard, dockBadgeTextFor, notificationTitle } from './notifyRouter'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
@@ -115,7 +115,24 @@ import {
 import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
 import { machinePackageFiles } from './remote/machinePackageFiles'
+import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
+import {
+  CONNECTOR_FIRST_CHECK_AFTER_MS,
+  CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS,
+  ConnectorAccountChecks,
+  ConnectorAccountStore,
+  ConnectorCommandRouter,
+  ConnectorInboxBridge,
+  ConnectorRegistry,
+  ConnectorSecretStore,
+  TEST_CONNECTOR_ID,
+  TEST_CONNECTOR_VERB,
+  WriteAsks,
+  createTestConnectorDefinition,
+  runtimePluginsWithTestConnector,
+  testConnectorEnabled
+} from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
 import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
@@ -305,7 +322,7 @@ import {
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
-import { switchesThatAct } from '@core/switches'
+import { pluginStateOf, switchesThatAct } from '@core/switches'
 import { cronPickFor, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
@@ -938,6 +955,7 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
     runtime.statusOf(tabId) === 'approval' ||
     asksForASecret(tabId) ||
     !!instructionAsks?.asking(tabId) ||
+    !!connectorWriteAsks?.asking(tabId) ||
     tabsWithAPageWaiting.has(tabId)
   )
 }
@@ -948,7 +966,7 @@ function followItsAsk(tabId: string): void {
     true,
     {
       ...attentionSubjectOf(tabId),
-      asked: askingOf(tabId),
+      asked: askingOf(tabId) ?? connectorWriteAsks?.summaryOf(tabId),
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
@@ -977,6 +995,7 @@ function sleepsWithItsQuestion(tabId: string): boolean {
     askOnScreenOf(tabId)?.what.kind === 'questions' &&
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
+    !connectorWriteAsks?.asking(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
   )
 }
@@ -1076,9 +1095,16 @@ const osOutletsSeenByTests: OsOutletsSeenByTests = {
 ;(globalThis as { __koloftOsOutlets?: OsOutletsSeenByTests }).__koloftOsOutlets =
   osOutletsSeenByTests
 
-function updateDockBadge(pending: AttentionEvent[]): void {
+let openHighInboxCount = (): number => 0
+let focusInboxCard = (_cardId: string): boolean => false
+let hasDiscordButlerChannel = (): boolean => false
+let postDiscordInboxHighCard: (
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+) => Promise<void> = async () => {}
+
+function updateDockBadge(pending: AttentionEvent[] = attention.list()): void {
   if (process.platform !== 'darwin') return
-  const text = dockBadgeText(sessionsAskingTheOwner(pending).length, loadSettings().dockBadge)
+  const text = dockBadgeTextFor(pending, openHighInboxCount(), loadSettings().dockBadge)
   if (OFF_SCREEN_TEST) osOutletsSeenByTests.dockBadge = text
   else app.dock?.setBadge(text)
 }
@@ -1139,15 +1165,51 @@ interface OsNotification {
   on(event: 'click', listener: () => void): unknown
 }
 
+let pendingInboxFocusCardId: string | null = null
+
+function focusInboxCardFromNotification(cardId: string): void {
+  const win = mainWindow
+  if (win && !win.isDestroyed()) {
+    showMainWindow(win)
+    win.focus()
+    app.focus({ steal: true })
+    if (rendererReady) focusInboxCard(cardId)
+    else pendingInboxFocusCardId = cardId
+    return
+  }
+  pendingInboxFocusCardId = cardId
+  createWindow()
+  app.focus({ steal: true })
+}
+
 // PLATFORM§4
 const osNotifications = new Map<string, OsNotification>()
+const osCardNotifications = new Map<string, OsNotification>()
 
-function withdrawOsNotification(tabId: string): void {
-  const n = osNotifications.get(tabId)
-  osNotifications.delete(tabId)
+function withdrawOsNotificationFrom(map: Map<string, OsNotification>, key: string): void {
+  const n = map.get(key)
+  map.delete(key)
   try {
     n?.close()
   } catch {}
+}
+
+function withdrawOsNotification(tabId: string): void {
+  withdrawOsNotificationFrom(osNotifications, tabId)
+}
+
+function withdrawCardOsNotification(cardId: string): void {
+  withdrawOsNotificationFrom(osCardNotifications, cardId)
+}
+
+function retractStaleCardOsNotifications(
+  snapshot: Parameters<PluginStartDeps['inbox']['onChanged']>[0]
+): void {
+  const openIds = new Set(
+    snapshot.cards.filter((c) => c.state === 'needs-you' && c.level === 'high').map((c) => c.id)
+  )
+  for (const cardId of osCardNotifications.keys())
+    if (!openIds.has(cardId)) withdrawCardOsNotification(cardId)
 }
 
 function retractStaleOsNotifications(pending: AttentionEvent[]): void {
@@ -1171,12 +1233,17 @@ function osNotificationText(event: AttentionEvent): { title: string; body: strin
   }
 }
 
+const openTestNotifications: NotificationSeenByTests[] = []
+
 class NotificationSeenByTests implements OsNotification {
-  constructor(private readonly text: { title: string; body: string }) {}
+  private readonly clickListeners: (() => void)[] = []
+
+  constructor(readonly text: { title: string; body: string }) {}
 
   show(): void {
     osOutletsSeenByTests.notifications.push(this.text)
     osOutletsSeenByTests.inNotificationCenter.push(this.text)
+    openTestNotifications.push(this)
   }
 
   // PLATFORM§4
@@ -1184,16 +1251,58 @@ class NotificationSeenByTests implements OsNotification {
     osOutletsSeenByTests.inNotificationCenter = osOutletsSeenByTests.inNotificationCenter.filter(
       (t) => t !== this.text
     )
+    const idx = openTestNotifications.indexOf(this)
+    if (idx >= 0) openTestNotifications.splice(idx, 1)
   }
 
-  on(): this {
+  on(event: 'click', listener: () => void): this {
+    if (event === 'click') this.clickListeners.push(listener)
     return this
+  }
+
+  click(): void {
+    this.close()
+    for (const listener of [...this.clickListeners]) listener()
+  }
+}
+
+if (OFF_SCREEN_TEST) {
+  ;(
+    globalThis as { __koloftClickOsNotification?: (title: string) => boolean }
+  ).__koloftClickOsNotification = (title: string): boolean => {
+    for (let i = openTestNotifications.length - 1; i >= 0; i--) {
+      if (openTestNotifications[i].text.title === title) {
+        openTestNotifications[i].click()
+        return true
+      }
+    }
+    return false
   }
 }
 
 function osNotification(text: { title: string; body: string }): OsNotification | null {
   if (OFF_SCREEN_TEST) return new NotificationSeenByTests(text)
   return Notification.isSupported() ? new Notification(text) : null
+}
+
+function formatHighCardBody(
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+): string {
+  return [notice.sourceName, ...Object.values(notice.where).filter(Boolean)].join(' · ')
+}
+
+function showHighCardOsNotification(
+  notice: Parameters<PluginStartDeps['inbox']['notifyHighCard']>[0]
+): void {
+  const n = osNotification({ title: notice.title, body: formatHighCardBody(notice) })
+  if (!n) return
+  n.on('click', () => {
+    osCardNotifications.delete(notice.cardId)
+    focusInboxCardFromNotification(notice.cardId)
+  })
+  withdrawCardOsNotification(notice.cardId)
+  osCardNotifications.set(notice.cardId, n)
+  n.show()
 }
 
 function showOsNotification(event: AttentionEvent): void {
@@ -1339,6 +1448,13 @@ type LaunchRequest = Parameters<CronRunnerDeps['launch']>[0]
 type LaunchResult = Awaited<ReturnType<CronRunnerDeps['launch']>>
 type RunLeftovers = Awaited<ReturnType<CronRunnerDeps['runLeftovers']>>
 let cronRunner: ReturnType<typeof buildCronRunner> | null = null
+let connectorAccounts: ConnectorAccountStore | null = null
+let connectorRegistry: ConnectorRegistry | null = null
+let connectorSecrets: ConnectorSecretStore | null = null
+let connectorWriteAsks: WriteAsks | null = null
+let connectorRouter: ConnectorCommandRouter | null = null
+let connectorInbox: ConnectorInboxBridge | null = null
+let connectorChecks: ConnectorAccountChecks | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 let butler: Butler | null = null
@@ -1616,7 +1732,8 @@ function notesFileOfScope(scope: string): string | undefined {
     : undefined
 }
 
-const commands = new Commands(PLUGINS)
+const runtimePlugins = runtimePluginsWithTestConnector(PLUGINS)
+const commands = new Commands(runtimePlugins)
 
 const workbenchCommands: PluginStartDeps['workbench']['commands'] = {
   open: async (tabId, target, view) => {
@@ -1958,7 +2075,15 @@ const inboxDeps: PluginStartDeps['inbox'] = {
     const bound = sessionOfTab(started.sessionRef)?.sessionId
     return bound ? { ...started, sessionRef: bound } : started
   },
-  notifyHighCard: () => {},
+  notifyHighCard: (notice) => {
+    const decision = routeHighInboxCard(windowFocused(), ownerAway(), hasDiscordButlerChannel())
+    if (decision.os) showHighCardOsNotification(notice)
+    if (decision.discord) void postDiscordInboxHighCard(notice)
+  },
+  onChanged: (snapshot) => {
+    retractStaleCardOsNotifications(snapshot)
+    updateDockBadge()
+  },
   quitting: () => quitCommitted,
   toast: (text) => sendToRenderer(CH.toast.show, text)
 }
@@ -2553,6 +2678,7 @@ app.whenReady().then(() => {
     if (!passwordsOn()) secretAsks?.declineAll()
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
+    connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
@@ -2703,6 +2829,7 @@ app.whenReady().then(() => {
       ...(unexpected ? { unexpected } : {})
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
+    connectorWriteAsks?.forget(e.id)
     tabLifecycle.emit('exit', exit)
     if (!restarting) {
       earlierTabIds.delete(e.id)
@@ -2774,6 +2901,9 @@ app.whenReady().then(() => {
   savedOpenTabs = readOpenTabs(openTabsPath)
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
+  connectorAccounts = new ConnectorAccountStore({
+    file: () => path.join(userData, 'connectors.json')
+  })
   const storedDeps = {
     pty: ptyMgr,
     runtime,
@@ -3042,6 +3172,60 @@ app.whenReady().then(() => {
     told: (text) => sendToRenderer(CH.toast.show, text)
   })
   instructionAsks = instructions
+  const writeAsksNow = new WriteAsks({
+    show: (asks) => sendToRenderer(CH.writeAsks.asks, asks),
+    owner: ownerWaits,
+    waitMs: () => cronTestMs('KOLOFT_CONNECTOR_WRITE_ASK_MS', CONNECTOR_WRITE_ASK_WAIT_MS),
+    nameOf: (caller) =>
+      isButlerNow(caller.tabId)
+        ? butlerNameNow()
+        : (sidebarTitle(caller.session) ?? BACKEND_LABEL[caller.session.backendId])
+  })
+  connectorWriteAsks = writeAsksNow
+  connectorRegistry = new ConnectorRegistry(runtimePlugins)
+  connectorSecrets = new ConnectorSecretStore()
+  connectorRouter = new ConnectorCommandRouter({
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    isButler: (caller) => isButlerNow(caller.tabId),
+    workspaceOfTab: pinnedWorkspaceOfTab,
+    confirmExternalWrite: writeAsksNow.confirm
+  })
+  if (testConnectorEnabled()) {
+    connectorRegistry.register(
+      createTestConnectorDefinition(
+        process.env.KOLOFT_TEST_CONNECTOR_LOG,
+        process.env.KOLOFT_TEST_CONNECTOR_HEALTH_FILE
+      )
+    )
+    commands.register({
+      [TEST_CONNECTOR_VERB]: connectorRouter.createVerb(TEST_CONNECTOR_ID)
+    })
+  }
+  connectorInbox = new ConnectorInboxBridge({
+    inbox: inboxService,
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    plugins: runtimePlugins,
+    onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot)
+  })
+  connectorChecks = new ConnectorAccountChecks({
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    firstCheckAfterMs: nonNegativeTestMs(
+      'KOLOFT_CONNECTOR_FIRST_CHECK_MS',
+      CONNECTOR_FIRST_CHECK_AFTER_MS
+    ),
+    sameAccountGapMs: nonNegativeTestMs(
+      'KOLOFT_CONNECTOR_CHECK_GAP_MS',
+      CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS
+    ),
+    ...connectorInbox.checkCallbacks()
+  })
+  connectorChecks.start()
   const link = buildDiscordLink({
     lockFile: path.join(userData, 'discord.lock'),
     pidAlive,
@@ -3115,23 +3299,35 @@ app.whenReady().then(() => {
   })
   secrets.listen(cards)
   secretAsks = secrets
+  const placeTabAskCard = async (
+    tabId: string,
+    card: Parameters<Parameters<typeof buildInstructionCards>[0]['place']>[1]
+  ) => {
+    const channelId = roomOfTab(tabId) ?? bindingNow.channel()?.channelId
+    if (!channelId) return undefined
+    const name =
+      butlerSide(tabId) || roomOfTab(tabId)
+        ? (discordRelay()?.askerName(tabId) ?? butlerNameNow())
+        : await secretAskerName(tabId)
+    const messageId = (await link.card(channelId, card(name))).at(-1)
+    return messageId ? { channelId, messageId, name } : undefined
+  }
   const instructionCardsNow = buildInstructionCards({
     asks: instructions,
     owner: () => bindingNow.owner(),
-    place: async (tabId, card) => {
-      const channelId = roomOfTab(tabId) ?? bindingNow.channel()?.channelId
-      if (!channelId) return undefined
-      const name =
-        butlerSide(tabId) || roomOfTab(tabId)
-          ? (discordRelay()?.askerName(tabId) ?? butlerNameNow())
-          : await secretAskerName(tabId)
-      const messageId = (await link.card(channelId, card(name))).at(-1)
-      return messageId ? { channelId, messageId, name } : undefined
-    },
+    place: placeTabAskCard,
     edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card),
     respond: (i, body) => link.respond(i, body)
   })
   instructions.listen(instructionCardsNow)
+  const writeCardsNow = buildWriteCards({
+    asks: writeAsksNow,
+    owner: () => bindingNow.owner(),
+    place: placeTabAskCard,
+    edit: (placed, card) => link.editCard(placed.channelId, placed.messageId, card),
+    respond: (i, body) => link.respond(i, body)
+  })
+  writeAsksNow.listen(writeCardsNow)
   buildInteractions({
     owner: () => bindingNow.owner(),
     submit: (i) => cards.submit(i),
@@ -3172,7 +3368,14 @@ app.whenReady().then(() => {
     asksInItsOwnDialog: (tabId) => runtime.statusOf(tabId) === 'approval',
     askCardOnDiscord: (tabId) => {
       if (runtime.statusOf(tabId) === 'approval') return undefined
-      return asksForASecret(tabId) ? cards.onDiscord(tabId) : instructionCardsNow.onDiscord(tabId)
+      const states = [
+        asksForASecret(tabId) ? cards.onDiscord(tabId) : undefined,
+        writeAsksNow.asking(tabId) ? writeCardsNow.onDiscord(tabId) : undefined,
+        instructionAsks?.asking(tabId) ? instructionCardsNow.onDiscord(tabId) : undefined
+      ]
+      if (states.includes('posted')) return 'posted'
+      if (states.includes('posting')) return 'posting'
+      return undefined
     },
     nameOf: (mark) => sessionOfTab(mark.tabId)?.title ?? mark.title ?? 'A session',
     now: Date.now,
@@ -3321,6 +3524,7 @@ app.whenReady().then(() => {
     failedTurn: (tabId) => runtime.failedTurn(tabId),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notify: notifyPlain,
+    inbox: inboxService,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
     endpointAccountWithModelOf: (tabId) =>
       endpointAccountThatSetsAModel(
@@ -3382,6 +3586,7 @@ app.whenReady().then(() => {
     awayRooms()?.marked()
     discordRelay()?.checkHeld()
     instructionCards()?.checkHeld()
+    writeCards()?.checkHeld()
   })
   powerMonitor.on('resume', () => void freshness?.sweep({ host: null }))
   // PLATFORM§3
@@ -3474,6 +3679,7 @@ app.on('before-quit', (e) => {
   freshness?.stop()
   remoteSync?.stop()
   gitAccounts?.stop()
+  connectorChecks?.stop()
   closeAllDirWatchers()
   resetQuitGuard()
 })
@@ -4602,6 +4808,13 @@ const CRON_CLOSE_RECHECK_MS = 60_000
 function cronTestMs(name: string, dflt: number): number {
   return (BACKGROUND_TEST && Number(process.env[name])) || dflt
 }
+function nonNegativeTestMs(name: string, dflt: number): number {
+  if (!BACKGROUND_TEST) return dflt
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return dflt
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : dflt
+}
 function cronBindDeadlineMs(): number {
   return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', CRON_BIND_DEADLINE_MS)
 }
@@ -4785,12 +4998,23 @@ function registerIpc(): void {
     webPages.tabMoved(oldTabId, newTabId)
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
+    connectorWriteAsks?.rehome(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
       carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
       carriedAgentStart.delete(oldTabId)
       markAttached(oldTabId, false)
     }
+  })
+
+  ipcMain.handle(CH.writeAsks.list, () => connectorWriteAsks?.views() ?? [])
+  ipcMain.on(CH.writeAsks.answer, (_e, id: unknown, allowed: unknown) => {
+    if (typeof id === 'string' && typeof allowed === 'boolean') {
+      connectorWriteAsks?.answer(id, allowed, 'computer')
+    }
+  })
+  ipcMain.on(CH.writeAsks.dismiss, (_e, id: unknown) => {
+    if (typeof id === 'string') connectorWriteAsks?.dismiss(id)
   })
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
@@ -4802,6 +5026,11 @@ function registerIpc(): void {
     }
     const activeAsleep = restoreOpenTabs()
     cronRunner?.onRendererReady()
+    if (pendingInboxFocusCardId) {
+      const cardId = pendingInboxFocusCardId
+      pendingInboxFocusCardId = null
+      queueMicrotask(() => focusInboxCard(cardId))
+    }
     const active = activeAsleep ?? activeTabBeforeReload
     activeTabBeforeReload = null
     if (process.env.KOLOFT_TEST_NO_ADOPT === '1') {
@@ -4951,6 +5180,29 @@ function registerIpc(): void {
     if (lists.some((l) => l.status === 'rejected')) throw new Error('history unread')
   })
   const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+  ipcMain.handle(
+    CH.connectors.list,
+    () => connectorInbox?.snapshot() ?? { services: [], bindings: {} }
+  )
+  ipcMain.handle(CH.connectors.makeDefault, (_e, connectorId: unknown, accountId: unknown) =>
+    isText(connectorId) && isText(accountId)
+      ? (connectorInbox?.makeDefault(connectorId, accountId) ?? false)
+      : false
+  )
+  ipcMain.handle(CH.connectors.remove, (_e, accountId: unknown) =>
+    isText(accountId) && connectorInbox ? connectorInbox.removeAccount(accountId) : { ok: false }
+  )
+  ipcMain.handle(CH.connectors.check, () => connectorChecks?.checkAll({ force: true }))
+  ipcMain.handle(
+    CH.connectors.setBinding,
+    (_e, workspace: unknown, connectorId: unknown, accountId: unknown) =>
+      isText(workspace) && isText(connectorId) && (accountId === null || isText(accountId))
+        ? (connectorInbox?.setBinding(workspace, connectorId, accountId) ?? false)
+        : false
+  )
+  ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
+    isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
+  )
   const isGitPlatform = (v: unknown): v is GitPlatform => GIT_PLATFORMS.includes(v as GitPlatform)
   ipcMain.handle(CH.gitAccounts.list, () => gitAccounts?.views() ?? [])
   const machineOf = (v: unknown): string | undefined => (isText(v) ? v : undefined)
@@ -5009,6 +5261,8 @@ function registerIpc(): void {
     const r = workspaceMgr?.remove(p)
     if (r?.removed) {
       cronRunner?.removeWorkspace(p)
+      if (connectorInbox) connectorInbox.removeWorkspaceBindings(p)
+      else connectorAccounts?.removeWorkspaceBindings(p)
       for (const id of marked) attention.clearSession(id)
       for (const id of owed) nudge.forgetSession(id)
     }
@@ -5020,6 +5274,8 @@ function registerIpc(): void {
     const owed = owedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
+    if (connectorInbox) connectorInbox.removeWorkspaceBindings(p)
+    else connectorAccounts?.removeWorkspaceBindings(p)
     for (const id of marked) attention.clearSession(id)
     for (const id of owed) nudge.forgetSession(id)
   })
@@ -5523,7 +5779,15 @@ const {
   sessionsChangedIn
 } = startedPlugins.sessions
 const { TODO_NEWS } = startedPlugins.todo
-const { service: inboxService, rekeySessionLink, flushInbox } = startedPlugins.inbox
+const {
+  service: inboxService,
+  rekeySessionLink,
+  openHighCount,
+  focusCard,
+  flushInbox
+} = startedPlugins.inbox
+openHighInboxCount = openHighCount
+focusInboxCard = focusCard
 startedPlugins.sessions.connectInbox(inboxService)
 const { buildRunner: buildCronRunner, stop: stopScheduledTasks } = startedPlugins['scheduled-tasks']
 const {
@@ -5549,6 +5813,7 @@ const {
   buildAskButtons,
   buildSecretCards,
   buildInstructionCards,
+  buildWriteCards,
   buildInteractions,
   buildDiscordRelay,
   discordBinding,
@@ -5556,11 +5821,14 @@ const {
   discordRooms,
   awayRooms,
   instructionCards,
+  writeCards,
   stopDiscordLink,
   discordOn,
   startDiscord,
   followDiscordSwitch,
   discordConnected,
+  hasButlerChannel,
+  postInboxHighCard,
   commandIntoButler,
   roomNoteOfKey,
   withoutTheRelayTag,
@@ -5569,6 +5837,8 @@ const {
   onShotPageGone,
   shootHtml
 } = startedPlugins.discord
+hasDiscordButlerChannel = hasButlerChannel
+postDiscordInboxHighCard = postInboxHighCard
 const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
   start({
     userData: app.getPath('userData'),
