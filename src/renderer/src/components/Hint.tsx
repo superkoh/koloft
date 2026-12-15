@@ -141,13 +141,18 @@ const CONTENT: Record<HintId, HintWords | ((agent: AgentWords) => HintWords)> = 
   }
 }
 
-function place(r: DOMRect, cardH: number, besideTheRows: boolean): { left: number; top: number } {
+function place(
+  r: DOMRect,
+  cardH: number,
+  besideTheRows: boolean,
+  iconColumnRight: number
+): { left: number; top: number } {
   const vh = window.innerHeight
   const below = r.bottom + GAP
   const underOrOver = below + cardH <= vh - GAP ? below : r.top - GAP - cardH
   const centerX = besideTheRows ? r.right + GAP + CARD_W / 2 : r.left + r.width / 2
   return {
-    left: popoverX(centerX, CARD_W, window.innerWidth, GAP),
+    left: Math.max(popoverX(centerX, CARD_W, window.innerWidth, GAP), iconColumnRight + GAP),
     top: Math.min(Math.max(GAP, besideTheRows ? r.top : underOrOver), vh - cardH - GAP)
   }
 }
@@ -182,7 +187,9 @@ export function Hint({ id, selector, n, of, onDone, onOff }: ActiveHint): JSX.El
     if (!cardH.current) cardH.current = cardRef.current?.offsetHeight ?? 0
     const rect = el.getBoundingClientRect()
     const besideItsColumn = pointsAtASidebarRow(selector) || !!el.closest('.wb-rail')
-    const pos = place(rect, cardH.current, besideItsColumn)
+    const iconColumn = el.closest('.wb-panel')?.querySelector('.wb-rail')
+    const iconColumnRight = iconColumn?.getBoundingClientRect().right ?? 0
+    const pos = place(rect, cardH.current, besideItsColumn, iconColumnRight)
     if (boxRef.current && sameBox(boxRef.current, rect, pos)) return true
     boxRef.current = { rect, ...pos }
     setBox(boxRef.current)

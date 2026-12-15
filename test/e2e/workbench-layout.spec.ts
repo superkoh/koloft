@@ -219,7 +219,7 @@ test.describe('Workbench panel layout: T1 collapsed, T2 right column, T3 the TUI
       await page
         .locator(WORKBENCH.railButton)
         .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.category))
-    ).toEqual(['changes', 'files', 'web'])
+    ).toEqual(['web', 'changes', 'files'])
     await filesHalf(page, 'Browse').click()
     await expect(page.locator(WORKBENCH.tab)).toHaveCount(1)
     await expect(page.locator(WORKBENCH.browseRows, { hasText: 'notes.xyz' })).toBeVisible()

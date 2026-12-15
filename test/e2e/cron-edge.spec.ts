@@ -446,7 +446,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     }
   })
 
-  test('BB-E08: a run that never starts is stopped at the deadline, and an OS notification names the job and says it did not start', async ({
+  test('BB-E08: a manual run that never starts is stopped at the deadline with a toast, history note, and no duplicate OS notification', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -465,9 +465,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       const [call] = await waitForCalls(env, 1)
 
       await edExpectToast(page, `⏰ ${JOB} could not start: Claude did not start`)
-      expect((await osOutlets(app)).notifications).toEqual([
-        { title: JOB, body: 'Could not start — Claude did not start' }
-      ])
+      expect((await osOutlets(app)).notifications).toEqual([])
       // CC§9
       await expect
         .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })

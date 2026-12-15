@@ -4943,6 +4943,13 @@ Koloft dependents: the script that stops a Claude Code background command
   Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
   about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
   tart 2.43.0.)
+- **`rsync -a src/ dst/` gives `dst` the modified time of `src`**, so a copy's folder
+  time says when its worktree last changed on the host, not when the copy was last made
+  or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
+  its copy dated 2020.)
+- **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
+  26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
+  GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.

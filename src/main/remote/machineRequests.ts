@@ -3,6 +3,7 @@ import { refused, type AgentReply } from '@core/command'
 import type { PtyManager } from '../ptyManager'
 import type { Machine } from '../host/machine'
 import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentRequests'
+import { withAsyncLivenessCheck } from '../callerLiveness'
 import { holdsPass, isStartedBeforeTabPasses } from '../tabPass'
 import { oncePerName, watchAndSweepJsonDrops } from '../jsonDrops'
 import { hookMirrorWatches } from './hookMirrorWatches'
@@ -36,6 +37,11 @@ class CallerOnTheMachine {
     this.asked = true
     void this.check()
     return this.state !== 'stopped'
+  }
+
+  verifyStillWaiting = async (): Promise<boolean> => {
+    this.asked = true
+    return !(await this.stoppedWaiting())
   }
 
   async stoppedWaiting(): Promise<boolean> {
@@ -134,9 +140,11 @@ export class MachineRequests {
       noOneWaits || typeof pid !== 'number'
         ? undefined
         : new CallerOnTheMachine(host, requestId, pid)
+    const stillWaiting =
+      caller && withAsyncLivenessCheck(caller.stillWaiting, caller.verifyStillWaiting)
     const replied = refusal
       ? Promise.resolve(refused(refusal))
-      : this.d.agentReply(tabId, raw, caller?.stillWaiting)
+      : this.d.agentReply(tabId, raw, stillWaiting)
     void replied.then(async (reply) => {
       const nobodyReads = noOneWaits || !!(await caller?.stoppedWaiting())
       await host.answerRequest(requestId, nobodyReads ? null : replyJson(reply))
