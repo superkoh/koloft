@@ -126,7 +126,8 @@ function handEndedSessionToNew(
     .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
 }
 
-const ENDED_ROW_TIP = 'Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it'
+const endedRowTip = (cmdWClosesForGood: boolean): string =>
+  `Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it${cmdWClosesForGood ? ' for good' : ''}`
 
 const GIB = 2 ** 30
 const SMALLEST_MEMORY_SHOWN_GB = 0.05
@@ -925,7 +926,7 @@ function SidebarFloating({
               requestCloseTab(ended.id)
             }}
           >
-            Close<span className="k">⌘W</span>
+            Close{!canCloseForGood && <span className="k">⌘W</span>}
           </div>
           {canCloseForGood && (
             <div
@@ -935,7 +936,7 @@ function SidebarFloating({
                 requestCloseSession(ended.id)
               }}
             >
-              Close for good
+              Close for good<span className="k">⌘W</span>
             </div>
           )}
         </div>
@@ -1417,7 +1418,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             tabId={tabId}
             tooltip={
               ended
-                ? ENDED_ROW_TIP
+                ? endedRowTip(fullCloseTarget(ended, sessions) !== null)
                 : running || row.pending
                   ? undefined
                   : relTime(row.mtime, now.getTime()) +

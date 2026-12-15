@@ -278,7 +278,9 @@
             If the agent quits on its own with an error (it crashes, is killed, or fails to start),
             its tab stays open with its last screen. The branch line under the row's title ends with
             <code>· exited (code N)</code> or <code>· killed (signal N)</code>, and the row's tip
-            reads <code>Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it</code>. If
+            reads <code>Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it for good</code>
+            (<code>⌘W closes it</code> on a row whose menu has no Close for good, as
+            <a href="#ended-menu">below</a>). If
             it quits cleanly, as when you type <code>/exit</code>, the tab closes. All three agents
             do this, on your Mac and on a <a href="../remote/">remote folder</a>. A tab that a
             <a href="../scheduled/">scheduled job</a> opened stays too once its run has started; if
@@ -1099,7 +1101,7 @@
             Close <span class="why">(on a running row)</span>, or Remove from list
             <span class="why">(on a closed row)</span>
           </li>
-          <li>
+          <li id="ended-menu">
             On a row whose agent <a href="#quit">quit on its own with an error</a> (any of the three
             agents, on your Mac or in a <a href="../remote/">remote folder</a>), the menu has only
             these:
