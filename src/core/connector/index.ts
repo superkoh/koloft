@@ -7,13 +7,42 @@ export {
   type ConnectorActionTier,
   type ConnectorDefinition,
   type ConnectorHealthResult,
+  type ConnectorIdentity,
+  type ConnectorOAuthCaptureSpec,
+  type ConnectorPageCaptureSpec,
+  type ConnectorPasteAskView,
+  type ConnectorPasteViewSpec,
   type ConnectorRunContext,
   type ConnectorRunResult,
+  type ConnectorSecretSubmitResult,
   type ConnectorServiceView,
+  type ConnectorSetupMeta,
+  type ConnectorSetupMode,
+  type ConnectorSetupSpec,
+  type ConnectorSetupStartResult,
   type ConnectorsSnapshot,
   type ConnectorStoreFile,
+  type ConnectorVerifyResult,
   type WriteConfirmationPreview
 } from './types'
+export {
+  PAGE_CAPTURE_STILL_ATTACHED,
+  captureSecretFromPage,
+  reloadMatchingPages,
+  type GuestPage,
+  type PageCaptureOutcome,
+  type PageReloadOutcome
+} from './pageCapture'
+export {
+  CONNECTOR_PASTE_ASK_WAIT_MS,
+  CONNECTOR_SETUP_ONLY_REFUSAL,
+  CONNECTOR_SETUP_VERB,
+  NO_AI_ACCOUNT_SETUP_MESSAGE,
+  buildConnectorSetupPrompt,
+  reconnectIdentityMismatchMessage,
+  workspaceConnectorsPromptLine,
+  type WorkspaceConnectorHint
+} from './setup'
 export {
   WRITE_ALLOW_LABEL,
   WRITE_DECLINE_LABEL,

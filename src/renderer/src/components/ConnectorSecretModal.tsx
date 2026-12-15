@@ -1,0 +1,254 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  type JSX
+} from 'react'
+import { createPortal } from 'react-dom'
+import type { ConnectorPasteAskView, ConnectorSecretSubmitResult } from '@core/connector'
+import { IconClose } from '../icons'
+
+export interface ConnectorSecretModalProps {
+  title: string
+  hint: string
+  placeholder: string
+  acceptJsonFile: boolean
+  submitLabel: string
+  onSubmit(rawSecret: string): Promise<ConnectorSecretSubmitResult>
+  onCancel(): void
+}
+
+export function ConnectorSecretModal({
+  title,
+  hint,
+  placeholder,
+  acceptJsonFile,
+  submitLabel,
+  onSubmit,
+  onCancel
+}: ConnectorSecretModalProps): JSX.Element {
+  const [pasted, setPasted] = useState('')
+  const [fileName, setFileName] = useState<string | null>(null)
+  const [fileContent, setFileContent] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    inputRef.current?.focus()
+  }, [])
+
+  const loadFile = async (file: File | undefined): Promise<void> => {
+    if (!file) return
+    try {
+      const text = await file.text()
+      if (!text.trim()) {
+        setError('That file is empty.')
+        return
+      }
+      setFileName(file.name)
+      setFileContent(text)
+      setPasted('')
+      setError(null)
+    } catch {
+      setError('Could not read that file.')
+    }
+  }
+
+  const onFileChange = (e: ChangeEvent<HTMLInputElement>): void => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    void loadFile(file)
+  }
+
+  const onDrop = (e: DragEvent<HTMLDivElement>): void => {
+    e.preventDefault()
+    setDragging(false)
+    if (!acceptJsonFile || busy) return
+    void loadFile(e.dataTransfer.files?.[0])
+  }
+
+  const clearFile = (): void => {
+    setFileName(null)
+    setFileContent(null)
+    setError(null)
+  }
+
+  const payload = fileContent ?? pasted
+  const canSubmit = !busy && payload.trim().length > 0
+
+  const handleSubmit = async (e: FormEvent): Promise<void> => {
+    e.preventDefault()
+    if (!canSubmit) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await onSubmit(payload)
+      if (!result.ok) {
+        setError(result.error)
+        return
+      }
+      setPasted('')
+      setFileName(null)
+      setFileContent(null)
+    } catch {
+      setError('Could not save this credential. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const modal = (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel()
+      }}
+    >
+      <div
+        className="modal secret-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !busy) {
+            e.preventDefault()
+            e.stopPropagation()
+            onCancel()
+          }
+        }}
+      >
+        <div className="modal-header">
+          <span>{title}</span>
+          {!busy && (
+            <span className="modal-close" onClick={onCancel} aria-label="Close">
+              <IconClose size={16} />
+            </span>
+          )}
+        </div>
+        <form onSubmit={(e) => void handleSubmit(e)}>
+          <div className="modal-body">
+            <p className="field-hint">{hint}</p>
+            <input
+              ref={inputRef}
+              type="password"
+              className="inp"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+              placeholder={placeholder}
+              value={pasted}
+              onChange={(e) => {
+                setPasted(e.target.value)
+                if (fileName) {
+                  setFileName(null)
+                  setFileContent(null)
+                }
+                if (error) setError(null)
+              }}
+            />
+            {acceptJsonFile && (
+              <div
+                className={'connector-dropzone' + (dragging ? ' over' : '')}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  if (!busy) setDragging(true)
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={onDrop}
+              >
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  onChange={onFileChange}
+                />
+                {fileName ? (
+                  <div className="connector-dropzone-row">
+                    <span className="acct-note">Loaded {fileName}</span>
+                    <button type="button" className="mini" disabled={busy} onClick={clearFile}>
+                      Clear file
+                    </button>
+                  </div>
+                ) : (
+                  <div className="connector-dropzone-row">
+                    <span className="acct-note">Or drop a .json credentials file here</span>
+                    <button
+                      type="button"
+                      className="mini"
+                      disabled={busy}
+                      onClick={() => fileRef.current?.click()}
+                    >
+                      Import .json file
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="field-hint">
+              Stored straight in your Keychain — never sent to an AI session or written to any
+              transcript.
+            </p>
+            {error && (
+              <p className="field-hint bad" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <div className="modal-foot">
+            <button type="button" className="mini" disabled={busy} onClick={onCancel}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={!canSubmit}>
+              {busy ? 'Saving…' : submitLabel}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+
+  return createPortal(modal, document.body)
+}
+
+export function ConnectorPasteAskHost(): JSX.Element | null {
+  const [asks, setAsks] = useState<ConnectorPasteAskView[]>([])
+
+  useEffect(() => {
+    let alive = true
+    let gotUpdate = false
+    const off = window.api.connectors.onPasteAsks((next) => {
+      gotUpdate = true
+      if (alive) setAsks(next)
+    })
+    void window.api.connectors.listPasteAsks().then((next) => {
+      if (alive && !gotUpdate) setAsks(next)
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  const current = asks[0]
+  if (!current) return null
+
+  return (
+    <ConnectorSecretModal
+      key={current.id}
+      title={current.title}
+      hint={current.hint}
+      placeholder={current.placeholder}
+      acceptJsonFile={current.acceptJsonFile}
+      submitLabel={current.submitLabel}
+      onSubmit={(rawSecret) => window.api.connectors.submitPasteAsk(current.id, rawSecret)}
+      onCancel={() => window.api.connectors.cancelPasteAsk(current.id)}
+    />
+  )
+}

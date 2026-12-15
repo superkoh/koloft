@@ -34,7 +34,8 @@ export const plugin: PluginManifest = {
     { verb: 'session' },
     { verb: 'workspace' },
     { verb: 'instructions' },
-    { verb: 'inbox' }
+    { verb: 'inbox' },
+    { verb: 'connector-setup', waitsForOwner: true }
   ],
   text: [...TEXT, ...SKILL_TEXT],
   slotsEachAgentFills: [

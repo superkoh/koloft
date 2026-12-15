@@ -31,6 +31,19 @@ export {
 } from './connectorInbox'
 export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
 export {
+  DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
+  startOAuthCallbackCapture,
+  type OAuthCaptureResult,
+  type OAuthCaptureRun,
+  type StartOAuthCaptureInput
+} from './oauthCallbackCapture'
+export {
+  ConnectorSetupHost,
+  type ConnectorSetupHostDeps,
+  type PickSetupBackendResult
+} from './connectorSetupHost'
+export { workspaceConnectorsPrompt, type WorkspaceConnectorsPromptDeps } from './workspacePrompt'
+export {
   TEST_CONNECTOR_ID,
   TEST_CONNECTOR_MANIFEST,
   TEST_CONNECTOR_VERB,

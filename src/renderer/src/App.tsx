@@ -145,6 +145,8 @@ import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
 import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
+import { ConnectorPasteAskHost } from './components/ConnectorSecretModal'
+import type { ConnectorSetupMeta } from '@core/connector'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { WorkbenchPane } from './components/WorkbenchPane'
@@ -351,6 +353,7 @@ export default function App(): JSX.Element {
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
   const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
   const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
+  const [connectorSetups, setConnectorSetups] = useState<ConnectorSetupMeta[]>([])
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -1001,6 +1004,22 @@ export default function App(): JSX.Element {
   useEffect(() => window.api.toast.onShow((text) => useStore.getState().showToast(text)), [])
 
   useEffect(() => {
+    let alive = true
+    let gotUpdate = false
+    const off = window.api.connectors.onSetupSessions((next) => {
+      gotUpdate = true
+      if (alive) setConnectorSetups(next)
+    })
+    void window.api.connectors.listSetupSessions().then((next) => {
+      if (alive && !gotUpdate) setConnectorSetups(next)
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  useEffect(() => {
     return window.api.tabs.onKilledByMain((tabId) => {
       const st = useStore.getState()
       const tab = st.tabs.find((t) => t.id === tabId)
@@ -1333,6 +1352,9 @@ export default function App(): JSX.Element {
     activeTab ? s.sessions.find((x) => x.tabId === activeTab.id)?.title : undefined
   )
   const signInTabId = useStore((s) => s.signIn?.tabId)
+  const activeConnectorSetup = activeTab
+    ? connectorSetups.find((s) => s.tabId === activeTab.id)
+    : undefined
   const landedTab = tabs.find((t) => t.id === shown.id) ?? activeTab
   const landed = useStore(
     useShallow((s) => {
@@ -1742,6 +1764,39 @@ export default function App(): JSX.Element {
                   </button>
                 </div>
               )}
+              {activeConnectorSetup && (
+                <div className="wb-bar connector-setup-bar" role="status">
+                  <span className="wb-title">
+                    {activeConnectorSetup.completed ? (
+                      <>
+                        <span className="acct-badge good">Connected</span>
+                        <span className="nm">{activeConnectorSetup.completed.label}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="nm">
+                          {activeTab?.title ?? activeConnectorSetup.connectorName}
+                        </span>
+                        <span className="acct-note">
+                          Guided setup · credentials go straight to Keychain
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {activeConnectorSetup.completed ? (
+                    <button
+                      className="btn-primary mini"
+                      onClick={() => closeTab(activeConnectorSetup.tabId)}
+                    >
+                      Close setup tab
+                    </button>
+                  ) : (
+                    <button className="mini" onClick={() => closeTab(activeConnectorSetup.tabId)}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="terminals">
                 {tabs.flatMap((t) => {
                   const overTerminal = overTerminalOf(t.id)
@@ -2079,6 +2134,7 @@ export default function App(): JSX.Element {
           <CloseSessionDialog />
           <FullCloseDialog />
           <SettingsModal />
+          <ConnectorPasteAskHost />
           <UpdateModal />
           <PartsAt place="dialog" />
           {welcomeOpen && (

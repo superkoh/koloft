@@ -28,6 +28,8 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
       verb: 'mail',
       mandatory: false,
       needs: [],
+      supportsGuidedSetup: true,
+      supportsPaste: true,
       accounts: [
         {
           id: 'm1',
@@ -65,6 +67,19 @@ function installMockApi(
   const list = vi.fn().mockResolvedValue(snapshot)
   const getWorkspaceBindings = vi.fn().mockResolvedValue(workspaceBindings)
   const updateSettings = vi.fn().mockResolvedValue(undefined)
+  const startSetup = vi.fn().mockResolvedValue({ ok: true, tabId: 'setup-tab-1' })
+  const submitSecret = vi
+    .fn()
+    .mockResolvedValue({ ok: true, accountId: 'm3', label: 'new@acme.test', mode: 'add' })
+  const listSetupSessions = vi.fn().mockResolvedValue([])
+  const listPasteAsks = vi.fn().mockResolvedValue([])
+  const submitPasteAsk = vi.fn().mockResolvedValue({
+    ok: true,
+    accountId: 'm3',
+    label: 'new@acme.test',
+    mode: 'add'
+  })
+  const cancelPasteAsk = vi.fn()
 
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -94,7 +109,15 @@ function installMockApi(
         remove,
         check,
         setBinding,
-        workspaceBindings: getWorkspaceBindings
+        workspaceBindings: getWorkspaceBindings,
+        startSetup,
+        submitSecret,
+        listSetupSessions,
+        onSetupSessions: vi.fn(() => () => {}),
+        listPasteAsks,
+        onPasteAsks: vi.fn(() => () => {}),
+        submitPasteAsk,
+        cancelPasteAsk
       }
     }
   })
@@ -107,6 +130,10 @@ function installMockApi(
     setBinding,
     getWorkspaceBindings,
     updateSettings,
+    startSetup,
+    submitSecret,
+    submitPasteAsk,
+    cancelPasteAsk,
     push: (next: ConnectorsSnapshot) => {
       for (const cb of listeners) cb(next)
     }
@@ -196,6 +223,100 @@ describe('ConnectorsPane', () => {
     await waitFor(() => expect(screen.getByText('Keychain locked')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(api.remove).toHaveBeenCalledTimes(2))
+  })
+
+  it('starts guided setup, shows no-AI fallback with Open Accounts and Paste actions, supports Reconnect, and submits pasted/JSON credentials safely', async () => {
+    const api = installMockApi()
+    useStore.setState({ settingsOpen: true, settingsPane: 'connectors' })
+    render(<ConnectorsPane />)
+
+    await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect account' }))
+    await waitFor(() =>
+      expect(api.startSetup).toHaveBeenCalledWith({ connectorId: 'mail-svc', mode: 'add' })
+    )
+    expect(useStore.getState().settingsOpen).toBe(false)
+
+    api.startSetup.mockResolvedValueOnce({
+      ok: false,
+      code: 'no-ai-account',
+      error:
+        'Sign in to an AI assistant in Settings ▸ Accounts first, or paste an existing key below.'
+    })
+    const reconnectButtons = screen.getAllByRole('button', { name: 'Reconnect' })
+    fireEvent.click(reconnectButtons[1])
+    await waitFor(() =>
+      expect(api.startSetup).toHaveBeenCalledWith({
+        connectorId: 'mail-svc',
+        mode: 'reconnect',
+        targetAccountId: 'm2'
+      })
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Sign in to an AI assistant in Settings ▸ Accounts first/)
+      ).toBeTruthy()
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Accounts' }))
+    expect(useStore.getState().settingsPane).toBe('accounts')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paste or import key' }))
+    const dialog = screen.getByRole('dialog', { name: 'Reconnect personal@acme.test' })
+    const input = dialog.querySelector('input[type="password"]') as HTMLInputElement
+    expect(input).toBeTruthy()
+
+    api.submitSecret.mockResolvedValueOnce({
+      ok: false,
+      error: 'You signed in as other@acme.test, expected personal@acme.test.'
+    })
+    fireEvent.change(input, { target: { value: 'secret-wrong-acct' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('expected personal@acme.test')
+    )
+    expect(screen.getByRole('dialog', { name: 'Reconnect personal@acme.test' })).toBeTruthy()
+
+    api.submitSecret.mockResolvedValueOnce({
+      ok: true,
+      accountId: 'm2',
+      label: 'personal@acme.test',
+      mode: 'reconnect'
+    })
+    fireEvent.change(input, { target: { value: 'secret-right-acct' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }))
+    await waitFor(() =>
+      expect(api.submitSecret).toHaveBeenCalledWith({
+        connectorId: 'mail-svc',
+        mode: 'reconnect',
+        targetAccountId: 'm2',
+        rawSecret: 'secret-right-acct'
+      })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Reconnect personal@acme.test' })).toBeNull()
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'I already have a key' }))
+    const addDialog = screen.getByRole('dialog', { name: 'Connect Mail Service' })
+    const fileInput = addDialog.querySelector('input[type="file"]') as HTMLInputElement
+    const jsonFile = {
+      name: 'creds.json',
+      text: async () => '{"identityKey":"json@acme.test","token":"tok-secret"}'
+    } as unknown as File
+    fireEvent.change(fileInput, { target: { files: [jsonFile] } })
+    await waitFor(() => expect(screen.getByText('Loaded creds.json')).toBeTruthy())
+    expect(addDialog.textContent).not.toContain('tok-secret')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }))
+    await waitFor(() =>
+      expect(api.submitSecret).toHaveBeenCalledWith({
+        connectorId: 'mail-svc',
+        mode: 'add',
+        rawSecret: '{"identityKey":"json@acme.test","token":"tok-secret"}'
+      })
+    )
   })
 })
 

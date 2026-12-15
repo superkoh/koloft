@@ -6,6 +6,12 @@
     "reason": "ADR-0054: a value Claude Code's code saved on the owner's disk keeps its name; renaming it would make every owner's usage files be read again"
   },
   {
+    "file": "src/main/connectors/connectorSetupHost.ts",
+    "text": "if (sub === 'oauth') return this.runOAuth(caller.tabId, session, def, caller)",
+    "namesAnAgent": false,
+    "reason": "the connector-setup localhost OAuth callback subcommand, not an agent's account kind"
+  },
+  {
     "file": "src/main/gitCredentialManager.ts",
     "text": "GCM_BITBUCKET_AUTHMODES: 'oauth',",
     "namesAnAgent": false,

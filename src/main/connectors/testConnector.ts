@@ -5,7 +5,8 @@ import type {
   ConnectorDefinition,
   ConnectorHealthResult,
   ConnectorRunContext,
-  ConnectorRunResult
+  ConnectorRunResult,
+  ConnectorVerifyResult
 } from '@core/connector'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 
@@ -98,6 +99,42 @@ function readTestHealth(healthFile: string | undefined, accountId: string): Conn
   return 'ok'
 }
 
+function verifyTestConnectorSecret(rawSecret: string): ConnectorVerifyResult {
+  const trimmed = rawSecret.trim()
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+      const identityKey = typeof parsed.identityKey === 'string' ? parsed.identityKey.trim() : ''
+      const token = typeof parsed.token === 'string' ? parsed.token.trim() : ''
+      const label =
+        typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.trim() : identityKey
+      if (!identityKey || !token) {
+        return { ok: false, error: 'Test Service JSON must include identityKey and token.' }
+      }
+      return {
+        ok: true,
+        identity: { identityKey, label },
+        secretPayload: JSON.stringify({ identityKey, token })
+      }
+    } catch {
+      return { ok: false, error: 'Test Service credential JSON could not be parsed.' }
+    }
+  }
+  const match = /^test-key:([^:\s]+):(\S+)$/.exec(trimmed)
+  if (!match) {
+    return {
+      ok: false,
+      error: 'Invalid Test Service key format. Expected test-key:<identity>:<secret> or JSON.'
+    }
+  }
+  const [, identityKey, token] = match
+  return {
+    ok: true,
+    identity: { identityKey, label: identityKey },
+    secretPayload: JSON.stringify({ identityKey, token })
+  }
+}
+
 export function createTestConnectorDefinition(
   logFile?: string,
   healthFile?: string
@@ -108,6 +145,44 @@ export function createTestConnectorDefinition(
     verb: TEST_CONNECTOR_VERB,
     help: 'Usage: koloft test-connector read | send <target> [--attach <file>] [--fail <msg>] [--delay <ms>] -- <body>',
     requiresSecret: false,
+    setup: {
+      steps:
+        '1. Run "koloft connector-setup status".\n2. Capture a credential using "koloft connector-setup capture", "koloft connector-setup oauth", or "koloft connector-setup ask-paste".\n3. Run "koloft connector-setup done".',
+      reconnectSteps:
+        '1. Confirm the target account with "koloft connector-setup status".\n2. Capture a fresh credential for that same account.\n3. Run "koloft connector-setup done".',
+      pageCapture: {
+        urlPattern: /^http:\/\/127\.0\.0\.1:\d+\/test-connector-token(?:[/?#].*)?$/,
+        script: `(() => {
+          const el = document.querySelector('[data-test-secret]')
+          return el ? (el.textContent || '').trim() : ''
+        })()`
+      },
+      oauth: {
+        openIn: 'workbench',
+        authorizeUrl: (callbackUrl, state) => {
+          const base = process.env.KOLOFT_TEST_CONNECTOR_OAUTH_URL || 'http://127.0.0.1/oauth'
+          const u = new URL(base)
+          u.searchParams.set('redirect_uri', callbackUrl)
+          u.searchParams.set('state', state)
+          return u.toString()
+        },
+        exchangeCode: async (code) => {
+          const match = /^code:([^:\s]+):(\S+)$/.exec(code.trim())
+          if (!match) {
+            return { ok: false, error: 'Invalid Test Service OAuth code.' }
+          }
+          return { ok: true, rawSecret: `test-key:${match[1]}:${match[2]}` }
+        }
+      },
+      paste: {
+        title: 'Connect Test Service',
+        hint: 'Paste a Test Service key or import a .json credentials file.',
+        placeholder: 'Paste Test Service key…',
+        acceptJsonFile: true,
+        submitLabel: 'Save key'
+      },
+      verifyIdentity: async (rawSecret) => verifyTestConnectorSecret(rawSecret)
+    },
     checkHealth: async (account) => readTestHealth(healthFile, account.id),
     classify(args: string[], ctx: ConnectorRunContext): ConnectorActionClassification {
       if (args[0] === 'send') {

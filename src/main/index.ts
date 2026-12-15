@@ -115,7 +115,13 @@ import {
 import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
 import { machinePackageFiles } from './remote/machinePackageFiles'
-import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
+import {
+  CONNECTOR_PASTE_ASK_WAIT_MS,
+  CONNECTOR_SETUP_VERB,
+  CONNECTOR_WRITE_ASK_WAIT_MS,
+  NO_AI_ACCOUNT_SETUP_MESSAGE,
+  type ConnectorSetupMode
+} from '@core/connector'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import {
   CONNECTOR_FIRST_CHECK_AFTER_MS,
@@ -126,12 +132,16 @@ import {
   ConnectorInboxBridge,
   ConnectorRegistry,
   ConnectorSecretStore,
+  ConnectorSetupHost,
+  DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
   TEST_CONNECTOR_ID,
   TEST_CONNECTOR_VERB,
   WriteAsks,
   createTestConnectorDefinition,
   runtimePluginsWithTestConnector,
-  testConnectorEnabled
+  testConnectorEnabled,
+  workspaceConnectorsPrompt,
+  type PickSetupBackendResult
 } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
@@ -835,7 +845,7 @@ function openTabOf(s: SessionInfo): OpenTab {
 function rememberOpenTabs(all = allSessions()): void {
   if (!openTabsFile || !openTabsRestored || quitCommitted) return
   const live = all
-    .filter((s) => s.alive && s.sessionId)
+    .filter((s) => s.alive && s.sessionId && !connectorSetupHost?.isSetupTab(s.tabId))
     .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
   for (const h of ptyMgr.list()) {
     const kind = backendIdOf(h.kind)
@@ -1455,6 +1465,7 @@ let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
 let connectorInbox: ConnectorInboxBridge | null = null
 let connectorChecks: ConnectorAccountChecks | null = null
+let connectorSetupHost: ConnectorSetupHost | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 let butler: Butler | null = null
@@ -1944,11 +1955,20 @@ async function rulesOf(workspace: string): Promise<string | undefined> {
 }
 
 async function instructionsOf(workspace: string): Promise<string[]> {
-  return ownerPartsOf(
+  const isButler = workspace === butlerFolderNow()
+  const parts = ownerPartsOf(
     loadSettings().everyWorkspaceInstructions,
     await defaultsOfProjects.of(workspace),
-    workspace === butlerFolderNow()
+    isButler
   )
+  if (!isButler && connectorRegistry && connectorAccounts) {
+    const connectorLine = workspaceConnectorsPrompt(workspace, {
+      registry: connectorRegistry,
+      accounts: connectorAccounts
+    })
+    if (connectorLine) parts.push(connectorLine)
+  }
+  return parts
 }
 
 const everyWorkspaceVersions = (): InstructionsVersion[] =>
@@ -2835,6 +2855,7 @@ app.whenReady().then(() => {
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     connectorWriteAsks?.forget(e.id)
+    connectorSetupHost?.forgetTab(e.id)
     tabLifecycle.emit('exit', exit)
     if (!restarting) {
       earlierTabIds.delete(e.id)
@@ -3232,6 +3253,81 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
+  const pickSetupBackend = async (): Promise<PickSetupBackendResult> => {
+    const availability = await installedBackends()
+    const byId = new Map(availability.map((a) => [a.id, a]))
+    const missingCliOf = (backend: BackendId): string | null => {
+      const entry = byId.get(backend)
+      if (!entry || entry.available) return null
+      return entry.reason ?? `${BACKEND_LABEL[backend]} is not installed on this Mac.`
+    }
+    const methods = loadSettings().sessionMethods
+    const available = new Set(
+      SESSION_BACKENDS.filter(
+        (b) => !turnedOffNow(b) && !sessionBackends.noUsableAccount(b) && !missingCliOf(b)
+      )
+    )
+    if (available.size > 0) {
+      return { ok: true, backend: effectiveBackend(methods, available) }
+    }
+    const enabledInstalled = SESSION_BACKENDS.filter((b) => !turnedOffNow(b) && !missingCliOf(b))
+    if (
+      enabledInstalled.length > 0 &&
+      enabledInstalled.every((b) => !!sessionBackends.noUsableAccount(b))
+    ) {
+      return { ok: false, code: 'no-ai-account', error: NO_AI_ACCOUNT_SETUP_MESSAGE }
+    }
+    const fallback = effectiveBackend(methods, new Set(SESSION_BACKENDS))
+    const off = turnedOffNow(fallback)
+    if (off) return { ok: false, code: 'unavailable', error: off }
+    const noAcct = sessionBackends.noUsableAccount(fallback)
+    if (noAcct) return { ok: false, code: 'no-ai-account', error: NO_AI_ACCOUNT_SETUP_MESSAGE }
+    const missingCli = missingCliOf(fallback)
+    if (missingCli) return { ok: false, code: 'unavailable', error: missingCli }
+    return { ok: true, backend: fallback }
+  }
+  const setupInbox = connectorInbox
+  connectorSetupHost = new ConnectorSetupHost({
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    reconnectAccount: (accountId, patch) => setupInbox.reconnectAccount(accountId, patch),
+    onAccountsChanged: () => setupInbox.notifyChanged(),
+    onSetupSessionsChanged: (sessions) => sendToRenderer(CH.connectors.setupSessions, sessions),
+    onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
+    pickBackend: pickSetupBackend,
+    launchSetupTab: async ({ backend, title, firstPrompt }) => {
+      const cwd = path.join(userData, 'connector-setup')
+      fs.mkdirSync(cwd, { recursive: true })
+      const tabId = await launchQuietTab(
+        {
+          kind: backend,
+          cwd,
+          name: title,
+          ownerText: '',
+          quietTurnEnds: true,
+          trustFolder: true,
+          permission: ownersPermission(),
+          firstPrompt
+        },
+        title
+      )
+      if (tabId) pushToSessions.activateTab(tabId)
+      return tabId
+    },
+    pages: guestPagesOf,
+    relayAttached: (tabId) => relayAttached(tabId),
+    openWorkbenchUrl: (tabId, url) => {
+      void openInWorkbench(tabId, routeFor(url, 'agent'), 'user')
+    },
+    openExternalUrl: (url) => {
+      void openUrlExternally(url)
+    },
+    pasteWaitMs: () => cronTestMs('KOLOFT_CONNECTOR_PASTE_ASK_MS', CONNECTOR_PASTE_ASK_WAIT_MS),
+    oauthTimeoutMs: () =>
+      cronTestMs('KOLOFT_CONNECTOR_OAUTH_TIMEOUT_MS', DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS)
+  })
+  commands.register({ [CONNECTOR_SETUP_VERB]: connectorSetupHost.createVerb() })
   const link = buildDiscordLink({
     lockFile: path.join(userData, 'discord.lock'),
     pidAlive,
@@ -3691,6 +3787,7 @@ app.on('before-quit', (e) => {
   remoteSync?.stop()
   gitAccounts?.stop()
   connectorChecks?.stop()
+  connectorSetupHost?.dispose()
   closeAllDirWatchers()
   resetQuitGuard()
 })
@@ -5213,6 +5310,49 @@ function registerIpc(): void {
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )
+  const isSetupMode = (v: unknown): v is ConnectorSetupMode => v === 'add' || v === 'reconnect'
+  ipcMain.handle(CH.connectors.startSetup, (_e, raw: unknown) => {
+    if (!connectorSetupHost || !raw || typeof raw !== 'object') {
+      return { ok: false, code: 'unavailable', error: STILL_STARTING }
+    }
+    const r = raw as Record<string, unknown>
+    if (!isText(r.connectorId) || !isSetupMode(r.mode)) {
+      return { ok: false, code: 'not-found', error: 'Invalid setup request.' }
+    }
+    return connectorSetupHost.startSetup({
+      connectorId: r.connectorId,
+      mode: r.mode,
+      ...(isText(r.targetAccountId) && { targetAccountId: r.targetAccountId })
+    })
+  })
+  ipcMain.handle(CH.connectors.submitSecret, (_e, raw: unknown) => {
+    if (!connectorSetupHost || !raw || typeof raw !== 'object') {
+      return { ok: false, error: STILL_STARTING }
+    }
+    const r = raw as Record<string, unknown>
+    if (!isText(r.connectorId) || !isSetupMode(r.mode) || typeof r.rawSecret !== 'string') {
+      return { ok: false, error: 'Invalid credential submission.' }
+    }
+    return connectorSetupHost.submitDirectSecret({
+      connectorId: r.connectorId,
+      mode: r.mode,
+      ...(isText(r.targetAccountId) && { targetAccountId: r.targetAccountId }),
+      rawSecret: r.rawSecret
+    })
+  })
+  ipcMain.handle(
+    CH.connectors.listSetupSessions,
+    () => connectorSetupHost?.listSetupSessions() ?? []
+  )
+  ipcMain.handle(CH.connectors.listPasteAsks, () => connectorSetupHost?.listPasteAsks() ?? [])
+  ipcMain.handle(CH.connectors.submitPasteAsk, (_e, askId: unknown, rawSecret: unknown) =>
+    connectorSetupHost && isText(askId) && typeof rawSecret === 'string'
+      ? connectorSetupHost.submitPasteAsk(askId, rawSecret)
+      : { ok: false, error: 'Invalid credential submission.' }
+  )
+  ipcMain.on(CH.connectors.cancelPasteAsk, (_e, askId: unknown) => {
+    if (isText(askId)) connectorSetupHost?.cancelPasteAsk(askId)
+  })
   const isGitPlatform = (v: unknown): v is GitPlatform => GIT_PLATFORMS.includes(v as GitPlatform)
   ipcMain.handle(CH.gitAccounts.list, () => gitAccounts?.views() ?? [])
   const machineOf = (v: unknown): string | undefined => (isText(v) ? v : undefined)
