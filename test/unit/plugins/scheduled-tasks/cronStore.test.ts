@@ -215,7 +215,8 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
           note: 'model set by the endpoint account glm'
         },
         { dueAt: 2, state: 'failed', note: 'no usable account' },
-        { dueAt: 1, state: 'missed', manual: 'yes' }
+        { dueAt: 1, state: 'missed', manual: 'yes' },
+        { dueAt: 0, state: 'failed', note: 'no usable account', count: 4, until: 9 }
       ]
     })?.history as HistoryLine[]
     expect(lines[0]).toEqual({ dueAt: 6, state: 'missed', count: 85, until: 9 })
@@ -234,6 +235,13 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
     })
     expect(lines[4]).toEqual({ dueAt: 2, state: 'failed', note: 'no usable account' })
     expect(lines[5]).toEqual({ dueAt: 1, state: 'missed' })
+    expect(lines[6]).toEqual({
+      dueAt: 0,
+      state: 'failed',
+      note: 'no usable account',
+      count: 4,
+      until: 9
+    })
   })
 
   it('keeps the session, and what became of the folder, on a closed, ended or failed line, and drops them when they are not the right kind of value', () => {

@@ -687,9 +687,35 @@ export class CronRunner {
     epoch = this.epochOf(job.id)
   ): void {
     this.restartWait(job.id)
-    this.writeHistory(job, { dueAt, state: 'failed', note, ...(manual ? MANUAL : {}) })
-    this.d.toast(`⏰ ${job.name} could not start: ${note}`)
+    const same = manual ? undefined : this.sameRefusalAsTheNewestLine(job, note)
+    if (same) {
+      same.count = (same.count ?? 1) + 1
+      same.until = dueAt
+      this.d.store.save(this.jobs)
+      this.push()
+    } else {
+      this.writeHistory(job, { dueAt, state: 'failed', note, ...(manual ? MANUAL : {}) })
+      this.d.toast(`⏰ ${job.name} could not start: ${note}`)
+    }
     if (!manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, noAccount)
+  }
+
+  private sameRefusalAsTheNewestLine(job: CronJob, note: string): HistoryLine | undefined {
+    const newest = job.history[0]
+    if (
+      newest?.state !== 'failed' ||
+      newest.note !== note ||
+      newest.manual ||
+      newest.worktree ||
+      newest.sessionId
+    )
+      return undefined
+    const ranSince = [...this.live.values()].some(
+      (r) => r.jobId === job.id && r.dueAt > newest.dueAt
+    )
+    const cardFrom = this.openJobCard(job.id, 'failed')?.firstDueAt
+    const itsCardIsOpen = cardFrom !== undefined && cardFrom <= newest.dueAt
+    return ranSince || !itsCardIsOpen ? undefined : newest
   }
 
   private postJobCard(
@@ -699,22 +725,31 @@ export class CronRunner {
     delta: number,
     buildCard: (key: string, firstDueAt: number, count: number) => InboxCardInput
   ): void {
-    const prefix = `${kind}:${job.id}:`
-    const open = this.inboxHandle.list({ state: 'needs-you' }).find((c) => c.key.startsWith(prefix))
-    const parsed = open ? Number(open.key.slice(prefix.length)) : NaN
-    const firstDueAt = Number.isFinite(parsed) ? parsed : currentDueAt
+    const open = this.openJobCard(job.id, kind)
+    const firstDueAt = open?.firstDueAt ?? currentDueAt
     if (open && currentDueAt < firstDueAt) return
-    const key = open ? open.key : `${prefix}${currentDueAt}`
+    const key = open ? open.key : `${kind}:${job.id}:${currentDueAt}`
     let sum = 0
     for (const line of job.history) {
       if (line.state !== kind || line.dueAt < firstDueAt) continue
       if (kind === 'failed' && line.manual) continue
-      sum += kind === 'missed' ? (line.count ?? 1) : 1
+      sum += line.count ?? 1
     }
     const prev = open ? (this.cardCounts.get(key) ?? 0) : 0
     const count = Math.max(1, sum, prev + delta)
     this.cardCounts.set(key, count)
     this.inboxHandle.post(buildCard(key, firstDueAt, count))
+  }
+
+  private openJobCard(
+    jobId: string,
+    kind: 'failed' | 'missed'
+  ): { key: string; firstDueAt?: number } | undefined {
+    const prefix = `${kind}:${jobId}:`
+    const open = this.inboxHandle.list({ state: 'needs-you' }).find((c) => c.key.startsWith(prefix))
+    if (!open) return undefined
+    const parsed = Number(open.key.slice(prefix.length))
+    return { key: open.key, ...(Number.isFinite(parsed) ? { firstDueAt: parsed } : {}) }
   }
 
   private postFailedCard(job: CronJob, dueAt: number, note: string, noAccount: boolean): void {

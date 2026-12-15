@@ -308,6 +308,15 @@ describe('history rows', () => {
     expect(histText({ dueAt: at(9, 0), state: 'failed', note: 'no usable account' })).toBe(
       'Could not start — no usable account'
     )
+    expect(
+      histText({
+        dueAt: at(9, 0),
+        state: 'failed',
+        note: 'no usable account',
+        count: 4,
+        until: at(12, 0)
+      })
+    ).toBe('Could not start 4 times — no usable account')
     expect(histText({ dueAt: at(9, 0), state: 'missed' })).toBe(
       'Missed — Koloft was closed or asleep'
     )
@@ -327,6 +336,9 @@ describe('history rows', () => {
     expect(
       histWhen({ dueAt: at(20, 0, -1), state: 'missed', count: 85, until: at(10, 0) }, NOW)
     ).toBe('yesterday 20:00 → today 10:00')
+    expect(
+      histWhen({ dueAt: at(9, 0), state: 'failed', note: 'x', count: 4, until: at(12, 0) }, NOW)
+    ).toBe('today 09:00 → today 12:00')
     expect(histWhen({ dueAt: at(9, 0), state: 'skipped', count: 1, until: at(9, 0) }, NOW)).toBe(
       'today 09:00'
     )

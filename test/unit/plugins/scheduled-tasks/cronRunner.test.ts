@@ -16,11 +16,12 @@ import type { TidyResult } from '../../../../src/core/worktree'
 import {
   askOnlyWhatTheOwnerMustDecide,
   histText,
+  histWhen,
   lastRunOf
 } from '../../../../src/shared/cronHistory'
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
-import { turnedOffLine } from '../../../../src/shared/sessionBackend'
+import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { Inbox } from '../../../../src/plugins/inbox/main/inbox'
 import type { HighCardNotice } from '../../../../src/plugins/inbox/api'
 import type {
@@ -497,6 +498,192 @@ describe('CronRunner — reasons a run does not start', () => {
     })
     expect(h.toasts).toEqual(['⏰ Nightly report could not start: Claude exited before it started'])
     expect(h.runner.state().live).toEqual([])
+  })
+})
+
+describe('CronRunner — #1357: a scheduled refusal that keeps holding folds into one History line', () => {
+  const HOURLY: Partial<CronJob> = { schedule: { kind: 'every', n: 1, unit: 'hours' } }
+  const couldNotStart = (toasts: string[]): string[] =>
+    toasts.filter((t) => t.includes('could not start'))
+
+  it('an hourly job whose agent is switched off writes one line that counts every due from the first to the latest, toasts once, and its Inbox card counts on — for every agent, in a local and an SSH workspace', async () => {
+    for (const backend of SESSION_BACKENDS) {
+      for (const workspacePath of ['/ws/a', 'ssh://devbox/home/me/app']) {
+        const why = turnedOffLine(backend)
+        const turnedOff = (b: BackendId): string | null => (b === backend ? why : null)
+        const h = makeHarness([makeJob({ ...HOURLY, backend, workspacePath })], {
+          bootTime: at(10, 30),
+          turnedOff
+        })
+        h.runner.start()
+        await h.tick(at(11, 0, 20))
+        await h.tick(at(12, 0, 20))
+        await h.tick(at(13, 0, 20))
+
+        const where = `${backend} in ${workspacePath}`
+        expect(h.launch, where).not.toHaveBeenCalled()
+        expect(h.jobs[0].history, where).toEqual([
+          { dueAt: at(11, 0), state: 'failed', note: why, count: 3, until: at(13, 0) }
+        ])
+        expect(histText(h.jobs[0].history[0]), where).toBe(`Could not start 3 times — ${why}`)
+        expect(histWhen(h.jobs[0].history[0], new Date(at(13, 30))), where).toBe(
+          'today 11:00 → today 13:00'
+        )
+        expect(h.toasts, where).toEqual([`⏰ Nightly report could not start: ${why}`])
+        const cards = h.inbox.all().filter((c) => c.state === 'needs-you')
+        expect(cards, where).toHaveLength(1)
+        expect(cards[0].title, where).toBe('Scheduled task “Nightly report” could not start')
+        expect(cards[0].blocks, where).toEqual([
+          { type: 'text', text: `Failed 3 times in a row: ${why}.` }
+        ])
+      }
+    }
+  })
+
+  it('folds each reason that keeps a job from starting: the folder is missing, the agent is no longer supported, no usable account', async () => {
+    const cases: {
+      name: string
+      job?: Partial<CronJob>
+      dir?: false
+      account?: false
+      why: string
+    }[] = [
+      { name: 'folder-missing', dir: false, why: 'the folder is missing' },
+      {
+        name: 'unsupported-agent',
+        job: { backend: 'retired-agent' as BackendId },
+        why: AGENT_NO_LONGER_SUPPORTED_NOTE
+      },
+      { name: 'no-account', account: false, why: ACCOUNT_CHECK_REASON }
+    ]
+    for (const c of cases) {
+      const h = makeHarness([makeJob({ ...HOURLY, ...c.job })], { bootTime: at(10, 30) })
+      if (c.dir === false) h.flags.dir = false
+      if (c.account === false) h.flags.account = false
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      await h.tick(at(12, 0, 20))
+      expect(h.jobs[0].history, c.name).toEqual([
+        { dueAt: at(11, 0), state: 'failed', note: c.why, count: 2, until: at(12, 0) }
+      ])
+      expect(h.toasts, c.name).toEqual([`⏰ Nightly report could not start: ${c.why}`])
+    }
+  })
+
+  it('a refusal for a different reason starts a new line with its own toast, and so does going back to the first reason', async () => {
+    let off: string | null = turnedOffLine('claude')
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30), turnedOff: () => off })
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    off = null
+    h.flags.account = false
+    await h.tick(at(13, 0, 20))
+    off = turnedOffLine('claude')
+    await h.tick(at(14, 0, 20))
+
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(14, 0), state: 'failed', note: turnedOffLine('claude') },
+      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
+      {
+        dueAt: at(11, 0),
+        state: 'failed',
+        note: turnedOffLine('claude'),
+        count: 2,
+        until: at(12, 0)
+      }
+    ])
+    expect(h.toasts).toEqual([
+      `⏰ Nightly report could not start: ${turnedOffLine('claude')}`,
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      `⏰ Nightly report could not start: ${turnedOffLine('claude')}`
+    ])
+  })
+
+  it('a refused Run now gets its own line and toast every time, never folds into a scheduled line, and no scheduled refusal folds into it', async () => {
+    const why = turnedOffLine('claude')
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(9, 30), turnedOff: () => why })
+    h.runner.start()
+    await h.runner.runNow('j1')
+    h.setClock(at(10, 1))
+    await h.runner.runNow('j1')
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(10, 1), state: 'failed', note: why, manual: true },
+      { dueAt: at(10, 0), state: 'failed', note: why, manual: true }
+    ])
+    expect(h.toasts).toHaveLength(2)
+
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    expect(h.jobs[0].history[0]).toEqual({
+      dueAt: at(11, 0),
+      state: 'failed',
+      note: why,
+      count: 2,
+      until: at(12, 0)
+    })
+    expect(h.toasts).toHaveLength(3)
+
+    h.setClock(at(12, 30))
+    await h.runner.runNow('j1')
+    await h.tick(at(13, 0, 20))
+    expect(h.jobs[0].history.slice(0, 3)).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: why },
+      { dueAt: at(12, 30), state: 'failed', note: why, manual: true },
+      { dueAt: at(11, 0), state: 'failed', note: why, count: 2, until: at(12, 0) }
+    ])
+    expect(h.toasts).toEqual(Array(5).fill(`⏰ Nightly report could not start: ${why}`))
+  })
+
+  it('a refusal after a run that started since the newest failed line, and is still open, starts a new line', async () => {
+    const h = makeHarness([makeJob({ ...HOURLY, autoClose: true })], { bootTime: at(10, 30) })
+    h.flags.account = false
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+
+    h.flags.account = true
+    h.flags.startedOpen = 1
+    await h.tick(at(12, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    await h.fireTimers(at(12, 2))
+    expect(h.runner.state().live.map((l) => l.tabId)).toEqual(['tab-1'])
+
+    h.flags.account = false
+    await h.tick(at(13, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
+      { dueAt: at(11, 0), state: 'failed', note: ACCOUNT_CHECK_REASON }
+    ])
+    expect(couldNotStart(h.toasts)).toEqual([
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`
+    ])
+  })
+
+  it('a failed line from a run that got as far as its tab and its folder is never folded into, though the next refusal gives the same reason', async () => {
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+    h.runner.onPtyExit('tab-1')
+    const first = h.jobs[0].history[0]
+    expect(first).toMatchObject({ state: 'failed', note: 'Claude exited before it started' })
+    expect(first.worktree).toBeTruthy()
+
+    h.launch.mockImplementationOnce(() => ({ ok: false }))
+    await h.tick(at(12, 0, 20))
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(12, 0), state: 'failed', note: 'Claude exited before it started' },
+      first
+    ])
+    expect(first.count).toBeUndefined()
+    expect(couldNotStart(h.toasts)).toEqual([
+      '⏰ Nightly report could not start: Claude exited before it started',
+      '⏰ Nightly report could not start: Claude exited before it started'
+    ])
   })
 })
 
@@ -2798,15 +2985,28 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
   })
 
-  it('a run that could not start waits the whole time again before the next try', async () => {
+  it('a run that could not start waits the whole time again before the next try, and the next try for the same reason folds into its line', async () => {
     const h = makeHarness([makeJob(after(30))])
     h.flags.dir = false
     h.runner.start()
     await h.tick(at(10, 30))
     await h.tick(at(10, 31))
-    expect(h.jobs[0].history.map((l) => l.state)).toEqual(['failed'])
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(10, 30), state: 'failed', note: 'the folder is missing' }
+    ])
+    await h.tick(at(10, 59))
+    expect(h.jobs[0].history[0].count).toBeUndefined()
     await h.tick(at(11, 0))
-    expect(h.jobs[0].history.map((l) => l.state)).toEqual(['failed', 'failed'])
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: at(10, 30),
+        state: 'failed',
+        note: 'the folder is missing',
+        count: 2,
+        until: at(11, 0)
+      }
+    ])
+    expect(h.toasts).toEqual(['⏰ Nightly report could not start: the folder is missing'])
   })
 
   it('a wait that ran out while Koloft was closed runs as soon as it is back, and is never missed', async () => {
@@ -3183,7 +3383,7 @@ describe('CronRunner — Inbox cards', () => {
     expect(h.inbox.all().filter((c) => c.state === 'needs-you')).toHaveLength(0)
   })
 
-  it('merges consecutive failures in place without re-notifying High, mints a fresh key after Dismiss, and survives restart', async () => {
+  it('merges consecutive failures in place without re-notifying High, mints a fresh key after Dismiss, and survives restart, as the History line they fold into does', async () => {
     const h = makeHarness([makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' } })], {
       bootTime: T0 + 6 * MIN
     })
@@ -3202,6 +3402,16 @@ describe('CronRunner — Inbox cards', () => {
       { type: 'text', text: `Failed 2 times in a row: ${ACCOUNT_CHECK_REASON}.` }
     ])
     expect(h.highNotices).toHaveLength(1)
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: T0 + 10 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: T0 + 20 * MIN
+      }
+    ])
+    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`])
 
     let restartedClock = T0 + 26 * MIN
     const restoredNotices: HighCardNotice[] = []
@@ -3232,6 +3442,16 @@ describe('CronRunner — Inbox cards', () => {
       { type: 'text', text: `Failed 3 times in a row: ${ACCOUNT_CHECK_REASON}.` }
     ])
     expect(restoredNotices).toHaveLength(0)
+    expect(h2.jobs[0].history).toEqual([
+      {
+        dueAt: T0 + 10 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 3,
+        until: T0 + 30 * MIN
+      }
+    ])
+    expect(h2.toasts).toEqual([])
 
     restoredInbox.dismiss(openAfterRestart[0].id)
     restartedClock = T0 + 40 * MIN
@@ -3242,6 +3462,53 @@ describe('CronRunner — Inbox cards', () => {
     expect(afterDismiss[0].key).toBe(`failed:j1:${T0 + 40 * MIN}`)
     expect(afterDismiss[0].blocks).toEqual([{ type: 'text', text: ACCOUNT_CHECK_REASON }])
     expect(restoredNotices).toHaveLength(1)
+  })
+
+  it('a card posted after Dismiss keeps its own count through a restart, though its refusals folded into a History line older than the card', async () => {
+    const h = makeHarness([makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' } })], {
+      bootTime: T0 + 6 * MIN
+    })
+    h.flags.account = false
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+    h.inbox.dismiss(h.inbox.all()[0].id)
+    await h.tick(T0 + 30 * MIN)
+    await h.tick(T0 + 40 * MIN)
+    const beforeRestart = h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(beforeRestart).toHaveLength(1)
+    expect(beforeRestart[0].key).toBe(`failed:j1:${T0 + 30 * MIN}`)
+    expect(beforeRestart[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${ACCOUNT_CHECK_REASON}.` }
+    ])
+
+    let restartedClock = T0 + 46 * MIN
+    const restoredInbox = new Inbox(
+      {
+        now: () => restartedClock,
+        startSession: async () => ({ ok: true, sessionRef: 's-new', title: 'New' }),
+        notifyHighCard: () => {},
+        changed: () => {}
+      },
+      h.inbox.savedState()
+    )
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+    const h2 = makeHarness(reloaded.jobs, {
+      bootTime: T0 + 46 * MIN,
+      now: () => restartedClock,
+      inbox: restoredInbox
+    })
+    h2.flags.account = false
+    h2.runner.start()
+    restartedClock = T0 + 50 * MIN
+    await h2.tick(T0 + 50 * MIN)
+
+    const afterRestart = restoredInbox.all().filter((c) => c.state === 'needs-you')
+    expect(afterRestart).toHaveLength(1)
+    expect(afterRestart[0].key).toBe(`failed:j1:${T0 + 30 * MIN}`)
+    expect(afterRestart[0].blocks).toEqual([
+      { type: 'text', text: `Failed 3 times in a row: ${ACCOUNT_CHECK_REASON}.` }
+    ])
   })
 
   it('never withdraws cards on launch, and withdraws them on onBound, setEnabled(false), delete, and removeWorkspace', async () => {
