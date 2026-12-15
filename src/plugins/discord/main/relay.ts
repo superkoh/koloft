@@ -100,6 +100,7 @@ export interface RelayDeps {
 }
 
 type DiscordAnswer = 'message' | 'turn'
+type AnswerClaim = { answer: DiscordAnswer }
 
 type SendTo = (channelId: string) => Promise<void>
 
@@ -155,7 +156,7 @@ export class DiscordRelay {
   private quietTexts = new Map<string, string[]>()
   private typedNotStarted = new Map<string, Typed[]>()
   private running = new Map<string, RunningTurn>()
-  private answering = new Map<string, DiscordAnswer>()
+  private answering = new Map<string, AnswerClaim[]>()
   private turnsEnded = new Map<string, number>()
   private held = new Set<string>()
   private answerGoingIn = new Map<string, Promise<void>>()
@@ -176,15 +177,17 @@ export class DiscordRelay {
   }
 
   answeringDiscord(tab: string): boolean {
-    return this.answering.has(tab)
+    return !!this.answering.get(tab)?.length
   }
 
   reaches(tab: string): boolean {
-    return this.answering.has(tab) || this.d.ownerAway()
+    return this.answeringDiscord(tab) || this.d.ownerAway()
   }
 
-  private answersDiscord(tab: string, answer: DiscordAnswer): void {
-    if (this.answering.get(tab) !== 'message') this.answering.set(tab, answer)
+  private answersDiscord(tab: string, answer: DiscordAnswer): AnswerClaim {
+    const claim = { answer }
+    this.answering.set(tab, [...(this.answering.get(tab) ?? []), claim])
+    return claim
   }
 
   private answersAnAsk(tab: string): boolean {
@@ -210,26 +213,21 @@ export class DiscordRelay {
   }
 
   private answerMarks(answer: DiscordAnswer): HandingMarks {
-    let before: DiscordAnswer | undefined
-    let set: DiscordAnswer | undefined
-    let turnsEnded = 0
+    let claim: AnswerClaim | undefined
     let startsATurn = false
     const order = answer === 'message' ? this.plainMarks() : undefined
     return {
       handing: (tab, said) => {
         startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
         order?.handing(tab, said)
-        before = this.answering.get(tab)
-        this.answersDiscord(tab, answer)
-        set = this.answering.get(tab)
-        turnsEnded = this.turnsEnded.get(tab) ?? 0
+        claim = this.answersDiscord(tab, answer)
       },
       notHanded: (tab, said) => {
         order?.notHanded(tab, said)
-        if (this.answering.get(tab) !== set) return
-        const turnUsedUp = before === 'turn' && this.turnsEnded.get(tab) !== turnsEnded
-        if (before && !turnUsedUp) this.answering.set(tab, before)
-        else this.answering.delete(tab)
+        this.answering.set(
+          tab,
+          (this.answering.get(tab) ?? []).filter((c) => c !== claim)
+        )
       },
       handed: (tab) => {
         if (startsATurn) this.d.ownerTookOver(tab)
@@ -475,7 +473,8 @@ export class DiscordRelay {
     this.shownNotSent.delete(tabId)
     const answers = turn.said.some((line) => line.text.startsWith(DISCORD_PREFIX))
     const reaches = answers || this.reaches(tabId)
-    if (answers || this.answering.get(tabId) === 'turn') this.answering.delete(tabId)
+    const claims = this.answering.get(tabId) ?? []
+    this.answering.set(tabId, answers ? [] : claims.filter((c) => c.answer === 'message'))
     const left = [...(this.quietTexts.get(tabId) ?? [])]
     let quiet = turn.said.length > 0
     for (const line of turn.said) {
