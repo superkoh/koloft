@@ -100,10 +100,12 @@ export function BrowserGuest({
     let bootEntryMayBeInHistory = true
     const dropBootEntry = (firstPage: string): void => {
       if (!bootEntryMayBeInHistory || !firstPage || firstPage === BOOTSTRAP_SRC) return
-      bootEntryMayBeInHistory = false
       // PLATFORM§8
       try {
-        if (el.getURL() === firstPage) el.clearHistory()
+        const shown = el.getURL()
+        if (shown === BOOTSTRAP_SRC) return
+        bootEntryMayBeInHistory = false
+        if (shown === firstPage) el.clearHistory()
       } catch {}
     }
     const onFullNav = (e: Event): void => {
