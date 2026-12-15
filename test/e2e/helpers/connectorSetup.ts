@@ -4,7 +4,8 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { EXT, openConnectorsPane } from './extensions'
-import { readAllCalls, terminalText, type ClaudeCall } from './p1'
+import { readAllCalls, shownCenterTerm, terminalText, type ClaudeCall } from './p1'
+import { waitPanelAttached } from './workbench'
 import type { ConnectorStoreFile } from '../../../src/core/connector'
 import { asksTheOwner } from '../../../src/shared/types'
 
@@ -41,6 +42,10 @@ export async function startSetupFrom(page: Page, button: Locator): Promise<strin
   await expect
     .poll(() => terminalText(page, tabId), { timeout: SETUP_STEP_MS })
     .toContain('koloft connector-setup ask-paste')
+  await expect
+    .poll(async () => (await shownCenterTerm(page))?.id, { timeout: SETUP_STEP_MS })
+    .toBe(tabId)
+  await waitPanelAttached(page, SETUP_STEP_MS)
   return tabId
 }
 

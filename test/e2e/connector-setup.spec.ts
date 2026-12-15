@@ -16,7 +16,6 @@ import { closeSettings, openConnectorsPane } from './helpers/extensions'
 import { browserSurface, guestByUrl, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startFakeDiscord } from './helpers/fakeDiscord'
 import {
-  shownCenterTerm,
   startSessionIn,
   switchToRow,
   terminalText,
@@ -96,13 +95,7 @@ async function dialogSitsOverTab(dialog: Locator, tabId: string): Promise<boolea
   }, tabId)
 }
 
-async function waitForTheSetupTabsWorkbenchToOpenLikeAnySessions(
-  page: Page,
-  setupTab: string
-): Promise<void> {
-  await expect
-    .poll(async () => (await shownCenterTerm(page))?.id, { timeout: SETUP_STEP_MS })
-    .toBe(setupTab)
+async function waitForTheSetupTabsWorkbenchToOpenLikeAnySessions(page: Page): Promise<void> {
   await expect(page.locator('.wb-col:not(.off)')).toHaveCount(1, { timeout: SETUP_STEP_MS })
   await expect(browserSurface(page)).toBeVisible()
 }
@@ -198,7 +191,7 @@ test.describe('Connecting an outside service account through a setup tab, with t
       const plainTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
       const setupTab = await connectAccountFromSettings(page)
 
-      await waitForTheSetupTabsWorkbenchToOpenLikeAnySessions(page, setupTab)
+      await waitForTheSetupTabsWorkbenchToOpenLikeAnySessions(page)
       await newWebTab(page)
       await typeInAddressBar(page, `file://${form}`)
       const guest = await guestByUrl(app, 'form.html')
