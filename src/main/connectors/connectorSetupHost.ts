@@ -105,6 +105,11 @@ export class ConnectorSetupHost {
     return this.sessions.has(tabId)
   }
 
+  stillSettingUp(tabId: string): boolean {
+    const session = this.sessions.get(tabId)
+    return !!session && !session.completed
+  }
+
   keyAskOf(tabId: string): string | undefined {
     for (const pending of this.pasteAsks.values()) {
       if (pending.view.tabId === tabId) return connectorKeyAskSummary(pending.view.connectorName)
