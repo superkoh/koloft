@@ -2,12 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { needsInstall, worktreeOf } from './worktree-deps-state.mjs'
+import { MAY_HAVE_UNQUOTED_GLOB } from './unquoted-globs.mjs'
 
 // ADR-0053 CODEX§27 AGY§12
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const AGY_FILE_EDITS = new Set(['write_file', 'edit_file', 'write_to_file', 'replace_file_content'])
-const PUSH_CHECKS_COULD_STOP = /\b(push|pr)\b|=[*?]/
+const COULD_PUSH = /\b(push|pr)\b/
 const PATCHED_FILE = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm
 const AGY_NOTES_FILE = 'koloft-dev-notes.txt'
 
@@ -54,7 +55,8 @@ function shellCommand() {
 
 function beforeShellCommand() {
   const command = shellCommand()
-  if (typeof command !== 'string' || !PUSH_CHECKS_COULD_STOP.test(command)) return
+  if (typeof command !== 'string') return
+  if (!COULD_PUSH.test(command) && !MAY_HAVE_UNQUOTED_GLOB.test(command)) return
   const r = runScript('push-checks.mjs', [], { cwd, tool_input: { command } })
   if (r.status === 2) {
     const reason = r.stderr.trim()

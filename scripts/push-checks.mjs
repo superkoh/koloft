@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { depsState, failureNote, worktreeOf } from './worktree-deps-state.mjs'
 import { CI_CHECKS as CHECKS, runNpmScript } from './dev-checks.mjs'
+import { refuseUnquotedGlobs } from './unquoted-globs.mjs'
 
 const CHECK_TIMEOUT_MS = 100_000
 const OUTPUT_TAIL_LINES = 30
@@ -76,70 +77,6 @@ function commandsIn(line) {
     .map((segment) => segment.trim().split(/\s+/))
 }
 
-const WORD_BREAK = /[\s;&|()<>]/
-const GLOB_RIGHT_AFTER_EQUALS = /^--[^=]*=[*?]/
-const PLAIN_VALUE = /^[^'"\\]*$/
-const HEREDOC_BODY =
-  /(?<!<)<<-?(?!<)[ \t]*(['"]?)([\w.-]+)\1[^\n]*\n[\s\S]*?(?:^\t*\2$|(?![\s\S]))/gm
-
-function closingQuote(text, open) {
-  if (text[open] === "'") return text.indexOf("'", open + 1)
-  for (let i = open + 1; i < text.length; i++) {
-    if (text[i] === '\\') i++
-    else if (text[i] === '"') return i
-  }
-  return -1
-}
-
-// PLATFORM§87
-function unquotedGlobOptions(command) {
-  const text = command.replace(HEREDOC_BODY, (body) => body.slice(0, body.indexOf('\n') + 1))
-  const found = []
-  let raw = ''
-  let shape = ''
-  const endWord = () => {
-    if (GLOB_RIGHT_AFTER_EQUALS.test(shape)) found.push(raw)
-    raw = ''
-    shape = ''
-  }
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (WORD_BREAK.test(c)) endWord()
-    else if (c === '#' && raw === '') {
-      const lineEnd = text.indexOf('\n', i)
-      i = lineEnd < 0 ? text.length : lineEnd - 1
-    } else if (c === '\\' || c === "'" || c === '"') {
-      const close = c === '\\' ? i + 1 : closingQuote(text, i)
-      const last = close < 0 ? text.length - 1 : close
-      raw += text.slice(i, last + 1)
-      shape += '\0'
-      i = last
-    } else {
-      raw += c
-      shape += c
-    }
-  }
-  endWord()
-  return found
-}
-
-function quotedFix(word) {
-  const equals = word.indexOf('=')
-  const value = word.slice(equals + 1)
-  return PLAIN_VALUE.test(value) ? `${word.slice(0, equals + 1)}'${value}'` : null
-}
-
-function refuseUnquotedGlobs(words) {
-  const fixes = words.map((word) => {
-    const fixed = quotedFix(word)
-    return fixed ? `${word} → ${fixed}` : `${word} → put the * or ? in quotes`
-  })
-  console.error(
-    `Not run: zsh reads an unquoted * or ? as a file-name pattern, finds no file named like this, prints "no matches found" and runs nothing. Quote what comes after the =, then run it again:\n${fixes.join('\n')}`
-  )
-  process.exit(2)
-}
-
 let notes = []
 
 // CC§19 CODEX§27
@@ -164,8 +101,7 @@ const UNTIL_INSTALLED = "until this worktree's node_modules is installed"
 
 const input = JSON.parse(fs.readFileSync(0, 'utf8'))
 const command = input.tool_input?.command ?? ''
-const globs = unquotedGlobOptions(command)
-if (globs.length > 0) refuseUnquotedGlobs(globs)
+refuseUnquotedGlobs(command)
 const commands = commandsIn(command).map(whatItDoes)
 const merges = commands.map((c) => c.merge).filter(Boolean)
 const pushes = commands.some((c) => c.push)

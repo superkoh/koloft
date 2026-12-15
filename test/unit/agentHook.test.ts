@@ -14,6 +14,7 @@ const SCRIPTS = [
   'local-verify/stamp.mjs',
   'merge-gate.mjs',
   'push-checks.mjs',
+  'unquoted-globs.mjs',
   'worktree-deps.mjs',
   'worktree-deps-state.mjs'
 ]

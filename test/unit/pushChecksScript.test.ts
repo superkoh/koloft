@@ -7,7 +7,12 @@ import path from 'path'
 const script = path.resolve(__dirname, '../../scripts/push-checks.mjs')
 const depsStateScript = path.resolve(__dirname, '../../scripts/worktree-deps-state.mjs')
 const devChecksScript = path.resolve(__dirname, '../../scripts/dev-checks.mjs')
-const HOOK_SCRIPTS = ['merge-gate.mjs', 'local-verify/stamp.mjs', 'local-verify/exec.mjs']
+const HOOK_SCRIPTS = [
+  'merge-gate.mjs',
+  'unquoted-globs.mjs',
+  'local-verify/stamp.mjs',
+  'local-verify/exec.mjs'
+]
 const GIT_ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: 'Test',
@@ -175,7 +180,11 @@ describe('push-checks PreToolUse hook', () => {
     'git commit -m "say --include=*.ts next time"',
     'cat <<EOF > notes.txt\ngrep -rn foo --include=*.ts src\nEOF',
     'ls --color=auto',
-    'echo a=*.ts'
+    'echo a=*.ts',
+    'case $1 in --repo=*) echo r;; esac',
+    '[[ $a == --x=* ]] && echo y',
+    'cat <<\\EOF > notes.txt\ngrep -rn foo --foo=* src\nEOF',
+    "printf $'it\\'s --x=*.ts\\n'"
   ])('lets `%s` through without running anything', (command) => {
     const root = repo()
     const { bin, calls } = fakeNpm()
@@ -186,7 +195,8 @@ describe('push-checks PreToolUse hook', () => {
   it.each([
     ['grep -rn foo --include=*.ts src', "--include='*.ts'"],
     ['find . -name x | xargs grep --exclude=?.md foo', "--exclude='?.md'"],
-    ['git status && grep -rn foo --include=*.tsx src | head', "--include='*.tsx'"]
+    ['git status && grep -rn foo --include=*.tsx src | head', "--include='*.tsx'"],
+    ['echo $((1<<2))\ngrep -rn foo --include=*.ts src', "--include='*.ts'"]
   ])(
     'stops `%s` before zsh finds no file for its unquoted pattern, giving the quoted %s',
     (command, fix) => {
@@ -195,6 +205,21 @@ describe('push-checks PreToolUse hook', () => {
       const r = runHook(root, command, bin)
       expect(r.status).toBe(2)
       expect(r.stderr).toContain(fix)
+    }
+  )
+
+  it.each([
+    ['grep -rn foo --include=*.{ts,tsx} src', '--include=\\*.{ts,tsx}', "'*.{ts,tsx}'"],
+    ['grep -rn foo --include=*$EXT src', '--include=\\*$EXT', "'*$EXT'"]
+  ])(
+    'stops `%s` with the fix %s, which keeps its braces and variables working, never %s',
+    (command, fix, fixThatChangesTheMeaning) => {
+      const root = repo()
+      const { bin } = fakeNpm()
+      const r = runHook(root, command, bin)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain(fix)
+      expect(r.stderr).not.toContain(fixThatChangesTheMeaning)
     }
   )
 

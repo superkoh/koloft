@@ -4978,8 +4978,11 @@ Koloft dependents: `engines` in `package.json`, the Node version of
   word on as it is and run the command. The same zsh error comes for `--include=src/*.ts`
   and `--include=a?b`.
 - **What zsh lets through:** `--include='*.ts'`, `--include="*.ts"`, `--include=\*.ts`,
-  `'--include=*.ts'`, and the line `--include=*.ts` inside a here-document body (all ran,
-  the word arriving as `--include=*.ts`).
+  `'--include=*.ts'`, `$'… --x=*.ts …'`, and the line `--include=*.ts` inside a
+  here-document body, `<<EOF`, `<<'EOF'` or `<<\EOF` (all ran, the word arriving as
+  `--include=*.ts`). `--include=\*.{ts,tsx}` brace-expands to `--include=*.ts
+  --include=*.tsx`. A `case` pattern (`case $a in --repo=*)`) and the right side of
+  `[[ $a == --x=* ]]` match text, not file names: both matched and ran.
 - **Which agent's shell meets it on a Mac whose login shell is zsh:** Claude Code's Bash
   tool (the owner's sessions hit it 9 times on 2026-12-14 and 12-15), Codex's model
   commands (`/bin/zsh -lc`, the account's login shell, CODEX§12), and Antigravity's
@@ -4988,5 +4991,5 @@ Koloft dependents: `engines` in `package.json`, the Node version of
 - Measured 2026-12-15 on macOS 27.2 (arm64), zsh 5.9, bash 3.2, each line run through
   Node's `spawnSync` in a checkout with no file named `--include=…`.
 
-Koloft dependents: the unquoted-glob refusal in `scripts/push-checks.mjs`, which every
-agent's before-shell-command hook reaches.
+Koloft dependents: `scripts/unquoted-globs.mjs`, which `scripts/push-checks.mjs` runs
+before every shell command of every agent's before-shell-command hook.
