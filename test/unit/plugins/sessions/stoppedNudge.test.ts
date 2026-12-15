@@ -1099,18 +1099,30 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     expect(woken.told).toEqual([['t2', ASK_THE_OWNER]])
   })
 
-  it('a tab that was held waiting on other work stays marked as waiting for its nudge until the nudge fires, while an ordinary quiet tab does not', () => {
+  it('a tab that was held waiting on other work is kept awake until the turn its nudge starts, while an ordinary quiet tab is not before its nudge', () => {
     const w = world()
     w.stoppedQuietly('t1')
-    expect(w.nudge.waitedBeforeNudge('t1')).toBe(false)
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(false)
     w.state.waitsOnAnother = true
     w.after(1_000)
-    expect(w.nudge.waitedBeforeNudge('t1')).toBe(true)
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(true)
     w.state.waitsOnAnother = false
     w.after(QUIET - 1_000)
-    expect(w.nudge.waitedBeforeNudge('t1')).toBe(true)
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(true)
     w.after(1_000)
     expect(w.told).toEqual([['t1', ASK_THE_OWNER]])
-    expect(w.nudge.waitedBeforeNudge('t1')).toBe(false)
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(true)
+    w.nudge.turnStarted('t1')
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(false)
+  })
+
+  it('a told tab whose nudged turn never starts is no longer kept awake once a told session would have started it', () => {
+    const w = world()
+    w.stoppedQuietly('t1')
+    w.after(QUIET)
+    expect(w.told).toEqual([['t1', ASK_THE_OWNER]])
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(true)
+    w.state.now += A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS + 1
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(false)
   })
 })
