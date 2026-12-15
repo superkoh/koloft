@@ -13,9 +13,10 @@ import {
 } from './helpers/app'
 import { E2E_CLAUDE_ACCOUNT, addKeychainEntry, seedSettings, type E2EEnv } from './helpers/env'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
-import { guestByUrl, newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
+import { browserSurface, guestByUrl, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startFakeDiscord } from './helpers/fakeDiscord'
 import {
+  shownCenterTerm,
   startSessionIn,
   switchToRow,
   terminalText,
@@ -93,6 +94,17 @@ async function dialogSitsOverTab(dialog: Locator, tabId: string): Promise<boolea
     const wrap = terms[t]?.element?.closest('.term-wrap')
     return !!wrap && wrap.contains(d)
   }, tabId)
+}
+
+async function waitForTheSetupTabsWorkbenchToOpenLikeAnySessions(
+  page: Page,
+  setupTab: string
+): Promise<void> {
+  await expect
+    .poll(async () => (await shownCenterTerm(page))?.id, { timeout: SETUP_STEP_MS })
+    .toBe(setupTab)
+  await expect(page.locator('.wb-col:not(.off)')).toHaveCount(1, { timeout: SETUP_STEP_MS })
+  await expect(browserSurface(page)).toBeVisible()
 }
 
 async function submitKey(dialog: Locator, key: string): Promise<void> {
@@ -186,7 +198,7 @@ test.describe('Connecting an outside service account through a setup tab, with t
       const plainTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
       const setupTab = await connectAccountFromSettings(page)
 
-      await openBrowser(page)
+      await waitForTheSetupTabsWorkbenchToOpenLikeAnySessions(page, setupTab)
       await newWebTab(page)
       await typeInAddressBar(page, `file://${form}`)
       const guest = await guestByUrl(app, 'form.html')
