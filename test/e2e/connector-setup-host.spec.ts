@@ -140,7 +140,7 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
 
       await expect
         .poll(() => terminalText(page, setupTabId), { timeout: STEP_TIMEOUT_MS })
-        .not.toBe('')
+        .toContain('[fake-claude] session')
 
       await runKoloftInTab(page, setupTabId, 'connector-setup ask-paste')
       const pasteDialog = page.getByRole('dialog', { name: 'Connect Test Service' })
@@ -178,6 +178,11 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
 
       await setupBar.getByRole('button', { name: 'Close setup tab', exact: true }).click()
       await expect(setupBar).toHaveCount(0, { timeout: STEP_TIMEOUT_MS })
+      await expect
+        .poll(() => page.evaluate(() => window.api.connectors.listSetupSessions()), {
+          timeout: STEP_TIMEOUT_MS
+        })
+        .toEqual([])
 
       fs.writeFileSync(healthFile, JSON.stringify({ [alice.id]: 'expired' }))
       await page.evaluate(() => window.api.connectors.check())
@@ -195,16 +200,16 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
       await expect(setupBar).toContainText('Reconnect alice@acme.test')
       const reconnectTabId = await page.evaluate(async () => {
         const list = await window.api.connectors.listSetupSessions()
-        return list[0]?.tabId ?? ''
+        return list.find((s) => s.mode === 'reconnect')?.tabId ?? ''
       })
       expect(reconnectTabId).toBeTruthy()
 
       await expect
         .poll(() => terminalText(page, reconnectTabId), { timeout: STEP_TIMEOUT_MS })
-        .not.toBe('')
+        .toContain('[fake-claude] session')
 
       await runKoloftInTab(page, reconnectTabId, 'connector-setup ask-paste')
-      const reconnectDialog = page.getByRole('dialog', { name: 'Connect Test Service' })
+      const reconnectDialog = page.getByRole('dialog', { name: 'Reconnect alice@acme.test' })
       await expect(reconnectDialog).toBeVisible({ timeout: STEP_TIMEOUT_MS })
 
       const wrongSecret = 'wrong-account-secret-404'

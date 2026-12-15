@@ -6,7 +6,8 @@ export const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 10 * 60_000
 
 const HTML_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
-  'Cache-Control': 'no-store'
+  'Cache-Control': 'no-store',
+  Connection: 'close'
 } as const
 
 function escapeHtml(text: string): string {
@@ -18,15 +19,30 @@ function escapeHtml(text: string): string {
     .replaceAll("'", '&#39;')
 }
 
-function htmlPage(title: string, message: string): string {
+function htmlPage(title: string, message: string, scrubPath?: string): string {
+  const scrub = scrubPath
+    ? `<script>try{history.replaceState(null,'',${JSON.stringify(scrubPath)})}catch{}</script>`
+    : ''
   return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
+<head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${scrub}</head>
 <body style="font-family:-apple-system,sans-serif;max-width:480px;margin:48px auto;padding:0 20px;line-height:1.5;">
 <h2>${escapeHtml(title)}</h2>
 <p>${escapeHtml(message)}</p>
 </body>
 </html>`
+}
+
+function sendHtml(
+  res: http.ServerResponse,
+  status: number,
+  title: string,
+  message: string,
+  scrubPath?: string
+): void {
+  if (res.writableEnded) return
+  if (!res.headersSent) res.writeHead(status, HTML_HEADERS)
+  res.end(htmlPage(title, message, scrubPath))
 }
 
 function safeStateEqual(expected: string, actual: string): boolean {
@@ -55,7 +71,7 @@ export interface OAuthCaptureRun {
 export interface StartOAuthCaptureInput {
   spec: ConnectorOAuthCaptureSpec
   openUrl(url: string, target: 'workbench' | 'browser'): Promise<void> | void
-  saveRawSecret(rawSecret: string): Promise<ConnectorSecretSubmitResult>
+  saveRawSecret(rawSecret: string, stillValid: () => boolean): Promise<ConnectorSecretSubmitResult>
   timeoutMs?: number
 }
 
@@ -77,73 +93,100 @@ export async function startOAuthCallbackCapture(
 
   const server = http.createServer()
 
-  const finish = (result: OAuthCaptureResult): void => {
+  const finish = (result: OAuthCaptureResult, forceCloseSockets = false): void => {
     if (settled) return
     settled = true
-    if (timer) clearTimeout(timer)
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+    }
     server.close()
+    if (forceCloseSockets) server.closeAllConnections?.()
+    else server.closeIdleConnections?.()
     resolvePromise(result)
   }
 
   server.on('request', (req, res) => {
     void (async () => {
-      const method = req.method ?? 'GET'
-      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (method !== 'GET' || parsed.pathname !== callbackPath) {
-        res.writeHead(404, HTML_HEADERS)
-        res.end(htmlPage('Not found', 'This callback path is not recognized.'))
-        return
-      }
-      const receivedState = parsed.searchParams.get('state') ?? ''
-      if (!receivedState || !safeStateEqual(state, receivedState)) {
-        res.writeHead(400, HTML_HEADERS)
-        res.end(htmlPage('Invalid state', 'The authorization state did not match.'))
-        return
-      }
-      if (handlingCallback || settled) {
-        res.writeHead(200, HTML_HEADERS)
-        res.end(htmlPage('Already handled', 'You can close this tab.'))
-        return
-      }
-      const oauthError = parsed.searchParams.get('error')
-      if (oauthError) {
-        const detail = parsed.searchParams.get('error_description') || oauthError
-        res.writeHead(400, HTML_HEADERS)
-        res.end(htmlPage('Authorization failed', detail))
-        finish({ ok: false, error: `Authorization failed: ${detail}` })
-        return
-      }
-      const code = parsed.searchParams.get('code') ?? ''
-      if (!code) {
-        res.writeHead(400, HTML_HEADERS)
-        res.end(htmlPage('Missing code', 'The callback did not include an authorization code.'))
-        finish({ ok: false, error: 'The callback did not include an authorization code.' })
-        return
-      }
-
-      handlingCallback = true
       try {
+        const method = req.method ?? 'GET'
+        let parsed: URL
+        try {
+          parsed = new URL(req.url ?? '/', 'http://127.0.0.1')
+        } catch {
+          sendHtml(res, 400, 'Invalid request', 'The callback URL could not be parsed.')
+          return
+        }
+        if (method !== 'GET' || parsed.pathname !== callbackPath) {
+          sendHtml(res, 404, 'Not found', 'This callback path is not recognized.')
+          return
+        }
+        const receivedState = parsed.searchParams.get('state') ?? ''
+        if (!receivedState || !safeStateEqual(state, receivedState)) {
+          sendHtml(
+            res,
+            400,
+            'Invalid state',
+            'The authorization state did not match.',
+            callbackPath
+          )
+          return
+        }
+        if (handlingCallback || settled) {
+          sendHtml(res, 200, 'Already handled', 'You can close this tab.', callbackPath)
+          return
+        }
+        const oauthError = parsed.searchParams.get('error')
+        if (oauthError) {
+          const detail = parsed.searchParams.get('error_description') || oauthError
+          sendHtml(res, 400, 'Authorization failed', detail, callbackPath)
+          finish({ ok: false, error: `Authorization failed: ${detail}` })
+          return
+        }
+        const code = parsed.searchParams.get('code') ?? ''
+        if (!code) {
+          sendHtml(
+            res,
+            400,
+            'Missing code',
+            'The callback did not include an authorization code.',
+            callbackPath
+          )
+          finish({ ok: false, error: 'The callback did not include an authorization code.' })
+          return
+        }
+
+        handlingCallback = true
+        if (timer) {
+          clearTimeout(timer)
+          timer = undefined
+        }
+
         const exchanged = await input.spec.exchangeCode(code, callbackUrl)
+        if (settled) {
+          sendHtml(res, 410, 'Cancelled', 'Setup was cancelled before completion.', callbackPath)
+          return
+        }
         if (!exchanged.ok) {
-          res.writeHead(400, HTML_HEADERS)
-          res.end(htmlPage('Connection failed', exchanged.error))
+          sendHtml(res, 400, 'Connection failed', exchanged.error, callbackPath)
           finish({ ok: false, error: exchanged.error })
           return
         }
-        const saved = await input.saveRawSecret(exchanged.rawSecret)
+        const saved = await input.saveRawSecret(exchanged.rawSecret, () => !settled)
+        if (settled) {
+          sendHtml(res, 410, 'Cancelled', 'Setup was cancelled before completion.', callbackPath)
+          return
+        }
         if (!saved.ok) {
-          res.writeHead(400, HTML_HEADERS)
-          res.end(htmlPage('Connection failed', saved.error))
+          sendHtml(res, 400, 'Connection failed', saved.error, callbackPath)
           finish({ ok: false, error: saved.error })
           return
         }
-        res.writeHead(200, HTML_HEADERS)
-        res.end(htmlPage('Connected', 'Connected — you can close this tab.'))
+        sendHtml(res, 200, 'Connected', 'Connected — you can close this tab.', callbackPath)
         finish(saved)
       } catch {
         const message = 'Could not finish exchanging the authorization code.'
-        res.writeHead(500, HTML_HEADERS)
-        res.end(htmlPage('Connection failed', message))
+        sendHtml(res, 500, 'Connection failed', message, callbackPath)
         finish({ ok: false, error: message })
       }
     })()
@@ -163,6 +206,13 @@ export async function startOAuthCallbackCapture(
     server.listen(input.spec.port ?? 0, '127.0.0.1')
   })
 
+  server.on('error', () => {
+    finish(
+      { ok: false, error: 'The local authorization callback server closed unexpectedly.' },
+      true
+    )
+  })
+
   const addr = server.address()
   const port = typeof addr === 'object' && addr ? addr.port : 0
   const callbackUrl = `http://127.0.0.1:${port}${callbackPath}`
@@ -174,25 +224,28 @@ export async function startOAuthCallbackCapture(
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Could not open the authorization page.'
-    finish({ ok: false, error: message })
+    finish({ ok: false, error: message }, true)
     return {
       callbackUrl,
       state,
       authorizeUrl: '',
       promise,
-      cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' })
+      cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' }, true)
     }
   }
 
-  timer = setTimeout(() => {
-    finish({ ok: false, error: 'Timed out waiting for the authorization callback.' })
-  }, timeoutMs)
+  if (!settled && !handlingCallback) {
+    timer = setTimeout(() => {
+      finish({ ok: false, error: 'Timed out waiting for the authorization callback.' }, true)
+    }, timeoutMs)
+    timer.unref?.()
+  }
 
   return {
     callbackUrl,
     state,
     authorizeUrl,
     promise,
-    cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' })
+    cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' }, true)
   }
 }

@@ -7,6 +7,18 @@ export const CONNECTOR_SETUP_ONLY_REFUSAL =
 export const NO_AI_ACCOUNT_SETUP_MESSAGE =
   'Sign in to an AI assistant in Settings ▸ Accounts first, or paste an existing key below.'
 
+export function connectorPasteModalTitle(
+  connectorName: string,
+  mode: ConnectorSetupMode,
+  targetAccountLabel?: string,
+  customTitle?: string
+): string {
+  if (mode === 'reconnect' && targetAccountLabel) {
+    return `Reconnect ${targetAccountLabel}`
+  }
+  return customTitle ?? `Connect ${connectorName}`
+}
+
 export function reconnectIdentityMismatchMessage(
   actualLabel: string,
   expectedLabel: string
@@ -57,7 +69,7 @@ export function buildConnectorSetupPrompt(
     'Security and workflow rules:',
     '- NEVER ask the owner to paste a secret, token, password, or credentials JSON into this chat.',
     '- NEVER read, copy, print, or type a secret value in plaintext.',
-    '- Run "playwright-cli close" to detach before every step the owner does by hand and before running "koloft connector-setup capture".',
+    '- Run "playwright-cli close" to detach before every step the owner does by hand and before running "koloft connector-setup capture" or Workbench "koloft connector-setup oauth".',
     '- Run "koloft connector-setup status" first and after major steps to check progress and reuse any existing app instead of creating duplicates.' +
       reconnectRule,
     '',

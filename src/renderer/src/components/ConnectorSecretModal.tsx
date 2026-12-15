@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -39,9 +40,24 @@ export function ConnectorSecretModal({
   const inputRef = useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
+  const onCancelRef = useRef(onCancel)
+  onCancelRef.current = onCancel
+
+  useLayoutEffect(() => {
     inputRef.current?.focus()
   }, [])
+
+  // PLATFORM§25
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!busy) onCancelRef.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [busy])
 
   const loadFile = async (file: File | undefined): Promise<void> => {
     if (!file) return
@@ -110,19 +126,7 @@ export function ConnectorSecretModal({
         if (e.target === e.currentTarget && !busy) onCancel()
       }}
     >
-      <div
-        className="modal secret-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && !busy) {
-            e.preventDefault()
-            e.stopPropagation()
-            onCancel()
-          }
-        }}
-      >
+      <div className="modal secret-modal" role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-header">
           <span>{title}</span>
           {!busy && (

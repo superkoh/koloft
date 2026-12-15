@@ -849,7 +849,7 @@ function rememberOpenTabs(all = allSessions()): void {
     .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
   for (const h of ptyMgr.list()) {
     const kind = backendIdOf(h.kind)
-    if (!h.alive || !h.resumeSessionId || !kind) continue
+    if (!h.alive || !h.resumeSessionId || !kind || connectorSetupHost?.isSetupTab(h.id)) continue
     live.push([
       h.id,
       {
@@ -3271,20 +3271,15 @@ app.whenReady().then(() => {
       return { ok: true, backend: effectiveBackend(methods, available) }
     }
     const enabledInstalled = SESSION_BACKENDS.filter((b) => !turnedOffNow(b) && !missingCliOf(b))
-    if (
-      enabledInstalled.length > 0 &&
-      enabledInstalled.every((b) => !!sessionBackends.noUsableAccount(b))
-    ) {
+    if (enabledInstalled.length > 0) {
       return { ok: false, code: 'no-ai-account', error: NO_AI_ACCOUNT_SETUP_MESSAGE }
     }
     const fallback = effectiveBackend(methods, new Set(SESSION_BACKENDS))
     const off = turnedOffNow(fallback)
     if (off) return { ok: false, code: 'unavailable', error: off }
-    const noAcct = sessionBackends.noUsableAccount(fallback)
-    if (noAcct) return { ok: false, code: 'no-ai-account', error: NO_AI_ACCOUNT_SETUP_MESSAGE }
     const missingCli = missingCliOf(fallback)
     if (missingCli) return { ok: false, code: 'unavailable', error: missingCli }
-    return { ok: true, backend: fallback }
+    return { ok: false, code: 'unavailable', error: 'No AI assistant is available on this Mac.' }
   }
   const setupInbox = connectorInbox
   connectorSetupHost = new ConnectorSetupHost({
@@ -3296,11 +3291,13 @@ app.whenReady().then(() => {
     onSetupSessionsChanged: (sessions) => sendToRenderer(CH.connectors.setupSessions, sessions),
     onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
     pickBackend: pickSetupBackend,
-    launchSetupTab: async ({ backend, title, firstPrompt }) => {
+    allocateTabId: () => ptyMgr.nextId(),
+    launchSetupTab: async ({ tabId: allocatedId, backend, title, firstPrompt }) => {
       const cwd = path.join(userData, 'connector-setup')
       fs.mkdirSync(cwd, { recursive: true })
       const tabId = await launchQuietTab(
         {
+          ...(allocatedId && { tabId: allocatedId }),
           kind: backend,
           cwd,
           name: title,
@@ -3318,11 +3315,11 @@ app.whenReady().then(() => {
     pages: guestPagesOf,
     relayAttached: (tabId) => relayAttached(tabId),
     openWorkbenchUrl: (tabId, url) => {
-      void openInWorkbench(tabId, routeFor(url, 'agent'), 'user')
+      if (!openInWorkbench(tabId, routeFor(url, 'agent'), 'user')) {
+        throw new Error('Could not open the authorization page in the Workbench.')
+      }
     },
-    openExternalUrl: (url) => {
-      void openUrlExternally(url)
-    },
+    openExternalUrl: (url) => openUrlExternally(url),
     pasteWaitMs: () => cronTestMs('KOLOFT_CONNECTOR_PASTE_ASK_MS', CONNECTOR_PASTE_ASK_WAIT_MS),
     oauthTimeoutMs: () =>
       cronTestMs('KOLOFT_CONNECTOR_OAUTH_TIMEOUT_MS', DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS)
@@ -4148,7 +4145,10 @@ function killTabFromMain(tabId: string): void {
 }
 
 function killTabPty(tabId: string, restarting = false): Promise<boolean> {
-  if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
+  if (!restarting) {
+    cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
+    connectorSetupHost?.forgetTab(tabId)
+  }
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
     if (!restarting) {

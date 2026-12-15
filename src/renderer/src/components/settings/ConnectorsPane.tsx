@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useState, type JSX } from 'react'
-import type {
-  ConnectorAccountView,
-  ConnectorServiceView,
-  ConnectorSetupMode,
-  ConnectorsSnapshot
+import {
+  connectorPasteModalTitle,
+  type ConnectorAccountView,
+  type ConnectorServiceView,
+  type ConnectorSetupMode,
+  type ConnectorsSnapshot
 } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
@@ -103,6 +104,7 @@ function ConnectorAccountRow({
   account,
   canReconnect,
   reconnecting,
+  disableReconnect,
   removal,
   onReconnect,
   onAskRemove,
@@ -113,6 +115,7 @@ function ConnectorAccountRow({
   account: ConnectorAccountView
   canReconnect: boolean
   reconnecting: boolean
+  disableReconnect: boolean
   removal: RemovalState | null
   onReconnect(): void
   onAskRemove(): void
@@ -159,7 +162,7 @@ function ConnectorAccountRow({
         {canReconnect && (
           <button
             className="mini"
-            disabled={reconnecting}
+            disabled={disableReconnect}
             title="Reconnect this account"
             onClick={onReconnect}
           >
@@ -250,11 +253,8 @@ export function ConnectorsPane(): JSX.Element {
       : null
   const removing = activeRemoval !== null
   useEscConsumer(
-    removing || pasteModal !== null,
-    useCallback(() => {
-      if (pasteModal) setPasteModal(null)
-      else setRemoval(unlessBusy)
-    }, [pasteModal])
+    removing,
+    useCallback(() => setRemoval(unlessBusy), [])
   )
   useEffect(() => {
     if (!removing) return
@@ -317,7 +317,7 @@ export function ConnectorsPane(): JSX.Element {
         message: 'Could not start guided setup. Try again.'
       })
     } finally {
-      setStartingKey(null)
+      setStartingKey((cur) => (cur === key ? null : cur))
     }
   }
 
@@ -377,6 +377,7 @@ export function ConnectorsPane(): JSX.Element {
                         account={account}
                         canReconnect={service.supportsGuidedSetup}
                         reconnecting={startingKey === reconnectKey}
+                        disableReconnect={startingKey !== null}
                         removal={activeRemoval?.id === account.id ? activeRemoval : null}
                         onReconnect={() => void startGuidedSetup(service, 'reconnect', account)}
                         onAskRemove={() =>
@@ -398,7 +399,7 @@ export function ConnectorsPane(): JSX.Element {
                     <button
                       type="button"
                       className="mini"
-                      disabled={startingKey === addingKey}
+                      disabled={startingKey !== null}
                       onClick={() => void startGuidedSetup(service, 'add')}
                     >
                       {startingKey === addingKey ? 'Starting…' : 'Connect account'}
@@ -456,11 +457,12 @@ export function ConnectorsPane(): JSX.Element {
       })}
       {pasteModal && (
         <ConnectorSecretModal
-          title={
-            pasteModal.mode === 'reconnect' && pasteModal.targetAccountLabel
-              ? `Reconnect ${pasteModal.targetAccountLabel}`
-              : (pasteModal.service.paste?.title ?? `Connect ${pasteModal.service.name}`)
-          }
+          title={connectorPasteModalTitle(
+            pasteModal.service.name,
+            pasteModal.mode,
+            pasteModal.targetAccountLabel,
+            pasteModal.service.paste?.title
+          )}
           hint={
             pasteModal.service.paste?.hint ??
             `Paste your ${pasteModal.service.name} credential or choose a .json file. Koloft stores it straight in your Keychain.`

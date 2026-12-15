@@ -39,6 +39,7 @@ export {
   CONNECTOR_SETUP_VERB,
   NO_AI_ACCOUNT_SETUP_MESSAGE,
   buildConnectorSetupPrompt,
+  connectorPasteModalTitle,
   reconnectIdentityMismatchMessage,
   workspaceConnectorsPromptLine,
   type WorkspaceConnectorHint

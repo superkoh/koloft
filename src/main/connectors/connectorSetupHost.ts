@@ -14,6 +14,7 @@ import {
   PAGE_CAPTURE_STILL_ATTACHED,
   buildConnectorSetupPrompt,
   captureSecretFromPage,
+  connectorPasteModalTitle,
   reconnectIdentityMismatchMessage,
   reloadMatchingPages,
   type ConnectorAccountMeta,
@@ -52,7 +53,9 @@ export interface ConnectorSetupHostDeps {
   onSetupSessionsChanged(sessions: ConnectorSetupMeta[]): void
   onPasteAsksChanged(asks: ConnectorPasteAskView[]): void
   pickBackend(): Promise<PickSetupBackendResult>
+  allocateTabId?: () => string
   launchSetupTab(input: {
+    tabId?: string
     backend: BackendId
     title: string
     firstPrompt: string
@@ -68,8 +71,10 @@ export interface ConnectorSetupHostDeps {
 
 interface PendingPasteAsk {
   view: ConnectorPasteAskView
+  submitting: boolean
+  waitMs: number
   resolve: (outcome: { saved: true; label: string } | { saved: false; reason: string }) => void
-  timer: ReturnType<typeof setTimeout>
+  timer?: ReturnType<typeof setTimeout>
   poll?: ReturnType<typeof setInterval>
 }
 
@@ -98,16 +103,19 @@ export class ConnectorSetupHost {
     return this.sessions.has(tabId)
   }
 
-  getSetupSession(tabId: string): ConnectorSetupMeta | undefined {
-    return this.sessions.get(tabId)
-  }
-
   private emitSetupSessions(): void {
     this.deps.onSetupSessionsChanged(this.listSetupSessions())
   }
 
   private emitPasteAsks(): void {
     this.deps.onPasteAsksChanged(this.listPasteAsks())
+  }
+
+  private armPasteTimer(askId: string, pending: PendingPasteAsk): void {
+    if (pending.timer) clearTimeout(pending.timer)
+    pending.timer = setTimeout(() => {
+      this.finishPasteAsk(askId, { saved: false, reason: 'timed out waiting for credential' })
+    }, pending.waitMs)
   }
 
   private finishPasteAsk(
@@ -117,7 +125,7 @@ export class ConnectorSetupHost {
     const pending = this.pasteAsks.get(askId)
     if (!pending) return
     this.pasteAsks.delete(askId)
-    clearTimeout(pending.timer)
+    if (pending.timer) clearTimeout(pending.timer)
     if (pending.poll) clearInterval(pending.poll)
     this.emitPasteAsks()
     pending.resolve(outcome)
@@ -190,20 +198,8 @@ export class ConnectorSetupHost {
         ? `Reconnect ${targetAccount.label}`
         : `Connect ${def.name}`
     const firstPrompt = buildConnectorSetupPrompt(def, input.mode, targetAccount)
-    const tabId = await this.deps.launchSetupTab({
-      backend: picked.backend,
-      title,
-      firstPrompt
-    })
-    if (!tabId) {
-      return {
-        ok: false,
-        code: 'failed',
-        error: 'Koloft could not start a setup session.'
-      }
-    }
-
-    this.sessions.set(tabId, {
+    const preallocatedTabId = this.deps.allocateTabId?.()
+    const metaFor = (tabId: string): ConnectorSetupMeta => ({
       tabId,
       connectorId: def.id,
       connectorName: def.name,
@@ -213,8 +209,71 @@ export class ConnectorSetupHost {
         targetAccountLabel: targetAccount.label
       })
     })
-    this.emitSetupSessions()
+
+    if (preallocatedTabId) {
+      this.sessions.set(preallocatedTabId, metaFor(preallocatedTabId))
+      this.emitSetupSessions()
+    }
+
+    let tabId: string | null = null
+    try {
+      tabId = await this.deps.launchSetupTab({
+        ...(preallocatedTabId && { tabId: preallocatedTabId }),
+        backend: picked.backend,
+        title,
+        firstPrompt
+      })
+    } catch {
+      tabId = null
+    }
+
+    if (!tabId) {
+      if (preallocatedTabId && this.sessions.delete(preallocatedTabId)) {
+        this.emitSetupSessions()
+      }
+      return {
+        ok: false,
+        code: 'failed',
+        error: 'Koloft could not start a setup session.'
+      }
+    }
+
+    if (preallocatedTabId && tabId !== preallocatedTabId) {
+      this.sessions.delete(preallocatedTabId)
+      this.sessions.set(tabId, metaFor(tabId))
+      this.emitSetupSessions()
+    } else if (!preallocatedTabId) {
+      this.sessions.set(tabId, metaFor(tabId))
+      this.emitSetupSessions()
+    }
     return { ok: true, tabId }
+  }
+
+  private async saveAndReconnect(
+    connectorId: string,
+    accountId: string,
+    label: string,
+    payload: string,
+    mode: ConnectorSetupMode,
+    tabId: string | undefined,
+    stillValid?: () => boolean
+  ): Promise<ConnectorSecretSubmitResult> {
+    if (stillValid && !stillValid()) {
+      return { ok: false, error: 'Setup was cancelled before saving.' }
+    }
+    const savedSecret = await this.deps.secrets
+      .setSecret(connectorId, accountId, payload)
+      .catch(() => false)
+    if (!savedSecret) {
+      return { ok: false, error: 'Koloft could not save the credential in the Keychain.' }
+    }
+    const updated = this.deps.reconnectAccount(accountId, { label })
+    if (!updated) {
+      await this.deps.secrets.deleteSecret(connectorId, accountId).catch(() => false)
+      return { ok: false, error: 'That account no longer exists.' }
+    }
+    this.markSetupCompleted(tabId, accountId, updated.label, mode)
+    return { ok: true, accountId, label: updated.label, mode }
   }
 
   async completeSecretCapture(input: {
@@ -223,6 +282,7 @@ export class ConnectorSetupHost {
     targetAccountId?: string
     rawSecret: string
     tabId?: string
+    stillValid?: () => boolean
   }): Promise<ConnectorSecretSubmitResult> {
     const def = this.deps.registry.get(input.connectorId)
     if (!def || !def.setup) {
@@ -242,6 +302,9 @@ export class ConnectorSetupHost {
     if (!verified.ok) {
       return { ok: false, error: verified.error }
     }
+    if (input.stillValid && !input.stillValid()) {
+      return { ok: false, error: 'Setup was cancelled before saving.' }
+    }
 
     const { identityKey, label } = verified.identity
     const payload = verified.secretPayload ?? rawSecret
@@ -260,30 +323,28 @@ export class ConnectorSetupHost {
           error: reconnectIdentityMismatchMessage(label, target.label)
         }
       }
-      const savedSecret = await this.deps.secrets
-        .setSecret(def.id, target.id, payload)
-        .catch(() => false)
-      if (!savedSecret) {
-        return { ok: false, error: 'Koloft could not save the credential in the Keychain.' }
-      }
-      const updated = this.deps.reconnectAccount(target.id, { label })
-      const finalLabel = updated?.label ?? label
-      this.markSetupCompleted(input.tabId, target.id, finalLabel, 'reconnect')
-      return { ok: true, accountId: target.id, label: finalLabel, mode: 'reconnect' }
+      return this.saveAndReconnect(
+        def.id,
+        target.id,
+        label,
+        payload,
+        'reconnect',
+        input.tabId,
+        input.stillValid
+      )
     }
 
     const existing = this.deps.accounts.findByIdentity(def.id, identityKey)
     if (existing) {
-      const savedSecret = await this.deps.secrets
-        .setSecret(def.id, existing.id, payload)
-        .catch(() => false)
-      if (!savedSecret) {
-        return { ok: false, error: 'Koloft could not save the credential in the Keychain.' }
-      }
-      const updated = this.deps.reconnectAccount(existing.id, { label })
-      const finalLabel = updated?.label ?? label
-      this.markSetupCompleted(input.tabId, existing.id, finalLabel, 'add')
-      return { ok: true, accountId: existing.id, label: finalLabel, mode: 'add' }
+      return this.saveAndReconnect(
+        def.id,
+        existing.id,
+        label,
+        payload,
+        'add',
+        input.tabId,
+        input.stillValid
+      )
     }
 
     const accountId = this.newId()
@@ -340,17 +401,33 @@ export class ConnectorSetupHost {
     if (!pending) {
       return { ok: false, error: 'This credential prompt is no longer waiting.' }
     }
-    const result = await this.completeSecretCapture({
-      connectorId: pending.view.connectorId,
-      mode: pending.view.mode,
-      targetAccountId: pending.view.targetAccountId,
-      rawSecret,
-      tabId: pending.view.tabId
-    })
-    if (result.ok) {
-      this.finishPasteAsk(askId, { saved: true, label: result.label })
+    if (pending.submitting) {
+      return { ok: false, error: 'Already verifying a credential. Wait a moment and try again.' }
     }
-    return result
+    pending.submitting = true
+    if (pending.timer) {
+      clearTimeout(pending.timer)
+      pending.timer = undefined
+    }
+    try {
+      const result = await this.completeSecretCapture({
+        connectorId: pending.view.connectorId,
+        mode: pending.view.mode,
+        targetAccountId: pending.view.targetAccountId,
+        rawSecret,
+        tabId: pending.view.tabId,
+        stillValid: () => this.pasteAsks.has(askId)
+      })
+      if (result.ok) {
+        this.finishPasteAsk(askId, { saved: true, label: result.label })
+      }
+      return result
+    } finally {
+      pending.submitting = false
+      if (this.pasteAsks.has(askId)) {
+        this.armPasteTimer(askId, pending)
+      }
+    }
   }
 
   cancelPasteAsk(askId: string): void {
@@ -364,10 +441,6 @@ export class ConnectorSetupHost {
     def: ConnectorDefinition
   ): ConnectorPasteAskView {
     const spec = def.setup?.paste
-    const defaultTitle =
-      session.mode === 'reconnect' && session.targetAccountLabel
-        ? `Reconnect ${session.targetAccountLabel}`
-        : `Connect ${def.name}`
     return {
       id,
       tabId,
@@ -376,7 +449,12 @@ export class ConnectorSetupHost {
       mode: session.mode,
       ...(session.targetAccountId && { targetAccountId: session.targetAccountId }),
       ...(session.targetAccountLabel && { targetAccountLabel: session.targetAccountLabel }),
-      title: spec?.title ?? defaultTitle,
+      title: connectorPasteModalTitle(
+        def.name,
+        session.mode,
+        session.targetAccountLabel,
+        spec?.title
+      ),
       hint:
         spec?.hint ??
         `Paste your ${def.name} credential or choose a .json file. Koloft stores it straight in your Keychain without showing it to the session.`,
@@ -386,10 +464,7 @@ export class ConnectorSetupHost {
     }
   }
 
-  private async runStatus(
-    session: ConnectorSetupMeta,
-    def: ConnectorDefinition
-  ): Promise<AgentReply> {
+  private runStatus(session: ConnectorSetupMeta, def: ConnectorDefinition): AgentReply {
     const accounts = this.deps.accounts.listAccounts(def.id)
     const lines = [
       `Connector: ${def.name} (${def.id})`,
@@ -421,7 +496,8 @@ export class ConnectorSetupHost {
           mode: session.mode,
           targetAccountId: session.targetAccountId,
           rawSecret,
-          tabId
+          tabId,
+          stillValid: () => this.sessions.has(tabId)
         })
     )
     if (outcome.status === 'attached') return refused(PAGE_CAPTURE_STILL_ATTACHED)
@@ -475,6 +551,12 @@ export class ConnectorSetupHost {
     if (!spec) {
       return refused(`koloft: ${def.name} does not support localhost OAuth callback capture.`)
     }
+    if (caller.stillWaiting && !caller.stillWaiting()) {
+      return refused('koloft: caller stopped waiting')
+    }
+    if ((spec.openIn ?? 'workbench') === 'workbench' && this.deps.relayAttached(tabId)) {
+      return refused(PAGE_CAPTURE_STILL_ATTACHED)
+    }
     const run = await startOAuthCallbackCapture({
       spec,
       timeoutMs:
@@ -483,15 +565,20 @@ export class ConnectorSetupHost {
         target === 'browser'
           ? this.deps.openExternalUrl(url)
           : this.deps.openWorkbenchUrl(tabId, url),
-      saveRawSecret: (rawSecret) =>
+      saveRawSecret: (rawSecret, stillValid) =>
         this.completeSecretCapture({
           connectorId: def.id,
           mode: session.mode,
           targetAccountId: session.targetAccountId,
           rawSecret,
-          tabId
+          tabId,
+          stillValid: () => stillValid() && this.sessions.has(tabId)
         })
     })
+    if (!this.sessions.has(tabId) || (caller.stillWaiting && !caller.stillWaiting())) {
+      run.cancel('Setup tab closed.')
+      return refused('koloft: Setup tab closed.')
+    }
     let runs = this.activeOAuth.get(tabId)
     if (!runs) {
       runs = new Set()
@@ -529,15 +616,15 @@ export class ConnectorSetupHost {
     def: ConnectorDefinition,
     caller: AgentCaller
   ): Promise<AgentReply> {
+    if (caller.stillWaiting && !caller.stillWaiting()) {
+      return refused('koloft: caller stopped waiting')
+    }
     const askId = this.newId()
     const view = this.buildPasteAskView(askId, tabId, session, def)
     const waitMs = this.deps.pasteWaitMs?.() ?? CONNECTOR_PASTE_ASK_WAIT_MS
     const outcome = await new Promise<
       { saved: true; label: string } | { saved: false; reason: string }
     >((resolve) => {
-      const timer = setTimeout(() => {
-        this.finishPasteAsk(askId, { saved: false, reason: 'timed out waiting for credential' })
-      }, waitMs)
       const poll = caller.stillWaiting
         ? setInterval(() => {
             if (caller.stillWaiting && !caller.stillWaiting()) {
@@ -545,7 +632,15 @@ export class ConnectorSetupHost {
             }
           }, CALLER_CHECK_MS)
         : undefined
-      this.pasteAsks.set(askId, { view, resolve, timer, poll })
+      const pending: PendingPasteAsk = {
+        view,
+        submitting: false,
+        waitMs,
+        resolve,
+        poll
+      }
+      this.pasteAsks.set(askId, pending)
+      this.armPasteTimer(askId, pending)
       this.emitPasteAsks()
     })
     if (!outcome.saved) {

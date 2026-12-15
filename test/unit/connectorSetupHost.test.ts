@@ -18,6 +18,7 @@ import {
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
 import type { InboxCardInput, InboxState } from '@shared/inbox'
+import { formatRemoteKey } from '@shared/remoteKey'
 import {
   ConnectorAccountStore,
   ConnectorInboxBridge,
@@ -450,6 +451,98 @@ describe('Three non-AI secret capture channels', () => {
     await expect(fetch(`${callbackUrl}?state=${state}&code=again`)).rejects.toThrow()
   })
 
+  it('Channel 2 refuses Workbench OAuth while playwright-cli is attached and never writes Keychain if cancelled during exchangeCode', async () => {
+    const dir = makeTempDir()
+    const manifest = makeManifest()
+    let releaseExchange!: () => void
+    const exchangeStarted = new Promise<void>((resolve) => {
+      releaseExchange = resolve
+    })
+    let finishExchange!: (val: { ok: true; rawSecret: string }) => void
+    const exchangePending = new Promise<{ ok: true; rawSecret: string }>((resolve) => {
+      finishExchange = resolve
+    })
+
+    const def = makeConnectorDef('svc-a', 'svc-a', {
+      setup: {
+        ...makeConnectorDef().setup!,
+        oauth: {
+          openIn: 'workbench',
+          authorizeUrl: (callbackUrl, state) =>
+            `https://auth.service-a.test/authorize?redirect_uri=${encodeURIComponent(callbackUrl)}&state=${encodeURIComponent(state)}`,
+          exchangeCode: async () => {
+            releaseExchange()
+            return exchangePending
+          }
+        }
+      }
+    })
+    const registry = new ConnectorRegistry([manifest])
+    registry.register(def)
+    const accounts = new ConnectorAccountStore({
+      file: () => path.join(dir, 'connectors.json'),
+      normalizeWorkspace: (ws) => ws
+    })
+    const secrets = makeMemorySecrets()
+    const inbox = makeFakeInbox()
+    const inboxBridge = new ConnectorInboxBridge({
+      inbox: inbox.service,
+      registry,
+      accounts,
+      secrets: secrets.store,
+      plugins: [manifest]
+    })
+    let attached = true
+    const opened: string[] = []
+    const host = new ConnectorSetupHost({
+      registry,
+      accounts,
+      secrets: secrets.store,
+      reconnectAccount: (id, patch) => inboxBridge.reconnectAccount(id, patch),
+      onAccountsChanged: () => inboxBridge.notifyChanged(),
+      onSetupSessionsChanged: () => {},
+      onPasteAsksChanged: () => {},
+      pickBackend: async () => ({ ok: true, backend: 'codex' }),
+      allocateTabId: () => 'setup-tab-1',
+      launchSetupTab: async ({ tabId }) => tabId ?? 'setup-tab-1',
+      pages: () => [],
+      relayAttached: () => attached,
+      openWorkbenchUrl: (_tabId, url) => {
+        opened.push(url)
+      },
+      openExternalUrl: () => {},
+      oauthTimeoutMs: () => 5_000
+    })
+
+    const verb = host.createVerb()
+    await host.startSetup({ connectorId: 'svc-a', mode: 'add' })
+
+    const whileAttached = await verb(['oauth'], makeCaller('setup-tab-1'))
+    expect(whileAttached.exit).toBe(1)
+    expect(whileAttached.text).toBe(PAGE_CAPTURE_STILL_ATTACHED)
+
+    attached = false
+    const oauthPromise = verb(['oauth'], makeCaller('setup-tab-1'))
+    await vi.waitFor(() => expect(opened).toHaveLength(1))
+    const u = new URL(opened[0])
+    const callbackUrl = u.searchParams.get('redirect_uri')!
+    const state = u.searchParams.get('state')!
+
+    const fetchPromise = fetch(
+      `${callbackUrl}?state=${encodeURIComponent(state)}&code=code:a@b:tok`
+    )
+    await exchangeStarted
+    host.dispose()
+    finishExchange({ ok: true, rawSecret: 'key:a@b:late-secret' })
+
+    const httpRes = await fetchPromise.catch(() => null)
+    if (httpRes) expect(httpRes.status).toBe(410)
+    const reply = await oauthPromise
+    expect(reply.exit).toBe(1)
+    expect(accounts.listAccounts('svc-a')).toHaveLength(0)
+    expect(secrets.map.size).toBe(0)
+  })
+
   it('Channel 3 (Secure paste / JSON modal): keeps prompt open on validation error, saves JSON to Keychain, never leaks secret to session, supports cancel', async () => {
     const h = createHarness()
     const verb = h.host.createVerb()
@@ -605,6 +698,48 @@ describe('Dynamic per-workspace connector prompt (Probe P1) and Codex read-only 
     expect(
       workspaceConnectorsPrompt('/tmp/ws-local', { registry, accounts, isPluginOn })
     ).toBeUndefined()
+  })
+
+  it('resolves local git worktree and remote SSH worktree paths through the real normalizer for workspaceConnectorsPrompt', () => {
+    const dir = makeTempDir()
+    const repo = path.join(dir, 'repo')
+    const worktree = path.join(dir, 'repo-wt')
+    fs.mkdirSync(repo)
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo })
+    fs.writeFileSync(path.join(repo, 'README.md'), 'hi\n')
+    execFileSync('git', ['add', 'README.md'], { cwd: repo })
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repo })
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'wt1', worktree], { cwd: repo })
+
+    const manifest = makeManifest('svc-a', 'svc-a')
+    const registry = new ConnectorRegistry([manifest])
+    registry.register(makeConnectorDef('svc-a', 'svc-a'))
+    const accounts = new ConnectorAccountStore({
+      file: () => path.join(dir, 'connectors.json')
+    })
+    const acct = accounts.addAccount({
+      connectorId: 'svc-a',
+      identityKey: 'wt@acme.test',
+      label: 'wt@acme.test'
+    })
+    const remoteRoot = formatRemoteKey('dev', '/home/dev/app')
+    const remoteWorktree = formatRemoteKey('dev', '/home/dev/app/.claude/worktrees/feature-1')
+    accounts.setBinding(repo, 'svc-a', acct.id)
+    accounts.setBinding(remoteRoot, 'svc-a', acct.id)
+
+    const isPluginOn = () => true
+    expect(workspaceConnectorsPrompt(worktree, { registry, accounts, isPluginOn })).toContain(
+      'Service A (koloft svc-a)'
+    )
+    expect(
+      workspaceConnectorsPrompt(remoteWorktree, {
+        registry,
+        accounts,
+        isPluginOn
+      })
+    ).toContain('Service A (koloft svc-a)')
   })
 
   it('registers connector-setup as waitsForOwner and emits a clear read-only sandbox error in the real shim script', () => {
