@@ -393,7 +393,7 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
     }
   })
 
-  test('T-HN-03: the agent-web hint points at the Web pages icon of the Workbench the open brought up, beside the icon column, so every icon there still takes a click', async ({
+  test('T-HN-03: the agent-web hint points at the page’s tab in the Workbench the open brought up, clear of the icon column, so every icon and the tab still take a click', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -409,8 +409,9 @@ test.describe('Contextual hints · one card at a time, anchored at its subject, 
       await expect(card(page, 'agent-web').locator('.h')).toHaveText('Claude opened this page here')
       await expect.poll(() => layoutState(page), { timeout: 30_000 }).toBe('T2')
       await expect(page.locator(WORKBENCH.tabActive)).toHaveAttribute('title', /hinted/)
-      await expectAnchoredAt(page, `${WORKBENCH.railButton}[data-category="web"]`)
-      await expectEveryRailIconClickableUnderTheTip(page)
+      const landed = await page.locator(WORKBENCH.tabActive).getAttribute('data-wb-tab-id')
+      await expectAnchoredAt(page, `.wb-tab[data-wb-tab-id="${landed}"]`)
+      await expectEveryRailIconClickableUnderTheTip(page, [page.locator(WORKBENCH.tabActive)])
       await snap(page, 'T-HN-03')
     } finally {
       await quitAndClose(app)

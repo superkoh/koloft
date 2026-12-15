@@ -162,7 +162,7 @@ interface AppState {
   workbench: Record<string, WorkbenchTabSet>
   workbenchFetched: Record<string, true>
   workbenchLoad: Record<string, { tabId: string; nonce: number }>
-  agentOpen: { ownerTabId: string; nonce: number } | null
+  agentOpen: { ownerTabId: string; tabId: string; nonce: number } | null
   filesReveal: Record<string, { nonce: number; view: FilesTab }>
   changesBase: Record<string, BaseChoice>
   workbenchFull: boolean
@@ -1332,6 +1332,7 @@ export const useStore = create<AppState>((set, get) => ({
         set((st) => ({
           agentOpen: {
             ownerTabId: tabId,
+            tabId: r.tabId,
             nonce: (st.agentOpen?.nonce ?? 0) + 1
           }
         }))

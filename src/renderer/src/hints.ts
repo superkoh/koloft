@@ -3,7 +3,7 @@ import type { SessionStatus } from '@shared/types'
 export interface HintSnapshot {
   activeTabId: string | null
   partsShown: Readonly<Record<string, boolean>>
-  agentOpen: { ownerTabId: string; nonce: number } | null
+  agentOpen: { ownerTabId: string; tabId: string; nonce: number } | null
   sessions: {
     tabId: string
     sessionId?: string
@@ -43,7 +43,9 @@ export function rowSelector(tabId: string): string {
   return `${SIDEBAR_ROW}[data-tab-id="${tabId}"]`
 }
 
-export const WEB_PAGES_RAIL_ICON = '.wb-rail .wb-rb[data-category="web"]'
+export function wbTabSelector(tabId: string): string {
+  return `.wb-tab[data-wb-tab-id="${tabId}"]`
+}
 
 export function pointsAtASidebarRow(selector: string): boolean {
   return selector.startsWith(SIDEBAR_ROW)
@@ -82,7 +84,7 @@ export function firedHints(
 
   const opened = next.agentOpen
   if (opened && opened.nonce !== prev.agentOpen?.nonce && opened.ownerTabId === next.activeTabId) {
-    out.push({ id: 'agent-web', selector: WEB_PAGES_RAIL_ICON })
+    out.push({ id: 'agent-web', selector: wbTabSelector(opened.tabId) })
   }
 
   for (const { id, part, selector } of partHints)
