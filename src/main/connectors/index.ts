@@ -21,6 +21,14 @@ export {
   type ExternalWriteOutcome,
   type ExternalWriteRequest
 } from './connectorCommandRouter'
+export {
+  CONNECTORS_INBOX_SOURCE,
+  ConnectorInboxBridge,
+  connectorExpiredCardKey,
+  type ConnectorInboxBridgeDeps,
+  type ConnectorInboxHandle,
+  type ConnectorInboxService
+} from './connectorInbox'
 export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
 export {
   TEST_CONNECTOR_ID,

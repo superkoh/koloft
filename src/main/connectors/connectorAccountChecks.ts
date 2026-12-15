@@ -22,7 +22,9 @@ export interface ConnectorAccountChecksDeps {
   checkEveryMs?: number
   sameAccountGapMs?: number
   onExpired?: (account: ConnectorAccountMeta) => void
+  onBeforeReconnected?: (account: ConnectorAccountMeta) => void
   onReconnected?: (account: ConnectorAccountMeta, previousAuthEpoch: number) => void
+  onChanged?: () => void
   onSweepDone?: () => void
 }
 
@@ -116,23 +118,34 @@ export class ConnectorAccountChecks {
     const latest = this.deps.accounts.getAccount(account.id)
     if (!latest || latest.authEpoch !== startedEpoch) return
     if (health === 'offline') {
+      const changed = !latest.offline
       this.deps.accounts.setOffline(account.id, true)
+      if (changed) this.deps.onChanged?.()
       return
     }
+    const wasOffline = latest.offline
     this.deps.accounts.setOffline(account.id, false)
     const prevStatus = latest.status
     if (health === 'expired') {
       if (prevStatus !== 'expired') {
         const updated = this.deps.accounts.setStatus(account.id, 'expired')
         if (updated) this.deps.onExpired?.(updated)
+        this.deps.onChanged?.()
+      } else if (wasOffline) {
+        this.deps.onChanged?.()
       }
       return
     }
     if (prevStatus === 'expired') {
+      this.deps.onBeforeReconnected?.(latest)
       const updated = this.deps.accounts.markReconnected(account.id)
       if (updated) this.deps.onReconnected?.(updated, startedEpoch)
+      this.deps.onChanged?.()
     } else if (prevStatus !== 'ok') {
       this.deps.accounts.setStatus(account.id, 'ok')
+      this.deps.onChanged?.()
+    } else if (wasOffline) {
+      this.deps.onChanged?.()
     }
   }
 }

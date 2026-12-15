@@ -1178,6 +1178,7 @@ export const useStore = create<AppState>((set, get) => ({
   setSettingsFocus: (settingsFocus) => set({ settingsFocus }),
   openGitAccounts: (focus, machine) =>
     set({
+      settingsPane: 'connectors',
       settingsFocus: focus ?? 'git-accounts',
       gitAccountsMachine: machine,
       settingsOpen: true

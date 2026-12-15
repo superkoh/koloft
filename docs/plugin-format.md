@@ -280,7 +280,7 @@ what reads the field today.
 
 | Field | Type | Meaning | Read by |
 |---|---|---|---|
-| `kind` | `'connector'` | marks an external-service connector plugin so its switch belongs in the Connectors settings page rather than Plugins | `ConnectorRegistry` |
+| `kind` | `'connector'` | marks an external-service connector plugin so its switch belongs in the Connectors settings page rather than Plugins | `ConnectorRegistry`, `PluginsPane`, `ConnectorsPane` |
 | `offUntilSetUp` | a setting key | an optional plugin that starts off while this setting still holds its default; the owner's choice wins once made ([Switches](#switches)) | `pluginStates` |
 | `text` | list of `TextBlock` | text the plugin adds to agents' prompts ([Text blocks](#text-blocks)) | `composePrompt`, `fillSlots` |
 | `slotsEachAgentFills` | list of slot names | the slots the plugin leaves in its text for each agent to fill with its own words ([Text blocks](#text-blocks)) | `fillSlots` |

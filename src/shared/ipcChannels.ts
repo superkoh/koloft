@@ -158,6 +158,15 @@ export const CH = {
     asks: 'writeAsks:asks',
     answer: 'writeAsks:answer',
     dismiss: 'writeAsks:dismiss'
+  },
+  connectors: {
+    list: 'connectors:list',
+    update: 'connectors:update',
+    makeDefault: 'connectors:make-default',
+    remove: 'connectors:remove',
+    check: 'connectors:check',
+    setBinding: 'connectors:set-binding',
+    workspaceBindings: 'connectors:workspace-bindings'
   }
 } as const
 

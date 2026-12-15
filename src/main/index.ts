@@ -118,8 +118,12 @@ import { machinePackageFiles } from './remote/machinePackageFiles'
 import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import {
+  CONNECTOR_FIRST_CHECK_AFTER_MS,
+  CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS,
+  ConnectorAccountChecks,
   ConnectorAccountStore,
   ConnectorCommandRouter,
+  ConnectorInboxBridge,
   ConnectorRegistry,
   ConnectorSecretStore,
   TEST_CONNECTOR_ID,
@@ -1449,6 +1453,8 @@ let connectorRegistry: ConnectorRegistry | null = null
 let connectorSecrets: ConnectorSecretStore | null = null
 let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
+let connectorInbox: ConnectorInboxBridge | null = null
+let connectorChecks: ConnectorAccountChecks | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 let butler: Butler | null = null
@@ -3192,11 +3198,39 @@ app.whenReady().then(() => {
     confirmExternalWrite: writeAsksNow.confirm
   })
   if (testConnectorEnabled()) {
-    connectorRegistry.register(createTestConnectorDefinition(process.env.KOLOFT_TEST_CONNECTOR_LOG))
+    connectorRegistry.register(
+      createTestConnectorDefinition(
+        process.env.KOLOFT_TEST_CONNECTOR_LOG,
+        process.env.KOLOFT_TEST_CONNECTOR_HEALTH_FILE
+      )
+    )
     commands.register({
       [TEST_CONNECTOR_VERB]: connectorRouter.createVerb(TEST_CONNECTOR_ID)
     })
   }
+  connectorInbox = new ConnectorInboxBridge({
+    inbox: inboxService,
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    plugins: runtimePlugins,
+    onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot)
+  })
+  connectorChecks = new ConnectorAccountChecks({
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    firstCheckAfterMs: cronTestMs(
+      'KOLOFT_CONNECTOR_FIRST_CHECK_MS',
+      CONNECTOR_FIRST_CHECK_AFTER_MS
+    ),
+    sameAccountGapMs: cronTestMs(
+      'KOLOFT_CONNECTOR_CHECK_GAP_MS',
+      CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS
+    ),
+    ...connectorInbox.checkCallbacks()
+  })
+  connectorChecks.start()
   const link = buildDiscordLink({
     lockFile: path.join(userData, 'discord.lock'),
     pidAlive,
@@ -3655,6 +3689,7 @@ app.on('before-quit', (e) => {
   freshness?.stop()
   remoteSync?.stop()
   gitAccounts?.stop()
+  connectorChecks?.stop()
   closeAllDirWatchers()
   resetQuitGuard()
 })
@@ -4983,6 +5018,29 @@ function registerIpc(): void {
   ipcMain.on(CH.writeAsks.dismiss, (_e, id: unknown) => {
     if (typeof id === 'string') connectorWriteAsks?.dismiss(id)
   })
+  ipcMain.handle(
+    CH.connectors.list,
+    () => connectorInbox?.snapshot() ?? { services: [], bindings: {} }
+  )
+  ipcMain.handle(CH.connectors.makeDefault, (_e, connectorId: unknown, accountId: unknown) =>
+    isText(connectorId) && isText(accountId)
+      ? (connectorInbox?.makeDefault(connectorId, accountId) ?? false)
+      : false
+  )
+  ipcMain.handle(CH.connectors.remove, (_e, accountId: unknown) =>
+    isText(accountId) && connectorInbox ? connectorInbox.removeAccount(accountId) : { ok: false }
+  )
+  ipcMain.handle(CH.connectors.check, () => connectorChecks?.checkAll())
+  ipcMain.handle(
+    CH.connectors.setBinding,
+    (_e, workspace: unknown, connectorId: unknown, accountId: unknown) =>
+      isText(workspace) && isText(connectorId) && (accountId === null || isText(accountId))
+        ? (connectorInbox?.setBinding(workspace, connectorId, accountId) ?? false)
+        : false
+  )
+  ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
+    isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
+  )
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
     rendererReady = true
@@ -5205,7 +5263,8 @@ function registerIpc(): void {
     const r = workspaceMgr?.remove(p)
     if (r?.removed) {
       cronRunner?.removeWorkspace(p)
-      connectorAccounts?.removeWorkspaceBindings(p)
+      if (connectorInbox) connectorInbox.removeWorkspaceBindings(p)
+      else connectorAccounts?.removeWorkspaceBindings(p)
       for (const id of marked) attention.clearSession(id)
       for (const id of owed) nudge.forgetSession(id)
     }
@@ -5217,7 +5276,8 @@ function registerIpc(): void {
     const owed = owedSessionsOf(p)
     workspaceMgr?.removeConfirmed(p)
     cronRunner?.removeWorkspace(p)
-    connectorAccounts?.removeWorkspaceBindings(p)
+    if (connectorInbox) connectorInbox.removeWorkspaceBindings(p)
+    else connectorAccounts?.removeWorkspaceBindings(p)
     for (const id of marked) attention.clearSession(id)
     for (const id of owed) nudge.forgetSession(id)
   })

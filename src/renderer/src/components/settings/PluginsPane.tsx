@@ -21,7 +21,7 @@ function namesInASentence(names: readonly string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
-function NeedsLine({ plugin, state }: { plugin: PluginManifest; state: PluginState }) {
+export function NeedsLine({ plugin, state }: { plugin: PluginManifest; state: PluginState }) {
   if (!plugin.needs.length) return null
   const needs = namesInASentence(plugin.needs.map((id) => byId(id).name))
   return (
@@ -31,7 +31,7 @@ function NeedsLine({ plugin, state }: { plugin: PluginManifest; state: PluginSta
   )
 }
 
-function PluginSwitch({
+export function PluginSwitch({
   plugin,
   state,
   ariaLabel
@@ -120,7 +120,7 @@ export function PluginsPane(): JSX.Element {
   const update = useSettingsUpdate()
   const states = usePluginStates()
   const rows = (mandatory: boolean): JSX.Element[] =>
-    PLUGINS.filter((p) => p.mandatory === mandatory).map((p) => (
+    PLUGINS.filter((p) => p.kind !== 'connector' && p.mandatory === mandatory).map((p) => (
       <PluginRow key={p.id} plugin={p} state={states[p.id]} />
     ))
   return (

@@ -2,12 +2,15 @@ export {
   CONNECTOR_WRITE_ASK_WAIT_MS,
   type ConnectorAccountMeta,
   type ConnectorAccountStatus,
+  type ConnectorAccountView,
   type ConnectorActionClassification,
   type ConnectorActionTier,
   type ConnectorDefinition,
   type ConnectorHealthResult,
   type ConnectorRunContext,
   type ConnectorRunResult,
+  type ConnectorServiceView,
+  type ConnectorsSnapshot,
   type ConnectorStoreFile,
   type WriteConfirmationPreview
 } from './types'
