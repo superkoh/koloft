@@ -202,17 +202,26 @@ const checkedEvenUnread = (backend: BackendId, model: string): boolean =>
   onceOnEveryAccount(backend, model) ||
   !!familyOfAModelSomeAccountsLack(backend, model)
 
-export const needsTheAccountsModels = (
+// AGY§21
+function idAndLevel(backend: BackendId, model: string): { id: string; level?: CronEffort } {
+  const [only, ...more] = effortsFor(backend, model)
+  return only && !more.length && model.endsWith(`-${only}`)
+    ? { id: model.slice(0, -only.length - 1), level: only }
+    : { id: model }
+}
+
+export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
+  !!model && listsModels(backend) && checkedEvenUnread(backend, idAndLevel(backend, model).id)
+
+export const aNamedModelToCheck = (
   backend: BackendId,
   model: string | undefined,
   fromTheOwner: boolean
-): boolean => !!model && listsModels(backend) && (fromTheOwner || checkedEvenUnread(backend, model))
-
-// AGY§21
-const levelInTheId = (backend: BackendId, id: string): CronEffort | undefined => {
-  const [only, ...more] = effortsFor(backend, id)
-  return only && !more.length && id.endsWith(`-${only}`) ? only : undefined
-}
+): boolean =>
+  fromTheOwner &&
+  !!model &&
+  listsModels(backend) &&
+  !!namedModel(backend, idAndLevel(backend, model).id)
 
 export function resolveOwnPick(
   backend: BackendId,
@@ -222,14 +231,14 @@ export function resolveOwnPick(
 ): OwnPickResolved {
   const named = asked.model
   const asItIs = { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
-  if (!named || !needsTheAccountsModels(backend, named, fromTheOwner)) return asItIs
-  const level = levelInTheId(backend, named)
-  const id = level ? named.slice(0, -level.length - 1) : named
-  const wanted = level ?? asked.effort
+  if (!named || !listsModels(backend)) return asItIs
+  const { id, level } = idAndLevel(backend, named)
+  const checked = checkedEvenUnread(backend, id)
   const read = !!listed?.length
-  if (!read && !checkedEvenUnread(backend, id)) return asItIs
+  if (!checked && !(read && fromTheOwner && namedModel(backend, id))) return asItIs
+  const wanted = level ?? asked.effort
   const models = read ? listed! : lastKnown(backend)
-  const ran = runsOnAsked(backend, id, models, familyItEndsIn)
+  const ran = runsOnAsked(backend, id, models, familyOfANamedModel)
   if (!ran.model) {
     const pick = ownPickOf(undefined, takenEffort(backend, undefined, wanted)) ?? {}
     return { pick, note: runsInstead(read, named, `${BACKEND_LABEL[backend]}'s own model`) }
@@ -237,8 +246,7 @@ export function resolveOwnPick(
   const taken = effortOn(ran.model, wanted, ran.fellBack)
   const effort = taken ?? (level && highestTakenUpTo(level, ran.model))
   const pick = ownPickOf(ran.model.id, effort) ?? {}
-  if (!ran.fellBack && effort === taken)
-    return level || !checkedEvenUnread(backend, id) ? asItIs : { pick }
+  if (!ran.fellBack && effort === taken) return level || !checked ? asItIs : { pick }
   return { pick, note: runsInstead(read, named, onModelAt(ran.model.id, effort, wanted)) }
 }
 

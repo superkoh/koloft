@@ -51,6 +51,7 @@ import {
 } from '@shared/sessionBackend'
 import {
   aFamilyNameTakesOtherEffortsThanItsModel,
+  aNamedModelToCheck,
   familyEfforts,
   resolveOwnPick,
   listsModels,
@@ -1801,12 +1802,7 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
   if (notOnPreferred) logWhyButlerIsNotOn(preferred, inputs, notOnPreferred)
   if ('error' in choice) return choice
   const asked = assistLaunchOn('butler', choice.backend, settings)
-  const { pick, note } = await ownPick(
-    choice.backend,
-    asked,
-    !asked.modelFromTheTable,
-    modelsAssistGoesBy
-  )
+  const { pick, note } = await ownPick(choice.backend, asked, modelsAssistGoesBy)
   const { model, effort } = pick
   return {
     ...choice,
@@ -1932,9 +1928,16 @@ const listedModelsWithin = (backend: BackendId, ms: number): Promise<ListedModel
 
 const modelsLastRead = new Map<BackendId, ListedModel[]>()
 
+function modelsReadSoFar(backend: BackendId): ListedModel[] | undefined {
+  void listedModels(backend)
+  return modelsLastRead.get(backend)
+}
+
 async function modelsAssistGoesBy(backend: BackendId): Promise<ListedModel[] | undefined> {
-  const reading = listedModelsWithin(backend, ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
-  return modelsLastRead.get(backend) ?? reading
+  return (
+    modelsReadSoFar(backend) ??
+    listedModelsWithin(backend, ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
+  )
 }
 
 const defaultsOfProjects = projectDefaults({
@@ -1969,20 +1972,20 @@ const saveEveryWorkspaceVersions = (everyWorkspaceInstructions: InstructionsVers
 
 async function ownPick(
   backend: BackendId,
-  asked: OwnPick,
-  fromTheOwner = true,
+  asked: OwnPick & { modelFromTheTable?: boolean },
   models: (backend: BackendId) => Promise<ListedModel[] | undefined> = listedModels
 ): Promise<OwnPickResolved> {
-  const listed = needsTheAccountsModels(backend, asked.model, fromTheOwner)
-    ? await models(backend)
-    : undefined
+  const fromTheOwner = !asked.modelFromTheTable
+  let listed: ListedModel[] | undefined
+  if (needsTheAccountsModels(backend, asked.model)) listed = await models(backend)
+  else if (aNamedModelToCheck(backend, asked.model, fromTheOwner)) listed = modelsReadSoFar(backend)
   return resolveOwnPick(backend, asked, listed, fromTheOwner)
 }
 
 const assistNotesSaid = new Set<string>()
 
 async function assistJobPick(backend: BackendId, asked: AssistLaunch): Promise<OwnPick> {
-  const { pick, note } = await ownPick(backend, asked, !asked.modelFromTheTable, modelsAssistGoesBy)
+  const { pick, note } = await ownPick(backend, asked, modelsAssistGoesBy)
   if (note && !assistNotesSaid.has(note)) {
     assistNotesSaid.add(note)
     sendToRenderer(CH.toast.show, `Koloft Assist: ${note}`)

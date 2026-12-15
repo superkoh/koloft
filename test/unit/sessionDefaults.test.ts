@@ -3,6 +3,7 @@ import type { CronEffort, SessionDefaults } from '../../src/shared/types'
 import { cronPickFor, ownPickModels, takesOwnDefaults } from '../../src/shared/sessionDefaults'
 import {
   aFamilyNameTakesOtherEffortsThanItsModel,
+  aNamedModelToCheck,
   effortsOfAPick,
   familyEfforts,
   needsTheAccountsModels,
@@ -43,7 +44,8 @@ describe('the model and thinking a session the owner starts runs on', () => {
     expect(resolveOwnPick('claude', { model: 'fable', effort: 'high' }, undefined, true)).toEqual({
       pick: { model: 'fable', effort: 'high' }
     })
-    expect(needsTheAccountsModels('claude', 'fable', true)).toBe(false)
+    expect(needsTheAccountsModels('claude', 'fable')).toBe(false)
+    expect(aNamedModelToCheck('claude', 'fable', true)).toBe(false)
   })
 
   it('turns a Codex or Antigravity family into the newest model of it the account lists', () => {
@@ -144,7 +146,30 @@ describe('the model and thinking a session the owner starts runs on', () => {
       ).toEqual({ pick: { model: 'gpt-6-astra', effort: 'high' } })
   })
 
-  describe('a full model id the owner saved, checked against the models the account lists', () => {
+  it('launches a full model id Koloft does not know as it is even when the account’s list lacks it, as the list leaves out hidden and custom models an account still runs', () => {
+    const codexListed = [
+      { id: 'gpt-6.1-sol', efforts: LMH },
+      { id: 'gpt-6-luna', efforts: LMH }
+    ]
+    for (const model of ['gpt-6.3-astra', 'gpt-7-nova', 'gpt-5.6-sol', 'llama3']) {
+      expect(aNamedModelToCheck('codex', model, true)).toBe(false)
+      expect(resolveOwnPick('codex', { model, effort: 'high' }, codexListed, true)).toEqual({
+        pick: { model, effort: 'high' }
+      })
+    }
+    const model = 'gemini-pro-orchestrator-neon'
+    expect(aNamedModelToCheck('agy', model, true)).toBe(false)
+    expect(
+      resolveOwnPick(
+        'agy',
+        { model, effort: 'high' },
+        [{ id: 'gemini-4-hydrogen', efforts: LMH }],
+        true
+      )
+    ).toEqual({ pick: { model, effort: 'high' } })
+  })
+
+  describe('a model Koloft names in full that the owner saved, checked against the models the account lists', () => {
     const SOL = { id: 'gpt-6.1-sol', efforts: LMH }
     const NEWER_SOL = { id: 'gpt-6.2-sol', efforts: LMH }
     const LUNA = { id: 'gpt-6-luna', efforts: LMH }
@@ -160,7 +185,7 @@ describe('the model and thinking a session the owner starts runs on', () => {
     })
 
     it('runs a Codex model on the newest Sol when the account lacks its whole family, as an Astra family pick does, and says so', () => {
-      expect(needsTheAccountsModels('codex', 'gpt-6-astra', true)).toBe(true)
+      expect(aNamedModelToCheck('codex', 'gpt-6-astra', true)).toBe(true)
       expect(
         resolveOwnPick(
           'codex',
@@ -241,11 +266,12 @@ describe('the model and thinking a session the owner starts runs on', () => {
     it('leaves a model from Assist’s own table unchecked and waits for no list, so Assist’s own rerun can fall back, while the same model the owner set is checked', () => {
       const lunaOnly = [LUNA]
       const withNewerSol = [NEWER_SOL, LUNA]
-      expect(needsTheAccountsModels('codex', 'gpt-6.1-sol', false)).toBe(false)
+      expect(needsTheAccountsModels('codex', 'gpt-6.1-sol')).toBe(false)
+      expect(aNamedModelToCheck('codex', 'gpt-6.1-sol', false)).toBe(false)
       expect(
         resolveOwnPick('codex', { model: 'gpt-6.1-sol', effort: 'low' }, lunaOnly, false)
       ).toEqual({ pick: { model: 'gpt-6.1-sol', effort: 'low' } })
-      expect(needsTheAccountsModels('codex', 'gpt-6.1-sol', true)).toBe(true)
+      expect(aNamedModelToCheck('codex', 'gpt-6.1-sol', true)).toBe(true)
       expect(
         resolveOwnPick('codex', { model: 'gpt-6.1-sol', effort: 'low' }, withNewerSol, true)
       ).toEqual({
@@ -319,10 +345,17 @@ describe('the model and thinking a session the owner starts runs on', () => {
       })
     })
 
-    it('leaves a model of Assist’s own table that every account has as it is, waiting for no list, and checks one not every account has', () => {
-      expect(needsTheAccountsModels('agy', 'gemini-4-carbon', false)).toBe(true)
-      expect(needsTheAccountsModels('agy', 'gemini-4-hydrogen', false)).toBe(false)
-      expect(needsTheAccountsModels('codex', 'gpt-6-astra', false)).toBe(false)
+    it('waits for the account’s models before launching only a family, or a model not every account has, its level in the id aside; a named model every account has, or one newly checked, waits for no list', () => {
+      expect(needsTheAccountsModels('codex', 'sol')).toBe(true)
+      expect(needsTheAccountsModels('agy', 'gemini-4-carbon')).toBe(true)
+      expect(needsTheAccountsModels('agy', 'gemini-4-carbon-high')).toBe(true)
+      expect(needsTheAccountsModels('agy', 'gemini-4-hydrogen')).toBe(false)
+      expect(needsTheAccountsModels('codex', 'gpt-6-astra')).toBe(false)
+    })
+
+    it('leaves a model of Assist’s own table that every account has as it is, and checks one not every account has', () => {
+      expect(aNamedModelToCheck('agy', 'gemini-4-hydrogen', false)).toBe(false)
+      expect(aNamedModelToCheck('codex', 'gpt-6-astra', false)).toBe(false)
       expect(
         resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, [NEON], false)
       ).toEqual({
