@@ -79,6 +79,7 @@ import { freshnessShown } from '@shared/freshnessOps'
 import { behindBadge } from '../freshnessView'
 import { rowSelector } from '../hints'
 import { FreshnessPopover } from './FreshnessPopover'
+import { useHasConnectorAccounts } from './WorkspaceConnectorsPicker'
 import { basename } from '@shared/preview'
 import { hostOf, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { remoteDotTitle, workspaceMenuCount } from '../remoteWorkspace'
@@ -553,6 +554,8 @@ function SidebarFloating({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onWorkspaceConnectors,
+  hasConnectorAccounts,
   onRemoveWorkspace
 }: {
   ctl: RefObject<FloatingCtl | null>
@@ -561,6 +564,8 @@ function SidebarFloating({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
+  hasConnectorAccounts: boolean
   onRemoveWorkspace: (wsPath: string) => void
 }): JSX.Element {
   const rows = useStore((s) => s.workspaceRows)
@@ -639,7 +644,7 @@ function SidebarFloating({
     if (t.kind === 'workspace')
       return workspaceMenuCount(
         { missing: t.missing, isGit: t.isGit },
-        fillsOf(WORKSPACE_MENU).length
+        fillsOf(WORKSPACE_MENU).length + (hasConnectorAccounts ? 1 : 0)
       )
     const ended = endedTabOf(t.row, storeTabs, sessions)
     if (ended) {
@@ -845,6 +850,17 @@ function SidebarFloating({
               >
                 Session defaults…
               </div>
+              {hasConnectorAccounts && (
+                <div
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    onWorkspaceConnectors(target.wsPath)
+                  }}
+                >
+                  Connectors…
+                </div>
+              )}
               {fillsOf(WORKSPACE_MENU).map((entry) => (
                 <div
                   key={entry.label}
@@ -1100,14 +1116,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   launchable,
   onNewWorktreeSession,
   onRestoreSession,
-  onSessionDefaults
+  onSessionDefaults,
+  onWorkspaceConnectors
 }: {
   onNewSession: (wsPath: string, backend?: BackendId) => void
   launchable: Record<HostId, LaunchMenu>
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
 }): JSX.Element {
+  const hasConnectorAccounts = useHasConnectorAccounts()
   const listedRows = useStore((s) => s.workspaceRows)
   const welcomeActive = useStore((s) => s.welcomeActive)
   const listedClaimed = useStore((s) => s.claimedWorkspaces)
@@ -1538,6 +1557,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onNewWorktreeSession={onNewWorktreeSession}
             onRestoreSession={onRestoreSession}
             onSessionDefaults={onSessionDefaults}
+            onWorkspaceConnectors={onWorkspaceConnectors}
+            hasConnectorAccounts={hasConnectorAccounts}
             onRemoveWorkspace={(path) => void removeWorkspace(path)}
           />
 

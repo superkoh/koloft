@@ -25,7 +25,7 @@ import { ACCOUNT_KINDS_OF, needsSignInAgain } from '@shared/accountUsage'
 import { ageLabel } from '../accountMeter'
 import { PaneBadges, PaneUsage, usageOf } from '../usageFromShape'
 import { InstallChoice } from '../InstallChoice'
-import { GitAccountsSection } from './GitAccountsSection'
+import { useSettingsGo } from './settingsNav'
 import { Switch } from './Switch'
 import { useEscConsumer } from './escScope'
 import { useSettingsUpdate } from './useSettingsUpdate'
@@ -53,6 +53,7 @@ const openSignInTabOf = (
 }
 
 export function AccountsPane(): JSX.Element {
+  const go = useSettingsGo()
   const settings = useStore((s) => s.settings)
   const login = useStore((s) => s.accountLogin)
   const beginLogin = useStore((s) => s.beginLogin)
@@ -280,7 +281,17 @@ export function AccountsPane(): JSX.Element {
           {section(agent)}
         </Fragment>
       ))}
-      <GitAccountsSection />
+      <div className="set-row">
+        <div className="set-lab">
+          <b>Code hosting &amp; connectors</b>
+          <small>
+            Git accounts and external service connectors have moved to Settings ▸ Connectors.
+          </small>
+        </div>
+        <button className="mini" onClick={() => go('connectors')}>
+          Open Connectors
+        </button>
+      </div>
     </>
   )
 }

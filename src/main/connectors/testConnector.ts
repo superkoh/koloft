@@ -3,6 +3,7 @@ import { splitAtDashes } from '@core/command'
 import type {
   ConnectorActionClassification,
   ConnectorDefinition,
+  ConnectorHealthResult,
   ConnectorRunContext,
   ConnectorRunResult
 } from '@core/connector'
@@ -75,14 +76,39 @@ function parseSendArgs(args: string[]): ParsedSendArgs {
   }
 }
 
-export function createTestConnectorDefinition(logFile?: string): ConnectorDefinition {
+const VALID_HEALTH = new Set<ConnectorHealthResult>(['ok', 'expired', 'offline', 'unknown'])
+
+function readTestHealth(healthFile: string | undefined, accountId: string): ConnectorHealthResult {
+  if (!healthFile || !fs.existsSync(healthFile)) return 'ok'
+  try {
+    const raw = JSON.parse(fs.readFileSync(healthFile, 'utf8')) as unknown
+    if (typeof raw === 'string' && VALID_HEALTH.has(raw as ConnectorHealthResult)) {
+      return raw as ConnectorHealthResult
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const map = raw as Record<string, unknown>
+      const picked = map[accountId] ?? map['*']
+      if (typeof picked === 'string' && VALID_HEALTH.has(picked as ConnectorHealthResult)) {
+        return picked as ConnectorHealthResult
+      }
+    }
+  } catch {
+    return 'unknown'
+  }
+  return 'ok'
+}
+
+export function createTestConnectorDefinition(
+  logFile?: string,
+  healthFile?: string
+): ConnectorDefinition {
   return {
     id: TEST_CONNECTOR_ID,
     name: 'Test Service',
     verb: TEST_CONNECTOR_VERB,
     help: 'Usage: koloft test-connector read | send <target> [--attach <file>] [--fail <msg>] [--delay <ms>] -- <body>',
     requiresSecret: false,
-    checkHealth: async () => 'ok',
+    checkHealth: async (account) => readTestHealth(healthFile, account.id),
     classify(args: string[], ctx: ConnectorRunContext): ConnectorActionClassification {
       if (args[0] === 'send') {
         const parsed = parseSendArgs(args)

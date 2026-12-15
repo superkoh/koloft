@@ -27,6 +27,31 @@ export interface ConnectorStoreFile {
   bindings: Record<string, Record<string, string>>
 }
 
+export interface ConnectorAccountView {
+  id: string
+  connectorId: string
+  label: string
+  isDefault: boolean
+  status: ConnectorAccountStatus
+  offline: boolean
+  usedBy: string[]
+}
+
+export interface ConnectorServiceView {
+  id: string
+  name: string
+  does: string
+  verb: string
+  mandatory: boolean
+  needs: readonly string[]
+  accounts: ConnectorAccountView[]
+}
+
+export interface ConnectorsSnapshot {
+  services: ConnectorServiceView[]
+  bindings: Record<string, Record<string, string>>
+}
+
 export interface WriteConfirmationPreview {
   accountLabel: string
   actionSummary: string

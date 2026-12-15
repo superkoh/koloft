@@ -144,6 +144,7 @@ import { pickerRows, pullable, skipPicker, type PickerMode } from './workspacePi
 import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
+import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { WorkbenchPane } from './components/WorkbenchPane'
@@ -349,6 +350,7 @@ export default function App(): JSX.Element {
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
   const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
+  const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -1650,6 +1652,7 @@ export default function App(): JSX.Element {
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
             onSessionDefaults={setDefaultsWs}
+            onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
             <button
@@ -2063,6 +2066,13 @@ export default function App(): JSX.Element {
               key={defaultsWs}
               wsPath={defaultsWs}
               onClose={() => setDefaultsWs(null)}
+            />
+          )}
+          {connectorsWs && (
+            <WorkspaceConnectorsDialog
+              key={connectorsWs}
+              wsPath={connectorsWs}
+              onClose={() => setConnectorsWs(null)}
             />
           )}
           <ResumeDialog />
