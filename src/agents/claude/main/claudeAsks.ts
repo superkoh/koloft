@@ -480,7 +480,7 @@ export class ClaudeAsks implements AgentAsks {
     if (takesSeveralPicks(ask.payload) && ownerTouchedIt)
       return { refused: 'started-in-the-terminal' }
     ask.keysSent = true
-    const unwatched = watch ? undefined : { at: Date.now(), id: ask.id }
+    const unwatched = watch ? undefined : { at: Infinity, id: ask.id }
     if (unwatched) {
       this.asks.delete(tab)
       this.unwatchedKeysSent.set(tab, unwatched)
@@ -509,7 +509,10 @@ export class ClaudeAsks implements AgentAsks {
     } finally {
       ask.typing = false
     }
-    if (!watch) return { taken: 'now' }
+    if (unwatched) {
+      unwatched.at = Date.now()
+      return { taken: 'now' }
+    }
     ask.typedAt = Date.now()
     return ask.payload.tool_name === 'AskUserQuestion'
       ? { taken: 'watch' }
