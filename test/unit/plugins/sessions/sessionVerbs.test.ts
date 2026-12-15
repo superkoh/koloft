@@ -2104,6 +2104,67 @@ describe('koloft session send', () => {
     expect(h.lines).toHaveLength(1)
   })
 
+  it('a child that reported to its starter with its own tool is not handed over a second time when its first turn ends, whether the starter was asleep when it reported or fell asleep before the turn ended; a child that did not report still has its reply handed over, its asleep starter woken for it', async () => {
+    const start = async (): Promise<{
+      h: ReturnType<typeof harness>
+      all: SessionInfo[]
+      starterRow: SessionRow
+    }> => {
+      const starterRow = row('me-session', { running: true })
+      const all = [
+        session('me', 'claude', { title: 'Lead' }),
+        session('new-tab', 'claude', { title: 'Check docs' })
+      ]
+      const h = harness(all, {}, [], {
+        sidebar: sidebar([[WS, [starterRow]]]),
+        ready: (tab) => {
+          if (tab === 'me-session-tab') {
+            all[0] = { ...all[0], tabId: 'me-session-tab', alive: true }
+            starterRow.running = true
+          }
+          return true
+        }
+      })
+      await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+      return { h, all, starterRow }
+    }
+    const fallAsleep = (c: { all: SessionInfo[]; starterRow: SessionRow }): void => {
+      c.all[0] = { ...c.all[0], alive: false }
+      c.starterRow.running = false
+    }
+
+    const reportedWhileAsleep = await start()
+    const reportedThenSlept = await start()
+    const forgot = await start()
+
+    fallAsleep(reportedWhileAsleep)
+    reportedWhileAsleep.h.sentItself('me', 'new-tab-session')
+    reportedThenSlept.h.sentItself('me', 'new-tab-session')
+    fallAsleep(reportedThenSlept)
+    fallAsleep(forgot)
+
+    const handedOver = [reportedWhileAsleep, reportedThenSlept].map(({ h }) =>
+      h.turnEnded('new-tab', 'Found it, as I told you.')
+    )
+    expect(forgot.h.turnEnded('new-tab', 'Found it.')).toBe(true)
+
+    await vi.waitFor(() => expect(forgot.h.lines).toHaveLength(1))
+    expect(forgot.h.resumed).toContain('me-session')
+    expect(forgot.h.lines[0].tabId).toBe('me-session-tab')
+    expect(forgot.h.lines[0].line).toContain('Found it.')
+
+    expect(
+      [reportedWhileAsleep, reportedThenSlept].map(({ h }, i) => ({
+        handedOver: handedOver[i],
+        resumed: h.resumed,
+        lines: h.lines
+      }))
+    ).toEqual([
+      { handedOver: false, resumed: [], lines: [] },
+      { handedOver: false, resumed: [], lines: [] }
+    ])
+  })
+
   it('reaches a Codex session open in another workspace, so a child started there can report back', async () => {
     const { verb, queued } = harness([
       session('me', 'codex', { nativeSessionId: CODEX_THREAD }),
