@@ -834,6 +834,13 @@ export class CronRunner {
     }
   }
 
+  private withdrawFailedCard(jobId: string, reason: string): void {
+    const open = this.openJobCard(jobId, 'failed')
+    if (!open) return
+    this.cardCounts.delete(open.key)
+    this.inboxHandle.withdraw(open.key, reason)
+  }
+
   private armTimer(tabId: string, ms: number, then: () => void): void {
     this.clearTimer(tabId)
     const t = this.d.setTimeout(() => {
@@ -1497,6 +1504,8 @@ export class CronRunner {
       if (wasEnabled && !job.enabled) {
         this.bumpEpoch(job.id)
         this.withdrawJobCards(job.id, 'Task turned off')
+      } else {
+        this.withdrawFailedCard(job.id, 'Task changed')
       }
     } else {
       job = {

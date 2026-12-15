@@ -664,6 +664,60 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     ])
   })
 
+  it('editing a task that stays on withdraws its open card as "Task changed", so the next refusal for the same reason starts a new line, toast and card, and later ones fold into that line', async () => {
+    const MISSING = 'the folder is missing'
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
+    h.flags.dir = false
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    const open = (): ReturnType<Inbox['all']> =>
+      h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${MISSING}.` }
+    ])
+
+    h.setClock(at(12, 30))
+    const saved = h.runner.save({
+      id: 'j1',
+      workspacePath: '/ws/b',
+      name: 'Nightly report',
+      task: '/koloft.release-dmg patch',
+      schedule: { kind: 'every', n: 1, unit: 'hours' },
+      permission: 'same',
+      enabled: true
+    })
+    expect(saved.ok).toBe(true)
+    expect(open()).toHaveLength(0)
+    expect(h.inbox.all()[0]).toMatchObject({
+      state: 'closed',
+      outcome: 'withdrawn',
+      status: 'Task changed'
+    })
+
+    await h.tick(at(12, 30, 10))
+    await h.tick(at(13, 0, 20))
+    expect(h.jobs[0].history.slice(0, 2)).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: MISSING },
+      { dueAt: at(11, 0), state: 'failed', note: MISSING, count: 2, until: at(12, 0) }
+    ])
+    expect(h.toasts).toEqual(Array(2).fill(`⏰ Nightly report could not start: ${MISSING}`))
+    expect(open()).toHaveLength(1)
+    expect(open()[0].key).toBe(`failed:j1:${at(13, 0)}`)
+    expect(open()[0].blocks).toEqual([{ type: 'text', text: MISSING }])
+
+    await h.tick(at(14, 0, 20))
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: MISSING, count: 2, until: at(14, 0) },
+      { dueAt: at(11, 0), state: 'failed', note: MISSING, count: 2, until: at(12, 0) }
+    ])
+    expect(h.toasts).toHaveLength(2)
+    expect(open()).toHaveLength(1)
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${MISSING}.` }
+    ])
+  })
+
   it('a launch that fails once Koloft tries to start the agent never folds and is never folded into: a refused launch call and a tab whose agent exits before it starts each get their own line and toast, in a git folder or not', async () => {
     const EXITED = 'Claude exited before it started'
     for (const git of [true, false]) {
