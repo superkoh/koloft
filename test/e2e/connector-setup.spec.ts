@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -60,8 +61,7 @@ const DISCORD_CHANNEL = '222'
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
 const BUTLER_STARTS_MS = 90_000
 
-const secretMarker = (what: string): string =>
-  `${what}${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+const secretMarker = (what: string): string => `${what}${randomUUID().replaceAll('-', '')}`
 const testKey = (identity: string, secret: string): string => `test-key:${identity}:${secret}`
 const squeezed = (text: string): string => text.replace(/\s+/g, '')
 

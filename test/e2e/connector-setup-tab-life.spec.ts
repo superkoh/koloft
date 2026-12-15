@@ -52,6 +52,21 @@ async function theOneSetupTabOtherThan(page: Page, oldTabId: string): Promise<st
   return ids[0]
 }
 
+async function finishTheSetupWithAKey(
+  page: Page,
+  setupTab: string,
+  account: string
+): Promise<void> {
+  await typeInTab(page, setupTab, '/koloft connector-setup ask-paste')
+  const dialog = page.getByRole('dialog', {
+    name: connectorPasteModalTitle('Test Service', 'add')
+  })
+  await expect(dialog).toBeVisible({ timeout: SETUP_STEP_MS })
+  await dialog.locator('input[type="password"]').fill(`test-key:${account}:k1`)
+  await dialog.getByRole('button', { name: 'Save key' }).click()
+  await expect(setupBanner(page)).toContainText(account, { timeout: SETUP_STEP_MS })
+}
+
 function savedOpenTabs(env: E2EEnv): { sessionId: string }[] {
   return (
     JSON.parse(fs.readFileSync(openTabsFile(env), 'utf8')) as { tabs: { sessionId: string }[] }
@@ -134,14 +149,7 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       const page = await app.firstWindow()
       await waitBooted(page)
       const finished = await connectAccountFromSettings(page)
-      await typeInTab(page, finished, '/koloft connector-setup ask-paste')
-      const dialog = page.getByRole('dialog', {
-        name: connectorPasteModalTitle('Test Service', 'add')
-      })
-      await expect(dialog).toBeVisible({ timeout: SETUP_STEP_MS })
-      await dialog.locator('input[type="password"]').fill('test-key:frank@acme.test:k1')
-      await dialog.getByRole('button', { name: 'Save key' }).click()
-      await expect(setupBanner(page)).toContainText('frank@acme.test', { timeout: SETUP_STEP_MS })
+      await finishTheSetupWithAKey(page, finished, 'frank@acme.test')
 
       await clickConnectAccountAgain(page)
       await expect.poll(() => setupTabIds(page), { timeout: SETUP_STEP_MS }).toHaveLength(2)
@@ -149,6 +157,50 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       await expect.poll(() => setupLaunches(env).length, { timeout: SETUP_STEP_MS }).toBe(2)
       expect(setupLaunches(env).map(resumedId)).toEqual([undefined, undefined])
       await expect(setupBanner(page)).not.toContainText('frank@acme.test')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a finished setup tab the owner leaves idle behind another session falls asleep like any session and its agent stops; asleep at quit, it is not brought back on relaunch, while the owner’s own session is', async ({
+    env
+  }) => {
+    useTestConnector(env)
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    let app = await launchApp(env)
+    let plainSession = ''
+    const plainResumes = (): number =>
+      readAllCalls(env).filter((c) => resumedId(c) === plainSession).length
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const finished = await connectAccountFromSettings(page)
+      const [setupAgent] = setupLaunches(env)
+      await finishTheSetupWithAKey(page, finished, 'grace@acme.test')
+
+      await startSessionIn(page, 'ws-a')
+      plainSession = launchesElsewhere(env)[0].sessionId
+      await expect(setupBanner(page)).toHaveCount(0)
+      await expect.poll(() => processAlive(setupAgent.pid), { timeout: 60_000 }).toBe(false)
+      await expect
+        .poll(() => savedOpenTabs(env).map((t) => t.sessionId), { timeout: SETUP_STEP_MS })
+        .toContain(plainSession)
+    } finally {
+      await quitAndClose(app)
+    }
+    expect(savedOpenTabs(env).map((t) => t.sessionId)).not.toContain(
+      setupLaunches(env)[0].sessionId
+    )
+
+    app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(plainResumes, { timeout: SETUP_STEP_MS }).toBeGreaterThan(0)
+      expect(await setupTabIds(page)).toEqual([])
+      expect(setupLaunches(env)).toHaveLength(1)
+      await expect(setupBanner(page)).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }
