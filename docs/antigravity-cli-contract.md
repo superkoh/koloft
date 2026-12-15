@@ -3341,7 +3341,12 @@ the plan waiting. Each run copied the seed's folder and resumed it with `--conve
 | resumed, nothing sent (the control) | 2/2, within 15 s of the launch | nothing more: no hook, no turn |
 | resumed, then `(From Koloft:) ` + `showYourPlanAgain(plan)` typed as one bracketed paste and Enter | 6/6 (3 per seed) | one `write_file` of `implementation_plan.md` with `RequestFeedback: true`, then the frame; the footer named the artifact to review |
 
-- No run touched the project's own files, and none asked with `ask_question` in its place.
+- The `Content` it wrote was the seed's plan word for word (6/6). No run touched the
+  project's own files, and none asked with `ask_question` in its place.
+- So on a local tab the plan waits again either way. Koloft sends the message only once
+  the tab is bound and quiet and only while it does not show an ask; the frame comes at the
+  launch, so the tab most likely already shows the plan and nothing is sent (inferred from
+  the code, not checked in a running Koloft). If it is sent, the second row holds.
 - Koloft sends its message through `SendUserCascadeMessage` (§16), not as typed keys; what
   the model is given is the same text. Not run that way.
 - In a first seed run without "do not ask me with a question", the model wrote the plan with

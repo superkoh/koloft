@@ -7521,7 +7521,8 @@ the `<cross-session-message>` envelope Koloft writes (§13).
 - A resumed session is out of plan mode: every run entered it again before writing, as the
   message tells it. No run touched the project's own files before the dialog, and none
   asked a question in its place.
-- Each new dialog's hook input again held `plan` and `planFilePath`.
+- Each new dialog's hook input again held `plan` and `planFilePath`, and its `plan` was
+  the seed's plan word for word (9/9): the same plan, not a new one.
 - Not run: other models, a long session, the message typed instead of sent on the socket.
 
 Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
