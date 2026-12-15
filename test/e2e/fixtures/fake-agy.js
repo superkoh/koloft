@@ -128,6 +128,8 @@ const STEP_TYPES = {
 const TOOL_STEP_TYPES = {
   write_to_file: 'CORTEX_STEP_TYPE_CODE_ACTION',
   replace_file_content: 'CORTEX_STEP_TYPE_CODE_ACTION',
+  write_file: 'CORTEX_STEP_TYPE_CODE_ACTION',
+  edit_file: 'CORTEX_STEP_TYPE_CODE_ACTION',
   run_command: 'CORTEX_STEP_TYPE_RUN_COMMAND',
   ask_question: 'CORTEX_STEP_TYPE_ASK_QUESTION',
   invoke_subagent: 'CORTEX_STEP_TYPE_INVOKE_SUBAGENT'
@@ -232,6 +234,20 @@ const SAID_BY_KOLOFT = '(From Koloft:) '
 const VERSION = fs.existsSync(sentinel('fake-agy-version'))
   ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
   : '1.4.0'
+const versionAtLeast = (wanted) => {
+  const [a, b] = [VERSION, wanted].map((v) => v.split('.').map(Number))
+  const differs = a.findIndex((n, i) => n !== b[i])
+  return differs === -1 || a[differs] > b[differs]
+}
+// AGY§14
+const NAMES_LIKE_1_5_24 = versionAtLeast('1.5.24')
+const fileTool = (kind, file) =>
+  NAMES_LIKE_1_5_24
+    ? { name: kind === 'create' ? 'write_file' : 'edit_file', fileArg: { Path: file } }
+    : {
+        name: kind === 'create' ? 'write_to_file' : 'replace_file_content',
+        fileArg: { TargetFile: file }
+      }
 const readSentinel = (name, fallback) => {
   try {
     return fs.readFileSync(sentinel(name), 'utf8').trim()
@@ -1186,7 +1202,7 @@ async function useTool(turn, tool) {
       error: verdict.denied,
       content: stamped('')
     })
-    if (tool.name === 'write_to_file' || tool.name === 'replace_file_content') say('Edited 1 file')
+    if (TOOL_STEP_TYPES[tool.name] === 'CORTEX_STEP_TYPE_CODE_ACTION') say('Edited 1 file')
     return { denied: verdict.denied }
   }
   if (tool.ask && (tool.ask.needed || verdict.forceAsk)) {
@@ -1272,7 +1288,7 @@ function fileAsk(turn, file, kind) {
     },
     frame: [
       'permission',
-      `Approve ${create ? 'WriteToFile' : 'ReplaceFileContent'}: Write: ${file}`
+      `Approve ${NAMES_LIKE_1_5_24 ? 'Edit' : create ? 'WriteToFile' : 'ReplaceFileContent'}: Write: ${file}`
     ],
     screen: outside
       ? `${file}\n+ ${WRITTEN_BY_FAKE.trim()}\nReason: outside workspace\nAllow creation of this file?\n> 1. Yes, allow creation\n  2. Yes, and always allow non-workspace access\n  3. No, deny creation`
@@ -1343,7 +1359,13 @@ function commandAsk(cmd) {
         shellName
       }
     },
-    frame: ['permission', `Approve RunCommand: ${cmd}`.slice(0, RUN_COMMAND_MESSAGE_LENGTH)],
+    frame: [
+      'permission',
+      `Approve ${NAMES_LIKE_1_5_24 ? 'Bash' : 'RunCommand'}: ${cmd}`.slice(
+        0,
+        RUN_COMMAND_MESSAGE_LENGTH
+      )
+    ],
     screen: `Run this command?\n  ${cmd}\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation (${prefix})\n  3. Yes, and always allow (Persist to settings.json)\n  4. No, cancel`,
     deniedError: `permission check failed for command ${cmd}: user denied permission`,
     onKey: (key) => {
@@ -1408,8 +1430,9 @@ function runShell(shell, cmd, env, logFile, started = () => {}) {
 async function writeScenario(turn, target) {
   const shown = target || 'fake-agy.txt'
   const file = path.resolve(process.cwd(), shown)
+  const tool = fileTool('create', file)
   const args = {
-    TargetFile: file,
+    ...tool.fileArg,
     CodeContent: WRITTEN_BY_FAKE,
     Overwrite: fs.existsSync(file),
     Description: `Write ${path.basename(file)}`,
@@ -1417,7 +1440,7 @@ async function writeScenario(turn, target) {
     toolSummary: path.basename(file)
   }
   const result = await useTool(turn, {
-    name: 'write_to_file',
+    name: tool.name,
     args,
     ask: fileAsk(turn, file, 'create'),
     run: async () => {
@@ -1444,8 +1467,9 @@ async function editScenario(turn, target) {
     `+${EDITED_LINE}`,
     ...context.map((l) => ` ${l}`)
   ].join('\n')
+  const tool = fileTool('edit', file)
   const args = {
-    TargetFile: file,
+    ...tool.fileArg,
     TargetContent: lines[0] ?? '',
     ReplacementContent: EDITED_LINE,
     StartLine: 1,
@@ -1457,7 +1481,7 @@ async function editScenario(turn, target) {
     toolSummary: path.basename(file)
   }
   const result = await useTool(turn, {
-    name: 'replace_file_content',
+    name: tool.name,
     args,
     ask: fileAsk(turn, file, 'edit'),
     run: () => {
@@ -2458,7 +2482,7 @@ const API_METHODS = {
       pendingAsk &&
       pendingAsk.conv.id === body.cascadeId &&
       interaction.stepIndex === pendingAsk.position
-    if (!waiting)
+    if (!waiting || fs.existsSync(sentinel('fake-agy-api-answers-fail')))
       return reply(res, 500, {
         code: 'internal',
         message: `input not registered for step ${interaction.stepIndex}`
