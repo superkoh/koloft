@@ -184,7 +184,7 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
 
       let main = await openConnectorsPane(page)
       const workRow = main.locator('.acct-row', {
-        has: main.locator('.acct-name', { hasText: /^work@acme\.test$/ })
+        has: page.locator('.acct-name', { hasText: /^work@acme\.test$/ })
       })
       await expect(workRow.locator('.acct-status', { hasText: 'OFFLINE' })).toBeVisible({
         timeout: STEP_TIMEOUT_MS
@@ -201,7 +201,7 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
       const firstCard = inboxCard(page, 'Test Service account expired: work@acme.test')
       await expect(firstCard).toBeVisible({ timeout: STEP_TIMEOUT_MS })
       await expect(firstCard.locator('.ibx-lvp')).toHaveText('High')
-      await firstCard.getByRole('button', { name: 'Open Connectors', exact: true }).click()
+      await firstCard.locator('.ibx-link', { hasText: 'Open Connectors' }).click()
 
       await expect(page.locator('.set-ni.on')).toHaveText('Connectors')
       await expect(workRow.locator('.acct-status', { hasText: 'EXPIRED' })).toBeVisible({
@@ -238,7 +238,7 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
 
       main = await openConnectorsPane(page)
       const personalRow = main.locator('.acct-row', {
-        has: main.locator('.acct-name', { hasText: /^personal@acme\.test$/ })
+        has: page.locator('.acct-name', { hasText: /^personal@acme\.test$/ })
       })
       await expect(personalRow.locator('.acct-note')).toContainText('Used by 1 workspace')
 
