@@ -484,6 +484,15 @@ promise nobody handled to the same log, with no toast.
   `dom-ready`, and `about:blank`'s own `did-stop-loading` lands about 3 ms before it
   (another measurement: +394 ms, with the real load still going). A CDP client handed
   the page at that stop gets it about 170 ms before the real page commits.
+- **The boot `about:blank` can stay in the guest's history.** In 6 of 60 fresh guests
+  mounted on one URL, the real page committed as a second entry: `history.length` 2,
+  `canGoBack()` true from the first `did-navigate` on, and `goBack()` showed the blank
+  boot page; in the other 54 it was 1. `clearHistory()` called at the guest's first
+  `did-navigate` to a URL other than `about:blank` drops that entry: 0 of 40 fresh guests
+  kept it, and BB-M08 passed 20 of 20. Measured 2026-12-15, Electron 43.9.1, in the e2e
+  suite's hidden window in the test VM, with a probe spec (the first web tab of a fresh
+  app, its URL typed at once or after 3 s), then removed; BB-M08 is the case that shows
+  it.
 - **`loadURL()` rejects when a navigation is aborted** (a redirect away, a Stop, a URL
   that becomes a download). Real load failures come through `did-fail-load`.
 - **`src` stays at the boot `about:blank` after `loadURL`**; only `getURL()` tells the

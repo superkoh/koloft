@@ -10,6 +10,7 @@ export type GuestElement = HTMLElement & {
   goForward(): void
   canGoBack(): boolean
   canGoForward(): boolean
+  clearHistory(): void
   isLoading(): boolean
   getZoomFactor(): number
   setZoomFactor(factor: number): void
@@ -64,6 +65,7 @@ export function BrowserGuest({
   const target = useRef(url)
   target.current = url
   const loadOwedAtDomReady = useRef(false)
+  const bootEntryMayBeInHistory = useRef(true)
 
   useEffect(() => {
     const el = ref.current
@@ -96,6 +98,17 @@ export function BrowserGuest({
       if (url === BOOTSTRAP_SRC && target.current && target.current !== BOOTSTRAP_SRC) return
       cb.current.onNavigate(url)
     }
+    const onFullNav = (e: Event): void => {
+      const url = (e as Event & { url: string }).url
+      if (bootEntryMayBeInHistory.current && url !== BOOTSTRAP_SRC) {
+        bootEntryMayBeInHistory.current = false
+        // PLATFORM§8
+        try {
+          el.clearHistory()
+        } catch {}
+      }
+      onNav(e)
+    }
     const onInPageNav = (e: Event): void => {
       if ((e as Event & { isMainFrame: boolean }).isMainFrame) onNav(e)
     }
@@ -121,7 +134,7 @@ export function BrowserGuest({
     el.addEventListener('dom-ready', onDomReady)
     el.addEventListener('did-start-loading', onStart)
     el.addEventListener('did-stop-loading', onStop)
-    el.addEventListener('did-navigate', onNav)
+    el.addEventListener('did-navigate', onFullNav)
     el.addEventListener('did-navigate-in-page', onInPageNav)
     el.addEventListener('page-title-updated', onTitleEv)
     el.addEventListener('did-fail-load', onFailEv)
@@ -133,7 +146,7 @@ export function BrowserGuest({
       el.removeEventListener('dom-ready', onDomReady)
       el.removeEventListener('did-start-loading', onStart)
       el.removeEventListener('did-stop-loading', onStop)
-      el.removeEventListener('did-navigate', onNav)
+      el.removeEventListener('did-navigate', onFullNav)
       el.removeEventListener('did-navigate-in-page', onInPageNav)
       el.removeEventListener('page-title-updated', onTitleEv)
       el.removeEventListener('did-fail-load', onFailEv)
