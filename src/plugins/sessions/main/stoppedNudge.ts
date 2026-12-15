@@ -423,8 +423,10 @@ export class StoppedNudge {
     this.owe(this.sessionOf(tabId))
   }
 
-  waitedBeforeNudge(tabId: string): boolean {
-    return this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)
+  keptAwakeForItsNudge(tabId: string): boolean {
+    return (
+      (this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)) || this.toldJustNow(tabId)
+    )
   }
 
   forget(tabId: string, dropOwed = false): void {
