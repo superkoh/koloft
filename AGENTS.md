@@ -32,6 +32,7 @@ below names a tool only one agent has, use your own agent's from this table:
 | Ask the owner one question | AskUserQuestion | `request_user_input` | `ask_question` |
 | Hand a helper a search or a read | Agent, Workflow | `spawn_agent` | `invoke_subagent`, `run_workflow` |
 | Work that needs its own worktree, or that the owner watches | `koloft session new` | `koloft session new` | `koloft session new` |
+| Design and write the tests of a change | Agent, never the one writing the code | `spawn_agent`, the same | `invoke_subagent`, the same |
 | The Fable check of what the owner decides on | Agent, `model: 'fable'` | `koloft session new --backend claude --model fable --effort high` | the same as Codex |
 | Leave a worktree once its PR merged | ExitWorktree | not yourself: end the hand-back with "the worktree is still here — say close and I close it", then `koloft session close` as your very last step | the same as Codex |
 | Wait for background work | Monitor | wait in the foreground (`node scripts/local-verify.mjs --merge <n>`) | the same as Codex |
@@ -197,6 +198,13 @@ Working principles:
   implementation (mock everything, assert the mock was called), or to pin an
   arbitrary cosmetic value (a pixel size, a colour, a line of copy) — a value a
   written design rule names (V0 in `test/AGENTS.md`) is not arbitrary.
+- The agent that writes the code never designs or writes its tests. Every test case,
+  new or changed, at every layer, comes from a separate agent (the table at the top)
+  whose brief is the requirement: what the owner or the issue asked for, who does
+  what and what they see. It works the cases out from that, reads the code only to
+  find where a test can reach it, and is never handed the coding agent's own list of
+  cases. When a test and the code disagree, the coding agent fixes the code or sends
+  the test back with why; it never edits the test itself.
 - Run only what the change can break, and say which ran and why those. Unit layer:
   `npm run test:unit:changed` picks the files by import graph. E2E layer: no tool
   picks, so the agent making the change picks the specs itself, never the owner.
