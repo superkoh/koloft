@@ -454,7 +454,7 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     }
   })
 
-  test('G15: turning GitHub off in Settings ▸ Plugins while its button shows takes the button and the sidebar counts away, keeps the branch button whose Commit… and Push still work, and turning it on brings them back, the window working throughout', async ({
+  test('G15: turning GitHub off in Settings ▸ Connectors while its button shows takes the button and the sidebar counts away, keeps the branch button whose Commit… and Push still work, and turning it on brings them back, the window working throughout', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -468,7 +468,7 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const counts = page.locator('.ws-gh')
     const setGithub = async (on: boolean): Promise<void> => {
       await openSettings(page)
-      await page.locator('.set-ni', { hasText: 'Plugins' }).click()
+      await page.locator('.set-ni', { hasText: 'Connectors' }).click()
       await page.getByRole('switch', { name: 'GitHub', exact: true }).setChecked(on)
       await closeSettings(page)
     }

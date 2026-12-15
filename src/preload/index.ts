@@ -22,7 +22,7 @@ import type {
   UpdateCheckResult,
   WorkspaceRows
 } from '@shared/types'
-import type { WriteAskView } from '@core/connector'
+import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -376,6 +376,21 @@ const api: KoloftApi = {
     },
     answer: (id, allowed) => ipcRenderer.send(CH.writeAsks.answer, id, allowed),
     dismiss: (id) => ipcRenderer.send(CH.writeAsks.dismiss, id)
+  },
+  connectors: {
+    list: () => ipcRenderer.invoke(CH.connectors.list),
+    onUpdate: (cb) => {
+      const handler = (_e: unknown, snapshot: ConnectorsSnapshot): void => cb(snapshot)
+      ipcRenderer.on(CH.connectors.update, handler)
+      return () => ipcRenderer.removeListener(CH.connectors.update, handler)
+    },
+    makeDefault: (connectorId, accountId) =>
+      ipcRenderer.invoke(CH.connectors.makeDefault, connectorId, accountId),
+    remove: (accountId) => ipcRenderer.invoke(CH.connectors.remove, accountId),
+    check: () => ipcRenderer.invoke(CH.connectors.check),
+    setBinding: (workspace, connectorId, accountId) =>
+      ipcRenderer.invoke(CH.connectors.setBinding, workspace, connectorId, accountId),
+    workspaceBindings: (workspace) => ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace)
   }
 }
 

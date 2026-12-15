@@ -18,6 +18,7 @@ import { modelValue } from '../modelPick'
 import { useStore } from '../store'
 import { ModelAndThinking, OTHER_MODEL, effortLabel, useFieldFocus } from './ModelAndThinking'
 import { InstructionsChangeLines } from './InstructionsChange'
+import { WorkspaceConnectorsRows } from './WorkspaceConnectorsPicker'
 import '../cronJobs.css'
 
 interface PickFields {
@@ -304,6 +305,7 @@ export function SessionDefaultsDialog({
                 </p>
                 <p className="field-hint">{PROJECT_FILE_MAY_WIN}</p>
               </div>
+              <WorkspaceConnectorsRows wsPath={wsPath} />
             </div>
           )}
         </div>
