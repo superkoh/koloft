@@ -928,7 +928,7 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(set.recency).toEqual([...ids(set).slice(2), FILES_TAB_ID, CHANGES_TAB_ID])
   })
 
-  it('after a restore, ⌘2 comes back to Browse, not to a restored file tab, and ⌘3 to the last restored page', () => {
+  it('after a restore, ⌘3 comes back to Browse, not to a restored file tab, and ⌘1 to the last restored page', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
     expect(lastUsedIn(set, 'files')).toBe(FILES_TAB_ID)
     expect(lastUsedIn(set, 'changes')).toBe(CHANGES_TAB_ID)
