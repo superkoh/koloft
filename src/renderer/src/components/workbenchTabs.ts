@@ -204,7 +204,8 @@ export function openTab(
     hasTarget && opts.source !== 'cdp' ? set.tabs.find((t) => sameTarget(t, opts)) : undefined
   if (hit) {
     if (opts.source === 'user') {
-      const repointed = isPinnedTab(hit.sourceTabId) && isPinnedTab(opts.sourceTabId)
+      const repointed =
+        (!hit.sourceTabId || isPinnedTab(hit.sourceTabId)) && isPinnedTab(opts.sourceTabId)
       const found = {
         ...hit,
         line: opts.line ?? hit.line,

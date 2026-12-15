@@ -567,6 +567,21 @@ describe('the ← Back to source backlink (FR-56)', () => {
     })
   })
 
+  it('a page already open with no source — typed in, opened by the agent, or restored — takes the Changes or Browse it is opened again from', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const typed = openTab(emptyTabSet(), page)
+    const fromBrowse = openTab(typed.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    expect(fromBrowse.created).toBe(false)
+    expect(fromBrowse.set.tabs[2]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+  })
+
   it('a page opened again from elsewhere keeps the source it was first opened from', () => {
     const source = openTab(emptyTabSet(), { kind: 'file', path: '/ws/page.md', source: 'user' })
     const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
