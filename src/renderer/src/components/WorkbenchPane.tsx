@@ -15,6 +15,7 @@ import { folderFileOf, loopbackPortOf, routeFor } from '@shared/browserRoute'
 import { CDP_GUEST_ID_RETRIES, CDP_GUEST_ID_RETRY_MS } from '@shared/cdpBudget'
 import { isWebPagePath } from '@shared/preview'
 import { BACKEND_LABEL, backendIdOf } from '@shared/sessionBackend'
+import { CATEGORY_OF_COMMAND, WORKBENCH_CATEGORIES } from '@shared/workbenchCategories'
 import { isWorkspaceWorkbenchKey } from '@shared/workbenchState'
 import type {
   ArtifactView,
@@ -61,7 +62,7 @@ import {
 } from '../editRegistry'
 import { historyKey, loadHistory, remember, saveHistory } from '../browserHistory'
 import { workspaceOfTab } from '../sessionRows'
-import { useStore } from '../store'
+import { useActiveOpenFile, useStore } from '../store'
 import {
   CHANGES_TAB_ID,
   FILES_TAB_ID,
@@ -132,20 +133,10 @@ const PART_OF_A_PLUGIN_TURNED_OFF: WorkbenchPartView = {
   closeMenu: () => {}
 }
 
-const CATEGORY_OF_COMMAND = {
-  'show-changes': 'changes',
-  'show-files': 'files',
-  'show-web': 'web',
-  'show-terminal': 'terminal'
-} as const
-
 const PREARMED_COMMANDS: ReadonlySet<WorkbenchCommandSignal['id']> = new Set([
   'find-files',
   'browser-new-tab',
-  'show-changes',
-  'show-files',
-  'show-web',
-  'show-terminal'
+  ...WORKBENCH_CATEGORIES.map((c) => c.command)
 ])
 
 export interface WorkbenchPaneProps {
@@ -249,6 +240,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const pinnedShown = isPinnedTab(activeTab?.id) ? set.activeId : pinnedTabLastShown(set)
   const filesView = pinnedShown === CHANGES_TAB_ID ? 'changes' : 'browse'
   const files = useFilesController(ownerTab, treeRoot, filesView)
+  const readingSrc = useActiveOpenFile()?.src
   const refreshFiles = files.refresh
   const closeFilesMenu = files.setMenu
   const { git, numstat, base, head, rootMissing, watchDead, firstReadFailed, reread } =
@@ -315,6 +307,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const canTerminal = !sessionCold && !ofWorkspace
   const category = categoryOfKind(activeKind)
   useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
+  useEffect(() => closeFilesMenu(null), [bodyKind, filesView, closeFilesMenu])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -491,24 +484,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       } else if (promoted?.kind === 'web' && promoted.url && !sessionCold) {
         if (els.current.has(promoted.id)) makeLive(promoted.id)
         else if (visible) applyLive(promoted.id, promoted.url)
-      } else if (promoted?.id === FILES_TAB_ID) {
-        closeFilesMenu(null)
       }
       setLive((prev) => prev.filter((x) => x !== id))
       unstage(id)
       setVisited((prev) => prev.filter((x) => x !== id))
     },
-    [
-      ownerTab,
-      sessionCold,
-      visible,
-      onUpdate,
-      applyLive,
-      makeLive,
-      keepCaret,
-      unstage,
-      closeFilesMenu
-    ]
+    [ownerTab, sessionCold, visible, onUpdate, applyLive, makeLive, keepCaret, unstage]
   )
 
   const close = useCallback(
@@ -1023,26 +1004,27 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
+    const browseOnScreen = bodyKind === 'files' && files.view === 'browse'
     const anyMenu =
       menuOpen ||
       dlOpen ||
       newMenuOpen ||
       partMenuOpen ||
       !!files.menu ||
-      files.outlineOpen ||
-      (!!activeTab && !!outlineOpen[activeTab.id])
+      (browseOnScreen && files.outlineOpen && files.readingCaps.hasOutline) ||
+      (!!activeTab && !!outlineOpen[activeTab.id] && activeCaps.hasOutline)
     if (anyMenu) {
       setMenuOpen(false)
       setDlOpen(false)
       setNewMenuOpen(false)
       closePartMenus()
       files.setMenu(null)
-      files.setOutlineOpen(false)
+      if (browseOnScreen) files.setOutlineOpen(false)
       if (activeTab) setOutlineOpen((prev) => ({ ...prev, [activeTab.id]: false }))
       rootRef.current?.focus()
       return
     }
-    if (files.searchOpen) {
+    if (browseOnScreen && files.searchOpen) {
       const inSearchRow = !!document.activeElement?.closest?.('.ft-search')
       if (!inSearchRow) files.toggleSearch()
       rootRef.current?.focus()
@@ -1053,6 +1035,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     zoom,
     findOpen,
     closeFind,
+    bodyKind,
     menuOpen,
     dlOpen,
     newMenuOpen,
@@ -1061,6 +1044,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     files,
     activeTab,
     outlineOpen,
+    activeCaps.hasOutline,
     onEscapeFellThrough
   ])
 
@@ -1116,8 +1100,11 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         openFind()
         break
       case 'find-files':
-        if (set.activeId !== FILES_TAB_ID) activate(FILES_TAB_ID)
-        files.toggleSearch()
+        if (set.activeId === FILES_TAB_ID) files.toggleSearch()
+        else {
+          activate(FILES_TAB_ID)
+          files.openSearch()
+        }
         break
       case 'cycle-next':
       case 'cycle-prev': {
@@ -1192,7 +1179,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (resetOwner.current === ownerTab) return
     resetOwner.current = ownerTab
     cancelPrompts()
-    setZoom(null)
   }, [ownerTab, cancelPrompts])
 
   useEffect(() => {
@@ -1338,6 +1324,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   useEffect(() => {
     closeFind()
   }, [activeTab?.id, ownerTab])
+  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab, readingSrc])
 
   useWatchlessRefresh(watchDead && visible, session, WATCHLESS_REFRESH_THROTTLE_MS, reread)
 
@@ -1365,7 +1352,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           url: decision.target,
           source: 'user',
           sourceTabId: pinnedShown,
-          sourcePath: path
+          sourcePath: pinnedShown === CHANGES_TAB_ID ? path : undefined
         },
         (r) => applyLive(r.tabId, decision.target)
       )
@@ -1637,8 +1624,10 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                       onClick={() => {
                         activate(backlink)
                         const from = activeTab?.sourcePath
-                        if (isPinnedTab(backlink) && from) {
+                        if (backlink === CHANGES_TAB_ID && from) {
                           files.scrollToFile(relOf(from, treeRoot))
+                        } else if (backlink === FILES_TAB_ID && from) {
+                          files.openInReadingArea(from)
                         }
                       }}
                     >

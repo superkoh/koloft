@@ -13,6 +13,7 @@ export interface TextBlock {
 
 export interface PluginCommand {
   verb: string
+  waitsForOwner?: true
 }
 
 export interface PluginMoments {
@@ -74,6 +75,7 @@ export interface PluginManifest {
   does: string
   mandatory: boolean
   needs: readonly string[]
+  kind?: 'connector'
   offUntilSetUp?: string
   text?: readonly TextBlock[]
   slotsEachAgentFills?: readonly string[]

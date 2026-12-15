@@ -234,7 +234,7 @@ const familiesOf = (listed: ListedModel[]): string =>
 export function resolvePick(backend: BackendId, asked: Pick, facts: PickFacts): ResolvedPick {
   const strongest = agentManifest(backend).strongestModelFamily
   const standIn = facts.standInForTheStrongestModel
-  if (standIn && asked.model === strongest)
+  if (standIn && asked.model.split('-').includes(strongest))
     return {
       ok: true,
       pick: standIn,
