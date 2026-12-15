@@ -346,10 +346,10 @@
         <ul class="dash">
           <li>
             <code>koloft inbox post &lt;key&gt; -- '&lt;card JSON&gt;'</code> (or <code>add</code>)
-            — put up a card, or change the open card with that key: a title, a level
-            (<code>high</code>, <code>normal</code> or <code>low</code>), what to show, buttons and
-            links. Each button starts a new session with a task the agent wrote, and can pass on
-            what you picked or typed on the card
+            — put up a card with a title, a level (<code>high</code>, <code>normal</code> or
+            <code>low</code>), what to show, buttons and links, or change the open card with that
+            key. Each button starts a new session with a task the agent wrote, and can pass on what
+            you picked or typed on the card
           </li>
           <li>
             <code>koloft inbox close &lt;key&gt;</code>, <code>delete</code> and <code>list</code> —
@@ -357,9 +357,9 @@
           </li>
         </ul>
         <p>
-          Sessions in the same folder, in any of its worktrees, share one set of keys, and a card
-          stays after the session that put it up closes. Once a card is done or dismissed, posting
-          the same key again changes nothing.
+          Sessions in the same folder, in any of its worktrees, share one set of keys. A card stays
+          after the session that put it up closes. Once a card is done or dismissed, posting the
+          same key again changes nothing.
         </p>
 
         <h3 id="gh">GitHub</h3>
