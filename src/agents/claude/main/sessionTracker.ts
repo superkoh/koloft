@@ -866,7 +866,7 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
-    const turn = t.turns.open()
+    const turn = this.turnItsStopEnds(t)
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     if (turn) {
@@ -888,8 +888,14 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
+  private turnItsStopEnds(t: Tracked): TalkTurn | undefined {
+    const open = t.turns.open()
+    const promptedAfterTheStop = t.promptSinceLastStop ? t.openWhenTheNextPromptCame : undefined
+    return promptedAfterTheStop ?? open
+  }
+
   private endOpenTurn(t: Tracked, turn: TalkTurn): void {
-    if (t.replyDone) return this.finishTurn(t, turn)
+    if (t.replyDone || turn !== t.turns.open()) return this.finishTurn(t, turn)
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
