@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
 import {
@@ -12,33 +13,35 @@ import {
   switchToRow,
   termIds,
   waitBooted,
-  wsRows,
-  type ClaudeCall
+  wsRows
 } from './helpers/p1'
 import { openTabsFile } from './helpers/restartTabs'
 import {
   SETUP_STEP_MS,
+  clickConnectAccountAgain,
   connectAccountFromSettings,
   koloftIn,
+  launchesElsewhere,
+  pasteAsks,
   setupBanner,
+  setupLaunches,
   setupTabIds,
   typeInTab,
-  useTestConnector
+  useTestConnector,
+  whatTheTabAsksTheOwner
 } from './helpers/connectorSetup'
+import { connectorPasteModalTitle } from '../../src/core/connector'
+import { connectorKeyAskSummary } from '../../src/main/connectors/connectorSetupHost'
 
 test.setTimeout(300_000)
 
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const TWO_FULL_IDLE_AND_SLEEP_SPANS_MS = 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+const SAMPLED_EVERY_MS = 500
+const KEY_ASK = connectorKeyAskSummary('Test Service')
 
-const SETUP_FOLDER_TAIL = path.join('conductors', 'connector-setup')
-const setupLaunches = (env: E2EEnv): ClaudeCall[] =>
-  readAllCalls(env).filter((c) => c.cwd.endsWith(SETUP_FOLDER_TAIL))
-
-async function theOneSetupTabOtherThan(
-  page: Parameters<typeof setupTabIds>[0],
-  oldTabId: string
-): Promise<string> {
+async function theOneSetupTabOtherThan(page: Page, oldTabId: string): Promise<string> {
   await expect
     .poll(async () => (await setupTabIds(page)).filter((id) => id !== oldTabId), {
       timeout: SETUP_STEP_MS
@@ -49,15 +52,13 @@ async function theOneSetupTabOtherThan(
   return ids[0]
 }
 
-function savedOpenTabs(env: E2EEnv): { sessionId: string; asleep?: boolean }[] {
+function savedOpenTabs(env: E2EEnv): { sessionId: string }[] {
   return (
-    JSON.parse(fs.readFileSync(openTabsFile(env), 'utf8')) as {
-      tabs: { sessionId: string; asleep?: boolean }[]
-    }
+    JSON.parse(fs.readFileSync(openTabsFile(env), 'utf8')) as { tabs: { sessionId: string }[] }
   ).tabs
 }
 
-test.describe('A connector setup tab’s life: restart, crash, sleep, close and relaunch', () => {
+test.describe('A connector setup tab’s life: restart, staying awake, crash, close and relaunch', () => {
   test('Restart Session keeps it a setup tab: the same conversation resumes under a new tab id, the banner stays and connector-setup works there; Cancel in the banner closes the tab and forgets the setup', async ({
     env
   }) => {
@@ -86,7 +87,74 @@ test.describe('A connector setup tab’s life: restart, crash, sleep, close and 
     }
   })
 
-  test('when the setup agent ends by itself, the paste dialog it waited on ends and the tab stays a setup tab with its banner; resuming it keeps connector-setup working', async ({
+  test('an open setup tab left idle behind another session never falls asleep, while a plain session left the same way does; Connect account again brings the awake setup tab to the front with its banner, and connector-setup still works there', async ({
+    env
+  }) => {
+    useTestConnector(env)
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const [plainSleeper] = launchesElsewhere(env)
+      const setupTab = await connectAccountFromSettings(page)
+      const [setupAgent] = setupLaunches(env)
+      await startSessionIn(page, 'ws-a')
+      await expect(setupBanner(page)).toHaveCount(0)
+      const setupWentBehindBy = Date.now()
+
+      await expect.poll(() => processAlive(plainSleeper.pid), { timeout: 60_000 }).toBe(false)
+      while (Date.now() < setupWentBehindBy + TWO_FULL_IDLE_AND_SLEEP_SPANS_MS) {
+        expect(processAlive(setupAgent.pid)).toBe(true)
+        await page.waitForTimeout(SAMPLED_EVERY_MS)
+      }
+      expect(processAlive(setupAgent.pid)).toBe(true)
+      expect(await setupTabIds(page)).toEqual([setupTab])
+      expect(await termIds(page)).toContain(setupTab)
+
+      await clickConnectAccountAgain(page)
+      await expect(setupBanner(page)).toBeVisible({ timeout: SETUP_STEP_MS })
+      expect(await setupTabIds(page)).toEqual([setupTab])
+      expect(await koloftIn(page, setupTab, 'connector-setup status')).toContain('koloft exit=0')
+      expect(setupLaunches(env)).toHaveLength(1)
+      expect(processAlive(setupAgent.pid)).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('once the setup has saved a key, Connect account opens a new setup tab instead of bringing the finished one back', async ({
+    env
+  }) => {
+    useTestConnector(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const finished = await connectAccountFromSettings(page)
+      await typeInTab(page, finished, '/koloft connector-setup ask-paste')
+      const dialog = page.getByRole('dialog', {
+        name: connectorPasteModalTitle('Test Service', 'add')
+      })
+      await expect(dialog).toBeVisible({ timeout: SETUP_STEP_MS })
+      await dialog.locator('input[type="password"]').fill('test-key:frank@acme.test:k1')
+      await dialog.getByRole('button', { name: 'Save key' }).click()
+      await expect(setupBanner(page)).toContainText('frank@acme.test', { timeout: SETUP_STEP_MS })
+
+      await clickConnectAccountAgain(page)
+      await expect.poll(() => setupTabIds(page), { timeout: SETUP_STEP_MS }).toHaveLength(2)
+      expect(await setupTabIds(page)).toContain(finished)
+      await expect.poll(() => setupLaunches(env).length, { timeout: SETUP_STEP_MS }).toBe(2)
+      expect(setupLaunches(env).map(resumedId)).toEqual([undefined, undefined])
+      await expect(setupBanner(page)).not.toContainText('frank@acme.test')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('when the setup agent ends unexpectedly while the owner is asked for the key, the owner sees the ended-unexpectedly toast, the setup tab closes and the setup is forgotten with nothing left waiting on the owner; Connect account starts over in a new setup tab', async ({
     env
   }) => {
     useTestConnector(env)
@@ -95,37 +163,39 @@ test.describe('A connector setup tab’s life: restart, crash, sleep, close and 
       const page = await app.firstWindow()
       await waitBooted(page)
       const setupTab = await connectAccountFromSettings(page)
-      const [launch] = setupLaunches(env)
+      const [crashed] = setupLaunches(env)
 
       await typeInTab(page, setupTab, '/koloft connector-setup ask-paste')
+      await expect.poll(() => pasteAsks(page), { timeout: SETUP_STEP_MS }).toHaveLength(1)
       await expect
-        .poll(() => page.evaluate(() => window.api.connectors.listPasteAsks()), {
-          timeout: SETUP_STEP_MS
-        })
-        .toHaveLength(1)
+        .poll(() => whatTheTabAsksTheOwner(page, setupTab), { timeout: SETUP_STEP_MS })
+        .toEqual([KEY_ASK])
+
       fs.writeFileSync(path.join(env.home, 'fake-claude-crash-after-end'), '1')
       await typeInTab(page, setupTab, '/exit')
-      await expect.poll(() => processAlive(launch.pid), { timeout: SETUP_STEP_MS }).toBe(false)
-      await expect
-        .poll(() => page.evaluate(() => window.api.connectors.listPasteAsks()), {
-          timeout: SETUP_STEP_MS
-        })
-        .toEqual([])
-      expect(await termIds(page)).toContain(setupTab)
-      expect(await setupTabIds(page)).toEqual([setupTab])
-      await expect(setupBanner(page)).toBeVisible()
+      await expect(page.locator('.toast-msg')).toHaveText(
+        'Claude session ended unexpectedly (exit code 1)',
+        { timeout: SETUP_STEP_MS }
+      )
+      await expect.poll(() => termIds(page), { timeout: SETUP_STEP_MS }).not.toContain(setupTab)
+      expect(processAlive(crashed.pid)).toBe(false)
+      expect(await setupTabIds(page)).toEqual([])
+      await expect(setupBanner(page)).toHaveCount(0)
+      await expect.poll(() => pasteAsks(page)).toEqual([])
+      await expect.poll(() => whatTheTabAsksTheOwner(page, setupTab)).toEqual([])
 
-      await sendShortcut(app, 'shortcut:restart-session')
-      const resumed = await theOneSetupTabOtherThan(page, setupTab)
-      await expect.poll(() => setupLaunches(env).length, { timeout: SETUP_STEP_MS }).toBe(2)
-      expect(resumedId(setupLaunches(env)[1])).toBe(launch.sessionId)
-      expect(await koloftIn(page, resumed, 'connector-setup status')).toContain('koloft exit=0')
+      const fresh = await connectAccountFromSettings(page)
+      expect(fresh).not.toBe(setupTab)
+      expect(setupLaunches(env)).toHaveLength(2)
+      expect(resumedId(setupLaunches(env)[1])).toBeUndefined()
+      await expect(setupBanner(page)).toBeVisible()
+      expect(await koloftIn(page, fresh, 'connector-setup status')).toContain('koloft exit=0')
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('Koloft never brings a setup tab back after a relaunch, whether it was open or asleep, while it brings back the owner’s own session; the setup folder is never offered as a workspace', async ({
+  test('Koloft never brings a setup tab back after a relaunch, whether it was in front or behind another session at quit, while it brings back the owner’s own session; the setup folder is never offered as a workspace', async ({
     env
   }) => {
     useTestConnector(env)
@@ -135,16 +205,14 @@ test.describe('A connector setup tab’s life: restart, crash, sleep, close and 
 
     let app = await launchApp(env)
     let plainSession = ''
-    let setupSession = ''
     const plainResumes = (): number =>
       readAllCalls(env).filter((c) => resumedId(c) === plainSession).length
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
       await startSessionIn(page, 'ws-a')
-      plainSession = readAllCalls(env).find((c) => !c.cwd.endsWith(SETUP_FOLDER_TAIL))!.sessionId
+      plainSession = launchesElsewhere(env)[0].sessionId
       await connectAccountFromSettings(page)
-      setupSession = setupLaunches(env)[0].sessionId
       await expect(setupBanner(page)).toBeVisible()
 
       const projects = path.join(env.home, '.claude', 'projects')
@@ -165,10 +233,10 @@ test.describe('A connector setup tab’s life: restart, crash, sleep, close and 
     } finally {
       await quitAndClose(app)
     }
-    expect(savedOpenTabs(env).map((t) => t.sessionId)).not.toContain(setupSession)
+    expect(savedOpenTabs(env).map((t) => t.sessionId)).not.toContain(
+      setupLaunches(env)[0].sessionId
+    )
 
-    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
-    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
     app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -177,16 +245,12 @@ test.describe('A connector setup tab’s life: restart, crash, sleep, close and 
       expect(await setupTabIds(page)).toEqual([])
       expect(setupLaunches(env)).toHaveLength(1)
 
-      const asleepSetup = await connectAccountFromSettings(page)
-      const sleeper = setupLaunches(env)[1]
+      await connectAccountFromSettings(page)
       await switchToRow(page, wsRows(page, 'ws-a').first())
       await expect(setupBanner(page)).toHaveCount(0)
-      await expect.poll(() => processAlive(sleeper.pid), { timeout: 60_000 }).toBe(false)
-      expect(await setupTabIds(page)).toEqual([asleepSetup])
       await expect
         .poll(() => savedOpenTabs(env).map((t) => t.sessionId), { timeout: SETUP_STEP_MS })
         .toContain(plainSession)
-      expect(savedOpenTabs(env).map((t) => t.sessionId)).not.toContain(sleeper.sessionId)
     } finally {
       await quitAndClose(app)
     }

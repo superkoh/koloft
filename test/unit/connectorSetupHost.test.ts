@@ -21,6 +21,7 @@ import type { SessionInfo } from '@shared/types'
 import { Inbox } from '../../src/plugins/inbox/main/inbox'
 import {
   CONNECTOR_VERIFY_TIMEOUT_MS,
+  connectorKeyAskSummary,
   ConnectorAccountStore,
   ConnectorInboxBridge,
   ConnectorRegistry,
@@ -39,6 +40,7 @@ const PLAIN_TAB = 'tab-plain-1'
 const SECRET = 'S3CRET-value-never-shown'
 const keyFor = (identity: string, secret = SECRET): string => `key:${identity}:${secret}`
 const PAGE_URL = 'https://chat.example/app/42/token'
+const PASTE_WAIT_MS = 10_000
 
 function manifest(): PluginManifest {
   return {
@@ -164,8 +166,16 @@ function world(
   const bridge = new ConnectorInboxBridge({ inbox, registry, accounts, secrets, plugins })
   const launches: Launch[] = []
   const opened: string[] = []
+  const broughtToFront: string[] = []
+  const ownerIsAsked = new Map<string, string>()
+  let picks = 0
   let nextReserved = 0
-  const host = new ConnectorSetupHost({
+  const followTheAsk = (tabId: string): void => {
+    const asked = host.keyAskOf(tabId)
+    if (asked) ownerIsAsked.set(tabId, asked)
+    else ownerIsAsked.delete(tabId)
+  }
+  const host: ConnectorSetupHost = new ConnectorSetupHost({
     registry,
     accounts,
     secrets,
@@ -173,7 +183,14 @@ function world(
     onAccountsChanged: () => bridge.notifyChanged(),
     onSetupSessionsChanged: () => {},
     onPasteAsksChanged: () => {},
-    pickBackend: async () => opts.pick ?? { ok: true, backend: 'claude' },
+    owner: { waitsOnTheOwner: followTheAsk, ownerAnswered: followTheAsk },
+    pickBackend: async () => {
+      picks++
+      return opts.pick ?? { ok: true, backend: 'claude' }
+    },
+    showTab: (tabId) => {
+      broughtToFront.push(tabId)
+    },
     allocateTabId: () => `reserved-${++nextReserved}`,
     launchSetupTab: async (input) => {
       launches.push(input)
@@ -202,6 +219,9 @@ function world(
     bridge,
     launches,
     opened,
+    broughtToFront,
+    ownerIsAsked,
+    picks: () => picks,
     run
   }
 }
@@ -359,6 +379,147 @@ describe('Channel 3, ask-paste: the owner pastes the key into Koloft’s own dia
     expect(reply.exit).not.toBe(0)
     expect(reply.text).toMatch(/cancel/i)
     expect(w.secrets.size).toBe(0)
+  })
+})
+
+describe('While the setup agent waits for a pasted key, its tab waits on the owner like any other ask', () => {
+  it('the owner is asked, for the setup tab only, to paste the key in Koloft’s box and never send it in a reply; a wrong key keeps the ask; a saved key ends it', async () => {
+    const w = world()
+    await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(w.ownerIsAsked.size).toBe(0)
+    const replied = w.run(SETUP_TAB, 'ask-paste')
+    const askId = await untilAsked(w.host)
+
+    expect([...w.ownerIsAsked]).toEqual([[SETUP_TAB, connectorKeyAskSummary(NAME)]])
+    expect(connectorKeyAskSummary(NAME)).not.toContain(SECRET)
+
+    await w.host.submitPasteAsk(askId, 'not a key')
+    expect(w.ownerIsAsked.get(SETUP_TAB)).toBe(connectorKeyAskSummary(NAME))
+
+    await w.host.submitPasteAsk(askId, keyFor('alice'))
+    await replied
+    expect(w.ownerIsAsked.size).toBe(0)
+  })
+
+  const endings: [string, (w: ReturnType<typeof world>, askId: string) => Promise<void>][] = [
+    ['the owner cancels the box', async (w, askId) => w.host.cancelPasteAsk(askId)],
+    [
+      'the box times out',
+      async () => {
+        await vi.advanceTimersByTimeAsync(PASTE_WAIT_MS + 1)
+      }
+    ],
+    ['the setup tab is closed', async (w) => w.host.forgetTab(SETUP_TAB)],
+    ['the setup agent ends', async (w) => w.host.agentEnded(SETUP_TAB)]
+  ]
+  it.each(endings)('the wait on the owner ends when %s', async (_name, end) => {
+    vi.useFakeTimers()
+    const w = world({ deps: { pasteWaitMs: () => PASTE_WAIT_MS } })
+    await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    let reply: AgentReply | undefined
+    void w.run(SETUP_TAB, 'ask-paste').then((r) => (reply = r))
+    await vi.advanceTimersByTimeAsync(0)
+    const askId = w.host.listPasteAsks()[0].id
+    expect(w.ownerIsAsked.get(SETUP_TAB)).toBe(connectorKeyAskSummary(NAME))
+
+    await end(w, askId)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reply?.exit).not.toBe(0)
+    expect(w.ownerIsAsked.size).toBe(0)
+  })
+})
+
+describe('Connect account again while that connector’s setup is still open brings its setup tab to the front', () => {
+  const tabPerLaunch = (reserved: string): string => `tab-${reserved}`
+
+  it('a second Connect account opens no second tab and asks for no agent: it brings the open setup tab to the front', async () => {
+    const w = world({ launchAs: tabPerLaunch })
+    const first = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(first.ok && first.tabId).toBeTruthy()
+    const firstTab = first.ok ? first.tabId : ''
+    expect(w.broughtToFront).toEqual([])
+
+    const again = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(again).toEqual({ ok: true, tabId: firstTab })
+    expect(w.launches).toHaveLength(1)
+    expect(w.picks()).toBe(1)
+    expect(w.broughtToFront).toEqual([firstTab])
+    expect(w.host.listSetupSessions()).toHaveLength(1)
+  })
+
+  it('Reconnect again for the same account brings its tab to the front; Reconnect for another account, or Connect account, opens a tab of its own', async () => {
+    const w = world({ launchAs: tabPerLaunch })
+    for (const [id, who] of [
+      ['acc-1', 'alice'],
+      ['acc-2', 'bob']
+    ])
+      w.accounts.addAccount({
+        id,
+        connectorId: CONNECTOR,
+        identityKey: who,
+        label: who,
+        status: 'expired'
+      })
+    const alice = await w.host.startSetup({
+      connectorId: CONNECTOR,
+      mode: 'reconnect',
+      targetAccountId: 'acc-1'
+    })
+    const aliceAgain = await w.host.startSetup({
+      connectorId: CONNECTOR,
+      mode: 'reconnect',
+      targetAccountId: 'acc-1'
+    })
+    expect(aliceAgain).toEqual(alice)
+    expect(w.launches).toHaveLength(1)
+    expect(w.broughtToFront).toEqual([alice.ok && alice.tabId])
+
+    const bob = await w.host.startSetup({
+      connectorId: CONNECTOR,
+      mode: 'reconnect',
+      targetAccountId: 'acc-2'
+    })
+    const added = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(w.launches).toHaveLength(3)
+    const tabs = [alice, bob, added].map((r) => r.ok && r.tabId)
+    expect(new Set(tabs).size).toBe(3)
+    expect(w.broughtToFront).toHaveLength(1)
+  })
+
+  it('once the setup has finished with a saved key, Connect account opens a new setup tab', async () => {
+    const w = world({ launchAs: tabPerLaunch })
+    const first = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    const firstTab = first.ok ? first.tabId : ''
+    const replied = w.run(firstTab, 'ask-paste')
+    await w.host.submitPasteAsk(await untilAsked(w.host), keyFor('alice'))
+    await replied
+
+    const next = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(next.ok && next.tabId).toBeTruthy()
+    expect(next.ok && next.tabId).not.toBe(firstTab)
+    expect(w.launches).toHaveLength(2)
+    expect(w.broughtToFront).toEqual([])
+  })
+
+  it('a setup tab that moved to a new id, as Restart Session does, is the one brought to the front', async () => {
+    const w = world({ launchAs: tabPerLaunch })
+    await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    w.host.tabMoved(w.host.listSetupSessions()[0].tabId, 'tab-restarted')
+
+    const again = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(again).toEqual({ ok: true, tabId: 'tab-restarted' })
+    expect(w.broughtToFront).toEqual(['tab-restarted'])
+    expect(w.launches).toHaveLength(1)
+  })
+
+  it('after the setup tab is closed, Connect account opens a new one', async () => {
+    const w = world({ launchAs: tabPerLaunch })
+    const first = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    w.host.forgetTab(first.ok ? first.tabId : '')
+
+    await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(w.launches).toHaveLength(2)
+    expect(w.broughtToFront).toEqual([])
   })
 })
 
@@ -594,7 +755,7 @@ describe('Reconnect is guarded against the wrong account', () => {
 })
 
 describe('A setup tab keeps its memory while the tab lives', () => {
-  it('when the tab moves to a new id, as Restart Session and waking do, the new id is the setup tab, still marked done once a key was saved', async () => {
+  it('when the tab moves to a new id, as Restart Session does, the new id is the setup tab, still marked done once a key was saved', async () => {
     const w = world()
     await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
     const replied = w.run(SETUP_TAB, 'ask-paste')
@@ -608,7 +769,7 @@ describe('A setup tab keeps its memory while the tab lives', () => {
     expect((await w.run(SETUP_TAB, 'status')).text).toBe(CONNECTOR_SETUP_ONLY_REFUSAL)
   })
 
-  it('when its agent ends by itself, the tab stays a setup tab, and the paste dialog and sign-in it was waiting on end', async () => {
+  it('when its agent ends, the paste dialog and the sign-in it was waiting on end at once, and nothing waits on the owner any more', async () => {
     const w = world({
       def: definition({
         oauth: {
@@ -629,9 +790,8 @@ describe('A setup tab keeps its memory while the tab lives', () => {
     expect((await paste).exit).not.toBe(0)
     expect((await signIn).exit).not.toBe(0)
     expect(w.host.listPasteAsks()).toEqual([])
+    expect(w.ownerIsAsked.size).toBe(0)
     await expect(fetch(callback)).rejects.toThrow()
-    expect(w.host.isSetupTab(SETUP_TAB)).toBe(true)
-    expect((await w.run(SETUP_TAB, 'status')).exit).toBe(0)
   })
 
   it('closing the tab forgets the setup and ends what it was waiting on', async () => {

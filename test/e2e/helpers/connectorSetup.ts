@@ -1,13 +1,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import { expect } from './app'
+import { expect, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
-import { openConnectorsPane } from './extensions'
-import { terminalText } from './p1'
+import { EXT, openConnectorsPane } from './extensions'
+import { readAllCalls, terminalText, type ClaudeCall } from './p1'
 import type { ConnectorStoreFile } from '../../../src/core/connector'
+import { asksTheOwner } from '../../../src/shared/types'
 
 export const SETUP_STEP_MS = 30_000
+
+const SETUP_FOLDER_TAIL = path.join('conductors', 'connector-setup')
+export const setupLaunches = (env: E2EEnv): ClaudeCall[] =>
+  readAllCalls(env).filter((c) => c.cwd.endsWith(SETUP_FOLDER_TAIL))
+export const launchesElsewhere = (env: E2EEnv): ClaudeCall[] =>
+  readAllCalls(env).filter((c) => !c.cwd.endsWith(SETUP_FOLDER_TAIL))
 
 export function useTestConnector(env: E2EEnv, store?: ConnectorStoreFile): void {
   seedSettings(env, { hintsOff: true })
@@ -41,6 +48,27 @@ export async function connectAccountFromSettings(page: Page): Promise<string> {
   const pane = await openConnectorsPane(page)
   return startSetupFrom(page, pane.getByRole('button', { name: 'Connect account', exact: true }))
 }
+
+export async function clickConnectAccountAgain(page: Page): Promise<void> {
+  await page.locator('.tb-ico[title="Settings"]').click()
+  await page.locator(EXT.nav, { hasText: 'Connectors' }).click()
+  const pane = page.locator('.set-main')
+  await expect(pane.locator('.set-ph h3')).toHaveText('Connectors')
+  await pane.getByRole('button', { name: 'Connect account', exact: true }).click()
+  await expect(page.locator('.set-main')).toHaveCount(0, { timeout: SETUP_STEP_MS })
+}
+
+export async function whatTheTabAsksTheOwner(
+  page: Page,
+  tabId: string
+): Promise<(string | null)[]> {
+  return (await pendingAttention(page))
+    .filter((e) => e.tabId === tabId && asksTheOwner(e))
+    .map((e) => e.asked ?? null)
+}
+
+export const pasteAsks = (page: Page): Promise<unknown[]> =>
+  page.evaluate(() => window.api.connectors.listPasteAsks())
 
 export async function typeInTab(page: Page, tabId: string, line: string): Promise<void> {
   await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line] as const)

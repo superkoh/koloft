@@ -3,28 +3,42 @@ import http from 'node:http'
 import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import type { Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { E2E_CLAUDE_ACCOUNT, addKeychainEntry, type E2EEnv } from './helpers/env'
+import {
+  test,
+  expect,
+  clickOsNotification,
+  launchApp,
+  osOutlets,
+  quitAndClose
+} from './helpers/app'
+import { E2E_CLAUDE_ACCOUNT, addKeychainEntry, seedSettings, type E2EEnv } from './helpers/env'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
 import { guestByUrl, newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
+import { startFakeDiscord } from './helpers/fakeDiscord'
 import {
   startSessionIn,
   switchToRow,
   terminalText,
   termIds,
   waitBooted,
+  waitConductorStarted,
   wsRows
 } from './helpers/p1'
 import {
   SETUP_STEP_MS,
+  clickConnectAccountAgain,
   connectAccountFromSettings,
   koloftIn,
   setupBanner,
+  setupLaunches,
   setupTabIds,
   startSetupFrom,
   typeInTab,
-  useTestConnector
+  useTestConnector,
+  whatTheTabAsksTheOwner
 } from './helpers/connectorSetup'
+import { connectorKeyAskSummary } from '../../src/main/connectors/connectorSetupHost'
+import { attentionReason } from '../../src/shared/types'
 import {
   CONNECTOR_SETUP_ONLY_REFUSAL,
   NO_AI_ACCOUNT_SETUP_MESSAGE,
@@ -40,6 +54,11 @@ test.setTimeout(240_000)
 const E2E_APP_NAME = 'koloft-dev'
 const SERVICE = 'Test Service'
 const ADD_TITLE = connectorPasteModalTitle(SERVICE, 'add')
+const KEY_ASK = connectorKeyAskSummary(SERVICE)
+const ASKING_REASON = attentionReason({ kind: 'approval' })
+const DISCORD_CHANNEL = '222'
+const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const BUTLER_STARTS_MS = 90_000
 
 const secretMarker = (what: string): string =>
   `${what}${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
@@ -50,21 +69,17 @@ const connectorStore = (env: E2EEnv): ConnectorStoreFile =>
   JSON.parse(fs.readFileSync(path.join(env.userData, 'connectors.json'), 'utf8'))
 const keychain = (env: E2EEnv): string => fs.readFileSync(env.keychainFile, 'utf8')
 
-function transcripts(env: E2EEnv): string {
-  const root = path.join(env.home, '.claude', 'projects')
-  if (!fs.existsSync(root)) return ''
-  return fs
-    .readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith('.jsonl'))
-    .map((e) => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8'))
+const everyLaunchTheAgentsGot = (env: E2EEnv): string =>
+  [env.claudeCalls, path.join(env.home, 'fake-claude-print-calls.jsonl')]
+    .filter((f) => fs.existsSync(f))
+    .map((f) => fs.readFileSync(f, 'utf8'))
     .join('\n')
-}
 
-async function expectNowhereAnAgentSees(page: Page, env: E2EEnv, secret: string): Promise<void> {
+async function expectNoAgentWasHandedIt(page: Page, env: E2EEnv, secret: string): Promise<void> {
   const ids = await termIds(page)
-  const screens = await Promise.all(ids.map((id) => terminalText(page, id)))
-  expect(squeezed(screens.join('\n'))).not.toContain(secret)
-  expect(transcripts(env)).not.toContain(secret)
+  const everyScreenWithEveryKoloftReply = await Promise.all(ids.map((id) => terminalText(page, id)))
+  expect(squeezed(everyScreenWithEveryKoloftReply.join('\n'))).not.toContain(secret)
+  expect(everyLaunchTheAgentsGot(env)).not.toContain(secret)
   expect(fs.readFileSync(path.join(env.userData, 'connectors.json'), 'utf8')).not.toContain(secret)
 }
 
@@ -146,7 +161,7 @@ test.describe('Connecting an outside service account through a setup tab, with t
       expect(connectorStore(env).accounts.map((a) => a.label)).toEqual(['alice@acme.test'])
       await expect(setupBanner(page)).toContainText('alice@acme.test')
       expect(await koloftIn(page, setupTab, 'connector-setup done')).toContain('koloft exit=0')
-      await expectNowhereAnAgentSees(page, env, secret)
+      await expectNoAgentWasHandedIt(page, env, secret)
 
       await setupBanner(page).getByRole('button', { name: 'Close setup tab' }).click()
       await expect.poll(() => termIds(page), { timeout: SETUP_STEP_MS }).not.toContain(setupTab)
@@ -218,6 +233,94 @@ test.describe('Connecting an outside service account through a setup tab, with t
     }
   })
 
+  test('while the owner is away looking at another session, the setup agent asking for the key makes the setup tab wait on the owner like any ask: the mark says to paste the key in Koloft’s box, a notification and a Discord line follow; Connect account again brings the setup tab and its box to the front without a second tab, and so does the notification; the wait and its notification end when the setup tab is closed, and the wait ends when the box is cancelled', async ({
+    env
+  }) => {
+    useTestConnector(env)
+    seedSettings(env, {
+      discord: {
+        userId: '555',
+        userName: 'letian',
+        channel: { guildId: '111', channelId: DISCORD_CHANNEL, name: 'koloft-all' }
+      }
+    })
+    env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
+    const fake = await startFakeDiscord(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => fake.identifies).toBe(1)
+      await waitConductorStarted(env, BUTLER_STARTS_MS)
+      await startSessionIn(page, 'ws-a')
+      const plainRow = wsRows(page, 'ws-a').first()
+      const setupTab = await connectAccountFromSettings(page)
+      await switchToRow(page, plainRow)
+      await expect(setupBanner(page)).toHaveCount(0)
+      expect(await whatTheTabAsksTheOwner(page, setupTab)).toEqual([])
+      const shownBefore = (await osOutlets(app)).notifications.length
+      const askNotifications = async (): Promise<{ title: string; body: string }[]> =>
+        (await osOutlets(app)).notifications
+          .slice(shownBefore)
+          .filter((n) => n.body.startsWith(ASKING_REASON))
+
+      await typeInTab(page, setupTab, '/koloft connector-setup ask-paste')
+      await expect
+        .poll(() => whatTheTabAsksTheOwner(page, setupTab), { timeout: SETUP_STEP_MS })
+        .toEqual([KEY_ASK])
+      await expect.poll(askNotifications, { timeout: SETUP_STEP_MS }).toHaveLength(1)
+      await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('1')
+      await expect
+        .poll(() => fake.posted.filter((p) => p.content.includes(KEY_ASK)).length, {
+          timeout: SETUP_STEP_MS
+        })
+        .toBeGreaterThan(0)
+      const stillInTheCenter = async (): Promise<unknown[]> =>
+        (await osOutlets(app)).inNotificationCenter.filter((n) => n.body.startsWith(ASKING_REASON))
+      expect(await stillInTheCenter()).toHaveLength(1)
+
+      await clickConnectAccountAgain(page)
+      await expect(setupBanner(page)).toBeVisible({ timeout: SETUP_STEP_MS })
+      await expect(pasteDialog(page)).toBeVisible()
+      expect(await dialogSitsOverTab(pasteDialog(page), setupTab)).toBe(true)
+      expect(await setupTabIds(page)).toEqual([setupTab])
+      expect(setupLaunches(env)).toHaveLength(1)
+
+      await setupBanner(page).getByRole('button', { name: 'Cancel' }).click()
+      await expect.poll(() => termIds(page), { timeout: SETUP_STEP_MS }).not.toContain(setupTab)
+      await expect.poll(() => whatTheTabAsksTheOwner(page, setupTab)).toEqual([])
+      await expect.poll(stillInTheCenter).toEqual([])
+      await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('')
+
+      const secondTab = await connectAccountFromSettings(page)
+      expect(secondTab).not.toBe(setupTab)
+      await switchToRow(page, plainRow)
+      await expect(setupBanner(page)).toHaveCount(0)
+      await typeInTab(page, secondTab, '/koloft connector-setup ask-paste')
+      await expect
+        .poll(() => whatTheTabAsksTheOwner(page, secondTab), { timeout: SETUP_STEP_MS })
+        .toEqual([KEY_ASK])
+      await expect.poll(askNotifications, { timeout: SETUP_STEP_MS }).toHaveLength(2)
+      const [, second] = await askNotifications()
+
+      expect(await clickOsNotification(app, second.title)).toBe(true)
+      await expect(setupBanner(page)).toBeVisible({ timeout: SETUP_STEP_MS })
+      const dialog = pasteDialog(page)
+      await expect(dialog).toBeVisible()
+      expect(await dialogSitsOverTab(dialog, secondTab)).toBe(true)
+
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect
+        .poll(() => terminalText(page, secondTab), { timeout: SETUP_STEP_MS })
+        .toMatch(/koloft: cancelled[\s\S]*koloft exit=1/)
+      await expect.poll(() => whatTheTabAsksTheOwner(page, secondTab)).toEqual([])
+      await expect.poll(async () => (await osOutlets(app)).dockBadge).toBe('')
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
   test('capture reads the key off the setup tab’s own Workbench page, reloads the page and saves the key to the Keychain; the agent hears only the account', async ({
     env
   }) => {
@@ -248,7 +351,7 @@ test.describe('Connecting an outside service account through a setup tab, with t
       await expect.poll(() => pageLoads, { timeout: SETUP_STEP_MS }).toBeGreaterThanOrEqual(2)
       expect(keychain(env)).toContain(secret)
       await expect(setupBanner(page)).toContainText('carol@acme.test')
-      await expectNowhereAnAgentSees(page, env, secret)
+      await expectNoAgentWasHandedIt(page, env, secret)
     } finally {
       await quitAndClose(app)
       await site.close()
@@ -282,7 +385,7 @@ test.describe('Connecting an outside service account through a setup tab, with t
       await expect(back.locator('h2')).toHaveText('Connected')
       expect(keychain(env)).toContain(secret)
       await expect(setupBanner(page)).toContainText('dave@acme.test')
-      await expectNowhereAnAgentSees(page, env, secret)
+      await expectNoAgentWasHandedIt(page, env, secret)
     } finally {
       await quitAndClose(app)
       await provider.close()
@@ -376,7 +479,8 @@ test.describe('Connecting an outside service account through a setup tab, with t
         { id: 'acc-work', status: 'ok', authEpoch: 2 }
       ])
       await expect.poll(cardState, { timeout: SETUP_STEP_MS }).not.toContain('needs-you')
-      await expectNowhereAnAgentSees(page, env, fresh)
+      await expectNoAgentWasHandedIt(page, env, fresh)
+      await expectNoAgentWasHandedIt(page, env, wrong)
     } finally {
       await quitAndClose(app)
     }
