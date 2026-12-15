@@ -160,36 +160,77 @@ describe('SessionTracker — file extraction from tool_use', () => {
     '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]'
   const TURNED_DOWN =
     "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+  const PUT_OFF_WITH_ESC =
+    "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+  type Result = { isError: boolean; text: string; toolUseResult?: string }
+  const ran: Result = { isError: false, text: 'File created successfully' }
+  const skipped: Result = {
+    isError: true,
+    text: SKIPPED_AFTER_A_QUESTION,
+    toolUseResult: SKIPPED_AFTER_A_QUESTION
+  }
+  const turnedDown: Result = {
+    isError: true,
+    text: TURNED_DOWN,
+    toolUseResult: 'User rejected tool use'
+  }
+  const writeA = { name: 'Write', input: { file_path: 'a.ts', content: 'x\ny\n' } }
   const outcomes = [
     {
-      outcome: 'skipped after an answered question',
-      ran: false,
-      text: SKIPPED_AFTER_A_QUESTION,
-      toolUseResult: SKIPPED_AFTER_A_QUESTION
+      outcome: 'were skipped after an answered question',
+      fileTool: writeA,
+      fileResult: skipped,
+      bashResult: skipped,
+      fileWritten: false,
+      liveWrites: 1
     },
     {
-      outcome: 'turned down by the person',
-      ran: false,
-      text: TURNED_DOWN,
-      toolUseResult: 'User rejected tool use'
+      outcome: 'were turned down by the person',
+      fileTool: writeA,
+      fileResult: turnedDown,
+      bashResult: turnedDown,
+      fileWritten: false,
+      liveWrites: 1
     },
-    { outcome: 'ran', ran: true, text: 'File created successfully', toolUseResult: undefined }
+    {
+      outcome: 'ran',
+      fileTool: writeA,
+      fileResult: ran,
+      bashResult: { isError: false, text: '' },
+      fileWritten: true,
+      liveWrites: 3
+    },
+    {
+      outcome: 'were put off with Esc (the file tool) and ran but failed (the touch)',
+      fileTool: writeA,
+      fileResult: { isError: true, text: PUT_OFF_WITH_ESC },
+      bashResult: { isError: true, text: 'Exit code 1\ntouch: x: Permission denied' },
+      fileWritten: false,
+      liveWrites: 2
+    },
+    {
+      outcome: 'failed on their own (an Edit whose old text is not there) and ran (the touch)',
+      fileTool: {
+        name: 'Edit',
+        input: { file_path: 'a.ts', old_string: 'gone', new_string: 'new' }
+      },
+      fileResult: {
+        isError: true,
+        text: '<tool_use_error>String to replace not found in file.\nString: gone</tool_use_error>'
+      },
+      bashResult: { isError: false, text: '' },
+      fileWritten: false,
+      liveWrites: 2
+    }
   ]
 
-  const toolResult = (
-    id: string,
-    isError: boolean,
-    text: string,
-    toolUseResult: string | undefined,
-    cwd: string,
-    timestamp: string
-  ): unknown => ({
+  const toolResult = (id: string, r: Result, cwd: string, timestamp: string): unknown => ({
     type: 'user',
     message: {
       role: 'user',
-      content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: text }]
+      content: [{ type: 'tool_result', tool_use_id: id, is_error: r.isError, content: r.text }]
     },
-    ...(toolUseResult ? { toolUseResult, toolDenialKind: 'cancelled' } : {}),
+    ...(r.toolUseResult ? { toolUseResult: r.toolUseResult, toolDenialKind: 'cancelled' } : {}),
     cwd,
     timestamp
   })
@@ -211,12 +252,7 @@ describe('SessionTracker — file extraction from tool_use', () => {
               questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]
             }
           },
-          {
-            type: 'tool_use',
-            id: 'w1',
-            name: 'Write',
-            input: { file_path: 'a.ts', content: 'x\ny\n' }
-          },
+          { type: 'tool_use', id: 'w1', ...o.fileTool },
           { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'touch x' } }
         ]
       },
@@ -225,14 +261,12 @@ describe('SessionTracker — file extraction from tool_use', () => {
     },
     toolResult(
       'q1',
-      false,
-      'User has answered your questions: "Which?"="B".',
-      undefined,
+      { isError: false, text: 'User has answered your questions: "Which?"="B".' },
       cwd,
       timestamp
     ),
-    toolResult('w1', !o.ran, o.text, o.toolUseResult, cwd, timestamp),
-    toolResult('b1', !o.ran, o.ran ? '' : o.text, o.toolUseResult, cwd, timestamp),
+    toolResult('w1', o.fileResult, cwd, timestamp),
+    toolResult('b1', o.bashResult, cwd, timestamp),
     {
       type: 'assistant',
       message: {
@@ -248,11 +282,11 @@ describe('SessionTracker — file extraction from tool_use', () => {
       cwd,
       timestamp
     },
-    toolResult('m1', false, 'File created successfully', undefined, cwd, timestamp)
+    toolResult('m1', ran, cwd, timestamp)
   ]
 
   it.each(outcomes)(
-    'a Write and a touch read live after the bind, whose results say they $outcome, count as written only when they ran',
+    'a file tool and a touch read live after the bind, that $outcome: the file is written only when its tool ran, and the touch counts unless it never ran',
     async (o) => {
       const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
       const tab = 'tabLive-' + o.outcome
@@ -277,19 +311,13 @@ describe('SessionTracker — file extraction from tool_use', () => {
           x.files.some((f) => f.label === 'marker.ts' && f.access === 'wrote') &&
           (x.liveWrites ?? 0) > 0
       )
-      const a = s.files.find((f) => f.label === 'a.ts')
-      if (o.ran) {
-        expect(a?.access).toBe('wrote')
-        expect(s.liveWrites).toBe(3)
-      } else {
-        expect(a?.access).not.toBe('wrote')
-        expect(s.liveWrites).toBe(1)
-      }
+      expect(s.files.find((f) => f.label === 'a.ts')?.access === 'wrote').toBe(o.fileWritten)
+      expect(s.liveWrites).toBe(o.liveWrites)
     }
   )
 
   it.each(outcomes)(
-    'a Write in the history on disk at bind, whose result says it $outcome, is listed as written only when it ran',
+    'a file tool in the history on disk at bind, that $outcome, is listed as written only when it ran',
     async (o) => {
       const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
       const tab = 'tabHistory-' + o.outcome
@@ -311,9 +339,7 @@ describe('SessionTracker — file extraction from tool_use', () => {
         (x) =>
           x.tabId === tab && x.files.some((f) => f.label === 'marker.ts' && f.access === 'wrote')
       )
-      const a = s.files.find((f) => f.label === 'a.ts')
-      if (o.ran) expect(a?.access).toBe('wrote')
-      else expect(a?.access).not.toBe('wrote')
+      expect(s.files.find((f) => f.label === 'a.ts')?.access === 'wrote').toBe(o.fileWritten)
     }
   )
 })

@@ -536,7 +536,7 @@ interface Tracked {
   reportedAt: number
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
-  notedOnceItRan: Map<string, () => void>
+  notedOnceItRan: Map<string, (result: ToolResultBlock) => void>
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
   procsAt: number
@@ -1845,7 +1845,7 @@ export class SessionTracker extends EventEmitter<{
       if (b?.type !== 'tool_result') continue
       const noteIt = t.notedOnceItRan.get(b.tool_use_id)
       t.notedOnceItRan.delete(b.tool_use_id)
-      if (noteIt && !neverRan(b)) noteIt()
+      noteIt?.(b)
       const open = t.openTools.get(b.tool_use_id)
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
@@ -1991,9 +1991,10 @@ export class SessionTracker extends EventEmitter<{
         const fp = raw ? this.resolvePath(t, raw) : null
         if (!fp && !shellWrites) continue
         const at = isFinite(recTs) ? recTs : Date.now()
-        const noteIt = (): void => {
-          if (shellWrites) t.liveWrites++
-          if (fp && t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
+        const noteIt = (result?: ToolResultBlock): void => {
+          if (shellWrites && !(result && neverRan(result))) t.liveWrites++
+          if (result?.is_error === true || !fp) return
+          if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
         }
         if (typeof b.id !== 'string') noteIt()
         else {
