@@ -21,7 +21,11 @@ import { GithubRepos } from '../../../../src/main/githubRepos'
 import { gitOnPath, realGit, restorePath, seedRepo } from '../../helpers/gitShim'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
-import { START_IN_STATUS_LOG } from '../../../../src/agents/claude/main/claudeHooks'
+import {
+  SENT_TO_A_SESSION_EVENT,
+  START_IN_STATUS_LOG,
+  TO_SESSION_FIELD
+} from '../../../../src/agents/claude/main/claudeHooks'
 import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent/sessionBackends'
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
@@ -44,13 +48,17 @@ const NOTES_LONG_SETTLED_BEFORE_THE_WATCH_MS = 1500
 const tabId = 'pty-x-1'
 const sessionId = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
 
-function backendWithDirs(): {
+function backendWithDirs(
+  otherTabs: { tabId: string; sessionId: string; alive: boolean }[] = [],
+  more: Partial<ClaudeBackendDeps> = {}
+): {
   backend: ClaudeBackend
   events: unknown[]
   agentExits(): void
   writeHookStart(): void
   writeTurn(): void
   writePrompt(): void
+  writeLine(report: object): void
   writeShimRegistration(): void
   watch(): void
 } {
@@ -63,9 +71,10 @@ function backendWithDirs(): {
   const pty = { alive: true }
   const backend = new ClaudeBackend({
     pty: { get: () => pty, pidOf: () => 4242, clearResumeIntent: () => {} },
-    tracker: fakeTracker(),
+    tracker: { ...fakeTracker(), list: () => otherTabs },
     store: () => null,
-    events: (id: string, event: unknown) => events.push([id, event])
+    events: (id: string, event: unknown) => events.push([id, event]),
+    ...more
   } as unknown as ClaudeBackendDeps)
   const statusLog = path.join(hookRegDir, `${tabId}.status.jsonl`)
   const logLine = (report: object): void =>
@@ -90,6 +99,7 @@ function backendWithDirs(): {
       logLine({ event: 'stop' })
     },
     writePrompt: () => logLine({ event: 'prompt' }),
+    writeLine: logLine,
     writeShimRegistration: () =>
       fs.writeFileSync(
         path.join(shimRegDir, `${sessionId}.json`),
@@ -342,6 +352,44 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
+  })
+})
+
+// CC§13
+describe('ClaudeBackend: a message one Claude Code session sent another with its own tool', () => {
+  it('is passed on as sent by that session to the tab of the session it went to, whether that tab’s program runs or fell asleep; one to a session no tab holds is passed on nowhere', async () => {
+    const passedOn: { as: string; toTab: string; from: string }[] = []
+    const t = backendWithDirs(
+      [
+        { tabId: 'pty-starter-running', sessionId: 'sid-running', alive: true },
+        { tabId: 'pty-starter-asleep', sessionId: 'sid-asleep', alive: false }
+      ],
+      {
+        messaged: (toTab: string, from: string) => void passedOn.push({ as: 'messaged', toTab, from }),
+        sentItself: (toTab: string, from: string) =>
+          void passedOn.push({ as: 'sentItself', toTab, from })
+      }
+    )
+    t.watch()
+    t.writeShimRegistration()
+    t.writeHookStart()
+    await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
+      timeout: 5000
+    })
+    for (const to of ['sid-nobody', 'sid-running', 'sid-asleep'])
+      t.writeLine({ event: SENT_TO_A_SESSION_EVENT, [TO_SESSION_FIELD]: to })
+    const reached = (toTab: string): unknown[] => [
+      { as: 'messaged', toTab, from: sessionId },
+      { as: 'sentItself', toTab, from: sessionId }
+    ]
+    await vi.waitFor(
+      () =>
+        expect(passedOn).toEqual([
+          ...reached('pty-starter-running'),
+          ...reached('pty-starter-asleep')
+        ]),
+      { timeout: 5000 }
+    )
   })
 })
 
