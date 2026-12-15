@@ -184,7 +184,9 @@ describe('push-checks PreToolUse hook', () => {
     'case $1 in --repo=*) echo r;; esac',
     '[[ $a == --x=* ]] && echo y',
     'cat <<\\EOF > notes.txt\ngrep -rn foo --foo=* src\nEOF',
-    "printf $'it\\'s --x=*.ts\\n'"
+    "printf $'it\\'s --x=*.ts\\n'",
+    'if [[ $a == --x=* ]]; then echo y; fi',
+    "grep -rn foo --include='src/*.ts' ."
   ])('lets `%s` through without running anything', (command) => {
     const root = repo()
     const { bin, calls } = fakeNpm()
@@ -196,7 +198,12 @@ describe('push-checks PreToolUse hook', () => {
     ['grep -rn foo --include=*.ts src', "--include='*.ts'"],
     ['find . -name x | xargs grep --exclude=?.md foo', "--exclude='?.md'"],
     ['git status && grep -rn foo --include=*.tsx src | head', "--include='*.tsx'"],
-    ['echo $((1<<2))\ngrep -rn foo --include=*.ts src', "--include='*.ts'"]
+    ['echo $((1<<2))\ngrep -rn foo --include=*.ts src', "--include='*.ts'"],
+    ['grep -rn case --include=*.ts src', "--include='*.ts'"],
+    ['[[ -d src ]] && grep -rn foo --include=*.ts src', "--include='*.ts'"],
+    ['case $1 in --repo=*) echo r;; esac; grep --include=*.ts x', "--include='*.ts'"],
+    ['grep -rn foo --include=src/*.ts .', "--include='src/*.ts'"],
+    ['grep -rn foo --include=*.[ch] src', "--include='*.[ch]'"]
   ])(
     'stops `%s` before zsh finds no file for its unquoted pattern, giving the quoted %s',
     (command, fix) => {

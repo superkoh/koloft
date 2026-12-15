@@ -1,10 +1,25 @@
-export const MAY_HAVE_UNQUOTED_GLOB = /=[*?]/
+export const MAY_HAVE_UNQUOTED_GLOB = /=\S*[*?]/
 
 const WORD_BREAK = /[\s;&|()<>]/
-const GLOB_RIGHT_AFTER_EQUALS = /^--[^=]*=[*?]/
-const SAFE_IN_SINGLE_QUOTES = /^[\w.*?/,:+@%-]*$/
+const STARTS_A_COMMAND = /[;&|(\n]/
+const GLOB_IN_OPTION_VALUE = /^--[^=]*=.*[*?]/
+const SAFE_IN_SINGLE_QUOTES = /^[\w.*?/,:+@%[\]-]*$/
 const NO_QUOTING = /^[^'"\\]*$/
-const MATCHES_WITHOUT_FILES = new Set(['case', '[['])
+const MATCHES_TEXT_UNTIL = new Map([
+  ['case', 'esac'],
+  ['[[', ']]']
+])
+const KEEPS_A_COMMAND_START = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'while',
+  'until',
+  'do',
+  '!',
+  '{'
+])
 const HEREDOC_BODY = /(?<!<)<<-?(?!<)[ \t]*(['"]?)\\?([\w.-]+)(?![\w.-])\1[^\n]*\n[\s\S]*?^\t*\2$/gm
 
 function closingQuote(text, open) {
@@ -21,19 +36,26 @@ function closingQuote(text, open) {
 function unquotedGlobOptions(command) {
   const text = command.replace(HEREDOC_BODY, (body) => body.slice(0, body.indexOf('\n') + 1))
   const found = []
-  let matchesWithoutFiles = false
+  let commandStart = true
+  let textMatchEnds = null
   let wordStart = 0
   let shape = ''
   const endWord = (end) => {
-    if (GLOB_RIGHT_AFTER_EQUALS.test(shape)) found.push(text.slice(wordStart, end))
-    if (MATCHES_WITHOUT_FILES.has(shape)) matchesWithoutFiles = true
+    if (textMatchEnds) {
+      if (shape === textMatchEnds) textMatchEnds = null
+    } else if (commandStart && MATCHES_TEXT_UNTIL.has(shape))
+      textMatchEnds = MATCHES_TEXT_UNTIL.get(shape)
+    else if (GLOB_IN_OPTION_VALUE.test(shape)) found.push(text.slice(wordStart, end))
+    if (shape !== '') commandStart = KEEPS_A_COMMAND_START.has(shape)
     shape = ''
     wordStart = end + 1
   }
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
-    if (WORD_BREAK.test(c)) endWord(i)
-    else if (c === '#' && shape === '') {
+    if (WORD_BREAK.test(c)) {
+      endWord(i)
+      if (STARTS_A_COMMAND.test(c)) commandStart = true
+    } else if (c === '#' && shape === '') {
       const lineEnd = text.indexOf('\n', i)
       i = lineEnd < 0 ? text.length : lineEnd - 1
     } else if (c === '\\' || c === "'" || c === '"') {
@@ -43,14 +65,14 @@ function unquotedGlobOptions(command) {
     } else shape += c
   }
   endWord(text.length)
-  return matchesWithoutFiles ? [] : found
+  return found
 }
 
 function quotedFix(word) {
   const equals = word.indexOf('=') + 1
   const value = word.slice(equals)
   if (SAFE_IN_SINGLE_QUOTES.test(value)) return `${word.slice(0, equals)}'${value}'`
-  if (NO_QUOTING.test(value)) return word.slice(0, equals) + value.replace(/[*?]/g, '\\$&')
+  if (NO_QUOTING.test(value)) return word.slice(0, equals) + value.replace(/[*?[\]]/g, '\\$&')
   return null
 }
 
