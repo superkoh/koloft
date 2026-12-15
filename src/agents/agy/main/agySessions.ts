@@ -1873,9 +1873,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     let reviewing = false
     for (const read of earlierLog.split('\n').map((line) => agyLogLine(line))) {
       if (!read) continue
-      // AGY§12
-      if ('hook' in read) this.learnBrain(run, read.hook.input.artifactDirectoryPath)
-      if ('hook' in read && read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+      if ('hook' in read) {
+        this.learnBrain(run, read.hook.input.artifactDirectoryPath)
+        if (read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+      }
       if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
         reviewing = read.title.agentState === 'reviewing'
       last = remoteStatus(run, read) ?? last
