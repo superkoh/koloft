@@ -583,12 +583,12 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       expect(refused()).toEqual(
         asks.map(() => expect.objectContaining({ permission: { allow: false } }))
       )
-      const screen = await terminalText(page, tabId)
-      expect(screen.split('Interrupted').length - 1).toBe(asks.length)
-      expect(screen).not.toContain('Denied:')
       expect(fs.existsSync(outside)).toBe(false)
       expect(fs.readFileSync(edited, 'utf8')).toBe('kept as it was\n')
       expect(fs.existsSync(ran)).toBe(false)
+      const screen = await terminalText(page, tabId)
+      expect(screen.split('Interrupted').length - 1).toBe(asks.length)
+      expect(screen).not.toContain('Denied:')
     } finally {
       await quitAndClose(app)
     }
