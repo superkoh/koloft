@@ -3340,4 +3340,4 @@ macOS: not probed, as agy is not run on a working Mac and no macOS VM run was ma
 handles `run_command` in its own code on both, so the same is inferred, not checked.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
-(at most 11 minutes).
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §42).

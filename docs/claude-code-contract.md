@@ -7523,4 +7523,6 @@ slowcmd.sh <N> <log>`, a script that writes a line to `<log>` every 15 s and pri
   `done-marker-<N>` and `[exited with code 0]`, for the model to read.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
-(at most 11 minutes): the answer reaches a Claude Code agent whatever `timeout` it gave.
+(11 minutes at most on paper; the shim counts 50 ms polls, and a copy of its loop took 71 s
+for 1200 of them, 60 s on paper, on a busy Mac on 2026-12-15, so about 13 minutes, still inside the 15 measured
+here): the answer reaches a Claude Code agent whatever `timeout` it gave.

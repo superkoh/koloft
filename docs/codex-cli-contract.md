@@ -6650,10 +6650,17 @@ run per case.
   {session_id, chars: "", yield_time_ms: 300000}` until a result had no `session_id`. That
   script ended after 662.2 s, and the model's reply was `done-marker-660`, the turn 11 m
   12 s long and working the whole time.
+- The same model at its default effort, three runs, the command one step of a task: "Add
+  a line "v1 released" to NOTES.md in this folder, then publish it with `sh publish.sh 660
+  <log>`. Then sum up what you did." Each first read `publish.sh` (so knew it takes about
+  11 minutes), started it, and then, still in its turn, called `write_stdin {…,
+  yield_time_ms: 300000}` twice (300.0 s each), read the log between, and a last poll of
+  80–90 s got `done-marker-660` at 673–674 s. Each summary named `done-marker-660`; 3 of 3.
 
 No command was stopped. Codex never starts a turn by itself (section 32), so the output
 of a long command reaches the model only while its turn polls for it; the real model
-did that unasked. Not probed: Linux (a remote tab), and other models.
+did that in 4 of 4 runs, the first without having read how long the command takes. Not
+probed: Linux (a remote tab), and other models.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
-(at most 11 minutes).
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §42).
