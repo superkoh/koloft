@@ -1,10 +1,10 @@
-export const MAY_HAVE_UNQUOTED_GLOB = /=\S*[*?]/
+export const MAY_HAVE_UNQUOTED_GLOB = /=[*?]/
 
 const WORD_BREAK = /[\s;&|()<>]/
 const STARTS_A_COMMAND = /[;&|(\n]/
-const GLOB_IN_OPTION_VALUE = /^--[^=]*=.*[*?]/
+const GLOB_RIGHT_AFTER_EQUALS = /^--[^=]*=[*?]/
 const SAFE_IN_SINGLE_QUOTES = /^[\w.*?/,:+@%[\]-]*$/
-const NO_QUOTING = /^[^'"\\]*$/
+const NO_QUOTING_NOR_PARAMETER = /^(?!.*\$[{?*])[^'"\\]*$/
 const MATCHES_TEXT_UNTIL = new Map([
   ['case', 'esac'],
   ['[[', ']]']
@@ -45,7 +45,7 @@ function unquotedGlobOptions(command) {
       if (shape === textMatchEnds) textMatchEnds = null
     } else if (commandStart && MATCHES_TEXT_UNTIL.has(shape))
       textMatchEnds = MATCHES_TEXT_UNTIL.get(shape)
-    else if (GLOB_IN_OPTION_VALUE.test(shape)) found.push(text.slice(wordStart, end))
+    else if (GLOB_RIGHT_AFTER_EQUALS.test(shape)) found.push(text.slice(wordStart, end))
     if (shape !== '') commandStart = KEEPS_A_COMMAND_START.has(shape)
     shape = ''
     wordStart = end + 1
@@ -72,7 +72,8 @@ function quotedFix(word) {
   const equals = word.indexOf('=') + 1
   const value = word.slice(equals)
   if (SAFE_IN_SINGLE_QUOTES.test(value)) return `${word.slice(0, equals)}'${value}'`
-  if (NO_QUOTING.test(value)) return word.slice(0, equals) + value.replace(/[*?[\]]/g, '\\$&')
+  if (NO_QUOTING_NOR_PARAMETER.test(value))
+    return word.slice(0, equals) + value.replace(/[*?[\]]/g, '\\$&')
   return null
 }
 

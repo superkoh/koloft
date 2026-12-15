@@ -4975,8 +4975,11 @@ Koloft dependents: `engines` in `package.json`, the Node version of
   like that, so with its default `nomatch` it prints `zsh:1: no matches found:
   --include=*.ts`, exits 1 and runs none of the command line. `/bin/zsh -c` and
   `/bin/zsh -lc` both do this; `/bin/bash -c`, `/bin/bash -lc` and `/bin/sh -c` pass the
-  word on as it is and run the command. The same zsh error comes for `--include=src/*.ts`
-  and `--include=a?b`.
+  word on as it is and run the command. The same zsh error comes for `--include=src/*.ts`,
+  `--include=a?b`, and `--include=\*.[ch]` (the `[ch]` class is a pattern of its own;
+  `--include='*.[ch]'` runs).
+- **A `*` or `?` inside a parameter expansion is not a file-name pattern:**
+  `--code=$?`, `--out=${f%.*}.js` and `--name=${PWD##*/}` all ran.
 - **What zsh lets through:** `--include='*.ts'`, `--include="*.ts"`, `--include=\*.ts`,
   `'--include=*.ts'`, `$'… --x=*.ts …'`, and the line `--include=*.ts` inside a
   here-document body, `<<EOF`, `<<'EOF'` or `<<\EOF` (all ran, the word arriving as
@@ -4986,10 +4989,11 @@ Koloft dependents: `engines` in `package.json`, the Node version of
 - **Which agent's shell meets it on a Mac whose login shell is zsh:** Claude Code's Bash
   tool (the owner's sessions hit it 9 times on 2026-12-14 and 12-15), Codex's model
   commands (`/bin/zsh -lc`, the account's login shell, CODEX§12), and Antigravity's
-  `run_command` (`$SHELL -c`, AGY§25). On Linux Codex and Antigravity run bash, which runs
-  the word.
+  `run_command` (`$SHELL -c`, AGY§25). Where that shell is bash instead (Codex: the
+  account's login shell; Antigravity on Linux: bash), the word runs.
 - Measured 2026-12-15 on macOS 27.2 (arm64), zsh 5.9, bash 3.2, each line run through
   Node's `spawnSync` in a checkout with no file named `--include=…`.
 
-Koloft dependents: `scripts/unquoted-globs.mjs`, which `scripts/push-checks.mjs` runs
-before every shell command of every agent's before-shell-command hook.
+Koloft dependents: `scripts/unquoted-globs.mjs`, run by `scripts/push-checks.mjs` before
+every Claude Code Bash call, and before a Codex or Antigravity shell command that
+`scripts/agent-hook.mjs` passes on to it.
