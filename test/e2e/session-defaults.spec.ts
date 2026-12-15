@@ -202,6 +202,39 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     }
   })
 
+  test('a Codex model set in full that the account’s model list lacks, with no model of its family either, starts a new Codex tab on the newest Sol the account lists, with a note', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    seedSettings(env, { hintsOff: true })
+    installCodex(env)
+    fs.writeFileSync(path.join(env.home, 'fake-codex-models'), 'gpt-6.1-sol gpt-6.2-sol gpt-6-luna')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openDefaults(page, 'ws-a')
+      await dlg.locator('.chip', { hasText: exact('Codex') }).click()
+      await dlg.locator('.chip', { hasText: exact('Other…') }).click()
+      await dlg.getByRole('textbox', { name: 'Model name' }).fill('gpt-6-astra')
+      await dlg.locator('.chip', { hasText: exact('High') }).click()
+      await dlg.locator('.btn-primary', { hasText: 'Save' }).click()
+      await expect(dlg).toHaveCount(0)
+
+      await openPicker(app, page)
+      await chooseBackend(page, 'Codex')
+      await expect(page.locator('.toast-msg')).toContainText(
+        'This account has no gpt-6-astra model, so it runs on gpt-6.2-sol.'
+      )
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(1)
+      const codex = codexCalls(env)[0].argv
+      expect(flagAfter(codex, '-m')).toBe('gpt-6.2-sol')
+      expect(codex).toContain('model_reasoning_effort="high"')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('a scheduled job left on Default runs on the workspace’s model and thinking, as its form says; one with a model of its own keeps it and takes only the thinking', async ({
     env
   }) => {

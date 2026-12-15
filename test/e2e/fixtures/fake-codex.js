@@ -1065,8 +1065,12 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       if (method === 'model/list') {
         const efforts = ['low', 'medium', 'high'].map((reasoningEffort) => ({ reasoningEffort }))
+        const listed = read('fake-codex-models')
         result(id, {
-          data: ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna'].map((model) => ({
+          data: (listed
+            ? listed.split(/\s+/)
+            : ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna']
+          ).map((model) => ({
             id: model,
             supportedReasoningEfforts: efforts
           })),

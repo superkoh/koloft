@@ -2630,6 +2630,14 @@ and login:
 - The bundled entry (`codex debug models --bundled`, 0.177.3) describes `persistent` as
   "Keep working on long-running tasks" and holds a `persistent_turn_budget` of 86400 s
   refreshed every 43200 s.
+- The whole bundled catalog (2026-12-15, Homebrew `codex-cli 0.177.3`, `codex debug
+  models --bundled` with `HOME` and `CODEX_HOME` an empty scratch folder, no login), in
+  order with its visibility: `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`,
+  `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`,
+  `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5` at `list`;
+  `gpt-daybreak-blue-latest`, `gpt-daybreak-red-latest` and `codex-auto-review` at
+  `hide`. So an account whose `model/list` falls back to this catalog still lists every
+  model Koloft names.
 
 Koloft keeps only the efforts in `CRON_EFFORTS` (`low` … `max`), so `persistent` is left
 out as `ultra` is (issue #3411), and a family name `astra` now turns into
@@ -2647,8 +2655,9 @@ retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex
 asked nothing. Homes with `gpt-6.2-sol`, `gpt-5.5` or no model showed none. The words
 come from the server (no line of either binary holds "retires on"). Koloft does not
 answer it. Koloft passes `-m gpt-5.6-sol` only when a task or a saved pick names it (a
-`model/list` above left out the models `models_cache.json` keeps hidden, so only a saved id among Koloft's named models is
-checked against it, and `gpt-5.6-sol` is not one; read from the code, not run); whether a launch
+`model/list` above left out the models `models_cache.json` keeps hidden, so only a saved
+id among Koloft's named models is checked against it, and `gpt-5.6-sol` is not one; read
+from the code, not run); whether a launch
 with a first prompt waits behind the question, as behind the "Meet GPT-6 Sol" notice
 (§17), is inferred, not checked.
 

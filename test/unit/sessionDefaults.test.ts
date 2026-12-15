@@ -109,6 +109,7 @@ describe('the model and thinking a session the owner starts runs on', () => {
       'gemini-4-argon',
       'gemini-4-argon-low',
       'gemini-3.8-flash',
+      'gemini-3.8-flash-low',
       'gemini-3.1-pro'
     ])
       expect(resolveOwnPick('agy', { model, effort: 'low' }, signedIn, true)).toEqual({
@@ -129,6 +130,9 @@ describe('the model and thinking a session the owner starts runs on', () => {
     const apiKey = [...signedIn, { id: 'gemini-3.8-flash', efforts: LMH }]
     expect(resolveOwnPick('agy', { model: 'flash', effort: 'low' }, apiKey, true)).toEqual({
       pick: { model: 'gemini-3.8-flash', effort: 'low' }
+    })
+    expect(resolveOwnPick('agy', { model: 'gemini-3.8-flash-low' }, apiKey, true)).toEqual({
+      pick: { model: 'gemini-3.8-flash-low' }
     })
     expect(resolveOwnPick('codex', { model: 'mistral' }, [], true)).toEqual({
       pick: { model: 'mistral' }
