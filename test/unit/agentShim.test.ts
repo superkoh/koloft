@@ -390,6 +390,33 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
   )
 })
 
+describe('koloft connector-setup in a Codex session whose sandbox is read-only', () => {
+  it.each([['capture'], ['oauth'], ['ask-paste']])(
+    'connector-setup %s fails at once with the plain read-only line instead of waiting for the owner',
+    async (sub) => {
+      const requestDir = path.join(base, 'codex-read-only-requests')
+      fs.mkdirSync(requestDir, { mode: 0o555 })
+      writeAgentShim(
+        shimDir,
+        requestDir,
+        'codex',
+        CANNOT_WRITE_THE_REQUEST.codex,
+        writeAgentToolsSudoShims
+      )
+      try {
+        const began = Date.now()
+        const r = await run(path.join(shimDir, 'koloft'), ['connector-setup', sub], {})
+        expect(r.status).toBe(1)
+        expect(r.stderr).toBe(`${CANNOT_WRITE_THE_REQUEST.codex}\n`)
+        expect(Date.now() - began).toBeLessThan(AGENT_SHIM_WAITS_MS)
+        expect(fs.readdirSync(requestDir)).toEqual([])
+      } finally {
+        fs.chmodSync(requestDir, 0o700)
+      }
+    }
+  )
+})
+
 describe('dynamic waitsForOwner long-wait branches in local and remote shims', () => {
   const samplePlugins: PluginManifest[] = [
     {
