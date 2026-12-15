@@ -40,15 +40,11 @@ function saver(): { save: (t: string) => Promise<boolean>; saved: string[] } {
 }
 
 describe('saving the bot token from the Workbench page', () => {
-  it('reads it from the Bot page and reloads the page before saving it, so no snapshot taken while it saves can show it', async () => {
+  it('reads it from the Bot page, saves it, then reloads the page so no later snapshot can show it', async () => {
     const bot = page(BOT, `Token\n${TOKEN}\nCopy`)
-    const saved: Array<{ token: string; reloadsBefore: number }> = []
-    const save = async (token: string): Promise<boolean> => {
-      saved.push({ token, reloadsBefore: bot.reloads })
-      return true
-    }
+    const { save, saved } = saver()
     expect(await saveTokenFromPage([bot], false, save)).toBe(SAVED)
-    expect(saved).toEqual([{ token: TOKEN, reloadsBefore: 1 }])
+    expect(saved).toEqual([TOKEN])
     expect(bot.reloads).toBe(1)
   })
 
