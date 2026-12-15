@@ -365,7 +365,8 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
         { tabId: 'pty-starter-asleep', sessionId: 'sid-asleep', alive: false }
       ],
       {
-        messaged: (toTab: string, from: string) => void passedOn.push({ as: 'messaged', toTab, from }),
+        messaged: (toTab: string, from: string) =>
+          void passedOn.push({ as: 'messaged', toTab, from }),
         sentItself: (toTab: string, from: string) =>
           void passedOn.push({ as: 'sentItself', toTab, from })
       }
