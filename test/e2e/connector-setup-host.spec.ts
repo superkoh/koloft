@@ -38,6 +38,10 @@ function collectTranscriptText(home: string): string {
   return chunks.join('\n')
 }
 
+async function unwrappedTerminalText(page: Page, tabId: string): Promise<string> {
+  return (await terminalText(page, tabId)).replace(/\r?\n/g, '')
+}
+
 async function runKoloftInTab(page: Page, tabId: string, args: string): Promise<void> {
   await page.evaluate(
     ([id, line]) => {
@@ -122,7 +126,7 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
       const normalTabId = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
       await runKoloftInTab(page, normalTabId, 'connector-setup status')
       await expect
-        .poll(() => terminalText(page, normalTabId), { timeout: STEP_TIMEOUT_MS })
+        .poll(() => unwrappedTerminalText(page, normalTabId), { timeout: STEP_TIMEOUT_MS })
         .toContain(CONNECTOR_SETUP_ONLY_REFUSAL)
 
       const main = await openConnectorsPane(page)
@@ -139,7 +143,7 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
       expect(setupTabId).toBeTruthy()
 
       await expect
-        .poll(() => terminalText(page, setupTabId), { timeout: STEP_TIMEOUT_MS })
+        .poll(() => unwrappedTerminalText(page, setupTabId), { timeout: STEP_TIMEOUT_MS })
         .toContain('[fake-claude] session')
 
       await runKoloftInTab(page, setupTabId, 'connector-setup ask-paste')
@@ -156,10 +160,10 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
       await expect(setupBar).toContainText('Connected', { timeout: STEP_TIMEOUT_MS })
       await expect(setupBar).toContainText('alice@acme.test')
       await expect
-        .poll(() => terminalText(page, setupTabId), { timeout: STEP_TIMEOUT_MS })
+        .poll(() => unwrappedTerminalText(page, setupTabId), { timeout: STEP_TIMEOUT_MS })
         .toContain('Saved Test Service credential for alice@acme.test')
 
-      const setupTermText = await terminalText(page, setupTabId)
+      const setupTermText = await unwrappedTerminalText(page, setupTabId)
       expect(setupTermText).not.toContain(initialSecret)
       expect(collectTranscriptText(env.home)).not.toContain(initialSecret)
 
@@ -205,7 +209,7 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
       expect(reconnectTabId).toBeTruthy()
 
       await expect
-        .poll(() => terminalText(page, reconnectTabId), { timeout: STEP_TIMEOUT_MS })
+        .poll(() => unwrappedTerminalText(page, reconnectTabId), { timeout: STEP_TIMEOUT_MS })
         .toContain('[fake-claude] session')
 
       await runKoloftInTab(page, reconnectTabId, 'connector-setup ask-paste')
@@ -237,7 +241,7 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
         .poll(() => readConnectorStore(env).accounts.find((a) => a.id === alice.id)?.authEpoch)
         .toBe(2)
       expect(readConnectorStore(env).accounts.find((a) => a.id === alice.id)?.status).toBe('ok')
-      expect(await terminalText(page, reconnectTabId)).not.toContain(renewedSecret)
+      expect(await unwrappedTerminalText(page, reconnectTabId)).not.toContain(renewedSecret)
       expect(collectTranscriptText(env.home)).not.toContain(renewedSecret)
 
       await setupBar.getByRole('button', { name: 'Close setup tab', exact: true }).click()
