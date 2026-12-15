@@ -125,7 +125,20 @@ describe('SessionTracker — file extraction from tool_use', () => {
         },
         timestamp: new Date().toISOString(),
         cwd
-      }) + '\n'
+      }) +
+      '\n' +
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'b' + command.length, is_error: false, content: '' }
+          ]
+        },
+        timestamp: new Date().toISOString(),
+        cwd
+      }) +
+      '\n'
     fs.appendFileSync(file, bash('npm test > /dev/null 2>&1') + bash("printf 'hi\\n' >> hello.js"))
     const s3 = await waitFor(tracker, (x) => x.tabId === 'tabA' && (x.liveWrites ?? 0) > 1)
     expect(s3.liveWrites).toBe(2)
@@ -141,6 +154,168 @@ describe('SessionTracker — file extraction from tool_use', () => {
     expect(s4.liveWrites).toBe(3)
     expect(s4.files.find((f) => f.label === 'made.txt')?.access).toBe('wrote')
   })
+
+  // CC§2
+  const SKIPPED_AFTER_A_QUESTION =
+    '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]'
+  const TURNED_DOWN =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+  const outcomes = [
+    {
+      outcome: 'skipped after an answered question',
+      ran: false,
+      text: SKIPPED_AFTER_A_QUESTION,
+      toolUseResult: SKIPPED_AFTER_A_QUESTION
+    },
+    {
+      outcome: 'turned down by the person',
+      ran: false,
+      text: TURNED_DOWN,
+      toolUseResult: 'User rejected tool use'
+    },
+    { outcome: 'ran', ran: true, text: 'File created successfully', toolUseResult: undefined }
+  ]
+
+  const toolResult = (
+    id: string,
+    isError: boolean,
+    text: string,
+    toolUseResult: string | undefined,
+    cwd: string,
+    timestamp: string
+  ): unknown => ({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: text }]
+    },
+    ...(toolUseResult ? { toolUseResult, toolDenialKind: 'cancelled' } : {}),
+    cwd,
+    timestamp
+  })
+
+  const questionThenWriteAndTouch = (
+    o: (typeof outcomes)[number],
+    cwd: string,
+    timestamp: string
+  ): unknown[] => [
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'q1',
+            name: 'AskUserQuestion',
+            input: {
+              questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]
+            }
+          },
+          {
+            type: 'tool_use',
+            id: 'w1',
+            name: 'Write',
+            input: { file_path: 'a.ts', content: 'x\ny\n' }
+          },
+          { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'touch x' } }
+        ]
+      },
+      cwd,
+      timestamp
+    },
+    toolResult(
+      'q1',
+      false,
+      'User has answered your questions: "Which?"="B".',
+      undefined,
+      cwd,
+      timestamp
+    ),
+    toolResult('w1', !o.ran, o.text, o.toolUseResult, cwd, timestamp),
+    toolResult('b1', !o.ran, o.ran ? '' : o.text, o.toolUseResult, cwd, timestamp),
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'm1',
+            name: 'Write',
+            input: { file_path: 'marker.ts', content: 'm\n' }
+          }
+        ]
+      },
+      cwd,
+      timestamp
+    },
+    toolResult('m1', false, 'File created successfully', undefined, cwd, timestamp)
+  ]
+
+  it.each(outcomes)(
+    'a Write and a touch read live after the bind, whose results say they $outcome, count as written only when they ran',
+    async (o) => {
+      const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
+      const tab = 'tabLive-' + o.outcome
+      const tracker = newTracker()
+      tracker.track(tab, cwd)
+      const file = writeJsonl(cwd, SID, [
+        { type: 'user', message: { role: 'user', content: 'ask me, then write' }, cwd }
+      ])
+      tracker.bindSession(tab, file, SID, cwd)
+      await waitFor(tracker, (x) => x.tabId === tab)
+      const now = new Date().toISOString()
+      fs.appendFileSync(
+        file,
+        questionThenWriteAndTouch(o, cwd, now)
+          .map((l) => JSON.stringify(l))
+          .join('\n') + '\n'
+      )
+      const s = await waitFor(
+        tracker,
+        (x) =>
+          x.tabId === tab &&
+          x.files.some((f) => f.label === 'marker.ts' && f.access === 'wrote') &&
+          (x.liveWrites ?? 0) > 0
+      )
+      const a = s.files.find((f) => f.label === 'a.ts')
+      if (o.ran) {
+        expect(a?.access).toBe('wrote')
+        expect(s.liveWrites).toBe(3)
+      } else {
+        expect(a?.access).not.toBe('wrote')
+        expect(s.liveWrites).toBe(1)
+      }
+    }
+  )
+
+  it.each(outcomes)(
+    'a Write in the history on disk at bind, whose result says it $outcome, is listed as written only when it ran',
+    async (o) => {
+      const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
+      const tab = 'tabHistory-' + o.outcome
+      const tracker = newTracker()
+      tracker.track(tab, cwd)
+      const then = new Date(Date.now() - 60_000).toISOString()
+      const file = writeJsonl(cwd, SID, [
+        {
+          type: 'user',
+          message: { role: 'user', content: 'ask me, then write' },
+          cwd,
+          timestamp: then
+        },
+        ...questionThenWriteAndTouch(o, cwd, then)
+      ])
+      tracker.bindSession(tab, file, SID, cwd)
+      const s = await waitFor(
+        tracker,
+        (x) =>
+          x.tabId === tab && x.files.some((f) => f.label === 'marker.ts' && f.access === 'wrote')
+      )
+      const a = s.files.find((f) => f.label === 'a.ts')
+      if (o.ran) expect(a?.access).toBe('wrote')
+      else expect(a?.access).not.toBe('wrote')
+    }
+  )
 })
 
 describe('SessionTracker — title resolution priority', () => {
