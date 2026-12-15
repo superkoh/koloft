@@ -145,6 +145,7 @@ function world(
   opts: {
     def?: ConnectorDefinition
     pick?: PickSetupBackendResult
+    pickWith?: () => Promise<PickSetupBackendResult>
     launchAs?: (reserved: string) => string | null
     pages?: GuestPage[]
     attached?: () => boolean
@@ -186,6 +187,7 @@ function world(
     owner: { waitsOnTheOwner: followTheAsk, ownerAnswered: followTheAsk },
     pickBackend: async () => {
       picks++
+      if (opts.pickWith) return opts.pickWith()
       return opts.pick ?? { ok: true, backend: 'claude' }
     },
     showTab: (tabId) => {
@@ -512,6 +514,77 @@ describe('Connect account again while that connector’s setup is still open bri
     expect(w.launches).toHaveLength(1)
   })
 
+  it('a second Connect account while the first is still starting, before its tab exists, gets the same answer: one agent is picked and one setup tab opens; once started, the next one brings that tab to the front', async () => {
+    let picked!: (r: PickSetupBackendResult) => void
+    const w = world({
+      launchAs: tabPerLaunch,
+      pickWith: () => new Promise((resolve) => (picked = resolve))
+    })
+    const first = w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    const second = w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    await vi.waitFor(() => expect(w.picks()).toBe(1))
+    picked({ ok: true, backend: 'claude' })
+
+    const [a, b] = await Promise.all([first, second])
+    expect(a.ok && a.tabId).toBeTruthy()
+    expect(b).toEqual(a)
+    expect(w.picks()).toBe(1)
+    expect(w.launches).toHaveLength(1)
+    expect(w.host.listSetupSessions()).toHaveLength(1)
+
+    const third = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(third).toEqual(a)
+    expect(w.broughtToFront).toEqual([a.ok && a.tabId])
+    expect(w.launches).toHaveLength(1)
+  })
+
+  it('a second Reconnect of the same account while the first is still starting opens no second tab, while a Reconnect of another account started at the same time opens its own', async () => {
+    let picks: ((r: PickSetupBackendResult) => void)[] = []
+    const w = world({
+      launchAs: tabPerLaunch,
+      pickWith: () => new Promise((resolve) => picks.push(resolve))
+    })
+    for (const [id, who] of [
+      ['acc-1', 'alice'],
+      ['acc-2', 'bob']
+    ])
+      w.accounts.addAccount({
+        id,
+        connectorId: CONNECTOR,
+        identityKey: who,
+        label: who,
+        status: 'expired'
+      })
+    const reconnect = (targetAccountId: string) =>
+      w.host.startSetup({ connectorId: CONNECTOR, mode: 'reconnect', targetAccountId })
+    const starts = [reconnect('acc-1'), reconnect('acc-1'), reconnect('acc-2')]
+    await vi.waitFor(() => expect(picks).toHaveLength(2))
+    for (const pick of picks) pick({ ok: true, backend: 'claude' })
+    picks = []
+
+    const [alice, aliceAgain, bob] = await Promise.all(starts)
+    expect(aliceAgain).toEqual(alice)
+    expect(bob.ok && bob.tabId).not.toBe(alice.ok && alice.tabId)
+    expect(w.launches).toHaveLength(2)
+  })
+
+  it('a start that fails gives every request that joined it the failure, and does not block a later try', async () => {
+    let launched = 0
+    const w = world({ launchAs: (reserved) => (launched++ === 0 ? null : `tab-${reserved}`) })
+    const [a, b] = await Promise.all([
+      w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' }),
+      w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    ])
+    expect(a.ok).toBe(false)
+    expect(b).toEqual(a)
+    expect(w.launches).toHaveLength(1)
+
+    const retry = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    expect(retry.ok && retry.tabId).toBeTruthy()
+    expect(w.launches).toHaveLength(2)
+    expect(w.host.listSetupSessions()).toHaveLength(1)
+  })
+
   it('after the setup tab is closed, Connect account opens a new one', async () => {
     const w = world({ launchAs: tabPerLaunch })
     const first = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
@@ -520,6 +593,66 @@ describe('Connect account again while that connector’s setup is still open bri
     await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
     expect(w.launches).toHaveLength(2)
     expect(w.broughtToFront).toEqual([])
+  })
+})
+
+describe('One paste box per setup tab', () => {
+  it('asking again while the earlier ask still waits ends the earlier call at once as replaced; the new box is the one shown and waiting on the owner, and a key saved there answers only the new call', async () => {
+    const w = world()
+    await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    let earlier: AgentReply | undefined
+    void w.run(SETUP_TAB, 'ask-paste').then((r) => (earlier = r))
+    const earlierId = await untilAsked(w.host)
+
+    const later = w.run(SETUP_TAB, 'ask-paste')
+    await vi.waitFor(() => expect(earlier).toBeDefined())
+    expect(earlier?.exit).not.toBe(0)
+    expect(earlier?.text).toMatch(/^koloft: replaced by a newer paste box/)
+    await vi.waitFor(() => expect(w.host.listPasteAsks()).toHaveLength(1))
+    const [shown] = w.host.listPasteAsks()
+    expect(shown.id).not.toBe(earlierId)
+    expect(shown.tabId).toBe(SETUP_TAB)
+    expect([...w.ownerIsAsked]).toEqual([[SETUP_TAB, connectorKeyAskSummary(NAME)]])
+
+    expect((await w.host.submitPasteAsk(earlierId, keyFor('mallory'))).ok).toBe(false)
+    expect(await w.host.submitPasteAsk(shown.id, keyFor('alice'))).toMatchObject({ ok: true })
+    const reply = await later
+    expect(reply.exit).toBe(0)
+    expect(reply.text).toContain('alice (Chat)')
+    expect(earlier?.text).toMatch(/^koloft: replaced by a newer paste box/)
+    expect(w.accounts.listAccounts(CONNECTOR).map((a) => a.label)).toEqual(['alice (Chat)'])
+    expect(w.ownerIsAsked.size).toBe(0)
+  })
+
+  it('an ask in one setup tab leaves the box of another setup tab waiting', async () => {
+    const w = world({ launchAs: (reserved) => `tab-${reserved}` })
+    w.accounts.addAccount({
+      id: 'acc-1',
+      connectorId: CONNECTOR,
+      identityKey: 'alice',
+      label: 'alice',
+      status: 'expired'
+    })
+    const add = await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    const reconnect = await w.host.startSetup({
+      connectorId: CONNECTOR,
+      mode: 'reconnect',
+      targetAccountId: 'acc-1'
+    })
+    const addTab = add.ok ? add.tabId : ''
+    const reconnectTab = reconnect.ok ? reconnect.tabId : ''
+    let addReply: AgentReply | undefined
+    void w.run(addTab, 'ask-paste').then((r) => (addReply = r))
+    await untilAsked(w.host)
+    void w.run(reconnectTab, 'ask-paste')
+    await vi.waitFor(() => expect(w.host.listPasteAsks()).toHaveLength(2))
+    expect(addReply).toBeUndefined()
+    expect(
+      w.host
+        .listPasteAsks()
+        .map((a) => a.tabId)
+        .sort()
+    ).toEqual([addTab, reconnectTab].sort())
   })
 })
 

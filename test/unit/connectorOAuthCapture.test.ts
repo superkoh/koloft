@@ -33,7 +33,8 @@ afterEach(() => {
 
 async function start(
   spec: Partial<ConnectorOAuthCaptureSpec>,
-  more: { exchangeTimeoutMs?: number; timeoutMs?: number } = {}
+  more: { exchangeTimeoutMs?: number; timeoutMs?: number } = {},
+  checkingTheKeyTakesMs = 0
 ) {
   const saved: string[] = []
   const run = await startOAuthCallbackCapture({
@@ -45,6 +46,7 @@ async function start(
     },
     openUrl: () => {},
     saveRawSecret: async (raw) => {
+      await new Promise((r) => setTimeout(r, checkingTheKeyTakesMs))
       saved.push(raw)
       return SAVED
     },
@@ -85,6 +87,26 @@ describe('the one-time localhost address a provider sends the owner back to', ()
     await reply
     expect(saved).toEqual([])
     await expect(fetch(`${run.callbackUrl}?state=${run.state}&code=c2`)).rejects.toThrow()
+  })
+
+  it('the exchange time limit covers only the code exchange: an exchange that answers just inside it, followed by a key check longer than the time left, still saves the key, tells the agent it succeeded and shows Connected', async () => {
+    const limitMs = 400
+    const exchangeAnswersAfterMs = 300
+    const { run, saved } = await start(
+      {
+        exchangeCode: async (code) => {
+          await new Promise((r) => setTimeout(r, exchangeAnswersAfterMs))
+          return { ok: true, rawSecret: `raw:${code}` }
+        }
+      },
+      { exchangeTimeoutMs: limitMs },
+      limitMs
+    )
+    const res = await fetch(`${run.callbackUrl}?state=${run.state}&code=c1`)
+    expect(res.status).toBe(200)
+    expect(await res.text()).toMatch(/<h2>Connected<\/h2>/)
+    expect(await run.promise).toEqual(SAVED)
+    expect(saved).toEqual(['raw:c1'])
   })
 
   it('the whole wait, sign-in and exchange, ends before the agent’s koloft command stops waiting, however long the connector asks to wait', async () => {
