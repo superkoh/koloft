@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
-import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
@@ -225,7 +224,6 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
-    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, assist: { backend: 'claude' } })
@@ -1335,7 +1333,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const enable = page.getByRole('switch', { name: 'Enable Antigravity', exact: true })
       await expect(enable).toBeChecked()
       await expect(page.locator('.set-row', { has: enable }).locator('.set-lab')).toContainText(
-        '1.4.0 · found'
+        '1.5.10 · found'
       )
 
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
