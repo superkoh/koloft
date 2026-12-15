@@ -539,23 +539,23 @@ export class CronRunner {
 
       if (!(await this.d.dirExists(job.workspacePath))) {
         if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
-        this.fail(job, dueAt, manual, 'the folder is missing', false, epoch)
+        this.refuse(job, dueAt, manual, 'the folder is missing', false, epoch)
         return { ok: false, reason: 'folder-missing' }
       }
 
       const backend = cronBackend(job)
       if (!backend) {
-        this.fail(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, false, epoch)
+        this.refuse(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, false, epoch)
         return { ok: false, reason: 'turned-off', why: AGENT_NO_LONGER_SUPPORTED_NOTE }
       }
       const turnedOff = this.d.turnedOff(backend)
       if (turnedOff) {
-        this.fail(job, dueAt, manual, turnedOff, false, epoch)
+        this.refuse(job, dueAt, manual, turnedOff, false, epoch)
         return { ok: false, reason: 'turned-off', why: turnedOff }
       }
       const noAccount = this.d.noUsableAccount(backend)
       if (noAccount) {
-        this.fail(job, dueAt, manual, noAccount, true, epoch)
+        this.refuse(job, dueAt, manual, noAccount, true, epoch)
         return { ok: false, reason: 'no-account', why: noAccount }
       }
 
@@ -687,29 +687,32 @@ export class CronRunner {
     epoch = this.epochOf(job.id)
   ): void {
     this.restartWait(job.id)
-    const same = manual ? undefined : this.sameRefusalAsTheNewestLine(job, note)
-    if (same) {
-      same.count = (same.count ?? 1) + 1
-      same.until = dueAt
-      this.d.store.save(this.jobs)
-      this.push()
-    } else {
-      this.writeHistory(job, { dueAt, state: 'failed', note, ...(manual ? MANUAL : {}) })
-      this.d.toast(`⏰ ${job.name} could not start: ${note}`)
-    }
+    this.writeHistory(job, { dueAt, state: 'failed', note, ...(manual ? MANUAL : {}) })
+    this.d.toast(`⏰ ${job.name} could not start: ${note}`)
     if (!manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, noAccount)
+  }
+
+  private refuse(
+    job: CronJob,
+    dueAt: number,
+    manual: boolean,
+    note: string,
+    noAccount: boolean,
+    epoch: number
+  ): void {
+    const same = manual ? undefined : this.sameRefusalAsTheNewestLine(job, note)
+    if (!same) return this.fail(job, dueAt, manual, note, noAccount, epoch)
+    this.restartWait(job.id)
+    same.count = (same.count ?? 1) + 1
+    same.until = dueAt
+    this.d.store.save(this.jobs)
+    this.push()
+    if (this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, noAccount)
   }
 
   private sameRefusalAsTheNewestLine(job: CronJob, note: string): HistoryLine | undefined {
     const newest = job.history[0]
-    if (
-      newest?.state !== 'failed' ||
-      newest.note !== note ||
-      newest.manual ||
-      newest.worktree ||
-      newest.sessionId
-    )
-      return undefined
+    if (newest?.state !== 'failed' || newest.note !== note || newest.manual) return undefined
     const ranSince = [...this.live.values()].some(
       (r) => r.jobId === job.id && r.dueAt > newest.dueAt
     )

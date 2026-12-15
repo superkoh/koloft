@@ -664,26 +664,39 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     ])
   })
 
-  it('a failed line from a run that got as far as its tab and its folder is never folded into, though the next refusal gives the same reason', async () => {
-    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
-    h.runner.start()
-    await h.tick(at(11, 0, 20))
-    h.runner.onPtyExit('tab-1')
-    const first = h.jobs[0].history[0]
-    expect(first).toMatchObject({ state: 'failed', note: 'Claude exited before it started' })
-    expect(first.worktree).toBeTruthy()
+  it('a launch that fails once Koloft tries to start the agent never folds and is never folded into: a refused launch call and a tab whose agent exits before it starts each get their own line and toast, in a git folder or not', async () => {
+    const EXITED = 'Claude exited before it started'
+    for (const git of [true, false]) {
+      const where = git ? 'git folder' : 'plain folder'
+      const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
+      h.flags.git = git
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      h.runner.onPtyExit(`tab-${h.launches.length}`)
+      h.launch.mockImplementationOnce(() => ({ ok: false }))
+      await h.tick(at(12, 0, 20))
+      h.launch.mockImplementationOnce(() => ({ ok: false }))
+      await h.tick(at(13, 0, 20))
+      await h.tick(at(14, 0, 20))
+      h.runner.onPtyExit(`tab-${h.launches.length}`)
 
-    h.launch.mockImplementationOnce(() => ({ ok: false }))
-    await h.tick(at(12, 0, 20))
-    expect(h.jobs[0].history).toEqual([
-      { dueAt: at(12, 0), state: 'failed', note: 'Claude exited before it started' },
-      first
-    ])
-    expect(first.count).toBeUndefined()
-    expect(couldNotStart(h.toasts)).toEqual([
-      '⏰ Nightly report could not start: Claude exited before it started',
-      '⏰ Nightly report could not start: Claude exited before it started'
-    ])
+      expect(
+        h.jobs[0].history.map((l) => [l.dueAt, l.state, l.note, l.count]),
+        where
+      ).toEqual([
+        [at(14, 0), 'failed', EXITED, undefined],
+        [at(13, 0), 'failed', EXITED, undefined],
+        [at(12, 0), 'failed', EXITED, undefined],
+        [at(11, 0), 'failed', EXITED, undefined]
+      ])
+      expect(
+        h.jobs[0].history.map((l) => l.worktree !== undefined),
+        where
+      ).toEqual([git, false, false, git])
+      expect(couldNotStart(h.toasts), where).toEqual(
+        Array(4).fill(`⏰ Nightly report could not start: ${EXITED}`)
+      )
+    }
   })
 })
 
@@ -3464,7 +3477,7 @@ describe('CronRunner — Inbox cards', () => {
     expect(restoredNotices).toHaveLength(1)
   })
 
-  it('a card posted after Dismiss keeps its own count through a restart, though its refusals folded into a History line older than the card', async () => {
+  it('after Dismiss the next refusal starts a new History line with its own toast, and the card it posts keeps its own count through a restart', async () => {
     const h = makeHarness([makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' } })], {
       bootTime: T0 + 6 * MIN
     })
@@ -3481,6 +3494,25 @@ describe('CronRunner — Inbox cards', () => {
     expect(beforeRestart[0].blocks).toEqual([
       { type: 'text', text: `Failed 2 times in a row: ${ACCOUNT_CHECK_REASON}.` }
     ])
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: T0 + 30 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: T0 + 40 * MIN
+      },
+      {
+        dueAt: T0 + 10 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: T0 + 20 * MIN
+      }
+    ])
+    expect(h.toasts).toEqual(
+      Array(2).fill(`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`)
+    )
 
     let restartedClock = T0 + 46 * MIN
     const restoredInbox = new Inbox(
