@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { depsState, failureNote, worktreeOf } from './worktree-deps-state.mjs'
 import { CI_CHECKS as CHECKS, runNpmScript } from './dev-checks.mjs'
+import { refuseUnquotedGlobs } from './unquoted-globs.mjs'
 
 const CHECK_TIMEOUT_MS = 100_000
 const OUTPUT_TAIL_LINES = 30
@@ -99,7 +100,9 @@ function stop(why, lines) {
 const UNTIL_INSTALLED = "until this worktree's node_modules is installed"
 
 const input = JSON.parse(fs.readFileSync(0, 'utf8'))
-const commands = commandsIn(input.tool_input?.command ?? '').map(whatItDoes)
+const command = input.tool_input?.command ?? ''
+refuseUnquotedGlobs(command)
+const commands = commandsIn(command).map(whatItDoes)
 const merges = commands.map((c) => c.merge).filter(Boolean)
 const pushes = commands.some((c) => c.push)
 if (!pushes && merges.length === 0) pass()

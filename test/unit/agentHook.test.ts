@@ -14,6 +14,7 @@ const SCRIPTS = [
   'local-verify/stamp.mjs',
   'merge-gate.mjs',
   'push-checks.mjs',
+  'unquoted-globs.mjs',
   'worktree-deps.mjs',
   'worktree-deps-state.mjs'
 ]
@@ -149,6 +150,28 @@ describe('agent-hook.mjs: Codex and Antigravity hooks run the repo checks', () =
     const agy = hook(root, 'agy', 'before-shell-command', agyRun(root, 'ls -la'), bin)
     expect([codex.status, codex.stdout, agy.status, agy.stdout]).toEqual([0, '', 0, ''])
     expect(callsIn(calls)).toEqual([])
+  })
+
+  it('stops a Codex command and denies an Antigravity one whose option has an unquoted pattern after its =, giving the quoted fix, and lets the quoted form through', () => {
+    const root = fixtureRepo()
+    const { bin } = fakeTools()
+    const unquoted = 'grep -rn foo --include=*.ts src'
+    const codex = hook(root, 'codex', 'before-shell-command', codexRun(root, unquoted), bin)
+    expect(codex.status).toBe(2)
+    expect(codex.stderr).toContain("--include='*.ts'")
+    const agy = hook(root, 'agy', 'before-shell-command', agyRun(root, unquoted), bin)
+    expect(agy.status).toBe(0)
+    const denied = JSON.parse(agy.stdout)
+    expect(denied.decision).toBe('deny')
+    expect(denied.reason).toContain("--include='*.ts'")
+    for (const command of [
+      "grep -rn foo --include='*.ts' src",
+      'git commit -m "say --include=*.ts next time"'
+    ]) {
+      const codexOk = hook(root, 'codex', 'before-shell-command', codexRun(root, command), bin)
+      const agyOk = hook(root, 'agy', 'before-shell-command', agyRun(root, command), bin)
+      expect([codexOk.status, codexOk.stdout, agyOk.status, agyOk.stdout]).toEqual([0, '', 0, ''])
+    }
   })
 
   it('lets the command through, printing nothing, when its own input cannot be read', () => {
