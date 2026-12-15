@@ -32,7 +32,7 @@ below names a tool only one agent has, use your own agent's from this table:
 | Ask the owner one question | AskUserQuestion | `request_user_input` | `ask_question` |
 | Hand a helper a search or a read | Agent, Workflow | `spawn_agent` | `invoke_subagent`, `run_workflow` |
 | Work that needs its own worktree, or that the owner watches | `koloft session new` | `koloft session new` | `koloft session new` |
-| Design and write the tests of a change | Agent, never the one writing the code | `spawn_agent`, the same | `invoke_subagent`, the same |
+| Write a change's tests | Agent | `spawn_agent` | `invoke_subagent` |
 | The Fable check of what the owner decides on | Agent, `model: 'fable'` | `koloft session new --backend claude --model fable --effort high` | the same as Codex |
 | Leave a worktree once its PR merged | ExitWorktree | not yourself: end the hand-back with "the worktree is still here — say close and I close it", then `koloft session close` as your very last step | the same as Codex |
 | Wait for background work | Monitor | wait in the foreground (`node scripts/local-verify.mjs --merge <n>`) | the same as Codex |
@@ -200,11 +200,12 @@ Working principles:
   written design rule names (V0 in `test/AGENTS.md`) is not arbitrary.
 - The agent that writes the code never designs or writes its tests. Every test case,
   new or changed, at every layer, comes from a separate agent (the table at the top)
-  whose brief is the requirement: what the owner or the issue asked for, who does
-  what and what they see. It works the cases out from that, reads the code only to
-  find where a test can reach it, and is never handed the coding agent's own list of
-  cases. When a test and the code disagree, the coding agent fixes the code or sends
-  the test back with why; it never edits the test itself.
+  briefed with the requirement — what the owner or the issue asked for, who does what
+  and what they see — never with the coding agent's list of cases. It reads the code
+  only to find where a test can reach it, and writes in the worktree, test files only.
+  A test that disagrees with the code, or that a review faults, goes back to it with
+  why: the coding agent fixes code, never a test. An agent that wrote none of the
+  code under test writes the tests itself.
 - Run only what the change can break, and say which ran and why those. Unit layer:
   `npm run test:unit:changed` picks the files by import graph. E2E layer: no tool
   picks, so the agent making the change picks the specs itself, never the owner.
@@ -316,7 +317,7 @@ Working principles:
   word for word (a Fable check's right after its advisor line):
   an Explore agent never sees this file, and agents whose brief lacked the block
   were refused 2–3 times as often. An agent
-  writes only patches or code, in a scratch folder of its own.
+  writes only patches or code, in a scratch folder of its own, the test agent aside.
 - Hand-testing on a real machine is driven one case at a time through
   your question tool (the table at the top), never as a wall of text. The steps to carry out go inside the
   question; the options are the outcomes to choose between (what passed, what broke,
