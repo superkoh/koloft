@@ -7,7 +7,7 @@ import { needsInstall, worktreeOf } from './worktree-deps-state.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const AGY_FILE_EDITS = new Set(['write_file', 'edit_file', 'write_to_file', 'replace_file_content'])
-const COULD_PUSH = /\b(push|pr)\b/
+const PUSH_CHECKS_COULD_STOP = /\b(push|pr)\b|=[*?]/
 const PATCHED_FILE = /^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm
 const AGY_NOTES_FILE = 'koloft-dev-notes.txt'
 
@@ -54,7 +54,7 @@ function shellCommand() {
 
 function beforeShellCommand() {
   const command = shellCommand()
-  if (typeof command !== 'string' || !COULD_PUSH.test(command)) return
+  if (typeof command !== 'string' || !PUSH_CHECKS_COULD_STOP.test(command)) return
   const r = runScript('push-checks.mjs', [], { cwd, tool_input: { command } })
   if (r.status === 2) {
     const reason = r.stderr.trim()

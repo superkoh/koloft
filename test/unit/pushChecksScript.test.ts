@@ -167,13 +167,36 @@ describe('push-checks PreToolUse hook', () => {
     'grep -n "git push" AGENTS.md',
     'git commit -m "then git push; done"',
     'gh pr view 12',
-    'echo git push'
+    'echo git push',
+    "grep -rn foo --include='*.ts' src",
+    'grep -rn foo --include="*.ts" src',
+    'grep -rn foo --include=\\*.ts src',
+    "grep -rn foo '--include=*.ts' src",
+    'git commit -m "say --include=*.ts next time"',
+    'cat <<EOF > notes.txt\ngrep -rn foo --include=*.ts src\nEOF',
+    'ls --color=auto',
+    'echo a=*.ts'
   ])('lets `%s` through without running anything', (command) => {
     const root = repo()
     const { bin, calls } = fakeNpm()
     expect(runHook(root, command, bin).status).toBe(0)
     expect(callsIn(calls)).toEqual([])
   })
+
+  it.each([
+    ['grep -rn foo --include=*.ts src', "--include='*.ts'"],
+    ['find . -name x | xargs grep --exclude=?.md foo', "--exclude='?.md'"],
+    ['git status && grep -rn foo --include=*.tsx src | head', "--include='*.tsx'"]
+  ])(
+    'stops `%s` before zsh finds no file for its unquoted pattern, giving the quoted %s',
+    (command, fix) => {
+      const root = repo()
+      const { bin } = fakeNpm()
+      const r = runHook(root, command, bin)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain(fix)
+    }
+  )
 
   it('stops the push when format:check finds unformatted files, naming the check and `npm run format`', () => {
     const root = repo()
