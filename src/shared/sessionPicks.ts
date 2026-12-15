@@ -197,32 +197,49 @@ function runsOnAsked(
   return { model: ran.model, fellBack: ran.fellBack || wanted !== named }
 }
 
-export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
-  !!model &&
-  listsModels(backend) &&
-  (familyModelOf(backend, model) ||
-    onceOnEveryAccount(backend, model) ||
-    !!familyOfAModelSomeAccountsLack(backend, model))
+const checkedEvenUnread = (backend: BackendId, model: string): boolean =>
+  familyModelOf(backend, model) ||
+  onceOnEveryAccount(backend, model) ||
+  !!familyOfAModelSomeAccountsLack(backend, model)
+
+export const needsTheAccountsModels = (
+  backend: BackendId,
+  model: string | undefined,
+  fromTheOwner: boolean
+): boolean => !!model && listsModels(backend) && (fromTheOwner || checkedEvenUnread(backend, model))
+
+// AGY§21
+const levelInTheId = (backend: BackendId, id: string): CronEffort | undefined => {
+  const [only, ...more] = effortsFor(backend, id)
+  return only && !more.length && id.endsWith(`-${only}`) ? only : undefined
+}
 
 export function resolveOwnPick(
   backend: BackendId,
   asked: OwnPick,
-  listed: ListedModel[] | undefined
+  listed: ListedModel[] | undefined,
+  fromTheOwner: boolean
 ): OwnPickResolved {
   const named = asked.model
-  if (!named || !needsTheAccountsModels(backend, named))
-    return { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
+  const asItIs = { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
+  if (!named || !needsTheAccountsModels(backend, named, fromTheOwner)) return asItIs
+  const level = levelInTheId(backend, named)
+  const id = level ? named.slice(0, -level.length - 1) : named
+  const wanted = level ?? asked.effort
   const read = !!listed?.length
+  if (!read && !checkedEvenUnread(backend, id)) return asItIs
   const models = read ? listed! : lastKnown(backend)
-  const { model, fellBack } = runsOnAsked(backend, named, models, familyOfAModelSomeAccountsLack)
-  if (!model) {
-    const pick = ownPickOf(undefined, takenEffort(backend, undefined, asked.effort)) ?? {}
+  const ran = runsOnAsked(backend, id, models, familyItEndsIn)
+  if (!ran.model) {
+    const pick = ownPickOf(undefined, takenEffort(backend, undefined, wanted)) ?? {}
     return { pick, note: runsInstead(read, named, `${BACKEND_LABEL[backend]}'s own model`) }
   }
-  const effort = effortOn(model, asked.effort, fellBack)
-  const pick = ownPickOf(model.id, effort) ?? {}
-  if (!fellBack) return { pick }
-  return { pick, note: runsInstead(read, named, onModelAt(model.id, effort, asked.effort)) }
+  const taken = effortOn(ran.model, wanted, ran.fellBack)
+  const effort = taken ?? (level && highestTakenUpTo(level, ran.model))
+  const pick = ownPickOf(ran.model.id, effort) ?? {}
+  if (!ran.fellBack && effort === taken)
+    return level || !checkedEvenUnread(backend, id) ? asItIs : { pick }
+  return { pick, note: runsInstead(read, named, onModelAt(ran.model.id, effort, wanted)) }
 }
 
 export type ResolvedPick = { ok: true; pick: Pick; note?: string } | { ok: false; error: string }

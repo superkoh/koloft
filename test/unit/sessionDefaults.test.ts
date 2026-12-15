@@ -40,9 +40,10 @@ describe('which launches take the workspace’s own model and thinking', () => {
 
 describe('the model and thinking a session the owner starts runs on', () => {
   it('starts Claude on fable even with no fable allowance left: the owner picked it', () => {
-    expect(resolveOwnPick('claude', { model: 'fable', effort: 'high' }, undefined)).toEqual({
+    expect(resolveOwnPick('claude', { model: 'fable', effort: 'high' }, undefined, true)).toEqual({
       pick: { model: 'fable', effort: 'high' }
     })
+    expect(needsTheAccountsModels('claude', 'fable', true)).toBe(false)
   })
 
   it('turns a Codex or Antigravity family into the newest model of it the account lists', () => {
@@ -50,22 +51,22 @@ describe('the model and thinking a session the owner starts runs on', () => {
       { id: 'gpt-6-sol', efforts: LMH },
       { id: 'gpt-6.1-sol', efforts: LMH }
     ]
-    expect(resolveOwnPick('codex', { model: 'sol', effort: 'low' }, listed)).toEqual({
+    expect(resolveOwnPick('codex', { model: 'sol', effort: 'low' }, listed, true)).toEqual({
       pick: { model: 'gpt-6.1-sol', effort: 'low' }
     })
   })
 
   it('drops a thinking level the model does not take and starts anyway', () => {
     const listed = [{ id: 'gemini-4-hydrogen', efforts: ['low', 'high'] as CronEffort[] }]
-    expect(resolveOwnPick('agy', { model: 'hydrogen', effort: 'medium' }, listed)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'hydrogen', effort: 'medium' }, listed, true)).toEqual({
       pick: { model: 'gemini-4-hydrogen' }
     })
-    expect(resolveOwnPick('agy', { effort: 'medium' }, undefined)).toEqual({ pick: {} })
+    expect(resolveOwnPick('agy', { effort: 'medium' }, undefined, true)).toEqual({ pick: {} })
   })
 
   it('starts Carbon on Hydrogen when the account has neither Carbon nor Neon, and says so', () => {
     const listed = [{ id: 'gemini-4-hydrogen', efforts: LMH }]
-    expect(resolveOwnPick('agy', { model: 'carbon', effort: 'high' }, listed)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'carbon', effort: 'high' }, listed, true)).toEqual({
       pick: { model: 'gemini-4-hydrogen', effort: 'high' },
       note: 'This account has no carbon model, so it runs on gemini-4-hydrogen.'
     })
@@ -73,11 +74,11 @@ describe('the model and thinking a session the owner starts runs on', () => {
 
   it('starts Neon on Hydrogen when the account has no Neon, at Hydrogen’s highest level when it lacks the one asked, and says so', () => {
     const hydrogenOnly = [{ id: 'gemini-4-hydrogen', efforts: LMH }]
-    expect(resolveOwnPick('agy', { model: 'neon', effort: 'medium' }, hydrogenOnly)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'neon', effort: 'medium' }, hydrogenOnly, true)).toEqual({
       pick: { model: 'gemini-4-hydrogen', effort: 'medium' },
       note: 'This account has no neon model, so it runs on gemini-4-hydrogen.'
     })
-    expect(resolveOwnPick('agy', { model: 'neon', effort: 'xhigh' }, hydrogenOnly)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'neon', effort: 'xhigh' }, hydrogenOnly, true)).toEqual({
       pick: { model: 'gemini-4-hydrogen', effort: 'high' },
       note: 'This account has no neon model, so it runs on gemini-4-hydrogen at high.'
     })
@@ -85,13 +86,13 @@ describe('the model and thinking a session the owner starts runs on', () => {
       { id: 'gemini-4-neon', efforts: [...LMH, 'xhigh'] as CronEffort[] },
       ...hydrogenOnly
     ]
-    expect(resolveOwnPick('agy', { model: 'neon', effort: 'xhigh' }, both)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'neon', effort: 'xhigh' }, both, true)).toEqual({
       pick: { model: 'gemini-4-neon', effort: 'xhigh' }
     })
   })
 
   it('starts Neon on Hydrogen when the account’s models cannot be read, as not every account has Neon', () => {
-    expect(resolveOwnPick('agy', { model: 'neon', effort: 'medium' }, undefined)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'neon', effort: 'medium' }, undefined, true)).toEqual({
       pick: { model: 'gemini-4-hydrogen', effort: 'medium' },
       note: "Koloft could not read this account's models, so it runs on gemini-4-hydrogen."
     })
@@ -108,7 +109,7 @@ describe('the model and thinking a session the owner starts runs on', () => {
       'gemini-3.8-flash',
       'gemini-3.1-pro'
     ])
-      expect(resolveOwnPick('agy', { model, effort: 'low' }, signedIn)).toEqual({
+      expect(resolveOwnPick('agy', { model, effort: 'low' }, signedIn, true)).toEqual({
         pick: { model: 'gemini-4-hydrogen', effort: 'low' },
         note: `This account has no ${model} model, so it runs on gemini-4-hydrogen.`
       })
@@ -124,17 +125,133 @@ describe('the model and thinking a session the owner starts runs on', () => {
       note: 'This account has no flash model, so it runs on gemini-4-hydrogen.'
     })
     const apiKey = [...signedIn, { id: 'gemini-3.8-flash', efforts: LMH }]
-    expect(resolveOwnPick('agy', { model: 'flash', effort: 'low' }, apiKey)).toEqual({
+    expect(resolveOwnPick('agy', { model: 'flash', effort: 'low' }, apiKey, true)).toEqual({
       pick: { model: 'gemini-3.8-flash', effort: 'low' }
     })
-    expect(resolveOwnPick('codex', { model: 'mistral' }, [])).toEqual({
+    expect(resolveOwnPick('codex', { model: 'mistral' }, [], true)).toEqual({
       pick: { model: 'mistral' }
     })
   })
 
-  it('passes a full model name the owner typed straight through', () => {
-    expect(resolveOwnPick('codex', { model: 'gpt-7-nova' }, [])).toEqual({
-      pick: { model: 'gpt-7-nova' }
+  it('passes a full model name the owner typed straight through while the account’s models cannot be read', () => {
+    for (const listed of [[], undefined])
+      expect(resolveOwnPick('codex', { model: 'gpt-7-nova' }, listed, true)).toEqual({
+        pick: { model: 'gpt-7-nova' }
+      })
+    for (const listed of [[], undefined])
+      expect(
+        resolveOwnPick('codex', { model: 'gpt-6-astra', effort: 'high' }, listed, true)
+      ).toEqual({ pick: { model: 'gpt-6-astra', effort: 'high' } })
+  })
+
+  describe('a full model id the owner saved, checked against the models the account lists', () => {
+    const SOL = { id: 'gpt-6.1-sol', efforts: LMH }
+    const NEWER_SOL = { id: 'gpt-6.2-sol', efforts: LMH }
+    const LUNA = { id: 'gpt-6-luna', efforts: LMH }
+
+    it('runs a Codex model the account lacks on the newest model of its family, and says so', () => {
+      const astra = { id: 'gpt-6.3-astra', efforts: LMH }
+      expect(
+        resolveOwnPick('codex', { model: 'gpt-6-astra', effort: 'high' }, [SOL, astra, LUNA], true)
+      ).toEqual({
+        pick: { model: 'gpt-6.3-astra', effort: 'high' },
+        note: 'This account has no gpt-6-astra model, so it runs on gpt-6.3-astra.'
+      })
+    })
+
+    it('runs a Codex model on the newest Sol when the account lacks its whole family, as an Astra family pick does, and says so', () => {
+      expect(needsTheAccountsModels('codex', 'gpt-6-astra', true)).toBe(true)
+      expect(
+        resolveOwnPick(
+          'codex',
+          { model: 'gpt-6-astra', effort: 'high' },
+          [SOL, NEWER_SOL, LUNA],
+          true
+        )
+      ).toEqual({
+        pick: { model: 'gpt-6.2-sol', effort: 'high' },
+        note: 'This account has no gpt-6-astra model, so it runs on gpt-6.2-sol.'
+      })
+    })
+
+    it('launches a Codex model the account lists as it is, its thinking level too, with no note', () => {
+      const astra = { id: 'gpt-6-astra', efforts: LMH }
+      for (const effort of ['medium', 'max'] as const)
+        expect(
+          resolveOwnPick('codex', { model: 'gpt-6-astra', effort }, [SOL, astra, LUNA], true)
+        ).toEqual({ pick: { model: 'gpt-6-astra', effort } })
+    })
+
+    it('never cuts a Codex model id that ends in a thinking level word, as Codex’s table gives no id only that one level', () => {
+      const endsInHigh = { id: 'gpt-6-luna-high', efforts: LMH }
+      expect(
+        resolveOwnPick('codex', { model: 'gpt-6-luna-high', effort: 'low' }, [endsInHigh], true)
+      ).toEqual({ pick: { model: 'gpt-6-luna-high', effort: 'low' } })
+    })
+
+    // AGY§21
+    describe('an Antigravity id that carries its thinking level', () => {
+      const CARBON = { id: 'gemini-4-carbon', efforts: LMH }
+      const NEON = { id: 'gemini-4-neon', efforts: [...LMH, 'xhigh'] as CronEffort[] }
+      const HYDROGEN = { id: 'gemini-4-hydrogen', efforts: LMH }
+
+      it('launches as it is on an account whose model takes that level, the level in the id winning over a separate one', () => {
+        for (const effort of [undefined, 'low'] as const)
+          expect(
+            resolveOwnPick(
+              'agy',
+              { model: 'gemini-4-carbon-high', ...(effort && { effort }) },
+              [CARBON, NEON, HYDROGEN],
+              true
+            )
+          ).toEqual({ pick: { model: 'gemini-4-carbon-high' } })
+      })
+
+      it('runs on the fallback model at the level in the id when the account lacks the model, and says so', () => {
+        expect(
+          resolveOwnPick(
+            'agy',
+            { model: 'gemini-4-carbon-high', effort: 'low' },
+            [NEON, HYDROGEN],
+            true
+          )
+        ).toEqual({
+          pick: { model: 'gemini-4-neon', effort: 'high' },
+          note: 'This account has no gemini-4-carbon-high model, so it runs on gemini-4-neon.'
+        })
+      })
+
+      it('steps the level down to the highest the fallback model takes, and says which', () => {
+        expect(resolveOwnPick('agy', { model: 'gemini-4-neon-xhigh' }, [HYDROGEN], true)).toEqual({
+          pick: { model: 'gemini-4-hydrogen', effort: 'high' },
+          note: 'This account has no gemini-4-neon-xhigh model, so it runs on gemini-4-hydrogen at high.'
+        })
+      })
+
+      it('runs on the model itself at the highest level it takes when it does not take the one in the id, and says so', () => {
+        expect(
+          resolveOwnPick('agy', { model: 'gemini-4-carbon-xhigh' }, [CARBON, NEON, HYDROGEN], true)
+        ).toEqual({
+          pick: { model: 'gemini-4-carbon', effort: 'high' },
+          note: 'This account has no gemini-4-carbon-xhigh model, so it runs on gemini-4-carbon at high.'
+        })
+      })
+    })
+
+    it('leaves a model from Assist’s own table unchecked and waits for no list, so Assist’s own rerun can fall back, while the same model the owner set is checked', () => {
+      const lunaOnly = [LUNA]
+      const withNewerSol = [NEWER_SOL, LUNA]
+      expect(needsTheAccountsModels('codex', 'gpt-6.1-sol', false)).toBe(false)
+      expect(
+        resolveOwnPick('codex', { model: 'gpt-6.1-sol', effort: 'low' }, lunaOnly, false)
+      ).toEqual({ pick: { model: 'gpt-6.1-sol', effort: 'low' } })
+      expect(needsTheAccountsModels('codex', 'gpt-6.1-sol', true)).toBe(true)
+      expect(
+        resolveOwnPick('codex', { model: 'gpt-6.1-sol', effort: 'low' }, withNewerSol, true)
+      ).toEqual({
+        pick: { model: 'gpt-6.2-sol', effort: 'low' },
+        note: 'This account has no gpt-6.1-sol model, so it runs on gpt-6.2-sol.'
+      })
     })
   })
 
@@ -145,28 +262,31 @@ describe('the model and thinking a session the owner starts runs on', () => {
 
     it('runs on that model when the account lists it', () => {
       expect(
-        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'medium' }, [
-          CARBON,
-          NEON,
-          HYDROGEN
-        ])
+        resolveOwnPick(
+          'agy',
+          { model: 'gemini-4-carbon', effort: 'medium' },
+          [CARBON, NEON, HYDROGEN],
+          true
+        )
       ).toEqual({ pick: { model: 'gemini-4-carbon', effort: 'medium' } })
     })
 
     it('runs Carbon on Neon, then Hydrogen, and Neon on Hydrogen, when the account lacks it, and says so', () => {
       expect(
-        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'high' }, [NEON, HYDROGEN])
+        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'high' }, [NEON, HYDROGEN], true)
       ).toEqual({
         pick: { model: 'gemini-4-neon', effort: 'high' },
         note: 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
       })
       expect(
-        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'high' }, [HYDROGEN])
+        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'high' }, [HYDROGEN], true)
       ).toEqual({
         pick: { model: 'gemini-4-hydrogen', effort: 'high' },
         note: 'This account has no gemini-4-carbon model, so it runs on gemini-4-hydrogen.'
       })
-      expect(resolveOwnPick('agy', { model: 'gemini-4-neon', effort: 'low' }, [HYDROGEN])).toEqual({
+      expect(
+        resolveOwnPick('agy', { model: 'gemini-4-neon', effort: 'low' }, [HYDROGEN], true)
+      ).toEqual({
         pick: { model: 'gemini-4-hydrogen', effort: 'low' },
         note: 'This account has no gemini-4-neon model, so it runs on gemini-4-hydrogen.'
       })
@@ -174,7 +294,9 @@ describe('the model and thinking a session the owner starts runs on', () => {
 
     it('says so too when the account only has a newer model of that family', () => {
       const newer = { id: 'gemini-4.1-carbon', efforts: LMH }
-      expect(resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'low' }, [newer])).toEqual({
+      expect(
+        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'low' }, [newer], true)
+      ).toEqual({
         pick: { model: 'gemini-4.1-carbon', effort: 'low' },
         note: 'This account has no gemini-4-carbon model, so it runs on gemini-4.1-carbon.'
       })
@@ -182,7 +304,7 @@ describe('the model and thinking a session the owner starts runs on', () => {
 
     it('runs on Hydrogen when the account’s models cannot be read, never on the Carbon or Neon it could not see', () => {
       for (const model of ['gemini-4-carbon', 'gemini-4-neon'])
-        expect(resolveOwnPick('agy', { model, effort: 'medium' }, undefined)).toEqual({
+        expect(resolveOwnPick('agy', { model, effort: 'medium' }, undefined, true)).toEqual({
           pick: { model: 'gemini-4-hydrogen', effort: 'medium' },
           note: "Koloft could not read this account's models, so it runs on gemini-4-hydrogen."
         })
@@ -190,22 +312,28 @@ describe('the model and thinking a session the owner starts runs on', () => {
 
     it('starts the model it falls back to at the highest thinking level it takes, and says which', () => {
       expect(
-        resolveOwnPick('agy', { model: 'gemini-4-neon', effort: 'xhigh' }, [HYDROGEN])
+        resolveOwnPick('agy', { model: 'gemini-4-neon', effort: 'xhigh' }, [HYDROGEN], true)
       ).toEqual({
         pick: { model: 'gemini-4-hydrogen', effort: 'high' },
         note: 'This account has no gemini-4-neon model, so it runs on gemini-4-hydrogen at high.'
       })
     })
 
-    it('leaves a button every account has, and so needs no list, as it is', () => {
-      expect(needsTheAccountsModels('agy', 'gemini-4-carbon')).toBe(true)
-      expect(needsTheAccountsModels('agy', 'gemini-4-hydrogen')).toBe(false)
-      expect(needsTheAccountsModels('codex', 'gpt-6-astra')).toBe(false)
-      expect(resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, [NEON])).toEqual(
-        {
-          pick: { model: 'gemini-4-hydrogen', effort: 'high' }
-        }
-      )
+    it('leaves a model of Assist’s own table that every account has as it is, waiting for no list, and checks one not every account has', () => {
+      expect(needsTheAccountsModels('agy', 'gemini-4-carbon', false)).toBe(true)
+      expect(needsTheAccountsModels('agy', 'gemini-4-hydrogen', false)).toBe(false)
+      expect(needsTheAccountsModels('codex', 'gpt-6-astra', false)).toBe(false)
+      expect(
+        resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, [NEON], false)
+      ).toEqual({
+        pick: { model: 'gemini-4-hydrogen', effort: 'high' }
+      })
+      expect(
+        resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'high' }, [NEON, HYDROGEN], false)
+      ).toEqual({
+        pick: { model: 'gemini-4-neon', effort: 'high' },
+        note: 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
+      })
     })
   })
 

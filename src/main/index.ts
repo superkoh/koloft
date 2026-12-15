@@ -59,7 +59,12 @@ import {
   type OwnPickResolved
 } from '@shared/sessionPicks'
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
-import { assistBackendsFor, assistLaunchOn, assistRowBackend } from '@shared/assistPicks'
+import {
+  assistBackendsFor,
+  assistLaunchOn,
+  assistRowBackend,
+  type AssistLaunch
+} from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
 import {
   flushPendingNudges,
@@ -1796,7 +1801,12 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
   if (notOnPreferred) logWhyButlerIsNotOn(preferred, inputs, notOnPreferred)
   if ('error' in choice) return choice
   const asked = assistLaunchOn('butler', choice.backend, settings)
-  const { pick, note } = await ownPick(choice.backend, asked, modelsAssistGoesBy)
+  const { pick, note } = await ownPick(
+    choice.backend,
+    asked,
+    !asked.modelFromTheTable,
+    modelsAssistGoesBy
+  )
   const { model, effort } = pick
   return {
     ...choice,
@@ -1960,16 +1970,19 @@ const saveEveryWorkspaceVersions = (everyWorkspaceInstructions: InstructionsVers
 async function ownPick(
   backend: BackendId,
   asked: OwnPick,
+  fromTheOwner = true,
   models: (backend: BackendId) => Promise<ListedModel[] | undefined> = listedModels
 ): Promise<OwnPickResolved> {
-  const listed = needsTheAccountsModels(backend, asked.model) ? await models(backend) : undefined
-  return resolveOwnPick(backend, asked, listed)
+  const listed = needsTheAccountsModels(backend, asked.model, fromTheOwner)
+    ? await models(backend)
+    : undefined
+  return resolveOwnPick(backend, asked, listed, fromTheOwner)
 }
 
 const assistNotesSaid = new Set<string>()
 
-async function assistJobPick(backend: BackendId, asked: OwnPick): Promise<OwnPick> {
-  const { pick, note } = await ownPick(backend, asked, modelsAssistGoesBy)
+async function assistJobPick(backend: BackendId, asked: AssistLaunch): Promise<OwnPick> {
+  const { pick, note } = await ownPick(backend, asked, !asked.modelFromTheTable, modelsAssistGoesBy)
   if (note && !assistNotesSaid.has(note)) {
     assistNotesSaid.add(note)
     sendToRenderer(CH.toast.show, `Koloft Assist: ${note}`)

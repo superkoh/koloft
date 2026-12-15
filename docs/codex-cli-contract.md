@@ -2647,7 +2647,8 @@ retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex
 asked nothing. Homes with `gpt-6.2-sol`, `gpt-5.5` or no model showed none. The words
 come from the server (no line of either binary holds "retires on"). Koloft does not
 answer it. Koloft passes `-m gpt-5.6-sol` only when a task or a saved pick names it (a
-full id the account does not list is launched unchecked, issue #3187); whether a launch
+saved full id the account's read list lacks runs on the newest model of its family
+instead, with a note; read from the code, not run); whether a launch
 with a first prompt waits behind the question, as behind the "Meet GPT-6 Sol" notice
 (§17), is inferred, not checked.
 

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import os from 'node:os'
 import type { BackendId } from '@shared/types'
-import { assistBackendsFor, assistLaunchOn } from '@shared/assistPicks'
+import { assistBackendsFor, assistLaunchOn, type AssistLaunch } from '@shared/assistPicks'
 import { EVERY_ACCOUNT_TAKES, type Assist, type ModelAndEffort } from '@core/assistModels'
 import { takenEffort } from '@shared/cronModels'
 import { envMs } from '@core/agent/sessionRuntime'
@@ -17,7 +17,7 @@ export interface AssistDeps {
   enabled(backend: BackendId): boolean
   target(backend: BackendId, model: string | undefined): Promise<OneShotTarget | null>
   oneShot(backend: BackendId): AgentOneShot | undefined
-  onThisAccount(backend: BackendId, asked: ModelAndEffort): Promise<ModelAndEffort>
+  onThisAccount(backend: BackendId, asked: AssistLaunch): Promise<ModelAndEffort>
 }
 
 type OneRun = (signal: AbortSignal | undefined, timeoutMs: number) => Promise<string | null>
