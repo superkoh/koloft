@@ -968,6 +968,7 @@ function waitsOnTheOwnerNow(tabId: string): boolean {
     asksForASecret(tabId) ||
     !!instructionAsks?.asking(tabId) ||
     !!connectorWriteAsks?.asking(tabId) ||
+    !!connectorSetupHost?.keyAskOf(tabId) ||
     tabsWithAPageWaiting.has(tabId)
   )
 }
@@ -978,7 +979,10 @@ function followItsAsk(tabId: string): void {
     true,
     {
       ...attentionSubjectOf(tabId),
-      asked: askingOf(tabId) ?? connectorWriteAsks?.summaryOf(tabId),
+      asked:
+        askingOf(tabId) ??
+        connectorWriteAsks?.summaryOf(tabId) ??
+        connectorSetupHost?.keyAskOf(tabId),
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
@@ -1008,6 +1012,7 @@ function sleepsWithItsQuestion(tabId: string): boolean {
     !asksForASecret(tabId) &&
     !instructionAsks?.asking(tabId) &&
     !connectorWriteAsks?.asking(tabId) &&
+    !connectorSetupHost?.keyAskOf(tabId) &&
     !tabsWithAPageWaiting.has(tabId)
   )
 }
@@ -3275,7 +3280,9 @@ app.whenReady().then(() => {
     onAccountsChanged: () => setupInbox.notifyChanged(),
     onSetupSessionsChanged: (sessions) => sendToRenderer(CH.connectors.setupSessions, sessions),
     onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
+    owner: ownerWaits,
     pickBackend: pickBackendForSetup,
+    showTab: (tabId) => pushToSessions.activateTab(tabId),
     allocateTabId: () => ptyMgr.nextId(),
     launchSetupTab: async ({ tabId: reservedTabId, backend, title, firstPrompt }) => {
       const cwd = path.join(userData, 'conductors', 'connector-setup')

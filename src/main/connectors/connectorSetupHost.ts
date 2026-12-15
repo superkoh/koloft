@@ -29,6 +29,7 @@ import {
   type ConnectorSetupStartResult,
   type GuestPage
 } from '@core/connector'
+import type { OwnerWaits } from '@core/ownerWaits'
 import type { BackendId } from '@shared/types'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
@@ -38,6 +39,8 @@ import type { PickSetupBackendResult } from './pickSetupBackend'
 
 const CALLER_CHECK_MS = 2_000
 export const CONNECTOR_VERIFY_TIMEOUT_MS = 30_000
+export const connectorKeyAskSummary = (connectorName: string): string =>
+  `${connectorName}: paste the key in the box on Koloft's window on the Mac. Never send it in a reply.`
 const SETUP_USAGE =
   'koloft: usage: koloft connector-setup status | capture | reload | oauth | ask-paste | done'
 
@@ -49,7 +52,9 @@ export interface ConnectorSetupHostDeps {
   onAccountsChanged(): void
   onSetupSessionsChanged(sessions: ConnectorSetupMeta[]): void
   onPasteAsksChanged(asks: ConnectorPasteAskView[]): void
+  owner: OwnerWaits
   pickBackend(): Promise<PickSetupBackendResult>
+  showTab(tabId: string): void
   allocateTabId(): string
   launchSetupTab(input: {
     tabId: string
@@ -99,6 +104,13 @@ export class ConnectorSetupHost {
     return this.sessions.has(tabId)
   }
 
+  keyAskOf(tabId: string): string | undefined {
+    for (const pending of this.pasteAsks.values()) {
+      if (pending.view.tabId === tabId) return connectorKeyAskSummary(pending.view.connectorName)
+    }
+    return undefined
+  }
+
   private emitSetupSessions(): void {
     this.deps.onSetupSessionsChanged(this.listSetupSessions())
   }
@@ -117,6 +129,7 @@ export class ConnectorSetupHost {
     if (pending.timer) clearTimeout(pending.timer)
     if (pending.poll) clearInterval(pending.poll)
     this.emitPasteAsks()
+    this.deps.owner.ownerAnswered(pending.view.tabId)
     pending.resolve(outcome)
   }
 
@@ -186,6 +199,18 @@ export class ConnectorSetupHost {
       if (!targetAccount || targetAccount.connectorId !== def.id) {
         return { ok: false, code: 'not-found', error: 'That account no longer exists.' }
       }
+    }
+
+    const stillOpen = [...this.sessions.values()].find(
+      (s) =>
+        !s.completed &&
+        s.connectorId === def.id &&
+        s.mode === input.mode &&
+        s.targetAccountId === targetAccount?.id
+    )
+    if (stillOpen) {
+      this.deps.showTab(stillOpen.tabId)
+      return { ok: true, tabId: stillOpen.tabId }
     }
 
     const picked = await this.deps.pickBackend()
@@ -614,6 +639,7 @@ export class ConnectorSetupHost {
       )
       this.pasteAsks.set(askId, { view, submitting: false, resolve, timer, poll })
       this.emitPasteAsks()
+      this.deps.owner.waitsOnTheOwner(tabId)
     })
     if (!outcome.saved) {
       return refused(`koloft: ${outcome.reason}`)

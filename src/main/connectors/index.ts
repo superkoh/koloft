@@ -41,6 +41,7 @@ export {
 } from './oauthCallbackCapture'
 export {
   CONNECTOR_VERIFY_TIMEOUT_MS,
+  connectorKeyAskSummary,
   ConnectorSetupHost,
   type ConnectorSetupHostDeps
 } from './connectorSetupHost'
