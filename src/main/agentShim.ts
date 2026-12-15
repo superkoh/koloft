@@ -1,19 +1,25 @@
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
-import { AGENT_GUIDE } from '@shared/agentGuide'
+import { agentGuide } from '@shared/agentGuide'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
 import { GIT_TIMEOUT_MS } from './gitStatus'
 import { NEWID_FN, NO_REPLY_ENV } from './openShimScript'
 import { REMOTE_HOOK_DIR } from './remote/paths'
-import { SECRET_VERB, SUDO_SHIM_FILES, writeSudoShims } from './sudoShim'
-import { A_TAKEN_ANSWER_SHOWS_WITHIN_MS } from './discord/dialog'
+import { TAB_PASS_ENV } from './tabPass'
+import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
+import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
+import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
+import type { PluginManifest } from '@core/plugin'
+import { PLUGINS } from '@plugins/list'
+import { runtimePluginsWithTestConnector } from './connectors/testConnector'
 
-export const AGENT_SHIM_WAITS_MS = 10_000
+export type WriteSudoShims = (shimDir: string) => void
+
+const PASS_FIELD = `\\"pass\\":\\"$(jstr "$${TAB_PASS_ENV}")\\",`
 const SHIM_POLL_MS = 50
-const COULD_NOT_REACH_KOLOFT = 'koloft: could not reach Koloft.'
 
 const HEAD = `#!/usr/bin/env bash
 : koloft agent shim
@@ -33,12 +39,43 @@ const REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS = 250
 
 export const OWNER_TYPES_A_SECRET_WITHIN_MS = 9 * 60_000
 const SECRET_REPLY_OUTLIVES_THE_ASK_MS = 60_000
+const CONNECTOR_WAIT_REPLY_GRACE_MS = 60_000
+const SAFE_SHIM_VERB = /^[a-z0-9-]+$/
 const PAGE_PICTURES_REACH_DISCORD_WITHIN_MS = 10 * 60_000
 const GIT_LISTS_AND_ADDS_THE_WORKTREE_WITHIN_MS = 2 * GIT_TIMEOUT_MS
 const ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS =
   ASSIST_ANSWERS_WITHIN_MS + GIT_LISTS_AND_ADDS_THE_WORKTREE_WITHIN_MS
 
-const body = (waitsMs: number, pollMs = SHIM_POLL_MS, afterWrite = ''): string => `
+export function verbsWaitingForOwner(plugins: readonly PluginManifest[] = PLUGINS): string[] {
+  const seen = new Set<string>()
+  const verbs: string[] = []
+  for (const plugin of plugins) {
+    for (const command of plugin.commands ?? []) {
+      if (command.waitsForOwner !== true) continue
+      if (!SAFE_SHIM_VERB.test(command.verb)) {
+        throw new Error(`Unsafe verb "${command.verb}" in waitsForOwner command.`)
+      }
+      if (!seen.has(command.verb)) {
+        seen.add(command.verb)
+        verbs.push(command.verb)
+      }
+    }
+  }
+  return verbs
+}
+
+function waitsForOwnerBranch(pollMs: number, verbs: readonly string[]): string {
+  if (verbs.length === 0) return ''
+  const limit = Math.ceil((CONNECTOR_WRITE_ASK_WAIT_MS + CONNECTOR_WAIT_REPLY_GRACE_MS) / pollMs)
+  return `case "$1" in ${verbs.join('|')}) limit=${limit} ;; esac\n`
+}
+
+const body = (
+  waitsMs: number,
+  pollMs = SHIM_POLL_MS,
+  afterWrite = '',
+  waitVerbs: readonly string[] = []
+): string => `
 ${NEWID_FN}
 id="$(newid)"
 [ -n "$id" ] || id="$$-$(date +%s)"
@@ -56,11 +93,11 @@ if ! printf '{%s"argv":[%s],"cwd":"%s","pid":%s}\\n' "$tabfield" "$args" "$(jstr
 fi
 ${afterWrite}waits=0
 limit=${waitsMs / pollMs}
-[ "$1" = ${SECRET_VERB} ] && limit=${(OWNER_TYPES_A_SECRET_WITHIN_MS + SECRET_REPLY_OUTLIVES_THE_ASK_MS) / pollMs}
+{ [ "$1" = ${SECRET_VERB} ] || { [ "$1" = page ] && [ "$2" = tap ]; } || { [ "$1" = instructions ] && { [ "$2" = add ] || [ "$2" = set ]; }; }; } && limit=${(OWNER_TYPES_A_SECRET_WITHIN_MS + SECRET_REPLY_OUTLIVES_THE_ASK_MS) / pollMs}
 [ "$1" = discord ] && [ "$2" = shot ] && limit=${PAGE_PICTURES_REACH_DISCORD_WITHIN_MS / pollMs}
-[ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_TAKEN_ANSWER_SHOWS_WITHIN_MS) / pollMs}
+[ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = new ] && limit=${Math.ceil(ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS / pollMs)}
-while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
+${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
   echo "koloft: Koloft did not answer." >&2
@@ -77,17 +114,27 @@ fi
 exit "$code"
 `
 
-export const CLAUDE_AGENT_SHIM = `${HEAD}
+export function buildSharedFolderAgentShim(
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
+): string {
+  return `${HEAD}
 if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || [ -z "$KOLOFT_PID" ] || ! kill -0 "$KOLOFT_PID" 2>/dev/null; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
   exit 1
 fi
 dir="$KOLOFT_AGENT_DIR"
-tabfield="\\"tabId\\":\\"$(jstr "$KOLOFT_TAB_ID")\\","
+tabfield="\\"tabId\\":\\"$(jstr "$KOLOFT_TAB_ID")\\",${PASS_FIELD}"
 unwritable="${COULD_NOT_REACH_KOLOFT}"
-${body(AGENT_SHIM_WAITS_MS)}`
+${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins))}`
+}
 
-export const REMOTE_AGENT_SHIM = `${HEAD}
+export const SHARED_FOLDER_AGENT_SHIM = buildSharedFolderAgentShim()
+
+// ADR-0052
+export function buildRemoteAgentShim(
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
+): string {
+  return `${HEAD}
 if [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session." >&2
   exit 1
@@ -95,20 +142,39 @@ fi
 dir="${REMOTE_HOOK_DIR}"
 mkdir -p "$dir" 2>/dev/null
 tm=""
-[ -n "$TMUX" ] && tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-tabfield="\\"tabId\\":\\"$(jstr "$KOLOFT_TAB_ID")\\",\\"tmux\\":\\"$(jstr "$tm")\\","
+if [ -n "$TMUX" ]; then
+  panes="$(tmux list-panes -a -F '#{pane_pid} #{session_name}' 2>/dev/null)"
+  p=$$
+  while [ -z "$tm" ] && [ "\${p:-0}" -gt 1 ]; do
+    tm="$(printf '%s\\n' "$panes" | awk -v p="$p" '$1 == p { print $2; exit }')"
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  [ -n "$tm" ] && for v in KOLOFT_TAB_ID ${TAB_PASS_ENV}; do
+    kv="$(tmux show-environment -t "$tm" "$v" 2>/dev/null)"
+    case "$kv" in "$v="*) export "$kv" ;; esac
+  done
+fi
+tabfield="\\"tabId\\":\\"$(jstr "$KOLOFT_TAB_ID")\\",\\"tmux\\":\\"$(jstr "$tm")\\",${PASS_FIELD}"
 [ -n "$${NO_REPLY_ENV}" ] && tabfield="$tabfield\\"reply\\":false,"
 unwritable="${COULD_NOT_REACH_KOLOFT}"
 ${body(
   REMOTE_AGENT_SHIM_WAITS_MS,
   REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS,
-  `[ -n "$${NO_REPLY_ENV}" ] && { trap - EXIT; exit 0; }\n`
+  `[ -n "$${NO_REPLY_ENV}" ] && { trap - EXIT; exit 0; }\n`,
+  verbsWaitingForOwner(plugins)
 )}`
+}
 
-const CODEX_SANDBOX_IS_READ_ONLY = 'koloft: this sandbox is read-only, so koloft cannot run here.'
+export const REMOTE_AGENT_SHIM = buildRemoteAgentShim()
 
-// CODEX§12 CODEX§17 MUSE§8 AGY§25
-function folderAgentShim(backend: BackendId, requestDir: string, guide: string): string {
+// CODEX§12 CODEX§17 AGY§25
+export function folderAgentShim(
+  backend: BackendId,
+  requestDir: string,
+  guide: string,
+  cannotWriteTheRequest: string,
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
+): string {
   return `${HEAD}
 case "\${1:-help}" in help|--help) cat ${shq(guide)}; exit 0 ;; esac
 dir=${shq(requestDir)}
@@ -116,16 +182,26 @@ if [ ! -d "$dir" ]; then
   echo "koloft: this ${BACKEND_LABEL[backend]} session is no longer linked to Koloft." >&2
   exit 1
 fi
-tabfield=""
-unwritable="${backend === 'codex' ? CODEX_SANDBOX_IS_READ_ONLY : COULD_NOT_REACH_KOLOFT}"
-${body(AGENT_SHIM_WAITS_MS)}`
+tabfield="${PASS_FIELD}"
+unwritable="${cannotWriteTheRequest}"
+${body(AGENT_SHIM_WAITS_MS, SHIM_POLL_MS, '', verbsWaitingForOwner(plugins))}`
 }
 
-export function writeAgentShim(shimDir: string, requestDir: string, backend: BackendId): void {
+export function writeAgentShim(
+  shimDir: string,
+  requestDir: string,
+  backend: BackendId,
+  cannotWriteTheRequest: string,
+  writeSudoShims: WriteSudoShims,
+  rules?: string,
+  plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
+): void {
   const guide = path.join(shimDir, 'koloft-guide.txt')
-  fs.writeFileSync(guide, AGENT_GUIDE + '\n')
-  fs.writeFileSync(path.join(shimDir, 'koloft'), folderAgentShim(backend, requestDir, guide), {
-    mode: 0o755
-  })
-  writeSudoShims(shimDir, SUDO_SHIM_FILES)
+  fs.writeFileSync(guide, agentGuide(rules) + '\n')
+  fs.writeFileSync(
+    path.join(shimDir, 'koloft'),
+    folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest, plugins),
+    { mode: 0o755 }
+  )
+  writeSudoShims(shimDir)
 }

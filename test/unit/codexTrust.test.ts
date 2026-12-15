@@ -6,7 +6,7 @@ import {
   acceptCodexHookTrust,
   acceptCodexTrust,
   codexTrustsFolder
-} from '../../src/main/codexTrust'
+} from '../../src/agents/codex/main/codexTrust'
 
 let dir: string
 let repo: string
@@ -81,6 +81,32 @@ describe('acceptCodexHookTrust', () => {
     acceptCodexHookTrust(config, KEY, 'sha256:new')
     expect(fs.readFileSync(config, 'utf8')).toBe(before('sha256:new'))
   })
+
+  it('keeps a file saved with CRLF line ends all CRLF, both when it replaces a hash and when it adds a table', () => {
+    fs.mkdirSync(path.dirname(config))
+    fs.writeFileSync(
+      config,
+      `model = "gpt-5"\r\n\r\n[hooks.state."${KEY}"]\r\ntrusted_hash = "sha256:old"\r\nenabled = true\r\n`
+    )
+    acceptCodexHookTrust(config, KEY, 'sha256:new')
+    acceptCodexHookTrust(config, 'other', 'sha256:other')
+    acceptCodexTrust(config, repo)
+    expect(fs.readFileSync(config, 'utf8')).toBe(
+      `model = "gpt-5"\r\n\r\n[hooks.state."${KEY}"]\r\ntrusted_hash = "sha256:new"\r\nenabled = true\r\n\r\n[hooks.state."other"]\r\ntrusted_hash = "sha256:other"\r\n\r\n[projects."${repo}"]\r\ntrust_level = "trusted"\r\n`
+    )
+  })
+
+  it('finds the LF table an older Koloft added to a CRLF file and replaces its hash in place, leaving the file all CRLF', () => {
+    fs.mkdirSync(path.dirname(config))
+    fs.writeFileSync(
+      config,
+      `model = "gpt-5"\r\n\n[hooks.state."${KEY}"]\ntrusted_hash = "sha256:old"\n`
+    )
+    acceptCodexHookTrust(config, KEY, 'sha256:new')
+    expect(fs.readFileSync(config, 'utf8')).toBe(
+      `model = "gpt-5"\r\n\r\n[hooks.state."${KEY}"]\r\ntrusted_hash = "sha256:new"\r\n`
+    )
+  })
 })
 
 // CODEX§14
@@ -96,5 +122,19 @@ describe('codexTrustsFolder', () => {
     fs.writeFileSync(config, '')
     acceptCodexTrust(config, repo)
     expect(codexTrustsFolder(config, repo)).toBe(true)
+  })
+
+  it('reads a single-quoted trusted as trusted, as the trust script does, so the app never adds a second table for a folder the script left alone', () => {
+    fs.mkdirSync(path.dirname(config))
+    fs.writeFileSync(config, `[projects."${repo}"]\ntrust_level = 'trusted' # mine\n`)
+    expect(codexTrustsFolder(config, repo)).toBe(true)
+  })
+
+  it('reads a trust line Codex could not parse, with unmatched quotes or text after the value, as not trusted', () => {
+    fs.mkdirSync(path.dirname(config))
+    for (const line of [`trust_level = "trusted'`, `trust_level = "trusted" junk`]) {
+      fs.writeFileSync(config, `[projects."${repo}"]\n${line}\n`)
+      expect(codexTrustsFolder(config, repo)).toBe(false)
+    }
   })
 })

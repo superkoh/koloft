@@ -1,3 +1,5 @@
+import { MOUSE_AND_FOCUS_REPORTS_OFF } from '@shared/endedProgramModes'
+
 type Sink = (data: string) => void
 
 export class TerminalDataSinks {
@@ -12,6 +14,10 @@ export class TerminalDataSinks {
     const held = this.heldForAFirstScreen.get(id)
     if (held) held.push(data)
     else this.heldForAFirstScreen.set(id, [data])
+  }
+
+  programEnded(id: string): void {
+    this.heldForAFirstScreen.get(id)?.push(MOUSE_AND_FOCUS_REPORTS_OFF)
   }
 
   listen(id: string, sink: Sink): () => void {

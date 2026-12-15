@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo, SessionStatus } from '@shared/types'
-import { SHIM_FOUND_NO_ACCOUNT_EXIT, SHIM_FOUND_NO_ACCOUNT_NOTICE } from '@shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/agents/claude/shared/shimFoundNoAccount'
 import {
   closeConfirmBody,
   closeTabIntent,
   CLOSE_CONFIRM_TITLE,
+  fullCloseTarget,
   unexpectedExitNotice,
   unexpectedExitWanted,
   unsavedBody,
@@ -14,24 +16,26 @@ import {
 describe('unexpectedExitWanted', () => {
   const crash = { exitCode: 1, unexpected: true as const }
   it('keeps an ordinary claude tab that main says ended badly on its own', () => {
-    expect(unexpectedExitWanted({ kind: 'claude', sessionId: 's1' }, crash)).toBe(true)
-    expect(unexpectedExitWanted({ kind: 'claude' }, crash)).toBe(true)
+    expect(unexpectedExitWanted({ kind: 'claude', sessionId: 's1' }, crash, false)).toBe(true)
+    expect(unexpectedExitWanted({ kind: 'claude' }, crash, false)).toBe(true)
   })
   it('reports Codex crashes using its own source', () => {
-    expect(unexpectedExitWanted({ kind: 'codex', sessionId: 'codex:local:a' }, crash)).toBe(true)
+    expect(unexpectedExitWanted({ kind: 'codex', sessionId: 'codex:local:a' }, crash, false)).toBe(
+      true
+    )
     expect(unexpectedExitNotice(crash, 'codex', true)).toContain('Codex')
   })
   it('does not want it for an exit main did not call unexpected, or for a tab that is not a conversation', () => {
-    expect(unexpectedExitWanted({ kind: 'claude', sessionId: 's1' }, {})).toBe(false)
-    expect(unexpectedExitWanted({ kind: 'terminal' }, crash)).toBe(false)
-    expect(unexpectedExitWanted(undefined, crash)).toBe(false)
+    expect(unexpectedExitWanted({ kind: 'claude', sessionId: 's1' }, {}, false)).toBe(false)
+    expect(unexpectedExitWanted({ kind: 'terminal' }, crash, false)).toBe(false)
+    expect(unexpectedExitWanted(undefined, crash, false)).toBe(false)
   })
-  it('stands aside for a scheduled run that never started, but keeps one main says had started, though a fresh run’s tab carries no session id of its own', () => {
-    expect(unexpectedExitWanted({ kind: 'claude', jobId: 'j1' }, crash)).toBe(false)
+  it('stands aside for a scheduled run that never started, but keeps one Scheduled tasks says had started, though a fresh run’s tab carries no session id of its own', () => {
+    expect(unexpectedExitWanted({ kind: 'claude', jobId: 'j1' }, crash, false)).toBe(false)
+    expect(unexpectedExitWanted({ kind: 'claude', jobId: 'j1' }, crash, true)).toBe(true)
     expect(
-      unexpectedExitWanted({ kind: 'claude', jobId: 'j1' }, { ...crash, runStarted: true })
+      unexpectedExitWanted({ kind: 'claude', jobId: 'j1', sessionId: 's1' }, crash, false)
     ).toBe(true)
-    expect(unexpectedExitWanted({ kind: 'claude', jobId: 'j1', sessionId: 's1' }, crash)).toBe(true)
   })
 })
 
@@ -110,6 +114,91 @@ describe('closeTabIntent (D3 ⌘W gate)', () => {
 
   it('does nothing with no active tab', () => {
     expect(closeTabIntent(undefined, [sess('t1', { status: 'working' })])).toEqual({ kind: 'none' })
+  })
+})
+
+describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
+  it('closes a bound agent tab for good, naming it and saying when it is still busy', () => {
+    expect(fullCloseTarget(tab('t1'), [sess('t1', { status: 'working' })])).toEqual({
+      tabId: 't1',
+      sessionId: 'sid-t1',
+      title: 'Refactor session management',
+      status: 'working'
+    })
+    expect(fullCloseTarget(tab('t1'), [sess('t1', { status: 'waiting' })])).toEqual({
+      tabId: 't1',
+      sessionId: 'sid-t1',
+      title: 'Refactor session management'
+    })
+  })
+
+  it('closes a sleeping or still-resuming tab for good by the session id the tab kept', () => {
+    expect(fullCloseTarget({ ...tab('t1'), sessionId: 'kept', asleep: true }, [])).toEqual({
+      tabId: 't1',
+      sessionId: 'kept',
+      title: 'Claude'
+    })
+    expect(
+      fullCloseTarget({ ...tab('t1'), sessionId: 'kept', resuming: true }, [
+        sess('t1', { sessionId: '' })
+      ])
+    ).toMatchObject({ tabId: 't1', sessionId: 'kept' })
+  })
+
+  it('leaves to a plain tab close a tab whose old session id may belong to a session it already left', () => {
+    expect(
+      fullCloseTarget({ ...tab('t1'), sessionId: 'old' }, [sess('t1', { sessionId: '' })])
+    ).toBeNull()
+  })
+
+  it('allows an unexpectedly ended agent tab with a session id to close for good without restarting it, while still excluding scheduled runs, the butler and plain ended tabs', () => {
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-ended',
+          ended: { note: 'exit 1', unexpected: true, row: { title: 'Fix auth' } }
+        },
+        []
+      )
+    ).toEqual({
+      tabId: 't1',
+      sessionId: 'sid-ended',
+      title: 'Fix auth'
+    })
+    expect(
+      fullCloseTarget({ ...tab('t1'), ended: { note: 'exit 1', unexpected: true } }, [])
+    ).toBeNull()
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-cron',
+          jobId: 'j1',
+          ended: { note: 'exit 1', unexpected: true }
+        },
+        []
+      )
+    ).toBeNull()
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-butler',
+          ended: { note: 'exit 1', unexpected: true, overseer: true }
+        },
+        []
+      )
+    ).toBeNull()
+  })
+
+  it('leaves to a plain tab close: no tab, a shell tab, a launch not bound yet, an ended tab, a scheduled run, the butler', () => {
+    expect(fullCloseTarget(undefined, [sess('t1')])).toBeNull()
+    expect(fullCloseTarget(tab('t1', 'shell'), [sess('t1')])).toBeNull()
+    expect(fullCloseTarget(tab('t1'), [sess('t1', { sessionId: '' })])).toBeNull()
+    expect(fullCloseTarget({ ...tab('t1'), ended: { note: 'x' } }, [sess('t1')])).toBeNull()
+    expect(fullCloseTarget({ ...tab('t1'), jobId: 'j1' }, [sess('t1')])).toBeNull()
+    expect(fullCloseTarget(tab('t1'), [sess('t1', { overseer: true })])).toBeNull()
   })
 })
 
@@ -203,6 +292,16 @@ describe('unexpectedExitNotice (the one account of a session that died)', () => 
     ).toBe(accountIssue)
     expect(unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'claude', false)).toBe(
       SHIM_FOUND_NO_ACCOUNT_NOTICE
+    )
+  })
+
+  it('reads exit 78 as an ordinary end for a Codex or Antigravity tab, whose shim refuses only in a tool terminal, even with an account issue on hand', () => {
+    const accountIssue = 'No Codex account can be used — check Settings ▸ Accounts.'
+    expect(
+      unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT, accountIssue }, 'codex', true)
+    ).toBe('Codex session ended unexpectedly (exit code 78)')
+    expect(unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'agy', false)).toBe(
+      'Antigravity closed before the session started (exit code 78)'
     )
   })
 })

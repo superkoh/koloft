@@ -1,35 +1,34 @@
 import { describe, it, expect } from 'vitest'
-import type { AccountView, CodexLimits, UsageSnapshot } from '../../src/shared/types'
+import type { AccountMeta, AccountView, WindowLimits, UsageSnapshot } from '../../src/shared/types'
 import {
-  codexGlyph,
-  codexPoolGlyph,
-  codexPoolSnapshot,
-  codexResetOffered,
   hardLimited,
   meterLevel,
-  capsuleGlyph,
-  meteredArmed,
   oldestAt,
   autoProbeDue,
-  capsuleAria,
   popoverX,
   windowTone,
   accountWalled,
-  poolSnapshot,
-  poolGlyph,
-  sublineFor,
   AUTO_PROBE_MS,
   STALE_MS,
   GRACE,
-  FABLE_STOP,
   CAP,
   hasUsableAccount,
   noUsableAccountLead,
   noAccountMessage,
   NO_USABLE_ACCOUNT,
   launchLine,
-  launchUsageProbe
+  launchUsageProbe,
+  endpointAccountThatSetsAModel
 } from '../../src/shared/accountUsage'
+import {
+  FABLE_STOP,
+  capsuleAria,
+  capsuleGlyph,
+  meteredArmed,
+  poolSnapshot,
+  sublineFor
+} from '../../src/agents/claude/shared/usageMeters'
+import { codexPoolSnapshot, codexResetOffered } from '../../src/agents/codex/shared/usageMeters'
 import { meta } from './helpers/accounts'
 
 // ADR-0030
@@ -47,13 +46,6 @@ describe('hasUsableAccount (whether a Claude or Codex session may start at all)'
     expect(hasUsableAccount([meta({ enabled: false })], 'claude')).toBe(false)
     expect(hasUsableAccount([meta({ status: 'expired' })], 'claude')).toBe(false)
     expect(hasUsableAccount([meta({ status: 'unverified' })], 'claude')).toBe(false)
-  })
-
-  it('lets Muse, like Codex, start only on a Muse account in Koloft, never on the sign-in muse has on this Mac', () => {
-    expect(hasUsableAccount([], 'muse')).toBe(false)
-    expect(noUsableAccountLead([], 'muse')).toBe('No Muse account yet — add one in ')
-    expect(hasUsableAccount([meta({ kind: 'muse-home' })], 'muse')).toBe(true)
-    expect(hasUsableAccount([meta({ kind: 'muse-home' })], 'codex')).toBe(false)
   })
 })
 
@@ -305,14 +297,14 @@ describe('capsuleGlyph — the fable layer', () => {
   })
 })
 
-describe('launchLine — the account line a Muse or Antigravity tab prints before its program starts, in the Claude shim’s words', () => {
+describe('launchLine — the account line a Codex or Antigravity tab prints before its program starts, in the Claude shim’s words', () => {
   it('names the account and each limit window, flags a reading older than STALE_MS, and is the name alone when there is no reading', () => {
     const windows = [
       { minutes: 300, used: 0.104, resetsAt: 0 },
       { minutes: 10080, used: 0.52, resetsAt: 0 }
     ]
     expect(
-      launchLine(view({ name: 'ann', kind: 'muse-home', limits: { windows, at: NOW_MS } }), NOW_MS)
+      launchLine(view({ name: 'ann', kind: 'codex-home', limits: { windows, at: NOW_MS } }), NOW_MS)
     ).toBe('koloft: → ann · 5h 10% · 7d 52%')
     const old = NOW_MS - STALE_MS - 3 * 60_000
     expect(launchLine(view({ name: 'ann', limits: { windows, at: old } }), NOW_MS)).toMatch(
@@ -344,7 +336,7 @@ describe('launchLine — the account line a Muse or Antigravity tab prints befor
     )
   })
 
-  it('flags an Antigravity quota read longer ago than STALE_MS, and keeps it when the last probe failed to refresh it, as a Codex or Muse limit is kept', () => {
+  it('flags an Antigravity quota read longer ago than STALE_MS, and keeps it when the last probe failed to refresh it, as a Codex limit is kept', () => {
     const quota = [{ label: 'Gemini Models · 5h', used: 0.03 }]
     const agy = (p: Partial<AccountView>) => view({ name: 'g', kind: 'agy-home', quota, ...p })
     expect(launchLine(agy({ quotaAt: NOW_MS }), NOW_MS)).toBe('koloft: → g · Gemini Models 5h 3%')
@@ -359,25 +351,10 @@ describe('launchLine — the account line a Muse or Antigravity tab prints befor
 })
 
 // CODEX§15
-describe('a Codex account in the capsule', () => {
-  const codex = (limits: Partial<CodexLimits>, p: Partial<AccountView> = {}): AccountView =>
+describe('a saved reset of a Codex account', () => {
+  const codex = (limits: Partial<WindowLimits>, p: Partial<AccountView> = {}): AccountView =>
     view({ kind: 'codex-home', limits: { windows: [], at: NOW_MS, ...limits }, ...p })
   const week = (used: number) => [{ minutes: 10080, used, resetsAt: 0 }]
-
-  it('draws its fullest window, walls at a full window or when Codex says a limit was reached, and greys when signed out', () => {
-    expect(
-      codexGlyph(
-        codex({ windows: [...week(0.2), { minutes: 300, used: 0.75, resetsAt: 0 }] }),
-        NOW_MS
-      )
-    ).toMatchObject({ kind: 'bar', frac: 0.75, level: 'warn' })
-    expect(codexGlyph(codex({ windows: week(1) }), NOW_MS).kind).toBe('walled')
-    expect(codexGlyph(codex({ windows: week(0.3), reached: true }), NOW_MS).kind).toBe('walled')
-    expect(codexGlyph(view({ kind: 'codex-home' }), NOW_MS).kind).toBe('empty')
-    expect(codexGlyph(codex({ windows: week(0.3) }, { status: 'expired' }), NOW_MS).kind).toBe(
-      'grey'
-    )
-  })
 
   it('offers a saved reset only to a walled account that has one, so a reset is never spent on room it still has', () => {
     const resets = { available: 2 }
@@ -452,8 +429,8 @@ describe('launchUsageProbe — what opening Koloft reads before any tab starts',
     )
   })
 
-  it('reads a Codex, Muse or Antigravity account with no Claude subscription, because reading their limits makes no model call', () => {
-    for (const kind of ['codex-home', 'muse-home', 'agy-home'] as const)
+  it('reads a Codex or Antigravity account with no Claude subscription, because reading their limits makes no model call', () => {
+    for (const kind of ['codex-home', 'agy-home'] as const)
       expect(launchUsageProbe([meta({ kind })])).toBe('signInFoldersOnly')
   })
 
@@ -504,6 +481,29 @@ describe('autoProbeDue', () => {
     expect(autoProbeDue([aged('alpha', 1_000), codex()], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([codex({ at: NOW_MS - 60 * M })], null, NOW_MS)).toBe(true)
     expect(autoProbeDue([codex({ at: NOW_MS - 1_000 })], null, NOW_MS)).toBe(false)
+  })
+  it('an Antigravity sign-in counts by its quota reading, and an API-key account, which never gets a reading, is no reason to probe', () => {
+    const agy = (quotaAt?: number): AccountView =>
+      view({ name: 'agy', kind: 'agy-home', quota: [], ...(quotaAt && { quotaAt }) })
+    const codexKey = view({ name: 'codex-key', kind: 'codex-home', apiKey: true })
+    const agyKey = view({ name: 'agy-key', kind: 'agy-home', apiKey: true })
+    expect(
+      autoProbeDue([aged('alpha', 1_000), agy(NOW_MS - 1_000), codexKey, agyKey], null, NOW_MS)
+    ).toBe(false)
+    expect(autoProbeDue([aged('alpha', 1_000), agy(NOW_MS - 60 * M)], null, NOW_MS)).toBe(true)
+    expect(autoProbeDue([aged('alpha', 1_000), agy()], null, NOW_MS)).toBe(true)
+  })
+  it('a row whose last read failed is a reason to probe however fresh the usage it still shows', () => {
+    const failed = view({ name: 'a', usage: snap({ at: NOW_MS - 1_000 }), probeError: 'network' })
+    expect(autoProbeDue([failed], null, NOW_MS)).toBe(true)
+    expect(autoProbeDue([failed], NOW_MS - M, NOW_MS)).toBe(false)
+    const failedKey = view({
+      name: 'k',
+      kind: 'codex-home',
+      apiKey: true,
+      probeError: 'network'
+    })
+    expect(autoProbeDue([aged('alpha', 1_000), failedKey], null, NOW_MS)).toBe(true)
   })
   it('rows that can never carry a number are not a reason to probe', () => {
     const rows = [
@@ -842,7 +842,7 @@ describe('poolSnapshot — an equal-weight mean over the live rows that have a r
 
 // CODEX§15
 describe('codexPoolSnapshot — the Codex pool reads like the Claude one', () => {
-  const codex = (name: string, limits?: Partial<CodexLimits>, p: Partial<AccountView> = {}) =>
+  const codex = (name: string, limits?: Partial<WindowLimits>, p: Partial<AccountView> = {}) =>
     view({
       name,
       kind: 'codex-home',
@@ -873,93 +873,6 @@ describe('codexPoolSnapshot — the Codex pool reads like the Claude one', () =>
       ]
     })
     expect(p.tension).toBeCloseTo((0.6 + 1 + 1) / 3)
-  })
-
-  it('draws a pool bar only from two measured accounts on, and walls it only when every one is walled', () => {
-    expect(codexPoolGlyph([codex('a', { windows: [win(10080, 0.2)] }), codex('b')], NOW_MS)).toBe(
-      null
-    )
-    const two = [
-      codex('a', { windows: [win(10080, 0.2)] }),
-      codex('b', { windows: [win(10080, 1)] })
-    ]
-    expect(codexPoolGlyph(two, NOW_MS)).toMatchObject({ kind: 'bar', frac: 0.6 })
-    const allOut = [codex('a', { reached: true }), codex('b', { windows: [win(10080, 1)] })]
-    expect(codexPoolGlyph(allOut, NOW_MS)?.kind).toBe('walled')
-  })
-})
-
-describe('poolGlyph', () => {
-  const hardView = (name: string): AccountView =>
-    view({ name, usage: snap({ s5: 'rejected', r5: NOW_SEC + 7_200, u5: 1 }) })
-
-  it('under two measured accounts there is no pool to draw', () => {
-    expect(poolGlyph([], NOW_MS)).toBe(null)
-    expect(poolGlyph([view({ usage: snap({ u5: 0.5 }) }), view({ name: 'cold' })], NOW_MS)).toBe(
-      null
-    )
-  })
-  it('two measured accounts → a bar at the mean tension', () => {
-    const rows = [
-      view({ usage: snap({ u7: 0.25 }) }),
-      view({ name: 'b', usage: snap({ u5: 0.75 }) })
-    ]
-    expect(poolGlyph(rows, NOW_MS)).toEqual({
-      kind: 'bar',
-      frac: 0.5,
-      level: '',
-      stale: false,
-      fable: { frac: 0, spent: false }
-    })
-  })
-  it('one walled member does not wall the pool — it just weighs 1 in the mean', () => {
-    const rows = [hardView('a'), view({ name: 'b', usage: snap({ u5: 0.5 }) })]
-    expect(poolGlyph(rows, NOW_MS)).toMatchObject({ kind: 'bar', frac: 0.75, level: 'warn' })
-  })
-  it('every measured member hard-walled → the top rail', () => {
-    expect(poolGlyph([hardView('a'), hardView('b')], NOW_MS)).toEqual({
-      kind: 'walled',
-      stale: false
-    })
-  })
-  it('a pool short of the wall never touches the top rail', () => {
-    const rows = [
-      view({ usage: snap({ u5: 0.95 }) }),
-      view({ name: 'b', usage: snap({ u5: 0.97 }) })
-    ]
-    expect(poolGlyph(rows, NOW_MS)).toMatchObject({ kind: 'bar', frac: CAP, level: 'bad' })
-  })
-  it('fades on the oldest snapshot in M; exactly 15min is not yet stale', () => {
-    const pair = (age: number): AccountView[] => [
-      view({ usage: snap({ u5: 0.4, at: NOW_MS }) }),
-      view({ name: 'b', usage: snap({ u5: 0.4, at: NOW_MS - age }) })
-    ]
-    expect(poolGlyph(pair(STALE_MS), NOW_MS)).toMatchObject({ stale: false })
-    expect(poolGlyph(pair(STALE_MS + 1), NOW_MS)).toMatchObject({ stale: true })
-  })
-  it('a walled pool carries staleness too', () => {
-    const rows = [
-      hardView('a'),
-      view({
-        name: 'b',
-        usage: snap({ s5: 'rejected', r5: NOW_SEC + 7_200, u5: 1, at: NOW_MS - STALE_MS - 1 })
-      })
-    ]
-    expect(poolGlyph(rows, NOW_MS)).toEqual({ kind: 'walled', stale: true })
-  })
-  it('no fable data in the pool → no fable layer', () => {
-    const rows = [
-      view({ usage: snap({ u5: 0.5, hasOi: false }) }),
-      view({ name: 'b', usage: snap({ u5: 0.5, uoi: 0.9, hasOi: false }) })
-    ]
-    expect(poolGlyph(rows, NOW_MS)).toMatchObject({ fable: null })
-  })
-  it('every fable bucket exhausted → a spent layer, capped by the same top rail', () => {
-    const rows = [
-      view({ usage: snap({ u5: 0.5, uoi: 1 }) }),
-      view({ name: 'b', usage: snap({ u5: 0.5, soi: 'rejected' }) })
-    ]
-    expect(poolGlyph(rows, NOW_MS)).toMatchObject({ fable: { frac: CAP, spent: true } })
   })
 })
 
@@ -1048,5 +961,29 @@ describe('sublineFor — the resident reset subline has a state for every situat
       epoch: NOW_SEC + 100,
       tone: 'faint'
     })
+  })
+})
+
+describe('endpointAccountThatSetsAModel — which account a scheduled task says set its model', () => {
+  const account = (over: Partial<AccountMeta>): AccountMeta => ({
+    name: 'work',
+    kind: 'oauth',
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 0,
+    ...over
+  })
+  const accounts = [
+    account({}),
+    account({ kind: 'custom', baseUrl: 'https://llm.example', model: 'glm' })
+  ]
+
+  it('names nothing for a tab on a sign-in account, though an endpoint account of the same name sets a model', () => {
+    expect(endpointAccountThatSetsAModel({ name: 'work', kind: 'oauth' }, accounts)).toBeUndefined()
+  })
+
+  it('names the endpoint account a tab really runs on when it sets a model', () => {
+    expect(endpointAccountThatSetsAModel({ name: 'Work', kind: 'custom' }, accounts)).toBe('Work')
   })
 })

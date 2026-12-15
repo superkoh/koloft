@@ -4,7 +4,9 @@ import os from 'os'
 import path from 'path'
 import { once } from 'events'
 import WebSocket from 'ws'
-import type { CodexFrame } from '../../src/main/codexTransport'
+import type { CodexFrame } from '../../src/agents/codex/main/codexTransport'
+import { remoteAnswerCommand } from '../../src/main/remote/install'
+import { sharedProcessTable } from '../../src/main/processTable'
 
 const PROCESS_SAMPLE_MS = 1000
 process.env.KOLOFT_CODEX_PROCESS_SAMPLE_MS = String(PROCESS_SAMPLE_MS)
@@ -15,13 +17,12 @@ const {
   DEFAULT_MAX_FRAME,
   readFrame,
   TUI_STALLED_AFTER_MS
-} = await import('../../src/main/codexTransport')
+} = await import('../../src/agents/codex/main/codexTransport')
 type CodexRpc = InstanceType<typeof CodexRpc>
 
 let directory: string
 let binary: string
 const cleanups: (() => Promise<void>)[] = []
-const LONGER_THAN_ONE_PROCESS_SAMPLE_MS = PROCESS_SAMPLE_MS * 1.5
 const CHILD_SIGTERM_HANDLER_INSTALL_MS = 100
 const LINEAR_SLACK_FAR_BELOW_THE_SQUARE_OF_THE_RATIO = 3
 const RUNS_SO_ONE_BUSY_MOMENT_CANNOT_DECIDE = 3
@@ -98,6 +99,23 @@ function processAlive(pid: number): boolean {
   } catch {
     return false
   }
+}
+
+function aProcessSampleSees(pid: number): Promise<void> {
+  const takeRound = sharedProcessTable.eachRound
+  return new Promise((resolve) => {
+    const sampling = vi
+      .spyOn(sharedProcessTable, 'eachRound')
+      .mockImplementation(async (periodMs) => {
+        const table = await takeRound(periodMs)
+        if (table?.byPid.has(pid)) {
+          sampling.mockRestore()
+          setTimeout(resolve)
+        }
+        return table
+      })
+    cleanups.push(async () => sampling.mockRestore())
+  })
 }
 
 function nextFrame(socket: WebSocket): Promise<CodexFrame> {
@@ -227,7 +245,19 @@ require(${JSON.stringify(binary)});
     expect(reply.params).toEqual({ cursor: 'next' })
   })
 
-  it('preserves user auth/config but removes enclosing session markers', async () => {
+  // PLATFORM§33
+  it('a side server on a machine whose shell prints a greeting at login answers: the greeting before the answer mark never reaches the frame reader', async () => {
+    const client = new CodexRpc({
+      binary: '/bin/sh',
+      args: ['-c', `echo 'Welcome to the box'; ${remoteAnswerCommand('exec "$1"', [binary])}`],
+      cwd: directory
+    })
+    cleanups.push(() => client.close())
+    const reply = await client.request<{ params: unknown }>('thread/list', { cursor: 'next' })
+    expect(reply.params).toEqual({ cursor: 'next' })
+  })
+
+  it("preserves user auth/config, another agent's sign-in key included, but removes enclosing session markers", async () => {
     const client = new CodexRpc({
       binary,
       cwd: directory,
@@ -243,10 +273,14 @@ require(${JSON.stringify(binary)});
     expect(result.env).toEqual({ home: directory, key: 'test-key' })
     const config = codexEnvironment({
       CODEX_CUSTOM_CONFIG: 'keep',
-      CLAUDE_CODE_OAUTH_TOKEN: 'remove'
+      CLAUDE_CODE_OAUTH_TOKEN: 'remove',
+      ANTIGRAVITY_CONVERSATION_ID: 'remove',
+      GEMINI_API_KEY: 'keep'
     })
     expect(config.CODEX_CUSTOM_CONFIG).toBe('keep')
     expect(config.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    expect(config.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined()
+    expect(config.GEMINI_API_KEY).toBe('keep')
   })
 
   it("runs the app-server, where Codex runs its commands, with the session's own port offset and never an inherited one", async () => {
@@ -269,13 +303,17 @@ require(${JSON.stringify(binary)});
   })
 
   // CODEX§5
-  it('remembers detached tool ownership after the app-server is killed', async () => {
+  it('remembers a detached tool child that a process sample saw, after the app-server is killed', async () => {
     const client = rpc()
     const tree = await client.request<{ pid: number; child: number }>('thread/read', {
       mode: 'tree'
     })
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_ONE_PROCESS_SAMPLE_MS))
+    await Promise.all([
+      aProcessSampleSees(tree.child),
+      new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    ])
     await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
+    expect(processAlive(tree.child)).toBe(true)
     await client.close()
     expect(() => process.kill(tree.child, 0)).toThrow()
   })

@@ -8,7 +8,6 @@ import {
   agyCalls,
   installAgy,
   installCodex,
-  installMuse,
   killEveryProcessNaming,
   type AgyApiCall,
   type AgyCall,
@@ -18,17 +17,21 @@ import {
   type AgentName,
   centerTerm,
   encodeCwd,
+  hookContextsIn,
   killSession,
   runIn,
   terminalText,
   termIds,
+  transcriptFile,
   waitBooted
 } from './p1'
+import { CODEX_HOOK_OUTPUT_LOG, codexPromptContexts, type CodexHookOutput } from './codex'
 import {
   PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER,
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
 } from '../../../src/main/remote/playwrightCli'
 import type { BackendId } from '../../../src/shared/types'
+import type { AgentHeartbeat } from '../../../src/core/agent/agentsMain'
 import { identityOf } from '../../../src/shared/sessionBackend'
 
 export const REMOTE_HOST = 'devbox'
@@ -51,14 +54,19 @@ export function stateDir(env: E2EEnv): string {
   return path.join(env.home, 'fake-ssh')
 }
 
+export function mirrorProjectsRoot(env: E2EEnv): string {
+  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects')
+}
+
 export function mirrorProjectDir(env: E2EEnv): string {
-  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects', encodeCwd(remoteDir(env)))
+  return path.join(mirrorProjectsRoot(env), encodeCwd(remoteDir(env)))
 }
 
 export interface SshCall {
   argv: string[]
   phase: 'start' | 'end'
   exit?: number
+  cols?: number | null
   ts: number
 }
 
@@ -93,6 +101,14 @@ export function sshCommands(env: E2EEnv, phase: 'start' | 'end' = 'start'): stri
     .map((c) => remoteCommandText(c.argv))
 }
 
+export function heartbeatsAnsweredAsking(env: E2EEnv, piece: AgentHeartbeat): number {
+  return sshCommands(env, 'end').filter((c) => c.includes(piece.shell)).length
+}
+
+export function tabScriptAttaches(env: E2EEnv): number {
+  return sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+attach/.test(c)).length
+}
+
 export function tmuxName(id: string): string {
   return `k-${id}`
 }
@@ -115,6 +131,14 @@ export function rsyncCalls(env: E2EEnv): string[][] {
         return []
       }
     })
+}
+
+export function codexServerAlive(env: E2EEnv, tabId: string): boolean {
+  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
+    .split('\n')
+    .some(
+      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
+    )
 }
 
 export function liveTmuxSessions(env: E2EEnv): string[] {
@@ -152,6 +176,18 @@ export function dropTabLinkWhileItsSessionLives(env: E2EEnv, tmuxName: string): 
 
 export function holdMirrorPullsBack(env: E2EEnv): void {
   fs.writeFileSync(path.join(stateDir(env), 'mirror-hold'), '')
+}
+
+export function makeHookPullsWait(env: E2EEnv): void {
+  fs.writeFileSync(path.join(stateDir(env), 'hook-pulls-wait'), '')
+}
+
+export function aHookPullIsWaiting(env: E2EEnv): boolean {
+  return fs.existsSync(path.join(stateDir(env), 'hook-pull-waiting'))
+}
+
+export function letHookPullsThrough(env: E2EEnv): void {
+  fs.rmSync(path.join(stateDir(env), 'hook-pulls-wait'), { force: true })
 }
 
 export function healConnection(env: E2EEnv): void {
@@ -305,14 +341,15 @@ export async function agyReady(page: Page): Promise<void> {
     .toBe(true)
 }
 
-const itsFirstTurnHasEndedOnItsRow = (page: Page, tabId: string): Promise<void> =>
+export const itsFirstTurnHasEndedOnItsRow = (page: Page, tabId: string): Promise<void> =>
   expect(page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] .ws-tab-unread`)).toHaveCount(1, {
     timeout: 60_000
   })
 
 export async function boundRemoteSession(
   page: Page,
-  backend: BackendId
+  backend: BackendId,
+  host = REMOTE_HOST
 ): Promise<{ tabId: string; id: string }> {
   let found: { tabId: string; id: string } | undefined
   await expect
@@ -322,7 +359,7 @@ export async function boundRemoteSession(
         const s = all.find(
           (x) =>
             x.backendId === backend &&
-            identityOf(x.sessionId).sourceId === REMOTE_HOST &&
+            identityOf(x.sessionId)?.sourceId === host &&
             x.alive &&
             x.nativeSessionId
         )
@@ -356,45 +393,27 @@ export function machineCodexLog<T>(env: E2EEnv, name: string): T[] {
   return fs
     .readFileSync(file, 'utf8')
     .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as T)
-}
-
-export function installMuseOnMachine(env: E2EEnv): void {
-  const machine = machineHome(env)
-  const bin = path.join(machine, '.local', 'bin')
-  fs.mkdirSync(bin, { recursive: true })
-  fs.copyFileSync(path.join(__dirname, '..', 'fixtures', 'fake-muse.js'), path.join(bin, 'muse'))
-  fs.chmodSync(path.join(bin, 'muse'), 0o755)
-  fs.mkdirSync(remoteDir(env), { recursive: true })
-  const config = path.join(machine, '.config', 'muse')
-  fs.mkdirSync(config, { recursive: true })
-  fs.writeFileSync(
-    path.join(config, 'trust.json'),
-    JSON.stringify({
-      schema_version: 1,
-      projects: { [fs.realpathSync(remoteDir(env))]: { decision: 'trusted' } }
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as T]
+      } catch {
+        return []
+      }
     })
-  )
 }
 
-export interface MachineMuseCall {
-  pid: number
-  argv: string[]
-  cwd: string
-  sessionId: string
-  configHome: string | null
-  credentials: string | null
+export function machineClaudeTranscript(env: E2EEnv, sessionId: string): string {
+  return transcriptFile(machineHome(env), fs.realpathSync(remoteDir(env)), sessionId)
 }
 
-export function machineMuseCalls(env: E2EEnv): MachineMuseCall[] {
-  const file = path.join(machineHome(env), 'fake-muse-calls.jsonl')
-  if (!fs.existsSync(file)) return []
-  return fs
-    .readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as MachineMuseCall)
+export function promptContextsOnTheMachine(
+  env: E2EEnv,
+  backend: Exclude<BackendId, 'agy'>,
+  claudeSessionId: string
+): string[] {
+  return backend === 'codex'
+    ? codexPromptContexts(machineCodexLog<CodexHookOutput>(env, CODEX_HOOK_OUTPUT_LOG))
+    : hookContextsIn(machineClaudeTranscript(env, claudeSessionId))
 }
 
 export type OtherAgentName = Exclude<AgentName, 'Claude'>
@@ -405,13 +424,6 @@ export const OTHER_AGENTS_ON_THE_MACHINE: {
   bound?: (page: Page) => Promise<unknown>
 }[] = [
   { label: 'Codex', install: installCodexOnFakeRemote },
-  {
-    label: 'Muse',
-    install: (env) => {
-      installMuse(env)
-      installMuseOnMachine(env)
-    }
-  },
   {
     label: 'Antigravity',
     install: (env) => {

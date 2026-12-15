@@ -5,9 +5,11 @@ import { randomUUID } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { startToolShim, type ToolShim } from '../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
+import type { ToolShim, ToolShimAsk, ToolShimFolders } from '../../src/main/agentServices'
 import { writeWholeBeforeVisible } from '../../src/main/jsonDrops'
-import { CODEX_TMP_DIR, ownedByThisRun } from '../../src/main/leftovers'
+import { SHORT_TMP_DIR, ownedByThisRun } from '../../src/main/leftovers'
+import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 
 const SWEEPS_BEFORE_GIVING_UP_MS = 3000
 const ANOTHER_SWEEP_HAS_RUN_MS = 1500
@@ -15,6 +17,22 @@ const SETUP_UNDER_LOAD_MS = 5000
 
 let base: string
 let started: ToolShim | undefined
+
+const foldersWith = (openShimRoot: string): ToolShimFolders => ({
+  openShimRoot,
+  playwrightBin: path.join(base, 'playwright'),
+  gitBin: undefined,
+  ghWrapper: path.join(base, 'gh')
+})
+
+const A_CODEX_TAB: ToolShimAsk = {
+  backend: 'codex',
+  cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
+  userZdotdir: undefined,
+  open: () => {},
+  agent: undefined,
+  rules: undefined
+}
 
 beforeEach(() => {
   base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-toolshim-')))
@@ -41,7 +59,7 @@ function folderWatchThatReportsOnlyWhatItIsTold(): (name: string) => void {
 }
 
 describe('startToolShim', () => {
-  it.each(['codex', 'muse', 'agy'] as const)(
+  it.each(['codex', 'agy'] as const)(
     'a %s tab starting removes both tool folders of each tab a Koloft run that has ended left behind, and keeps a live run’s and a stranger’s',
     (backend) => {
       const openShimRoot = path.join(base, `${backend}-open`)
@@ -53,19 +71,16 @@ describe('startToolShim', () => {
       for (const name of Object.values(names))
         fs.mkdirSync(path.join(openShimRoot, name), { recursive: true })
       const requestDirOf = (name: string): string =>
-        path.join(CODEX_TMP_DIR, `koloft-cx-open-${name}`)
+        path.join(SHORT_TMP_DIR, `koloft-cx-open-${name}`)
       for (const name of [names.ended, names.live]) {
         fs.mkdirSync(requestDirOf(name))
         onTestFinished(() => fs.rmSync(requestDirOf(name), { recursive: true, force: true }))
       }
-      started = startToolShim(
-        {
-          openShimRoot,
-          playwrightBin: path.join(base, 'playwright'),
-          ghWrapper: path.join(base, 'gh')
-        },
-        { backend, open: () => {} }
-      )
+      started = startToolShim(foldersWith(openShimRoot), {
+        ...A_CODEX_TAB,
+        backend,
+        cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend]
+      })
       expect(fs.readdirSync(openShimRoot).sort()).toEqual(
         [names.live, names.someoneElse, path.basename(started.shim.shimDir)].sort()
       )
@@ -76,18 +91,11 @@ describe('startToolShim', () => {
 
   // PLATFORM§28
   it(
-    'a koloft request the folder watch never reports is still answered, and only once though it stays in the folder, so a Codex, Muse or Antigravity tab never waits out its time on a lost event',
+    'a koloft request the folder watch never reports is still answered, and only once though it stays in the folder, so a Codex or Antigravity tab never waits out its time on a lost event',
     async () => {
       folderWatchThatReportsOnlyWhatItIsTold()
       const agent = vi.fn()
-      started = startToolShim(
-        {
-          openShimRoot: path.join(base, 'open'),
-          playwrightBin: path.join(base, 'playwright'),
-          ghWrapper: path.join(base, 'gh')
-        },
-        { backend: 'codex', open: () => {}, agent }
-      )
+      started = startToolShim(foldersWith(path.join(base, 'open')), { ...A_CODEX_TAB, agent })
       const { requestDir } = started.shim
       const request = { argv: ['session', 'send', 'parent', 'all done'], cwd: base }
       fs.writeFileSync(path.join(requestDir, 'req-1.json'), JSON.stringify(request))
@@ -112,14 +120,7 @@ describe('startToolShim', () => {
     async (_watch, reportsTheLast) => {
       const report = folderWatchThatReportsOnlyWhatItIsTold()
       const open = vi.fn()
-      started = startToolShim(
-        {
-          openShimRoot: path.join(base, 'open'),
-          playwrightBin: path.join(base, 'playwright'),
-          ghWrapper: path.join(base, 'gh')
-        },
-        { backend: 'codex', open }
-      )
+      started = startToolShim(foldersWith(path.join(base, 'open')), { ...A_CODEX_TAB, open })
       const { requestDir } = started.shim
       const urls = ['https://one.test/', 'https://two.test/', 'https://three.test/']
       const names = urls.map((_url, n) => `open-${urls.length - 1 - n}.json`)

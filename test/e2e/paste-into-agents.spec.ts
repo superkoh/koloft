@@ -29,13 +29,10 @@ import {
   agyTranscriptOf,
   installAgy,
   installFakeGh,
-  installMuse,
-  museSaid,
   ownersGemini,
   seedSettings,
   setGithubFixture,
   trustInAgy,
-  trustInMuse,
   type E2EEnv
 } from './helpers/env'
 import {
@@ -47,7 +44,9 @@ import {
   commentOnPlan,
   expectOnePromptFromTheChecks,
   expectOnePromptFromTheComment,
+  expectOnePromptFromTheMention,
   expectOnePromptFromThePassage,
+  mentionPlanThenAsk,
   openInBrowse,
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
@@ -69,23 +68,10 @@ import {
 test.setTimeout(120_000)
 
 interface Agent {
-  label: 'Muse' | 'Antigravity'
+  label: 'Antigravity'
   install: (env: E2EEnv) => void
   prompts: (env: E2EEnv) => string[]
   bound: (page: Page) => Promise<unknown>
-}
-
-const MUSE_ECHO = 'echo: '
-
-function musePrompts(env: E2EEnv, home = env.home): string[] {
-  const dir = path.join(home, '.local', 'share', 'muse', 'sessions', 'fake')
-  if (!fs.existsSync(dir)) return []
-  return fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .flatMap((f) => museSaid(env, path.basename(f, '.json'), home))
-    .filter((said) => said.startsWith(MUSE_ECHO))
-    .map((said) => said.slice(MUSE_ECHO.length))
 }
 
 // AGY§2
@@ -107,18 +93,6 @@ function agyPrompts(env: E2EEnv, gemini = ownersGemini(env)): string[] {
 }
 
 const AGENTS: Agent[] = [
-  {
-    label: 'Muse',
-    install: (env) => {
-      installMuse(env)
-      trustInMuse(env, env.workspaces.a)
-    },
-    prompts: (env) => musePrompts(env),
-    bound: (page) =>
-      expect(wsRows(page, 'ws-a').and(page.locator('.active'))).toHaveClass(/st-waiting/, {
-        timeout: 30_000
-      })
-  },
   {
     label: 'Antigravity',
     install: (env) => {
@@ -184,6 +158,27 @@ for (const agent of AGENTS) {
       }
     })
 
+    // AGY§15
+    test(`a Browse row’s @ Inject into terminal puts @ and its path in the ${agent.label} input box, and the words typed after it go with it as one message`, async ({
+      env
+    }) => {
+      agent.install(env)
+      seedSettings(env, { hintsOff: true })
+      const plan = writePlan(env.workspaces.a)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgent(page, agent)
+
+        const words = `${agent.label} summarize this file`
+        await mentionPlanThenAsk(page, plan, words)
+        await expectOnePromptFromTheMention(() => agent.prompts(env), words)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
     test(`an element picked in a Workbench web tab lands in the ${agent.label} input box as one paste with its picture on this Mac, unsent until the person presses Enter`, async ({
       env
     }) => {
@@ -236,7 +231,7 @@ for (const agent of AGENTS) {
       }
     })
 
-    // MUSE§7 AGY§15
+    // AGY§15
     test(`failing checks sent while a ✎ comment and its note still wait in the ${agent.label} input box start on lines of their own, and one Enter sends both as one message`, async ({
       env
     }) => {
@@ -277,7 +272,6 @@ const PROMPTS_ON_THE_MACHINE: Record<OtherAgentName, (env: E2EEnv) => string[]> 
     codexPromptsSent(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')).filter(
       (p): p is string => typeof p === 'string'
     ),
-  Muse: (env) => musePrompts(env, machineHome(env)),
   Antigravity: (env) => agyPrompts(env, path.join(machineHome(env), '.gemini'))
 }
 
@@ -337,6 +331,26 @@ for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
         const note = `${agent.label} on the machine make it 5 tries`
         await commentOnPlan(page, note)
         await expectOnePromptFromThePassage(() => prompts(env), note)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    test(`a remote Browse row’s @ Inject into terminal reaches ${agent.label} on the machine as @ and the path inside the workspace, and the words typed after it go with it as one message`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      agent.install(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchWithRemote(env)
+      try {
+        writePlan(remoteDir(env))
+        await addRemoteWorkspace(page, env)
+        await startOnTheMachine(page, agent)
+
+        const words = `${agent.label} on the machine summarize this file`
+        await mentionPlanThenAsk(page, `${remoteKey(env)}/${PLAN_REL}`, words)
+        await expectOnePromptFromTheMention(() => prompts(env), words)
       } finally {
         await quitAndClose(app)
       }

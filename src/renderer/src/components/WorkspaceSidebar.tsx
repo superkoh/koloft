@@ -1,4 +1,4 @@
-import { BACKEND_LABEL, capabilitiesFor, identityOf, type LaunchMenu } from '@shared/sessionBackend'
+import { BACKEND_LABEL, agentSessionId, type LaunchMenu } from '@shared/sessionBackend'
 import { SessionBackendIcon } from './SessionBackendIcon'
 import {
   Fragment,
@@ -17,7 +17,6 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  IconAssist,
   IconBranch,
   IconCheck,
   IconChevronDown,
@@ -26,27 +25,34 @@ import {
   IconFile,
   IconFolder,
   IconFolderOpen,
-  IconIssue,
   IconNewWorktree,
   IconPin,
-  IconPlus,
-  IconPullRequest,
-  IconScheduled
+  IconPlus
 } from '../icons'
-import type { BackendId, HostId, MachineState, SessionRow } from '@shared/types'
+import type {
+  BackendId,
+  BackgroundItem,
+  HostId,
+  MachineState,
+  SessionInfo,
+  SessionRow
+} from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
-import { attentionReason } from '@shared/types'
+import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
-import { slugOf } from '@shared/cronNames'
-import { describeWhen } from '@shared/schedule'
-import { forecastFor } from '../cronForm'
-import { useStore } from '../store'
+import { launchAndAddTab, removeWorkspaceForGood, useStore, type Tab } from '../store'
 import {
+  askedBeforeItStopped,
+  failedTurnLine,
+  backgroundStopKey,
+  stopButtonLabel,
+  type BackgroundStop,
+  unreadMarkClass,
   endedTabOf,
+  everyWorkspaceRows,
   isOrphanRow,
   liveTabOf,
   marqueeAnim,
-  mixesBackends,
   sessionActivityBadge,
   leftoverLabel,
   relTime,
@@ -66,23 +72,34 @@ import {
 } from '../sessionRows'
 import { releaseSettledResumes } from '../resumeFlow'
 import { offerForceCloseUnlessMainHasBoundIt, openSessionRow } from '../sessionClick'
-import { requestCloseTab } from '../closeFlow'
+import { requestCloseSession, requestCloseTab } from '../closeFlow'
+import { fullCloseTarget } from '../closeSession'
+import { isSessionKind, launchErrorMessage, type SessionBackend } from '../agentUi'
 import { freshnessShown } from '@shared/freshnessOps'
-import { behindBadge, countLabel, openIssuesLabel, openPullsLabel } from '../freshnessView'
-import { fitGithubCounts } from '../wsHeadFit'
+import { behindBadge } from '../freshnessView'
 import { rowSelector } from '../hints'
 import { FreshnessPopover } from './FreshnessPopover'
+import { useHasConnectorAccounts } from './WorkspaceConnectorsPicker'
 import { basename } from '@shared/preview'
 import { hostOf, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { remoteDotTitle, workspaceMenuCount } from '../remoteWorkspace'
-import { ButlerRow } from './ButlerRow'
-import { InboxRow } from './Inbox'
-import { everyWorkspaceRows } from '../butlerRows'
+import { fillsOf, gitPartsOf, PartsAt } from '../pluginUi'
+import { useAskedTabs } from '../ownerAsks'
+import {
+  ROW_MARK,
+  WORKSPACE_GIT_PART,
+  WORKSPACE_LINE,
+  WORKSPACE_MENU,
+  WORKSPACE_REMOVAL_LOSS,
+  type RowMark
+} from '../slots'
+import { SessionRowsOfContext } from './sidebarRows'
+import { MENU_PAD_H, menuPosFor, useDismissOnOutside } from './menuPlace'
 import {
   discardAll,
   dirtyInWorkspace,
   labelPaths,
-  removeJobsNote,
+  removalLossNote,
   removePlan,
   removeUnsavedNote,
   saveAll
@@ -92,7 +109,22 @@ import '../workspaceSidebar.css'
 const FORCE_CLOSE_FAILED_NOTICE =
   'Could not force close — the session may be running outside Koloft.'
 
-const CRON_BADGE_MS = 30_000
+function handEndedSessionToNew(
+  ended: Tab,
+  backend: SessionBackend,
+  wsPath: string,
+  row: SessionRow,
+  sessions: SessionInfo[]
+): void {
+  const sess = sessions.find((s) => s.tabId === ended.id)
+  const title = sess?.title || row.title || ended.title
+  const sessionId = sess?.sessionId || ended.sessionId
+  const name = `Pick up “${title}”`.slice(0, 60)
+  const firstPrompt = `Pick up the work of the session “${title}”${sessionId ? ` (${sessionId})` : ''}, which stopped unexpectedly.`
+  void launchAndAddTab({ kind: backend, cwd: wsPath, name, firstPrompt })
+    .then(() => window.api.attention.clear(ended.id))
+    .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
+}
 
 const ENDED_ROW_TIP = 'Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it'
 
@@ -108,21 +140,18 @@ function memoryShown(machine: MachineState | null, tabId: string | undefined): s
   return bytes !== undefined && bytes / GIB >= SMALLEST_MEMORY_SHOWN_GB ? gbLabel(bytes) : undefined
 }
 
-function removeConfirmText(running: number, jobs: number): string {
+function removeConfirmText(running: number, lost: number): string {
+  const [loss] = fillsOf(WORKSPACE_REMOVAL_LOSS)
   const s = `${running} running session${running === 1 ? '' : 's'} will be closed`
-  const j = `${jobs} scheduled job${jobs === 1 ? '' : 's'} will be deleted`
   const kept =
-    'Sessions are kept by Claude or Codex — re-adding the folder brings them back as resumable.'
-  if (jobs === 0) return `${s}. ${kept}`
-  if (running === 0) return removeJobsNote(jobs)
-  return `${s}, and ${j}. ${kept} Jobs do not come back.`
+    'Each agent keeps its own sessions — re-adding the folder brings them back as resumable.'
+  if (lost === 0 || !loss) return `${s}. ${kept}`
+  if (running === 0) return removalLossNote(lost, loss)
+  return `${s}, and ${loss.willGo(lost)}. ${kept} ${loss.goneForGood}`
 }
 
 const HOVER_MENU_MS = 350
 const MENU_LEAVE_MS = 140
-const MENU_W = 190
-const MENU_ITEM_H = 31
-const MENU_PAD_H = 10
 const NO_INHERITED_TOOLTIP = ''
 const FRESH_POP_W = 300
 
@@ -142,34 +171,6 @@ interface MenuState {
   target: MenuTarget
   left: number
   top: number
-}
-
-export function useDismissOnOutside(open: boolean, dismiss: (none: null) => void): void {
-  // PLATFORM§25
-  useLayoutEffect(() => {
-    if (!open) return
-    const close = (): void => dismiss(null)
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') dismiss(null)
-    }
-    window.addEventListener('click', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open, dismiss])
-}
-
-export function menuPosFor(el: HTMLElement, itemCount: number): { left: number; top: number } {
-  const r = el.getBoundingClientRect()
-  let left = r.right - 6
-  if (left + MENU_W > window.innerWidth - 4) left = Math.max(4, r.left - MENU_W + 6)
-  const estH = itemCount * MENU_ITEM_H + MENU_PAD_H
-  const top = Math.min(r.top, Math.max(4, window.innerHeight - estH - 4))
-  return { left, top }
 }
 
 const DROP_GAP = 4
@@ -258,24 +259,32 @@ interface SidebarActions {
   gitEnter: (e: MouseEvent, path: string) => void
   gitLeave: (e: MouseEvent, path: string) => void
   behindClick: (e: MouseEvent, path: string) => void
-  openList: (e: MouseEvent, path: string, what: 'issues' | 'pulls') => void
+  closeCards: () => void
   openDoor: (path: string, isGit: boolean) => void
 }
 
-const CronMark = (): JSX.Element => (
-  <span className="ws-tab-cron" title="started by a scheduled job">
-    <IconScheduled size={12} />
-  </span>
-)
+const MARK_GAP = '\u0000'
+
+function MarksAt({ at, marks }: { at: RowMark['at']; marks: string }): JSX.Element {
+  const labels = marks.split(MARK_GAP)
+  return (
+    <>
+      {fillsOf(ROW_MARK).map(({ at: place, Mark }, i) =>
+        place === at && labels[i] ? <Mark key={i} label={labels[i]} /> : null
+      )}
+    </>
+  )
+}
 
 const SessionRowView = memo(function SessionRowView({
   id,
   className,
   tabId,
   tooltip,
-  cron,
+  marks,
   resident,
   title,
+  callingClass,
   callingReason,
   badgeText,
   badgeLines,
@@ -287,19 +296,20 @@ const SessionRowView = memo(function SessionRowView({
   parent,
   folded,
   backend,
-  startedBy,
   worktree,
   memory,
   activity,
+  activityTitle,
   actions
 }: {
   id: string
   className: string
   tabId: string | undefined
   tooltip: string | undefined
-  cron: boolean
+  marks: string
   resident: boolean
   title: string
+  callingClass: string | undefined
   callingReason: string | undefined
   badgeText: string | undefined
   badgeLines: string | undefined
@@ -310,11 +320,11 @@ const SessionRowView = memo(function SessionRowView({
   hiddenCount: number
   parent: boolean
   folded: boolean
-  backend: BackendId | undefined
-  startedBy: string | undefined
+  backend: BackendId
   worktree: string
   memory: string | undefined
   activity: string | undefined
+  activityTitle: string | undefined
   actions: SidebarActions
 }): JSX.Element {
   const mq = useMarquee()
@@ -335,7 +345,7 @@ const SessionRowView = memo(function SessionRowView({
       }}
     >
       <div className="ws-tab-main">
-        {cron && <CronMark />}
+        <MarksAt at="title" marks={marks} />
         {resident && (
           <span
             className="ws-tab-resident"
@@ -348,7 +358,7 @@ const SessionRowView = memo(function SessionRowView({
           <i ref={mq.text}>{title}</i>
         </span>
         {tabId && <UnseenFileMark tabId={tabId} />}
-        {callingReason !== undefined && <span className="ws-tab-unread" title={callingReason} />}
+        {callingClass !== undefined && <span className={callingClass} title={callingReason} />}
         {slowed && (
           <button className="ws-tab-parked" title={SLOWED_TITLE}>
             slowed
@@ -389,16 +399,16 @@ const SessionRowView = memo(function SessionRowView({
         )}
       </div>
       <div className="ws-tab-sub">
-        {startedBy && (
-          <span className="session-backend-icon" title={`started by ${startedBy}`}>
-            <IconAssist size={12} />
-          </span>
-        )}
-        {backend && <SessionBackendIcon backend={backend} />}
+        <MarksAt at="sub" marks={marks} />
+        <SessionBackendIcon backend={backend} />
         <span>{worktree}</span>
         {memory !== undefined && <span>{memory}</span>}
       </div>
-      {activity !== undefined && <div className="ws-tab-act">{activity}</div>}
+      {activity !== undefined && (
+        <div className="ws-tab-act" title={activityTitle}>
+          {activity}
+        </div>
+      )}
     </div>
   )
 })
@@ -413,8 +423,6 @@ const WorkspaceHead = memo(function WorkspaceHead({
   remoteConnected,
   remoteDot,
   gitPanel,
-  issues,
-  prs,
   open,
   active,
   callingInside,
@@ -432,8 +440,6 @@ const WorkspaceHead = memo(function WorkspaceHead({
   remoteConnected: boolean
   remoteDot: string | undefined
   gitPanel: boolean
-  issues: number
-  prs: number
   open: boolean
   active: boolean
   callingInside: number
@@ -502,30 +508,9 @@ const WorkspaceHead = memo(function WorkspaceHead({
               {behindLabel}
             </button>
           )}
-          {(issues > 0 || prs > 0) && (
-            <span className="ws-gh">
-              {issues > 0 && (
-                <button
-                  aria-label={openIssuesLabel(issues)}
-                  disabled={!listsReachable}
-                  onClick={(e) => actions.openList(e, path, 'issues')}
-                >
-                  <IconIssue size={12} />
-                  {countLabel(issues)}
-                </button>
-              )}
-              {prs > 0 && (
-                <button
-                  aria-label={openPullsLabel(prs)}
-                  disabled={!listsReachable}
-                  onClick={(e) => actions.openList(e, path, 'pulls')}
-                >
-                  <IconPullRequest size={12} />
-                  {countLabel(prs)}
-                </button>
-              )}
-            </span>
-          )}
+          {fillsOf(WORKSPACE_GIT_PART).map(({ Mark }, i) => (
+            <Mark key={i} path={path} reachable={listsReachable} closeCards={actions.closeCards} />
+          ))}
         </span>
       )}
       {callingInside > 0 && (
@@ -568,7 +553,9 @@ function SidebarFloating({
   onNewSession,
   onNewWorktreeSession,
   onRestoreSession,
-  onScheduledJobs,
+  onSessionDefaults,
+  onWorkspaceConnectors,
+  hasConnectorAccounts,
   onRemoveWorkspace
 }: {
   ctl: RefObject<FloatingCtl | null>
@@ -576,7 +563,9 @@ function SidebarFloating({
   onNewSession: (wsPath: string, backend?: BackendId) => void
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
-  onScheduledJobs: (wsPath: string, jobId?: string) => void
+  onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
+  hasConnectorAccounts: boolean
   onRemoveWorkspace: (wsPath: string) => void
 }): JSX.Element {
   const rows = useStore((s) => s.workspaceRows)
@@ -590,6 +579,7 @@ function SidebarFloating({
   const [parkedPop, setParkedPop] = useState<{ rowId: string; left: number; top: number } | null>(
     null
   )
+  const [backgroundStops, setBackgroundStops] = useState<Record<string, BackgroundStop>>({})
   const freshBusy = useRef(false)
   const setFreshBusy = useCallback((busy: boolean) => {
     freshBusy.current = busy
@@ -623,22 +613,46 @@ function SidebarFloating({
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
 
-  const parkedFor = (row: SessionRow): ReturnType<typeof sessionActivityBadge> => {
+  const parkedFor = (row: SessionRow) => {
     const tabId = rowLookups(sessions, storeTabs, []).tabOf(row)
     const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
-    return sessionActivityBadge(sess, leftovers[row.id])
+    return { tabId, badge: sessionActivityBadge(sess, leftovers[row.id]) }
   }
 
-  const menuItemCount = (t: MenuTarget): number =>
-    t.kind === 'workspace'
-      ? workspaceMenuCount({ missing: t.missing, isGit: t.isGit })
-      : endedTabOf(t.row, storeTabs, sessions)
-        ? 2
-        : t.row.pending
-          ? 1
-          : t.row.running
-            ? 3
-            : 5
+  useEffect(() => {
+    const listed = new Set(
+      sessions.flatMap((s) => (s.background ?? []).map((b) => backgroundStopKey(s.tabId, b.id)))
+    )
+    setBackgroundStops((all) => {
+      const kept = Object.entries(all).filter(([key]) => listed.has(key))
+      return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept)
+    })
+  }, [sessions])
+
+  const stopBackground = (tabId: string, item: BackgroundItem): void => {
+    const key = backgroundStopKey(tabId, item.id)
+    const settle = (stop: BackgroundStop): void =>
+      setBackgroundStops((all) => ({ ...all, [key]: stop }))
+    settle({ state: 'stopping' })
+    window.api.sessions.stopBackground(tabId, item.id).then(
+      (why) => settle(why ? { state: 'failed', why } : { state: 'stopped' }),
+      (error: unknown) => settle({ state: 'failed', why: String(error) })
+    )
+  }
+
+  const menuItemCount = (t: MenuTarget): number => {
+    if (t.kind === 'workspace')
+      return workspaceMenuCount(
+        { missing: t.missing, isGit: t.isGit },
+        fillsOf(WORKSPACE_MENU).length + (hasConnectorAccounts ? 1 : 0)
+      )
+    const ended = endedTabOf(t.row, storeTabs, sessions)
+    if (ended) {
+      if (ended.ended?.unexpected !== true) return 2
+      return fullCloseTarget(ended, sessions) !== null ? 4 : 3
+    }
+    return t.row.pending ? 1 : t.row.running ? 3 : 5
+  }
 
   const openMenuAt = (el: HTMLElement, target: MenuTarget): void => {
     const pos = menuPosFor(el, menuItemCount(target))
@@ -736,7 +750,7 @@ function SidebarFloating({
         onClick={() => {
           setMenu(null)
           if (remoteHost) copy(remoteCopyText(remoteHost, dir))
-          else window.api.fs.reveal(dir)
+          else window.api.os.reveal(dir)
         }}
       >
         {label}
@@ -766,9 +780,15 @@ function SidebarFloating({
     const { target } = menu
     const style = { left: menu.left, top: menu.top }
     if (target.kind === 'workspace') {
-      const { named: namedMethods, sole: soleMethod } = launchable[hostOf(target.wsPath)]
+      const {
+        named: namedMethods,
+        sole: soleMethod,
+        unavailable
+      } = launchable[hostOf(target.wsPath)]
       const newSessionItem = (label: string, backend?: BackendId, key?: string): JSX.Element => {
-        const shut = accounts && noAccountLine(accounts, backend ?? soleMethod)
+        const shut =
+          unavailable.includes(backend ?? soleMethod) ||
+          (accounts && noAccountLine(accounts, backend ?? soleMethod))
         return (
           <div
             className={'mi' + (shut ? ' disabled' : '')}
@@ -825,11 +845,34 @@ function SidebarFloating({
                 className="mi"
                 onClick={() => {
                   setMenu(null)
-                  onScheduledJobs(target.wsPath)
+                  onSessionDefaults(target.wsPath)
                 }}
               >
-                Scheduled jobs…
+                Session defaults…
               </div>
+              {hasConnectorAccounts && (
+                <div
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    onWorkspaceConnectors(target.wsPath)
+                  }}
+                >
+                  Connectors…
+                </div>
+              )}
+              {fillsOf(WORKSPACE_MENU).map((entry) => (
+                <div
+                  key={entry.label}
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    entry.run(target.wsPath)
+                  }}
+                >
+                  {entry.label}
+                </div>
+              ))}
               <div className="sep" />
             </>
           )}
@@ -848,6 +891,9 @@ function SidebarFloating({
     const { row } = target
     const ended = endedTabOf(row, storeTabs, sessions)
     if (ended) {
+      const isUnexpectedExit = ended.ended?.unexpected === true
+      const handoffBackend = isUnexpectedExit && isSessionKind(ended.kind) ? ended.kind : null
+      const canCloseForGood = isUnexpectedExit && fullCloseTarget(ended, sessions) !== null
       return (
         <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
           <div
@@ -860,6 +906,18 @@ function SidebarFloating({
           >
             Start again<span className="k">⇧⌘R</span>
           </div>
+          {handoffBackend && (
+            <div
+              className="mi"
+              onClick={() => {
+                setMenu(null)
+                handEndedSessionToNew(ended, handoffBackend, target.wsPath, row, sessions)
+              }}
+            >
+              Hand to a new session
+            </div>
+          )}
+          {isUnexpectedExit && <div className="sep" />}
           <div
             className="mi"
             onClick={() => {
@@ -869,6 +927,17 @@ function SidebarFloating({
           >
             Close<span className="k">⌘W</span>
           </div>
+          {canCloseForGood && (
+            <div
+              className="mi danger"
+              onClick={() => {
+                setMenu(null)
+                requestCloseSession(ended.id)
+              }}
+            >
+              Close for good
+            </div>
+          )}
         </div>
       )
     }
@@ -895,7 +964,7 @@ function SidebarFloating({
             className="mi"
             onClick={() => {
               setMenu(null)
-              copy(row.nativeSessionId ?? identityOf(row.id).nativeSessionId)
+              copy(row.nativeSessionId ?? agentSessionId(row.id))
             }}
           >
             Copy session ID
@@ -932,7 +1001,7 @@ function SidebarFloating({
           className="mi"
           onClick={() => {
             setMenu(null)
-            copy(row.nativeSessionId ?? identityOf(row.id).nativeSessionId)
+            copy(row.nativeSessionId ?? agentSessionId(row.id))
           }}
         >
           Copy session ID
@@ -954,8 +1023,10 @@ function SidebarFloating({
   const renderParked = (): JSX.Element | null => {
     if (!parkedPop) return null
     const row = rows.flatMap((w) => w.rows).find((r) => r.id === parkedPop.rowId)
-    const badge = row ? parkedFor(row) : null
-    if (!badge) return null
+    const parked = row ? parkedFor(row) : null
+    const badge = parked?.badge
+    if (!parked || !badge) return null
+    const { tabId } = parked
     return (
       <div
         className="tbu-pop parked"
@@ -974,6 +1045,28 @@ function SidebarFloating({
         </div>
         <div className="tbu-sep" />
         <div className="tbu-row parked-hint">{badge.hint}</div>
+        {tabId &&
+          badge.stoppable.map((item) => {
+            const stop = backgroundStops[backgroundStopKey(tabId, item.id)]
+            const stopping = stop?.state === 'stopping' || stop?.state === 'stopped'
+            return (
+              <Fragment key={item.id}>
+                <button
+                  className="tbu-act"
+                  title={item.label}
+                  disabled={stopping}
+                  onClick={() => stopBackground(tabId, item)}
+                >
+                  {stopping ? 'Stopping' : 'Stop'} {stopButtonLabel(item.label)}
+                </button>
+                {stop?.state === 'failed' && (
+                  <div className="tbu-row">
+                    <div className="fx-note warn">{stop.why}</div>
+                  </div>
+                )}
+              </Fragment>
+            )
+          })}
         {(leftovers[parkedPop.rowId] ?? []).map((p) => (
           <button
             key={p.pid}
@@ -993,14 +1086,12 @@ function SidebarFloating({
     const w = rows.find((r) => r.workspace.path === fresh.path)
     if (!w) return null
     const f = freshnessShown(w.workspace.freshness) ? w.workspace.freshness : undefined
-    if (!f && !w.workspace.github && !w.workspace.gitPickable) return null
+    if (!f && gitPartsOf(w.workspace).length === 0 && !w.workspace.gitPickable) return null
     return (
       <FreshnessPopover
         key={fresh.path}
-        wsPath={fresh.path}
         f={f}
-        github={w.workspace.github}
-        remote={w.workspace.remote}
+        ws={w.workspace}
         left={fresh.left}
         top={fresh.top}
         onClose={() => setFresh(null)}
@@ -1025,30 +1116,32 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   launchable,
   onNewWorktreeSession,
   onRestoreSession,
-  onScheduledJobs
+  onSessionDefaults,
+  onWorkspaceConnectors
 }: {
   onNewSession: (wsPath: string, backend?: BackendId) => void
   launchable: Record<HostId, LaunchMenu>
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
-  onScheduledJobs: (wsPath: string, jobId?: string) => void
+  onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
 }): JSX.Element {
+  const hasConnectorAccounts = useHasConnectorAccounts()
   const listedRows = useStore((s) => s.workspaceRows)
   const welcomeActive = useStore((s) => s.welcomeActive)
-  const butlerName = useStore((s) => s.settings.butler.name)
-  const listedButler = useStore((s) => s.butlerWorkspace)
-  const butlerKeys = useStore((s) => s.settings.butlerSession.sessionIds)
-  const cron = useStore((s) => s.cron)
+  const listedClaimed = useStore((s) => s.claimedWorkspaces)
+  const markOfs = fillsOf(ROW_MARK).map((m) => m.useMarkOf())
   const sessions = useStore((s) => s.sessions)
   const leftovers = useStore((s) => s.leftovers)
   const attention = useStore((s) => s.attention)
   const storeTabs = useStore((s) => s.tabs)
-  const { workspaceRows: rows, butlerWorkspace } = useMemo(
-    () => shownRows({ workspaceRows: listedRows, butlerWorkspace: listedButler, tabs: storeTabs }),
-    [listedRows, listedButler, storeTabs]
+  const { workspaceRows: rows } = useMemo(
+    () =>
+      shownRows({ workspaceRows: listedRows, claimedWorkspaces: listedClaimed, tabs: storeTabs }),
+    [listedRows, listedClaimed, storeTabs]
   )
   const activeTabId = useStore((s) => s.activeTabId)
-  const secretAsks = useStore((s) => s.secretAsks)
+  const ownerAsks = useAskedTabs()
   const resumeLaunch = useStore((s) => s.resumeLaunch)
   const selectedWs = useStore((s) => s.selectedWs)
   const showToast = useStore((s) => s.showToast)
@@ -1059,7 +1152,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const [confirmRemove, setConfirmRemove] = useState<{
     path: string
     running: number
-    jobs: number
+    lost: number
     dirty: DirtyTab[]
   } | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -1067,14 +1160,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const confirmOrphan = useStore((s) => s.orphanConfirm)
   const setConfirmOrphan = useStore((s) => s.setOrphanConfirm)
   const floating = useRef<FloatingCtl | null>(null)
-  const [, bumpCronClock] = useState(0)
-
-  const showsAClock = cron.jobs.length > 0
-  useEffect(() => {
-    if (!showsAClock) return
-    const t = setInterval(() => bumpCronClock((n) => n + 1), CRON_BADGE_MS)
-    return () => clearInterval(t)
-  }, [showsAClock])
+  for (const line of fillsOf(WORKSPACE_LINE)) line.useWatch()
 
   useEffect(() => {
     if (confirmRemove && confirmRemove.dirty.length > 0) removeCancelRef.current?.focus()
@@ -1089,7 +1175,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const listRef = useRef<HTMLDivElement>(null)
   const fitHeads = useCallback((): void => {
     const list = listRef.current
-    if (list) fitGithubCounts(list.querySelectorAll<HTMLElement>('.ws-head'))
+    if (list)
+      for (const { fit } of fillsOf(WORKSPACE_GIT_PART))
+        fit(list.querySelectorAll<HTMLElement>('.ws-head'))
   }, [])
   useLayoutEffect(fitHeads, [rows, fitHeads])
   useEffect(() => {
@@ -1136,15 +1224,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const now = new Date()
   const look = rowLookups(sessions, storeTabs, attention)
   const callingAmong = (list: SessionRow[]): number =>
-    list.filter((r) => look.attentionOn(r.id, look.tabOf(r))).length
-  const cronLiveTabs = new Set(cron.live.map((l) => l.tabId))
-  const cronLiveSessions = new Set(cron.live.map((l) => l.sessionId))
-  const cronWorktreePrefixes = new Map<string, string[]>()
-  for (const j of cron.jobs) {
-    const list = cronWorktreePrefixes.get(j.workspacePath) ?? []
-    list.push(slugOf(j.name) + '-')
-    cronWorktreePrefixes.set(j.workspacePath, list)
-  }
+    list.filter((r) => {
+      const mark = look.attentionOn(r.id, look.tabOf(r))
+      return !!mark && asksTheOwner(mark)
+    }).length
   const live = useRef({ onNewSession, onNewWorktreeSession })
   live.current = { onNewSession, onNewWorktreeSession }
 
@@ -1201,11 +1284,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         e.stopPropagation()
         floating.current?.openCard((e.currentTarget as HTMLElement).parentElement!, path)
       },
-      openList: (e, path, what) => {
-        e.stopPropagation()
-        floating.current?.closeAll()
-        useStore.getState().openWorkspaceList(path, what)
-      },
+      closeCards: () => floating.current?.closeAll(),
       openDoor: (path, isGit) => {
         floating.current?.dismissMenu()
         if (isGit) live.current.onNewWorktreeSession(path)
@@ -1241,59 +1320,62 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 
   const forceCloseSession = async (id: string): Promise<void> => {
     const r = await window.api.sessions.forceClose(id)
-    if (!r.ok && rowStillRuns(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
+    if (!r.ok && !r.ownerToldWhy && rowStillOrphaned(id)) showToast(FORCE_CLOSE_FAILED_NOTICE)
   }
 
-  const rowStillRuns = (id: string): boolean => {
+  const rowStillOrphaned = (id: string): boolean => {
     const st = useStore.getState()
-    const lookNow = rowLookups(st.sessions, st.tabs, [])
     return everyWorkspaceRows(shownRows(st)).some((w) =>
-      w.rows.some((r) => r.id === id && !endedTabOf(r, st.tabs, st.sessions) && lookNow.running(r))
+      w.rows.some(
+        (r) =>
+          r.id === id &&
+          !endedTabOf(r, st.tabs, st.sessions) &&
+          isOrphanRow(r, st.sessions, st.tabs)
+      )
     )
   }
+
+  useEffect(() => {
+    if (confirmOrphan && !rowStillOrphaned(confirmOrphan)) setConfirmOrphan(null)
+  }, [confirmOrphan, listedRows, listedClaimed, sessions, storeTabs])
 
   const removeWorkspace = async (path: string): Promise<void> => {
     const dirty = dirtyInWorkspace(path)
     const running = (rows.find((w) => w.workspace.path === path)?.rows ?? []).filter(
       (r) => look.running(r) || r.pending
     ).length
-    const jobsHere = useStore.getState().cron.jobs.filter((j) => j.workspacePath === path).length
+    const lost = fillsOf(WORKSPACE_REMOVAL_LOSS)[0]?.countIn(path) ?? 0
     const plan = removePlan(running, dirty.length)
     if (plan === 'remove') {
       const r = await window.api.workspace.remove(path)
       if (!r.removed) {
         setRemoving(false)
-        setConfirmRemove({ path, running: r.running, jobs: r.jobs, dirty: [] })
+        setConfirmRemove({ path, running: r.running, lost: r.jobs, dirty: [] })
       }
       return
     }
     if (plan === 'confirm-running') {
       setRemoving(false)
-      setConfirmRemove({ path, running, jobs: jobsHere, dirty })
+      setConfirmRemove({ path, running, lost, dirty })
       return
     }
     useStore.getState().setUnsavedPrompt({
       files: labelPaths(dirty),
-      jobs: jobsHere,
+      lost,
       onCancel: () => {},
       onDiscard: () => {
         discardAll(dirty)
-        void window.api.workspace.removeConfirmed(path)
+        void removeWorkspaceForGood(path)
       },
       onSave: async () => {
         const ok = await saveAll(dirty)
         useStore.getState().setUnsavedPrompt(null)
-        if (ok) void window.api.workspace.removeConfirmed(path)
+        if (ok) void removeWorkspaceForGood(path)
       }
     })
   }
 
-  const rowRenderer = (
-    wsPath: string,
-    sessionRows: SessionRow[]
-  ): ((node: RowNode<SessionRow>) => JSX.Element) => {
-    const showBackend = mixesBackends(sessionRows)
-    const cronPrefixes = cronWorktreePrefixes.get(wsPath) ?? []
+  const rowRenderer = (wsPath: string): ((node: RowNode<SessionRow>) => JSX.Element) => {
     const sessionRow = (node: RowNode<SessionRow>): JSX.Element => {
       const { row } = node
       const ended = endedTabOf(row, storeTabs, sessions)
@@ -1307,7 +1389,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           ? ''
           : rowStateClass(
               running,
-              statusWithSecrets(sess?.status, tabId, secretAsks),
+              statusWithSecrets(sess?.status, tabId, ownerAsks),
               row.pending,
               sess?.turnOver
             )
@@ -1317,18 +1399,21 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       const resumingNow =
         !ended && !running && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
-      const isCronRow =
-        capabilitiesFor(row.backendId, row.host).scheduledTasks === true &&
-        ((!!tabId && cronLiveTabs.has(tabId)) ||
-          cronLiveSessions.has(row.id) ||
-          (row.worktree !== 'main' && cronPrefixes.some((p) => row.worktree.startsWith(p))))
+      const asked = askedBeforeItStopped(shownCls, calling)
+      const failed = failedTurnLine(shownCls, calling)
       const folded = node.children.length > 0 && !!foldedRows[row.id]
       const hidden = folded ? rowsUnder(node) : []
       return (
         <Fragment key={row.id}>
           <SessionRowView
             id={row.id}
-            className={'ws-tab ' + shownCls + (active ? ' active' : '')}
+            className={
+              'ws-tab ' +
+              shownCls +
+              (asked ? ' asked' : '') +
+              (failed ? ' failed' : '') +
+              (active ? ' active' : '')
+            }
             tabId={tabId}
             tooltip={
               ended
@@ -1340,9 +1425,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       ? ' — worktree deleted; click to rebuild and resume'
                       : ' — click to resume')
             }
-            cron={isCronRow}
+            marks={markOfs.map((markOf) => markOf(wsPath, row, tabId) ?? '').join(MARK_GAP)}
             resident={!!row.resident}
             title={shownTitle(row.title, sess?.title)}
+            callingClass={unreadMarkClass(calling)}
             callingReason={calling && attentionReason(calling)}
             badgeText={badge?.text}
             badgeLines={badge?.lines.join('\n')}
@@ -1353,11 +1439,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             hiddenCount={hidden.length}
             parent={node.children.length > 0}
             folded={folded}
-            backend={showBackend ? row.backendId : undefined}
-            startedBy={row.parentId && butlerKeys?.includes(row.parentId) ? butlerName : undefined}
+            backend={row.backendId}
             worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
             memory={memoryShown(machine, tabId)}
-            activity={rowActivityLine(shownCls, sess)}
+            activity={asked ?? failed ?? rowActivityLine(shownCls, sess)}
+            activityTitle={failed}
             actions={actions}
           />
           {node.children.length > 0 && !folded && (
@@ -1372,7 +1458,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   return (
     <>
       <div className="island flat isl-sessions">
-        <InboxRow />
+        <PartsAt place="sidebar-head" />
         <div
           ref={listRef}
           className="ws-list"
@@ -1380,12 +1466,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           onDragOver={dragOverWorkspaces}
           onDrop={dropWorkspace}
         >
-          <ButlerRow>
-            {butlerWorkspace &&
-              sessionTree(butlerWorkspace.rows).map(
-                rowRenderer(butlerWorkspace.workspace.path, butlerWorkspace.rows)
-              )}
-          </ButlerRow>
+          <SessionRowsOfContext.Provider
+            value={(ws) => sessionTree(ws.rows).map(rowRenderer(ws.workspace.path))}
+          >
+            <PartsAt place="sidebar-row" />
+          </SessionRowsOfContext.Provider>
           {rows.length === 0 && !welcomeActive && (
             <div className="hint">
               No workspaces yet.
@@ -1399,9 +1484,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             const behind = behindBadge(ws.freshness, now.getTime())
             const door = doorFor(ws.isGit)
             const callingInside = open ? 0 : callingAmong(sessionRows)
-            const soon =
-              ws.missing || !open ? null : forecastFor(cron.jobs, cron.live, ws.path, now)
-            const sessionRow = rowRenderer(ws.path, sessionRows)
+            const sessionRow = rowRenderer(ws.path)
             return (
               <div
                 className={
@@ -1422,9 +1505,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   remoteTitle={ws.remote && remoteCopyText(ws.remote.host, ws.remote.path)}
                   remoteConnected={!!ws.remote?.connected}
                   remoteDot={ws.remote && remoteDotTitle(ws.remote)}
-                  gitPanel={freshnessShown(ws.freshness) || !!ws.github || !!ws.gitPickable}
-                  issues={ws.github?.issues ?? 0}
-                  prs={ws.github?.prs ?? 0}
+                  gitPanel={
+                    freshnessShown(ws.freshness) || gitPartsOf(ws).length > 0 || !!ws.gitPickable
+                  }
                   open={open}
                   active={selectedWs === ws.path && activeTabId === null}
                   callingInside={callingInside}
@@ -1434,27 +1517,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   actions={actions}
                 />
 
-                {open && (soon || sessionRows.length > 0 || !ws.missing) && (
+                {open && (sessionRows.length > 0 || !ws.missing) && (
                   <div className="ws-tabs">
-                    {soon && (
-                      <div
-                        className="ws-next"
-                        title={soon.title}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          floating.current?.dismissMenu()
-                          onScheduledJobs(ws.path, soon.id)
-                        }}
-                      >
-                        <IconScheduled size={12} className="ws-next-ico" />
-                        <span className="ws-next-name">{soon.name}</span>
-                        {soon.more > 0 && <span className="ws-next-more">{`+${soon.more}`}</span>}
-                        <span className="ws-next-dot">·</span>
-                        <span className={'ws-next-at' + (soon.soon ? ' soon' : '')}>
-                          {describeWhen(soon.at, now)}
-                        </span>
-                      </div>
-                    )}
+                    {!ws.missing &&
+                      fillsOf(WORKSPACE_LINE).map(({ Line }, i) => (
+                        <Line
+                          key={i}
+                          wsPath={ws.path}
+                          now={now}
+                          dismissMenu={() => floating.current?.dismissMenu()}
+                        />
+                      ))}
                     {sessionTree(sessionRows).map(sessionRow)}
                     {sessionRows.length === 0 && !ws.missing && (
                       <div
@@ -1483,7 +1556,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onNewSession={onNewSession}
             onNewWorktreeSession={onNewWorktreeSession}
             onRestoreSession={onRestoreSession}
-            onScheduledJobs={onScheduledJobs}
+            onSessionDefaults={onSessionDefaults}
+            onWorkspaceConnectors={onWorkspaceConnectors}
+            hasConnectorAccounts={hasConnectorAccounts}
             onRemoveWorkspace={(path) => void removeWorkspace(path)}
           />
 
@@ -1502,7 +1577,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 </div>
                 <div className="modal-body">
                   <div className="field-hint">
-                    {removeConfirmText(confirmRemove.running, confirmRemove.jobs)}
+                    {removeConfirmText(confirmRemove.running, confirmRemove.lost)}
                     {confirmRemove.dirty.length > 0 &&
                       ' ' + removeUnsavedNote(confirmRemove.dirty.length)}
                   </div>
@@ -1523,7 +1598,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       discardAll(confirmRemove.dirty)
                       const p = confirmRemove.path
                       setConfirmRemove(null)
-                      void window.api.workspace.removeConfirmed(p)
+                      void removeWorkspaceForGood(p)
                     }}
                   >
                     {confirmRemove.dirty.length > 0 ? 'Discard & remove' : 'Close & remove'}
@@ -1538,7 +1613,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         void saveAll(dirty).then((ok) => {
                           setRemoving(false)
                           setConfirmRemove(null)
-                          if (ok) void window.api.workspace.removeConfirmed(p)
+                          if (ok) void removeWorkspaceForGood(p)
                         })
                       }}
                     >

@@ -1,10 +1,12 @@
 import { useState, type JSX } from 'react'
-import type { BackendId } from '@shared/types'
+import type { AccountKind, BackendId } from '@shared/types'
+import { agentManifest } from '@core/agent/registry'
+import { signInKindIdOf, signsInInATab } from '../signInLook'
 import { accountToSignInAgain } from '@shared/accountUsage'
 import { assistRunsOn } from '@shared/assistPicks'
-import { settingsPaneName } from '@shared/paletteFeatures'
+import { settingsPaneName } from '@shared/settingsPanes'
 import { BACKEND_LABEL, SESSION_BACKENDS, productList } from '@shared/sessionBackend'
-import { assistInputs } from '../butlerRows'
+import { assistInputs } from '../assistInputs'
 import { useStore } from '../store'
 import type { AssistSetupState } from '../useAssistSetup'
 import {
@@ -17,24 +19,17 @@ import {
   type PaneForm
 } from './settings/AccountsPane'
 import { useSettingsUpdate } from './settings/useSettingsUpdate'
+import { InstallChoice } from './InstallChoice'
+
+const PASTED_TOKEN = SESSION_BACKENDS.flatMap((agent) =>
+  agentManifest(agent)
+    .accountKinds.filter((kind) => kind.isATokenItsSignInPrints)
+    .map((kind) => ({ agent, kind: kind.id as AccountKind }))
+)[0]
 
 // CC§9 CODEX§15
 export const ASSIST_COST_LINE =
   'Each Assist job costs a little of that account’s plan or API balance: about a cent or less.'
-
-function InstallChoice({ backend }: { backend: BackendId }): JSX.Element {
-  const openSignInTab = useStore((s) => s.openSignInTab)
-  const install = async (): Promise<void> => {
-    const r = await window.api.sessions.installTool(backend)
-    if (r) openSignInTab(r, `Install ${BACKEND_LABEL[backend]}`)
-  }
-  return (
-    <button className="choice" onClick={() => void install()}>
-      <span className="choice-t">{BACKEND_LABEL[backend]}</span>
-      <span className="choice-d">Not on this Mac. Click to install.</span>
-    </button>
-  )
-}
 
 export const NO_AGENT_ON_THIS_MAC = `Koloft runs ${productList(SESSION_BACKENDS, 'or')}, and this Mac has none of them yet. Pick one to install: a terminal opens and runs its official installer. Nothing else to set up first.`
 
@@ -68,19 +63,19 @@ export function AssistSetup({
   const failed = useSignInFailure()
   const update = useSettingsUpdate()
   const [form, setForm] = useState<PaneForm | null>(null)
-  const claudeLoginRunning = !!login && loginRunning(login.progress)
+  const backgroundLoginRunning = !!login && loginRunning(login.progress)
   const closeForms = (): void => {
-    if (login && !claudeLoginRunning) clearLogin()
-    if (failed) window.api.accounts.dismissSignInFailure()
+    if (login && !backgroundLoginRunning) clearLogin()
+    if (failed) window.api.accounts.endSignIn(failed.kind, failed.name)
     setForm(null)
   }
   const openForm = (next: PaneForm): void => {
     closeForms()
     setForm(next)
   }
-  const openClaudeSignIn = (again: string | undefined): void => {
+  const openBackgroundSignIn = (kind: AccountKind, again: string | undefined): void => {
     closeForms()
-    if (!claudeLoginRunning) beginLogin(again)
+    if (!backgroundLoginRunning) beginLogin(kind, again)
   }
   const signIn = form && 'signIn' in form ? form : null
 
@@ -88,8 +83,8 @@ export function AssistSetup({
     if (setup.usable[b]) {
       closeForms()
       update({ assist: { ...assist, backend: b } })
-    } else if (b === 'claude') openClaudeSignIn(again)
-    else openForm({ signIn: b, again })
+    } else if (!signsInInATab(b)) openBackgroundSignIn(signInKindIdOf(b), again)
+    else openForm({ signIn: signInKindIdOf(b), again })
   }
 
   if (setup.noTool)
@@ -132,12 +127,17 @@ export function AssistSetup({
         })}
       </div>
       <div className="quiet">
-        {ASSIST_COST_LINE} Choose what each job runs on in {settingsPaneName('assist')}. Have a
-        Claude token?{' '}
-        <button className="ob-link" onClick={() => openForm({ paste: 'oauth' })}>
-          Paste it
-        </button>
-        .
+        {ASSIST_COST_LINE} Choose what each job runs on in {settingsPaneName('assist')}
+        {PASTED_TOKEN ? `. Have a ${BACKEND_LABEL[PASTED_TOKEN.agent]} token?` : '.'}
+        {PASTED_TOKEN && (
+          <>
+            {' '}
+            <button className="ob-link" onClick={() => openForm({ paste: PASTED_TOKEN.kind })}>
+              Paste it
+            </button>
+            .
+          </>
+        )}
       </div>
       {setup.askBypass && (
         <>
@@ -149,7 +149,7 @@ export function AssistSetup({
             <button className="choice" onClick={() => update({ skipPermissionsAgreed: true })}>
               <span className="choice-t">Yes, don’t ask</span>
               <span className="choice-d">
-                Koloft remembers your answer. Your own Claude settings stay as they are.
+                Koloft remembers your answer. Your own agent settings stay as they are.
               </span>
             </button>
             <button className="choice" onClick={() => update({ skipPermissions: false })}>
@@ -164,7 +164,7 @@ export function AssistSetup({
       ) : signIn ? (
         <SignInDialog
           key={`${signIn.signIn}:${signIn.again ?? ''}`}
-          backend={signIn.signIn}
+          kind={signIn.signIn}
           again={signIn.again}
           onClose={() => setForm((open) => (open === signIn ? null : open))}
         />

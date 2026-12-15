@@ -126,6 +126,33 @@ describe('a page’s alert or confirm dialog takes Enter and Esc away from the s
     }
   })
 
+  it('with a window-wide box and a box on a page both up, Esc cancels only the one holding the keys', () => {
+    const pane = document.body.appendChild(document.createElement('div'))
+    try {
+      render(
+        <BrowserModal
+          dialog={{ id: 'w-1', kind: 'confirm', origin: 'https://overlay.test', message: 'A?' }}
+          onAnswer={(id, a) => answers.push([id, a])}
+        />
+      )
+      const paneRef = { current: pane }
+      render(
+        <BrowserModal
+          dialog={{ id: 'p-1', kind: 'confirm', origin: 'https://page.test', message: 'B?' }}
+          onAnswer={(id, a) => answers.push([id, a])}
+          onPageIn={paneRef}
+        />,
+        { container: pane }
+      )
+      const onPage = pane.querySelector<HTMLButtonElement>('.bmodal-foot button')!
+      onPage.focus()
+      fireEvent.keyDown(onPage, { key: 'Escape' })
+      expect(answers).toEqual([['p-1', { ok: false }]])
+    } finally {
+      pane.remove()
+    }
+  })
+
   it('Enter in the sign-in fields still signs in', () => {
     showBesideATerminalThatStopsKeys({ id: 's-1', kind: 'auth', origin: 'https://site.test' })
     fireEvent.change(screen.getByPlaceholderText('Username'), { target: { value: 'me' } })

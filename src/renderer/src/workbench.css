@@ -19,12 +19,129 @@
   position: absolute;
   inset: 0;
   display: flex;
-  flex-direction: column;
   min-width: 0;
   background: var(--bg-1);
 }
 .wb-panel:focus {
   outline: none;
+}
+.wb-main {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.wb-rail {
+  flex: 0 0 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0 8px;
+  background: var(--bg-2);
+  border-right: 1px solid var(--line);
+}
+.wb-rail-gap {
+  flex: 1 1 auto;
+}
+.wb-rb,
+.wb-rail .wb-git,
+.wb-rail .wb-gh {
+  -webkit-app-region: no-drag;
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+.wb-rb:hover {
+  background: var(--bg-3);
+  color: var(--fg);
+}
+.wb-rb.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--fg);
+}
+.wb-rb.driven {
+  color: var(--accent);
+}
+.wb-rb-n {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--bg-1);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+.wb-rb-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.wb-rb-spk {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  display: flex;
+  color: var(--accent);
+}
+.wb-rail .wb-git svg,
+.wb-rail .wb-gh svg {
+  width: 16px;
+  height: 16px;
+}
+.wb-rail .wb-git .n,
+.wb-rail .wb-gh .n {
+  display: none;
+}
+.wb-rail .wb-gh .ci {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+}
+.wb-changes-bar {
+  padding-right: 42px;
+  container-type: inline-size;
+}
+.wb-changes-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+/* PLATFORM§24 */
+.wb-changes-bar .cv-gap {
+  -webkit-app-region: drag;
+  align-self: stretch;
+}
+@container (max-width: 400px) {
+  .wb-changes-title .ft-delta {
+    display: none;
+  }
 }
 .wb-tabs {
   flex: 0 0 auto;
@@ -37,6 +154,7 @@
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
   scrollbar-width: none;
+  container-type: inline-size;
 }
 .wb-tabs::-webkit-scrollbar {
   display: none;
@@ -139,7 +257,8 @@
   margin: 0 2px;
   background: var(--line-2);
 }
-.wb-gh {
+.wb-gh,
+.wb-git {
   -webkit-app-region: no-drag;
   flex: 0 0 auto;
   display: flex;
@@ -159,11 +278,8 @@
 .wb-gh.has {
   color: var(--fg-dim);
 }
-.wb-gh .n {
-  font-family: var(--mono);
-  font-size: 11px;
-}
-.wb-gh.pending {
+.wb-gh.pending,
+.wb-git.pending {
   opacity: 0.45;
 }
 .wb-gh .ci {
@@ -181,7 +297,8 @@
 .wb-gh .ci.pending {
   background: var(--amber);
 }
-.wb-gh:hover {
+.wb-gh:hover,
+.wb-git:hover {
   background: var(--bg-3);
   color: var(--fg);
 }
@@ -249,7 +366,8 @@
 }
 /* ADR-0014 */
 .menu.wb-newmenu,
-.menu.wb-ghmenu {
+.menu.wb-ghmenu,
+.menu.wb-gitmenu {
   position: absolute;
   top: 38px;
   z-index: 40;
@@ -257,15 +375,20 @@
 .wb-newmenu {
   right: 9px;
 }
-.wb-ghmenu {
-  left: 9px;
+.menu.wb-ghmenu,
+.menu.wb-gitmenu {
+  top: auto;
+  bottom: 8px;
+  left: 6px;
 }
 .wb-newmenu:focus,
-.wb-ghmenu:focus {
+.wb-ghmenu:focus,
+.wb-gitmenu:focus {
   outline: none;
 }
 .wb-newmenu .mi,
-.wb-ghmenu .mi {
+.wb-ghmenu .mi,
+.wb-gitmenu .mi {
   width: 100%;
   border: none;
   background: none;
@@ -305,8 +428,11 @@
 .wb-outline .outline-list {
   top: 0;
 }
-.wb-panel > .find-bar {
+.wb-main > .find-bar {
   top: 82px;
+}
+.wb-panel[data-category='changes'] .wb-main > .find-bar {
+  top: 46px;
 }
 .wb-state-btn {
   margin-top: 10px;
@@ -339,6 +465,7 @@
   max-height: 100%;
   object-fit: contain;
 }
+.wb-panel.pagefull .wb-rail,
 .wb-panel.pagefull .wb-tabs,
 .wb-panel.pagefull .wb-bar,
 .wb-panel.pagefull .baddr {

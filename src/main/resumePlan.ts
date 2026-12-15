@@ -1,12 +1,16 @@
 import fs from 'fs'
 import path from 'path'
-import { PLACEHOLDER_SESSION_TITLE } from '@shared/types'
+import { isPlaceholderSessionTitle } from '@shared/types'
+import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import { branchExists, type GitOut } from '@core/worktree'
 import type {
   BackendSessionRow,
   ResumeFailure,
   ResumePlan,
   SessionResumeRequest
 } from '@shared/types'
+
+export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
 
 export class ResumeRefused extends Error {
   constructor(
@@ -40,23 +44,15 @@ export function dirExistsSync(p: string): boolean {
   }
 }
 
-export type GitOut = (
-  dir: string,
-  args: string[],
-  timeoutMs?: number,
-  onFailure?: (stderr: string) => void
-) => Promise<string | null>
-
 export function gitProbes(git: GitOut): Omit<ResumeProbes, 'dirExists' | 'occupantOf'> {
   return {
-    branchExists: async (repoDir, branch) =>
-      (await git(repoDir, ['rev-parse', '--verify', 'refs/heads/' + branch])) !== null,
+    branchExists: (repoDir, branch) => branchExists(git, repoDir, branch),
     headAt: async (repoDir) => (await git(repoDir, ['rev-parse', 'HEAD']))?.trim() || null
   }
 }
 
 export function occupantName(s: { title: string; sessionId: string }): string {
-  if (s.title && s.title !== PLACEHOLDER_SESSION_TITLE) return s.title
+  if (s.title && !isPlaceholderSessionTitle(s.title)) return s.title
   return s.sessionId || 'a launching session'
 }
 
@@ -65,25 +61,34 @@ export function worktreeHomeRoot(worktreePath: string): string | null {
   if (!path.isAbsolute(worktreePath)) return null
   const home = path.dirname(worktreePath)
   const root = path.dirname(path.dirname(home))
-  return path.join(root, '.claude', 'worktrees') === home ? root : null
+  return path.join(root, SESSION_WORKTREES_FOLDER) === home ? root : null
 }
 
-export function worktreeNameAround(dir: string): string | undefined {
+export function worktreeFolderAround(dir: string): string | undefined {
   for (let d = dir; path.dirname(d) !== d; d = path.dirname(d)) {
-    if (worktreeHomeRoot(d)) return path.basename(d)
+    if (worktreeHomeRoot(d)) return d
   }
   return undefined
 }
 
-const RENAME_SUFFIX_CAP = 100
+export function worktreeNameAround(dir: string): string | undefined {
+  const tree = worktreeFolderAround(dir)
+  return tree && path.basename(tree)
+}
 
 // CC§3
-async function freeWorktreeName(base: string, home: string, probes: ResumeProbes): Promise<string> {
-  const taken = async (dir: string): Promise<boolean> =>
-    !!probes.recorded?.(dir) || (await probes.dirExists(dir))
-  let n = 2
-  while (n < RENAME_SUFFIX_CAP && (await taken(`${home}/${base}-${n}`))) n++
-  return `${base}-${n}`
+function freeWorktreeName(
+  base: string,
+  repo: string,
+  home: string,
+  probes: ResumeProbes
+): Promise<string> {
+  const taken = async (name: string): Promise<boolean> =>
+    name === base ||
+    !!probes.recorded?.(`${home}/${name}`) ||
+    (await probes.dirExists(`${home}/${name}`)) ||
+    (await probes.branchExists(repo, `worktree-${name}`))
+  return firstFreeName(base, taken)
 }
 
 // CC§3
@@ -136,6 +141,11 @@ export async function planResume(
     worktreeName: ws.worktreeName,
     occupiedBy,
     resumeCwd,
-    renamedName: await freeWorktreeName(ws.worktreeName, path.dirname(ws.worktreePath), probes)
+    renamedName: await freeWorktreeName(
+      ws.worktreeName,
+      ws.originalCwd,
+      path.dirname(ws.worktreePath),
+      probes
+    )
   }
 }

@@ -12,8 +12,9 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-import { registeredByTabRoot, setupShim } from '../../src/main/shim'
-import { MIN_CLAUDE_VERSION } from '../../src/main/cliMinimums'
+import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
+import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
+import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
 
 let shimDir: string
@@ -30,11 +31,12 @@ beforeAll(() => {
   gitAuthDir = path.join(os.tmpdir(), `koloft-shim-git-${process.pid}`)
   ;({ shimDir, regDir, pickDir, gitHelper, ghWrapper } = setupShim(
     gitAuthDir,
-    '/nonexistent-butler-folder'
+    '/nonexistent-butler-folder',
+    everyAgentsShimScripts()
   ))
   base = path.dirname(shimDir)
   realBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-realbin-'))
-  for (const bin of ['claude', 'codex', 'muse', 'agy']) {
+  for (const bin of ['claude', 'codex', 'agy']) {
     fs.writeFileSync(
       path.join(realBin, bin),
       '#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$KOLOFT_ARGS_OUT"\n' +
@@ -144,7 +146,7 @@ const NO_ACCOUNT_PICKED_YET = { KOLOFT_ACCOUNT_PICKED: '', CLAUDE_CODE_OAUTH_TOK
 function runShim(
   args: string[],
   extraEnv: Record<string, string> = {},
-  bin: 'claude' | 'codex' | 'muse' | 'agy' = 'claude'
+  bin: 'claude' | 'codex' | 'agy' = 'claude'
 ): ShimRun {
   const cwd = os.tmpdir()
   const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
@@ -165,7 +167,7 @@ function runShimPick(
   args: string[],
   answer: Record<string, unknown>,
   extraEnv: Record<string, string> = {},
-  bin: 'claude' | 'codex' | 'muse' | 'agy' = 'claude'
+  bin: 'claude' | 'codex' | 'agy' = 'claude'
 ): Promise<ShimRun> {
   const cwd = os.tmpdir()
   const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
@@ -275,6 +277,20 @@ describe('claude shim (registration — unchanged behavior)', () => {
     expect(runShim([], { ...plugin, CLAUDECODE: '1' }).realArgs).toEqual([])
   })
 
+  // CC§13
+  it("hands claude the owner's text as one inline appended prompt, after Koloft's prompt file and exactly as written, and keeps it out of what claude's own commands inherit", () => {
+    const text = `Written by the owner\nline 'one' "two" \`three\` $HOME $(whoami) \\ %s !! 中文 😀`
+    const { realArgs0, realEnv } = runShim([], {
+      KOLOFT_AGENT_PROMPT: '/koloft/agent-plugin/koloft-prompt.md',
+      KOLOFT_OWNER_TEXT: text
+    })
+    const at = realArgs0!.indexOf('--append-system-prompt')
+    expect(realArgs0![at + 1]).toBe(text)
+    expect(at).toBeGreaterThan(realArgs0!.indexOf('--append-system-prompt-file'))
+    expect(realEnv?.KOLOFT_OWNER_TEXT).toBeUndefined()
+    expect(runShim([]).realArgs).not.toContain('--append-system-prompt')
+  })
+
   it("hides the Apple_Terminal name from the tab's own interactive claude, so it does not poll the cursor and keeps its terminal checks, and leaves -p, --version, a nested claude and any other terminal name as they were", () => {
     const APPLE = { TERM_PROGRAM: 'Apple_Terminal' }
     for (const args of [[], ['--resume'], ['--resume', 'abc-123'], ['--session-id', 'abc-123']]) {
@@ -290,6 +306,82 @@ describe('claude shim (registration — unchanged behavior)', () => {
     const { reg, realArgs } = runShim(['mcp', 'list'])
     expect(reg).toBeNull()
     expect(realArgs).toEqual(['mcp', 'list'])
+  })
+})
+
+// CC§29
+describe('claude shim (the Fable advisor)', () => {
+  const configDir = (settingsModel: string, transcript?: string[]): string => {
+    const dir = fs.mkdtempSync(path.join(base, 'cfg-'))
+    fs.writeFileSync(path.join(dir, 'settings.json'), `{\n  "model": "${settingsModel}"\n}\n`)
+    if (transcript) {
+      fs.mkdirSync(path.join(dir, 'projects', '-ws'), { recursive: true })
+      fs.writeFileSync(path.join(dir, 'projects', '-ws', 's9.jsonl'), transcript.join('\n') + '\n')
+    }
+    return dir
+  }
+  const modelRecord = (id: string): string =>
+    JSON.stringify({ attachment: { type: 'model', identity: { modelId: id } } })
+  const advisorRecord = JSON.stringify({
+    attachment: { type: 'advisor_tool', model: 'claude-fable-5-2' }
+  })
+  const advisorOff = (args: string[], cfg: string, extra: Record<string, string> = {}): string =>
+    runShim(args, { CLAUDE_CONFIG_DIR: cfg, ...extra }).realEnv?.CLAUDE_CODE_DISABLE_ADVISOR_TOOL ??
+    ''
+
+  it("turns the advisor off for a Fable launch — asked by --model, by the resumed session's last model, or by Claude's own default — and leaves it on for any other, even a claude a Fable session starts", () => {
+    const opus = configDir('opus')
+    expect(advisorOff(['--model', 'fable'], opus)).toBe('1')
+    expect(advisorOff(['--model', 'claude-fable-5-2'], opus)).toBe('1')
+    expect(advisorOff([], configDir('fable'))).toBe('1')
+    expect(advisorOff([], opus)).toBe('')
+    expect(
+      advisorOff(
+        ['--resume', 's9'],
+        configDir('opus', [
+          modelRecord('claude-opus-5-5'),
+          modelRecord('claude-fable-5-2'),
+          advisorRecord
+        ])
+      )
+    ).toBe('1')
+    expect(
+      advisorOff(
+        ['--resume', 's9'],
+        configDir('fable', [modelRecord('claude-opus-5-5'), advisorRecord])
+      )
+    ).toBe('')
+    expect(
+      advisorOff(['-p', '--model', 'opus', 'hi'], opus, {
+        CLAUDECODE: '1',
+        CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1',
+        KOLOFT_ADVISOR_OFF: '1'
+      })
+    ).toBe('')
+  })
+
+  it("never turns the advisor back on for an owner who turned it off, and does not guess the model of a session `claude -c` continues from Claude's default", () => {
+    expect(
+      advisorOff(['--model', 'opus'], configDir('opus'), { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' })
+    ).toBe('1')
+    expect(advisorOff(['-c'], configDir('fable'))).toBe('')
+    const ownersSwitchInAFableTab = runShim(['--model', 'fable'], {
+      CLAUDE_CONFIG_DIR: configDir('opus'),
+      CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1'
+    }).realEnv
+    expect(ownersSwitchInAFableTab?.CLAUDE_CODE_DISABLE_ADVISOR_TOOL).toBe('1')
+    expect(ownersSwitchInAFableTab?.KOLOFT_ADVISOR_OFF).toBeUndefined()
+  })
+
+  it('reads the model of a resumed session from its replies when its transcript names none', () => {
+    const replies = (model: string): string =>
+      JSON.stringify({ type: 'assistant', message: { model, content: [] } })
+    expect(
+      advisorOff(
+        ['--resume', 's9'],
+        configDir('opus', [replies('claude-opus-5-5'), replies('claude-fable-5-2')])
+      )
+    ).toBe('1')
   })
 })
 
@@ -716,6 +808,7 @@ describe('codex guard (Koloft terminal hard block — the same funnel as claude,
     [['explain this repo']],
     [['-m', 'gpt-5', 'fix the bug']],
     [['-C', 'exec']],
+    [['--env', 'exec']],
     [['resume', '--last']],
     [['fork']],
     [['agents']],
@@ -759,12 +852,13 @@ describe('codex guard (Koloft terminal hard block — the same funnel as claude,
 })
 
 // ADR-0030
-describe('codex, muse and agy in a Koloft terminal run on an account from Settings ▸ Accounts, never on the Mac’s own login', () => {
+describe('codex and agy in a Koloft terminal run on an account from Settings ▸ Accounts, never on the Mac’s own login', () => {
   const UTIL = { KOLOFT_UTIL: '1' }
 
   it.each([
     [['exec', 'say hi']],
     [['-m', 'gpt-5', 'exec', 'say hi']],
+    [['--env', 'env_1', 'exec', 'say hi']],
     [['e', 'say hi']],
     [['review', '--uncommitted']],
     [['mcp-server']]
@@ -789,7 +883,6 @@ describe('codex, muse and agy in a Koloft terminal run on an account from Settin
 
   it.each([
     ['codex', ['exec', '--help']],
-    ['muse', ['exec', '-h']],
     ['agy', ['-p', '--help']],
     ['agy', ['mcp', 'add', 'srv', '--', 'npx', 'tool', '-p', '3000']],
     ['agy', ['--model', '-p', 'mcp', 'list']]
@@ -819,7 +912,6 @@ describe('codex, muse and agy in a Koloft terminal run on an account from Settin
 
   it.each([
     ['codex', ['exec', 'say hi']],
-    ['muse', ['exec', 'say hi']],
     ['agy', ['-p', 'say hi']]
   ] as const)('%s with no usable account is refused and never starts', async (bin, args) => {
     const r = await runShimPick([...args], { account: null }, UTIL, bin)
@@ -835,29 +927,12 @@ describe('codex, muse and agy in a Koloft terminal run on an account from Settin
     expect(r.realArgs).toBeNull()
   })
 
-  // MUSE§21
-  it('muse exec gets the picked account’s config folder and file sign-in, and the Workbench browser’s address set, empty when the terminal has none, so the owner’s Playwright MCP still starts', async () => {
-    const pick = { account: 'm1', home: '/koloft/muse-homes/m1', banner: 'koloft: → m1' }
-    const r = await runShimPick(['exec', 'say hi'], pick, UTIL, 'muse')
-    expect(r.status).toBe(0)
-    expect(r.realArgs).toEqual(['exec', 'say hi'])
-    expect(r.realEnv?.XDG_CONFIG_HOME).toBe('/koloft/muse-homes/m1')
-    expect(r.realEnv?.TBH_CREDENTIAL_BACKEND).toBe('file')
-    expect(r.realEnv?.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe('')
-    const withBrowser = await runShimPick(
-      ['exec', 'say hi'],
-      pick,
-      { ...UTIL, PLAYWRIGHT_MCP_CDP_ENDPOINT: 'ws://127.0.0.1:9/cdp/x' },
-      'muse'
-    )
-    expect(withBrowser.realEnv?.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe('ws://127.0.0.1:9/cdp/x')
-  })
-
-  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported', async () => {
+  // AGY§6
+  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported, nor the shell’s switch to Application Default Credentials', async () => {
     const r = await runShimPick(
       ['--model', 'x', '-p', 'say hi'],
       { account: 'g1', home: '/koloft/agy-homes/g1', banner: 'koloft: → g1' },
-      { ...UTIL, GEMINI_API_KEY: 'from-a-profile' },
+      { ...UTIL, GEMINI_API_KEY: 'from-a-profile', AGY_ADC_AUTH: '1' },
       'agy'
     )
     expect(r.status).toBe(0)
@@ -870,6 +945,7 @@ describe('codex, muse and agy in a Koloft terminal run on an account from Settin
     ])
     expect(r.realEnv?.WSL_INTEROP).toBe('koloft')
     expect(r.realEnv?.GEMINI_API_KEY).toBeUndefined()
+    expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
   })
 
   it('agy -p on a key account gets the key from this build’s Keychain, never on stdio', async () => {
@@ -899,30 +975,7 @@ describe('codex, muse and agy in a Koloft terminal run on an account from Settin
   })
 })
 
-describe('muse guard (Koloft terminal hard block — the same funnel as claude and codex, MUSE§1)', () => {
-  const UTIL = { KOLOFT_UTIL: '1' }
-
-  it.each([[[]], [['fix the bug']], [['--approval-mode', 'never', 'resume', 'abc']]])(
-    'an interactive form %j in a Koloft terminal is refused before the real muse runs',
-    (args) => {
-      const r = runShim(args, UTIL, 'muse')
-      expect(r.status).toBe(1)
-      expect(r.stderr).toContain("Start interactive Muse from the sidebar's ＋ (⌘N).")
-      expect(r.realArgs).toBeNull()
-    }
-  )
-
-  it.each([[['--model', 'x', 'config']], [['login']], [['--version']]])(
-    'a form that opens no TUI %j passes through untouched',
-    (args) => {
-      const r = runShim(args, UTIL, 'muse')
-      expect(r.status).toBe(0)
-      expect(r.realArgs).toEqual(args)
-    }
-  )
-})
-
-describe('agy guard (Koloft terminal hard block — the same funnel as claude, codex and muse, AGY§1)', () => {
+describe('agy guard (Koloft terminal hard block — the same funnel as claude and codex, AGY§1)', () => {
   const UTIL = { KOLOFT_UTIL: '1' }
 
   it.each([
@@ -971,6 +1024,13 @@ describe('claude shim (scheduled jobs: first prompt + session name ride env vars
       TASK
     ])
     expect(r.realArgs0?.[r.realArgs0.length - 1]).toBe(TASK)
+  })
+
+  it('a first prompt that names a pasted picture also hands claude the picture’s folder with --add-dir, just before the prompt, and that variable does not reach claude either', () => {
+    const folder = '/Users/me/Library/Application Support/Koloft/palette-pictures'
+    const r = runShim(['-w', 'n1'], { ...CRON, KOLOFT_PICTURE_FOLDER: folder })
+    expect(norm(r).slice(-6)).toEqual(['--name', NAME, '--add-dir', folder, '--', TASK])
+    expect(r.realEnv?.KOLOFT_PICTURE_FOLDER).toBeUndefined()
   })
 
   it('BB-E19 neither variable reaches the launched claude', () => {
@@ -1174,6 +1234,117 @@ describe('claude shim (nested Koloft instances)', () => {
   }, 30_000)
 })
 
+describe('codex and agy guards (nested Koloft instances)', () => {
+  const GUARD_THAT_SKIPS_ONLY_ITS_OWN_FOLDER = (bin: string): string => `#!/bin/sh
+if [ "$KOLOFT_UTIL" = "1" ]; then
+  :
+fi
+self=$(cd "$(dirname "$0")" && pwd)
+IFS=:
+set -f
+for d in $PATH; do
+  [ "$d" = "$self" ] && continue
+  [ -x "$d/${bin}" ] && exec "$d/${bin}" "$@"
+done
+echo "${bin}: not found" >&2
+exit 127
+`
+
+  function withPeerFolder(bin: string, text: string, run: (peer: string) => void): void {
+    const peer = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-peer-shim-'))
+    try {
+      fs.writeFileSync(path.join(peer, bin), text, { mode: 0o755 })
+      fs.chmodSync(path.join(peer, bin), 0o755)
+      run(peer)
+    } finally {
+      fs.rmSync(peer, { recursive: true, force: true })
+    }
+  }
+
+  const runFrom = (dir: string, bin: 'codex' | 'agy', PATH: string): ShimRun => {
+    const cwd = os.tmpdir()
+    const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
+    const envOut = path.join(base, `env-${Math.random().toString(36).slice(2)}`)
+    const res = spawnSync(path.join(dir, bin), ['--version'], {
+      cwd,
+      env: pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, { PATH }),
+      encoding: 'utf8',
+      timeout: 10_000
+    })
+    return collect(cwd, argsOut, envOut, res.status ?? -1, res.stderr ?? '')
+  }
+
+  it.each(['codex', 'agy'] as const)(
+    "%s skips another Koloft's guard on PATH, one like it or one that skips only its own folder, whichever comes first, and runs the real program instead of the two guards exec'ing each other forever",
+    (bin) => {
+      for (const peerText of [
+        fs.readFileSync(path.join(shimDir, bin), 'utf8'),
+        GUARD_THAT_SKIPS_ONLY_ITS_OWN_FOLDER(bin)
+      ]) {
+        withPeerFolder(bin, peerText, (peer) => {
+          for (const [first, second] of [
+            [shimDir, peer],
+            [peer, shimDir]
+          ]) {
+            const r = runFrom(first, bin, `${first}:${second}:${realBin}:/usr/bin:/bin`)
+            expect(r.status).toBe(0)
+            expect(r.realArgs).toEqual(['--version'])
+          }
+        })
+      }
+    },
+    60_000
+  )
+
+  it.each(['codex', 'agy'] as const)(
+    '%s with two Koloft guards on PATH and no real program says it is not found and ends at once',
+    (bin) => {
+      withPeerFolder(bin, fs.readFileSync(path.join(shimDir, bin), 'utf8'), (peer) => {
+        const r = runFrom(shimDir, bin, `${shimDir}:${peer}:/usr/bin:/bin`)
+        expect(r.status).toBe(127)
+        expect(r.stderr).toBe(`${bin}: not found\n`)
+      })
+    },
+    30_000
+  )
+})
+
+describe('every program the shim folder stands in for, with a folder of the same name ahead of the real one on PATH', () => {
+  it.each(['claude', 'codex', 'agy', 'sudo', 'open', 'gh'] as const)(
+    '%s passes the folder by and runs the real program after it',
+    (bin) => {
+      const decoys = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-decoy-folders-'))
+      const real = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-real-after-'))
+      try {
+        fs.mkdirSync(path.join(decoys, bin))
+        fs.copyFileSync(path.join(realBin, 'claude'), path.join(real, bin))
+        fs.chmodSync(path.join(real, bin), 0o755)
+        const cwd = os.tmpdir()
+        const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
+        const envOut = path.join(base, `env-${Math.random().toString(36).slice(2)}`)
+        const res = spawnSync(path.join(shimDir, bin), ['--version'], {
+          cwd,
+          env: pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
+            ...ACCOUNT_MAIN_ALREADY_PICKED,
+            SUDO_ASKPASS: '/nonexistent-askpass',
+            PATH: `${shimDir}:${decoys}:${real}:/usr/bin:/bin`
+          }),
+          encoding: 'utf8',
+          timeout: 15_000
+        })
+        const r = collect(cwd, argsOut, envOut, res.status ?? -1, res.stderr ?? '')
+        expect(r.stderr).toBe('')
+        expect(r.status).toBe(0)
+        expect(r.realArgs).toEqual(['--version'])
+      } finally {
+        fs.rmSync(decoys, { recursive: true, force: true })
+        fs.rmSync(real, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
+})
+
 describe('git credential helper and gh wrapper', () => {
   it("are written next to the claude shim, so the shim dir puts Koloft's gh first on a session's PATH, and both reach Koloft through this launch's git request dir", () => {
     expect(ghWrapper).toBe(path.join(shimDir, 'gh'))
@@ -1227,5 +1398,12 @@ describe('claude shim (Koloft browser endpoint)', () => {
     expect(utilityShell.realEnv?.PLAYWRIGHT_CLI_SESSION).toBeUndefined()
     expect(utilityShell.realEnv?.PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS).toBeUndefined()
     expect(utilityShell.realEnv?.PLAYWRIGHT_MCP_OUTPUT_DIR).toBeUndefined()
+  })
+
+  it('removes a retired muse guard left in the shim folder from an earlier Koloft', () => {
+    const retired = path.join(shimDir, 'muse')
+    fs.writeFileSync(retired, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    setupShim(gitAuthDir, '/nonexistent-butler-folder', everyAgentsShimScripts())
+    expect(fs.existsSync(retired)).toBe(false)
   })
 })

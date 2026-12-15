@@ -1,22 +1,20 @@
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose, runInTerminal, triggerRestart } from './helpers/app'
 import {
   agySessionCalls,
   E2E_CLAUDE_ACCOUNT,
   installAgy,
-  installMuse,
-  museCalls,
   seedSettings,
   trustInAgy,
-  trustInMuse,
   writeClaudeWrapper,
   type E2EEnv
 } from './helpers/env'
 import {
   centerTerm,
+  chooseBackend,
   ENDED_ROW_NOTE,
   gitCommitAll,
   gitInit,
@@ -29,14 +27,30 @@ import {
   runIn,
   setNextSessionTitle,
   startSessionIn,
+  termIds,
   waitBooted,
   waitForCalls,
+  wsMenuTexts,
   wsRows,
+  type AgentName,
   type ClaudeCall
 } from './helpers/p1'
-import { agyReady } from './helpers/remote'
-import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
+import {
+  addRemoteWorkspace,
+  agyReady,
+  killFakeRemote,
+  launchWithRemote,
+  REMOTE_WS_NAME,
+  remoteDir
+} from './helpers/remote'
+import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
+import {
+  turnOffItsOnlyAccountRestartAndSeeWhy,
+  untilTheActiveTabsTranscriptIsWritten
+} from './helpers/restartNoAccount'
 import { WORKBENCH, showBrowse } from './helpers/workbench'
+import { barePath } from '../../src/shared/remoteKey'
+import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 
 const SESSION_TITLE = 'Fake session: project notes'
 const FAKE_CLAUDE_READLINE_ATTACH_MS = 1500
@@ -153,6 +167,107 @@ async function startClaudeTab(
   await waitBooted(page)
   await startSessionIn(page, opts.wsName ?? 'ws-a')
   await expect(page.locator('.ws-tab-title', { hasText: title })).toBeVisible({ timeout: 40_000 })
+}
+
+function gitRepoIgnoringNotes(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true })
+  gitInit(dir)
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'NOTES.md\n')
+  gitCommitAll(dir)
+  return dir
+}
+
+async function startWorktreeSession(
+  page: Page,
+  env: E2EEnv,
+  name: string
+): Promise<{ row: Locator; first: ClaudeCall; wtDir: string }> {
+  await waitBooted(page)
+  const dlg = await openWorktreeSession(page, 'ws-a')
+  await dlg.getByRole('textbox').click()
+  await page.keyboard.type(name)
+  await page.keyboard.press('Enter')
+  await expect(dlg).toHaveCount(0)
+  const row = page.locator('.ws .ws-tab', { hasText: SESSION_TITLE })
+  await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+  const [first] = await waitForCalls(env, 1)
+  return { row, first, wtDir: path.join(env.workspaces.a, '.claude', 'worktrees', name) }
+}
+
+const REBUILD_REFUSED_WITHIN_MS = 60_000
+const RESUME_IN_MAIN_VIAS = ['the restart', 'its row, after cancelling the restart'] as const
+
+async function lockAndDeleteTheWorktreeThenResumeInMain(
+  app: ElectronApplication,
+  page: Page,
+  repo: string,
+  wtDir: string,
+  row: Locator,
+  via: (typeof RESUME_IN_MAIN_VIAS)[number]
+): Promise<void> {
+  execFileSync('git', ['-C', repo, 'worktree', 'lock', wtDir])
+  fs.rmSync(wtDir, { recursive: true, force: true })
+  await triggerRestart(app)
+  const escape = page.locator('.modal.lifecycle-modal')
+  const escapeShows = (): Promise<void> =>
+    expect(escape.locator('.modal-header')).toHaveText('Could not rebuild the worktree', {
+      timeout: REBUILD_REFUSED_WITHIN_MS
+    })
+  await escapeShows()
+  if (via === 'its row, after cancelling the restart') {
+    await escape.getByRole('button', { name: 'Cancel' }).click()
+    await expect(escape).toHaveCount(0)
+    await expect(row).toHaveClass(/\bcold\b/, { timeout: REBUILD_REFUSED_WITHIN_MS })
+    await row.click()
+    await escapeShows()
+  }
+  await escape.getByRole('button', { name: 'Resume in main without isolation' }).click()
+}
+
+async function liveSessionInTheRows(
+  page: Page,
+  rows: Locator
+): Promise<{ sessionId: string; folder: string } | undefined> {
+  const tabIds = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-tab-id')))
+  const all = await page.evaluate(() => window.api.sessions.list())
+  const s = all.find((x) => tabIds.includes(x.tabId) && x.alive && x.sessionId)
+  if (!s) return undefined
+  const dir = barePath(s.cwd)
+  return { sessionId: s.sessionId, folder: fs.existsSync(dir) ? fs.realpathSync(dir) : dir }
+}
+
+async function startWorktreeTabWithATranscript(
+  page: Page,
+  env: E2EEnv,
+  kind: TabKind,
+  repo: string,
+  name: string
+): Promise<{ row: Locator; sessionId: string; wtDir: string }> {
+  const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+  await waitBooted(page)
+  if (kind.remote) {
+    await addRemoteWorkspace(page, env)
+    await expect
+      .poll(async () => (await wsMenuTexts(page, wsName)).join(' | '), { timeout: 60_000 })
+      .toContain('New worktree session')
+  }
+  const dlg = await openWorktreeSession(page, wsName)
+  await dlg.locator('input').fill(name)
+  const row = wsRows(page, wsName)
+  if (kind.backend === 'claude') {
+    await chooseBackend(page, 'default')
+    await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
+  } else {
+    await chooseBackend(page, BACKEND_LABEL[kind.backend] as AgentName)
+    if (kind.backend === 'agy') await agyReady(page)
+    else await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+    await runIn(page, centerTerm(page), 'one turn')
+    await expect(row.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 60_000 })
+  }
+  const sessionId = await untilTheActiveTabsTranscriptIsWritten(page)
+  const wtDir = path.join(repo, '.claude', 'worktrees', name)
+  expect(fs.existsSync(wtDir)).toBe(true)
+  return { row, sessionId, wtDir }
 }
 
 async function backAfterRelaunch(page: Page, title: string): Promise<void> {
@@ -642,23 +757,11 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
         env
       }) => {
         test.setTimeout(180_000)
-        const ws = env.workspaces.a
-        gitInit(ws)
-        fs.writeFileSync(path.join(ws, '.gitignore'), 'NOTES.md\n')
-        gitCommitAll(ws)
+        const ws = gitRepoIgnoringNotes(env.workspaces.a)
         const { app, page } = await launch(env)
         try {
-          await waitBooted(page)
-          const dlg = await openWorktreeSession(page, 'ws-a')
-          await dlg.getByRole('textbox').click()
-          await page.keyboard.type('gone')
-          await page.keyboard.press('Enter')
-          await expect(dlg).toHaveCount(0)
-          const row = page.locator('.ws .ws-tab', { hasText: SESSION_TITLE })
-          await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
-          const [first] = await waitForCalls(env, 1)
+          const { first, wtDir } = await startWorktreeSession(page, env, 'gone')
 
-          const wtDir = path.join(ws, '.claude', 'worktrees', 'gone')
           deleteTree(ws, wtDir)
           expect(fs.existsSync(wtDir)).toBe(false)
           await triggerRestart(app)
@@ -673,6 +776,69 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
         }
       })
     }
+
+    for (const via of RESUME_IN_MAIN_VIAS) {
+      test(`T18: when the deleted worktree cannot be rebuilt, "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
+        env
+      }) => {
+        test.setTimeout(180_000)
+        const ws = gitRepoIgnoringNotes(env.workspaces.a)
+        const { app, page } = await launch(env)
+        try {
+          const { row, first, wtDir } = await startWorktreeSession(page, env, 'locked')
+          expect(await termIds(page)).toHaveLength(1)
+
+          await lockAndDeleteTheWorktreeThenResumeInMain(app, page, ws, wtDir, row, via)
+
+          const calls = await waitForCalls(env, 2, 60_000)
+          expect(resumedId(calls[1])).toBe(first.sessionId)
+          expect(fs.realpathSync(calls[1].cwd)).toBe(fs.realpathSync(ws))
+          await backAfterRelaunch(page, SESSION_TITLE)
+          await expect.poll(() => termIds(page)).toHaveLength(1)
+          await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
+        } finally {
+          await app.close().catch(() => {})
+        }
+      })
+    }
+
+    test.describe('T18 on every other kind of session tab', () => {
+      test.afterEach(({ env }) => killFakeRemote(env))
+      for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
+        for (const via of RESUME_IN_MAIN_VIAS) {
+          test(`T18: in a ${kindName(kind)} tab, when the deleted worktree cannot be rebuilt, "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
+            env
+          }) => {
+            test.setTimeout(300_000)
+            kind.install(env)
+            seedSettings(env, { hintsOff: true })
+            const repo = gitRepoIgnoringNotes(kind.remote ? remoteDir(env) : env.workspaces.a)
+            const { app, page } = kind.remote ? await launchWithRemote(env) : await launch(env)
+            try {
+              const { row, sessionId, wtDir } = await startWorktreeTabWithATranscript(
+                page,
+                env,
+                kind,
+                repo,
+                'locked'
+              )
+              expect(await termIds(page)).toHaveLength(1)
+
+              await lockAndDeleteTheWorktreeThenResumeInMain(app, page, repo, wtDir, row, via)
+
+              await expect
+                .poll(() => liveSessionInTheRows(page, row), { timeout: 60_000 })
+                .toEqual({ sessionId, folder: fs.realpathSync(repo) })
+              await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 60_000 })
+              await expect.poll(() => termIds(page)).toHaveLength(1)
+              await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
+              expect(fs.existsSync(wtDir)).toBe(false)
+            } finally {
+              await quitAndClose(app)
+            }
+          })
+        }
+    })
   })
 
   test.describe('fault tolerance', () => {
@@ -744,16 +910,6 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
     })
 
     const OTHER_LOCAL_AGENTS = [
-      {
-        backend: 'muse',
-        label: 'Muse',
-        install: (env: E2EEnv) => {
-          installMuse(env)
-          trustInMuse(env, env.workspaces.a)
-        },
-        ready: (page: Page) => expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-waiting\b/),
-        launches: museCalls
-      },
       {
         backend: 'agy',
         label: 'Antigravity',

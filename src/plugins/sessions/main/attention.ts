@@ -1,0 +1,320 @@
+import {
+  asksTheOwner,
+  isUnseenNews,
+  type AttentionEvent,
+  type AttentionSubject,
+  type SessionStatus
+} from '@shared/types'
+
+export type SavedMark = AttentionEvent & { sessionId: string }
+
+export type ReaskPayload =
+  { kind: 'plan'; plan: string } | { kind: 'questions'; question?: string; itsOwn: boolean }
+
+const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
+const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
+const SEEN = { seen: true } as const
+
+function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent {
+  return !!e && asksTheOwner(e) && !e.stoppedByRestart
+}
+
+function asksOnlyAQuestion(e: AttentionEvent | undefined): e is AttentionEvent {
+  return e?.kind === 'approval' && (!!e.questionOfANudge || !!e.questionInFull)
+}
+
+export function turnJustEnded(prev: SessionStatus | undefined, next: SessionStatus): boolean {
+  return next === 'waiting' && (prev === 'working' || prev === 'approval')
+}
+
+export class AttentionTracker {
+  private pending = new Map<string, AttentionEvent>()
+  private askKeptThroughWorking = new Set<string>()
+  private readonly marksOfLastRun = new Set<AttentionEvent>()
+  private readonly sessionItAttachedTo = new Map<string, string>()
+  asleep: (tabId: string) => boolean = () => false
+  waitsOnAnother: (tabId: string) => boolean = () => false
+  turnIsItsStarters: (tabId: string) => boolean = () => false
+  watching: () => string | null = () => null
+  onlyAnsweredANudge: (tabId: string) => boolean = () => false
+  outlivesKoloft: (tabId: string) => boolean = () => false
+  turnTakenElsewhere: (tabId: string) => boolean = () => false
+
+  constructor(
+    private readonly onChange: (pending: AttentionEvent[], event: AttentionEvent | null) => void,
+    lastRun: SavedMark[] = []
+  ) {
+    for (const saved of lastRun) {
+      const { tabId, kind, at, title, sessionId, asked, error, seen, stoppedByRestart } = saved
+      const mark: AttentionEvent = {
+        tabId,
+        kind: kind === 'approval' ? 'turn-done' : kind,
+        at,
+        title,
+        sessionId,
+        ...(error && { error }),
+        ...(asksTheOwner(saved)
+          ? {
+              wasAsking: true,
+              ...(asked && { asked }),
+              ...(saved.questionInFull && { questionInFull: saved.questionInFull }),
+              ...(saved.planInFull && { planInFull: saved.planInFull }),
+              ...(saved.questionOfANudge && { questionOfANudge: true })
+            }
+          : seen && { seen }),
+        ...(stoppedByRestart && { stoppedByRestart })
+      }
+      this.pending.set(tabId, mark)
+      this.marksOfLastRun.add(mark)
+    }
+  }
+
+  bound(tabId: string, sessionId: string): void {
+    if (this.outlivesKoloft(tabId) && !this.sessionItAttachedTo.has(tabId))
+      this.sessionItAttachedTo.set(tabId, sessionId)
+    const carried = this.list().find((e) => e.sessionId === sessionId)
+    if (!carried) return
+    const askingHere = this.pending.get(tabId)
+    for (const e of this.list()) if (e.sessionId === sessionId) this.pending.delete(e.tabId)
+    const sameAsk = itsAskMayStillShow(carried)
+    if (askingHere?.kind === 'approval' && askingHere !== carried)
+      this.pending.set(tabId, {
+        ...askingHere,
+        sessionId,
+        ...(sameAsk && { at: carried.at }),
+        ...(sameAsk && carried.questionOfANudge && { questionOfANudge: true })
+      })
+    else if (asksTheOwner(carried))
+      this.pending.set(tabId, { ...carried, tabId, kind: 'turn-done', wasAsking: true })
+    else if (carried.kind === 'turn-done' || carried.kind === 'turn-failed')
+      this.pending.set(tabId, { ...carried, tabId, ...(this.watching() === tabId && SEEN) })
+    this.onChange(this.list(), null)
+  }
+
+  rehome(fromTabId: string, toTabId: string): void {
+    const mark = this.pending.get(fromTabId)
+    if (!mark) return
+    this.pending.delete(fromTabId)
+    if (!this.pending.has(toTabId)) this.pending.set(toTabId, { ...mark, tabId: toTabId })
+    this.onChange(this.list(), null)
+  }
+
+  asking(
+    tabId: string,
+    asks: boolean,
+    subject: AttentionSubject = {},
+    questionOfANudge?: boolean
+  ): void {
+    const cur = this.pending.get(tabId)
+    if (cur?.kind === 'approval') {
+      if (!asks) return this.drop(tabId)
+      const asked = subject.asked || cur.asked
+      const whatItShowsIsNotKnown = questionOfANudge === undefined
+      const questionInFull =
+        subject.questionInFull ?? (whatItShowsIsNotKnown ? cur.questionInFull : undefined)
+      const planInFull = subject.planInFull ?? (whatItShowsIsNotKnown ? cur.planInFull : undefined)
+      const ofANudge = questionOfANudge ?? !!cur.questionOfANudge
+      const sameAsShown =
+        asked === cur.asked &&
+        questionInFull === cur.questionInFull &&
+        planInFull === cur.planInFull &&
+        ofANudge === !!cur.questionOfANudge
+      if (sameAsShown) return
+      const { questionOfANudge: _, questionInFull: __, planInFull: ___, ...rest } = cur
+      this.pending.set(tabId, {
+        ...rest,
+        asked,
+        ...(questionInFull && { questionInFull }),
+        ...(planInFull && { planInFull }),
+        ...(ofANudge && { questionOfANudge: true })
+      })
+      return this.onChange(this.list(), null)
+    }
+    if (!asks) return
+    const sameAskAsBefore = itsAskMayStillShow(cur)
+    const at = sameAskAsBefore ? cur.at : Date.now()
+    const ofANudge = questionOfANudge ?? (sameAskAsBefore && !!cur.questionOfANudge)
+    const event: AttentionEvent = {
+      ...subject,
+      tabId,
+      kind: 'approval',
+      at,
+      ...(ofANudge && { questionOfANudge: true })
+    }
+    this.pending.set(tabId, event)
+    this.onChange(this.list(), sameAskAsBefore ? null : event)
+  }
+
+  onStatusChange(
+    tabId: string,
+    prev: SessionStatus | undefined,
+    next: SessionStatus,
+    subject: AttentionSubject = {},
+    failedError?: string
+  ): void {
+    const cur = this.pending.get(tabId)
+    if (cur?.kind === 'approval') return
+    if (next === 'working') {
+      const mayAskAgain = itsAskMayStillShow(cur) && this.itsAgentStillShowsIt(tabId, cur.sessionId)
+      if (!mayAskAgain || this.askKeptThroughWorking.has(tabId)) this.clear(tabId)
+      else this.askKeptThroughWorking.add(tabId)
+      return
+    }
+    if (!turnJustEnded(prev, next)) return
+    if (failedError !== undefined) {
+      this.onTurnFailed(tabId, failedError || undefined, subject)
+      return
+    }
+    const notTheOwnersToLookAt =
+      this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
+    if (notTheOwnersToLookAt) return this.clear(tabId)
+    this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
+  }
+
+  onTurnFailed(tabId: string, error: string | undefined, subject: AttentionSubject = {}): void {
+    const cur = this.pending.get(tabId)
+    if (cur?.kind === 'approval') return
+    if (cur?.kind === 'turn-failed') {
+      if (!cur.error && error) {
+        this.pending.set(tabId, { ...cur, error })
+        this.onChange(this.list(), null)
+      }
+      return
+    }
+    this.raise(tabId, 'turn-failed', { ...subject, ...(error && { error }) })
+  }
+
+  hasFailedTurn(tabId: string): boolean {
+    return this.pending.get(tabId)?.kind === 'turn-failed'
+  }
+
+  onExited(tabId: string, subject: AttentionSubject = {}): void {
+    this.raise(tabId, 'exited', subject)
+  }
+
+  waitsOnApproval(tabId: string): boolean {
+    return this.pending.get(tabId)?.kind === 'approval'
+  }
+
+  hasAsk(tabId: string): boolean {
+    const cur = this.pending.get(tabId)
+    return !!cur && asksTheOwner(cur)
+  }
+
+  asksOnlyAQuestion(tabId: string): boolean {
+    return asksOnlyAQuestion(this.pending.get(tabId))
+  }
+
+  sleepsAsking(tabId: string): void {
+    const cur = this.pending.get(tabId)
+    if (!asksOnlyAQuestion(cur)) return
+    this.pending.set(tabId, { ...cur, kind: 'turn-done', wasAsking: true })
+    this.onChange(this.list(), null)
+  }
+
+  asksAgainOnceOpened(tabId: string): boolean {
+    const cur = this.pending.get(tabId)
+    if (!cur || cur.kind === 'approval' || this.itsAgentStillShowsIt(tabId, cur.sessionId))
+      return false
+    if (cur.questionOfANudge) return true
+    return (!!cur.questionInFull || !!cur.planInFull) && !cur.stoppedByRestart
+  }
+
+  private itsAgentStillShowsIt(tabId: string, sessionId: string | undefined): boolean {
+    if (!this.outlivesKoloft(tabId) || this.asleep(tabId)) return false
+    return (this.sessionItAttachedTo.get(tabId) ?? sessionId) === sessionId
+  }
+
+  questionToAskAgain(tabId: string): ReaskPayload {
+    const cur = this.pending.get(tabId)
+    if (cur?.planInFull) return { kind: 'plan', plan: cur.planInFull }
+    return { kind: 'questions', question: cur?.questionInFull, itsOwn: !cur?.questionOfANudge }
+  }
+
+  askedAgain(tabId: string): boolean {
+    const cur = this.pending.get(tabId)
+    if (!cur || !this.asksAgainOnceOpened(tabId)) return false
+    const { questionOfANudge: _, questionInFull: __, planInFull: ___, ...rest } = cur
+    this.pending.set(tabId, rest)
+    this.onChange(this.list(), null)
+    return true
+  }
+
+  seen(tabId: string, sessionId?: string): void {
+    let changed = false
+    for (const [key, e] of this.pending) {
+      if (!isUnseenNews(e) || (e.tabId !== tabId && !(sessionId && e.sessionId === sessionId)))
+        continue
+      const seen = { ...e, ...SEEN }
+      this.pending.set(key, seen)
+      if (this.marksOfLastRun.delete(e)) this.marksOfLastRun.add(seen)
+      changed = true
+    }
+    if (changed) this.onChange(this.list(), null)
+  }
+
+  clear(tabId: string, boundTo?: string): void {
+    const cur = this.pending.get(tabId)
+    const itsSessionStillAsks =
+      !!boundTo &&
+      cur?.sessionId === boundTo &&
+      (this.asksAgainOnceOpened(tabId) ||
+        (cur.kind !== 'approval' &&
+          itsAskMayStillShow(cur) &&
+          this.itsAgentStillShowsIt(tabId, boundTo)))
+    if (!itsSessionStillAsks && !this.asleep(tabId)) this.drop(tabId)
+  }
+
+  private drop(tabId: string): void {
+    if (this.pending.delete(tabId)) this.onChange(this.list(), null)
+  }
+
+  clearKeepingExit(tabId: string): void {
+    if (this.pending.get(tabId)?.kind !== 'exited') this.clear(tabId)
+  }
+
+  tabStopping(tabId: string, restarting: boolean): void {
+    this.sessionItAttachedTo.delete(tabId)
+    const cur = this.pending.get(tabId)
+    const parked = tabId + PARKED_WHILE_ITS_TAB_RESTARTS
+    if (!restarting) this.drop(parked)
+    if (!restarting || !cur || !asksTheOwner(cur) || !cur.sessionId)
+      return this.clearKeepingExit(tabId)
+    this.pending.delete(tabId)
+    this.pending.set(parked, { ...cur, ...STOPPED_BY_A_RESTART, tabId: parked })
+    this.onChange(this.list(), null)
+  }
+
+  clearSession(sessionId: string): void {
+    const stale = this.list().filter((e) => e.sessionId === sessionId)
+    for (const e of stale) this.pending.delete(e.tabId)
+    if (stale.length) this.onChange(this.list(), null)
+  }
+
+  forgetLastRunGone(stillThere: (sessionId: string) => boolean): void {
+    const gone = this.list().filter(
+      (e) => this.marksOfLastRun.has(e) && e.sessionId && !stillThere(e.sessionId)
+    )
+    for (const e of gone) this.pending.delete(e.tabId)
+    if (gone.length) this.onChange(this.list(), null)
+  }
+
+  list(): AttentionEvent[] {
+    return [...this.pending.values()]
+  }
+
+  private raise(
+    tabId: string,
+    kind: 'turn-done' | 'turn-failed' | 'exited',
+    subject: AttentionSubject,
+    quietly = false
+  ): void {
+    const cur = this.pending.get(tabId)
+    if (this.asksAgainOnceOpened(tabId) && this.asleep(tabId)) return
+    const watched = this.watching() === tabId
+    const event: AttentionEvent = { ...subject, tabId, kind, at: Date.now(), ...(watched && SEEN) }
+    this.pending.set(tabId, event)
+    const alreadySaid = cur?.kind === kind && !cur.wasAsking
+    this.onChange(this.list(), watched || alreadySaid || quietly ? null : event)
+  }
+}

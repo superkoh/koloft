@@ -6,7 +6,7 @@
     <title>Several accounts, one pool — Koloft</title>
     <meta
       name="description"
-      content="Add several Claude, Codex, Muse and Antigravity accounts to Koloft, and each new session starts on the account that has used the least. Add git accounts, and each repository pushes as its own."
+      content="Add several Claude, Codex and Antigravity accounts to Koloft, and each new session starts on the account that has used the least. Add git accounts, and each repository pushes as its own."
     />
     <meta name="theme-color" content="#0c0b0a" />
     <link rel="canonical" href="__SITE_URL__/accounts/" />
@@ -18,7 +18,7 @@
     <meta property="og:title" content="Several accounts, one pool — Koloft" />
     <meta
       property="og:description"
-      content="Add several Claude, Codex, Muse and Antigravity accounts to Koloft, and each new session starts on the account that has used the least. Add git accounts, and each repository pushes as its own."
+      content="Add several Claude, Codex and Antigravity accounts to Koloft, and each new session starts on the account that has used the least. Add git accounts, and each repository pushes as its own."
     />
     <meta property="og:url" content="__SITE_URL__/accounts/" />
     <meta property="og:image" content="__SITE_URL__/og.png" />
@@ -32,7 +32,7 @@
     <meta name="twitter:title" content="Several accounts, one pool — Koloft" />
     <meta
       name="twitter:description"
-      content="Add several Claude, Codex, Muse and Antigravity accounts to Koloft, and each new session starts on the account that has used the least. Add git accounts, and each repository pushes as its own."
+      content="Add several Claude, Codex and Antigravity accounts to Koloft, and each new session starts on the account that has used the least. Add git accounts, and each repository pushes as its own."
     />
     <meta name="twitter:image" content="__SITE_URL__/og.png" />
     <link rel="stylesheet" href="../style.css" />
@@ -87,38 +87,38 @@
           new session starts on <mark class="hl">the one that has used the least</mark>.
         </p>
         <p>
-          Every session in Koloft runs on a Claude, Codex, Muse or Antigravity account you add here,
-          never on the login this Mac already has. So the first time Koloft opens, it asks you to
-          sign in to one of them (the welcome screen "One sign-in. Koloft does the rest."). It picks
-          the agent you used last. If you never used one, it picks your default agent, or, when that
-          one is not on this Mac, the first switched-on agent that is. A row of buttons, one for
-          each agent switched on in Settings ▸ Sessions, lets you pick another. The account is named
+          Every session in Koloft runs on a Claude, Codex or Antigravity account you add here, never
+          on the login this Mac already has. So the first time Koloft opens, it asks you to sign in
+          to one of them (the welcome screen "One sign-in. Koloft does the rest."). It picks the
+          agent you used last. If you never used one, it picks your default agent, or, when that one
+          is not on this Mac, the first switched-on agent that is. A row of buttons, one for each
+          agent switched on in Settings ▸ Sessions, lets you pick another. The account is named
           after the agent, like
           <code>Codex</code>. An account that needs signing in again is signed in again, not added
           twice. Claude's Sign in installs Claude Code first when this Mac has none, then opens your
-          browser. Sign in to Codex, Sign in to Muse and Antigravity's Sign in with Google install
-          the tool first when this Mac has none: the dialog says so, and the same terminal tab runs
-          the official installer, then signs in. For these three, the sign-in tab closes itself when
-          the tool ends (in Antigravity, type <code>/exit</code> once you are signed in). If Koloft
-          then finds you are not signed in (you pressed Cancel above the sign-in terminal, say), it
-          says <code>Sign-in did not complete.</code> with the last lines the tool printed and a
+          browser. Sign in to Codex and Antigravity's Sign in with Google install the tool first
+          when this Mac has none: the dialog says so, and the same terminal tab runs the official
+          installer, then signs in. For these two, the sign-in tab closes itself when the tool ends
+          (in Antigravity, type <code>/exit</code> once you are signed in). If Koloft then finds you
+          are not signed in (you pressed Cancel above the sign-in terminal, say), it says
+          <code>Sign-in did not complete.</code> with the last lines the tool printed and a
           <code>Try again</code> button, and takes a new account off the list.
         </p>
 
-        <figure class="shot" style="--ar: 1322 / 904; --ar-phone: 764 / 1168">
+        <figure class="shot" style="--ar: 1324 / 896; --ar-phone: 764 / 1236">
           <div class="frame">
             <picture>
               <source
                 media="(max-width: 760px)"
-                srcset="../img/h-settings-accounts-phone7.webp"
+                srcset="../img/h-settings-accounts-phone9.webp"
                 width="764"
-                height="1168"
+                height="1236"
               />
               <img
-                src="../img/h-settings-accounts-pane7.webp"
-                width="1322"
-                height="904"
-                alt="Koloft's Settings, Accounts page: the Skip permission prompts switch, whose note names the flags it adds for Claude, Antigravity, Muse and new Codex sessions; an Account usage row with a Refresh usage button; then the Claude part: the Prefer accounts with fable allowance switch, two Claude accounts named Personal and Work with their five-hour, seven-day and fable use, and Sign in and Paste token buttons"
+                src="../img/h-settings-accounts-pane9.webp"
+                width="1324"
+                height="896"
+                alt="Koloft's Settings, Accounts page: the Skip permission prompts switch, whose note names each agent's own flag for it (Claude Code, Codex and Antigravity); an Account usage row with a Refresh usage button; then the Claude part: the Prefer accounts with fable allowance switch, two Claude accounts named Personal and Work with their five-hour, seven-day and fable use, and Sign in and Paste token buttons"
               />
             </picture>
           </div>
@@ -127,15 +127,15 @@
           </figcaption>
         </figure>
         <p>
-          At the top sits <code>Skip permission prompts</code>, on at first. With it on, a Muse
-          session Koloft starts, and a Claude Code or Antigravity session it starts on one of your
-          accounts, runs without asking for permission, here or on a machine. So does a new Codex
-          session. It starts with <code class="nowrap">-a never -s danger-full-access</code>: it
-          never asks for permission (Codex's own trust question for a folder it has not seen still
-          comes first), and it runs outside Codex's sandbox (the box Codex runs commands in), so it
-          may write anywhere and use the network. With the switch off, a Codex session follows
-          Codex's own approval settings. A Codex session you resume keeps what it started with. A
-          permission setting given to one launch (a scheduled job's, say) still wins.
+          At the top sits <code>Skip permission prompts</code>, on at first. With it on, a Claude
+          Code or Antigravity session Koloft starts on one of your accounts runs without asking for
+          permission, here or on a machine. So does a new Codex session. It starts with
+          <code class="nowrap">-a never -s danger-full-access</code>: it never asks for permission
+          (Codex's own trust question for a folder it has not seen still comes first), and it runs
+          outside Codex's sandbox (the box Codex runs commands in), so it may write anywhere and use
+          the network. With the switch off, a Codex session follows Codex's own approval settings. A
+          Codex session you resume keeps what it started with. A permission setting given to one
+          launch (a scheduled job's, say) still wins.
         </p>
 
         <h2>Claude</h2>
@@ -172,7 +172,8 @@
           <li>
             Koloft asks each account how much is left when it opens, as a session starts (a reading
             from the last 30 seconds is reused), when Settings opens, when the usage panel opens and
-            its last reading is over 5 minutes old, and when you click Refresh usage
+            a reading is missing, did not work, or is over 5 minutes old (at most once every 5
+            minutes), and when you click Refresh usage
           </li>
           <li>
             a new session goes by weekly use: the account that has used the least of its 7 days
@@ -195,8 +196,8 @@
           <li>
             sessions you open one after another spread over your accounts, instead of piling onto
             one: an account that already has a session open and not idle, or one still starting, is
-            passed over unless it has clearly more room left. Claude, Codex, Muse and Antigravity
-            sessions all pick this way
+            passed over unless it has clearly more room left. Claude, Codex and Antigravity sessions
+            all pick this way
           </li>
           <li>
             an account Koloft has no reading for yet waits while another one has a reading; if no
@@ -215,18 +216,18 @@
         <ul class="dash">
           <li>tokens and keys are kept in the macOS Keychain</li>
           <li>
-            the little bars at the bottom of the sidebar show how much room your Claude, Codex, Muse
-            and Antigravity (signed in with Google) accounts have left. Hover them for the
-            <code>Account usage</code> panel: one part per tool, each with its accounts; Claude,
-            Codex and Muse get a Pool row with two or more accounts
+            the little bars at the bottom of the sidebar show how much room your Claude, Codex and
+            Antigravity (signed in with Google) accounts have left. Hover them for the
+            <code>Account usage</code> panel: one part per tool, each with its accounts; Claude and
+            Codex get a Pool row with two or more accounts
           </li>
           <li id="no-account">
             with no account that can be used, the New session button is greyed out, and a line under
-            it says why (the same for Codex, Muse and Antigravity). That agent's New session in a
-            folder's right-click menu is greyed out too, and a scheduled job does not start either.
-            Resuming or restarting (<kbd>⇧⌘R</kbd>) a session of that agent shows the same words in
-            a short message, and a session that is already running keeps running. For Claude the
-            line is one of:
+            it says why (the same for Codex and Antigravity). That agent's New session in a folder's
+            right-click menu is greyed out too, and a scheduled job does not start either. Resuming
+            or restarting (<kbd>⇧⌘R</kbd>) a session of that agent shows the same words in a short
+            message, and a session that is already running keeps running. For Claude the line is one
+            of:
             <ul class="dash">
               <li>
                 <code>No Claude account yet — add one in Settings ▸ Accounts.</code> when none is
@@ -272,17 +273,6 @@
           reset, a <code>Use a reset</code> button is there too: say yes, and Koloft spends one
           reset and reads the account's limits again.
         </p>
-        <h2>Muse</h2>
-        <p>
-          Muse Code is Meta's agent. <code>Sign in to Muse</code> runs <code>muse login</code> in a
-          terminal tab; each sign-in becomes its own account, with its own sign-in folder. Your Muse
-          settings and trusted folders are shared by every account. Or <code>Paste API key</code>:
-          Koloft hands the key to <code>muse</code>, which keeps it in that account's folder. An
-          account signed in with Meta shows how much of its <code>5h</code> and
-          <code>7d</code> allowance is used, in Settings and in the
-          <code>Account usage</code> panel. New Muse sessions pick their account the way Codex
-          sessions do, and an API key account is the same <a href="#api-keys">backup</a>.
-        </p>
 
         <h2>Antigravity</h2>
         <p>
@@ -292,27 +282,39 @@
           pick a colour scheme, answer Google's Terms screen and type <code>/exit</code>. Each
           account keeps its sign-in in its own folder, never in the login Keychain; your Antigravity
           conversations, rules, plugins and MCP servers (boxes of tools an agent can call) are
-          shared by every account. Or <code>Paste Gemini API key</code>: the key goes into your
-          Keychain and is handed to <code>agy</code> when a session starts. Saving it opens
-          <code>agy</code> in a terminal tab once: pick a colour scheme, answer Google's Terms
-          screen, type <code>/exit</code>, and the account is ready. An account signed in with
-          Google shows how much of its <code>5h</code> and <code>7d</code> allowance is used, in
-          Settings and in the <code>Account usage</code> panel. New Antigravity sessions pick their
-          account the way Codex sessions do, and an API key account is the same
-          <a href="#api-keys">backup</a>. The session runs in agy's full-screen mode, which does not
-          flicker, unless your own agy settings file names another mode. Switching to the other
-          mode, inline, in agy's <code>/config</code> only removes that setting, so it lasts until
-          the next launch.
+          shared by every account. Every Antigravity tab, on your Mac or on another machine, also
+          sees the skills you keep in that machine's <code>~/.gemini/config/skills</code>. Or
+          <code>Paste Gemini API key</code>: the key goes into your Keychain and is handed to
+          <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a terminal tab
+          once: pick a colour scheme, answer Google's Terms screen, type <code>/exit</code>, and the
+          account is ready. An account signed in with Google shows how much of its
+          <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
+          <code>Account usage</code> panel. New Antigravity sessions pick their account the way
+          Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
+          GPT models, so Koloft looks only at the part the session's model uses (a session with no
+          model set, or with a short model name that has no dash, counts as Gemini). An account
+          whose Gemini part is used up can still start a session on a Claude model. An API key
+          account is the same <a href="#api-keys">backup</a>. The session runs in agy's full-screen
+          mode, which does not flicker, unless your own agy settings file names another mode.
+          Switching to the other mode, inline, in agy's <code>/config</code> only removes that
+          setting, so it lasts until the next launch.
         </p>
 
         <h2 id="api-keys">API keys</h2>
         <p>
-          An API key is paid for each use, so Koloft keeps it as a backup. A Codex, Muse or
-          Antigravity account made from a pasted key wears an <code>API KEY</code> badge and the
-          note <code>Metered — used only when every subscription is rate-limited</code>. A new
-          session uses it only when that agent has no sign-in Koloft can use, or when Koloft has
-          read every sign-in and all are at their limit. A sign-in Koloft has not read yet still
-          goes first. A key gets no bar at the bottom of the sidebar.
+          An API key is paid for each use, so Koloft keeps it as a backup. A Codex or Antigravity
+          account made from a pasted key wears an <code>API KEY</code> badge and the note
+          <code>Metered — used only when every subscription is rate-limited</code>. A new session
+          uses it only when that agent has no sign-in Koloft can use, or when Koloft has read every
+          sign-in and all are at their limit. A sign-in Koloft has not read yet still goes first.
+          When a Codex or Antigravity session moves to a key although you have a sign-in, a short
+          message pops up and says so, for example:
+          <code
+            >No Codex subscription account has room left for this run, so Codex runs on &lt;name&gt;
+            (API key, metered).</code
+          >
+          A key gets no bar of its own at the bottom of the sidebar, but when a key takes over, one
+          more full bar can light up next to that agent's bars.
         </p>
 
         <h2 id="usage">What your sessions cost</h2>
@@ -328,12 +330,12 @@
             <picture>
               <source
                 media="(max-width: 760px)"
-                srcset="../img/w-settings-usage-phone.webp"
+                srcset="../img/w-settings-usage-phone2.webp"
                 width="790"
                 height="1078"
               />
               <img
-                src="../img/w-settings-usage.webp"
+                src="../img/w-settings-usage2.webp"
                 width="1322"
                 height="808"
                 loading="lazy"
@@ -341,7 +343,7 @@
               />
             </picture>
           </div>
-          <figcaption>Settings ▸ Usage: one bar per day, and today's split by agent</figcaption>
+          <figcaption>Settings ▸ Usage: one bar per day, and each day's cost below</figcaption>
         </figure>
         <ul class="dash">
           <li>
@@ -352,24 +354,23 @@
           </li>
           <li>
             Below the bars, a list by <code>Day</code>, <code>Session</code>,
-            <code>Workspace</code> or <code>Model</code>. A Codex, Muse or Antigravity row wears a
-            <code>CODEX</code>, <code>MUSE</code> or <code>ANTIGRAVITY</code> badge (Session and
-            Model lists). A row from another machine wears <code>SSH</code> (Session and Workspace
-            lists).
+            <code>Workspace</code> or <code>Model</code>. A row wears a badge for each agent in it:
+            <code>CLAUDE</code>, <code>CODEX</code> or <code>ANTIGRAVITY</code> (Session and Model
+            lists). A row from another machine wears <code>SSH</code> (Session and Workspace lists).
           </li>
           <li>
-            It counts Claude Code, Codex, Muse and Antigravity sessions, on this Mac and in your
+            It counts Claude Code, Codex and Antigravity sessions, on this Mac and in your
             <a href="../remote/">remote folders</a>, from the files each agent already keeps, so
             days from before you updated Koloft count too. A Claude Code session counts only in a
             folder that is in Koloft's sidebar.
           </li>
           <li>
-            A model Koloft has no price for, such as Muse's, shows its tokens and
+            A model Koloft has no price for shows its tokens and
             <code>no price</code>.
           </li>
           <li>
-            A Codex, Muse or Antigravity session in a folder that is not in the sidebar still
-            counts, under its project's name when Koloft knows where it ran, and under
+            A Codex or Antigravity session in a folder that is not in the sidebar still counts,
+            under its project's name when Koloft knows where it ran, and under
             <code>Other</code> when it does not.
           </li>
         </ul>
@@ -378,8 +379,8 @@
         <p>
           <mark class="hl">Assist</mark> is Koloft's own AI. It does small jobs for Koloft, and it
           is always on. Your butler, the AI you talk to, runs on it too. It runs on your accounts.
-          Until you pick an agent for it, it uses the agent (Claude, Codex, Muse or Antigravity) of
-          the first account you added that still works and whose agent is on in Settings ▸ Sessions.
+          Until you pick an agent for it, it uses the agent (Claude, Codex or Antigravity) of the
+          first account you added that still works and whose agent is on in Settings ▸ Sessions.
           Each Assist job costs a little of the plan or API balance of the account it runs on: about
           a cent or less.
         </p>
@@ -394,10 +395,6 @@
             when the session was started from your own words
           </li>
           <li>
-            <code>After each turn</code>: decides whether a reply needs you or is only news, and
-            offers one-click answers (see <a href="../sessions/#inbox">Inbox</a>)
-          </li>
-          <li>
             <code>Pick the documents to show</code>: which docs the
             <a href="../workbench/#folded">folded Workbench card</a> lists
           </li>
@@ -410,22 +407,29 @@
         <ul class="dash">
           <li>
             <code>Runs on</code>: the agent for every job and for your butler, unless you pick
-            another in that job's row
+            another for that job
           </li>
           <li>
-            a row for each small job, and one for your butler. Each row has a button that reads
-            <code>Default</code> until you pick something. Click it to pick that row's own
-            <code>Runs on</code>, <code>Model</code> and <code>Thinking</code>
+            a row for each small job, and one for your butler, showing its pick (<code
+              >Default</code
+            >
+            until you pick something) and which plugin page it is set on. Click it to open that page
+            in <a href="../agents/#plugins">Settings ▸ Plugins</a>
           </li>
-          <li><code>Name</code>: your butler's name</li>
         </ul>
+        <p>
+          Each job is set on the page of the plugin it belongs to:
+          <code>Name a new session</code> and <code>Translate a handover</code> on Sessions core,
+          <code>Pick the documents to show</code> on Workbench, and
+          <code>Route what you type in ⌘P</code> and your butler on Butler. There, click the job's
+          button to pick its own <code>Runs on</code>, <code>Model</code> and <code>Thinking</code>.
+        </p>
         <p>
           Switch an agent off in Settings ▸ Sessions and the rows that picked it go back to
           <code>Default</code>.
         </p>
         <p>
-          What <code>Default</code> means for the small jobs: the model, then how hard it thinks
-          (Low, Medium):
+          What <code>Default</code> means for the small jobs: the model, then how hard it thinks:
         </p>
         <div class="typed-table stacked">
           <table>
@@ -433,7 +437,6 @@
               <tr>
                 <th>agent</th>
                 <th>most jobs</th>
-                <th>After each turn</th>
                 <th>⌘P</th>
               </tr>
             </thead>
@@ -441,33 +444,26 @@
               <tr>
                 <td>Claude</td>
                 <td>Haiku</td>
-                <td>Haiku</td>
                 <td>Sonnet, Low</td>
               </tr>
               <tr>
                 <td>Codex</td>
                 <td>GPT-6-Luna, Low</td>
-                <td>GPT-6.1-Sol, Medium</td>
                 <td>GPT-6.1-Sol, Low</td>
               </tr>
               <tr>
-                <td>Muse</td>
-                <td>its own model, Low</td>
-                <td>its own model, Medium</td>
-                <td>its own model, Low</td>
-              </tr>
-              <tr>
                 <td>Antigravity</td>
-                <td>Gemini 3.8 Flash, Low</td>
-                <td>Gemini 4 Argon, Medium</td>
-                <td>Gemini 3.8 Flash, Low</td>
+                <td>Gemini 4 Hydrogen, Low</td>
+                <td>Gemini 4 Hydrogen, Low</td>
               </tr>
             </tbody>
           </table>
         </div>
         <p>
           By default, your butler uses its agent's usual model and thinking. A change takes effect
-          the next time the butler starts.
+          the next time the butler starts. A butler set to Gemini 4 Carbon or Gemini 4 Neon starts
+          on another model when your Antigravity account does not have it, or when Koloft cannot
+          read which models the account has, and a note says so as it starts.
         </p>
         <p>How the small jobs run:</p>
         <ul class="dash">
@@ -484,10 +480,15 @@
             (Claude) or GPT-6-Luna (Codex), or on the agent's own model, when there is time left
           </li>
           <li>
+            a job you set to Gemini 4 Carbon or Gemini 4 Neon runs on another model when your
+            Antigravity account does not have it, or when Koloft cannot read which models the
+            account has. A note that starts <code>Koloft Assist:</code> says so; the same note does
+            not show again while Koloft is open
+          </li>
+          <li>
             when no answer comes, the job goes on its own way: the session is named after the first
-            line of its task; the handover note stays in English; only Koloft's own rules decide
-            whether a reply needs you, and no one-click answers show; the card lists every doc the
-            agent wrote; and in
+            line of its task; the handover note stays in English; the card lists every doc the agent
+            wrote; and in
             <kbd>⌘P</kbd> your words go to a helper of your butler
           </li>
           <li>
@@ -514,17 +515,19 @@
         <p>
           Your <mark class="hl">butler</mark> is the AI you talk to in Koloft. It is called Alfred
           until you give it another name. It is one session. It runs on the agent you pick for it in
-          Settings ▸ Assist, or the one in <code>Runs on</code> if you pick none. It runs on your
-          Mac in a folder of its own, not in one of your projects. Tell it what you want and it
-          reaches your sessions for you (see <a href="#what-it-can-do">what it can do</a>).
+          Settings ▸ Plugins ▸ Butler, or the one in Settings ▸ Assist ▸ <code>Runs on</code> if you
+          pick none. It runs on your Mac in a folder of its own, not in one of your projects. Tell
+          it what you want and it reaches your sessions for you (see
+          <a href="#what-it-can-do">what it can do</a>).
         </p>
         <ul class="dash">
           <li>
             Its row, <code>Alfred · Butler</code>, sits at the top of the sessions list, under the
-            <a href="../sessions/#inbox">Inbox</a> row. Under the name is its Discord channel, or
-            <code>not on Discord</code>. Until it has a Discord channel, the row is grey and says
+            <a href="../sessions/#inbox">Inbox</a> row. While Discord is on, under the name is its
+            Discord channel, or <code>not on Discord</code>. The row is grey and says
             <code>Not set up — click to start</code> while you have no account, or while
-            <code>Skip permission prompts</code> is on and you have not yet said yes to it.
+            <code>Skip permission prompts</code> is on and you have not yet said yes to it, unless
+            Discord is on and has a channel.
           </li>
           <li>
             When no agent can run it, a red line under the row says why: the agent is turned off,
@@ -534,22 +537,38 @@
           </li>
           <li>
             Click the row to open it. Right-click it for <code>Open</code>, <code>Rename…</code>,
-            <code>Start a fresh conversation</code>, and <code>Bind Discord channel…</code> (or
-            <code>Change Discord channel…</code> and <code>Unbind Discord</code> once it has one).
+            <code>Start a fresh conversation</code>, and, while Discord is on,
+            <code>Bind Discord channel…</code> (or <code>Change Discord channel…</code> and
+            <code>Unbind Discord</code> once it has one).
           </li>
           <li>
-            <code>Rename…</code> (or Settings ▸ Assist ▸ Name) changes the name in its row, in the
-            note's title and on Discord. Other sessions still reach it by every name it has had.
+            <code>Rename…</code> (or Settings ▸ Plugins ▸ Butler ▸ Name) changes the name in its
+            row, in the note's title and on Discord. Other sessions still reach it by every name it
+            has had.
+          </li>
+          <li id="butler-instructions">
+            Under its terminal is a strip with <code>Start a fresh conversation</code> and
+            <code>Instructions</code>. Click <code>Instructions</code> and write what your butler
+            should always know or do, one rule a line, then <code>Save</code> (<kbd>⌘⏎</kbd>). Your
+            butler and the helpers it starts follow it. Your butler uses it from its next fresh
+            conversation. A butler you have closed and opened again since you saved also takes it up
+            the next time it compacts (shrinks its conversation to a summary).
+            <code>Start a fresh conversation</code> on the strip asks first;
+            <code>Start fresh</code> ends this conversation and starts a new one that reads your
+            instructions as they are now. A folder's sessions have
+            <a href="../sessions/#instructions">instructions of their own</a>, and there are
+            <a href="../sessions/#every-workspace">instructions for every workspace</a>; your butler
+            gets neither. Ask your butler to remember a rule and it can propose the line for its own
+            instructions, for one folder's, or for every workspace's, the
+            <a href="../sessions/#instructions-ask">same way a session does</a>.
           </li>
           <li>
-            When the session tab you are looking at goes away (you close it, or its agent quits
-            cleanly), Koloft shows your butler, opening it if it was not open, once the butler is
-            set up. A tab whose agent quits with an error can stay open (see
-            <a href="../sessions/#quit">sessions</a>). When you close it, Koloft shows your butler,
-            as long as that session had started. Closing the butler's own tab does not open it
-            again; Koloft shows the newest open tab. A new session whose agent quits cleanly before
-            the session ever started (you answer "No, exit" to Antigravity's trust question, say)
-            leaves you on its folder's page, or on the newest open tab.
+            When the session tab you are looking at closes, Koloft does not open your butler: it
+            selects the row of that session's folder (see
+            <a href="../sessions/#the-sidebar">the sidebar</a>). Closing the butler's own tab, or
+            one of its helpers', shows the newest open tab. A new session whose agent quits cleanly
+            before the session ever started (you answer "No, exit" to Antigravity's trust question,
+            say) leaves you on the newest open tab, or on its folder's page when none is open.
           </li>
           <li>
             Like any session it goes to sleep after a quiet half hour, unless it has a Discord
@@ -582,13 +601,14 @@
             per project where that project's to-dos are kept. Then a helper named "Sort out to-dos"
             (in your language) asks you about them one at a time, in Koloft or on
             <a href="../discord/">Discord</a>. The one exception: sessions whose work is done come
-            up together, as one question: close them all, ask one by one, or leave them for now
+            up together, as one question: close them all, ask one by one, or leave them for now.
+            This is the Todo plugin. It is on until you turn off Todo or GitHub in
+            <a href="../agents/#plugins">Settings ▸ Plugins</a>
           </li>
           <li>
             hear a session's reply: when it hands work to a session, or answers its question, Koloft
-            passes that session's reply back to it the moment the turn ends. With a Discord channel
-            bound, while you are away it also hears when a session in your folders finishes, waits
-            for you or stops by surprise, and writes to you there only if you are needed (see
+            passes that session's reply back to it the moment the turn ends. While you are away,
+            Koloft itself, not your butler, takes a session that needs you to Discord (see
             <a href="../discord/#your-sessions">your sessions on Discord</a>)
           </li>
           <li>read, message, resume and stop sessions, and run a slash command in them</li>
@@ -602,7 +622,7 @@
           </li>
           <li>
             close the sessions it started, open or ended, and, when you ask, any other session on
-            your Mac, open or ended (an open one is ended first)
+            your Mac or another machine, open or ended (an open one is ended first)
           </li>
           <li>read and add to its own <a href="../workbench/#note">note</a></li>
           <li>
@@ -620,10 +640,6 @@
             you sent from Discord)
           </li>
         </ul>
-        <p>
-          It cannot close a session on another machine
-          <span class="why">(Koloft cannot check what closing it there would lose)</span>.
-        </p>
         <p>
           It has no tool limits of its own: it follows your <code>Skip permission prompts</code>
           setting like any session. It is told to only talk with you and pass messages, and not to
@@ -646,10 +662,9 @@
             programs use to talk to it). A message sent while it is working waits until its turn
             ends. If the API does not take it, Koloft types it in once the turn is over.
           </li>
-          <li>Muse gets it typed in once its turn is over.</li>
           <li>
-            While a Muse or Antigravity session is busy, the butler is told the message will arrive
-            when that session is ready.
+            While an Antigravity session is busy, the butler is told the message will arrive when
+            that session is ready.
           </li>
         </ul>
 
@@ -805,8 +820,7 @@
         <h2>Your own accounts</h2>
         <p>
           The pool is for <mark class="hl">your own accounts</mark>. Please check that the way you
-          use them fits Anthropic's, OpenAI's, Meta's and Google's terms. That is between you and
-          them.
+          use them fits Anthropic's, OpenAI's and Google's terms. That is between you and them.
         </p>
 
         <p class="next">Next page → <a href="../remote/">Remote folders</a></p>
@@ -820,8 +834,8 @@
             ><img src="../icon.svg" alt="" width="26" height="26" />Koloft</a
           >
           <p>
-            Free and open source, GPL-3.0.<br />Not made by or affiliated with Anthropic, OpenAI,
-            Meta or Google.
+            Free and open source, GPL-3.0.<br />Not made by or affiliated with Anthropic, OpenAI or
+            Google.
           </p>
         </div>
         <nav aria-label="Docs">

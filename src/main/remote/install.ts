@@ -1,19 +1,17 @@
 import { shq } from '@shared/shellQuote'
 import { parseWorktreeEntries, type WorktreeEntry } from '../workspaceOps'
 import { REMOTE_HOOK_DIR, REMOTE_TABS_DIR, remotePtsFile, remoteShellPidFile } from './paths'
+import { TAB_PASS_ENV } from '../tabPass'
 import { ECHO_THE_MARK } from './ssh'
 import {
-  ENSURE_AGY_MINIMUM_FN,
-  ENSURE_CLAUDE_MINIMUM_FN,
-  ENSURE_MUSE_MINIMUM_FN
-} from '../cliMinimums'
-import { AGY_INSTALLER_URL } from '../toolInstall'
+  STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS,
+  type EnsureOnTheMachine,
+  type HeartbeatPiece
+} from '@core/agent/agentsMain'
+import type { AgentId } from '@core/agent/registry'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
 
 export const NODE_VERSION = '22.12.0'
-
-// MUSE§17
-const MUSE_INSTALLER = 'https://dev.meta.ai/install.sh'
 
 export const REMOTE_GIT_DIR = '.koloft/git-accounts'
 
@@ -67,6 +65,17 @@ if [ -n "${cols}" ] && [ ! -t 0 ]; then
 fi`
 }
 
+export const TAB_PASS_FILE_SUFFIX = '.pass'
+
+export const sourceOnceThenRemove = (file: string): string =>
+  `[ -f "${file}" ] && { set -a; . "${file}"; set +a; rm -f "${file}"; }`
+
+export const sourceTabPass = (tabId: string): string =>
+  sourceOnceThenRemove(`${REMOTE_TABS_DIR}/${tabId}${TAB_PASS_FILE_SUFFIX}`)
+
+export const tmuxHoldsATabPass = (target: string): string =>
+  `tmux -L koloft show-environment -t "${target}" ${TAB_PASS_ENV} >/dev/null 2>&1`
+
 // PLATFORM§33 PLATFORM§37
 export function remoteShCommand(script: string, args: string[] = [], first = ''): string {
   const body = `set -- ${args.map(shq).join(' ')}\n${REMOTE_ENV_LINES}\n${script}`
@@ -78,7 +87,7 @@ export function remoteAnswerCommand(script: string, args: string[] = []): string
   return remoteShCommand(script, args, ECHO_THE_MARK)
 }
 
-const INSTALL_PKG = `say() { printf '[Koloft] %s\\n' "$*"; }
+export const INSTALL_PKG = `say() { printf '[Koloft] %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 ${FETCH_FN}
 fetch_checked() {
@@ -129,19 +138,12 @@ install_pkg() {
   return 1
 }`
 
-const installNode = (
+export const installNode = (
   forWhat: string,
   without: string,
-  only = '',
-  onlyOwnNodeWhen = ''
+  firstInNodeOk: string[] = []
 ): string => `NODE_VERSION=${NODE_VERSION}
-node_ok() {${
-  onlyOwnNodeWhen
-    ? `
-  # AGY§8
-  ${onlyOwnNodeWhen} && { node_runs; return; }`
-    : ''
-}
+node_ok() {${firstInNodeOk.map((lines) => `\n${lines}`).join('')}
   have node || return 1
   v="$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
   [ "\${v:-0}" -ge 20 ] 2>/dev/null
@@ -168,7 +170,7 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ${only}! node_ok && [ ! -f "$no_build_runs" ]; then
+if ! node_ok && [ ! -f "$no_build_runs" ]; then
   say "installing node $NODE_VERSION for ${forWhat} (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
     rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: ${without}"
@@ -188,7 +190,7 @@ fi`
 const GH_TRIES_AGAIN_AFTER_MINUTES = 24 * 60
 
 // PLATFORM§44
-const INSTALL_GH = `GH_VERSION=${VENDOR_RELEASE.gh.version}
+export const INSTALL_GH = `GH_VERSION=${VENDOR_RELEASE.gh.version}
 gh_platform() {
   case "$(uname -s)" in Linux) gh_os=linux; gh_ext=tar.gz ;; Darwin) gh_os=macOS; gh_ext=zip ;; *) return 1 ;; esac
   case "$(uname -m)" in x86_64|amd64) gh_arch=amd64 ;; aarch64|arm64) gh_arch=arm64 ;; *) return 1 ;; esac
@@ -216,46 +218,35 @@ fi`
 
 export const PYTHON3_HAS_PTY = "python3 -c 'import pty, termios' >/dev/null 2>&1"
 
+const caseArm = (ensure: EnsureOnTheMachine): string =>
+  `${ensure.word ?? '*'})\n${ensure.install}\n  ;;\n`
+
 // PLATFORM§37
-export const ENSURE_SH = `#!/bin/sh
+export function ensureSh(ensures: EnsureOnTheMachine[]): string {
+  const named = ensures.filter((ensure) => ensure.word !== undefined)
+  const takenWithNoWord = ensures.filter((ensure) => ensure.word === undefined)
+  return `#!/bin/sh
 ${REMOTE_ENV_LINES}
 ${INSTALL_PKG}
 
 have bash || install_pkg bash || exit 4
 
 program="$1"
-${ENSURE_CLAUDE_MINIMUM_FN}
-${ENSURE_MUSE_MINIMUM_FN}
-${ENSURE_AGY_MINIMUM_FN}
-python_has_pty() { ${PYTHON3_HAS_PTY}; }
-official_install() {
+${ensures.map((ensure) => `${ensure.functions}\n`).join('')}official_install() {
   have curl || have wget || install_pkg curl || { say "need curl or wget to install $1"; exit 4; }
-  say "installing $1 (official installer$3)"
+  say "installing $1 (official installer)"
   if have curl; then curl -fsSL "$2" | bash
   else wget -qO- "$2" | bash; fi
   have "$1" || { say "$1 did not install; see the output above"; exit 4; }
 }
 case "$program" in
-muse)
-  # PLATFORM§3
-  python_has_pty || { install_pkg python3; hash -r; }
-  python_has_pty || { say "Muse sessions need python3 on this machine, and python3 here does not run. Install python3, then start the session again."; exit 4; }
-  MUSE_NO_MODIFY_PATH=1; export MUSE_NO_MODIFY_PATH
-  have muse || official_install muse ${MUSE_INSTALLER} ", about 330 MB, once"
-  ensure_muse_minimum muse || exit 4
-  ;;
-agy)
-  # AGY§3
-  have agy || official_install agy ${AGY_INSTALLER_URL}
-  ensure_agy_minimum agy || exit 4
-  ;;
-*)
-  have claude || official_install claude https://claude.ai/install.sh
-  ensure_claude_minimum claude || exit 4
-  ;;
-esac
+${[...named, ...takenWithNoWord].map(caseArm).join('')}esac
 
-${installNode('the statusline', 'this machine gets no statusline', '[ "$program" != muse ] && ', '[ "$program" = agy ]')}
+${installNode(
+  'the statusline',
+  'this machine gets no statusline',
+  ensures.map((ensure) => ensure.whichNodeWillDo).filter(Boolean)
+)}
 
 ${INSTALL_GH}
 
@@ -263,50 +254,7 @@ have tmux || install_pkg tmux || exit 4
 have rsync || install_pkg rsync || exit 4
 exit 0
 `
-
-const CODEX_CLI_DIR = '$HOME/.koloft/codex-cli'
-
-export const CODEX_FIRST_ON_PATH = `PATH="${CODEX_CLI_DIR}/bin:$PATH"; export PATH`
-
-const CA_BUNDLES = [
-  '/etc/ssl/certs/ca-certificates.crt',
-  '/etc/pki/tls/certs/ca-bundle.crt',
-  '/etc/ssl/cert.pem',
-  '/etc/ssl/ca-bundle.pem'
-]
-
-// CODEX§16
-export const ENSURE_CODEX_SH = `#!/bin/sh
-${REMOTE_ENV_LINES}
-${CODEX_FIRST_ON_PATH}
-want="$1"
-${INSTALL_PKG}
-have bash || install_pkg bash || exit 4
-ca_ok() {
-  for f in ${CA_BUNDLES.join(' ')}; do [ -s "$f" ] && return 0; done
-  return 1
 }
-if ! ca_ok; then
-  install_pkg ca-certificates && ca_ok || {
-    say "this machine has no CA certificates (the ca-certificates package), so Codex cannot reach OpenAI from here — it would only say \\"workspace routing discovery failed\\". Install ca-certificates there, then start the session again."
-    exit 4
-  }
-fi
-if ! have bwrap && [ "$(uname -s)" = Linux ] && { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }; then
-  install_pkg bubblewrap || :
-fi
-if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then
-  say "this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \\"bwrap: loopback\\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again."
-fi
-${INSTALL_GH}
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
-${installNode('Codex', 'Codex cannot be installed on this machine')}
-have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
-say "installing Codex $want on this machine (once per Codex version)"
-npm install -g --prefix "${CODEX_CLI_DIR}" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
-[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] || { say "Codex $want did not install; see the output above"; exit 4; }
-exit 0
-`
 
 // CC§4 PLATFORM§35
 export const TMUX_PASSES_THE_PANE_TITLE_ON = ['set-titles on', "set-titles-string '#{pane_title}'"]
@@ -325,28 +273,14 @@ set -gq allow-passthrough on
 set -g set-clipboard on
 ${TMUX_PASSES_THE_PANE_TITLE_ON.map((option) => `set -g ${option}\n`).join('')}`
 
-export interface MachineTmp {
-  tmpRoot: string
-  uid: number
-}
-
 // PLATFORM§37
 export const FINGERPRINT = `fp() { stat -c '%.9Y %s' "$1" 2>/dev/null || stat -f '%Fm %z' "$1"; }`
 
-const UID_LINE = 'uid '
-const TMP_LINE = 'tmp '
 const STAMP_LINE = 'stamp '
 const TRANSCRIPTS_LINE = 'transcripts '
 const HOOKS_LINE = 'hooks '
 const EXTRA_LINE = 'extra '
 const SHELL_LINE = 'shell '
-const TOOL_SHELL_LINE = 'toolshell '
-// CC§8
-const TOOL_SHELLS_IN_FLIGHT =
-  `if [ -d /proc ]; then find /proc/[0-9]*/fd/1 -maxdepth 0 -lname '*/tasks/*.output' -printf '%h %l\\n' 2>/dev/null | ` +
-  `while read -r td tl; do grep -qs shell-snapshots "\${td%/fd}/cmdline" && echo "${TOOL_SHELL_LINE}$tl"; done; ` +
-  `else ts="$(ps -axww -o pid= -o command= | awk '/shell-snap[s]hots/ { printf "%s%s", c, $1; c = "," }')"; ` +
-  `[ -n "$ts" ] && lsof -n -P -a -p "$ts" -d 1 -Fn 2>/dev/null | sed -n 's|^n\\(.*/tasks/.*\\.output\\)$|${TOOL_SHELL_LINE}\\1|p'; fi`
 // PLATFORM§37
 const EACH_SHELLS_FOREGROUND_AND_FOLDER =
   `k=$1; shift; while [ "$k" -gt 0 ]; do p=; read -r p 2>/dev/null < "${remoteShellPidFile('$1')}"; ` +
@@ -356,33 +290,43 @@ const EACH_SHELLS_FOREGROUND_AND_FOLDER =
   'shift; k=$((k - 1)); done'
 // PLATFORM§37
 const A_REMOVED_FOLDER_ON_LINUX = ' (deleted)'
-const CLAUDE_TMP_BASE =
-  'if [ "$(uname)" = Darwin ]; then b="${CLAUDE_CODE_TMPDIR:-/tmp}"; ' +
-  'else b="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-${TMP:-${TEMP:-/tmp}}}}"; fi'
 // PLATFORM§37
+const ST = STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS
 const EVERY_FILE_STAMPED =
-  'if stat -c %s / >/dev/null 2>&1; then st="stat -c %n:%.9Y:%s"; else st="stat -f %N:%Fm:%z"; fi; ' +
-  'stamped() { find "$@" -type f -exec $st {} + 2>/dev/null; }'
+  `if stat -c %s / >/dev/null 2>&1; then ${ST}="stat -c %n:%.9Y:%s"; else ${ST}="stat -f %N:%Fm:%z"; fi; ` +
+  `stamped() { find "$@" -type f -exec $${ST} {} + 2>/dev/null; }`
 const HOOK_DIR_SUM = `stamped "${REMOTE_HOOK_DIR}" | cksum`
 
-// CC§2
 export function heartbeatCmd(
+  pieces: readonly HeartbeatPiece[],
   paths: string[],
   watched: string[] = [],
-  projectSlugs: string[] = [],
+  byWorkspace: { folder: string; subfolders: string[] }[] = [],
   extraDirs: string[] = [],
   shellTabs: string[] = []
 ): string {
+  const each = (half: (piece: HeartbeatPiece) => string): string =>
+    pieces
+      .map(half)
+      .filter(Boolean)
+      .map((shell) => `${shell}; `)
+      .join('')
   return remoteAnswerCommand(
-    `echo "${UID_LINE}$(id -u)"; ${CLAUDE_TMP_BASE}; echo "${TMP_LINE}$(cd "$b" && pwd -P)"; ` +
+    each((piece) => piece.shell) +
       `${FINGERPRINT}; n=$1; shift; ` +
       `while [ "$n" -gt 0 ]; do echo "${STAMP_LINE}$(fp "$1" 2>/dev/null)"; shift; n=$((n - 1)); done; ` +
       `${EVERY_FILE_STAMPED}; ` +
-      `echo "${TRANSCRIPTS_LINE}$([ -d "$HOME/.claude/projects" ] && for s in $1; do ` +
-      'for d in "$HOME/.claude/projects/$s"*; do [ -d "$d" ] && stamped "$d"; done; done | cksum)"; shift; ' +
+      byWorkspace
+        .map(
+          ({ folder }) =>
+            `echo "${TRANSCRIPTS_LINE}$([ -d "$HOME/${folder}" ] && for s in $1; do ` +
+            `for d in "$HOME/${folder}/$s"*; do [ -d "$d" ] && stamped "$d"; done; done | cksum)"; shift; `
+        )
+        .join('') +
       `mkdir -p "${REMOTE_HOOK_DIR}" 2>/dev/null; echo "${HOOKS_LINE}$(${HOOK_DIR_SUM})"; ` +
       `m=$1; shift; while [ "$m" -gt 0 ]; do echo "${EXTRA_LINE}$([ -d "$HOME/$1" ] && stamped "$HOME/$1" | cksum)"; shift; m=$((m - 1)); done; ` +
-      `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ${TOOL_SHELLS_IN_FLIGHT}; ` +
+      `${EACH_SHELLS_FOREGROUND_AND_FOLDER}; ` +
+      each((piece) => piece.shellAfterTheShellTabs) +
       'tmux -L koloft ls -F "#S" 2>/dev/null; ' +
       'for p in "$@"; do echo "== $p"; echo "real $(cd "$p" 2>/dev/null && pwd -P)"; ' +
       '[ -e "$p/.git" ] && echo git; ' +
@@ -390,7 +334,7 @@ export function heartbeatCmd(
     [
       String(watched.length),
       ...watched,
-      projectSlugs.join(' '),
+      ...byWorkspace.map(({ subfolders }) => subfolders.join(' ')),
       String(extraDirs.length),
       ...extraDirs,
       String(shellTabs.length),
@@ -421,7 +365,7 @@ export function hookBellCmd(): string {
 export const NO_FILES_THERE = ''
 
 export interface MirrorStamps {
-  transcripts?: string
+  byWorkspace: string[]
   hooks?: string
   extras: string[]
 }
@@ -438,23 +382,25 @@ export interface ShellReport {
   cwd: string
 }
 
-export function parseHeartbeat(stdout: string): {
+export function parseHeartbeat(
+  stdout: string,
+  pieces: readonly HeartbeatPiece[]
+): {
   alive: string[]
   git: Map<string, RemoteGitInfo>
-  tmp?: MachineTmp
+  saidByAgent: Map<AgentId, string[]>
   stamps: string[]
   mirrors: MirrorStamps
   shells: ShellReport[]
-  toolShells: string[]
 } {
   const alive: string[] = []
   const stamps: string[] = []
   const shells: ShellReport[] = []
-  const toolShells: string[] = []
-  const mirrors: MirrorStamps = { extras: [] }
+  const mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
   const git = new Map<string, RemoteGitInfo>()
-  let uid = NaN
-  let tmpRoot = ''
+  const saidByAgent = new Map(pieces.map((piece): [AgentId, string[]] => [piece.id, []]))
+  const pieceOf = (line: string): HeartbeatPiece | undefined =>
+    pieces.find((piece) => piece.linesStartWith.some((start) => line.startsWith(start)))
   let current: { path: string; isGit: boolean; real?: string; lines: string[] } | null = null
   const flush = (): void => {
     if (!current) return
@@ -467,17 +413,16 @@ export function parseHeartbeat(stdout: string): {
   }
   for (const raw of stdout.split('\n')) {
     const line = raw.replace(/\r$/, '')
+    const piece = current ? undefined : pieceOf(line)
     if (line.startsWith('== ')) {
       flush()
       current = { path: line.slice(3), isGit: false, lines: [] }
-    } else if (!current && line.startsWith(UID_LINE)) {
-      uid = parseInt(line.slice(UID_LINE.length), 10)
-    } else if (!current && line.startsWith(TMP_LINE)) {
-      tmpRoot = line.slice(TMP_LINE.length)
+    } else if (piece) {
+      saidByAgent.get(piece.id)?.push(line)
     } else if (!current && line.startsWith(STAMP_LINE)) {
       stamps.push(line.slice(STAMP_LINE.length))
     } else if (!current && line.startsWith(TRANSCRIPTS_LINE)) {
-      mirrors.transcripts = line.slice(TRANSCRIPTS_LINE.length)
+      mirrors.byWorkspace.push(line.slice(TRANSCRIPTS_LINE.length))
     } else if (!current && line.startsWith(HOOKS_LINE)) {
       mirrors.hooks = line.slice(HOOKS_LINE.length)
     } else if (!current && line.startsWith(EXTRA_LINE)) {
@@ -490,8 +435,6 @@ export function parseHeartbeat(stdout: string): {
         name: name ?? '',
         cwd: cwd.endsWith(A_REMOVED_FOLDER_ON_LINUX) ? '' : cwd
       })
-    } else if (!current && line.startsWith(TOOL_SHELL_LINE)) {
-      toolShells.push(line.slice(TOOL_SHELL_LINE.length))
     } else if (!current) {
       if (line.trim()) alive.push(line.trim())
     } else if (line === 'git') {
@@ -506,11 +449,10 @@ export function parseHeartbeat(stdout: string): {
   return {
     alive,
     git,
-    tmp: tmpRoot && uid >= 0 ? { tmpRoot, uid } : undefined,
+    saidByAgent,
     stamps,
     mirrors,
-    shells,
-    toolShells
+    shells
   }
 }
 
@@ -529,17 +471,47 @@ ${REMOTE_ENV_LINES}
 ${utilShellPath('${BASH_SOURCE%/*}')}
 `
 
+export const UTIL_SH_LOGIN_FILE = 'util-login.sh'
+
+// PLATFORM§37
+export const UTIL_SH_LOGIN = `koloft_m=\${ENV%/*}
+ENV=$KOLOFT_LOGIN_ENV
+unset KOLOFT_LOGIN_ENV
+[ -n "$ENV" ] || unset ENV
+[ -r /etc/profile ] && command . /etc/profile
+[ -r "$HOME/.profile" ] && command . "$HOME/.profile"
+if [ -n "\${ENV+set}" ]; then eval "koloft_rc=\\"$ENV\\""
+else
+  case "\${KSH_VERSION-}" in
+  *MIRBSD*) koloft_rc=$HOME/.mkshrc ;;
+  *"PD KSH"*|'') koloft_rc= ;;
+  *) koloft_rc=$HOME/.kshrc ;;
+  esac
+fi
+[ -r "$koloft_rc" ] && command . "$koloft_rc"
+unset koloft_rc
+${REMOTE_ENV_LINES}
+${utilShellPath('$koloft_m')}
+unset koloft_m
+`
+
 // PLATFORM§37
 export const UTIL_SH = `#!/bin/sh
 M=$(cd "$(dirname "$0")" && pwd)
 ${REMOTE_ENV_LINES}
 KOLOFT_UTIL=1
 KOLOFT_TAB_ID=$2
+${sourceTabPass('$2')}
 ${utilShellPath('$M')}
 export KOLOFT_UTIL KOLOFT_TAB_ID PATH
 cd "$1" 2>/dev/null || cd
 ${onATerminalEvenWhenSshGaveNone('$3', '$4', '$2', `sh '$M/util.sh' . $2`)}
 mkdir -p "${REMOTE_TABS_DIR}" 2>/dev/null && echo $$ > "${remoteShellPidFile('$2')}"
-case "\${SHELL:-/bin/sh}" in */bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;; esac
+case "\${SHELL:-/bin/sh}" in
+*/bash) exec "$SHELL" --init-file "$M/${UTIL_BASH_LOGIN_FILE}" -i ;;
+*/sh|*/dash|*/ash|*/ksh|*/ksh93|*/mksh)
+  KOLOFT_LOGIN_ENV=\${ENV-}; ENV="$M/${UTIL_SH_LOGIN_FILE}"; export KOLOFT_LOGIN_ENV ENV
+  exec "\${SHELL:-/bin/sh}" -i ;;
+esac
 exec "\${SHELL:-/bin/sh}" -l
 `

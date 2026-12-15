@@ -2,7 +2,6 @@ import { ageLabel, type FreshLineState } from '@shared/freshnessOps'
 import type {
   BackendId,
   CreateTabOptions,
-  GithubItem,
   SessionRow,
   WorkspaceFreshness,
   WorktreeInfo
@@ -10,8 +9,27 @@ import type {
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { isValidWorktreeName } from '@shared/worktreeName'
 import { distinctName, type RouteWorktree } from '@shared/sessionRoute'
-import { worktreeBase } from '@shared/cronNames'
+import { ownersSessionFolderName } from '@shared/cronNames'
+import { withPictures, type PastedPicture } from '@shared/pastedPictures'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
+import type { ReactNode } from 'react'
+
+export type LaunchSeed = Pick<CreateTabOptions, 'firstPrompt' | 'name' | 'trustFolder'>
+
+export interface WorktreeItem {
+  key: string
+  label: string
+  filterText: string
+  note: (now: number) => string
+  ref: string
+  worktreeName: string
+  branch?: string
+  launch: LaunchSeed
+  makeWorktree?: () => Promise<string>
+  hint: (name: string, dir: string | null) => ReactNode
+}
+
+export const issueWorktreeName = (issue: number): string => `issue-${issue}`
 
 export type RunChoice =
   | ({ kind: 'existing' } & WorktreeInfo)
@@ -47,6 +65,7 @@ export type WtHot = { where: 'field' } | { where: 'list'; index: number }
 export interface TypedStart {
   prompt: string
   title: string
+  pictures?: readonly PastedPicture[]
 }
 
 export interface PendingStart extends TypedStart {
@@ -54,8 +73,18 @@ export interface PendingStart extends TypedStart {
   worktree: RouteWorktree | null
 }
 
+function promptWithPictures(typed: TypedStart): string {
+  return withPictures(
+    typed.prompt.trim(),
+    (typed.pictures ?? []).map((p) => p.path)
+  )
+}
+
 export function typedLaunch(typed: TypedStart): Pick<CreateTabOptions, 'firstPrompt' | 'name'> {
-  return { firstPrompt: typed.prompt.trim() || undefined, name: typed.title.trim() || undefined }
+  return {
+    firstPrompt: promptWithPictures(typed) || undefined,
+    name: typed.title.trim() || undefined
+  }
 }
 
 export function pendingWorktree(
@@ -64,7 +93,7 @@ export function pendingWorktree(
   now: number
 ): RouteWorktree | null {
   if (named || !isGit) return named
-  return { kind: 'new', name: worktreeBase('session', now) }
+  return { kind: 'new', name: ownersSessionFolderName(now) }
 }
 
 export function pendingLaunch(
@@ -72,34 +101,25 @@ export function pendingLaunch(
   wt: RouteWorktree | null,
   pending: TypedStart,
   worktrees: WorktreeInfo[],
-  issues: GithubItem[]
+  issueSeed: LaunchSeed | null
 ): SessionLaunchOptions {
   if (!wt || wt.kind === 'main') return { cwd: wsPath, ...typedLaunch(pending) }
-  const item =
-    wt.kind === 'issue'
-      ? issues.find((i) => i.kind === 'issue' && i.number === wt.number)
-      : undefined
-  const wished = wt.kind === 'issue' ? itemWorktreeName('issue', wt.number) : wt.name
+  const seed = wt.kind === 'issue' ? issueSeed : null
+  const wished = wt.kind === 'issue' ? issueWorktreeName(wt.number) : wt.name
   return {
     cwd: wsPath,
     worktree: distinctName(
       wished,
       worktrees.map((w) => w.name)
     ),
-    ...(item ? seededItemExtras(item, pending.prompt, pending.title) : typedLaunch(pending))
+    anyFreeWorktreeName: true,
+    ...(seed
+      ? seededItemExtras(seed, promptWithPictures(pending), pending.title)
+      : typedLaunch(pending))
   }
 }
 
-function itemWorktreeName(kind: GithubItem['kind'], number: number): string {
-  return `${kind}-${number}`
-}
-
-export function seededItemExtras(
-  item: GithubItem,
-  prompt: string,
-  title: string
-): Pick<CreateTabOptions, 'firstPrompt' | 'name' | 'trustFolder'> {
-  const base = itemLaunchExtras(item)
+export function seededItemExtras(base: LaunchSeed, prompt: string, title: string): LaunchSeed {
   const typed = prompt.trim()
   return {
     ...base,
@@ -121,7 +141,7 @@ export type WtAim =
     }
   | { kind: 'reserved'; name: string }
   | { kind: 'invalid'; name: string }
-  | { kind: 'item'; item: GithubItem; name: string; dir: string | null }
+  | { kind: 'item'; item: WorktreeItem; name: string; dir: string | null }
 
 function existingWorktreeAim(w: WorktreeInfo): WtAim {
   return w.recoveryResourceId && w.recoveryBackend
@@ -136,36 +156,18 @@ function existingWorktreeAim(w: WorktreeInfo): WtAim {
 }
 
 export function worktreeBaseMode(aim: WtAim): 'existing' | 'create' {
-  if (aim.kind === 'item')
-    return aim.dir === null && aim.item.kind === 'issue' ? 'create' : 'existing'
+  if (aim.kind === 'item') return aim.dir === null && !aim.item.makeWorktree ? 'create' : 'existing'
   return aim.kind === 'open' || aim.kind === 'recover' ? 'existing' : 'create'
 }
 
-export function itemLabel(item: GithubItem): string {
-  return `#${item.number} ${item.title}`
-}
-
-export function itemFilterText(item: GithubItem): string {
-  return item.branch ? `${itemLabel(item)} ${item.branch}` : itemLabel(item)
-}
-
-export function itemAim(item: GithubItem, worktrees: WorktreeInfo[]): WtAim {
-  const name = itemWorktreeName(item.kind, item.number)
+export function itemAim(item: WorktreeItem, worktrees: WorktreeInfo[]): WtAim {
+  const name = item.worktreeName
   const hit =
     (item.branch && worktrees.find((w) => w.branch === item.branch)) ||
     worktrees.find((w) => w.name === name)
   return hit
     ? { kind: 'item', item, name: hit.name, dir: hit.dir }
     : { kind: 'item', item, name, dir: null }
-}
-
-export function itemLaunchExtras(
-  item: GithubItem
-): Pick<CreateTabOptions, 'firstPrompt' | 'name' | 'trustFolder'> {
-  const [what, view] =
-    item.kind === 'pr' ? ['pull request', 'gh pr view'] : ['issue', 'gh issue view']
-  const firstPrompt = `${itemLabel(item)}\n${item.url}\n\nRead this ${what} and its comments yourself (${view} ${item.number} --comments), then work on it.`
-  return { firstPrompt, name: itemLabel(item), trustFolder: true }
 }
 
 export function worktreeAim(worktrees: WorktreeInfo[], query: string, hot: WtHot): WtAim {
@@ -232,12 +234,12 @@ export interface WtAction {
   verb: 'Create' | 'Open' | 'Recover'
   name: string | null
   ref?: string
-  item?: number
+  itemRef?: string
 }
 
 export function actionText(wt: WtAction, withName: boolean): string {
-  if (wt.item !== undefined) {
-    return wt.verb === 'Open' ? `Open ${wt.name} for #${wt.item}` : `Create from #${wt.item}`
+  if (wt.itemRef !== undefined) {
+    return wt.verb === 'Open' ? `Open ${wt.name} for ${wt.itemRef}` : `Create from ${wt.itemRef}`
   }
   if (!withName) return wt.verb
   return wt.name === null ? `${wt.verb} worktree` : `${wt.verb} worktree “${wt.name}”`
@@ -268,7 +270,8 @@ function blockedReason(f: WorkspaceFreshness): string {
 export function freshLineCopy(
   line: FreshLineState,
   f: WorkspaceFreshness,
-  now: number
+  now: number,
+  machine?: string
 ): { strong: string; rest: string } | null {
   const age = f.fetchedAt === null ? null : ageLabel(f.fetchedAt, now)
   const behind = `${f.branch} is ${commits(f.behind)} behind ${f.defRef}`
@@ -290,12 +293,13 @@ export function freshLineCopy(
       rest: ` — ${blockedReason(f)} Start uses the current HEAD.`
     }
   }
-  if (line === 'offline') {
+  if (line === 'offline' || line === 'machine-away') {
+    const why = line === 'offline' ? "can't reach origin" : `${machine} is not connected`
     return {
       strong: behind,
       rest: `${
         age ? ` (last fetch ${age})` : ' (never fetched)'
-      } — can't reach origin. Start uses the current HEAD.`
+      } — ${why}. Start uses the current HEAD.`
     }
   }
   return null

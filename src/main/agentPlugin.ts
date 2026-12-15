@@ -1,6 +1,13 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { AGENT_GUIDE, AGENT_SKILL_DESCRIPTION, koloftPrompt } from '@shared/agentGuide'
+import type { BackendId } from '@shared/types'
+import { agentGuide, agentSkillDescription } from '@shared/agentGuide'
+import { koloftPrompt } from '@plugins/sessions/api'
+import { docsWritingOn } from '@plugins/docs-writing/api'
+import { writePrivateAtomically } from '@core/privateFile'
+import type { AgentsMain, SkillPackage } from '@core/agent/agentsMain'
+import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir, SKILLS } from './koloftSkills'
 import DOCS_SKILL_MD from './docsSkill/SKILL.md?raw'
 import CORE_MD from './docsSkill/references/core.md?raw'
 import DIAGRAMS_MD from './docsSkill/references/diagrams.md?raw'
@@ -10,10 +17,6 @@ import SYSTEM_DESIGN_MD from './docsSkill/references/system-design.md?raw'
 import TECHNICAL_MD from './docsSkill/references/technical.md?raw'
 import UI_DESIGN_MD from './docsSkill/references/ui-design.md?raw'
 
-export const AGENT_PROMPT_FILE = 'koloft-prompt.md'
-const SKILLS = 'skills'
-export const KOLOFT_SKILL = 'koloft'
-export const KOLOFT_DOCS_SKILL = 'koloft-docs'
 export const KOLOFT_SKILLS = [KOLOFT_DOCS_SKILL, KOLOFT_SKILL]
 
 type Files = Record<string, string>
@@ -31,10 +34,6 @@ const DOCS_SKILL_FILES: Files = {
 
 export function pluginSkills(pluginDir: string): string {
   return path.join(pluginDir, SKILLS)
-}
-
-export function pluginSkillDir(skill: string): string {
-  return `${SKILLS}/${skill}`
 }
 
 function holdsExactly(dir: string, files: Files): boolean {
@@ -70,61 +69,123 @@ function keepFolder(dir: string, files: Files): void {
 
 const skillsCheckedThisRun = new Set<string>()
 
-function keepSkill(dir: string, files: Files): void {
+export function checkSkillsAgain(): void {
+  skillsCheckedThisRun.clear()
+}
+
+function keepSkill(dir: string, files: () => Files): void {
   if (skillsCheckedThisRun.has(dir) && fs.existsSync(path.join(dir, 'SKILL.md'))) return
-  keepFolder(dir, files)
+  keepFolder(dir, files())
   skillsCheckedThisRun.add(dir)
 }
 
+function keepSkillWhile(on: boolean, dir: string, files: () => Files): void {
+  if (on) return keepSkill(dir, files)
+  fs.rmSync(dir, { recursive: true, force: true })
+  skillsCheckedThisRun.delete(dir)
+}
+
 export function keepSkillsIn(skillsDir: string, koloftOn: boolean): void {
-  keepSkill(path.join(skillsDir, KOLOFT_DOCS_SKILL), DOCS_SKILL_FILES)
-  const koloft = path.join(skillsDir, KOLOFT_SKILL)
-  if (koloftOn) return keepSkill(koloft, koloftSkillFiles())
-  fs.rmSync(koloft, { recursive: true, force: true })
-  skillsCheckedThisRun.delete(koloft)
+  keepSkillWhile(docsWritingOn(), path.join(skillsDir, KOLOFT_DOCS_SKILL), () => DOCS_SKILL_FILES)
+  keepSkillWhile(koloftOn, path.join(skillsDir, KOLOFT_SKILL), koloftSkillFiles)
 }
 
 function koloftSkillFiles(): Files {
   return {
-    'SKILL.md': `---\nname: koloft\ndescription: ${JSON.stringify(AGENT_SKILL_DESCRIPTION)}\n---\n\n${AGENT_GUIDE}\n`
-  }
-}
-
-function pluginFiles(name: string, description: string, skill: Files): Files {
-  const files: Files = { '.claude-plugin/plugin.json': JSON.stringify({ name, description }) }
-  for (const [rel, text] of Object.entries(skill)) files[`${pluginSkillDir(name)}/${rel}`] = text
-  return files
-}
-
-// CC§13
-export function agentPluginFiles(): Files {
-  return {
-    ...pluginFiles(
-      KOLOFT_SKILL,
-      'Lets this session use Koloft, the app it runs in.',
-      koloftSkillFiles()
-    ),
-    [AGENT_PROMPT_FILE]: `${koloftPrompt('claude')}\n`
+    'SKILL.md': `---\nname: koloft\ndescription: ${JSON.stringify(agentSkillDescription())}\n---\n\n${agentGuide()}\n`
   }
 }
 
 // CC§13
-export function docsPluginFiles(): Files {
-  return pluginFiles(
-    KOLOFT_DOCS_SKILL,
-    'How this session writes documents for its owner.',
+function packageFiles(agents: AgentsMain, pkg: SkillPackage, skill: Files): Files {
+  const files: Files = {}
+  for (const [rel, text] of Object.entries(skill))
+    files[`${pluginSkillDir(pkg.name)}/${rel}`] = text
+  return { ...files, ...agents.filesBesideTheSkills(pkg) }
+}
+
+export function agentPluginFiles(agents: AgentsMain): Files {
+  return packageFiles(
+    agents,
+    {
+      name: KOLOFT_SKILL,
+      description: 'Lets this session use Koloft, the app it runs in.',
+      koloftPromptFor: (agent, quietTurnEnds) => koloftPrompt(agent, undefined, quietTurnEnds)
+    },
+    koloftSkillFiles()
+  )
+}
+
+export function docsPluginFiles(agents: AgentsMain): Files {
+  return packageFiles(
+    agents,
+    {
+      name: KOLOFT_DOCS_SKILL,
+      description: 'How this session writes documents for its owner.',
+      koloftPromptFor: null
+    },
     DOCS_SKILL_FILES
   )
 }
 
-export function writeAgentPlugin(userData: string): string {
+export const projectPrompt = (agent: BackendId, rules: string, quietTurnEnds?: boolean): string =>
+  `${koloftPrompt(agent, rules, quietTurnEnds)}\n`
+
+export function projectPromptFile(
+  agent: BackendId,
+  folder: string,
+  rules: string,
+  quietTurnEnds?: boolean
+): string | undefined {
+  const text = projectPrompt(agent, rules, quietTurnEnds)
+  const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
+  const file = path.join(folder, PROMPT_FILES_DIR, `${name}.md`)
+  if (fs.existsSync(file)) {
+    try {
+      const now = new Date()
+      fs.utimesSync(file, now, now)
+    } catch (err) {
+      console.error('[koloft] could not mark the project prompt as used', err)
+    }
+    return file
+  }
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    writePrivateAtomically(file, text)
+    return file
+  } catch (err) {
+    console.error('[koloft] could not write the project prompt', err)
+    return undefined
+  }
+}
+
+const PROMPT_FILES_DIR = 'agent-prompts'
+const A_PROMPT_FILE_UNUSED_FOR_MS = 24 * 60 * 60 * 1000
+
+// CC§5
+export async function removeUnusedPromptFiles(folder: string): Promise<void> {
+  const dir = path.join(folder, PROMPT_FILES_DIR)
+  const names = await fs.promises.readdir(dir).catch(() => [])
+  const now = Date.now()
+  for (const name of names) {
+    const file = path.join(dir, name)
+    try {
+      if (now - (await fs.promises.stat(file)).mtimeMs > A_PROMPT_FILE_UNUSED_FOR_MS)
+        await fs.promises.rm(file)
+    } catch (err) {
+      console.error('[koloft] could not remove an old project prompt', err)
+    }
+  }
+}
+
+export function writeAgentPlugin(userData: string, agents: AgentsMain): string {
   const dir = path.join(userData, 'agent-plugin')
-  keepFolder(dir, agentPluginFiles())
+  keepFolder(dir, agentPluginFiles(agents))
   return dir
 }
 
-export function writeDocsPlugin(userData: string): string {
+export function writeDocsPlugin(userData: string, agents: AgentsMain): string {
   const dir = path.join(userData, 'docs-plugin')
-  keepFolder(dir, docsPluginFiles())
+  keepFolder(dir, docsPluginFiles(agents))
   return dir
 }

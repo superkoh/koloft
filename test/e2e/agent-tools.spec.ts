@@ -3,25 +3,39 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
   agySessionCalls,
   agyTranscriptOf,
   installAgy,
   installCodex,
-  installMuse,
-  museCalls,
-  museSaid,
+  installFakeGh,
   seedSettings,
   trustInAgy,
-  trustInMuse,
   type E2EEnv
 } from './helpers/env'
-import { runGit, setupGitFixture } from './helpers/gitFixture'
+import { expectBranchGone, runGit, setupGitFixture } from './helpers/gitFixture'
 import { installHalfWayWorktreeRemoval, installStallingGit } from './helpers/gitSpawnLog'
-import { codexAnswers, fakeCodexLog, startLocalSession, type CodexWireLine } from './helpers/codex'
+import {
+  codexAnswers,
+  codexCalls,
+  fakeCodexLog,
+  startLocalSession,
+  type CodexWireLine
+} from './helpers/codex'
 import { setupChangeFixture } from './helpers/filesFixture'
+import {
+  sessionPromptsHandedOut,
+  agentPluginSays,
+  docsSkillHandedOut,
+  filesNamedUnder,
+  koloftSkillsUnder,
+  PASSWORDS_IN_THE_SKILL
+} from './helpers/koloftSkills'
+import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
+import { switchPlugin } from './helpers/extensions'
 import { WORKBENCH } from './helpers/workbench'
 import { guestByUrl, guestContents, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
@@ -47,11 +61,13 @@ import {
   waitBooted,
   waitForCalls,
   wsGroup,
-  wsRows
+  wsRows,
+  picksFor
 } from './helpers/p1'
 
 const CENTER = '.term-island .term-wrap'
 const PANEL = '.wb-panel .wb-term'
+const BOUND_CHANNEL = { guildId: '111', channelId: '222', name: 'koloft-all' }
 const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
 const HOLD_KID_BEFORE_IT_BINDS_MS = 5_000
 const ASSIST_TITLES_PAST_THE_SHIMS_TEN_SECONDS_MS = 15_000
@@ -60,8 +76,10 @@ const FIRST_SIBLING_STILL_STARTING_MS = 30_000
 const A_WORKTREE_REMOVAL_SLOWER_THAN_A_QUICK_GIT_CALL_MS = 7_000
 const A_REMOVAL_STILL_DELETING_WHEN_CLOSE_ASKS_MS = 3_000
 const MEMORY_READ_TWICE_PLUS_ROOM_MS = 40_000
+const ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS = 45_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
+const SEVERAL_IDLE_TABS_WOULD_HAVE_SLEPT_MS = 4 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
 
 function shownTermText(page: Page, box: string): Promise<string> {
   return page.evaluate((sel) => {
@@ -103,9 +121,7 @@ function shownTermText(page: Page, box: string): Promise<string> {
 
 async function koloftExits(page: Page): Promise<string[]> {
   const text = await shownTermText(page, CENTER)
-  return [...text.matchAll(/\[fake-(?:claude|codex|muse|agy)\] koloft exit=(\d+)/g)].map(
-    (m) => m[1]
-  )
+  return [...text.matchAll(/\[fake-(?:claude|codex|agy)\] koloft exit=(\d+)/g)].map((m) => m[1])
 }
 
 async function koloftInSession(page: Page, args: string): Promise<string> {
@@ -119,6 +135,8 @@ async function koloftInSession(page: Page, args: string): Promise<string> {
   return (await koloftExits(page))[before]
 }
 
+const ENDING_A_TURN = 'ENDING A TURN'
+
 async function openCron(page: Page, wsName: string): Promise<Locator> {
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
   await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
@@ -129,10 +147,6 @@ async function openCron(page: Page, wsName: string): Promise<Locator> {
 
 function installAgent(env: E2EEnv, backend: BackendId): void {
   if (backend === 'codex') installCodex(env)
-  if (backend === 'muse') {
-    installMuse(env)
-    trustInMuse(env, env.workspaces.a)
-  }
   if (backend === 'agy') {
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
@@ -145,11 +159,6 @@ async function startAgentTab(page: Page, env: E2EEnv, backend: BackendId): Promi
     return
   }
   const row = wsRows(page, 'ws-a')
-  if (backend === 'muse') {
-    await newSessionInWith(page, 'ws-a', 'Muse')
-    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-    return
-  }
   await newSessionInWith(page, 'ws-a', 'Antigravity')
   await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
   await runIn(page, centerTerm(page), 'warm up')
@@ -157,9 +166,34 @@ async function startAgentTab(page: Page, env: E2EEnv, backend: BackendId): Promi
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 }
 
+function agentProcessOf(env: E2EEnv, backend: BackendId): number {
+  return backend === 'codex' ? codexCalls(env)[0].pid : agySessionCalls(env)[0].pid
+}
+
+async function leaveAProgramRunning(
+  page: Page,
+  env: E2EEnv,
+  backend: BackendId,
+  pidFile: string
+): Promise<number> {
+  const toolCall = backend === 'codex' ? '/sh' : '/bash'
+  await runIn(
+    page,
+    centerTerm(page),
+    `${toolCall} perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; open F, ">", "${pidFile}"; print F $$; close F; open STDIN, "</dev/null"; open STDOUT, ">/dev/null"; open STDERR, ">/dev/null"; exec "${process.execPath}", "-e", "setTimeout(()=>{},6e5)", "${env.home}"'`
+  )
+  await expect
+    .poll(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim(), {
+      timeout: 30_000
+    })
+    .toBeTruthy()
+  const leftRunning = Number(fs.readFileSync(pidFile, 'utf8'))
+  expect(processAlive(leftRunning)).toBe(true)
+  return leftRunning
+}
+
 function processOf(env: E2EEnv, backend: BackendId, sessionId: string): number | undefined {
   if (backend === 'claude') return readCalls(env).find((c) => c.sessionId === sessionId)?.pid
-  if (backend === 'muse') return museCalls(env).find((c) => c.sessionId === sessionId)?.pid
   return agySessionCalls(env)[0]?.pid
 }
 
@@ -170,12 +204,10 @@ function reportReached(env: E2EEnv, backend: BackendId, parentId: string): strin
   }
   if (backend === 'claude') return file('fake-claude-peer.jsonl')
   if (backend === 'codex') return file('fake-codex-wire.jsonl')
-  if (backend === 'muse') return JSON.stringify(museSaid(env, parentId))
   return agyTranscriptOf(env, parentId)
 }
 
 function parentStartedAgain(env: E2EEnv, backend: BackendId, parentId: string): boolean {
-  if (backend === 'muse') return museCalls(env).filter((c) => c.sessionId === parentId).length > 1
   if (backend === 'agy')
     return agySessionCalls(env).some((c) => c.argv.includes(`--conversation=${parentId}`))
   return true
@@ -190,7 +222,7 @@ async function aChildWhoseParentTabWasClosed(
   const parentTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
   const sessionOf = async (tab: string): Promise<SessionInfo | undefined> =>
     (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tab)
-  if (backend === 'muse' || backend === 'agy')
+  if (backend === 'agy')
     await expect.poll(async () => (await sessionOf(parentTab))?.nativeSessionId).toBeTruthy()
   const parent = (await sessionOf(parentTab))!
   const parentId = parent.nativeSessionId ?? parent.sessionId
@@ -199,7 +231,9 @@ async function aChildWhoseParentTabWasClosed(
       ? undefined
       : processOf(env, backend, backend === 'claude' ? parent.sessionId : parentId)
   if (backend !== 'codex') expect(parentPid).toBeDefined()
-  expect(await koloftInSession(page, 'session new -- report back when done')).toBe('0')
+  expect(
+    await koloftInSession(page, `session new ${picksFor(backend)} -- report back when done`)
+  ).toBe('0')
   const kidRow = wsGroup(page, 'ws-a').locator(
     `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
   )
@@ -334,7 +368,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       }
     })
 
-  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen', async ({
+  test('koloft session new starts a sibling in the same workspace, named and titled by a short title made from its task, nested under the caller while it is still starting, and leaves the caller on screen; folded, the caller’s row counts the sibling once it asks the owner', async ({
     page,
     env
   }) => {
@@ -350,13 +384,15 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     )
     fs.writeFileSync(path.join(env.home, 'fake-claude-delay'), String(HOLD_KID_BEFORE_IT_BINDS_MS))
 
-    expect(await koloftInSession(page, 'session new -- hello')).toBe('0')
+    expect(await koloftInSession(page, `session new ${picksFor('claude')} -- hello`)).toBe('0')
 
     await expect(nested).toHaveClass(/\bst-pending\b/, { timeout: 30_000 })
     await expect(wsRows(page, 'ws-a')).toHaveCount(2)
     const calls = await waitForCalls(env, callsBefore + 1, 60_000)
     const kid = calls[calls.length - 1]
     expect(kid.argv[kid.argv.indexOf('--name') + 1]).toBe('hello (titled)')
+    expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('sonnet')
+    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('low')
     expect(kid.firstPrompt).toMatch(/\n\nhello$/)
     await expect(nested).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
     await expect(nested.locator('.ws-tab-title', { hasText: /^hello \(titled\)$/ })).toHaveCount(
@@ -370,7 +406,11 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       callerTabId!
     )
 
-    await expect(nested.locator('.ws-tab-unread')).toHaveCount(1, { timeout: 30_000 })
+    const nestedTabId = (await nested.getAttribute('data-tab-id'))!
+    await page.evaluate((id) => window.api.terminal.write(id, '/need-approval\r'), nestedTabId)
+    await expect(nested.locator('.ws-tab-unread:not(.just-done)')).toHaveCount(1, {
+      timeout: 30_000
+    })
     await caller.locator('.ws-tab-fold').click()
     await expect(nested).toHaveCount(0)
     await expect(caller.locator('.ws-unread-count')).toHaveText('1')
@@ -397,7 +437,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         String(ASSIST_TITLES_PAST_THE_SHIMS_TEN_SECONDS_MS)
       )
 
-      expect(await koloftInSession(page, 'session new -- hello')).toBe('0')
+      expect(await koloftInSession(page, `session new ${picksFor('claude')} -- hello`)).toBe('0')
 
       expect(await shownTermText(page, CENTER)).toMatch(
         /Started (?:\w+ )*session "Slow title" in a new tab/
@@ -423,22 +463,20 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       String(FIRST_SIBLING_STILL_STARTING_MS)
     )
 
-    expect(await koloftInSession(page, 'session new -- hello')).toBe('0')
-    expect(await koloftInSession(page, 'session new -- hello')).toBe('0')
+    expect(await koloftInSession(page, `session new ${picksFor('claude')} -- hello`)).toBe('0')
+    expect(await koloftInSession(page, `session new ${picksFor('claude')} -- hello`)).toBe('0')
 
     const calls = await waitForCalls(env, callsBefore + 2, 60_000)
     const names = calls.slice(-2).map((c) => c.argv[c.argv.indexOf('--name') + 1])
     expect(names.sort()).toEqual(['hello (titled)', 'hello (titled) 2'])
   })
 
-  test('koloft session list gives every open session’s transcript, Claude, Codex, Muse and Antigravity alike, as a file on this Mac that holds what the session was asked', async ({
+  test('koloft session list gives every open session’s transcript, Claude, Codex and Antigravity alike, as a file on this Mac that holds what the session was asked', async ({
     env
   }) => {
     test.setTimeout(180_000)
     installCodex(env)
-    installMuse(env)
     installAgy(env)
-    trustInMuse(env, env.workspaces.a)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
@@ -448,14 +486,16 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await startSessionIn(page, 'ws-a', { method: 'Claude' })
       const children = [
         { label: 'Codex', backend: 'codex', marker: 'codex-marker' },
-        { label: 'Muse', backend: 'muse', marker: 'muse-marker' },
         { label: 'Antigravity', backend: 'agy', marker: 'agy-marker' }
-      ]
+      ] as const
       for (const { backend, marker } of children)
-        expect(await koloftInSession(page, `session new --backend ${backend} -- ${marker}`)).toBe(
-          '0'
-        )
-      await expect(wsRows(page, 'ws-a')).toHaveCount(4, { timeout: 60_000 })
+        expect(
+          await koloftInSession(
+            page,
+            `session new ${picksFor(backend)} --backend ${backend} -- ${marker}`
+          )
+        ).toBe('0')
+      await expect(wsRows(page, 'ws-a')).toHaveCount(3, { timeout: 60_000 })
 
       const listed = async (): Promise<Record<string, string>> => {
         await koloftInSession(page, 'session list')
@@ -463,7 +503,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         const lastList = text.slice(text.lastIndexOf('(you) · Claude'))
         const found: Record<string, string> = {}
         for (const m of lastList.matchAll(
-          /· (Claude|Codex|Muse|Antigravity) · .*· transcript: (\S+)$/gm
+          /· (Claude|Codex|Antigravity) · .*· transcript: (\S+)$/gm
         ))
           found[m[1]] = m[2]
         return found
@@ -481,7 +521,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
           },
           { timeout: 90_000, intervals: [3_000] }
         )
-        .toEqual([true, true, true, true])
+        .toEqual([true, true, true])
     } finally {
       await quitAndClose(app)
     }
@@ -496,7 +536,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       hintsOff: true,
       sessionMethods: {
         defaultBackend: 'claude',
-        enabled: { claude: true, codex: false, muse: true, agy: true }
+        enabled: { claude: true, codex: false, agy: true }
       }
     })
     const app = await launchApp(env)
@@ -504,7 +544,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       const page = await app.firstWindow()
       await waitBooted(page)
       await startSessionIn(page, 'ws-a')
-      expect(await koloftInSession(page, 'session new --backend codex -- hello')).not.toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('codex')} --backend codex -- hello`)
+      ).not.toBe('0')
       expect((await shownTermText(page, CENTER)).replace(/\s+/g, '')).toContain(
         'CodexisturnedoffinSettings▸Sessions'
       )
@@ -544,13 +586,13 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     )
     await runIn(page, centerTerm(page), ownerWords)
     await expect.poll(saidFiles, { timeout: 30_000 }).toEqual([ownerWords])
-    expect(await koloftInSession(page, 'session new -- hello')).toBe('0')
+    expect(await koloftInSession(page, `session new ${picksFor('claude')} -- hello`)).toBe('0')
     await expect(kid).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
     expect(saidFiles()).toEqual([ownerWords, ownerWords])
   })
 
   // CODEX§17
-  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter', async ({
+  test('a Codex session started by koloft session new --name in a Codex session is nested under it, titled by that name, which Koloft gives its thread with thread/name/set, and the reply that ends its first turn, which it never sent back itself, is handed to its starter, so that turn leaves no mark on its row; a turn the owner types into it leaves one', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -565,7 +607,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect(caller).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const callerTabId = await caller.getAttribute('data-tab-id')
 
-      expect(await koloftInSession(page, 'session new --name kid-codex -- hello')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('codex')} --name kid-codex -- hello`)
+      ).toBe('0')
 
       const kid = wsGroup(page, 'ws-a').locator(
         `.ws-tab[data-tab-id="${callerTabId}"] + .ws-subtabs > .ws-tab`
@@ -581,6 +625,16 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
           /"thread\/queue\/add".+\(From the session \\".+\\", id \S+:\) Codex fixture answered: /
         )
       expect(wireText()).toMatch(/"thread\/name\/set".*"name":"kid-codex"/)
+      const kidTab = (await kid.getAttribute('data-tab-id'))!
+      const kidMark = async (): Promise<string | undefined> =>
+        (await pendingAttention(page)).find((e) => e.tabId === kidTab)?.kind
+      await expect(kid).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      expect(await kidMark()).toBeUndefined()
+      await page.evaluate(
+        ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+        [kidTab, 'what the owner typed here']
+      )
+      await expect.poll(kidMark, { timeout: 60_000 }).toBe('turn-done')
     } finally {
       await quitAndClose(app)
     }
@@ -681,7 +735,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       const tree = parent.cwd
       expect(tree).not.toBe(env.workspaces.a)
 
-      expect(await koloftInSession(page, 'session new -- report back when done')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('codex')} -- report back when done`)
+      ).toBe('0')
       const kidRow = wsGroup(page, 'ws-a').locator(
         `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
       )
@@ -704,31 +760,32 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     }
   })
 
-  for (const backend of ['muse', 'agy'] as const)
-    test(`a ${backend} session that koloft session new starts in a folder ${backend} never trusted gets past ${backend}’s trust question with nobody at its terminal`, async ({
-      env
-    }) => {
-      test.setTimeout(120_000)
-      if (backend === 'muse') installMuse(env)
-      else installAgy(env)
-      seedSettings(env, { hintsOff: true })
-      const app = await launchApp(env)
-      try {
-        const page = await app.firstWindow()
-        await waitBooted(page)
-        await startSessionIn(page, 'ws-a', { method: 'Claude' })
+  test('an agy session that koloft session new starts in a folder agy never trusted gets past agy’s trust question with nobody at its terminal', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    installAgy(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a', { method: 'Claude' })
 
-        expect(
-          await koloftInSession(page, `session new --workspace ws-b --backend ${backend} -- hello`)
-        ).toBe('0')
+      expect(
+        await koloftInSession(
+          page,
+          `session new ${picksFor('agy')} --workspace ws-b --backend agy -- hello`
+        )
+      ).toBe('0')
 
-        await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bst-waiting\b/, {
-          timeout: 60_000
-        })
-      } finally {
-        await quitAndClose(app)
-      }
-    })
+      await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bst-waiting\b/, {
+        timeout: 60_000
+      })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   test('koloft session new --workspace starts the sibling in another sidebar workspace, as a top-level row there', async ({
     page,
@@ -739,9 +796,12 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     await startSessionIn(page, 'ws-a')
     const callsBefore = readCalls(env).length
 
-    expect(await koloftInSession(page, 'session new --workspace ws-b --name kid -- hello')).toBe(
-      '0'
-    )
+    expect(
+      await koloftInSession(
+        page,
+        `session new ${picksFor('claude')} --workspace ws-b --name kid -- hello`
+      )
+    ).toBe('0')
 
     await expect(wsRows(page, 'ws-b')).toHaveCount(1, { timeout: 60_000 })
     const calls = await waitForCalls(env, callsBefore + 1, 60_000)
@@ -803,7 +863,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await runIn(page, centerTerm(page), '/koloft session close')
       await expect(rows).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', 'worktree-done').trim()).toBe('')
+      await expectBranchGone(fx.clone, 'worktree-done')
       expect(runGit(fx.clone, 'worktree', 'list')).not.toContain('done')
     } finally {
       await quitAndClose(app)
@@ -845,7 +905,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       expect(await koloftInSession(page, `session close ${run.sessionId}`)).toBe('0')
       await expect(runRow).toHaveCount(0, { timeout: 30_000 })
       expect(fs.existsSync(tree)).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', `worktree-${wt}`).trim()).toBe('')
+      await expectBranchGone(fx.clone, `worktree-${wt}`)
       await expect(rows).toHaveCount(1)
 
       const before = readCalls(env).length
@@ -857,7 +917,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       expect(await koloftInSession(page, `session close ${next.sessionId}`)).toBe('0')
       await expect(runRow).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(nextTree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', `worktree-${nextWt}`).trim()).toBe('')
+      await expectBranchGone(fx.clone, `worktree-${nextWt}`)
     } finally {
       await quitAndClose(app)
     }
@@ -898,7 +958,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await runIn(page, centerTerm(page), '/koloft session close')
       await expect(rows).toHaveCount(0, { timeout: 30_000 })
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', 'worktree-again').trim()).toBe('')
+      await expectBranchGone(fx.clone, 'worktree-again')
     } finally {
       await quitAndClose(after)
     }
@@ -922,7 +982,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect(rows).toHaveCount(1, { timeout: 60_000 })
       await expect(rows).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const callerTabId = await rows.getAttribute('data-tab-id')
-      expect(await koloftInSession(page, 'session new -w kid --name kid -- hello')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('claude')} -w kid --name kid -- hello`)
+      ).toBe('0')
       await expect(rows).toHaveCount(2, { timeout: 60_000 })
       const child = rows.and(page.locator(`.ws-tab:not([data-tab-id="${callerTabId}"])`))
       await expect(child).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -940,7 +1002,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect(rows).toHaveCount(1, { timeout: 30_000 })
       await expect(rows).toHaveAttribute('data-tab-id', callerTabId!)
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', 'worktree-kid').trim()).toBe('')
+      await expectBranchGone(fx.clone, 'worktree-kid')
     } finally {
       await quitAndClose(app)
     }
@@ -965,7 +1027,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       const rows = wsRows(page, 'repo')
       await expect(rows).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const callerTabId = await rows.getAttribute('data-tab-id')
-      expect(await koloftInSession(page, 'session new -w kid --name kid -- hello')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('claude')} -w kid --name kid -- hello`)
+      ).toBe('0')
       await expect(rows).toHaveCount(2, { timeout: 60_000 })
       const child = rows.and(page.locator(`.ws-tab:not([data-tab-id="${callerTabId}"])`))
       await expect(child).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -1018,7 +1082,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect.poll(() => fs.existsSync(path.join(parentTree, 'NOTES.md'))).toBe(true)
       fs.rmSync(path.join(parentTree, 'NOTES.md'))
 
-      expect(await koloftInSession(page, 'session new -w kid --name kid -- hello')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('claude')} -w kid --name kid -- hello`)
+      ).toBe('0')
       await expect(rows).toHaveCount(2, { timeout: 60_000 })
       const child = rows.and(page.locator(`.ws-tab:not([data-tab-id="${callerTabId}"])`))
       await expect(child).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -1047,13 +1113,88 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect(rows).toHaveCount(0, { timeout: 60_000 })
       await expect.poll(() => fs.existsSync(kidTree), { timeout: 30_000 }).toBe(false)
       await expect.poll(() => fs.existsSync(parentTree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', 'worktree-*').trim()).toBe('')
+      await expectBranchGone(fx.clone, 'worktree-*')
       await expect.poll(() => processAlive(leftRunning), { timeout: 30_000 }).toBe(false)
     } finally {
       if (fs.existsSync(pidFile)) killSession(Number(fs.readFileSync(pidFile, 'utf8')), env)
       await quitAndClose(app)
     }
   })
+
+  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude'))
+    test(`a program a ${backend} session's command left running on its own shows on that session's row, and koloft session close stops it`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { hintsOff: true })
+      const pidFile = path.join(env.home, 'left-running.pid')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        const row = wsRows(page, 'ws-a')
+        await expect(row).toHaveCount(1)
+
+        const leftRunning = await leaveAProgramRunning(page, env, backend, pidFile)
+
+        const badge = row.locator('.ws-tab-parked')
+        await expect(badge).toHaveText('⏸ 1', { timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS })
+        await badge.click()
+        await expect(page.locator('.tbu-pop.parked .parked-line')).toHaveText(
+          /^left running · node -e /
+        )
+        await page.keyboard.press('Escape')
+
+        await runIn(page, centerTerm(page), '/koloft session close')
+        await expect(row).toHaveCount(0, { timeout: 30_000 })
+        await expect.poll(() => processAlive(leftRunning), { timeout: 30_000 }).toBe(false)
+      } finally {
+        if (fs.existsSync(pidFile)) killSession(Number(fs.readFileSync(pidFile, 'utf8')), env)
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude'))
+    test(`an idle ${backend} tab whose command left a program running on its own does not go to sleep, and sleeps once that program ends`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installAgent(env, backend)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+      seedSettings(env, { hintsOff: true })
+      const pidFile = path.join(env.home, 'left-running.pid')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        const agent = agentProcessOf(env, backend)
+        const row = wsRows(page, 'ws-a')
+        const leftRunning = await leaveAProgramRunning(page, env, backend, pidFile)
+        await expect(row.locator('.ws-tab-parked')).toHaveText('⏸ 1', {
+          timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS
+        })
+
+        await startSessionIn(page, 'ws-b', { method: 'Claude' })
+        await row.click()
+        await wsRows(page, 'ws-b').first().click()
+        await expect(row).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
+        await page.waitForTimeout(SEVERAL_IDLE_TABS_WOULD_HAVE_SLEPT_MS)
+        expect(processAlive(agent)).toBe(true)
+
+        killSession(leftRunning, env)
+        await expect
+          .poll(() => processAlive(agent), { timeout: ONE_LEFTOVER_SCAN_ROUND_AND_ROOM_MS })
+          .toBe(false)
+        expect(await termIds(page)).toContain(await row.getAttribute('data-tab-id'))
+      } finally {
+        if (fs.existsSync(pidFile)) killSession(Number(fs.readFileSync(pidFile, 'utf8')), env)
+        await quitAndClose(app)
+      }
+    })
 
   test('koloft session close <a session that went to sleep> closes its tab too, not only its row', async ({
     env
@@ -1072,7 +1213,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect(rows).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const callerTabId = await rows.getAttribute('data-tab-id')
       const caller = rows.and(page.locator(`.ws-tab[data-tab-id="${callerTabId}"]`))
-      expect(await koloftInSession(page, 'session new --name sleeper -- hello')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('claude')} --name sleeper -- hello`)
+      ).toBe('0')
       await expect(rows).toHaveCount(2, { timeout: 60_000 })
       const child = rows.and(page.locator(`.ws-tab:not([data-tab-id="${callerTabId}"])`))
       await expect(child).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -1114,7 +1257,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await page.keyboard.type('parent')
       await page.keyboard.press('Enter')
       await expect(rowOf(page, 'parent')).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-      expect(await koloftInSession(page, 'session new -w kid --name kid -- hello')).toBe('0')
+      expect(
+        await koloftInSession(page, `session new ${picksFor('claude')} -w kid --name kid -- hello`)
+      ).toBe('0')
       await expect(rowOf(page, 'kid')).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       await openMenu(page, rowOf(page, 'kid'))
       await page.locator('.menu .mi', { hasText: /^Close$/ }).click()
@@ -1143,7 +1288,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await expect(rowOf(page, 'kid')).toHaveCount(0, { timeout: 30_000 })
       await expect(rowOf(page, 'parent')).toHaveCount(1)
       await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(fx.clone, 'branch', '--list', 'worktree-kid').trim()).toBe('')
+      await expectBranchGone(fx.clone, 'worktree-kid')
     } finally {
       await quitAndClose(after)
     }
@@ -1160,6 +1305,42 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     const prompt = argv[argv.indexOf('--append-system-prompt-file') + 1]
     expect(fs.readFileSync(prompt, 'utf8')).toContain('koloft session new -w')
   })
+
+  // CC§37 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session is told to end every turn asking the owner what comes next, and a session it starts with koloft session new is not`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      const prompts = (): string[] =>
+        backend === 'claude'
+          ? readCalls(env).map(({ argv }) =>
+              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+            )
+          : sessionPromptsHandedOut(env.home)[backend]
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 30_000 }).toBe(1)
+        expect(prompts()[0]).toContain(ENDING_A_TURN)
+        expect(
+          await koloftInSession(
+            page,
+            `session new ${picksFor(backend)} --backend ${backend} -- say hi`
+          )
+        ).toBe('0')
+        await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(2)
+        expect(prompts()[1]).toContain('HELPERS')
+        expect(prompts()[1]).not.toContain(ENDING_A_TURN)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // CODEX§17
   test('a Codex session gets the koloft skill through its app-server, from a folder outside the Codex home it shares with the owner’s own codex', async ({
@@ -1208,6 +1389,227 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
 
       expect(await koloftInSession(page, 'help')).not.toBe('0')
       expect((await waitForCalls(env, 1))[0].argv).not.toContain('--append-system-prompt-file')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`with Docs writing turned off in Settings ▸ Plugins, a new ${backend} session is handed no koloft-docs skill`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { pluginsOn: { 'docs-writing': false } })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        expect(await koloftInSession(page, 'help')).toBe('0')
+        expect(
+          docsSkillHandedOut(
+            env.home,
+            readCalls(env).flatMap((c) => c.argv)
+          )
+        ).toEqual([])
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`with Passwords and sign-in turned off in Settings ▸ Plugins, a new ${backend} session's koloft help and koloft skill say nothing of passwords, koloft secret and koloft page are refused, and Koloft puts no sudo of its own on its PATH`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { pluginsOn: { passwords: false } })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+
+        expect(await koloftInSession(page, 'secret page input')).not.toBe('0')
+        expect(await koloftInSession(page, 'page tap iframe -- "Tick it."')).not.toBe('0')
+        const refusals = (await shownTermText(page, CENTER)).match(
+          /koloft: Passwords and sign-in is turned off in Settings ▸ Plugins\./g
+        )
+        expect(refusals).toHaveLength(2)
+        expect(await koloftInSession(page, 'help')).toBe('0')
+        const help = await shownTermText(page, CENTER)
+        expect(help).toContain('koloft session new')
+        expect(help).not.toContain('PASSWORDS, CODES')
+        const skills = koloftSkillsUnder(env.home)
+        expect(skills.length).toBeGreaterThan(0)
+        for (const skill of skills) expect(skill).not.toContain('get a password, code or sign-in')
+        expect(filesNamedUnder(env.home, 'koloft-askpass')).toEqual([])
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`with Discord set up but turned off in Settings ▸ Plugins, a new ${backend} session's koloft help, koloft skill and session prompt say nothing of Discord, and koloft discord is refused`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { pluginsOn: { discord: false }, discord: { channel: BOUND_CHANNEL } })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+
+        expect(await koloftInSession(page, 'discord status')).not.toBe('0')
+        expect(await shownTermText(page, CENTER)).toContain(
+          'koloft: Discord is turned off in Settings ▸ Plugins.'
+        )
+        expect(await koloftInSession(page, 'help')).toBe('0')
+        const help = await shownTermText(page, CENTER)
+        expect(help).toContain('koloft session new')
+        expect(help).not.toContain('koloft discord setup')
+        const skills = koloftSkillsUnder(env.home)
+        expect(skills.length).toBeGreaterThan(0)
+        for (const skill of skills) expect(skill).not.toMatch(/discord/i)
+        const prompts = (): string[] => sessionPromptsHandedOut(env.home)[backend]
+        await expect.poll(() => prompts().length).toBeGreaterThan(0)
+        for (const prompt of prompts()) expect(prompt).not.toContain(DISCORD_PREFIX)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('an owner who never set up Discord has it off: a new session’s koloft help, koloft skill and prompt say nothing of Discord, and koloft discord is refused', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+
+      expect(await koloftInSession(page, 'discord status')).not.toBe('0')
+      expect(await shownTermText(page, CENTER)).toContain(
+        'koloft: Discord is turned off in Settings ▸ Plugins.'
+      )
+      expect(await koloftInSession(page, 'help')).toBe('0')
+      expect(await shownTermText(page, CENTER)).not.toContain('koloft discord setup')
+      for (const skill of koloftSkillsUnder(env.home)) expect(skill).not.toMatch(/discord/i)
+      const prompts = sessionPromptsHandedOut(env.home).claude
+      expect(prompts.length).toBeGreaterThan(0)
+      for (const prompt of prompts) expect(prompt).not.toContain(DISCORD_PREFIX)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`with Todo turned off in Settings ▸ Plugins, koloft todo in a new ${backend} session is refused with the reason`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { pluginsOn: { todo: false } })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+
+        expect(await koloftInSession(page, 'todo')).not.toBe('0')
+        expect(await shownTermText(page, CENTER)).toContain(
+          'koloft: Todo is turned off in Settings ▸ Plugins.'
+        )
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('with GitHub on, koloft gh in a session runs gh in that session’s workspace on this Mac and prints what gh said', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installFakeGh(env, {
+      issues: [
+        {
+          number: 7,
+          title: 'koloft-gh-ran-here',
+          url: 'https://github.com/acme/app/issues/7',
+          updatedAt: '2026-11-01T00:00:00Z'
+        }
+      ]
+    })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+
+      expect(await koloftInSession(page, 'gh issue list')).toBe('0')
+      expect(await shownTermText(page, CENTER)).toContain('koloft-gh-ran-here')
+      expect(fs.readFileSync(path.join(env.home, 'fake-gh-calls.txt'), 'utf8')).toContain(
+        'issue list'
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`with GitHub turned off in Settings ▸ Plugins, a new ${backend} session's koloft help and koloft skill say nothing of koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { pluginsOn: { github: false } })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+
+        expect(await koloftInSession(page, 'gh auth status')).not.toBe('0')
+        expect(await koloftInSession(page, 'todo')).not.toBe('0')
+        const said = await shownTermText(page, CENTER)
+        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Plugins.')
+        expect(said).toContain(
+          'koloft: Todo is off because GitHub is turned off in Settings ▸ Plugins.'
+        )
+        expect(await koloftInSession(page, 'help')).toBe('0')
+        const help = await shownTermText(page, CENTER)
+        expect(help).toContain('koloft session new')
+        expect(help).not.toContain('koloft gh <gh command>')
+        const skills = koloftSkillsUnder(env.home)
+        expect(skills.length).toBeGreaterThan(0)
+        for (const skill of skills) expect(skill).not.toContain('koloft gh ')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('turning Passwords and sign-in off in Settings ▸ Plugins while Koloft runs rewrites the koloft skill at once, and koloft secret in a session started afterwards is refused', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const holdsPasswords = (): boolean =>
+        koloftSkillsUnder(env.userData).some((s) => s.includes(PASSWORDS_IN_THE_SKILL))
+      expect(holdsPasswords()).toBe(true)
+      await switchPlugin(page, 'Passwords and sign-in', false)
+      await expect.poll(holdsPasswords).toBe(false)
+
+      await startSessionIn(page, 'ws-a')
+      expect(await koloftInSession(page, 'secret')).not.toBe('0')
+      expect(await shownTermText(page, CENTER)).toContain(
+        'koloft: Passwords and sign-in is turned off in Settings ▸ Plugins.'
+      )
     } finally {
       await quitAndClose(app)
     }

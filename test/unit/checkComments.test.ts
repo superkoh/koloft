@@ -39,17 +39,14 @@ function fixtureRepo(files: Record<string, string>): string {
   createdDirs.push(dir)
   gitInit(dir)
   fs.mkdirSync(path.join(dir, 'scripts'))
-  fs.copyFileSync(
-    path.join(repoRoot, 'scripts/check-comments.mjs'),
-    path.join(dir, 'scripts/check-comments.mjs')
-  )
+  for (const script of ['check-comments.mjs', 'ledgers.mjs'])
+    fs.copyFileSync(path.join(repoRoot, 'scripts', script), path.join(dir, 'scripts', script))
   fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(dir, 'node_modules'))
   write(dir, {
     '.gitignore': 'node_modules\n',
     'docs/antigravity-cli-contract.md': '# Antigravity\n',
     'docs/claude-code-contract.md': '# CC\n\n## §9 Launch flags\n',
     'docs/codex-cli-contract.md': '# Codex\n\n## 5. Process exit\n',
-    'docs/muse-code-contract.md': '# Muse\n',
     'docs/platform-contract.md': '# Platform\n',
     ...files
   })
@@ -156,5 +153,35 @@ describe('check-comments', () => {
     gitInit(nested)
     write(nested, { 'b.ts': lines('// prose in another checkout', 'export {}') })
     expect(hook(dir, path.join(nested, 'b.ts')).code).toBe(0)
+  })
+
+  it('the hook, like the full check, passes a comment in a git-ignored file but not in a tracked one', () => {
+    const dir = fixtureRepo({ '.gitignore': lines('node_modules', 'out') })
+    write(dir, { 'out/probe.mjs': lines('// prose', 'export {}') })
+    expect(check(dir).code).toBe(0)
+    expect(hook(dir, path.join(dir, 'out/probe.mjs')).code).toBe(0)
+
+    write(dir, { 'out/kept.mjs': lines('// prose', 'export {}') })
+    execFileSync('git', ['-C', dir, 'add', '-f', 'out/kept.mjs'], { env: GIT_ENV })
+    expect(check(dir).code).toBe(1)
+    expect(hook(dir, path.join(dir, 'out/kept.mjs')).code).toBe(2)
+  })
+
+  it('the hook blocks a comment in a root-level file whose name starts with two dots', () => {
+    const dir = fixtureRepo({ '..scratch.ts': lines('// prose', 'export {}') })
+    const r = hook(dir, path.join(dir, '..scratch.ts'))
+    expect(r.code).toBe(2)
+    expect(reportedSites(r.err)).toEqual(['..scratch.ts:1'])
+  })
+
+  it('the hook blocks a comment in a file it is handed through a symlinked path', () => {
+    const dir = fixtureRepo({ 'a.ts': lines('// added prose', 'export const a = 1') })
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-link-')))
+    createdDirs.push(outside)
+    const link = path.join(outside, 'repo')
+    fs.symlinkSync(dir, link)
+    const r = hook(dir, path.join(link, 'a.ts'))
+    expect(r.code).toBe(2)
+    expect(reportedSites(r.err)).toEqual(['a.ts:1'])
   })
 })

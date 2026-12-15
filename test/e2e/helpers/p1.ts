@@ -6,12 +6,17 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
+import { TIER_PICKS, pickFlags } from '../../../src/shared/sessionPicks'
 import type {
   BackendAvailability,
+  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
 } from '../../../src/shared/types'
+
+export const picksFor = (backend: BackendId): string =>
+  pickFlags(TIER_PICKS[backend]['very simple'])
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
 export const SCREEN_DIR = path.join(REPO_ROOT, 'test-results', 'p1-screens')
@@ -46,6 +51,17 @@ export interface ClaudeCall {
 export function readCalls(env: E2EEnv): ClaudeCall[] {
   const conductors = path.join(env.userData, 'conductors')
   return readAllCalls(env).filter((c) => path.dirname(c.cwd) !== conductors)
+}
+
+export function handedFromKoloft(env: E2EEnv): string[] {
+  const file = path.join(env.home, 'fake-claude-peer.jsonl')
+  if (!fs.existsSync(file)) return []
+  return fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => (JSON.parse(l) as { message: { content: string } }).message.content)
+    .filter((m) => m.includes('(From Koloft:) '))
 }
 
 export function readAllCalls(env: E2EEnv): ClaudeCall[] {
@@ -243,6 +259,38 @@ export function transcriptFile(home: string, cwd: string, sessionId: string): st
   return path.join(home, '.claude', 'projects', encodeCwd(cwd), `${sessionId}.jsonl`)
 }
 
+// CC§17
+export function hookContextsIn(transcript: string): string[] {
+  if (!fs.existsSync(transcript)) return []
+  return fs
+    .readFileSync(transcript, 'utf8')
+    .split('\n')
+    .flatMap((l) => {
+      try {
+        const r = JSON.parse(l) as { attachment?: { type: string; content: string[] } }
+        return r.attachment?.type === 'hook_additional_context' ? [r.attachment.content[0]] : []
+      } catch {
+        return []
+      }
+    })
+}
+
+// CC§11
+export function messagingSocketIn(home: string, sessionId: string): string | undefined {
+  const dir = path.join(home, '.claude', 'sessions')
+  if (!fs.existsSync(dir)) return undefined
+  for (const name of fs.readdirSync(dir)) {
+    try {
+      const entry = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as {
+        sessionId: string
+        messagingSocketPath: string
+      }
+      if (entry.sessionId === sessionId) return entry.messagingSocketPath
+    } catch {}
+  }
+  return undefined
+}
+
 // CC§5
 export function continuedInOf(transcript: string): string | undefined {
   const last = fs.readFileSync(transcript, 'utf8').trimEnd().split('\n').pop() ?? ''
@@ -258,6 +306,15 @@ export function boundSessionId(page: Page, tabId: string | null): Promise<string
 
 export async function sessionInRow(page: Page, row: Locator): Promise<string | undefined> {
   return boundSessionId(page, await row.getAttribute('data-tab-id'))
+}
+
+export async function nativeIdInRow(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  return page.evaluate(
+    (id) =>
+      window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.nativeSessionId),
+    tabId
+  )
 }
 
 export async function untilTheRowHoldsANewSession(
@@ -280,7 +337,8 @@ export async function untilTheRowHoldsANewSession(
 
 export async function agyConversationOnceFirstTurnEnded(
   page: Page,
-  tabId?: string
+  tabId?: string,
+  timeout = 30_000
 ): Promise<{ tabId: string; id: string }> {
   let found: { tabId: string; id: string } | undefined
   await expect
@@ -298,10 +356,47 @@ export async function agyConversationOnceFirstTurnEnded(
         found = s && { tabId: s.tabId, id: s.nativeSessionId! }
         return !!found
       },
-      { timeout: 30_000 }
+      { timeout }
     )
     .toBe(true)
   return found!
+}
+
+export async function koloftSessionCommandFromAClaudeTabReadsAgysScreen(
+  page: Page,
+  env: E2EEnv,
+  agy: { tabId: string; id: string },
+  agysTranscript: () => string
+): Promise<void> {
+  await startSessionIn(page, 'ws-a', { method: 'Claude' })
+  const ran = (command: string): RegExp =>
+    new RegExp(`\\(From Koloft:\\) ⌨️ \\*\\*[^*]+\\*\\* ran ${command}:\\n\`\`\`\\n`)
+
+  await runIn(page, centerTerm(page), `/koloft session command ${agy.id} /help`)
+  await expect
+    .poll(() => handedFromKoloft(env), { timeout: 60_000 })
+    .toContainEqual(
+      expect.stringMatching(
+        new RegExp(`${ran('/help').source}[\\s\\S]*Conversation: ${agy.id}\\n[\\s\\S]*\`\`\``)
+      )
+    )
+
+  await runIn(page, centerTerm(page), `/koloft session command ${agy.id} /stauts`)
+  await expect
+    .poll(() => handedFromKoloft(env), { timeout: 60_000 })
+    .toContainEqual(
+      expect.stringMatching(
+        new RegExp(`${ran('/stauts').source}[\\s\\S]*> Unknown command: /stauts\\n[\\s\\S]*\`\`\``)
+      )
+    )
+  expect(handedFromKoloft(env).join('\n')).not.toMatch(/printed nothing|pressed Esc/)
+
+  await page.evaluate(
+    ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+    [agy.tabId, 'after the refusal']
+  )
+  await expect.poll(agysTranscript, { timeout: 30_000 }).toContain('Answer to: after the refusal')
+  expect(agysTranscript()).not.toContain('stauts')
 }
 
 export interface SeedOptions {
@@ -349,16 +444,16 @@ export function mainThreadPriority(pid: number): number {
 }
 
 // CC§11
-export function runClaudeElsewhere(env: E2EEnv, sessionId: string): () => void {
+export function runClaudeElsewhere(env: E2EEnv, sessionId: string, home = env.home): () => void {
   const other = spawn('sleep', ['600'], { stdio: 'ignore' })
   const pid = other.pid
   if (!pid) throw new Error('could not start the stand-in claude process')
   const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-    env: { ...process.env, TZ: 'UTC' }
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
   })
     .toString()
     .trim()
-  const registry = path.join(env.home, '.claude', 'sessions')
+  const registry = path.join(home, '.claude', 'sessions')
   fs.mkdirSync(registry, { recursive: true })
   fs.writeFileSync(
     path.join(registry, `${pid}.json`),
@@ -427,15 +522,28 @@ export async function sendShortcut(app: ElectronApplication, channel: string): P
   }, channel)
 }
 
+const A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS = 30_000
+
 export async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
+  const active = page.locator('.ws .ws-tab.active').first()
+  await active.click()
+  const tabId = await active.getAttribute('data-tab-id')
+  if (!tabId) throw new Error('the active row has no open tab to close')
+  const tab = page.locator(`.ws .ws-tab.active[data-tab-id="${tabId}"]`)
   const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-    await confirm
-      .locator('button', { hasText: /^Close$/ })
-      .first()
-      .click()
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect
+    .poll(async () => (await confirm.isVisible()) || (await tab.count()) === 0, {
+      message: `closing tab ${tabId} neither closed it nor asked "Close running session?"`,
+      timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS
+    })
+    .toBe(true)
+  if (!(await confirm.isVisible())) return
+  await confirm
+    .locator('button', { hasText: /^Close$/ })
+    .first()
+    .click()
+  await expect(tab).toHaveCount(0, { timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS })
 }
 
 export async function clickAppMenuItem(
@@ -547,17 +655,16 @@ export async function landsOnTheButler(page: Page): Promise<void> {
   await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
 }
 
-const BUTLER_WOULD_HAVE_OPENED_BY_MS = 3000
+export async function showsTheFolderPage(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.w-empty .big')).toHaveText(wsName)
+}
 
-export async function staysOnTheFolderPageNotTheButler(
-  page: Page,
-  env: E2EEnv,
-  wsName: string
-): Promise<void> {
-  await page.waitForTimeout(BUTLER_WOULD_HAVE_OPENED_BY_MS)
+export async function landsOnTheWorkspaceRow(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.ws-head', { hasText: wsName })).toHaveClass(/\bactive\b/, {
+    timeout: 60_000
+  })
   await expect(page.locator('.w-empty .big')).toHaveText(wsName)
   await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-  expect(readAllCalls(env).length - readCalls(env).length).toBe(0)
 }
 
 export function wsRows(page: Page, wsName: string): Locator {
@@ -584,7 +691,7 @@ export function dialogPrimary(dlg: Locator): Locator {
   return dlg.locator('.modal-foot .btn-primary:not([aria-haspopup])')
 }
 
-export type AgentName = 'Claude' | 'Codex' | 'Muse' | 'Antigravity'
+export type AgentName = 'Claude' | 'Codex' | 'Antigravity'
 
 export function agentRow(page: Page, method: AgentName): Locator {
   return page
@@ -641,9 +748,12 @@ export async function startSessionIn(
   const before = await rows.count()
   const titledBefore = await rows.filter({ hasText: FAKE_SESSION_TITLE }).count()
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
-  await page
-    .locator('.menu .mi', { hasText: opts.method ? `New ${opts.method} session` : 'New session' })
-    .click()
+  const items = page.locator('.menu .mi')
+  await (
+    opts.method
+      ? items.filter({ hasText: `New ${opts.method} session` })
+      : items.filter({ has: page.locator('.k', { hasText: /^⌘N$/ }) })
+  ).click()
   await expect(rows).toHaveCount(before + 1, { timeout: 30_000 })
   await expect(page.locator('.modal')).toHaveCount(0)
   await expect(page.locator('.ws .ws-tab.st-pending')).toHaveCount(0, { timeout: 60_000 })
@@ -676,6 +786,35 @@ export async function waitStartupTurnOver(
   await expect(titled).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 }
 
+const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
+const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
+
+function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
+  if (!fs.existsSync(mirrorProjects)) return ''
+  const file = fs
+    .readdirSync(mirrorProjects)
+    .map((dir) => path.join(mirrorProjects, dir, `${sessionId}.jsonl`))
+    .find((f) => fs.existsSync(f))
+  return file ? fs.readFileSync(file, 'utf8') : ''
+}
+
+export async function waitRemoteFakeClaudeStartupTurnsEnded(
+  page: Page,
+  mirrorProjects: string,
+  sessionIds: string[]
+): Promise<void> {
+  for (const sessionId of sessionIds)
+    await expect
+      .poll(() => mirroredOnThisMac(mirrorProjects, sessionId), {
+        timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+      })
+      .toContain(FAKE_STARTUP_REPLY)
+  await page.waitForTimeout(
+    PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS
+  )
+}
+
 const SESSION_BOUND_ICON = '.aux-ico[aria-label="Workbench"]'
 
 export function focusOwner(page: Page): Promise<string> {
@@ -693,18 +832,20 @@ export function centerTerm(page: Page): Locator {
   return page.locator('.term-island .term-wrap:visible .xterm')
 }
 
-export function shownCenterTerm(page: Page): Promise<{ cols: number; left: number } | undefined> {
+export function shownCenterTerm(
+  page: Page
+): Promise<{ id: string; cols: number; rows: number; left: number } | undefined> {
   return page.evaluate(() => {
     const terms = (
       window as unknown as {
-        __koloftTerms?: Record<string, { cols: number; element?: HTMLElement }>
+        __koloftTerms?: Record<string, { cols: number; rows: number; element?: HTMLElement }>
       }
     ).__koloftTerms
-    for (const t of Object.values(terms ?? {})) {
+    for (const [id, t] of Object.entries(terms ?? {})) {
       const wrap = t.element?.closest<HTMLElement>('.term-island .term-wrap')
       if (wrap && wrap.style.display !== 'none' && wrap.style.visibility !== 'hidden') {
         const left = wrap.querySelector('.term')!.getBoundingClientRect().left
-        return { cols: t.cols, left: Math.round(left) }
+        return { id, cols: t.cols, rows: t.rows, left: Math.round(left) }
       }
     }
     return undefined
@@ -782,6 +923,21 @@ export async function sendTwoLinesJoinedByShiftEnter(page: Page, term: Locator):
   await page.keyboard.press('Enter')
 }
 
+export const ERASED_BY_COMMAND_BACKSPACE = 'dropped words'
+export const KEPT_AFTER_COMMAND_BACKSPACE = 'kept words'
+
+export async function sendALineErasedByCommandBackspaceThenAnother(
+  page: Page,
+  term: Locator,
+  kept = KEPT_AFTER_COMMAND_BACKSPACE
+): Promise<void> {
+  await term.click()
+  await page.keyboard.type(ERASED_BY_COMMAND_BACKSPACE)
+  await page.keyboard.press('Meta+Backspace')
+  await page.keyboard.type(kept)
+  await page.keyboard.press('Enter')
+}
+
 const BETWEEN_SAMPLES_MS = 100
 const SAMPLES_WHILE_THE_CHECK_IS_OUT = 5
 
@@ -806,6 +962,17 @@ export async function expectNoCodexWhileTheCheckIsOutNorAfter(
   expect(samples.filter((n) => n > 0).length, `samples with ${what}`).toBe(0)
 }
 
+export async function agyQuotaUsed(page: Page): Promise<number | undefined> {
+  return (await page.evaluate(() => window.api.accounts.probe())).find((a) => a.kind === 'agy-home')
+    ?.quota?.[0]?.used
+}
+
+export async function codexAccountsWithLimits(page: Page): Promise<number> {
+  return (await page.evaluate(() => window.api.accounts.probe())).filter(
+    (a) => a.kind === 'codex-home' && a.limits
+  ).length
+}
+
 export async function waitBooted(page: Page): Promise<void> {
   await page.waitForFunction(
     () =>
@@ -826,14 +993,15 @@ export const listeningPortsOf = (page: Page, tabId: string): Promise<number[] | 
 export function agentShell(
   page: Page,
   tabId: string,
-  stepTimeoutMs: number
+  stepTimeoutMs: number,
+  typed: (command: string) => string = (command) => `/sh ${command}`
 ): (command: string) => Promise<string> {
   let steps = 0
   return async (command) => {
     steps += 1
     await page.evaluate(
       ([id, line]) => window.api.terminal.write(id, line),
-      [tabId, `/sh ${command}\r`]
+      [tabId, `${typed(command)}\r`]
     )
     await expect
       .poll(async () => (await terminalText(page, tabId)).split('sh exit=').length - 1, {
@@ -1017,6 +1185,40 @@ export async function openMenu(page: Page, target: Locator): Promise<Locator> {
   return menu
 }
 
+export const ONE_SESSION_WILL_BE_CLOSED = '1 running session will be closed'
+
+const A_MACHINE_CONNECTS_IN_THE_BACKGROUND_MS = 45_000
+const ITS_ROWS_COME_THROUGH_THE_MIRROR_MS = 60_000
+
+export async function machineAndItsOneRowShown(page: Page, wsName: string): Promise<void> {
+  await expect(wsGroup(page, wsName).locator('.ws-conn')).toHaveClass(/\bon\b/, {
+    timeout: A_MACHINE_CONNECTS_IN_THE_BACKGROUND_MS
+  })
+  await expect(wsRows(page, wsName)).toHaveCount(1, {
+    timeout: ITS_ROWS_COME_THROUGH_THE_MIRROR_MS
+  })
+}
+
+export async function removeWorkspaceConfirming(
+  page: Page,
+  wsName: string,
+  dialogSays: string
+): Promise<void> {
+  const head = page.locator('.ws-head', { hasText: wsName })
+  await openMenu(page, head)
+  await page.locator('.menu .mi.danger', { hasText: 'Remove workspace' }).click()
+  const dialog = page.locator('.modal')
+  await expect(dialog).toContainText(dialogSays)
+  await dialog.locator('.btn-primary').first().click()
+  await expect(head).toHaveCount(0, { timeout: 30_000 })
+}
+
+export async function forceCloseItsOneRowWithNoTab(page: Page, wsName: string): Promise<void> {
+  await openMenu(page, wsRows(page, wsName))
+  await page.locator('.menu .mi', { hasText: /^Close$/ }).click()
+  await page.locator('.modal', { hasText: 'Session unreachable' }).locator('.btn-primary').click()
+}
+
 export async function menuItemTexts(page: Page): Promise<string[]> {
   const texts = await page.locator('.menu .mi:not(.head)').allTextContents()
   return texts.map((t) => t.replace(/\s+/g, ' ').trim())
@@ -1027,7 +1229,7 @@ export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed \(signal \d+\))$/
 export async function closeKeptTab(page: Page, row: Locator): Promise<void> {
   await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 40_000 })
   await openMenu(page, row)
-  await page.locator('.menu .mi', { hasText: /^Close/ }).click()
+  await page.locator('.menu .mi', { hasText: /^Close(?! for good)/ }).click()
   await expect(row.locator('.ws-tab-sub', { hasText: ENDED_ROW_NOTE })).toHaveCount(0, {
     timeout: 20_000
   })

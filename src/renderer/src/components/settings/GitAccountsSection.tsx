@@ -271,6 +271,7 @@ export function GitAccountsSection(): JSX.Element {
                 key={a.id}
                 account={a}
                 where={where}
+                onMachine={machine !== undefined}
                 removal={removal?.id === a.id ? removal : null}
                 onAskRemove={() => setRemoval((cur) => unlessBusy(cur) ?? { id: a.id })}
                 onCancelRemove={() => setRemoval(null)}
@@ -397,6 +398,7 @@ function GitHostBox({
 function GitAccountRow({
   account: a,
   where,
+  onMachine,
   removal,
   onAskRemove,
   onCancelRemove,
@@ -406,6 +408,7 @@ function GitAccountRow({
 }: {
   account: GitAccountView
   where: string
+  onMachine: boolean
   removal: Removal | null
   onAskRemove(): void
   onCancelRemove(): void
@@ -420,7 +423,7 @@ function GitAccountRow({
         <span className="acct-name">{a.login}</span>
         <span className="acct-note">{gitHostLabel(a)}</span>
         {a.default && (
-          <span className="acct-badge fable" title={DEFAULT_TITLE}>
+          <span className="acct-badge good" title={DEFAULT_TITLE}>
             DEFAULT
           </span>
         )}
@@ -446,7 +449,20 @@ function GitAccountRow({
           <IconClose size={12} />
         </button>
       </div>
-      {removal?.problem && (
+      {removal?.problem && !onMachine && (
+        <div className="acct-confirm">
+          <span className="acct-login-state bad">
+            Koloft could not remove its Keychain token, so the account is kept. Try again to retry.
+          </span>
+          <button className="mini" onClick={() => onRemove(false)}>
+            Try again
+          </button>
+          <button className="mini" onClick={onCancelRemove}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {removal?.problem && onMachine && (
         <div className="acct-confirm">
           <span>
             Koloft could not reach {where} ({removal.problem}), so <b>{a.login}</b> is still there.
@@ -705,7 +721,7 @@ function GitTokenBox({
       <span className="field-hint">
         {create ? (
           <>
-            <button className="ob-link" onClick={() => window.api.preview.osOpen(create)}>
+            <button className="ob-link" onClick={() => window.api.os.open(create)}>
               Create a token
             </button>{' '}
             opens {host} — tick <code>{scopes}</code>, then paste it here. Koloft checks it, reads

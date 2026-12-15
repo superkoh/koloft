@@ -3,18 +3,12 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { parse } from '@babel/parser'
 import postcss from 'postcss'
+import { LEDGERS } from './ledgers.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const ADR_DIR = 'docs/adr'
 const CODE_FILE = /\.(ts|tsx|js|mjs|cjs|css)$/
-const MARKERS = /^(?:(?:ADR-\d{4}|AGY§\d+|CC§\d+|CODEX§\d+|MUSE§\d+|PLATFORM§\d+)(?: |$))+$/
-const LEDGERS = {
-  AGY: { file: 'docs/antigravity-cli-contract.md', heading: /^## §(\d+) /gm },
-  CC: { file: 'docs/claude-code-contract.md', heading: /^## §(\d+) /gm },
-  CODEX: { file: 'docs/codex-cli-contract.md', heading: /^## (\d+)\. /gm },
-  MUSE: { file: 'docs/muse-code-contract.md', heading: /^## §(\d+) /gm },
-  PLATFORM: { file: 'docs/platform-contract.md', heading: /^## §(\d+) /gm }
-}
+const MARKERS = /^(?:(?:ADR-\d{4}|AGY§\d+|CC§\d+|CODEX§\d+|PLATFORM§\d+)(?: |$))+$/
 const DIRECTIVES = [
   /^@ts-expect-error$/,
   /^prettier-ignore$/,
@@ -23,7 +17,7 @@ const DIRECTIVES = [
   /^@vitest-environment \S+$/,
   /^\/ <reference [^>]+\/>$/
 ]
-const RULE = 'Code comments are not allowed — see "Comments" in CLAUDE.md.'
+const RULE = 'Code comments are not allowed — see "Comments" in AGENTS.md.'
 
 const show = (rel, c) => `  ${rel}:${c.line}  ${c.text.split('\n')[0].slice(0, 100)}`
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -139,14 +133,20 @@ function checkAll() {
 
 function checkHookedFile() {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'))
-  const file = path.resolve(input.tool_input?.file_path ?? '')
+  let file
+  try {
+    file = fs.realpathSync(path.resolve(input.tool_input?.file_path ?? ''))
+  } catch {
+    return []
+  }
   const rel = path.relative(ROOT, file)
-  if (rel.startsWith('..') || !CODE_FILE.test(file) || !fs.existsSync(file)) return []
+  if (rel.startsWith('..' + path.sep) || !CODE_FILE.test(file)) return []
   const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
     cwd: path.dirname(file),
     encoding: 'utf8'
   }).trim()
   if (fs.realpathSync(top) !== fs.realpathSync(ROOT)) return []
+  if (!repoFiles(rel).includes(rel)) return []
   let found
   try {
     found = scan(rel, read(rel))

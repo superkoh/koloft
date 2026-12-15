@@ -72,7 +72,7 @@ import { GH_TOKEN_VARIABLES } from './gitCredentialScripts'
 import { CredentialManager, type GcmAccount, type GcmSignIn } from './gitCredentialManager'
 import { GitRepoKeys } from './gitRepoKey'
 import { GitMachineAccounts, throughTempStore, type MachineRun } from './gitMachineAccounts'
-import type { GhResult } from './prChecks'
+import type { GhResult } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
 import { pushAccess } from './githubApi'
 import {
@@ -835,7 +835,8 @@ export class GitAccountService {
       return forgot
     }
     if (a.gcmNamespace) await this.gcm.erase(a)
-    else await gitTokenDelete(a.host, a.login)
+    else if (!(await gitTokenDelete(a.host, a.login)))
+      return { ok: false, problem: 'the Keychain did not delete its token' }
     for (const f of [this.keyPath(a.id), `${this.keyPath(a.id)}.pub`]) fs.rmSync(f, { force: true })
     this.publicKeys.delete(a.id)
     removeGitAccount(a.id)

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -13,6 +13,7 @@ vi.mock('electron', async () => {
 })
 
 import { app } from 'electron'
+import { gitTokenRead, gitTokenWrite } from '../../src/main/accounts'
 import { GitAccountService } from '../../src/main/gitAccountService'
 import { listGitAccounts } from '../../src/main/gitAccounts'
 import { fileNameOf } from '../../src/main/gitConfigFile'
@@ -108,5 +109,57 @@ describe('removing a git account kept on a machine', () => {
     expect(await service().remove(carol.id, MACHINE, true)).toEqual({ ok: true })
     expect(listedOnMachine()).toEqual([])
     expect(fs.existsSync(tokenFile())).toBe(true)
+  })
+})
+
+describe('removing a git account kept on this Mac', () => {
+  const keychainFile = path.join(app.getPath('userData'), 'keychain-fixture.json')
+  const savedEnv = {
+    background: process.env.KOLOFT_TEST_BACKGROUND,
+    keychain: process.env.KOLOFT_KEYCHAIN_FILE
+  }
+
+  beforeEach(() => {
+    process.env.KOLOFT_TEST_BACKGROUND = '1'
+    process.env.KOLOFT_KEYCHAIN_FILE = keychainFile
+    fs.rmSync(keychainFile, { force: true })
+    saveSettings({ gitAccounts: [carol] })
+  })
+
+  afterEach(() => {
+    fs.rmSync(keychainFile, { force: true })
+    for (const [k, v] of [
+      ['KOLOFT_TEST_BACKGROUND', savedEnv.background],
+      ['KOLOFT_KEYCHAIN_FILE', savedEnv.keychain]
+    ] as const) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+
+  const listedHere = (): string[] => listGitAccounts().map((a) => a.login)
+
+  it('keeps the account listed and says so when the Keychain will not delete its token, and a try once the Keychain lets go removes it', async () => {
+    await gitTokenWrite(carol.host, carol.login, 'carol-token')
+    const s = service()
+    fs.chmodSync(keychainFile, 0o400)
+    try {
+      const refused = await s.remove(carol.id)
+      expect(refused.ok).toBe(false)
+      expect(refused.ok === false && refused.problem).toMatch(/Keychain/)
+    } finally {
+      fs.chmodSync(keychainFile, 0o600)
+    }
+    expect(listedHere()).toEqual(['carol'])
+    expect(await gitTokenRead(carol.host, carol.login)).toBe('carol-token')
+
+    expect(await s.remove(carol.id)).toEqual({ ok: true })
+    expect(listedHere()).toEqual([])
+    expect(await gitTokenRead(carol.host, carol.login)).toBeNull()
+  })
+
+  it('a token that was never in the Keychain still counts as removed', async () => {
+    expect(await service().remove(carol.id)).toEqual({ ok: true })
+    expect(listedHere()).toEqual([])
   })
 })

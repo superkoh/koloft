@@ -53,6 +53,8 @@ interface EdSeedJob {
   schedule: unknown
   workspacePath?: string
   model?: string
+  backend?: string
+  effort?: string
   createdAt?: number
   enabled?: boolean
   history?: unknown[]
@@ -90,7 +92,9 @@ function edWriteStore(env: E2EEnv, jobs: EdSeedJob[]): void {
       enabled: j.enabled ?? true,
       createdAt: j.createdAt ?? 1000 + i,
       history: j.history ?? [],
-      ...(j.model === undefined ? {} : { model: j.model })
+      ...(j.model === undefined ? {} : { model: j.model }),
+      ...(j.backend === undefined ? {} : { backend: j.backend }),
+      ...(j.effort === undefined ? {} : { effort: j.effort })
     }))
   }
   fs.writeFileSync(edStoreFile(env), JSON.stringify(doc, null, 2))
@@ -442,7 +446,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     }
   })
 
-  test('BB-E08: a run that never starts is stopped at the deadline, and an OS notification names the job and says it did not start', async ({
+  test('BB-E08: a manual run that never starts is stopped at the deadline with a toast, history note, and no duplicate OS notification', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -461,9 +465,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       const [call] = await waitForCalls(env, 1)
 
       await edExpectToast(page, `⏰ ${JOB} could not start: Claude did not start`)
-      expect((await osOutlets(app)).notifications).toEqual([
-        { title: JOB, body: 'Could not start — Claude did not start' }
-      ])
+      expect((await osOutlets(app)).notifications).toEqual([])
       // CC§9
       await expect
         .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
@@ -514,7 +516,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     seedSettings(env, {
       sessionMethods: {
         defaultBackend: 'codex',
-        enabled: { claude: false, codex: true, muse: true, agy: true }
+        enabled: { claude: false, codex: true, agy: true }
       }
     })
     edWriteStore(env, [{ name: JOB, schedule: { kind: 'daily', at: '03:00' } }])
@@ -586,7 +588,7 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await expect(confirm).toBeVisible({ timeout: 15_000 })
       await expect(confirm.locator('.field-hint')).toHaveText(
         '1 running session will be closed, and 1 scheduled job will be deleted. ' +
-          'Sessions are kept by Claude or Codex — re-adding the folder brings them back as resumable. ' +
+          'Each agent keeps its own sessions — re-adding the folder brings them back as resumable. ' +
           'Jobs do not come back.'
       )
     } finally {
@@ -695,6 +697,85 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
           { timeout: 20_000 }
         )
         .toEqual(['good-1', 'good-2'])
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  test('BB-E38: a job saved for an agent this Koloft no longer has shows no agent and the no-longer-supported note, cannot be switched on, and keeps its agent, model and effort on disk through a save', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    gitInit(env.workspaces.a)
+    seedSettings(env, {
+      sessionMethods: {
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: false, agy: false }
+      }
+    })
+    edWriteStore(env, [
+      {
+        id: 'claude-job',
+        name: 'Alpha job',
+        schedule: { kind: 'daily', at: '21:00' },
+        createdAt: 1000
+      },
+      {
+        id: 'codex-job',
+        name: 'Codex job',
+        backend: 'codex',
+        schedule: { kind: 'daily', at: '21:00' },
+        createdAt: 2000
+      },
+      {
+        id: 'gone-job',
+        name: 'Gone agent job',
+        backend: 'muse',
+        model: 'muse-pro',
+        effort: 'high',
+        schedule: { kind: 'daily', at: '21:00' },
+        createdAt: 3000
+      }
+    ])
+
+    const { app, page } = await edLaunch(env)
+    try {
+      await edOpenDialog(page, 'ws-a')
+      const gone = edCard(page, 'Gone agent job')
+      await expect(gone.locator('.field-hint.bad')).toHaveText(
+        'The saved agent is no longer supported; this job was paused. Pick another agent to run it again.'
+      )
+      await expect(edCard(page, 'Codex job').locator('.job-task')).toHaveText(/^Codex · /)
+      await expect(gone.locator('.job-task')).toHaveText(`${TASK} · muse-pro · high`)
+      const onSwitch = page.locator('[aria-label="Gone agent job on"]')
+      await expect(onSwitch).toBeDisabled()
+      await expect(onSwitch).not.toBeChecked()
+      await expect(gone.locator('button', { hasText: 'Run now' })).toBeDisabled()
+      await expect(
+        edCard(page, 'Alpha job').locator('button', { hasText: 'Run now' })
+      ).toBeEnabled()
+
+      await page.locator('button[aria-label="Edit Gone agent job"]').click()
+      const runsIn = edFormRow(page, 'Runs in')
+      await expect(runsIn.locator('.chip')).toHaveText(['Claude'])
+      await expect(runsIn.locator('.chip.on')).toHaveText('Claude')
+      await expect(runsIn.locator('.field-hint.bad')).toHaveText(
+        'The saved agent is no longer supported; this job was paused. Pick another agent to run it again.'
+      )
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.modal.cronjobs .fgrid')).toHaveCount(0)
+
+      await page.locator('button[aria-label="Edit Alpha job"]').click()
+      await expect(page.locator('.modal.cronjobs .fgrid')).toBeVisible()
+      await expect(
+        page.locator('.modal.cronjobs .fgrid .flabel', { hasText: 'Runs in' })
+      ).toHaveCount(0)
+      await edSaveBtn(page).click()
+      await expect(page.locator('.modal.cronjobs .fgrid')).toHaveCount(0, { timeout: 15_000 })
+
+      await expect
+        .poll(() => edStore(env).jobs.find((j) => j.id === 'gone-job'), { timeout: 20_000 })
+        .toMatchObject({ backend: 'muse', model: 'muse-pro', effort: 'high', enabled: false })
     } finally {
       await app.close().catch(() => {})
     }
@@ -1051,8 +1132,8 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await edOpenForm(first.page)
       await expect(edFormRow(first.page, 'Where it runs').locator('p.field-hint.warn')).toHaveText(
         'Koloft cannot see that Claude trusts this folder. Start one session here first — a ' +
-          'scheduled run would stall on Claude\'s "do you trust this project?" question and ' +
-          'be stopped at the deadline.'
+          'scheduled run would stall on Claude\'s "Quick safety check: Is this a project you ' +
+          'created or one you trust?" question and be stopped at the deadline.'
       )
       expect(await edErrors(first.page)).toEqual([])
       await edField(first.page, 'Name').fill(JOB)

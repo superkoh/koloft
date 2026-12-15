@@ -2,10 +2,10 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resolveCodexRuntime } from '../../src/main/codexRuntime'
+import { resolveCodexRuntime } from '../../src/agents/codex/main/codexRuntime'
 import { PtyManager } from '../../src/main/ptyManager'
-import { CODEX_TAB_ENV } from '../../src/main/codexSessions'
-import { MIN_CODEX_VERSION } from '../../src/main/cliMinimums'
+import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
+import { MIN_CODEX_VERSION } from '../../src/agents/codex/main/codexMinimum'
 
 const fake = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node-pty', () => ({ spawn: fake.spawn }))
@@ -107,7 +107,13 @@ describe('Codex shell runtime', () => {
     { printed: '0.167.4', verified: true },
     { printed: '0.168.0', verified: true },
     { printed: '0.168.3', verified: true },
-    { printed: '0.169.0', verified: false },
+    { printed: '0.169.0', verified: true },
+    { printed: '0.169.2', verified: true },
+    { printed: '0.170.0', verified: true },
+    { printed: '0.171.0', verified: true },
+    { printed: '0.172.0', verified: true },
+    { printed: '0.173.0', verified: true },
+    { printed: '0.174.0', verified: false },
     { printed: '1.0.0', verified: false }
   ])(
     'counts Codex $printed as tested only up to the last rechecked line, whatever the minimum (verified $verified)',

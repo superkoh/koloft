@@ -10,6 +10,7 @@ export interface OpenTab {
   cwd: string
   asleep?: true
   tabIds?: string[]
+  startedUnder?: string
 }
 
 export interface OpenTabs {
@@ -30,7 +31,9 @@ function isOpenTab(v: unknown): v is OpenTab {
     typeof t.cwd === 'string' &&
     (t.tabIds === undefined ||
       (Array.isArray(t.tabIds) &&
-        t.tabIds.every((id) => typeof id === 'string' && /^\S+$/.test(id))))
+        t.tabIds.every((id) => typeof id === 'string' && /^\S+$/.test(id)))) &&
+    (t.startedUnder === undefined ||
+      (typeof t.startedUnder === 'string' && /^\S+$/.test(t.startedUnder)))
   )
 }
 
@@ -45,12 +48,18 @@ export function readOpenTabs(file: string): OpenTabs {
 }
 
 export function openTabsNow(
-  awake: OpenTab[],
-  asleep: OpenTab[],
+  awake: [tabId: string, tab: OpenTab][],
+  asleep: Iterable<[tabId: string, tab: OpenTab]>,
   activeSessionId: string | undefined
 ): OpenTabs {
+  const sleeping = new Map(asleep)
   const tabs = new Map<string, OpenTab>()
-  for (const t of [...awake, ...asleep.map((s) => ({ ...s, asleep: true as const }))])
+  for (const t of [
+    ...awake
+      .filter(([tabId, t]) => sleeping.get(tabId)?.sessionId !== t.sessionId)
+      .map(([, t]) => t),
+    ...[...sleeping.values()].map((s) => ({ ...s, asleep: true as const }))
+  ])
     if (!tabs.has(t.sessionId)) tabs.set(t.sessionId, t)
   return activeSessionId && tabs.has(activeSessionId)
     ? { tabs: [...tabs.values()], active: activeSessionId }

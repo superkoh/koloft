@@ -15,6 +15,7 @@ export function saveHomeUsage(
   if (probed.limits) store.set(key, { limits: probed.limits, at: probed.limits.at })
   else if (probed.quota?.length && probed.quotaAt)
     store.set(key, { quota: probed.quota, at: probed.quotaAt })
+  else store.delete(key)
 }
 
 export function withSavedHomeUsage(
@@ -27,7 +28,7 @@ export function withSavedHomeUsage(
     return saved
       ? {
           ...a,
-          limits: saved.limits,
+          limits: saved.limits && { ...saved.limits, resets: undefined },
           quota: saved.quota,
           ...(saved.quota && { quotaAt: saved.at })
         }

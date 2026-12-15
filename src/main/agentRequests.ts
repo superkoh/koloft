@@ -1,72 +1,24 @@
 import fs from 'fs'
 import path from 'path'
 import type { SessionInfo } from '@shared/types'
-import { AGENT_GUIDE } from '@shared/agentGuide'
+import { refused, splitAtDashes, type AgentReply } from '@core/command'
+import type { Commands } from '@core/commands'
 import { watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
 import { anotherLiveInstanceOwns } from './ptyManager'
+import { holdsPass, TAB_PASS_ENV } from './tabPass'
 
 export interface AgentRequest {
   tabId?: string
+  pass?: string
   argv: string[]
   cwd: string
   pid?: number
 }
 
-export interface AgentReply {
-  text: string
-  exit: number
-}
-
-export interface AgentCaller {
-  tabId: string
-  cwd: string
-  session: SessionInfo
-}
-
-export type AgentVerb = (args: string[], caller: AgentCaller) => AgentReply | Promise<AgentReply>
-export type AgentVerbs = Record<string, AgentVerb>
-
-export const EXIT_USAGE = 2
-
-export function answered(text: string): AgentReply {
-  return { text, exit: 0 }
-}
-
-export function refused(text: string, exit = 1): AgentReply {
-  return { text, exit }
-}
-
-export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
-
-export function fail<T>(error: string): Parsed<T> {
-  return { ok: false, error }
-}
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-export function splitAtDashes(args: string[]): { before: string[]; after: string } {
-  const dashes = args.indexOf('--')
-  if (dashes < 0) return { before: args, after: '' }
-  return {
-    before: args.slice(0, dashes),
-    after: args
-      .slice(dashes + 1)
-      .join(' ')
-      .trim()
-  }
-}
-
-export const BUILTIN_VERBS: AgentVerbs = {
-  help: () => answered(AGENT_GUIDE)
-}
-
-export const NOT_PINNED = 'koloft: pin this workspace in the sidebar first.'
-
 export const AGENT_TOOLS_OFF =
   "koloft: Koloft's agent tools are not on for this session: the owner turned them off in Koloft's Settings."
 const UNKNOWN_TAB = 'koloft: Koloft does not know this session.'
+export const NOT_ITS_PASS = `koloft: Koloft could not tell this request comes from the session it names: ${TAB_PASS_ENV} is missing here, or is not that session's.`
 const UNREADABLE = 'koloft: Koloft could not read this request.'
 
 export function parseAgentRequest(raw: unknown): AgentRequest | null {
@@ -76,6 +28,7 @@ export function parseAgentRequest(raw: unknown): AgentRequest | null {
   if (typeof r.cwd !== 'string') return null
   return {
     tabId: typeof r.tabId === 'string' && r.tabId ? r.tabId : undefined,
+    ...(typeof r.pass === 'string' && r.pass ? { pass: r.pass } : {}),
     argv: r.argv,
     cwd: r.cwd,
     ...(typeof r.pid === 'number' ? { pid: r.pid } : {})
@@ -84,26 +37,6 @@ export function parseAgentRequest(raw: unknown): AgentRequest | null {
 
 function asksForHelp(argv: string[]): boolean {
   return splitAtDashes(argv).before.includes('--help')
-}
-
-export async function dispatchAgent(
-  verbs: AgentVerbs,
-  argv: string[],
-  caller: AgentCaller
-): Promise<AgentReply> {
-  if (asksForHelp(argv)) return answered(AGENT_GUIDE)
-  const [verb = 'help', ...rest] = argv
-  const run = Object.hasOwn(verbs, verb) ? verbs[verb] : undefined
-  if (!run)
-    return refused(
-      `koloft: there is no "${verb}" command. Run "koloft help" to see the commands.`,
-      EXIT_USAGE
-    )
-  try {
-    return await run(rest, caller)
-  } catch (error) {
-    return refused(`koloft: ${errorText(error)}`)
-  }
 }
 
 export function replyJson(reply: AgentReply): string {
@@ -132,7 +65,7 @@ export function callerTab(
 }
 
 export interface AgentRequestDeps {
-  verbs: AgentVerbs
+  commands: Commands
   tab(tabId: string): TabFacts | undefined
   session(tabId: string): SessionInfo | undefined
   enabled(tabId: string): boolean
@@ -159,22 +92,32 @@ export class AgentRequests {
     if (!req?.tabId) return this.settle(dir, name, req, undefined)
     const caller = callerTab(req.tabId, (id) => this.deps.tab(id), this.deps.alive)
     if (caller === 'another-instance') return Promise.resolve()
-    return this.settle(dir, name, req, caller === 'unknown' ? undefined : caller.tabId)
+    if (caller === 'unknown') return this.settle(dir, name, req, undefined)
+    if (!holdsPass(req.tabId, req.pass)) return this.settle(dir, name, req, undefined, NOT_ITS_PASS)
+    return this.settle(dir, name, req, caller.tabId)
   }
 
   answerFor(tabId: string | undefined, dir: string, name: string, raw: unknown): Promise<void> {
-    return this.settle(dir, name, parseAgentRequest(raw), tabId)
+    const req = parseAgentRequest(raw)
+    if (tabId && !holdsPass(tabId, req?.pass))
+      return this.settle(dir, name, req, undefined, NOT_ITS_PASS)
+    return this.settle(dir, name, req, tabId)
   }
 
-  replyFor(tabId: string | undefined, raw: unknown): Promise<AgentReply> {
-    return this.replyTo(parseAgentRequest(raw), tabId)
+  replyFor(
+    tabId: string | undefined,
+    raw: unknown,
+    stillWaiting?: () => boolean
+  ): Promise<AgentReply> {
+    return this.replyTo(parseAgentRequest(raw), tabId, stillWaiting)
   }
 
   private async settle(
     dir: string,
     name: string,
     req: AgentRequest | null,
-    tabId: string | undefined
+    tabId: string | undefined,
+    refusal?: string
   ): Promise<void> {
     const id = REQUEST_NAME.exec(name)?.[1]
     const full = path.join(dir, name)
@@ -183,19 +126,31 @@ export class AgentRequests {
     fs.rm(full, { force: true }, () =>
       setTimeout(() => this.claimed.delete(full), CLAIM_OUTLIVES_DROP_REREADS_MS)
     )
-    const reply = await this.replyTo(req, tabId)
-    if (req?.pid !== undefined && !this.deps.alive(req.pid)) return
+    const pid = req?.pid
+    const stillWaiting = pid === undefined ? undefined : () => this.deps.alive(pid)
+    const reply = req && refusal ? refused(refusal) : await this.replyTo(req, tabId, stillWaiting)
+    if (stillWaiting && !stillWaiting()) return
     try {
       writeWholeBeforeVisible(path.join(dir, `res-${id}.json`), replyJson(reply))
     } catch {}
   }
 
-  private async replyTo(req: AgentRequest | null, tabId: string | undefined): Promise<AgentReply> {
+  private async replyTo(
+    req: AgentRequest | null,
+    tabId: string | undefined,
+    stillWaiting?: () => boolean
+  ): Promise<AgentReply> {
     if (!req) return refused(UNREADABLE)
     if (!tabId) return refused(UNKNOWN_TAB)
     if (!this.deps.enabled(tabId)) return refused(AGENT_TOOLS_OFF)
     const session = this.deps.session(tabId)
     if (!session) return refused(UNKNOWN_TAB)
-    return dispatchAgent(this.deps.verbs, req.argv, { tabId, cwd: req.cwd, session })
+    const [verb = 'help', ...args] = asksForHelp(req.argv) ? ['help'] : req.argv
+    return this.deps.commands.dispatch(verb, args, {
+      tabId,
+      cwd: req.cwd,
+      session,
+      ...(stillWaiting && { stillWaiting })
+    })
   }
 }

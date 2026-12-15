@@ -1,11 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { PLAN_READY, type AttentionEvent, type WorkspaceRows } from '../../src/shared/types'
+import type { BackgroundItem } from '../../src/shared/types'
+import {
+  PLACEHOLDER_TITLES,
+  PLAN_READY,
+  type AttentionEvent,
+  type WorkspaceRows
+} from '../../src/shared/types'
 import {
   clampNotesHeight,
   isOrphanRow,
   marqueeAnim,
   mixesBackends,
-  nextWaitingTab,
+  askedBeforeItStopped,
+  askingInTurnAfter,
+  tabOfMark,
+  unreadMarkClass,
   paneWidthFromDrag,
   PREVIEW_CARD_WIDTH_PX,
   previewCardFits,
@@ -19,6 +28,7 @@ import {
   rowStateClass,
   selectionRoot,
   sessionTree,
+  shownTitle,
   rowsUnder,
   welcomeQuietLine,
   welcomeTarget,
@@ -31,6 +41,18 @@ import {
 
 it('a workspace row’s own Workbench belongs to that workspace, so its pages are kept in that workspace’s history', () => {
   expect(workspaceOfTab([], [], 'ws:ssh://devbox/p')).toBe('ssh://devbox/p')
+})
+
+describe('shownTitle', () => {
+  it('keeps the row title when the live title is any backend placeholder', () => {
+    for (const placeholder of Object.values(PLACEHOLDER_TITLES)) {
+      expect(shownTitle('Debugging AGY Session Names', placeholder)).toBe(
+        'Debugging AGY Session Names'
+      )
+    }
+    expect(shownTitle('Old title', 'New live title')).toBe('New live title')
+    expect(shownTitle('Row title', undefined)).toBe('Row title')
+  })
 })
 
 describe('withEndedRows (a tab whose agent died on its own keeps one row until it is closed)', () => {
@@ -162,8 +184,8 @@ describe('rowStateClass (C2 lightbar)', () => {
     expect(rowStateClass(true, undefined)).toBe('st-idle')
   })
 
-  it('a session still working only in the background after its turn ended reads green like a finished turn, and breathes', () => {
-    expect(rowStateClass(true, 'working', false, true)).toBe('st-waiting st-bg-run')
+  it('a session still working only in the background after its turn ended shows the same working lamp as a turn in progress', () => {
+    expect(rowStateClass(true, 'working', false, true)).toBe('st-working st-bg-run')
     expect(rowStateClass(true, 'approval', false, true)).toBe('st-approval')
   })
 
@@ -193,7 +215,7 @@ describe('rowActivityLine (C2 the line under a live row)', () => {
   })
   it('says Last: once the turn is over, background work still running included', () => {
     expect(rowActivityLine('st-waiting', s)).toBe('Last: Edited foo.ts')
-    expect(rowActivityLine('st-waiting st-bg-run', s)).toBe('Last: Edited foo.ts')
+    expect(rowActivityLine('st-working st-bg-run', s)).toBe('Last: Edited foo.ts')
     expect(rowActivityLine('st-idle', s)).toBe('Last: Edited foo.ts')
   })
   it('a ready Codex plan reads as itself, never as Last:', () => {
@@ -469,15 +491,70 @@ describe('parkedBadge', () => {
     const b = parkedBadge([
       { kind: 'server', label: 'python3 -m http.server 4179', ageMs: 3 * 3600_000 },
       { kind: 'monitor', label: 'tail -f bot.log' },
-      { kind: 'teammate', label: '12 idle' }
+      { kind: 'teammate', label: '12 idle' },
+      {
+        kind: 'waiter',
+        label: "until grep -q 'RUN COMPLETE' run.log; do sleep 15; done",
+        quietMs: 13 * 3600_000
+      },
+      { kind: 'waiter', label: 'sleep 9999', ageMs: 2 * 3600_000 }
     ])
-    expect(b.text).toBe('⏸ 14')
+    expect(b.text).toBe('⏸ 16')
     expect(b.lines).toEqual([
       'server · python3 -m http.server 4179 · running 3h',
       'monitor · tail -f bot.log',
-      '12 teammates idle'
+      '12 teammates idle',
+      "waiting · until grep -q 'RUN COMPLETE' run.log; do sleep 15; done · quiet 13h",
+      'waiting · sleep 9999 · running 2h'
     ])
     expect(b.hint).toMatch(/ctrl\+b/)
+  })
+
+  it.each([
+    ['claude', 'Stop them in the session (ctrl+b lists background tasks) to free the resources.'],
+    ['codex', 'Stop these tasks in the Codex session to free the resources.'],
+    ['agy', 'Stop them in the Antigravity session (/tasks lists them) to free the resources.']
+  ] as const)('tells a %s row, word for word, how to stop its parked work', (backend, hint) => {
+    const parked = [{ id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }]
+    expect(sessionActivityBadge({ backendId: backend, background: parked })?.hint).toBe(hint)
+  })
+
+  it('a card where Koloft can stop every parked item says to stop the ones no longer needed, not to stop them in the session', () => {
+    const server = { id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }
+    const waiter = {
+      id: 'w1',
+      kind: 'waiter' as const,
+      label: 'npm test',
+      state: 'waiting' as const
+    }
+    const hint = (background: BackgroundItem[]): string | undefined =>
+      sessionActivityBadge({ backendId: 'claude', background })?.hint
+    const working = {
+      id: 'c1',
+      kind: 'command' as const,
+      label: 'npm run dev',
+      state: 'working' as const
+    }
+    for (const all of [
+      [{ ...waiter, stoppable: true }],
+      [
+        { ...waiter, stoppable: true },
+        { ...server, stoppable: true }
+      ],
+      [{ ...working, stoppable: true }]
+    ])
+      expect(hint(all)).toContain('Stop any you no longer need')
+    expect(hint([{ ...waiter, stoppable: true }, server])).toMatch(/ctrl\+b/)
+    expect(hint([working])).not.toContain('Stop any you no longer need')
+  })
+
+  it('tells a row with programs left running, of any agent, to stop the ones no longer needed', () => {
+    const left = [{ pid: 1, command: '/bin/sleep 100' }]
+    const parked = [{ id: 's1', kind: 'server' as const, label: 'dev', state: 'waiting' as const }]
+    for (const backendId of ['claude', 'codex', 'agy'] as const)
+      expect(sessionActivityBadge({ backendId, background: parked }, left)?.hint).toBe(
+        'Programs this session started keep running on their own. Stop any you no longer need.'
+      )
   })
 })
 
@@ -508,7 +585,7 @@ describe('session background activity', () => {
   it('reports unavailable observation without presenting stale background work as current', () => {
     const badge = sessionActivityBadge({
       backendId: 'codex',
-      details: { codex: { observation: 'degraded' } },
+      details: { observation: 'degraded' },
       background: [{ id: 'a1', kind: 'agent', label: 'Review', state: 'working' }]
     })!
     expect(badge.heading).toBe('Status unavailable')
@@ -589,47 +666,83 @@ describe('mixesBackends (when a row list shows method icons)', () => {
   })
 })
 
-describe('nextWaitingTab (⌘J and the bell: walk the waiting sessions, longest wait first)', () => {
-  const tabs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+describe('askingInTurnAfter (⌘J and the bell: walk the sessions asking the owner, longest wait first)', () => {
+  const asks = (tabId: string, at: number): AttentionEvent => ({ tabId, kind: 'approval', at })
+  const nextAsking = (
+    pending: AttentionEvent[],
+    activeTab: { id: string; sessionId?: string } | undefined
+  ): AttentionEvent | undefined => askingInTurnAfter(pending, activeTab)[0]
 
-  it('picks the oldest mark of any kind, whatever order the list holds them in', () => {
+  it('lists every asking session in the order to try them, the one you are on last, so one that leads to no tab and no row is passed by for the next', () => {
+    const pending = [asks('c', 30), asks('a', 10), asks('b', 20)]
+    const inTurn = (from: string | undefined): string[] =>
+      askingInTurnAfter(pending, from ? { id: from } : undefined).map((e) => e.tabId)
+    expect(inTurn('a')).toEqual(['b', 'c', 'a'])
+    expect(inTurn(undefined)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('picks the session that has asked longest, whatever order the list holds them in, and never one that only has news', () => {
     const pending: AttentionEvent[] = [
-      { tabId: 'a', kind: 'turn-done', at: 30 },
+      asks('a', 30),
       { tabId: 'b', kind: 'exited', at: 10 },
-      { tabId: 'c', kind: 'approval', at: 20 }
+      { tabId: 'd', kind: 'turn-done', at: 5 },
+      asks('c', 20)
     ]
-    expect(nextWaitingTab(pending, null, tabs)).toBe('b')
+    expect(nextAsking(pending, undefined)?.tabId).toBe('c')
   })
 
-  it('from a waiting tab goes to the one that waited next longest, and from the last back to the first', () => {
-    const pending: AttentionEvent[] = [
-      { tabId: 'c', kind: 'turn-done', at: 30 },
-      { tabId: 'a', kind: 'turn-done', at: 10 },
-      { tabId: 'b', kind: 'turn-done', at: 20 }
-    ]
-    expect(nextWaitingTab(pending, 'a', tabs)).toBe('b')
-    expect(nextWaitingTab(pending, 'b', tabs)).toBe('c')
-    expect(nextWaitingTab(pending, 'c', tabs)).toBe('a')
+  it('from an asking tab goes to the one that asked next longest, and from the last back to the first', () => {
+    const pending = [asks('c', 30), asks('a', 10), asks('b', 20)]
+    expect(nextAsking(pending, { id: 'a' })?.tabId).toBe('b')
+    expect(nextAsking(pending, { id: 'b' })?.tabId).toBe('c')
+    expect(nextAsking(pending, { id: 'c' })?.tabId).toBe('a')
   })
 
-  it('skips a mark whose tab is gone, so the press lands on a live session instead of silently clearing that mark', () => {
-    const pending: AttentionEvent[] = [
-      { tabId: 'gone', kind: 'turn-done', at: 1 },
-      { tabId: 'c', kind: 'approval', at: 20 }
-    ]
-    expect(nextWaitingTab(pending, null, tabs)).toBe('c')
+  it('a session that was asking when it stopped is walked too, and found on the tab that now holds it, such as one restored asleep under a new id', () => {
+    const asleep: AttentionEvent = {
+      tabId: 'before-restart',
+      kind: 'turn-done',
+      wasAsking: true,
+      at: 1,
+      sessionId: 's-1'
+    }
+    const pending = [asleep, asks('a', 2)]
+    const tabs = [{ id: 'a' }, { id: 'asleep-1', sessionId: 's-1' }]
+    expect(tabOfMark(nextAsking(pending, tabs[0])!, tabs)?.id).toBe('asleep-1')
+    expect(nextAsking(pending, tabs[1])?.tabId).toBe('a')
+    expect(tabOfMark(asleep, [{ id: 'a' }])).toBeUndefined()
   })
 
-  it('finds a mark from the last run on the tab that now holds its session, such as one restored asleep under a new id', () => {
-    const pending: AttentionEvent[] = [
-      { tabId: 'before-restart', kind: 'turn-done', at: 1, sessionId: 's-1' }
-    ]
-    expect(nextWaitingTab(pending, null, [{ id: 'asleep-1', sessionId: 's-1' }])).toBe('asleep-1')
+  it('stays on the tab you are on when it is the only one asking, and answers nothing when none asks', () => {
+    expect(nextAsking([{ tabId: 'a', kind: 'turn-done', at: 1 }], undefined)).toBeUndefined()
+    expect(nextAsking([asks('a', 1)], { id: 'a' })?.tabId).toBe('a')
+  })
+})
+
+describe('the mark a row shows', () => {
+  const mark = (more: Partial<AttentionEvent>): AttentionEvent => ({
+    tabId: 't',
+    kind: 'turn-done',
+    at: 1,
+    ...more
   })
 
-  it('stays on the tab you are on when it is the only one waiting, and answers nothing when none waits', () => {
-    expect(nextWaitingTab([], null, tabs)).toBeUndefined()
-    expect(nextWaitingTab([{ tabId: 'a', kind: 'turn-done', at: 1 }], 'a', tabs)).toBe('a')
+  it('is the dot for a session that asks or was asking, the ring for news nobody has seen, and nothing once it is seen', () => {
+    expect(unreadMarkClass(mark({ kind: 'approval' }))).toBe('ws-tab-unread')
+    expect(unreadMarkClass(mark({ wasAsking: true }))).toBe('ws-tab-unread')
+    expect(unreadMarkClass(mark({}))).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass(mark({ kind: 'exited' }))).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass(mark({ seen: true }))).toBeUndefined()
+    expect(unreadMarkClass(undefined)).toBeUndefined()
+  })
+
+  it('a row whose session asked and then lost its question shows the sentence it asked, whether it runs again, sleeps or is gone, until it works', () => {
+    const asked = mark({ wasAsking: true, asked: 'Which fix?' })
+    for (const shown of ['cold', 'st-waiting', 'st-idle', 'st-pending'])
+      expect(askedBeforeItStopped(shown, asked)).toBe('Which fix?')
+    expect(askedBeforeItStopped('st-working', asked)).toBeUndefined()
+    expect(askedBeforeItStopped('st-working st-bg-run', asked)).toBeUndefined()
+    expect(askedBeforeItStopped('cold', mark({ asked: 'Which fix?' }))).toBeUndefined()
   })
 })
 
@@ -692,10 +805,31 @@ describe('rowLookups (which tab, live session and attention mark belong to a sid
     expect(look.sessionOn('pty-none')).toBeUndefined()
   })
 
-  it('a row’s attention mark is the earliest one naming its session or its tab', () => {
-    expect(look.attentionOn('s-1', 'pty-1')).toBe(bySession)
+  it('a row’s attention mark is one naming its session or its tab: the one asking the owner before unseen news, unseen news before seen, the earliest among equals', () => {
+    expect(look.attentionOn('s-1', 'pty-1')).toBe(byTab)
+    expect(look.attentionOn('s-1', undefined)).toBe(bySession)
     expect(look.attentionOn('s-other', 'pty-1')).toBe(byTab)
     expect(look.attentionOn('s-other', undefined)).toBeUndefined()
-    expect(rowLookups([], [], [byTab, bySession]).attentionOn('s-1', 'pty-1')).toBe(byTab)
+    const seen: AttentionEvent = { tabId: 'pty-1', kind: 'turn-done', at: 1, seen: true }
+    const later: AttentionEvent = { ...bySession, tabId: 'pty-y', at: 9 }
+    expect(rowLookups([], [], [seen, bySession, later]).attentionOn('s-1', 'pty-1')).toBe(bySession)
+    expect(rowLookups([], [], [seen]).attentionOn('s-1', 'pty-1')).toBe(seen)
+  })
+
+  it('failedTurnLine shows the turn-failed reason while resting and clears while working, while unreadMarkClass keeps the hollow ring until seen', async () => {
+    const { failedTurnLine, unreadMarkClass } = await import('../../src/renderer/src/sessionRows')
+    const failed: AttentionEvent = {
+      tabId: 'pty-1',
+      kind: 'turn-failed',
+      at: 5,
+      error: 'API Error: 429'
+    }
+    expect(failedTurnLine('st-waiting', failed)).toBe('turn failed: API Error: 429')
+    expect(failedTurnLine('st-idle', failed)).toBe('turn failed: API Error: 429')
+    expect(failedTurnLine('st-working', failed)).toBeUndefined()
+    expect(failedTurnLine('st-waiting', { ...failed, error: undefined })).toBe('turn failed')
+    expect(failedTurnLine('st-waiting', bySession)).toBeUndefined()
+    expect(unreadMarkClass(failed)).toBe('ws-tab-unread just-done')
+    expect(unreadMarkClass({ ...failed, seen: true })).toBeUndefined()
   })
 })

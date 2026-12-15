@@ -1,6 +1,11 @@
 import { PLAYWRIGHT_CLI_SESSION_PREFIX } from '@shared/browserTabEnv'
 import { dependencies } from '../../../package.json'
-import { REMOTE_HOME, remoteBrowserAddressFile } from './paths'
+import {
+  KOLOFT_FOLDER_IN_HOME,
+  REMOTE_HOME,
+  REMOTE_TABS_DIR,
+  remoteBrowserAddressFile
+} from './paths'
 
 export const PLAYWRIGHT_CLI_VERSION = dependencies['@playwright/cli']
 
@@ -10,12 +15,22 @@ export const PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER =
 
 const CLI_DIR = `${REMOTE_HOME}/${PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME}`
 const CLI_JS = `${CLI_DIR}/${PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER}`
+export const PLAYWRIGHT_OUTPUT_IN_HOME = `${KOLOFT_FOLDER_IN_HOME}/playwright-output`
+const OUTPUT_DIR = `$HOME/${PLAYWRIGHT_OUTPUT_IN_HOME}`
 const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
 const LISTENING = '0A'
 const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
 
-// PLATFORM§17 PLATFORM§33
+const CLI_DAEMON_CACHE = `"$([ "$(uname)" = Darwin ] && echo "$HOME/Library/Caches" || echo "\${XDG_CACHE_HOME:-$HOME/.cache}")/ms-playwright"`
+
+// PLATFORM§17 PLATFORM§33 CODEX§26
 export const MACHINE_PLAYWRIGHT_CLI = `#!/bin/sh
+writable() { mkdir -p "$1" 2>/dev/null && touch "$1/.koloft-writable.$$" 2>/dev/null && rm -f "$1/.koloft-writable.$$"; }
+refuse_unwritable() {
+  echo "koloft: playwright-cli did not run: this command cannot write $1, which it needs to start a browser. Run playwright-cli open as a command of its own, with nothing else in the same command." >&2
+  exit 1
+}
+[ -f "${CLI_JS}" ] || writable "${REMOTE_HOME}" || refuse_unwritable "${REMOTE_HOME}"
 if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   printf '[Koloft] %s\\n' "installing playwright-cli ${PLAYWRIGHT_CLI_VERSION}, which drives the Workbench browser (about 20 MB, once)" >&2
   pw_dir="${CLI_DIR}.$$"
@@ -26,7 +41,29 @@ if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   fi
 fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
+subcommand=""; value_next=""
+for arg in "$@"; do
+  if [ -n "$value_next" ]; then value_next=""; continue; fi
+  case "$arg" in
+  -h|--help|-v|--version) subcommand=""; break ;;
+  -s|--session) value_next=1 ;;
+  -*) ;;
+  *) [ -z "$subcommand" ] && subcommand="$arg" ;;
+  esac
+done
+case "$subcommand" in
+open|attach)
+  for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done ;;
+esac
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
+o="${OUTPUT_DIR}"
+(umask 077; mkdir -p "$o") 2>/dev/null
+for d in "$o"/*; do
+  [ -d "$d" ] && [ ! -f "${REMOTE_TABS_DIR}/\${d##*/}.sh" ] || continue
+  find "$d" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
+  find "$d" -depth -type d -empty -delete 2>/dev/null
+done
+PLAYWRIGHT_MCP_OUTPUT_DIR="$o/$KOLOFT_TAB_ID"; export PLAYWRIGHT_MCP_OUTPUT_DIR
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION
 a="$(cat "${remoteBrowserAddressFile('$KOLOFT_TAB_ID')}" 2>/dev/null)"
 tcp="\${KOLOFT_TEST_PROC_NET_TCP:-/proc/net/tcp}"

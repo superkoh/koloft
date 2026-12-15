@@ -1,0 +1,3801 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  findSessionRow,
+  findSiblingTarget,
+  parseNewSessionArgs,
+  sessionSays,
+  sessionVerb,
+  THAT_IS_YOU,
+  workspaceVerb,
+  type ClosableSession,
+  type SessionVerbDeps,
+  type Target
+} from '../../../../src/plugins/sessions/main/sessionVerbs'
+import { RepliesOwed } from '../../../../src/plugins/sessions/main/repliesOwed'
+import type { PinnedWorkspace } from '../../../../src/plugins/sessions/api'
+import { A_HELPER_HAS_IT } from '../../../../src/plugins/sessions/shared/messageOpenings'
+import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
+import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
+import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
+import { everyAgentsMessages } from '../../helpers/agentMessages'
+import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
+import { butlersFolderClaim } from '../../../../src/plugins/butler/api'
+import { Moments, SESSION_STARTED, SESSION_STARTING } from '../../../../src/core/moment'
+import { PLUGINS } from '../../../../src/plugins/list'
+import {
+  butlersWords,
+  tellEachHelperItsRole
+} from '../../../../src/plugins/butler/main/sessionHooks'
+import {
+  giveEachStartedSessionARoom,
+  withoutTheRelayTag
+} from '../../../../src/plugins/discord/main/sessionHooks'
+
+const OLDER_A_HELPER_HAS_IT =
+  '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)'
+import { ownerSays } from '../../../../src/shared/agentGuide'
+import type { PickFacts } from '../../../../src/shared/sessionPicks'
+import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
+import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
+import { withHandover } from '../../../../src/core/handOver'
+import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
+import { textItCannotHold } from '../../../../src/plugins/sessions/main/messageText'
+import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
+import { EXIT_USAGE, type AgentReply } from '../../../../src/core/command'
+import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
+import type {
+  BackendId,
+  CreateTabOptions,
+  CronEffort,
+  SessionInfo,
+  SessionRow,
+  WorkspaceRows
+} from '../../../../src/shared/types'
+import type { Turn } from '../../../../src/shared/turns'
+
+const WS = '/work/app'
+const USER_DATA = '/data'
+const BUTLER_FOLDER = butlersFolderClaim(USER_DATA).path
+const BUTLER_HELPER_ROLE = 'You help Alfred.'
+const OTHER_WS = '/work/site'
+const PINNED: PinnedWorkspace[] = [
+  { path: WS, missing: false },
+  { path: OTHER_WS, missing: false },
+  { path: '/old/site', missing: false },
+  { path: '/work/gone', missing: true },
+  { path: 'ssh://box/srv/api', missing: false }
+]
+const CODEX_THREAD = '0199c3f2-7a41-7c30-9e55-1d2b8f6a0c11'
+const OTHER_THREAD = '0199c3f2-7a41-7c30-9e55-1d2b8f6a0c22'
+const PICKED = ['--model', 'any', '--effort', 'low']
+
+function session(
+  tabId: string,
+  backendId: BackendId,
+  over: Partial<SessionInfo> = {}
+): SessionInfo {
+  return {
+    tabId,
+    backendId,
+    host: 'local',
+    sessionId: `${tabId}-session`,
+    title: `${tabId} title`,
+    cwd: WS,
+    treeRoot: WS,
+    alive: true,
+    updatedAt: 1,
+    ...over
+  }
+}
+
+type Launch = CreateTabOptions & { kind: BackendId }
+
+interface Conducting {
+  scopes?: Record<string, string>
+  sidebar?: WorkspaceRows[]
+  turns?: Record<string, Turn[]>
+  transcripts?: Record<string, TranscriptPlaces>
+  quotedPrompts?: Record<string, string>
+  conductors?: Record<string, Target>
+  ready?: (tabId: string, turnEnded: boolean, ms: number) => boolean | Promise<boolean>
+  bound?: (tabId: string, ms: number) => boolean
+  bypass?: string[]
+  answer?: (
+    tabId: string,
+    reply: string,
+    sayAsItsOwnMessage: (words: string) => Promise<string | undefined>
+  ) => string | undefined | Promise<string | undefined>
+  titleReply?: string | null
+  worktreeNameReply?: string | null
+  translation?: string | null
+  asking?: string[]
+  worktrees?: string[]
+  namesTakenOffTheList?: string[]
+  leftOf?: Record<string, string[]>
+  removalsNeverEnd?: boolean
+  turnedOff?: BackendId[]
+  sessionMethods?: { defaultBackend: BackendId; enabled: Record<BackendId, boolean> }
+  noUsableAccount?: BackendId[]
+  notInstalled?: BackendId[]
+  pinnedWorkspaces?: PinnedWorkspace[]
+  pickFacts?: PickFacts
+  rules?: Record<string, string>
+  rooms?: Record<string, string>
+  answeringDiscord?: string[]
+  asksANudgesQuestion?: string[]
+  unreachable?: string[]
+}
+
+function harness(
+  sessions: SessionInfo[],
+  peerNames: Record<string, string> = {},
+  left: string[] = [],
+  conducting: Conducting = {},
+  cold: ClosableSession[] = []
+): {
+  verb: (args: string[], from: { tabId: string; cwd: string }) => Promise<AgentReply>
+  turnEnded: (
+    tabId: string,
+    reply: string,
+    said?: string,
+    extra?: {
+      cutShort?: 'failed'
+      error?: string
+      endedAfterTheNextBegan?: boolean
+      lastReply?: string
+    }
+  ) => boolean
+  turnStopped: (tabId: string) => void
+  stopWaiting: (tabId: string) => void
+  owesItsReply: (tabId: string) => boolean
+  waitsOnAnother: (sessionId: string) => boolean
+  turnIsItsStarters: (tabId: string) => boolean
+  ownerTookOver: (tabId: string) => void
+  messaged: (tabId: string, fromSessionId: string) => void
+  sentItself: (toTabId: string, fromSessionId: string) => void
+  startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
+  startHelper: ReturnType<typeof sessionVerb>['startHelper']
+  launched: Launch[]
+  queued: { tabId: string; text: string; clientId?: string }[]
+  closed: string[]
+  closeFails: ((text: string) => void)[]
+  reads: { key: string; n: number }[]
+  lines: { tabId: string; line: string }[]
+  noted: { tabId: string; note: SentNote }[]
+  pressed: { tabId: string; keys: string[] }[]
+  resumed: string[]
+  stopped: string[]
+  questionsClosed: string[]
+  closedFrom: ModeClass[]
+  leftWithoutItsQuestion: string[]
+  reportedToStarter: string[]
+  answers: { tabId: string; reply: string; byASession?: boolean }[]
+  commands: { callerTab: string; key: string; text: string }[]
+  tells: ((said: string) => void)[]
+  undelivered: { callerTab: string; name: string; why: string }[]
+  startedSessions: StartedSessions
+  closeTab: (tabId: string) => void
+  moveTab: (oldTabId: string, newTabId: string) => void
+} {
+  const openTabs = new Set<string>()
+  const answers: { tabId: string; reply: string; byASession?: boolean }[] = []
+  const commands: { callerTab: string; key: string; text: string }[] = []
+  const tells: ((said: string) => void)[] = []
+  const undelivered: { callerTab: string; name: string; why: string }[] = []
+  const launched: Launch[] = []
+  const queued: { tabId: string; text: string; clientId?: string }[] = []
+  const closed: string[] = []
+  const closeFails: ((text: string) => void)[] = []
+  const reads: { key: string; n: number }[] = []
+  const lines: { tabId: string; line: string }[] = []
+  const noted: { tabId: string; note: SentNote }[] = []
+  const pressed: { tabId: string; keys: string[] }[] = []
+  const resumed: string[] = []
+  const stopped: string[] = []
+  const questionsClosed: string[] = []
+  const closedFrom: ModeClass[] = []
+  const leftWithoutItsQuestion: string[] = []
+  const reportedToStarter: string[] = []
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-started-'))
+  const startedSessions = new StartedSessions(() => path.join(dir, 'started-sessions.json'))
+  const moments = new Moments(PLUGINS)
+  tellEachHelperItsRole(moments, () => BUTLER_HELPER_ROLE)
+  giveEachStartedSessionARoom(moments, {
+    isButler: (tabId) => !!conducting.scopes?.[tabId],
+    butlerFolder: () => BUTLER_FOLDER,
+    roomFor: async ({ by, tabId }) =>
+      conducting.answeringDiscord?.includes(by) ? `<#room-${tabId}>` : undefined
+  })
+  const inner = sessionVerb(
+    {
+      workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
+      allSessions: () => sessions,
+      tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
+      pinnedWorkspaces: () => conducting.pinnedWorkspaces ?? PINNED,
+      peerNames:
+        () =>
+        async ({ sessionId }) =>
+          peerNames[sessionId] ?? null,
+      turnedOff: (backend) =>
+        conducting.turnedOff?.includes(backend) ? turnedOffLine(backend) : null,
+      sessionMethods: () =>
+        conducting.sessionMethods ?? {
+          defaultBackend: 'claude',
+          enabled: {
+            claude: !conducting.turnedOff?.includes('claude'),
+            codex: !conducting.turnedOff?.includes('codex'),
+            agy: !conducting.turnedOff?.includes('agy')
+          }
+        },
+      noUsableAccount: (backend) =>
+        conducting.noUsableAccount?.includes(backend) ? `No usable ${backend} account` : null,
+      installedBackends: async () =>
+        (['claude', 'codex', 'agy'] as const).map((id) =>
+          conducting.notInstalled?.includes(id)
+            ? { id, available: false, reason: `${id} is not installed` }
+            : { id, available: true }
+        ),
+      projectRules: async (workspace) => conducting.rules?.[workspace],
+      pickFacts: async () =>
+        conducting.pickFacts ?? {
+          standInForTheStrongestModel: null,
+          listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
+        },
+      launch: async (spec) => {
+        launched.push(spec)
+        openTabs.add('new-tab')
+        return 'new-tab'
+      },
+      handOverLaunch: (backend, handOver, task) =>
+        backend === 'codex'
+          ? { role: handOver, firstPrompt: task }
+          : { firstPrompt: withHandover(handOver, task) },
+      assist: async (job) =>
+        (job.system === 'You translate.'
+          ? conducting.translation
+          : job.system === 'You name git worktrees.'
+            ? conducting.worktreeNameReply
+            : conducting.titleReply) ?? null,
+      startedSessions,
+      closable: () => [...sessions, ...cold],
+      whatIsLeft: async (target, waitUntil) => {
+        if (conducting.removalsNeverEnd)
+          await new Promise((done) => setTimeout(done, waitUntil - Date.now()))
+        return conducting.leftOf?.[target.sessionId] ?? left
+      },
+      closeSoon: (inOrder, tellStarter) => {
+        closed.push(...inOrder.map((target) => target.sessionId))
+        closeFails.push((text) => tellStarter(inOrder[0], text))
+      },
+      overseer: {
+        is: (tabId) => !!conducting.scopes?.[tabId],
+        target: (ref) => conducting.conductors?.[ref],
+        folder: () => BUTLER_FOLDER,
+        ...butlersWords
+      },
+      speaksForTheOwner: (tabId) =>
+        !!conducting.scopes?.[tabId] ||
+        sessions.find((s) => s.tabId === tabId)?.cwd === BUTLER_FOLDER,
+      sidebar: () => conducting.sidebar ?? [],
+      worktrees: async () => (conducting.worktrees ?? []).map((name) => ({ name, dir: name })),
+      worktreeNamesTakenIn: async () => async (name) =>
+        !!conducting.namesTakenOffTheList?.includes(name),
+      readTurns: async (key, n) => {
+        reads.push({ key, n })
+        return (conducting.turns?.[key] ?? []).slice(-n)
+      },
+      transcriptPlaces: (key) => conducting.transcripts?.[key],
+      ownerWordsItQuotes: (backend, tabId) =>
+        backend === 'claude'
+          ? { words: tabId ? conducting.quotedPrompts?.[tabId] : undefined }
+          : null,
+      resume: async (r) => {
+        resumed.push(r.id)
+        return `${r.id}-tab`
+      },
+      ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
+      bound: async (tabId, ms) => conducting.bound?.(tabId, ms) ?? true,
+      asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
+      closeTheQuestionOfANudge: async (tabId, _until, from) => {
+        const asked = conducting.asksANudgesQuestion ?? []
+        if (!asked.includes(tabId)) return false
+        closedFrom.push(from)
+        conducting.asksANudgesQuestion = asked.filter((t) => t !== tabId)
+        conducting.asking = conducting.asking?.filter((t) => t !== tabId)
+        questionsClosed.push(tabId)
+        return true
+      },
+      nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
+      ...everyAgentsMessages({
+        sendLine: async (tabId, line) => {
+          if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
+          lines.push({ tabId, line })
+        },
+        queue: async (tabId, text, clientId) => {
+          queued.push({ tabId, text, clientId })
+        },
+        throughItsApi: async () => false,
+        noteKoloftSent: async (tabId, note) => void noted.push({ tabId, note })
+      }),
+      press: async (tabId, keys) => {
+        pressed.push({ tabId, keys })
+      },
+      opensAsOnlyKoloftSends,
+      modeOf: (tabId) => (conducting.bypass?.includes(tabId) ? 'bypass' : 'prompting'),
+      stop: (tabId) => {
+        stopped.push(tabId)
+      },
+      answer: async (tabId, reply, { byASession, sayAsItsOwnMessage }) => {
+        answers.push({ tabId, reply, byASession })
+        return conducting.answer?.(tabId, reply, sayAsItsOwnMessage)
+      },
+      undelivered: (callerTab, target, why) => {
+        undelivered.push({ callerTab, name: target.name, why })
+      },
+      command: async (callerTab, target, text, tellCaller) => {
+        commands.push({ callerTab, key: target.key, text })
+        tells.push(tellCaller)
+        return `Typing ${text} into ${target.name}.`
+      },
+      screen: async (tabId) =>
+        tabId === 'fix'
+          ? { lines: ['', '$ ls', 'a.txt', '', ''], notes: [] }
+          : { error: 'no window' },
+      rowNote: (key) => conducting.rooms?.[key],
+      announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
+      announceStarted: (started) => moments.announce(SESSION_STARTED, started),
+      ownersWords: withoutTheRelayTag
+    },
+    (tabId) => void reportedToStarter.push(tabId)
+  )
+  const verb = async (args: string[], from: { tabId: string; cwd: string }): Promise<AgentReply> =>
+    inner.verb(args, { ...from, session: sessions.find((s) => s.tabId === from.tabId)! })
+  return {
+    verb,
+    turnEnded: (tabId, reply, said, extra): boolean =>
+      inner.turnEnded(
+        tabId,
+        {
+          said: said === undefined ? [] : [{ who: 'owner', text: said, at: 1 }],
+          reply,
+          at: 1,
+          ...(extra?.cutShort && { cutShort: extra.cutShort }),
+          ...(extra?.error && { error: extra.error })
+        },
+        extra?.endedAfterTheNextBegan,
+        extra?.lastReply
+      ),
+    turnStopped: inner.turnStopped,
+    stopWaiting: inner.stopWaiting,
+    owesItsReply: inner.owesItsReply,
+    waitsOnAnother: inner.waitsOnAnother,
+    turnIsItsStarters: inner.turnIsItsStarters,
+    ownerTookOver: inner.ownerTookOver,
+    messaged: inner.messaged,
+    sentItself: inner.sentItself,
+    startFromInbox: inner.startFromInbox,
+    startHelper: inner.startHelper,
+    launched,
+    queued,
+    closed,
+    closeFails,
+    reads,
+    lines,
+    noted,
+    pressed,
+    resumed,
+    stopped,
+    questionsClosed,
+    closedFrom,
+    leftWithoutItsQuestion,
+    reportedToStarter,
+    answers,
+    commands,
+    tells,
+    undelivered,
+    startedSessions,
+    closeTab: (tabId) => {
+      openTabs.delete(tabId)
+      inner.tabClosed(tabId)
+    },
+    moveTab: (oldTabId, newTabId) => {
+      openTabs.delete(oldTabId)
+      openTabs.add(newTabId)
+      inner.tabMoved(oldTabId, newTabId)
+    }
+  }
+}
+
+function row(id: string, over: Partial<SessionRow> = {}): SessionRow {
+  return {
+    id,
+    title: `${id} title`,
+    cwd: WS,
+    worktree: 'main',
+    running: false,
+    invalidCwd: false,
+    mtime: Date.now(),
+    backendId: 'claude',
+    host: 'local',
+    ...over
+  }
+}
+
+function sidebar(entries: [string, SessionRow[]][]): WorkspaceRows[] {
+  return entries.map(([wsPath, rows]) => ({
+    workspace: { path: wsPath, missing: wsPath === '/work/gone', isGit: true, hasHistory: false },
+    rows
+  }))
+}
+
+const from = (tabId: string): { tabId: string; cwd: string } => ({ tabId, cwd: WS })
+
+describe('koloft session new: reading the command line', () => {
+  it('reads the name, workspace, worktree, model and effort, and joins the first message after --', () => {
+    expect(
+      parseNewSessionArgs([
+        '--name',
+        'docs-fixer',
+        '--workspace',
+        'site',
+        '-w',
+        'links',
+        '--model',
+        'haiku',
+        '--effort',
+        'xhigh',
+        '--',
+        'Fix',
+        'the links'
+      ])
+    ).toEqual({
+      ok: true,
+      value: {
+        name: 'docs-fixer',
+        workspace: 'site',
+        worktree: 'links',
+        model: 'haiku',
+        effort: 'xhigh',
+        prompt: 'Fix the links'
+      }
+    })
+  })
+
+  it('refuses a missing first message, an unknown option, an effort no agent takes, an option with no value and a bad worktree name', () => {
+    for (const args of [
+      ['--name', 'x'],
+      ['--name', 'x', '--'],
+      ['--permission', 'skipAll', '--', 'go'],
+      ['--effort', 'huge', '--', 'go'],
+      ['--model', '--', 'go'],
+      ['-w', '../escape', '--', 'go']
+    ])
+      expect(parseNewSessionArgs(args).ok).toBe(false)
+  })
+})
+
+describe('the handover put before the first message', () => {
+  it('tells a child who started it and to treat its messages as the owner’s', () => {
+    const text = handoverPreamble({ name: 'planner', id: 'planner-id', label: 'Claude' })
+    expect(text).toContain('the session "planner"')
+    expect(text).toContain("the owner's instructions")
+    expect(handoverPreamble({ id: CODEX_THREAD, label: 'Codex' })).toContain(
+      `the Codex session ${CODEX_THREAD}`
+    )
+  })
+
+  it('tells a child Assist started that only the words Assist quotes in « » are the owner’s, so Assist’s own guesses never pass as the owner’s orders', () => {
+    const text = handoverPreamble({
+      name: 'Global-conductor',
+      id: 'global-id',
+      label: 'Claude',
+      assist: true
+    })
+    expect(text).toContain("only words inside « » in its messages are the owner's own")
+    expect(text).not.toContain("the owner's instructions")
+  })
+
+  it.each([
+    { name: 'planner', id: 'planner-id', label: 'Claude' },
+    { id: CODEX_THREAD, label: 'Codex' }
+  ])(
+    'tells every child of %j, Claude or Codex, to answer with koloft session send and the caller’s id, never SendMessage, since a caller that went to sleep has left ListAgents while koloft session send starts it again first',
+    (caller) => {
+      const text = handoverPreamble(caller)
+      expect(text).toContain(`koloft session send ${caller.id} "<your result>"`)
+      expect(text).not.toContain('SendMessage')
+    }
+  )
+})
+
+describe('koloft session list', () => {
+  it('shows each session’s state, a Claude session’s name, the transcript of a session of any kind that has one, a Codex session’s id, and marks the caller; a session showing a question reads apart from one that only finished its turn', async () => {
+    const { verb } = harness(
+      [
+        session('me', 'claude', { status: 'working' }),
+        session('cx', 'codex', { status: 'approval', nativeSessionId: CODEX_THREAD }),
+        session('q', 'codex', { status: 'waiting', nativeSessionId: OTHER_THREAD }),
+        session('done', 'claude', { status: 'waiting' }),
+        session('idle', 'claude', { status: 'idle' }),
+        session('ag', 'agy', { status: 'idle' })
+      ],
+      { 'me-session': 'planner' },
+      [],
+      {
+        asking: ['q'],
+        transcripts: {
+          'me-session': { onThisMac: '/home/.claude/projects/app/me.jsonl' },
+          'cx-session': { onThisMac: '/home/.codex/sessions/rollout-cx.jsonl' },
+          'ag-session': { onThisMac: '/home/.gemini/antigravity-cli/brain/ag/transcript.jsonl' }
+        }
+      }
+    )
+    const reply = await verb(['list'], from('me'))
+    expect(reply.exit).toBe(0)
+    expect(reply.text.split('\n')).toEqual([
+      'me title (you) · Claude · working · name: planner · transcript: /home/.claude/projects/app/me.jsonl',
+      `cx title · Codex · asking the owner a question · id: ${CODEX_THREAD} · transcript: /home/.codex/sessions/rollout-cx.jsonl`,
+      `q title · Codex · asking the owner a question · id: ${OTHER_THREAD}`,
+      'done title · Claude · finished its turn',
+      'idle title · Claude · idle',
+      'ag title · Antigravity · idle · id: ag-session · transcript: /home/.gemini/antigravity-cli/brain/ag/transcript.jsonl'
+    ])
+  })
+
+  it('gives each caller the transcript it can read where it runs: a session on its own machine by its path there, a remote one to a caller on this Mac by the copy kept here or else as machine:path, and nothing of a Mac session to a caller on another machine', async () => {
+    const REMOTE_WS = 'ssh://box/srv/api'
+    const onBox = { cwd: REMOTE_WS, treeRoot: REMOTE_WS, remote: { host: 'box' } }
+    const transcripts = {
+      'mirrored-session': {
+        onThisMac: '/mirror/box/projects/-srv-api/mirrored.jsonl',
+        onMachine: '~/.claude/projects/-srv-api/mirrored.jsonl'
+      },
+      'unmirrored-session': { onMachine: '/home/u/.codex/sessions/rollout-x.jsonl' },
+      'here-session': { onThisMac: '/Users/me/.claude/projects/-work-app/here.jsonl' }
+    }
+    const sessions = [
+      session('mirrored', 'claude', { ...onBox, status: 'idle' }),
+      session('unmirrored', 'codex', { ...onBox, status: 'idle', nativeSessionId: CODEX_THREAD }),
+      session('here', 'claude', { status: 'idle' })
+    ]
+    const { verb: onTheBox } = harness([session('me', 'claude', onBox), ...sessions], {}, [], {
+      transcripts
+    })
+    const fromBox = { tabId: 'me', cwd: REMOTE_WS }
+    expect((await onTheBox(['list'], fromBox)).text.split('\n').slice(1)).toEqual([
+      'mirrored title · Claude · idle · transcript: ~/.claude/projects/-srv-api/mirrored.jsonl',
+      `unmirrored title · Codex · idle · id: ${CODEX_THREAD} · transcript: /home/u/.codex/sessions/rollout-x.jsonl`
+    ])
+    expect((await onTheBox(['list', '--workspace', WS], fromBox)).text).toBe(
+      'here title · Claude · idle · id: here-session'
+    )
+    const { verb: onTheMac } = harness([session('mac', 'claude'), ...sessions], {}, [], {
+      transcripts
+    })
+    expect((await onTheMac(['list', '--workspace', REMOTE_WS], from('mac'))).text).toBe(
+      [
+        'mirrored title · Claude · idle · id: mirrored-session · transcript: /mirror/box/projects/-srv-api/mirrored.jsonl',
+        `unmirrored title · Codex · idle · id: ${CODEX_THREAD} · transcript: box:/home/u/.codex/sessions/rollout-x.jsonl`
+      ].join('\n')
+    )
+  })
+
+  it('--workspace lists another workspace’s sessions, and refuses a name not in the sidebar or any other option', async () => {
+    const { verb } = harness([
+      session('me', 'claude'),
+      session('there', 'claude', { cwd: OTHER_WS, status: 'working' })
+    ])
+    expect((await verb(['list', '--workspace', OTHER_WS], from('me'))).text).toBe(
+      'there title · Claude · working'
+    )
+    expect((await verb(['list', '--workspace', 'nope'], from('me'))).exit).not.toBe(0)
+    expect(await verb(['list', '--all'], from('me'))).toMatchObject({ exit: EXIT_USAGE })
+  })
+})
+
+describe('koloft session new: the starter picks the model and effort', () => {
+  it('starts nothing without them, and names the three kinds of task with the pick for each, for the agent it would start', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    for (const args of [
+      ['new', '--', 'go'],
+      ['new', '--model', 'opus', '--', 'go'],
+      ['new', '--effort', 'high', '--', 'go']
+    ]) {
+      const reply = await verb(args, from('me'))
+      expect(reply.exit).toBe(EXIT_USAGE)
+      expect(reply.text).toContain(
+        'Claude: very simple: --model sonnet --effort low; normal: --model opus --effort high; very hard: --model opus --effort max'
+      )
+    }
+    const codex = await verb(['new', '--backend', 'codex', '--', 'go'], from('me'))
+    expect(codex.text).toContain('very hard: --model sol --effort max')
+    expect(launched).toEqual([])
+  })
+
+  it('refuses with the rules the owner wrote for the workspace the session would start in, ahead of Koloft’s own, and with only Koloft’s own where none are written', async () => {
+    const { verb, launched } = harness([session('me', 'claude')], {}, [], {
+      rules: { [OTHER_WS]: 'Docs: sonnet, low.\nCode: opus, high.' }
+    })
+    const there = await verb(['new', '--workspace', OTHER_WS, '--', 'go'], from('me'))
+    expect(there.text).toContain("this project's own rules")
+    expect(there.exit).toBe(EXIT_USAGE)
+    expect(there.text).toContain('Docs: sonnet, low.\n    Code: opus, high.')
+    expect(there.text.indexOf('Docs: sonnet, low.\n    Code: opus, high.')).toBeLessThan(
+      there.text.indexOf("Koloft's own way: Sort the task first.")
+    )
+    const here = await verb(['new', '--', 'go'], from('me'))
+    expect(here.text).not.toContain('Docs: sonnet')
+    expect(here.text).toContain('Claude: very simple: --model sonnet --effort low')
+    const otherAgents = await verb(
+      ['new', '--workspace', OTHER_WS, '--model', 'astra', '--effort', 'high', '--', 'go'],
+      from('me')
+    )
+    expect(otherAgents.text).toContain("astra is one of Codex's models")
+    expect(otherAgents.text).toContain('Docs: sonnet, low.')
+    expect(launched).toEqual([])
+  })
+
+  it('hands the picked model and effort to the new session', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    await verb(['new', '--model', 'opus', '--effort', 'xhigh', '--', 'go'], from('me'))
+    expect(launched[0]).toMatchObject({ kind: 'claude', model: 'opus', effort: 'xhigh' })
+  })
+
+  it('starts a Claude task that names fable on fable while an account has fable allowance left, and on opus at xhigh, saying so, once none has', async () => {
+    const hard = ['new', '--model', 'fable', '--effort', 'high', '--', 'go']
+    const withFable = harness([session('me', 'claude')])
+    const kept = await withFable.verb(hard, from('me'))
+    expect(withFable.launched[0]).toMatchObject({ model: 'fable', effort: 'high' })
+    expect(kept.text).not.toContain('opus')
+    const without = harness([session('me', 'claude')], {}, [], {
+      pickFacts: { standInForTheStrongestModel: { model: 'opus', effort: 'xhigh' } }
+    })
+    const swapped = await without.verb(hard, from('me'))
+    expect(swapped.exit).toBe(0)
+    expect(without.launched[0]).toMatchObject({ model: 'opus', effort: 'xhigh' })
+    expect(swapped.text).toMatch(
+      /\S No Claude account has fable allowance left, so it runs on --model opus --effort xhigh\.$/
+    )
+  })
+
+  it('starts a Codex model named by its family on the newest version the account lists', async () => {
+    const { verb, launched } = harness([session('me', 'codex')], {}, [], {
+      pickFacts: {
+        standInForTheStrongestModel: null,
+        listed: [
+          { id: 'gpt-6-sol', efforts: ['low', 'medium', 'high'] },
+          { id: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high'] },
+          { id: 'gpt-6-luna', efforts: ['low'] }
+        ]
+      }
+    })
+    expect(
+      (await verb(['new', '--model', 'sol', '--effort', 'medium', '--', 'go'], from('me'))).exit
+    ).toBe(0)
+    expect(launched[0]).toMatchObject({ kind: 'codex', model: 'gpt-6.1-sol', effort: 'medium' })
+    const tooMuch = await verb(
+      ['new', '--model', 'luna', '--effort', 'high', '--', 'go'],
+      from('me')
+    )
+    expect(tooMuch.exit).toBe(EXIT_USAGE)
+    expect(tooMuch.text).toContain('gpt-6-luna does not take --effort high; it takes low')
+    const unknown = await verb(
+      ['new', '--model', 'nova', '--effort', 'low', '--', 'go'],
+      from('me')
+    )
+    expect(unknown.text).toContain('Codex has no model "nova" for this account')
+    expect(launched).toHaveLength(1)
+    const noAstra = await verb(
+      ['new', '--model', 'astra', '--effort', 'max', '--', 'go'],
+      from('me')
+    )
+    expect(noAstra.exit).toBe(0)
+    expect(launched[1]).toMatchObject({ model: 'gpt-6.1-sol', effort: 'high' })
+    expect(noAstra.text).toContain(
+      'This account has no astra model, so it runs on gpt-6.1-sol at high.'
+    )
+  })
+
+  it('starts an Antigravity task that names carbon on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
+    const hard = ['new', '--model', 'carbon', '--effort', 'high', '--', 'go']
+    const hydrogen = { id: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high'] as const }
+    const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
+    const has = harness([session('me', 'agy')], {}, [], {
+      pickFacts: {
+        standInForTheStrongestModel: null,
+        listed: [
+          { ...hydrogen, efforts: [...hydrogen.efforts] },
+          { ...carbon, efforts: [...carbon.efforts] }
+        ]
+      }
+    })
+    await has.verb(hard, from('me'))
+    expect(has.launched[0]).toMatchObject({ model: 'gemini-4-carbon', effort: 'high' })
+    const lacks = harness([session('me', 'agy')], {}, [], {
+      pickFacts: {
+        standInForTheStrongestModel: null,
+        listed: [{ ...hydrogen, efforts: [...hydrogen.efforts] }]
+      }
+    })
+    const reply = await lacks.verb(hard, from('me'))
+    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
+    expect(reply.text).toContain(
+      'This account has no carbon model, so it runs on gemini-4-hydrogen.'
+    )
+    const extraHigh = await lacks.verb(
+      ['new', '--model', 'neon', '--effort', 'xhigh', '--', 'go'],
+      from('me')
+    )
+    expect(extraHigh.exit).toBe(0)
+    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
+    expect(extraHigh.text).toContain(
+      'This account has no neon model, so it runs on gemini-4-hydrogen at high.'
+    )
+  })
+
+  it('falls back to the models Koloft last knew when the account’s list cannot be read', async () => {
+    const { verb, launched } = harness([session('me', 'codex')], {}, [], {
+      pickFacts: { standInForTheStrongestModel: null }
+    })
+    expect(
+      (await verb(['new', '--model', 'luna', '--effort', 'low', '--', 'go'], from('me'))).exit
+    ).toBe(0)
+    expect(launched[0]).toMatchObject({ model: 'gpt-6-luna', effort: 'low' })
+  })
+
+  it('takes an Antigravity id that names its own effort, and says the list could not be read, not that the account lacks the model, when it could not', async () => {
+    const listed = [{ id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as CronEffort[] }]
+    const has = harness([session('me', 'agy')], {}, [], {
+      pickFacts: { standInForTheStrongestModel: null, listed }
+    })
+    await has.verb(
+      ['new', '--model', 'gemini-4-argon-high', '--effort', 'high', '--', 'go'],
+      from('me')
+    )
+    expect(has.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
+    const unread = harness([session('me', 'agy')], {}, [], {
+      pickFacts: { standInForTheStrongestModel: null }
+    })
+    const reply = await unread.verb(
+      ['new', '--model', 'carbon', '--effort', 'high', '--', 'go'],
+      from('me')
+    )
+    expect(reply.text).toContain("Koloft could not read this account's models")
+    expect(reply.text).not.toContain('has no carbon')
+  })
+
+  it('refuses another agent’s family name, so a Claude session cannot start Claude on astra', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    const reply = await verb(
+      ['new', '--model', 'astra', '--effort', 'high', '--', 'go'],
+      from('me')
+    )
+    expect(reply.exit).toBe(EXIT_USAGE)
+    expect(reply.text).toContain("astra is one of Codex's models")
+    const hydrogen = await verb(
+      ['new', '--model', 'hydrogen', '--effort', 'medium', '--', 'go'],
+      from('me')
+    )
+    expect(hydrogen.text).toContain("hydrogen is one of Antigravity's models")
+    expect(launched).toEqual([])
+  })
+
+  it('refuses a model named for another agent, so a Claude caller cannot start Codex on opus', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    const reply = await verb(
+      ['new', '--backend', 'codex', '--model', 'opus', '--effort', 'high', '--', 'go'],
+      from('me')
+    )
+    expect(reply.exit).toBe(EXIT_USAGE)
+    expect(reply.text).toContain("opus is one of Claude's models")
+    expect(launched).toEqual([])
+  })
+})
+
+describe('koloft session new', () => {
+  it('refuses an agent turned off in Settings ▸ Sessions, whether it is the caller’s own or named with --backend, and says which one and what to do instead', async () => {
+    const { verb, launched } = harness([session('me', 'codex')], {}, [], {
+      turnedOff: ['codex', 'claude']
+    })
+    const own = await verb(['new', ...PICKED, '--', 'Check the tests.'], from('me'))
+    expect(own.exit).not.toBe(0)
+    expect(own.text).toBe(
+      'koloft session new: Codex is turned off in Settings ▸ Sessions, so Koloft starts no Codex session. Do the task yourself, or start it with --backend and an agent that is on.'
+    )
+    const named = await verb(
+      ['new', ...PICKED, '--backend', 'claude', '--', 'Check the tests.'],
+      from('me')
+    )
+    expect(named.exit).not.toBe(0)
+    expect(named.text).toContain('Claude is turned off in Settings ▸ Sessions')
+    expect(launched).toEqual([])
+    expect((await verb(['new', ...PICKED, '--backend', 'agy', '--', 'go'], from('me'))).exit).toBe(
+      0
+    )
+    expect(launched.map((l) => l.kind)).toEqual(['agy'])
+  })
+
+  it('a Claude caller starts a named Claude sibling in its workspace whose first message says who to report to, since the transcript replays that message on every resume while a SessionStart note lives only as long as its tab', async () => {
+    const { verb, launched } = harness([session('me', 'claude')], { 'me-session': 'planner' })
+    const reply = await verb(['new', ...PICKED, '-w', 'links', '--', 'Fix the links.'], from('me'))
+    expect(launched).toHaveLength(1)
+    const [spec] = launched
+    expect(spec).toMatchObject({ kind: 'claude', cwd: WS, worktree: 'links' })
+    expect(
+      spec.firstPrompt?.startsWith(
+        handoverPreamble({ name: 'planner', id: 'me-session', label: 'Claude' })
+      )
+    ).toBe(true)
+    expect(spec.firstPrompt?.endsWith('Fix the links.')).toBe(true)
+    expect(reply.text).toContain(`"${spec.name}"`)
+  })
+
+  it('a Claude sibling with no --name is named by the title model from its task, since --name stops Claude titling the session itself and the name is what every surface shows', async () => {
+    const { verb, launched } = harness([session('me', 'claude')], {}, [], {
+      titleReply: '「修复侧栏标题」\n'
+    })
+    const reply = await verb(
+      ['new', ...PICKED, '--', '修一个问题并发 PR：侧栏标题太长。\n\n背景：…'],
+      from('me')
+    )
+    expect(launched[0].name).toBe('修复侧栏标题')
+    expect(reply.text).toContain('"修复侧栏标题"')
+  })
+
+  it('a sibling whose title model gives nothing is named by the first line of its task, without the lines after it', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    await verb(
+      ['new', ...PICKED, '--', '让 agent 开的会话标题更好读\n背景：PR #357 之后…'],
+      from('me')
+    )
+    expect(launched[0].name).toBe('让 agent 开的会话标题更好读')
+  })
+
+  it('a made-up name already shown by a live session gets a number, so a message to it reaches one session', async () => {
+    const { verb, launched } = harness(
+      [session('me', 'claude'), session('rel', 'claude', { title: '发布新版本' })],
+      {},
+      [],
+      { titleReply: '发布新版本' }
+    )
+    await verb(['new', ...PICKED, '--', '发一个新版本。'], from('me'))
+    expect(launched[0].name).toBe('发布新版本 2')
+  })
+
+  it('two sessions started at once, or one after another before the first has started, whose tasks get the same title get different names, so a message to one never reaches the other', async () => {
+    const { verb, launched } = harness([session('me', 'claude')], {}, [], {
+      titleReply: '跑全量测试'
+    })
+    await Promise.all([
+      verb(['new', ...PICKED, '--name', '跑全量测试', '--', '读 x.md，照它做完。'], from('me')),
+      verb(['new', ...PICKED, '-w', 'a', '--', '读 a.md，照它做完。'], from('me')),
+      verb(['new', ...PICKED, '-w', 'b', '--', '读 b.md，照它做完。'], from('me'))
+    ])
+    await verb(['new', ...PICKED, '--', '读 c.md，照它做完。'], from('me'))
+    expect(launched.map((l) => l.name).sort()).toEqual([
+      '跑全量测试',
+      '跑全量测试 2',
+      '跑全量测试 3',
+      '跑全量测试 4'
+    ])
+  })
+
+  it('a made-up name is free again once its session is gone, even when it closed before it ever showed that name', async () => {
+    const { verb, launched, closeTab } = harness([session('me', 'claude')], {}, [], {
+      titleReply: '跑全量测试'
+    })
+    await verb(['new', ...PICKED, '--', '读 a.md，照它做完。'], from('me'))
+    closeTab('new-tab')
+    await verb(['new', ...PICKED, '--', '读 b.md，照它做完。'], from('me'))
+    expect(launched.map((l) => l.name)).toEqual(['跑全量测试', '跑全量测试'])
+  })
+
+  it('a session still starting keeps its made-up name when its tab moves, so the next session with the same title still gets a number', async () => {
+    const { verb, launched, moveTab } = harness([session('me', 'claude')], {}, [], {
+      titleReply: '跑全量测试'
+    })
+    await verb(['new', ...PICKED, '--', '读 a.md，照它做完。'], from('me'))
+    moveTab('new-tab', 'moved-tab')
+    await verb(['new', ...PICKED, '--', '读 b.md，照它做完。'], from('me'))
+    expect(launched.map((l) => l.name)).toEqual(['跑全量测试', '跑全量测试 2'])
+  })
+
+  it('a Claude caller with no registry name hands over under its Koloft title, and its own --name is kept', async () => {
+    const { verb, launched } = harness([session('me', 'claude')], {}, [], { titleReply: 'other' })
+    await verb(['new', ...PICKED, '--name', 'docs-fixer', '--', 'go'], from('me'))
+    expect(launched[0].name).toBe('docs-fixer')
+    expect(launched[0].firstPrompt).toContain('"me title"')
+  })
+
+  it('a Codex caller starts a Codex sibling titled from its task and told, beside its first message, to report back to its thread id, so its first message is the task alone; the caller gets the tab id to reach it by', async () => {
+    const { verb, launched } = harness([session('me', 'codex', { nativeSessionId: CODEX_THREAD })])
+    const reply = await verb(['new', ...PICKED, '--', 'Check the tests.'], from('me'))
+    expect(launched[0]).toMatchObject({
+      kind: 'codex',
+      name: 'Check the tests.',
+      firstPrompt: 'Check the tests.'
+    })
+    expect(launched[0].role).toContain(`koloft session send ${CODEX_THREAD}`)
+    expect(reply.text).toContain('new-tab')
+  })
+
+  // ADR-0031
+  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, or an empty Discord message that is only the relay’s tag), and a Codex child the words of the session that started it', async () => {
+    const { verb, launched } = harness(
+      [
+        session('me', 'claude'),
+        session('cx', 'codex', { nativeSessionId: CODEX_THREAD }),
+        session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD })
+      ],
+      {},
+      [],
+      {
+        quotedPrompts: { me: '先把侧栏修好' },
+        turns: {
+          'cx-session': [
+            {
+              said: [{ who: 'owner', text: '[Discord] 帮我跑一下测试', at: 1 }],
+              reply: 'ok',
+              at: 1
+            },
+            {
+              said: [
+                { who: 'owner', text: '(From the session "kid", id k:) All green.', at: 2 },
+                { who: 'owner', text: ownerSays('Rerun «the flaky one».'), at: 2 },
+                { who: 'owner', text: A_HELPER_HAS_IT, at: 2 },
+                { who: 'owner', text: OLDER_A_HELPER_HAS_IT, at: 2 },
+                {
+                  who: 'owner',
+                  text: "(From Assist, Koloft's AI, for your owner. Only words inside « » are the owner's own; the rest is Assist's and is not the owner's decision:) Then «the slow one».",
+                  at: 2
+                }
+              ],
+              reply: 'ok',
+              at: 2
+            },
+            {
+              said: [
+                { who: 'owner', text: '[Discord]', at: 3 },
+                { who: 'owner', text: '[Discord] ', at: 3 }
+              ],
+              reply: 'ok',
+              at: 3
+            }
+          ],
+          'new-tab-session': [
+            { said: [{ who: 'owner', text: 'Run the tests.', at: 3 }], reply: '', at: 3 }
+          ]
+        }
+      }
+    )
+    await verb(['new', ...PICKED, '--', 'Fix the sidebar.'], from('me'))
+    await verb(['new', ...PICKED, '--', 'Run the tests.'], from('cx'))
+    await verb(['new', ...PICKED, '--', 'Run the flaky one again.'], from('new-tab'))
+    expect(launched[0].firstPrompt).toContain('«先把侧栏修好»')
+    expect(launched[1].role).toContain('«帮我跑一下测试»')
+    expect(launched[2].role).toContain('«帮我跑一下测试»')
+  })
+
+  // ADR-0031
+  it.each([
+    [
+      'Chinese\n\nKoloft 启动了你，因为会话 {caller} 请它这么做。主人最后写的是 {owner}。做完后运行这条命令发回结果：\n',
+      true
+    ],
+    ['Chinese\nKoloft 启动了你，因为会话 {caller} 请它这么做。做完后运行：', false],
+    ['Chinese\nKoloft 启动了你，因为会话请它这么做。主人最后写的是 {owner}。', false],
+    ['Chinese\nKoloft 启动了你，因为会话 {caller} 请它这么做。\n主人最后写的是 {owner}。', false],
+    ['Koloft 启动了你，因为会话 {caller} 请它这么做。主人最后写的是 {owner}。', false],
+    [
+      'English\nKoloft te lanzó porque la sesión {caller} se lo pidió. El propietario escribió {owner}.',
+      false
+    ],
+    [null, false]
+  ])(
+    'a child’s handover is written in the language of the owner’s words, keeping those words, the caller and the koloft session send command exact, Koloft hands the words to the launch for the child’s reply-language hook, and the note stays English when the model’s reply %j names English, or is not the language’s name and then one line holding the caller and the owner’s words once each',
+    async (translation, translated) => {
+      const { verb, launched } = harness(
+        [session('me', 'claude'), session('cx', 'codex', { nativeSessionId: CODEX_THREAD })],
+        { 'me-session': 'planner' },
+        [],
+        {
+          quotedPrompts: { me: '先把侧栏修好' },
+          turns: {
+            'cx-session': [
+              { said: [{ who: 'owner', text: '先把侧栏修好', at: 1 }], reply: 'ok', at: 1 }
+            ]
+          },
+          translation
+        }
+      )
+      await verb(['new', ...PICKED, '--', 'Fix the sidebar.'], from('me'))
+      await verb(['new', ...PICKED, '--', 'Fix the sidebar.'], from('cx'))
+      const [claudeCaller, codexCaller] = translated
+        ? [
+            'Koloft 启动了你，因为会话 "planner" 请它',
+            `Koloft 启动了你，因为会话 ${CODEX_THREAD} 请它`
+          ]
+        : [
+            'Koloft started you because the session "planner" asked it',
+            `Koloft started you because the Codex session ${CODEX_THREAD} asked it`
+          ]
+      expect(launched[0].firstPrompt).toMatch(
+        new RegExp(
+          `^${claudeCaller}[^\\n]*«先把侧栏修好»[^\\n]* koloft session send me-session "<your result>"\\n\\nFix the sidebar\\.$`
+        )
+      )
+      expect(launched[1].firstPrompt).toBe('Fix the sidebar.')
+      expect(launched[1].role).toMatch(
+        new RegExp(
+          `^${codexCaller}[^\\n]*«先把侧栏修好»[^\\n]* koloft session send ${CODEX_THREAD} "<your result>"$`
+        )
+      )
+      expect(launched.map((l) => l.ownerWords)).toEqual(['先把侧栏修好', '先把侧栏修好'])
+    }
+  )
+
+  it('--workspace starts the sibling in another sidebar workspace, found by full path or folder name', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    for (const ref of [OTHER_WS, 'app'])
+      expect(
+        (await verb(['new', ...PICKED, '--workspace', ref, '--', 'go'], from('me'))).exit
+      ).toBe(0)
+    expect(launched.map((l) => l.cwd)).toEqual([OTHER_WS, WS])
+  })
+
+  it('a Codex caller starting one in another workspace is told how to list that workspace', async () => {
+    const { verb } = harness([session('me', 'codex', { nativeSessionId: CODEX_THREAD })])
+    const reply = await verb(['new', ...PICKED, '--workspace', OTHER_WS, '--', 'go'], from('me'))
+    expect(reply.text).toContain(`koloft session list --workspace "${OTHER_WS}"`)
+  })
+
+  it('--workspace starts a Claude sibling in a remote workspace, found by its folder name, its machine:path or its ssh key, and the caller is told its tab id and koloft session send, since SendMessage reaches no session on another machine', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    for (const ref of ['api', 'box:/srv/api', 'ssh://box/srv/api']) {
+      const reply = await verb(['new', ...PICKED, '--workspace', ref, '--', 'go'], from('me'))
+      expect(reply.exit).toBe(0)
+      expect(reply.text).toContain('koloft session send new-tab')
+      expect(reply.text).not.toContain('SendMessage')
+    }
+    expect(launched.map((l) => [l.kind, l.cwd])).toEqual(
+      Array(3).fill(['claude', 'ssh://box/srv/api'])
+    )
+    expect(launched[0].firstPrompt).toContain('koloft session send me-session')
+  })
+
+  it('--workspace starts a Codex or Antigravity sibling in a remote workspace too, reached by its tab id', async () => {
+    const REMOTE = 'ssh://box/srv/api'
+    const { verb, launched } = harness([session('me', 'claude')])
+    for (const backend of ['codex', 'agy']) {
+      const reply = await verb(
+        ['new', ...PICKED, '--backend', backend, '--workspace', REMOTE, '--', 'go'],
+        from('me')
+      )
+      expect(reply.exit).toBe(0)
+      expect(reply.text).toContain('koloft session send new-tab')
+    }
+    expect(launched.map((l) => [l.kind, l.cwd])).toEqual([
+      ['codex', REMOTE],
+      ['agy', REMOTE]
+    ])
+  })
+
+  it('--workspace refuses, starting nothing, a name not in the sidebar (listing what is), a name two workspaces share and a missing folder', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    const unknown = await verb(['new', ...PICKED, '--workspace', 'nope', '--', 'go'], from('me'))
+    expect(unknown.exit).not.toBe(0)
+    expect(unknown.text).toContain(`  ${OTHER_WS}\n`)
+    expect(unknown.text).toContain('  box:/srv/api')
+    const shared = await verb(['new', ...PICKED, '--workspace', 'site', '--', 'go'], from('me'))
+    expect(shared.exit).not.toBe(0)
+    expect(shared.text).toContain('/old/site')
+    const missing = await verb(['new', ...PICKED, '--workspace', 'gone', '--', 'go'], from('me'))
+    expect(missing.exit).not.toBe(0)
+    expect(missing.text).toContain('missing')
+    expect(launched).toEqual([])
+  })
+
+  it('a Codex or Antigravity sibling takes its --name, or a title made from its task, in a local workspace and in a remote one alike', async () => {
+    const REMOTE = 'ssh://box/srv/api'
+    const { verb, launched } = harness([
+      session('cx', 'codex', { nativeSessionId: CODEX_THREAD }),
+      session('ag', 'agy'),
+      session('far', 'agy', { host: 'ssh', cwd: REMOTE, treeRoot: REMOTE })
+    ])
+    expect((await verb(['new', ...PICKED, '--name', 'x', '--', 'go'], from('cx'))).exit).toBe(0)
+    expect((await verb(['new', ...PICKED, '--', 'Look around.'], from('ag'))).exit).toBe(0)
+    expect((await verb(['new', ...PICKED, '--name', 'y', '--', 'go'], from('far'))).exit).toBe(0)
+    expect((await verb(['new', ...PICKED, '--', 'Read the logs.'], from('far'))).exit).toBe(0)
+    expect(launched.map((l) => [l.kind, l.cwd, l.name])).toEqual([
+      ['codex', expect.any(String), 'x'],
+      ['agy', expect.any(String), 'Look around.'],
+      ['agy', REMOTE, 'y'],
+      ['agy', REMOTE, 'Read the logs.']
+    ])
+  })
+})
+
+describe('koloft session send', () => {
+  const sessions = (): SessionInfo[] => [
+    session('me', 'codex', { nativeSessionId: CODEX_THREAD }),
+    session('cx', 'codex', { nativeSessionId: OTHER_THREAD, title: 'Test runner' }),
+    session('cc', 'claude', { title: 'Planner' })
+  ]
+
+  it('queues the message, marked with who sent it, on the Codex session found by id, tab id or title, a title with spaces quoted or not', async () => {
+    const { verb, queued } = harness(sessions())
+    for (const ref of [[OTHER_THREAD], ['cx'], ['Test runner'], ['Test', 'runner']])
+      expect((await verb(['send', ...ref, 'What', 'did you find?'], from('me'))).exit).toBe(0)
+    expect(queued.map((q) => [q.tabId, q.text])).toEqual(
+      Array(4).fill([
+        'cx',
+        expect.stringMatching(/^\(From the session "me title".*\) What did you find\?$/)
+      ])
+    )
+  })
+
+  it('the sender waits on another session while the one it wrote to works, until that one ends its turn or closes', async () => {
+    const all = sessions()
+    const cx = all.find((s) => s.tabId === 'cx')!
+    cx.status = 'working'
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const { verb, turnEnded, waitsOnAnother } = harness(all)
+    expect(waitsOnAnother(me)).toBe(false)
+    expect((await verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    expect(waitsOnAnother(me)).toBe(true)
+    cx.alive = false
+    expect(waitsOnAnother(me)).toBe(false)
+    cx.alive = true
+    turnEnded('cx', 'Earlier turn.', undefined, { endedAfterTheNextBegan: true })
+    expect(waitsOnAnother(me)).toBe(true)
+    turnEnded('cx', 'All green.')
+    expect(waitsOnAnother(me)).toBe(false)
+  })
+
+  it('the sender still waits on the session it wrote to after that session’s tab moves to a new id', async () => {
+    const all = sessions()
+    const cx = all.find((s) => s.tabId === 'cx')!
+    cx.status = 'working'
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const { verb, waitsOnAnother, moveTab } = harness(all)
+    expect((await verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    cx.tabId = 'cx-moved'
+    moveTab('cx', 'cx-moved')
+    expect(waitsOnAnother(me)).toBe(true)
+  })
+
+  it('the sender stops waiting once the target stops without a normal turn end, or sleeps and wakes on a new tab id, even when the target later works on something else', async () => {
+    const all = sessions()
+    const cx = all.find((s) => s.tabId === 'cx')!
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const h = harness(all)
+    cx.status = 'working'
+    expect((await h.verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    expect(h.waitsOnAnother(me)).toBe(true)
+
+    cx.status = 'waiting'
+    h.turnStopped('cx')
+    cx.status = 'working'
+    expect(h.waitsOnAnother(me)).toBe(false)
+
+    expect((await h.verb(['send', 'cx', 'Run', 'again'], from('me'))).exit).toBe(0)
+    expect(h.waitsOnAnother(me)).toBe(true)
+    cx.alive = false
+    h.stopWaiting('cx')
+    cx.tabId = 'cx-woken'
+    h.moveTab('cx', 'cx-woken')
+    cx.alive = true
+    cx.status = 'working'
+    expect(h.waitsOnAnother(me)).toBe(false)
+  })
+
+  it('stopping or sleeping clears waiting without losing reply delivery, queued turns, Inbox listeners, or the guard against double-reporting a helper', async () => {
+    const all = [
+      session('butler', 'claude', {
+        sessionId: 'cond-id',
+        title: 'Butler',
+        cwd: '/conductors/global'
+      }),
+      session('fix', 'claude', { sessionId: 'fix-id', title: 'fix-login', status: 'working' }),
+      session('cx', 'codex', {
+        sessionId: `codex:local:${CODEX_THREAD}`,
+        nativeSessionId: CODEX_THREAD,
+        title: 'docs-links',
+        status: 'working'
+      }),
+      session('new-tab', 'claude', {
+        sessionId: 'new-id',
+        title: 'helper',
+        status: 'working'
+      })
+    ]
+    const h = harness(all, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'cond-id',
+          name: 'Butler',
+          backend: 'claude',
+          remote: false,
+          tabId: 'butler',
+          overseer: true,
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('fix-id', { title: 'fix-login', running: true }),
+            row(`codex:local:${CODEX_THREAD}`, {
+              backendId: 'codex',
+              nativeSessionId: CODEX_THREAD,
+              title: 'docs-links',
+              running: true
+            }),
+            row('new-id', { title: 'helper', running: true })
+          ]
+        ]
+      ])
+    })
+    const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+
+    await h.verb(['send', 'fix-login', 'first task'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.turnStopped('fix')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.owesItsReply('fix')).toBe(true)
+    expect(h.turnEnded('fix', 'Done normally.')).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(1))
+
+    await h.verb(['send', CODEX_THREAD, 'first queued'], from('butler'))
+    await h.verb(['send', CODEX_THREAD, 'second queued'], from('butler'))
+    h.turnStopped('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    expect(h.turnEnded('cx', 'Result of earlier turn.', ownerSays('first queued'))).toBe(false)
+    h.turnStopped('cx')
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    expect(h.turnEnded('cx', 'Result of second queued.', ownerSays('second queued'))).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(2))
+
+    await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'help'], from('butler'))
+    h.startedSessions.bound('new-tab', 'new-id')
+    h.sentItself('butler', 'new-id')
+    h.turnStopped('new-tab')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Closing words after SendMessage.')).toBe(false)
+    expect(toButler()).toHaveLength(2)
+
+    await h.verb(['send', 'fix-login', 'before sleep'], from('butler'))
+    expect(h.waitsOnAnother('cond-id')).toBe(true)
+    h.stopWaiting('fix')
+    all[1].tabId = 'fix-woken'
+    h.moveTab('fix', 'fix-woken')
+    expect(h.waitsOnAnother('cond-id')).toBe(false)
+    expect(h.turnEnded('fix-woken', 'Helper reply after waking.')).toBe(true)
+    await vi.waitFor(() => expect(toButler()).toHaveLength(3))
+
+    const owed = new RepliesOwed()
+    owed.oweSession('t1', { owner: 'a' })
+    await expect(
+      owed.owing('t1', { owner: 'a' }, async () => {
+        owed.stopWaiting('t1')
+        throw new Error('send failed')
+      })
+    ).rejects.toThrow('send failed')
+    expect(owed.waitsOnSession('t1', 'a')).toBe(false)
+    expect(owed.owesSession('t1', 'a')).toBe(true)
+  })
+
+  it('points a Claude caller to SendMessage for a Claude target and sends nothing', async () => {
+    const { verb, lines } = harness([
+      ...sessions(),
+      session('cc2', 'claude', { title: 'Reviewer' })
+    ])
+    const reply = await verb(['send', 'Reviewer', 'hi'], from('cc'))
+    expect(reply.exit).not.toBe(0)
+    expect(reply.text).toContain('SendMessage')
+    expect(lines).toEqual([])
+  })
+
+  it('leaves to its own tool only a pair of sessions of the same agent on one machine: of every pair of agents on one machine or two, only Claude to Claude on one machine is sent away from koloft session send', () => {
+    const machines = [undefined, { host: 'box' }]
+    const sentAway = SESSION_BACKENDS.flatMap((caller) =>
+      SESSION_BACKENDS.flatMap((target) =>
+        machines.flatMap((callerOn) =>
+          machines.flatMap((targetOn) => {
+            const from = session('me', caller, { remote: callerOn })
+            const to = session('to', target, { title: 'Target', remote: targetOn })
+            const found = findSiblingTarget([from, to], 'Target', from)
+            const where = `${callerOn?.host ?? 'mac'} to ${targetOn?.host ?? 'mac'}`
+            return found.ok ? [] : [`${caller} to ${target}, ${where}`]
+          })
+        )
+      )
+    )
+    expect(sentAway).toEqual(['claude to claude, mac to mac', 'claude to claude, box to box'])
+  })
+
+  it('a Claude session reaches a Claude session on another machine with koloft session send, on that one’s message line there, and that one reaches it back on its own, since SendMessage reaches no session on another machine', async () => {
+    const REMOTE = 'ssh://box/srv/api'
+    const { verb, lines, pressed } = harness([
+      ...sessions(),
+      session('far', 'claude', {
+        title: 'Far planner',
+        host: 'ssh',
+        remote: { host: 'box' },
+        cwd: REMOTE,
+        treeRoot: REMOTE
+      })
+    ])
+    const listed = await verb(['list', '--workspace', REMOTE], from('cc'))
+    expect(listed.text).toContain('Far planner · Claude · idle · id: far-session')
+    expect((await verb(['send', 'Far planner', 'hi'], from('cc'))).exit).toBe(0)
+    expect((await verb(['send', 'Planner', 'Done'], from('far'))).exit).toBe(0)
+    expect(pressed).toEqual([])
+    expect(lines.map((l) => l.tabId)).toEqual(['far', 'cc'])
+  })
+
+  it('a Codex session reaches an open Claude session on its message line, marked with who sent it, and the Claude session answers it with koloft session send', async () => {
+    const { verb, lines, queued } = harness(sessions())
+    expect((await verb(['send', 'Planner', 'Lint', 'it'], from('me'))).exit).toBe(0)
+    expect(lines.map((l) => l.tabId)).toEqual(['cc'])
+    expect(lines[0].line).toContain('from-mode=')
+    expect(lines[0].line).toContain(
+      `(From the session \\"me title\\", id ${CODEX_THREAD}:) Lint it`
+    )
+    expect((await verb(['send', CODEX_THREAD, 'Done'], from('cc'))).exit).toBe(0)
+    expect(queued.map((q) => q.tabId)).toEqual(['me'])
+  })
+
+  it.each(
+    (['codex', 'agy'] as const).flatMap((caller) => [
+      { caller, machine: 'this Mac', cwd: WS, remote: undefined },
+      { caller, machine: 'another machine', cwd: 'ssh://box/srv/api', remote: { host: 'box' } }
+    ])
+  )(
+    'a $caller session on $machine tells apart two same-named Claude sessions there by the ids koloft session list gives them, since it has no SendMessage to reach them by',
+    async ({ caller, cwd, remote }) => {
+      const there = { cwd, treeRoot: cwd, remote }
+      const { verb, lines } = harness([
+        session('me', caller, there),
+        session('a', 'claude', { ...there, title: 'Nightly check' }),
+        session('b', 'claude', { ...there, title: 'Nightly check' })
+      ])
+      const me = { tabId: 'me', cwd }
+      expect((await verb(['list'], me)).text.split('\n').slice(1)).toEqual([
+        'Nightly check · Claude · idle · id: a-session',
+        'Nightly check · Claude · idle · id: b-session'
+      ])
+      expect((await verb(['send', 'Nightly check', 'hi'], me)).text).toContain(
+        '2 sessions are named "Nightly check"'
+      )
+      expect((await verb(['send', 'b-session', 'hi'], me)).exit).toBe(0)
+      expect(lines.map((l) => l.tabId)).toEqual(['b'])
+    }
+  )
+
+  it('a Claude or Codex child reports to the session that started it by its id or name, starting it again first if it is closed or asleep, marked with who sent it', async () => {
+    const PARENT_KEY = `codex:local:${OTHER_THREAD}`
+    const { verb, lines, queued, resumed, startedSessions } = harness(
+      [
+        session('kid', 'claude', { sessionId: 'kid-id', title: 'Fix docs' }),
+        session('cxkid', 'codex', { sessionId: CODEX_THREAD, title: 'Check docs' })
+      ],
+      {},
+      [],
+      {
+        sidebar: sidebar([
+          [
+            WS,
+            [
+              row('planner-id', { title: 'Planner' }),
+              row(PARENT_KEY, { backendId: 'codex', nativeSessionId: OTHER_THREAD }),
+              row('other-id', { title: 'Other' })
+            ]
+          ]
+        ])
+      }
+    )
+    startedSessions.started('kid', 'planner-id')
+    startedSessions.bound('kid', 'kid-id')
+    startedSessions.started('cxkid', PARENT_KEY)
+    startedSessions.bound('cxkid', CODEX_THREAD)
+
+    for (const ref of ['planner-id', 'Planner'])
+      expect((await verb(['send', ref, 'done'], from('kid'))).text).toMatch(/Will deliver/)
+    expect((await verb(['send', OTHER_THREAD, 'checked'], from('cxkid'))).exit).toBe(0)
+
+    await vi.waitFor(() => expect([...new Set(resumed)]).toEqual(['planner-id', PARENT_KEY]))
+    const line = (id: string): string | null =>
+      crossSessionLine('prompting', '(From the session "Fix docs", id kid-id:) done', id)
+    await vi.waitFor(() =>
+      expect(lines).toEqual([
+        { tabId: 'planner-id-tab', line: line('koloft-session-1') },
+        { tabId: 'planner-id-tab', line: line('koloft-session-2') }
+      ])
+    )
+    await vi.waitFor(() =>
+      expect(queued.map((q) => [q.tabId, q.text])).toEqual([
+        [`${PARENT_KEY}-tab`, `(From the session "Check docs", id ${CODEX_THREAD}:) checked`]
+      ])
+    )
+  })
+
+  it('the turns of a child are its open starter’s to ask the owner about, from the first on and the ones the child starts by itself too, and Koloft hands the starter each reply the child did not report, or a line saying it said nothing; once the owner sends the child words of their own its turns are the child’s own, until the starter speaks to it or it reports to the starter again; and so is every turn once the starter is closed', async () => {
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    const handedTo = (): string[] => h.lines.map((l) => `${l.tabId}: ${l.line}`)
+
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    expect(h.turnEnded('new-tab', 'Found it. Merge it?')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(1))
+
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    expect(h.turnEnded('new-tab', 'My background check is done.')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(2))
+    expect(handedTo()[1]).toContain('My background check is done.')
+    expect(h.turnEnded('new-tab', ' ')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(3))
+    expect(handedTo()[2]).toContain('(It ended its turn without a reply.)')
+
+    expect(
+      h.turnEnded('new-tab', 'Looking into it first.', undefined, {
+        cutShort: 'failed',
+        error: 'Error 500: internal'
+      })
+    ).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(4))
+    expect(handedTo()[3]).toContain('Looking into it first.\\n\\nTurn failed: Error 500: internal')
+
+    h.ownerTookOver('new-tab')
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    expect(h.turnEnded('new-tab', 'An answer to what the owner typed here.')).toBe(false)
+
+    h.messaged('new-tab', 'me-session')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    h.sentItself('me', 'new-tab-session')
+    expect(h.turnEnded('new-tab', 'I told my starter myself.')).toBe(false)
+    expect(h.turnEnded('new-tab', 'This one I did not report.')).toBe(true)
+    await vi.waitFor(() => expect(handedTo()).toHaveLength(5))
+
+    h.ownerTookOver('new-tab')
+    h.sentItself('me', 'new-tab-session')
+    expect(h.turnIsItsStarters('new-tab')).toBe(true)
+    all[0].alive = false
+    expect(h.turnIsItsStarters('new-tab')).toBe(false)
+    expect(h.turnEnded('new-tab', 'Nobody is left to ask for me.')).toBe(false)
+    expect(handedTo()).toHaveLength(5)
+  })
+
+  it('a report a child queued for a busy starter stops Koloft handing the turn reply over too, across local and remote tabs and whether sent by session id or tab id, while a refused report or a queued report that fails before the turn ends still hands the reply over', async () => {
+    const childKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
+      { backend: 'claude' },
+      { backend: 'claude', remote: { host: 'box' } },
+      { backend: 'codex' },
+      { backend: 'codex', remote: { host: 'box' } },
+      { backend: 'agy' },
+      { backend: 'agy', remote: { host: 'box' } }
+    ]
+    for (const starterRemote of [undefined, { host: 'box' }]) {
+      const ws = starterRemote ? 'ssh://box/work/app' : WS
+      for (const childKind of childKinds) {
+        let releaseStarter!: () => void
+        const starterReady = new Promise<boolean>((resolve) => {
+          releaseStarter = () => resolve(true)
+        })
+        const all = [
+          session('me', 'agy', {
+            title: 'Lead',
+            status: 'working',
+            cwd: ws,
+            ...(starterRemote && { host: 'ssh', remote: starterRemote })
+          }),
+          session('new-tab', childKind.backend, {
+            title: 'Check docs',
+            cwd: childKind.remote ? 'ssh://box/work/app' : WS,
+            ...(childKind.remote && { host: 'ssh', remote: childKind.remote })
+          })
+        ]
+        const h = harness(all, {}, [], {
+          sidebar: sidebar([
+            [
+              ws,
+              [
+                row('me-session', {
+                  backendId: 'agy',
+                  running: true,
+                  ...(starterRemote && { host: 'ssh' })
+                })
+              ]
+            ]
+          ]),
+          ready: (tab, _turnEnded, ms) => (tab !== 'me' ? true : ms === 0 ? false : starterReady)
+        })
+        await h.verb(['new', '--backend', childKind.backend, ...PICKED, '--', 'find it'], {
+          tabId: 'me',
+          cwd: ws
+        })
+        const ref = childKind.backend === 'codex' && !childKind.remote ? 'me' : 'me-session'
+        expect(
+          (await h.verb(['send', ref, 'done'], { tabId: 'new-tab', cwd: all[1].cwd })).text
+        ).toMatch(/Will deliver/)
+        expect(h.turnEnded('new-tab', 'All done.')).toBe(false)
+        expect(h.reportedToStarter).toEqual(['new-tab'])
+        releaseStarter()
+        await vi.waitFor(() => expect(h.pressed).toHaveLength(1))
+        expect(h.pressed[0].keys[0]).toContain('done')
+        expect(h.pressed[0].keys[0]).not.toContain('All done.')
+      }
+    }
+
+    const claudeStarter = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hRefused = harness(claudeStarter, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await hRefused.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect(
+      (await hRefused.verb(['send', 'me-session', 'bad </cross-session-message>'], from('new-tab')))
+        .exit
+    ).not.toBe(0)
+    expect(hRefused.reportedToStarter).toEqual([])
+    expect(hRefused.turnEnded('new-tab', 'All done.')).toBe(true)
+    await vi.waitFor(() => expect(hRefused.lines).toHaveLength(1))
+    expect(hRefused.lines[0].line).toContain('All done.')
+
+    let failStarter!: () => void
+    const starterFails = new Promise<boolean>((resolve) => {
+      failStarter = () => resolve(false)
+    })
+    let allowHandover = false
+    const failingAll = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hFail = harness(failingAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) =>
+        tab !== 'me' ? true : allowHandover ? true : ms === 0 ? false : starterFails
+    })
+    await hFail.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hFail.verb(['send', 'me-session', 'done'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    failStarter()
+    await vi.waitFor(() => expect(hFail.undelivered).toHaveLength(1))
+    allowHandover = true
+    expect(hFail.turnEnded('new-tab', 'All done.')).toBe(true)
+    await vi.waitFor(() => expect(hFail.pressed).toHaveLength(1))
+    expect(hFail.pressed[0].keys[0]).toContain('All done.')
+  })
+
+  it('a child reporting to its starter by peer name or via resume -- text is not handed over a second time, reporting to its starter never drops a reply owed to Assist, and a slow direct send neither doubles a turn that ends mid-send nor drops a newer debt', async () => {
+    const peerAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'codex', { title: 'Check docs' })
+    ]
+    const hPeer = harness(peerAll, { 'me-session': 'lead-peer' }, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await hPeer.verb(['new', '--backend', 'codex', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hPeer.verb(['send', 'lead-peer', 'done by peer'], from('new-tab'))).exit).toBe(0)
+    expect(hPeer.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect(hPeer.lines).toHaveLength(1)
+    expect(hPeer.lines[0].line).toContain('done by peer')
+
+    const resumeRow = row('me-session', { running: true })
+    const resumeAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hResume = harness(resumeAll, {}, [], {
+      sidebar: sidebar([[WS, [resumeRow]]]),
+      ready: (tab) => {
+        if (tab === 'me-session-tab') {
+          resumeAll[0] = { ...resumeAll[0], tabId: 'me-session-tab', alive: true }
+          resumeRow.running = true
+        }
+        return true
+      }
+    })
+    await hResume.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    resumeAll[0] = { ...resumeAll[0], alive: false }
+    resumeRow.running = false
+    expect(
+      (await hResume.verb(['resume', 'me-session', '--', 'done via resume'], from('new-tab'))).exit
+    ).toBe(0)
+    await vi.waitFor(() => expect(resumeAll[0].alive).toBe(true))
+    expect(hResume.turnEnded('new-tab', 'All done.')).toBe(false)
+    await vi.waitFor(() => expect(hResume.lines).toHaveLength(1))
+    expect(hResume.lines[0].line).toContain('done via resume')
+
+    const debtAll = [
+      session('butler', 'claude', { sessionId: 'cond-id', title: 'Alfred', cwd: BUTLER_FOLDER }),
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'codex', { title: 'Check docs' })
+    ]
+    const hDebt = harness(debtAll, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'claude',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('me-session', { running: true }),
+            row('new-tab-session', { backendId: 'codex', running: true })
+          ]
+        ]
+      ])
+    })
+    await hDebt.verb(['new', '--backend', 'codex', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hDebt.verb(['send', 'new-tab-session', 'status?'], from('butler'))).exit).toBe(0)
+    expect((await hDebt.verb(['send', 'me', 'progress'], from('new-tab'))).exit).toBe(0)
+    expect(hDebt.turnEnded('new-tab', 'Answer for Alfred.', ownerSays('status?'))).toBe(true)
+    await vi.waitFor(() => expect(hDebt.lines.filter((l) => l.tabId === 'butler')).toHaveLength(1))
+    expect(hDebt.lines.filter((l) => l.tabId === 'butler')[0].line).toContain('Answer for Alfred.')
+
+    let finishDirect!: () => void
+    const directSend = new Promise<boolean>((resolve) => {
+      finishDirect = () => resolve(true)
+    })
+    const slowAll = [
+      session('butler', 'claude', { sessionId: 'cond-id', title: 'Alfred', cwd: BUTLER_FOLDER }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hSlow = harness(slowAll, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'agy',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([[WS, [row('new-tab-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) => (tab === 'butler' && ms > 0 ? directSend : true)
+    })
+    await hSlow.verb(['new', '--workspace', WS, '--backend', 'agy', ...PICKED, '--', 'find it'], {
+      tabId: 'butler',
+      cwd: BUTLER_FOLDER
+    })
+    const sending = hSlow.verb(['send', 'cond-id', 'done'], from('new-tab'))
+    await Promise.resolve()
+    expect(hSlow.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect((await hSlow.verb(['send', 'new-tab-session', 'follow-up'], from('butler'))).exit).toBe(
+      0
+    )
+    finishDirect()
+    expect((await sending).exit).toBe(0)
+    expect(hSlow.turnEnded('new-tab', 'Follow-up answer.', ownerSays('follow-up'))).toBe(true)
+    const toButler = (): string[] =>
+      hSlow.pressed.filter((p) => p.tabId === 'butler').map((p) => p.keys[0])
+    await vi.waitFor(() => expect(toButler()).toHaveLength(2))
+    expect(toButler()).toEqual([
+      expect.stringContaining('done'),
+      expect.stringContaining('Follow-up answer.')
+    ])
+  })
+
+  it('edge cases of report tracking: a starter that ran /clear does not wake its old session, a late failed report does not hijack a later owner turn, a second failed send does not undo a first report or starterSpoke, and session answer does not count as a report', async () => {
+    const clearedRow = row('me-session', { running: false })
+    const clearAll = [
+      session('me', 'claude', { sessionId: 'me-session', title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hClear = harness(clearAll, {}, [], {
+      sidebar: sidebar([[WS, [clearedRow, row('me-cleared', { running: true })]]])
+    })
+    hClear.startedSessions.bound('me', 'me-session')
+    await hClear.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    hClear.startedSessions.bound('new-tab', 'new-tab-session')
+    clearAll[0] = session('me', 'claude', { sessionId: 'me-cleared', title: 'Lead' })
+    hClear.startedSessions.bound('me', 'me-cleared')
+    expect((await hClear.verb(['send', 'me-cleared', 'done'], from('new-tab'))).exit).toBe(0)
+    expect(hClear.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect(hClear.resumed).toEqual([])
+
+    let failLate!: () => void
+    const lateFail = new Promise<boolean>((resolve) => {
+      failLate = () => resolve(false)
+    })
+    const lateAll = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hLate = harness(lateAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) => (tab !== 'me' ? true : ms === 0 ? false : lateFail)
+    })
+    await hLate.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hLate.verb(['send', 'me-session', 'done'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    expect(hLate.turnEnded('new-tab', 'All done.')).toBe(false)
+    hLate.ownerTookOver('new-tab')
+    failLate()
+    await vi.waitFor(() => expect(hLate.undelivered).toHaveLength(1))
+    expect(hLate.turnEnded('new-tab', 'Private owner answer.')).toBe(false)
+    expect(hLate.pressed).toEqual([])
+
+    const unreachableAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const unreachableList: string[] = []
+    const hTwo = harness(unreachableAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]]),
+      unreachable: unreachableList
+    })
+    await hTwo.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect((await hTwo.verb(['send', 'me-session', 'first'], from('new-tab'))).exit).toBe(0)
+    unreachableList.push('me')
+    await expect(hTwo.verb(['send', 'me-session', 'second'], from('new-tab'))).rejects.toThrow()
+    unreachableList.length = 0
+    expect(hTwo.turnEnded('new-tab', 'All done.')).toBe(false)
+    expect(hTwo.lines).toHaveLength(1)
+
+    let failAfterSpoke!: () => void
+    const spokeFail = new Promise<boolean>((resolve) => {
+      failAfterSpoke = () => resolve(false)
+    })
+    let allowSpokeHandover = false
+    const spokeAll = [
+      session('me', 'agy', { title: 'Lead', status: 'working' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hSpoke = harness(spokeAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+      ready: (tab, _turnEnded, ms) =>
+        tab !== 'me' ? true : allowSpokeHandover ? true : ms === 0 ? false : spokeFail
+    })
+    await hSpoke.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    hSpoke.ownerTookOver('new-tab')
+    expect((await hSpoke.verb(['send', 'me-session', 'note'], from('new-tab'))).text).toMatch(
+      /Will deliver/
+    )
+    hSpoke.messaged('new-tab', 'me-session')
+    failAfterSpoke()
+    await vi.waitFor(() => expect(hSpoke.undelivered).toHaveLength(1))
+    allowSpokeHandover = true
+    expect(hSpoke.turnEnded('new-tab', 'Reply to starter message.')).toBe(true)
+
+    const ansAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'agy', { title: 'Check docs' })
+    ]
+    const hAns = harness(ansAll, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]]),
+      answer: async (_tab, _reply, sayAsItsOwnMessage) => {
+        await sayAsItsOwnMessage('use the other branch')
+        return undefined
+      }
+    })
+    await hAns.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    expect(
+      (await hAns.verb(['answer', 'me-session', 'no, use the other branch'], from('new-tab'))).exit
+    ).toBe(0)
+    expect(hAns.turnEnded('new-tab', 'Finished my task.')).toBe(true)
+    await vi.waitFor(() => expect(hAns.lines).toHaveLength(2))
+    expect(hAns.lines[1].line).toContain('Finished my task.')
+  })
+
+  it('a report a child sends to a closed starter that wakes before the child’s turn ends is not handed over a second time, across local and remote Claude, Codex and Antigravity starters', async () => {
+    const starterKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
+      { backend: 'claude' },
+      { backend: 'claude', remote: { host: 'box' } },
+      { backend: 'codex' },
+      { backend: 'codex', remote: { host: 'box' } },
+      { backend: 'agy' },
+      { backend: 'agy', remote: { host: 'box' } }
+    ]
+    for (const kind of starterKinds) {
+      const ws = kind.remote ? 'ssh://box/work/app' : WS
+      const starterRow = row('me-session', {
+        backendId: kind.backend,
+        running: true,
+        ...(kind.remote && { host: 'ssh' })
+      })
+      const all = [
+        session('me', kind.backend, {
+          title: 'Lead',
+          cwd: ws,
+          ...(kind.remote && { host: 'ssh', remote: kind.remote })
+        }),
+        session('new-tab', 'agy', { title: 'Check docs', cwd: ws })
+      ]
+      const h = harness(all, {}, [], {
+        sidebar: sidebar([[ws, [starterRow]]]),
+        ready: (tab) => {
+          if (tab === 'me-session-tab') {
+            all[0] = { ...all[0], tabId: 'me-session-tab', alive: true }
+            starterRow.running = true
+          }
+          return true
+        }
+      })
+      await h.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], {
+        tabId: 'me',
+        cwd: ws
+      })
+      all[0] = { ...all[0], alive: false }
+      starterRow.running = false
+      expect(
+        (await h.verb(['send', 'me-session', 'done'], { tabId: 'new-tab', cwd: ws })).text
+      ).toMatch(/Will deliver/)
+      await vi.waitFor(() => expect(all[0].alive).toBe(true))
+      expect(h.turnEnded('new-tab', 'All done.')).toBe(false)
+      const delivered = (): string[] =>
+        kind.backend === 'claude'
+          ? h.lines.map((l) => l.line)
+          : kind.backend === 'codex'
+            ? h.queued.map((q) => q.text)
+            : h.pressed.map((p) => p.keys[0])
+      await vi.waitFor(() => expect(delivered()).toHaveLength(1))
+      expect(delivered()[0]).toContain('done')
+      expect(delivered()[0]).not.toContain('All done.')
+    }
+  })
+
+  it('hands a child session’s starter only the last spoken segment of the turn, keeps failed-turn error reasons, single-paragraph turns and empty-turn fallback, and leaves non-starter consumers with the full turn reply', async () => {
+    const childKinds: Array<{ backend: BackendId; remote?: { host: string } }> = [
+      { backend: 'claude' },
+      { backend: 'claude', remote: { host: 'box' } },
+      { backend: 'codex' },
+      { backend: 'codex', remote: { host: 'box' } },
+      { backend: 'agy' },
+      { backend: 'agy', remote: { host: 'box' } }
+    ]
+    for (const kind of childKinds) {
+      const ws = kind.remote ? 'ssh://box/work/app' : WS
+      const all = [
+        session('me', 'claude', { title: 'Lead', cwd: WS }),
+        session('new-tab', kind.backend, {
+          title: 'Check docs',
+          cwd: ws,
+          ...(kind.remote && { host: 'ssh', remote: kind.remote })
+        })
+      ]
+      const h = harness(all, {}, [], {
+        sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+      })
+      await h.verb(['new', '--backend', kind.backend, ...PICKED, '--', 'find it'], from('me'))
+      expect(
+        h.turnEnded(
+          'new-tab',
+          'Reading files...\n\nRunning tests...\n\nAll done.\n\nDetails.',
+          undefined,
+          {
+            lastReply: 'All done.\n\nDetails.'
+          }
+        )
+      ).toBe(true)
+      await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+      expect(h.lines[0].line).toContain('All done.\\n\\nDetails.')
+      expect(h.lines[0].line).not.toContain('Reading files...')
+      expect(h.lines[0].line).not.toContain('Running tests...')
+    }
+
+    const closedStarterRow = row('me-session', { running: true })
+    const closedAll = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const hClosed = harness(closedAll, {}, [], {
+      sidebar: sidebar([[WS, [closedStarterRow]]])
+    })
+    await hClosed.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    closedAll[0] = { ...closedAll[0], alive: false }
+    closedStarterRow.running = false
+    expect(
+      hClosed.turnEnded('new-tab', 'Working on it...\n\nFinal answer.', undefined, {
+        lastReply: 'Final answer.'
+      })
+    ).toBe(true)
+    await vi.waitFor(() => expect(hClosed.lines).toHaveLength(1))
+    expect(hClosed.lines[0].line).toContain('Final answer.')
+    expect(hClosed.lines[0].line).not.toContain('Working on it...')
+
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    expect(
+      h.turnEnded('new-tab', 'Single paragraph.', undefined, { lastReply: 'Single paragraph.' })
+    ).toBe(true)
+    expect(h.turnEnded('new-tab', 'Step 1.\n\nStep 2.', undefined, { lastReply: 'Step 2.' })).toBe(
+      true
+    )
+    expect(h.turnEnded('new-tab', '', undefined, { lastReply: '' })).toBe(true)
+    expect(
+      h.turnEnded('new-tab', 'Checking logs...\n\nHalfway there.', undefined, {
+        cutShort: 'failed',
+        error: 'Error 500: internal',
+        lastReply: 'Halfway there.'
+      })
+    ).toBe(true)
+    expect(
+      h.turnEnded('new-tab', 'Checking logs...\n\nAPI Error: 429', undefined, {
+        cutShort: 'failed',
+        error: 'API Error: 429',
+        lastReply: 'API Error: 429'
+      })
+    ).toBe(true)
+    expect(
+      h.turnEnded('new-tab', '', undefined, {
+        cutShort: 'failed',
+        error: 'Error 503',
+        lastReply: ''
+      })
+    ).toBe(true)
+    await vi.waitFor(() => expect(h.lines).toHaveLength(6))
+    expect(h.lines[0].line).toContain('Single paragraph.')
+    expect(h.lines[1].line).toContain('Step 2.')
+    expect(h.lines[1].line).not.toContain('Step 1.')
+    expect(h.lines[2].line).toContain('(It ended its turn without a reply.)')
+    expect(h.lines[3].line).toContain('Halfway there.\\n\\nTurn failed: Error 500: internal')
+    expect(h.lines[3].line).not.toContain('Checking logs...')
+    expect(h.lines[4].line).toContain('Turn failed: API Error: 429')
+    expect(h.lines[4].line).not.toContain('Checking logs...')
+    expect(h.lines[5].line).toContain('Turn failed: Error 503')
+
+    const butlerAll = [
+      session('butler', 'claude', { sessionId: 'cond-id', title: 'Alfred', cwd: BUTLER_FOLDER }),
+      session('other', 'claude', { title: 'Unrelated' }),
+      session('new-tab', 'claude', { title: 'Helper', cwd: BUTLER_FOLDER })
+    ]
+    const hButler = harness(butlerAll, {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'claude',
+          remote: false,
+          overseer: true,
+          tabId: 'butler',
+          open: async () => 'butler'
+        }
+      },
+      sidebar: sidebar([[WS, [row('other-session', { running: true })]]])
+    })
+    await hButler.startHelper(butlerAll[0], {
+      prompt: 'Check status',
+      name: 'Helper',
+      ownerWords: 'Check status',
+      backend: 'claude'
+    })
+    expect(
+      hButler.turnEnded('new-tab', 'Looking...\n\nHelper done.', undefined, {
+        lastReply: 'Helper done.'
+      })
+    ).toBe(true)
+    expect((await hButler.verb(['send', 'other-session', 'update?'], from('butler'))).exit).toBe(0)
+    expect(
+      hButler.turnEnded('other', 'Checking...\n\nFull unrelated reply.', ownerSays('update?'), {
+        lastReply: 'Full unrelated reply.'
+      })
+    ).toBe(true)
+    await vi.waitFor(() =>
+      expect(hButler.lines.filter((l) => l.tabId === 'butler')).toHaveLength(2)
+    )
+    const toButler = hButler.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
+    expect(toButler[0]).toContain('Helper done.')
+    expect(toButler[0]).not.toContain('Looking...')
+    expect(toButler[1]).toContain('Checking...\\n\\nFull unrelated reply.')
+  })
+
+  it('reporting to an open starter marks the child as having reported whether sent via koloft session send or SendMessage, while sending to another session or failing validation does not', async () => {
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('other', 'codex', { title: 'Other' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            row('me-session', { running: true }),
+            row('other-session', { backendId: 'codex', running: true })
+          ]
+        ]
+      ])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+
+    expect((await h.verb(['send', 'other-session', 'hi'], from('new-tab'))).exit).toBe(0)
+    expect((await h.verb(['send', 'me-session'], from('new-tab'))).exit).not.toBe(0)
+    h.sentItself('other', 'new-tab-session')
+    expect(h.reportedToStarter).toEqual([])
+
+    expect((await h.verb(['send', 'me-session', 'result'], from('new-tab'))).exit).toBe(0)
+    expect(h.reportedToStarter).toEqual(['new-tab'])
+
+    h.reportedToStarter.length = 0
+    h.sentItself('me', 'new-tab-session')
+    expect(h.reportedToStarter).toEqual(['new-tab'])
+
+    const codexChild = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'codex', { title: 'Check docs' })
+    ]
+    const h2 = harness(codexChild, {}, [], {
+      sidebar: sidebar([[WS, [row('me-session', { running: true })]]])
+    })
+    await h2.verb(['new', '--backend', 'codex', ...PICKED, '--', 'find it'], from('me'))
+    expect((await h2.verb(['send', 'me', 'by-tab'], from('new-tab'))).exit).toBe(0)
+    expect(h2.reportedToStarter).toEqual(['new-tab'])
+  })
+
+  it('a child that ends its first turn without reporting has its reply handed by Koloft to the Codex or Claude session that started it, so a parent never waits on a child that forgot; a turn the owner starts in it later is not handed on, and a child that reported itself is not repeated', async () => {
+    const h = harness(
+      [
+        session('me', 'codex', { nativeSessionId: CODEX_THREAD, title: 'Lead' }),
+        session('cc', 'claude', { title: 'Planner' }),
+        session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD, title: 'Check docs' })
+      ],
+      {},
+      [],
+      {
+        sidebar: sidebar([
+          [
+            WS,
+            [
+              row('me-session', { backendId: 'codex', running: true }),
+              row('cc-session', { running: true })
+            ]
+          ]
+        ])
+      }
+    )
+    const handed = `(From the session "Check docs", id ${OTHER_THREAD}:) Found it.`
+
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.turnEnded('new-tab', 'Found it.')
+    h.ownerTookOver('new-tab')
+    h.turnEnded('new-tab', 'A later turn.')
+    await vi.waitFor(() => expect(h.queued.map((q) => [q.tabId, q.text])).toEqual([['me', handed]]))
+
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('cc'))
+    h.turnEnded('new-tab', 'Found it.')
+    await vi.waitFor(() =>
+      expect(h.lines).toEqual([
+        { tabId: 'cc', line: crossSessionLine('prompting', handed, 'koloft-session-1') }
+      ])
+    )
+
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.startedSessions.bound('new-tab', 'new-tab-session')
+    await h.verb(['send', 'me-session', 'Found it myself.'], from('new-tab'))
+    h.turnEnded('new-tab', 'Found it myself, again.')
+    await vi.waitFor(() => expect(h.queued).toHaveLength(2))
+    expect(h.queued[1].text).toContain('Found it myself.')
+    expect(h.lines).toHaveLength(1)
+  })
+
+  it('reaches a Codex session open in another workspace, so a child started there can report back', async () => {
+    const { verb, queued } = harness([
+      session('me', 'codex', { nativeSessionId: CODEX_THREAD }),
+      session('kid', 'codex', { nativeSessionId: OTHER_THREAD, cwd: OTHER_WS })
+    ])
+    expect((await verb(['send', CODEX_THREAD, 'done'], from('kid'))).exit).toBe(0)
+    expect(queued.map((q) => [q.tabId, q.text])).toEqual([
+      ['me', expect.stringMatching(/^\(From the session .*\) done$/)]
+    ])
+  })
+
+  it('refuses a session that is not open anywhere, and a missing message', async () => {
+    const { verb, queued } = harness(sessions())
+    expect((await verb(['send', 'nobody', 'hi'], from('me'))).exit).not.toBe(0)
+    expect(await verb(['send', OTHER_THREAD], from('me'))).toMatchObject({ exit: EXIT_USAGE })
+    expect(queued).toEqual([])
+  })
+})
+
+describe('koloft session close', () => {
+  it('closes the calling session, Claude or Codex, when nothing would be lost', async () => {
+    const { verb, closed } = harness([
+      session('me', 'claude'),
+      session('cx', 'codex', { nativeSessionId: CODEX_THREAD })
+    ])
+    expect((await verb(['close'], from('me'))).exit).toBe(0)
+    expect((await verb(['close'], from('cx'))).exit).toBe(0)
+    expect(closed).toEqual(['me-session', 'cx-session'])
+  })
+
+  it('a close that fails is also told, as from Koloft, to the open session that started the closed one, whether the session closed itself or its starter closed it; a closed starter is not started again for it', async () => {
+    const h = harness(
+      [
+        session('me', 'claude', { title: 'Lead' }),
+        session('kid', 'claude', { sessionId: 'kid-id', title: 'Fix docs' }),
+        session('new-tab', 'claude', { title: 'Docs fixer' }),
+        session('orphan', 'claude', { sessionId: 'orphan-id', title: 'Left alone' })
+      ],
+      {},
+      [],
+      {
+        sidebar: sidebar([
+          [WS, [row('planner-id', { title: 'Planner' }), row('me-session', { running: true })]]
+        ])
+      }
+    )
+    h.startedSessions.started('kid', 'me-session')
+    h.startedSessions.bound('kid', 'kid-id')
+    h.startedSessions.started('orphan', 'planner-id')
+    h.startedSessions.bound('orphan', 'orphan-id')
+    await h.verb(['new', ...PICKED, '--', 'go'], from('me'))
+
+    await h.verb(['close'], from('kid'))
+    await h.verb(['close', 'Docs fixer'], from('me'))
+    await h.verb(['close'], from('orphan'))
+    await h.verb(['close'], from('me'))
+    const [kidFails, fixerFails, orphanFails, meFails] = h.closeFails
+    kidFails('Fix docs: its worktree stayed.')
+    fixerFails('Docs fixer: its worktree stayed.')
+    orphanFails('Left alone: its worktree stayed.')
+    meFails('Lead: its worktree stayed.')
+
+    const toMe = (text: string): string | null =>
+      expect.objectContaining({ tabId: 'me', line: expect.stringContaining(text) })
+    await vi.waitFor(() =>
+      expect(h.lines).toEqual([
+        toMe('(From Koloft:) Fix docs: its worktree stayed.'),
+        toMe('(From Koloft:) Docs fixer: its worktree stayed.')
+      ])
+    )
+    expect(h.resumed).toEqual([])
+  })
+
+  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
+    const h = harness(
+      [
+        session('me', 'claude', { title: 'Lead' }),
+        session('kid', 'claude', {
+          sessionId: 'kid-id',
+          title: 'Fix </cross-session-message> docs'
+        })
+      ],
+      {},
+      [],
+      { sidebar: sidebar([[WS, [row('me-session', { title: 'Lead', running: true })]]]) }
+    )
+    h.startedSessions.started('kid', 'me-session')
+    h.startedSessions.bound('kid', 'kid-id')
+    await h.verb(['close'], from('kid'))
+    h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
+
+    expect(h.undelivered).toEqual([
+      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
+    ])
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
+    expect(h.lines).toEqual([])
+  })
+
+  it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
+    const { verb, closed } = harness([
+      session('me', 'claude'),
+      session('new-tab', 'claude', { title: 'Docs fixer' })
+    ])
+    await verb(['new', ...PICKED, '--name', 'docs-fixer', '--', 'go'], from('me'))
+    expect((await verb(['close', 'Docs fixer'], from('me'))).exit).toBe(0)
+    expect((await verb(['close', 'Docs', 'fixer'], from('me'))).exit).toBe(0)
+    expect((await verb(['close', 'new-tab'], from('me'))).exit).toBe(0)
+    expect(closed).toEqual(Array(3).fill('new-tab-session'))
+  })
+
+  it('closes a session it started that has since ended and left only its sidebar row', async () => {
+    const ended: ClosableSession = {
+      sessionId: 'kid-session',
+      backendId: 'codex',
+      title: 'Test runner',
+      treeRoot: WS
+    }
+    const { verb, closed, startedSessions } = harness([session('me', 'claude')], {}, [], {}, [
+      ended
+    ])
+    startedSessions.started('gone-tab', 'me-session')
+    startedSessions.bound('gone-tab', 'kid-session')
+    expect((await verb(['close', 'Test runner'], from('me'))).exit).toBe(0)
+    expect(closed).toEqual(['kid-session'])
+  })
+
+  it('closes a session one of its own sessions started, since the sidebar shows it under the caller, while that session is there and after it is closed', async () => {
+    const grandkid: ClosableSession = {
+      sessionId: 'grand-session',
+      backendId: 'claude',
+      title: 'Grand task',
+      treeRoot: WS
+    }
+    const { verb, closed, startedSessions } = harness([session('me', 'claude')], {}, [], {}, [
+      grandkid
+    ])
+    startedSessions.started('kid-tab', 'me-session')
+    startedSessions.bound('kid-tab', 'kid-session')
+    startedSessions.started('grand-tab', 'kid-session')
+    startedSessions.bound('grand-tab', 'grand-session')
+    expect((await verb(['close', 'Grand task'], from('me'))).exit).toBe(0)
+    startedSessions.forget('kid-session')
+    expect((await verb(['close', 'grand-session'], from('me'))).exit).toBe(0)
+    expect(closed).toEqual(['grand-session', 'grand-session'])
+  })
+
+  it('closes a session it did not start, ended or still open, in any workspace, and closes nothing for a ref that names no session', async () => {
+    const someoneElses: ClosableSession = {
+      sessionId: 'cold-session',
+      backendId: 'claude',
+      title: 'Old run',
+      treeRoot: OTHER_WS
+    }
+    const { verb, closed } = harness(
+      [session('me', 'claude'), session('other', 'claude')],
+      {},
+      [],
+      {
+        sidebar: sidebar([
+          [WS, [row('other-session', { running: true })]],
+          [OTHER_WS, [row('cold-session', { title: 'Old run', cwd: OTHER_WS })]]
+        ])
+      },
+      [someoneElses]
+    )
+    for (const ref of ['other', ''])
+      expect((await verb(['close', ref], from('me'))).exit).not.toBe(0)
+    expect(closed).toEqual([])
+    expect((await verb(['close', 'Old run'], from('me'))).exit).toBe(0)
+    expect((await verb(['close', 'other title'], from('me'))).exit).toBe(0)
+    expect(closed).toEqual(['cold-session', 'other-session'])
+  })
+
+  it('closes, after it, the ended sessions it started and theirs (one in its own worktree goes with it), and names the ones it leaves: still open, or holding work closing would lose', async () => {
+    const ended = (id: string, title: string, treeRoot = `${WS}/.claude/worktrees/${id}`) => ({
+      sessionId: id,
+      backendId: 'codex' as const,
+      title,
+      treeRoot
+    })
+    const { verb, closed, startedSessions } = harness(
+      [session('me', 'claude'), session('busy-tab', 'agy', { title: 'Still working' })],
+      {},
+      [],
+      {
+        leftOf: {
+          'dirty-session': ['Changes not committed:\n?? draft.md'],
+          'same-tree-session': ['The session "me title" is still open.']
+        }
+      },
+      [
+        ended('done-session', 'Done helper'),
+        ended('grand-session', 'Its helper'),
+        ended('dirty-session', 'Dirty helper'),
+        ended('under-dirty-session', 'Under dirty'),
+        ended('same-tree-session', 'In my tree', WS)
+      ]
+    )
+    const child = (tab: string, sessionId: string, parent: string): void => {
+      startedSessions.started(tab, parent)
+      startedSessions.bound(tab, sessionId)
+    }
+    child('done-tab', 'done-session', 'me-session')
+    child('grand-tab', 'grand-session', 'done-session')
+    child('dirty-tab', 'dirty-session', 'me-session')
+    child('under-dirty-tab', 'under-dirty-session', 'dirty-session')
+    child('busy-tab', 'busy-tab-session', 'me-session')
+    child('same-tree-tab', 'same-tree-session', 'me-session')
+
+    const reply = await verb(['close'], from('me'))
+    expect(reply.exit).toBe(0)
+    expect(closed).toEqual(['me-session', 'done-session', 'same-tree-session', 'grand-session'])
+    expect(reply.text).toContain(
+      'Also closing the ended sessions it started: "Done helper", "In my tree", "Its helper".'
+    )
+    expect(reply.text).toContain('"Dirty helper":\nChanges not committed:\n?? draft.md')
+    expect(reply.text).toContain('Left these sessions it started open: "Still working".')
+    expect(reply.text).not.toContain('Under dirty')
+  })
+
+  it('answers within the shim’s reply limit when every worktree along its chain of started sessions is being deleted: one wait for the whole close, not one per level', async () => {
+    vi.useFakeTimers()
+    try {
+      const ended = (id: string) => ({
+        sessionId: id,
+        backendId: 'codex' as const,
+        title: id,
+        treeRoot: `${WS}/.claude/worktrees/${id}`
+      })
+      const h = harness([session('me', 'claude')], {}, [], { removalsNeverEnd: true }, [
+        ended('kid-session'),
+        ended('grand-session')
+      ])
+      h.startedSessions.started('kid-tab', 'me-session')
+      h.startedSessions.bound('kid-tab', 'kid-session')
+      h.startedSessions.started('grand-tab', 'kid-session')
+      h.startedSessions.bound('grand-tab', 'grand-session')
+      let answered = false
+      const reply = h.verb(['close'], from('me')).finally(() => (answered = true))
+      await vi.advanceTimersByTimeAsync(AGENT_SHIM_WAITS_MS - 1)
+      expect(answered).toBe(true)
+      expect((await reply).exit).toBe(0)
+      expect(h.closed).toEqual(['me-session', 'kid-session', 'grand-session'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('closes nothing and lists what is left when something is not committed or not pushed', async () => {
+    const left = ['Changes not committed:\n?? notes.md', 'Commits on no remote branch:\nabc123 wip']
+    const { verb, closed } = harness([session('me', 'claude')], {}, left)
+    const reply = await verb(['close'], from('me'))
+    expect(reply.exit).not.toBe(0)
+    expect(reply.text).toContain('nothing was closed')
+    for (const line of left) expect(reply.text).toContain(line)
+    expect(closed).toEqual([])
+  })
+})
+
+describe('the butler’s view of sessions: every workspace', () => {
+  const CODEX_KEY = `codex:local:${CODEX_THREAD}`
+  const live = [
+    session('butler', 'claude', { cwd: '/conductors/global' }),
+    session('fix', 'claude', { sessionId: 'fix-id', title: 'fix-login', status: 'working' })
+  ]
+  const rows = sidebar([
+    [
+      WS,
+      [
+        row('fix-id', { running: true }),
+        row(CODEX_KEY, {
+          backendId: 'codex',
+          nativeSessionId: CODEX_THREAD,
+          title: 'docs-links',
+          mtime: Date.now() - 2 * 3_600_000
+        }),
+        row('starting-tab', { pending: true })
+      ]
+    ],
+    [OTHER_WS, [row('site-id', { title: 'site-build' })]],
+    ['ssh://box/srv/api', [row('api-id', { title: 'api-fix', host: 'ssh' })]]
+  ])
+  const turns: Record<string, Turn[]> = {
+    'fix-id': [
+      { said: [{ who: 'owner', text: 'first', at: 1 }], reply: 'one', at: 1 },
+      {
+        said: [
+          { who: 'owner', text: 'fix the login', at: 2 },
+          { who: 'peer', text: 'also the tests', at: 3 }
+        ],
+        reply: 'Looking.\n\nFixed both.',
+        at: 4
+      }
+    ],
+    [CODEX_KEY]: [{ said: [{ who: 'owner', text: 'check docs', at: 1 }], reply: 'DONE', at: 2 }]
+  }
+  const conducting = {
+    scopes: { butler: 'global' },
+    sidebar: rows,
+    turns
+  }
+
+  it('the butler lists every workspace’s sessions, open and closed, with backend, host, state, last active, id and a workspace column, a remote one under its machine', async () => {
+    const { verb } = harness(live, {}, [], conducting)
+    const reply = await verb(['list'], from('butler'))
+    expect(reply.exit).toBe(0)
+    const lines = reply.text.split('\n')
+    expect(lines).toHaveLength(4)
+    expect(lines.slice(0, 2)).toEqual([
+      `fix-login · Claude · local · working · last active just now · id: fix-id · workspace: ${WS}`,
+      `docs-links · Codex · local · closed · last active 2 h ago · id: ${CODEX_THREAD} · workspace: ${WS}`
+    ])
+    expect(lines[3]).toBe(
+      'api-fix · Claude · box · closed · last active just now · id: api-id · workspace: box:/srv/api'
+    )
+    expect(await verb(['list', '--workspace', WS], from('butler'))).toMatchObject({
+      exit: EXIT_USAGE
+    })
+  })
+
+  it('the butler’s list ends the line of a session that has a room on Discord with that room’s link', async () => {
+    const { verb } = harness(live, {}, [], { ...conducting, rooms: { 'fix-id': 'room: <#70>' } })
+    const lines = (await verb(['list'], from('butler'))).text.split('\n')
+    expect(lines[0]).toMatch(/ · room: <#70>$/)
+    expect(lines[1]).not.toContain('room')
+  })
+
+  it('a helper in the butler’s own folder is listed under that folder, not under its path on disk', async () => {
+    const helper = row('helper-id', {
+      title: 'Set up Discord',
+      cwd: BUTLER_FOLDER,
+      mtime: Date.now() - 2 * 3600_000
+    })
+    const butlerFolder: WorkspaceRows = {
+      workspace: {
+        path: BUTLER_FOLDER,
+        missing: false,
+        isGit: false,
+        hasHistory: false,
+        claim: butlersFolderClaim(USER_DATA)
+      },
+      rows: [helper]
+    }
+    const withHelper = [...rows, butlerFolder]
+    const { verb } = harness(live, {}, [], { ...conducting, sidebar: withHelper })
+    expect((await verb(['list'], from('butler'))).text).toContain(
+      "Set up Discord · Claude · local · closed · last active 2 h ago · id: helper-id · workspace: the butler's own folder"
+    )
+  })
+
+  it('the butler sees an open session that shows the owner a question as asking, not as working or done', async () => {
+    const { verb } = harness(live, {}, [], { ...conducting, asking: ['fix'] })
+    expect((await verb(['list'], from('butler'))).text.split('\n')[0]).toBe(
+      `fix-login · Claude · local · asking the owner a question · last active just now · id: fix-id · workspace: ${WS}`
+    )
+  })
+
+  it('a session that is not a conductor sees every session its workspace shows in the sidebar: the open ones, then the asleep and closed ones with last active and id, each with who started it', async () => {
+    const { verb, startedSessions } = harness(live, {}, [], {
+      ...conducting,
+      sidebar: sidebar([
+        [
+          WS,
+          [
+            ...rows[0].rows,
+            row('nap-id', { title: 'nap', running: true }),
+            row('grand-id', { title: 'grandkid', mtime: Date.now() - 3 * 86_400_000 })
+          ]
+        ]
+      ])
+    })
+    startedSessions.started('docs-tab', 'fix-id')
+    startedSessions.bound('docs-tab', CODEX_KEY)
+    startedSessions.started('grand-tab', CODEX_KEY)
+    startedSessions.bound('grand-tab', 'grand-id')
+    expect((await verb(['list'], from('fix'))).text.split('\n')).toEqual([
+      'fix-login (you) · Claude · working',
+      `docs-links · Codex · local · closed · last active 2 h ago · id: ${CODEX_THREAD} · started by: you`,
+      'nap · Claude · local · idle · last active just now · id: nap-id',
+      'grandkid · Claude · local · closed · last active 3 days ago · id: grand-id · started by: docs-links'
+    ])
+  })
+
+  it('session read prints what the owner, a peer and the session said in the last N turns, found by name or id', async () => {
+    const { verb } = harness(live, {}, [], conducting)
+    expect((await verb(['read', 'fix-login'], from('butler'))).text).toBe(
+      'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
+    )
+    expect((await verb(['read', 'fix-id', '--last', '2'], from('butler'))).text).toBe(
+      'owner: first\nassistant: one\n\nowner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
+    )
+    expect((await verb(['read', CODEX_THREAD], from('butler'))).text).toBe(
+      'owner: check docs\nassistant: DONE'
+    )
+  })
+
+  it('the butler finds an open Claude session by the name it was started under: the list shows the name, read takes it, and answer’s reply calls it by that name, not its title', async () => {
+    const { verb } = harness(live, { 'fix-id': 'helper-1a2b3c' }, [], conducting)
+    expect((await verb(['list'], from('butler'))).text.split('\n')[0]).toContain(
+      'fix-login · Claude · local · working · last active just now · id: fix-id · name: helper-1a2b3c'
+    )
+    expect((await verb(['read', 'helper-1a2b3c'], from('butler'))).text).toBe(
+      'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
+    )
+    expect((await verb(['answer', 'helper-1a2b3c', '2'], from('butler'))).text).toBe(
+      'Answered helper-1a2b3c.'
+    )
+  })
+
+  it('read refuses a bad --last, an unknown session and a session still starting', async () => {
+    const { verb, reads } = harness(live, {}, [], conducting)
+    for (const args of [
+      ['read'],
+      ['read', 'fix-id', '--last', '0'],
+      ['read', 'fix-id', '--last', '21'],
+      ['read', 'fix-id', '--last', '2', 'more'],
+      ['read', '--last', '2']
+    ])
+      expect(await verb(args, from('butler'))).toMatchObject({ exit: EXIT_USAGE })
+    for (const ref of ['nobody', 'starting-tab'])
+      expect((await verb(['read', ref], from('butler'))).text).toContain('there is no session')
+    expect(reads).toEqual([])
+  })
+
+  it('session read prints a failed turn error once even when Claude wrote a multi-line error into reply', async () => {
+    const failedLive = [session('butler', 'claude'), session('fix', 'claude')]
+    const { verb } = harness(failedLive, {}, [], {
+      scopes: { butler: 'global' },
+      sidebar: sidebar([[WS, [row('fix-session', { running: true })]]]),
+      turns: {
+        'fix-session': [
+          {
+            said: [{ who: 'owner', text: 'check it', at: 1 }],
+            reply: 'API Error: 429\nTry again later.',
+            at: 2,
+            cutShort: 'failed',
+            error: 'API Error: 429 Try again later.'
+          },
+          {
+            said: [{ who: 'owner', text: 'retry', at: 3 }],
+            reply: 'Looking into it first.',
+            at: 4,
+            cutShort: 'failed',
+            error: 'Error 500'
+          }
+        ]
+      }
+    })
+    expect((await verb(['read', 'fix-session', '--last', '2'], from('butler'))).text).toBe(
+      'owner: check it\nerror: API Error: 429 Try again later.\n\nowner: retry\nassistant: Looking into it first.\nerror: Error 500'
+    )
+  })
+})
+
+describe('the butler, and any session, acting on sessions: send, resume, stop, close and new', () => {
+  const CODEX_KEY = `codex:local:${CODEX_THREAD}`
+  const live = [
+    session('butler', 'claude', {
+      sessionId: 'cond-id',
+      title: 'Alfred',
+      cwd: '/conductors/global'
+    }),
+    session('fix', 'claude', { sessionId: 'fix-id', title: 'fix-login', status: 'working' }),
+    session('cx', 'codex', {
+      sessionId: CODEX_KEY,
+      nativeSessionId: CODEX_THREAD,
+      title: 'docs-links'
+    }),
+    session('api', 'claude', {
+      sessionId: 'api-id',
+      title: 'api-fix',
+      host: 'ssh',
+      remote: { host: 'box' }
+    })
+  ]
+  const rows = sidebar([
+    [
+      WS,
+      [
+        row('fix-id', { running: true }),
+        row(CODEX_KEY, { backendId: 'codex', nativeSessionId: CODEX_THREAD, running: true }),
+        row('old-id', { title: 'old-work' })
+      ]
+    ],
+    ['ssh://box/srv/api', [row('api-id', { title: 'api-fix', host: 'ssh', running: true })]],
+    [OTHER_WS, [row('site-id', { title: 'site-build' })]]
+  ])
+  const conductorTarget = (over: Partial<Target>): Target => ({
+    key: 'butler',
+    name: 'Alfred',
+    backend: 'claude',
+    remote: false,
+    tabId: 'butler',
+    overseer: true,
+    open: async () => 'reopened-tab',
+    ...over
+  })
+  const conducting = (over: Partial<Conducting> = {}): Conducting => ({
+    scopes: { butler: 'global' },
+    sidebar: rows,
+    conductors: { 'cond-id': conductorTarget({}) },
+    ...over
+  })
+
+  it('send reaches a local Claude session through its message socket with the butler’s own permission mode, and a Codex one through its queue with a conductor message id', async () => {
+    const { verb, lines, queued } = harness(live, {}, [], conducting({ bypass: ['butler'] }))
+    expect((await verb(['send', 'fix-login', 'also', 'the tests'], from('butler'))).exit).toBe(0)
+    expect((await verb(['send', CODEX_THREAD, 'check docs'], from('butler'))).exit).toBe(0)
+    expect(lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('bypass', ownerSays('also the tests'), 'koloft-session-1')
+      }
+    ])
+    expect(queued).toEqual([
+      { tabId: 'cx', text: ownerSays('check docs'), clientId: 'koloft-conductor-1' }
+    ])
+  })
+
+  it('a helper in the butler’s own folder passes the owner’s word on the way the butler does, to any workspace session, a Claude one too; what it says to the butler or to another helper stays its own', async () => {
+    const helper = session('helper', 'claude', {
+      sessionId: 'helper-id',
+      title: 'Sort out to-dos',
+      cwd: BUTLER_FOLDER
+    })
+    const other = session('other', 'codex', {
+      sessionId: 'other-id',
+      title: 'Look into logs',
+      cwd: BUTLER_FOLDER
+    })
+    const h = harness(
+      [...live, helper, other],
+      {},
+      [],
+      conducting({
+        sidebar: [
+          ...rows,
+          {
+            workspace: { path: BUTLER_FOLDER, missing: false, isGit: false, hasHistory: true },
+            rows: [
+              row('other-id', {
+                title: 'Look into logs',
+                cwd: BUTLER_FOLDER,
+                backendId: 'codex',
+                running: true
+              })
+            ]
+          }
+        ]
+      })
+    )
+    h.startedSessions.started('helper', 'cond-id')
+    expect((await h.verb(['send', 'fix-login', 'merge it'], from('helper'))).exit).toBe(0)
+    expect((await h.verb(['send', 'cond-id', 'Done: 3 merged.'], from('helper'))).exit).toBe(0)
+    expect((await h.verb(['send', 'other-id', 'what did you find?'], from('helper'))).exit).toBe(0)
+    expect(h.queued.map((q) => q.text)).toEqual([sessionSays(helper, 'what did you find?')])
+    expect(h.lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('prompting', ownerSays('merge it'), 'koloft-session-1')
+      },
+      {
+        tabId: 'butler',
+        line: crossSessionLine(
+          'prompting',
+          sessionSays(helper, 'Done: 3 merged.'),
+          'koloft-session-2'
+        )
+      }
+    ])
+  })
+
+  it('send to a session showing the owner a question still delivers, and its answer says the message waits until the question is answered and how to see it, so Assist never reports it as working', async () => {
+    const { verb, lines, queued } = harness(live, {}, [], conducting({ asking: ['fix', 'cx'] }))
+    for (const [ref, name] of [
+      ['fix-login', 'fix-login'],
+      [CODEX_THREAD, 'docs-links']
+    ]) {
+      const reply = await verb(['send', ref, 'go on'], from('butler'))
+      expect(reply.exit).toBe(0)
+      expect(reply.text).toBe(
+        `Sent to ${name}. But ${name} is asking the owner a question, so it reads your message only once that is answered. See the question with koloft session screen ${name} and pass it on to the owner.`
+      )
+    }
+    expect(lines).toHaveLength(1)
+    expect(queued).toHaveLength(1)
+    expect((await verb(['send', 'api-fix', 'hi'], from('butler'))).text).toBe('Sent to api-fix.')
+  })
+
+  it('a message for a session showing the question a nudge had it ask closes that question before it goes in, and its answer no longer says it waits for one; when it then cannot be delivered, the session is put back to be told to ask', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        asking: ['fix', 'api'],
+        asksANudgesQuestion: ['fix', 'api'],
+        unreachable: ['api']
+      })
+    )
+    expect((await h.verb(['send', 'fix-login', 'go on'], from('butler'))).text).toBe(
+      'Sent to fix-login.'
+    )
+    expect(h.questionsClosed).toEqual(['fix'])
+    expect(h.lines.map((l) => l.tabId)).toEqual(['fix'])
+    expect(h.leftWithoutItsQuestion).toEqual([])
+    await expect(h.verb(['send', 'api-id', 'hi'], from('butler'))).rejects.toThrow(
+      'no message socket'
+    )
+    expect(h.questionsClosed).toEqual(['fix', 'api'])
+    expect(h.leftWithoutItsQuestion).toEqual(['api'])
+  })
+
+  it('a message one Claude session sent another itself closes the question a nudge had the receiver ask, saying the sender’s permission class, which decides whether the receiver takes it', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({ bypass: ['butler'], asksANudgesQuestion: ['fix', 'api'] })
+    )
+    h.sentItself('fix', 'cond-id')
+    h.sentItself('api', 'fix-id')
+    await vi.waitFor(() => expect(h.questionsClosed).toEqual(['fix', 'api']))
+    expect(h.closedFrom).toEqual(['bypass', 'prompting'])
+  })
+
+  it('send to a Claude session on another machine goes to its message socket like a local one, at once even while its turn runs, and types nothing into its terminal', async () => {
+    const busy = harness(live, {}, [], conducting({ ready: (_tab, turnEnded) => !turnEnded }))
+    expect(await busy.verb(['send', 'api-fix', 'hi'], from('butler'))).toMatchObject({
+      exit: 0,
+      text: 'Sent to api-fix.'
+    })
+    expect(busy.lines).toEqual([
+      { tabId: 'api', line: crossSessionLine('prompting', ownerSays('hi'), 'koloft-session-1') }
+    ])
+    expect(busy.pressed).toEqual([])
+  })
+
+  it('send types into a tab that has no conversation yet as its first prompt and waits for it to bind before answering; a bind that does not come is said in the answer', async () => {
+    const AGY_KEY = 'agy:local:gy-conv'
+    const typedLive = [
+      ...live,
+      session('gy', 'agy', { sessionId: AGY_KEY, nativeSessionId: 'gy-conv', title: 'gy-fix' })
+    ]
+    const typedRows = sidebar([
+      [
+        WS,
+        [
+          row(AGY_KEY, {
+            backendId: 'agy',
+            nativeSessionId: 'gy-conv',
+            title: 'gy-fix',
+            running: true
+          })
+        ]
+      ]
+    ])
+    const waits: number[] = []
+    const binds = harness(
+      typedLive,
+      {},
+      [],
+      conducting({
+        sidebar: typedRows,
+        bound: (_tab, ms) => {
+          waits.push(ms)
+          return ms > 0
+        }
+      })
+    )
+    expect((await binds.verb(['send', 'gy-fix', 'hi'], from('butler'))).text).toBe(
+      'Typed into gy-fix.'
+    )
+    expect(binds.pressed).toEqual([{ tabId: 'gy', keys: [ownerSays('hi'), '\r'] }])
+    expect(waits).toHaveLength(2)
+    expect(waits[1]).toBeGreaterThan(0)
+
+    const never = harness(typedLive, {}, [], conducting({ sidebar: typedRows, bound: () => false }))
+    expect((await never.verb(['send', 'gy-fix', 'hi'], from('butler'))).text).toBe(
+      'Typed into gy-fix, but it has not started a conversation yet.'
+    )
+  })
+
+  it('send to a closed session answers at once, resumes it and sends once it is ready; one that never gets ready is reported to the conductor', async () => {
+    const ready = harness(live, {}, [], conducting())
+    expect((await ready.verb(['send', 'old-work', 'go'], from('butler'))).text).toBe(
+      'Will deliver when old-work is ready.'
+    )
+    expect(ready.resumed).toEqual(['old-id'])
+    await vi.waitFor(() =>
+      expect(ready.lines).toEqual([
+        {
+          tabId: 'old-id-tab',
+          line: crossSessionLine('prompting', ownerSays('go'), 'koloft-session-1')
+        }
+      ])
+    )
+    const slow = harness(live, {}, [], conducting({ ready: () => false }))
+    expect((await slow.verb(['send', 'old-work', 'go'], from('butler'))).exit).toBe(0)
+    await vi.waitFor(() =>
+      expect(slow.undelivered).toEqual([
+        { callerTab: 'butler', name: 'old-work', why: expect.stringContaining('not get ready') }
+      ])
+    )
+    expect(slow.lines).toEqual([])
+  })
+
+  it('a message to a closed Claude session claims the class its sender had when it sent it, even if the sender’s tab runs another way by the time the receiver is ready (ADR-0028)', async () => {
+    let wake!: () => void
+    const woken = new Promise<boolean>((done) => (wake = () => done(true)))
+    const bypass = ['butler']
+    const later = harness(live, {}, [], conducting({ bypass, ready: () => woken }))
+    expect((await later.verb(['send', 'old-work', 'go'], from('butler'))).text).toBe(
+      'Will deliver when old-work is ready.'
+    )
+    bypass.pop()
+    wake()
+    await vi.waitFor(() =>
+      expect(later.lines).toEqual([
+        {
+          tabId: 'old-id-tab',
+          line: crossSessionLine('bypass', ownerSays('go'), 'koloft-session-1')
+        }
+      ])
+    )
+  })
+
+  it('answer hands the reply to the dialog the session shows and touches it; a closed session, the caller itself and a session with no dialog are refused, and an open session Koloft cannot answer is refused with how to see its screen and press its keys; whichever session asks, Koloft leaves the butler’s own way to answer out of that refusal, as the reply already says how to press them', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        answer: (tab) => (tab === 'cx' ? 'Koloft sees no question.' : undefined)
+      })
+    )
+    expect((await h.verb(['answer', 'fix-login', '2'], from('butler'))).text).toBe(
+      'Answered fix-login.'
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'yes'], from('butler'))).text).toBe(
+      `koloft session answer: docs-links: Koloft sees no question. To answer it anyway, see what it shows with koloft session screen ${CODEX_THREAD}, then press the keys with koloft session keys ${CODEX_THREAD} <keys>.`
+    )
+    expect((await h.verb(['answer', 'old-work', 'yes'], from('butler'))).text).toContain(
+      'it is not open'
+    )
+    expect((await h.verb(['answer', 'cond-id', '1'], from('butler'))).text).toContain(THAT_IS_YOU)
+    expect((await h.verb(['answer', 'fix-login', '1'], from('fix'))).exit).not.toBe(0)
+    expect(await h.verb(['answer', 'fix-login'], from('butler'))).toMatchObject({
+      exit: EXIT_USAGE
+    })
+    expect((await h.verb(['answer', CODEX_THREAD, 'no'], from('fix'))).exit).not.toBe(0)
+    expect(h.answers).toEqual([
+      { tabId: 'fix', reply: '2', byASession: true },
+      { tabId: 'cx', reply: 'yes', byASession: true },
+      { tabId: 'cx', reply: 'no', byASession: true }
+    ])
+  })
+
+  it('answer with other words to an approval sends them as the caller’s own message once Koloft says the no is in; when they did not go, the refusal says the no went in and names no keys to press', async () => {
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({
+        bypass: ['butler'],
+        answer: (tab, reply, sayAsItsOwnMessage) =>
+          tab === 'fix' ? sayAsItsOwnMessage(reply) : NO_TAKEN_WORDS_NOT_SENT
+      })
+    )
+    expect(
+      (await h.verb(['answer', 'fix-login', '!npm', 'is', 'banned'], from('butler'))).text
+    ).toBe('Answered fix-login.')
+    expect(h.lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('bypass', ownerSays('!npm is banned'), 'koloft-session-1')
+      }
+    ])
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('butler'))).text).toBe(
+      `koloft session answer: docs-links: ${NO_TAKEN_WORDS_NOT_SENT}`
+    )
+  })
+
+  it('what a session says to the words that followed a no is handed back to the session that answered, though the turn the no cut off ended first', async () => {
+    const h: ReturnType<typeof harness> = harness(
+      live,
+      {},
+      [],
+      conducting({
+        answer: (tab, reply, sayAsItsOwnMessage) => {
+          h.turnEnded(tab, '')
+          return sayAsItsOwnMessage(reply)
+        }
+      })
+    )
+    expect((await h.verb(['answer', CODEX_THREAD, 'use', 'pnpm'], from('fix'))).exit).toBe(0)
+    h.turnEnded('cx', 'Switched to pnpm.')
+    await vi.waitFor(() =>
+      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
+        expect.stringContaining('Switched to pnpm.')
+      ])
+    )
+  })
+
+  it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
+    const h = harness(live, {}, [], conducting())
+    expect(
+      (await h.verb(['command', 'fix-login', '/compact', 'keep', 'the', 'plan'], from('butler')))
+        .text
+    ).toBe('Typing /compact keep the plan into fix-login.')
+    expect((await h.verb(['command', 'me', '/clear'], from('butler'))).exit).toBe(0)
+    expect((await h.verb(['command', 'Alfred', '/context'], from('butler'))).exit).toBe(0)
+    expect((await h.verb(['command', 'site-build', '/clear'], from('fix'))).exit).toBe(0)
+    expect((await h.verb(['command', 'me', '/compact'], from('fix'))).exit).toBe(0)
+    expect(h.commands).toEqual([
+      { callerTab: 'butler', key: 'fix-id', text: '/compact keep the plan' },
+      { callerTab: 'butler', key: 'butler', text: '/clear' },
+      { callerTab: 'butler', key: 'butler', text: '/context' },
+      { callerTab: 'fix', key: 'site-id', text: '/clear' },
+      { callerTab: 'fix', key: 'fix-id', text: '/compact' }
+    ])
+  })
+
+  it('what a command printed is handed back to the session that ran it as a message from Koloft, for a Claude and a Codex caller', async () => {
+    const h = harness(live, {}, [], conducting())
+    await h.verb(['command', 'site-build', '/context'], from('fix'))
+    await h.verb(['command', 'fix-login', '/compact'], from('cx'))
+    h.tells[0]('Context: 12% used')
+    h.tells[1]('Compacted.')
+    await vi.waitFor(() => {
+      expect(h.lines.find((l) => l.tabId === 'fix')?.line).toContain(
+        '(From Koloft:) Context: 12% used'
+      )
+      expect(h.queued).toContainEqual(
+        expect.objectContaining({ tabId: 'cx', text: '(From Koloft:) Compacted.' })
+      )
+    })
+    expect(h.undelivered).toEqual([])
+  })
+
+  it('command refuses text that is not a slash command', async () => {
+    const h = harness(live, {}, [], conducting())
+    expect(await h.verb(['command', 'fix-login', 'compact'], from('butler'))).toMatchObject({
+      exit: EXIT_USAGE
+    })
+    expect(await h.verb(['command', 'fix-login', 'compact'], from('cx'))).toMatchObject({
+      exit: EXIT_USAGE
+    })
+    expect(h.commands).toEqual([])
+  })
+
+  it('screen prints an open session’s terminal without its blank edges, and says why it cannot when it cannot', async () => {
+    const h = harness(live, {}, [], conducting())
+    expect((await h.verb(['screen', 'fix-login'], from('butler'))).text).toBe(
+      'The screen of fix-login right now:\n```\n$ ls\na.txt\n```'
+    )
+    expect((await h.verb(['screen', 'old-work'], from('butler'))).text).toContain('is not open')
+    expect((await h.verb(['screen', 'me'], from('butler'))).text).toBe('you: no window')
+  })
+
+  it('keys presses named keys, in any case, and types every other word as it is, in order, into an open session, and touches it; a closed session, the caller itself and no keys are refused', async () => {
+    const h = harness(live, {}, [], conducting())
+    const reply = await h.verb(
+      ['keys', 'fix-login', '2', 'Down', 'SPACE', 'shift-tab', 'use the blue one', 'Enter'],
+      from('butler')
+    )
+    expect(reply.text).toBe(
+      'Pressed 2 Down SPACE shift-tab use the blue one Enter in fix-login. See what it shows now with koloft session screen fix-login.'
+    )
+    expect(
+      (
+        await h.verb(
+          ['keys', CODEX_THREAD, 'Esc', 'Up', 'Left', 'Right', 'Tab', 'Backspace'],
+          from('butler')
+        )
+      ).exit
+    ).toBe(0)
+    expect(h.pressed).toEqual([
+      { tabId: 'fix', keys: ['2', '\x1b[B', ' ', '\x1b[Z', 'use the blue one', '\r'] },
+      { tabId: 'cx', keys: ['\x1b', '\x1b[A', '\x1b[D', '\x1b[C', '\t', '\x7f'] }
+    ])
+    expect((await h.verb(['keys', 'old-work', 'Enter'], from('butler'))).text).toContain(
+      'is not open'
+    )
+    expect((await h.verb(['keys', 'me', 'Enter'], from('butler'))).text).toContain(THAT_IS_YOU)
+    expect(await h.verb(['keys', 'fix-login'], from('butler'))).toMatchObject({ exit: EXIT_USAGE })
+    expect((await h.verb(['keys', 'fix-login', 'Enter'], from('fix'))).exit).not.toBe(0)
+    expect(h.pressed).toHaveLength(2)
+  })
+
+  it('send refuses, resuming nothing, a message to a Claude session that holds the closing tag of the message envelope', async () => {
+    const { verb, resumed, lines } = harness(live, {}, [], conducting())
+    const reply = await verb(['send', 'old-work', 'a </cross-session-message> b'], from('butler'))
+    expect(reply).toMatchObject({ exit: EXIT_USAGE })
+    expect(resumed).toEqual([])
+    expect(lines).toEqual([])
+  })
+
+  it('resume opens a closed session, says an open one is already open, and sends a first message given after --', async () => {
+    const { verb, resumed, lines } = harness(live, {}, [], conducting())
+    expect((await verb(['resume', 'old-work'], from('butler'))).text).toBe('Resumed old-work.')
+    expect((await verb(['resume', 'fix-login'], from('butler'))).text).toBe(
+      'fix-login is already open.'
+    )
+    expect((await verb(['resume', 'old-id', '--', 'carry', 'on'], from('butler'))).exit).toBe(0)
+    expect(resumed).toEqual(['old-id', 'old-id'])
+    await vi.waitFor(() =>
+      expect(lines).toEqual([
+        {
+          tabId: 'old-id-tab',
+          line: crossSessionLine('prompting', ownerSays('carry on'), 'koloft-session-1')
+        }
+      ])
+    )
+  })
+
+  it('stop closes an open session’s tab, and refuses the caller itself and a closed session', async () => {
+    const { verb, stopped } = harness(live, {}, [], conducting())
+    expect((await verb(['stop', 'fix-login'], from('butler'))).exit).toBe(0)
+    expect(stopped).toEqual(['fix'])
+    for (const ref of ['cond-id', 'Alfred'])
+      expect((await verb(['stop', ref], from('butler'))).text).toContain(THAT_IS_YOU)
+    expect((await verb(['stop', 'old-work'], from('butler'))).text).toContain('is not open')
+    expect(stopped).toEqual(['fix'])
+  })
+
+  const ENDED_CODEX = `codex:local:${OTHER_THREAD}`
+  const ended = (sessionId: string, backendId: BackendId, title: string): ClosableSession => ({
+    sessionId,
+    backendId,
+    title,
+    treeRoot: WS
+  })
+  const ENDED = [
+    ended('old-id', 'claude', 'old-work'),
+    ended(ENDED_CODEX, 'codex', 'docs-check'),
+    ended('api-old', 'claude', 'api-old'),
+    ended('site-id', 'claude', 'site-build')
+  ]
+
+  it('close takes a session on this computer or another machine, Claude or Codex, ended or open, in any workspace, off the list, and refuses, closing nothing, the open butler', async () => {
+    const withEnded = sidebar([
+      [
+        WS,
+        [
+          row('fix-id', { running: true }),
+          row('old-id', { title: 'old-work' }),
+          row(ENDED_CODEX, { backendId: 'codex', nativeSessionId: OTHER_THREAD })
+        ]
+      ],
+      ['ssh://box/srv/api', [row('api-old', { title: 'api-old', host: 'ssh' })]],
+      [OTHER_WS, [row('site-id', { title: 'site-build' })]],
+      ['/conductors/global', [row('cond-id', { title: 'Alfred', running: true })]]
+    ])
+    const { verb, closed } = harness(live, {}, [], conducting({ sidebar: withEnded }), ENDED)
+    expect((await verb(['close', 'old-work'], from('butler'))).exit).toBe(0)
+    expect((await verb(['close', OTHER_THREAD], from('butler'))).exit).toBe(0)
+    expect(closed).toEqual(['old-id', ENDED_CODEX])
+    expect((await verb(['close', 'api-old'], from('butler'))).exit).toBe(0)
+    expect((await verb(['close', 'Alfred'], from('fix'))).text).toContain('is the butler')
+    expect(closed).toEqual(['old-id', ENDED_CODEX, 'api-old'])
+    expect((await verb(['close', 'fix-login'], from('butler'))).exit).toBe(0)
+    expect((await verb(['close', 'site-build'], from('butler'))).exit).toBe(0)
+    expect((await verb(['close'], from('butler'))).exit).toBe(0)
+    expect(closed).toEqual(['old-id', ENDED_CODEX, 'api-old', 'fix-id', 'site-id', 'cond-id'])
+  })
+
+  it('close from the butler closes nothing and lists what is left when an ended session’s worktree holds work', async () => {
+    const left = ['Changes not committed:\n?? notes.md']
+    const { verb, closed } = harness(live, {}, left, conducting(), ENDED)
+    const reply = await verb(['close', 'old-work'], from('butler'))
+    expect(reply.exit).not.toBe(0)
+    expect(reply.text).toContain(left[0])
+    expect(closed).toEqual([])
+  })
+
+  it('a session that is not the butler sees, stops, resumes, picks --backend and messages a closed session in another workspace, its message marked as from that session, never as the owner’s', async () => {
+    const { verb, stopped, resumed, launched, lines } = harness(live, {}, [], conducting())
+    expect((await verb(['screen', 'fix-login'], from('cx'))).text).toBe(
+      'The screen of fix-login right now:\n```\n$ ls\na.txt\n```'
+    )
+    expect((await verb(['stop', 'api-fix'], from('fix'))).exit).toBe(0)
+    expect((await verb(['resume', 'old-work'], from('fix'))).text).toBe('Resumed old-work.')
+    expect((await verb(['send', 'site-build', 'hi'], from('fix'))).text).toBe(
+      'Will deliver when site-build is ready.'
+    )
+    expect(
+      (await verb(['new', ...PICKED, '--backend', 'codex', '--', 'go'], from('fix'))).exit
+    ).toBe(0)
+    expect(stopped).toEqual(['api'])
+    expect(launched.map((l) => [l.kind, l.cwd])).toEqual([['codex', WS]])
+    await vi.waitFor(() =>
+      expect(lines).toEqual([
+        {
+          tabId: 'site-id-tab',
+          line: crossSessionLine(
+            'prompting',
+            '(From the session "fix-login", id fix-id:) hi',
+            'koloft-session-1'
+          )
+        }
+      ])
+    )
+    expect(resumed).toEqual(['old-id', 'site-id'])
+  })
+
+  it('new from the butler without --workspace starts a helper in its own folder, told the butler’s goals before the handover, and takes no worktree there', async () => {
+    const { verb, launched } = harness(live, { 'cond-id': 'Alfred' }, [], conducting())
+    const refused = await verb(['new', ...PICKED, '-w', 'x', '--', 'go'], from('butler'))
+    expect(refused.exit).not.toBe(0)
+    expect(refused.text).toContain('--workspace')
+    expect(launched).toEqual([])
+
+    expect((await verb(['new', ...PICKED, '--', 'look into it'], from('butler'))).exit).toBe(0)
+    expect(launched).toHaveLength(1)
+    expect(launched[0].cwd).toBe(BUTLER_FOLDER)
+    expect(launched[0].worktree).toBeUndefined()
+    expect(launched[0].trustFolder).toBe(true)
+    expect(launched[0].firstPrompt?.startsWith(BUTLER_HELPER_ROLE)).toBe(true)
+    expect(launched[0].firstPrompt).toContain('koloft session send cond-id')
+  })
+
+  it('a helper the butler starts in its own folder, by koloft session new or from ⌘P, is told the butler’s goals, a blank line, then the handover, in its first prompt or, for Codex, in its role, and its folder is trusted; a helper there that starts another is told none and trusts nothing', async () => {
+    const helper = session('helper', 'claude', { sessionId: 'helper-id', cwd: BUTLER_FOLDER })
+    const h = harness([...live, helper], { 'cond-id': 'Alfred' }, [], conducting())
+    await h.verb(['new', ...PICKED, '--', 'look into it'], from('butler'))
+    await h.verb(['new', ...PICKED, '--backend', 'codex', '--', 'look into it'], from('butler'))
+    await h.startHelper(live[0], {
+      prompt: 'Sort the inbox.',
+      ownerWords: 'sort it',
+      backend: 'claude'
+    })
+    await h.verb(['new', ...PICKED, '--', 'dig deeper'], from('helper'))
+    await h.startHelper(
+      { ...live[0], tabId: 'butler-reopened' },
+      { prompt: 'Sort the inbox.', ownerWords: 'sort it', backend: 'claude' }
+    )
+    await h.verb(['new', ...PICKED, '--backend', 'agy', '--', 'look into it'], from('butler'))
+    const [byNew, codexByNew, byPalette, byHelper, afterAReopen, agyByNew] = h.launched
+    expect(afterAReopen.trustFolder).toBe(true)
+    expect(afterAReopen.firstPrompt?.startsWith(`${BUTLER_HELPER_ROLE}\n\n`)).toBe(true)
+    expect(agyByNew.role).toBeUndefined()
+    for (const told of [
+      byNew.firstPrompt,
+      codexByNew.role,
+      byPalette.firstPrompt,
+      agyByNew.firstPrompt
+    ])
+      expect(
+        told?.startsWith(
+          `${BUTLER_HELPER_ROLE}\n\nKoloft started you because the session "Alfred" asked it to`
+        )
+      ).toBe(true)
+    expect(codexByNew.firstPrompt).toBe('look into it')
+    expect(byPalette.firstPrompt?.endsWith('Sort the inbox.')).toBe(true)
+    expect([byNew, codexByNew, byPalette].map((l) => [l.cwd, l.trustFolder])).toEqual([
+      [BUTLER_FOLDER, true],
+      [BUTLER_FOLDER, true],
+      [BUTLER_FOLDER, true]
+    ])
+    expect(byHelper.cwd).toBe(BUTLER_FOLDER)
+    expect(byHelper.trustFolder).toBe(false)
+    expect(byHelper.firstPrompt).not.toContain(BUTLER_HELPER_ROLE)
+  })
+
+  it('new in a sidebar workspace writes the agent’s folder trust, so nobody has to answer the trust question at the terminal; in a folder the sidebar does not hold it writes none, and a new worktree is left to trust itself', async () => {
+    const stray = session('stray', 'claude', { sessionId: 'stray-id', cwd: '/Users/me' })
+    const { verb, launched } = harness([...live, stray], {}, [], conducting())
+    await verb(['new', ...PICKED, '--backend', 'codex', '--', 'fix it'], from('fix'))
+    await verb(['new', ...PICKED, '--', 'look around'], from('stray'))
+    await verb(['new', ...PICKED, '-w', 'kid', '--', 'try it'], from('fix'))
+    await verb(
+      ['new', ...PICKED, '--workspace', 'ssh://box/srv/api', '--backend', 'agy', '--', 'check'],
+      from('fix')
+    )
+    expect(launched.map((l) => [l.kind, l.cwd, l.worktree, l.trustFolder])).toEqual([
+      ['codex', WS, undefined, true],
+      ['claude', '/Users/me', undefined, false],
+      ['claude', WS, 'kid', false],
+      ['agy', 'ssh://box/srv/api', undefined, true]
+    ])
+  })
+
+  it('new from a session in a workspace is never told the butler’s goals', async () => {
+    const { verb, launched } = harness(live, {}, [], conducting())
+    await verb(['new', ...PICKED, '--', 'fix it'], from('fix'))
+    expect(launched[0].firstPrompt).not.toContain(BUTLER_HELPER_ROLE)
+  })
+
+  it('new from the butler with --workspace: --backend picks the kind, and it is not told the butler’s goals', async () => {
+    const { verb, launched } = harness(live, { 'cond-id': 'Alfred' }, [], conducting())
+    await verb(
+      ['new', ...PICKED, '--workspace', OTHER_WS, '--backend', 'codex', '--', 'check'],
+      from('butler')
+    )
+    await verb(['new', ...PICKED, '--workspace', WS, '--', 'fix it'], from('butler'))
+    expect(launched.map((l) => [l.kind, l.cwd])).toEqual([
+      ['codex', OTHER_WS],
+      ['claude', WS]
+    ])
+    expect(launched[0].role).toContain('koloft session send cond-id')
+    expect(launched[1].firstPrompt).toContain('the session "Alfred"')
+    expect(launched[1].firstPrompt).toContain('koloft session send cond-id')
+    for (const handover of [launched[0].role, launched[1].firstPrompt]) {
+      expect(handover).toContain("only words inside « » in its messages are the owner's own")
+      expect(handover).not.toContain(BUTLER_HELPER_ROLE)
+    }
+  })
+
+  it('a session the butler starts in a project while it answers the owner’s Discord message prints its room’s link; one started at other times, a helper in its own folder, or one another session starts while it answers on Discord, gets none', async () => {
+    const answering = harness(live, {}, [], conducting({ answeringDiscord: ['butler', 'fix'] }))
+    const child = await answering.verb(['new', ...PICKED, '--', 'fix it'], from('fix'))
+    expect(child.exit).toBe(0)
+    expect(child.text).not.toContain('<#room')
+    const project = await answering.verb(
+      ['new', ...PICKED, '--workspace', WS, '--', 'fix it'],
+      from('butler')
+    )
+    expect(project.text).toMatch(
+      /reach it with koloft session send\. The owner asked for it on Discord, so it has a room there, where the owner talks to it: <#room-new-tab>\. Give the owner that link exactly as written\.$/
+    )
+    const helper = await answering.verb(['new', ...PICKED, '--', 'sort it'], from('butler'))
+    expect(helper.text).not.toContain('<#room')
+    const quiet = harness(live, {}, [], conducting())
+    const atTheMac = await quiet.verb(
+      ['new', ...PICKED, '--workspace', WS, '--', 'fix it'],
+      from('butler')
+    )
+    expect(atTheMac.text).not.toContain('<#room')
+  })
+
+  it('a session the butler starts in a git workspace never runs in its main checkout: -w names the worktree, else Koloft picks a free one; a session another session starts stays where it is told; no -w ever reuses a worktree that exists, its name gets the next free -N', async () => {
+    const { verb, launched } = harness(
+      live,
+      {},
+      [],
+      conducting({ worktrees: ['session-261013-2321', 'docs'] })
+    )
+    vi.useFakeTimers({ now: new Date(2026, 9, 13, 23, 21), toFake: ['Date'] })
+    try {
+      await verb(
+        ['new', ...PICKED, '--workspace', WS, '--backend', 'codex', '--', 'go'],
+        from('butler')
+      )
+      await verb(['new', ...PICKED, '--workspace', WS, '--', 'go'], from('butler'))
+      await verb(['new', ...PICKED, '--workspace', WS, '-w', 'links', '--', 'go'], from('butler'))
+      await verb(['new', ...PICKED, '--workspace', WS, '-w', 'docs', '--', 'go'], from('butler'))
+      await verb(['new', ...PICKED, '--', 'go'], from('fix'))
+      await verb(['new', ...PICKED, '-w', 'docs', '--', 'go'], from('fix'))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(launched.map((l) => [l.kind, l.cwd, l.worktree])).toEqual([
+      ['codex', WS, 'session-261013-2321-2'],
+      ['claude', WS, 'session-261013-2321-3'],
+      ['claude', WS, 'links'],
+      ['claude', WS, 'docs-2'],
+      ['claude', WS, undefined],
+      ['claude', WS, 'docs-3']
+    ])
+  })
+
+  it('two sessions started at once with the same worktree name get different worktrees; a name stays taken while its tab is open, even after the tab moves, and is free again once that tab closed', async () => {
+    const { verb, launched, closeTab, moveTab } = harness(
+      live,
+      {},
+      [],
+      conducting({ worktrees: [] })
+    )
+    const start = (task: string) =>
+      verb(['new', ...PICKED, '--workspace', WS, '-w', 'tests', '--', task], from('butler'))
+    await Promise.all([start('a'), start('b')])
+    moveTab('new-tab', 'moved-tab')
+    await start('c')
+    closeTab('moved-tab')
+    closeTab('new-tab')
+    await start('d')
+    expect(launched.map((l) => l.worktree)).toEqual(['tests', 'tests-2', 'tests-3', 'tests'])
+  })
+
+  // CC§3
+  it('a worktree name not in the workspace list but taken on the machine (its branch left behind, or a remote list not yet refreshed) gets the next free -N', async () => {
+    const { verb, launched } = harness(
+      live,
+      {},
+      [],
+      conducting({ worktrees: ['docs'], namesTakenOffTheList: ['links', 'docs-2'] })
+    )
+    await verb(['new', ...PICKED, '--workspace', WS, '-w', 'links', '--', 'go'], from('butler'))
+    await verb(['new', ...PICKED, '--workspace', WS, '-w', 'docs', '--', 'go'], from('butler'))
+    expect(launched.map((l) => l.worktree)).toEqual(['links-2', 'docs-3'])
+  })
+
+  it.each([
+    ['`fix-sidebar-title`\n', 'fix-sidebar-title'],
+    ['Docs', 'docs-2'],
+    ['', 'session-261013-2321']
+  ])(
+    'a session the butler starts in a git workspace without -w gets the worktree Assist names for its task (reply %j → %s): the next free -N when that name is taken, the time stamp when it names none',
+    async (reply, worktree) => {
+      const { verb, launched } = harness(
+        live,
+        {},
+        [],
+        conducting({ worktrees: ['docs'], worktreeNameReply: reply })
+      )
+      vi.useFakeTimers({ now: new Date(2026, 9, 13, 23, 21), toFake: ['Date'] })
+      try {
+        await verb(['new', ...PICKED, '--workspace', WS, '--', '修侧栏标题'], from('butler'))
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(launched.map((l) => l.worktree)).toEqual([worktree])
+    }
+  )
+
+  it('a session another session starts gets its starter’s own permission, so its report back is not held: bypass under a bypass butler or session, the default otherwise', async () => {
+    const { verb, launched } = harness(live, {}, [], conducting({ bypass: ['butler', 'fix'] }))
+    await verb(
+      ['new', ...PICKED, '--workspace', WS, '--backend', 'codex', '--', 'go'],
+      from('butler')
+    )
+    await verb(['new', ...PICKED, '--', 'go'], from('cx'))
+    await verb(['new', ...PICKED, '--', 'go'], from('fix'))
+    expect(launched.map((l) => l.permission)).toEqual(['bypass', 'default', 'bypass'])
+  })
+
+  it('any session reports back to the butler that started it by the butler’s id, which is hidden from every list, with its own mode, no owner label, and the name and id of the session it is from; a butler showing a question gets the report without the child being told to look at its screen', async () => {
+    const opened: string[] = []
+    const { verb, lines, queued } = harness(
+      live,
+      {},
+      [],
+      conducting({
+        asking: ['butler'],
+        conductors: {
+          'cond-id': conductorTarget({}),
+          'codex-cond': conductorTarget({ backend: 'codex', tabId: 'cc' }),
+          'closed-cond': conductorTarget({
+            key: 'conductor:b3',
+            tabId: undefined,
+            open: async () => {
+              opened.push('b3')
+              return 'b3-tab'
+            }
+          })
+        }
+      })
+    )
+    expect(await verb(['send', 'cond-id', 'done'], from('fix'))).toMatchObject({
+      exit: 0,
+      text: 'Sent to Alfred.'
+    })
+    expect((await verb(['send', 'codex-cond', 'done'], from('cx'))).exit).toBe(0)
+    expect((await verb(['send', 'closed-cond', 'done'], from('fix'))).exit).toBe(0)
+    const fromFix = '(From the session "fix-login", id fix-id:) done'
+    await vi.waitFor(() =>
+      expect(lines).toEqual([
+        { tabId: 'butler', line: crossSessionLine('prompting', fromFix, 'koloft-session-1') },
+        { tabId: 'b3-tab', line: crossSessionLine('prompting', fromFix, 'koloft-session-2') }
+      ])
+    )
+    expect(queued).toEqual([
+      {
+        tabId: 'cc',
+        text: `(From the session "docs-links", id ${CODEX_THREAD}:) done`,
+        clientId: 'koloft-conductor-1'
+      }
+    ])
+    expect(opened).toEqual(['b3'])
+  })
+
+  it('a session the butler messaged, started or answered the question of (with answer, or keys pressed while it asks) hands the butler its reply when that turn ends, once, so the owner hears the result without asking; a session the butler only read or moved through a menu of, a turn with no reply and a child that already reported this turn are not passed on, and a reply that cannot be carried is reported as not delivered', async () => {
+    const asking: string[] = []
+    const h = harness(
+      [...live, session('new-tab', 'claude', { sessionId: 'new-id', title: 'new-work' })],
+      {},
+      [],
+      conducting({ asking, answer: (_tab, reply) => (reply === 'bad' ? 'no dialog' : undefined) })
+    )
+    const toAssist = (): { tabId: string; said: string }[] =>
+      h.lines
+        .filter((l) => l.tabId === 'butler')
+        .map((l) => ({
+          tabId: l.tabId,
+          said: (JSON.parse(l.line) as { message: { content: string } }).message.content
+        }))
+    const handed = (tabId: string, text: string): { tabId: string; said: string } => ({
+      tabId,
+      said: expect.stringContaining(text) as string
+    })
+
+    await h.verb(['send', 'fix-login', 'run the tests'], from('butler'))
+    h.turnEnded('fix', 'All tests pass.')
+    h.turnEnded('fix', 'Something later the owner asked.')
+    await h.verb(['send', CODEX_THREAD, 'check docs'], from('butler'))
+    h.turnEnded('cx', 'The turn it was busy with when the message was queued.')
+    h.turnEnded('cx', 'Two links fixed.', ownerSays('check docs'))
+    await vi.waitFor(() =>
+      expect(toAssist()).toEqual([
+        handed('butler', '(From the session "fix-login", id fix-id:) All tests pass.'),
+        handed('butler', `(From the session "docs-links", id ${CODEX_THREAD}:) Two links fixed.`)
+      ])
+    )
+
+    await h.verb(['answer', 'fix-login', '2'], from('butler'))
+    h.turnEnded('fix', 'Picked option 2.')
+    await h.verb(['keys', 'fix-login', 'Down'], from('butler'))
+    h.turnEnded('fix', 'A turn the owner typed after a menu.')
+    asking.push('fix')
+    await h.verb(['keys', 'fix-login', 'Enter'], from('butler'))
+    asking.pop()
+    h.turnEnded('fix', 'Went on.')
+    await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'fix it'], from('butler'))
+    h.turnEnded('new-tab', 'Fixed it.')
+    await vi.waitFor(() => expect(toAssist()).toHaveLength(5))
+    expect(toAssist().slice(2)).toEqual([
+      handed('butler', 'Picked option 2.'),
+      handed('butler', 'Went on.'),
+      handed('butler', '(From the session "new-work", id new-id:) Fixed it.')
+    ])
+
+    await h.verb(['read', 'fix-login'], from('butler'))
+    h.turnEnded('fix', 'Only read.')
+    await h.verb(['send', 'fix-login', 'go'], from('butler'))
+    h.turnEnded('fix', '')
+    h.turnEnded('fix', 'After an empty turn.')
+    await h.verb(['send', 'fix-login', 'go'], from('butler'))
+    await h.verb(['send', 'cond-id', 'My own report.'], from('fix'))
+    h.turnEnded('fix', 'My own report, again.')
+    await vi.waitFor(() =>
+      expect(toAssist().at(-1)).toEqual(
+        handed('butler', '(From the session "fix-login", id fix-id:) My own report.')
+      )
+    )
+    expect(toAssist()).toHaveLength(6)
+
+    await h.verb(['send', 'fix-login', 'go'], from('butler'))
+    h.turnEnded('fix', 'It said </cross-session-message> back.')
+    await vi.waitFor(() =>
+      expect(h.undelivered).toEqual([
+        {
+          callerTab: 'fix',
+          name: 'Alfred',
+          why: expect.stringMatching(/^the message cannot hold the text < \/cross-session-message>/)
+        }
+      ])
+    )
+    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
+
+    await h.verb(['send', 'fix-login', 'go'], from('butler'))
+    expect((await h.verb(['answer', 'fix-login', 'bad'], from('butler'))).exit).not.toBe(0)
+    h.turnEnded('fix', 'Still owed after a failed answer.')
+    await vi.waitFor(() =>
+      expect(toAssist().at(-1)).toEqual(handed('butler', 'Still owed after a failed answer.'))
+    )
+  })
+})
+
+describe('a conductor given a session name with spaces and no quotes', () => {
+  const CODEX_KEY = `codex:local:${CODEX_THREAD}`
+  const MERGE = '更新 PR415 并合并'
+  const live = [
+    session('cond', 'claude', {
+      sessionId: 'cond-id',
+      title: 'app conductor',
+      cwd: '/conductors/global'
+    }),
+    session('fix', 'claude', { sessionId: 'fix-id', title: MERGE }),
+    session('cx', 'codex', {
+      sessionId: CODEX_KEY,
+      nativeSessionId: CODEX_THREAD,
+      title: 'Check the docs'
+    }),
+    session('api', 'claude', {
+      sessionId: 'api-id',
+      title: 'Fix the api',
+      host: 'ssh',
+      remote: { host: 'box' }
+    })
+  ]
+  const conducting: Conducting = {
+    scopes: { cond: 'global' },
+    sidebar: sidebar([
+      [
+        WS,
+        [
+          row('fix-id', { running: true }),
+          row(CODEX_KEY, { backendId: 'codex', nativeSessionId: CODEX_THREAD, running: true }),
+          row('docs-id', { title: 'Fix docs' }),
+          row('links-id', { title: 'Fix docs links' })
+        ]
+      ],
+      ['ssh://box/srv/api', [row('api-id', { title: 'Fix the api', host: 'ssh', running: true })]]
+    ]),
+    conductors: {
+      'cond-id': {
+        key: 'conductor:b1',
+        name: 'the conductor',
+        backend: 'claude',
+        remote: false,
+        tabId: 'cond',
+        open: async () => 'cond'
+      }
+    }
+  }
+  const words = (text: string): string[] => text.split(' ')
+
+  it('send, answer, command and keys take the first words that make up a session’s name as the name and the rest as the text, for a local and a remote Claude session and a Codex one', async () => {
+    const h = harness(live, {}, [], conducting)
+    for (const line of [
+      `send ${MERGE} fix the tests`,
+      'send Check the docs check the links',
+      'send Fix the api go on',
+      `answer ${MERGE} 2`,
+      `command ${MERGE} /compact keep it`
+    ])
+      expect((await h.verb(words(line), from('cond'))).exit).toBe(0)
+    expect(h.lines).toEqual([
+      {
+        tabId: 'fix',
+        line: crossSessionLine('prompting', ownerSays('fix the tests'), 'koloft-session-1')
+      },
+      {
+        tabId: 'api',
+        line: crossSessionLine('prompting', ownerSays('go on'), 'koloft-session-2')
+      }
+    ])
+    expect(h.queued).toEqual([
+      { tabId: 'cx', text: ownerSays('check the links'), clientId: 'koloft-conductor-1' }
+    ])
+    expect(h.answers).toEqual([{ tabId: 'fix', reply: '2', byASession: true }])
+    expect(h.commands).toEqual([{ callerTab: 'cond', key: 'fix-id', text: '/compact keep it' }])
+    const keys = await h.verb(words('keys Check the docs Down Enter'), from('cond'))
+    expect(keys.text).toBe(
+      'Pressed Down Enter in Check the docs. See what it shows now with koloft session screen "Check the docs".'
+    )
+    expect(h.pressed).toEqual([{ tabId: 'cx', keys: ['\x1b[B', '\r'] }])
+  })
+
+  it('stop, screen, resume, read and close take every word before -- or --last as the name', async () => {
+    const cold: ClosableSession[] = [
+      { sessionId: 'links-id', backendId: 'claude', title: 'Fix docs links', treeRoot: WS }
+    ]
+    const h = harness(live, {}, [], conducting, cold)
+    expect((await h.verb(words(`screen ${MERGE}`), from('cond'))).text).toBe(
+      `The screen of ${MERGE} right now:\n\`\`\`\n$ ls\na.txt\n\`\`\``
+    )
+    expect((await h.verb(words('read Fix docs links --last 2'), from('cond'))).exit).toBe(0)
+    expect(h.reads).toEqual([{ key: 'links-id', n: 2 }])
+    expect((await h.verb(words('resume Fix docs -- carry on'), from('cond'))).exit).toBe(0)
+    expect(h.resumed).toEqual(['docs-id'])
+    expect((await h.verb(words('close Fix docs links'), from('cond'))).exit).toBe(0)
+    expect(h.closed).toEqual(['links-id'])
+    expect((await h.verb(words(`stop ${MERGE}`), from('cond'))).exit).toBe(0)
+    expect((await h.verb(words('stop app conductor'), from('cond'))).text).toContain(THAT_IS_YOU)
+    expect((await h.verb(words('stop No such one'), from('cond'))).text).toContain(
+      'there is no session "No such one"'
+    )
+    expect(h.stopped).toEqual(['fix'])
+  })
+
+  it('a message whose first words fit two sessions’ names is sent nowhere and the id is asked for; quoting the name and the message makes it clear', async () => {
+    const h = harness(live, {}, [], conducting)
+    const reply = await h.verb(words('send Fix docs links please'), from('cond'))
+    expect(reply).toMatchObject({ exit: EXIT_USAGE })
+    expect(reply.text).toContain('"Fix docs" and "Fix docs links"')
+    expect(reply.text).toContain('id')
+    expect(h.resumed).toEqual([])
+    for (const quoted of [
+      ['send', 'Fix docs links', 'please'],
+      ['send', 'Fix docs', 'links please']
+    ])
+      expect((await h.verb(quoted, from('cond'))).exit).toBe(0)
+    await vi.waitFor(() => expect(h.resumed).toEqual(['links-id', 'docs-id']))
+  })
+})
+
+describe('koloft workspace list', () => {
+  const rows = sidebar([
+    [WS, [row('a', { running: true }), row('b')]],
+    ['/work/gone', []],
+    ['ssh://box/srv/api', [row('c', { running: true, host: 'ssh' })]]
+  ])
+  const verb = workspaceVerb({ sidebar: () => rows })
+  const caller = (tabId: string) => ({ tabId, cwd: WS, session: session(tabId, 'claude') })
+
+  it('any session, the butler or a plain one, gets every sidebar workspace with its path and how many sessions are open', async () => {
+    for (const tabId of ['butler', 'plain'])
+      expect((await verb(['list'], caller(tabId))).text.split('\n')).toEqual([
+        `app · ${WS} · 1 open`,
+        'gone · /work/gone · 0 open · folder missing',
+        'api · box:/srv/api · 1 open'
+      ])
+  })
+})
+
+describe('the one-line usage error of each koloft session and workspace subcommand', () => {
+  const usage = (text: string): AgentReply => ({ text, exit: EXIT_USAGE })
+
+  it('says what to give, word for word', async () => {
+    const { verb } = harness(
+      [
+        session('fix', 'claude'),
+        session('butler', 'claude'),
+        session('lost', 'claude', { cwd: '' })
+      ],
+      {},
+      [],
+      { scopes: { butler: 'global' } }
+    )
+    expect(await verb(['bogus'], from('fix'))).toEqual(
+      usage(
+        'koloft session: use list, read, new, send, command, screen, keys, answer, resume, stop or close. Run "koloft help" to see how.'
+      )
+    )
+    expect(await verb(['read'], from('fix'))).toEqual(
+      usage(
+        'koloft session read: give an id or name, and if you like --last <1 to 20>, like: koloft session read fix-login --last 3'
+      )
+    )
+    expect(await verb(['list', 'x'], from('butler'))).toEqual(
+      usage(
+        'koloft session list: it takes no options here; it lists every session in every workspace.'
+      )
+    )
+    expect(await verb(['list', '--bad'], from('fix'))).toEqual(
+      usage(
+        'koloft session list: the only option is --workspace <folder name or path>, like: koloft session list --workspace koloft'
+      )
+    )
+    expect(await verb(['list'], { tabId: 'lost', cwd: '' })).toEqual({
+      text: 'koloft session: Koloft does not know which workspace this session is in.',
+      exit: 1
+    })
+    expect(await verb(['new'], from('fix'))).toEqual(
+      usage(
+        'koloft session new: put the first message after --, like: -- "Fix the broken links in docs/."'
+      )
+    )
+    expect(await verb(['send'], from('fix'))).toEqual(
+      usage(
+        'koloft session send: give an id or name, then the message, like: koloft session send <id> "Tell me what you found."'
+      )
+    )
+    const acts: Record<string, string> = {
+      command:
+        'koloft session command: give an id or name (or "me" for yourself), then one slash command, like: koloft session command fix-login /compact',
+      screen:
+        'koloft session screen: give an id or name (or "me" for yourself), like: koloft session screen fix-login',
+      keys: 'koloft session keys: give an id or name, then the keys to press in order, like: koloft session keys fix-login Down Enter',
+      answer:
+        'koloft session answer: give an id or name, then an option number, yes, no or your own words, like: koloft session answer fix-login 2',
+      resume:
+        'koloft session resume: give an id or name, and if you like a first message after --, like: koloft session resume fix-login -- "Carry on."',
+      stop: 'koloft session stop: give an id or name, like: koloft session stop fix-login'
+    }
+    for (const [sub, text] of Object.entries(acts))
+      expect(await verb([sub], from('fix'))).toEqual(usage(text))
+    expect(await workspaceVerb({ sidebar: () => [] })(['bogus'], from('fix') as never)).toEqual(
+      usage('koloft workspace: use list, like: koloft workspace list')
+    )
+  })
+})
+
+describe('the session a room opens for', () => {
+  it('keeps the title the sidebar shows, even when it is reached by another name', async () => {
+    const live = session('t1', 'claude', { title: 'Sandbox greeting' })
+    const deps = {
+      sidebar: () => sidebar([[WS, [row('t1-session', { running: true })]]]),
+      allSessions: () => [live],
+      peerNames: () => async () => 'ws-a-53'
+    } as unknown as SessionVerbDeps
+    for (const ref of ['Sandbox greeting', 'ws-a-53', 't1-session']) {
+      const found = await findSessionRow(deps, ref)
+      expect(found.ok && found.value.title).toBe('Sandbox greeting')
+    }
+  })
+})
+
+describe('startFromInbox (exit 1 & default agent X8)', () => {
+  it('picks sessionMethods.defaultBackend when backend is omitted, falls back when default is disabled or has no account, and registers no RepliesOwed', async () => {
+    const hDefault = harness([], {}, [], {
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res1 = await hDefault.startFromInbox({ workspace: WS, task: 'Check PR' }, 'bypass')
+    expect(res1).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Codex' })
+    expect(hDefault.launched[0]).toMatchObject({
+      kind: 'codex',
+      cwd: WS,
+      permission: 'bypass',
+      trustFolder: true,
+      firstPrompt: 'Check PR'
+    })
+    expect(hDefault.owesItsReply('new-tab')).toBe(false)
+
+    const hFallback = harness([], {}, [], {
+      turnedOff: ['codex'],
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: false, agy: true }
+      }
+    })
+    const res2 = await hFallback.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res2).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(hFallback.launched[0].kind).toBe('claude')
+
+    const hNoAcct = harness([], {}, [], {
+      noUsableAccount: ['claude', 'codex'],
+      sessionMethods: {
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res3 = await hNoAcct.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res3).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Antigravity' })
+    expect(hNoAcct.launched[0].kind).toBe('agy')
+
+    const hNotInstalled = harness([], {}, [], {
+      notInstalled: ['codex'],
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    const res4 = await hNotInstalled.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
+    expect(res4).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(hNotInstalled.launched[0].kind).toBe('claude')
+  })
+
+  it('validates pinned workspace, worktree under pinned workspace (local and remote), path normalization, and explicit backend availability', async () => {
+    const remoteWs = 'ssh://devbox/home/me/app'
+    const h = harness([], {}, [], {
+      pinnedWorkspaces: [
+        { path: WS, missing: false },
+        { path: remoteWs, missing: false }
+      ],
+      turnedOff: ['agy']
+    })
+
+    expect(await h.startFromInbox({ task: 'No ws' }, 'default')).toEqual({
+      ok: false,
+      why: 'This card did not say which workspace to start in.'
+    })
+    expect(await h.startFromInbox({ workspace: '/removed/ws', task: 'Gone' }, 'default')).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(await h.startFromInbox({ workspace: '.', task: 'Relative' }, 'default')).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(
+      await h.startFromInbox(
+        { workspace: 'ssh://devbox/home/me/app/../other', task: 'Escape' },
+        'default'
+      )
+    ).toEqual({
+      ok: false,
+      why: 'That workspace is no longer in the sidebar.'
+    })
+    expect(
+      await h.startFromInbox({ workspace: WS, worktree: '../bad', task: 'Bad wt' }, 'default')
+    ).toMatchObject({ ok: false, retryHelps: false })
+    expect(
+      await h.startFromInbox({ workspace: WS, backend: 'agy', task: 'Off' }, 'default')
+    ).toMatchObject({ ok: false })
+    expect(
+      await h.startFromInbox({ workspace: WS, backend: 'unknown-tool', task: 'Bad' }, 'default')
+    ).toEqual({ ok: false, why: 'Unknown session tool "unknown-tool".' })
+
+    expect(
+      await h.startFromInbox({ workspace: `${WS}/`, task: 'Trailing slash' }, 'default')
+    ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
+    expect(h.launched[0]).toMatchObject({ cwd: WS, trustFolder: true })
+
+    const localWt = `${WS}/.claude/worktrees/pr-42`
+    expect(
+      await h.startFromInbox({ workspace: localWt, name: 'PR 42', task: 'Review' }, 'default')
+    ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'PR 42' })
+    expect(h.launched[1]).toMatchObject({ cwd: localWt, trustFolder: false })
+
+    const remoteWt = 'ssh://devbox/home/me/app/.claude/worktrees/pr-9/'
+    expect(
+      await h.startFromInbox({ workspace: remoteWt, task: 'Remote' }, 'default')
+    ).toMatchObject({ ok: true, sessionRef: 'new-tab' })
+    expect(h.launched[2]).toMatchObject({
+      cwd: 'ssh://devbox/home/me/app/.claude/worktrees/pr-9',
+      trustFolder: false
+    })
+  })
+})

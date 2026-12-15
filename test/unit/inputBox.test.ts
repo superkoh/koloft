@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { codexShowsAPanel } from '../../src/main/inputBox'
+import {
+  codexRefusedTheCommandLeftInItsComposer,
+  codexShowsAPanel,
+  codexShowsAPanelOnItsScreen
+} from '../../src/agents/codex/shared/inputBox'
+import { agyRefusedTheCommandLeftInItsBox } from '../../src/agents/agy/shared/inputBox'
 
 const FOOTER = ['', '  GPT-6.1-Sol default · ~/work', '  ? for shortcuts', '', '']
 const COMPOSER = ['› Ask Codex to do anything', ...FOOTER]
@@ -44,6 +49,41 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
     ).toBe(true)
   })
 
+  it('sees the /statusline and /experimental pickers, which Esc cancels', () => {
+    expect(
+      codexShowsAPanel([
+        '  Configure Status Line',
+        '  Type to search',
+        '› [x] Use theme colors      Apply colors from the active /theme',
+        '  [x] context-used          Percentage of context window used (omitted when unknown)',
+        '↓',
+        '  Context 0% used · 0.172.0 · gpt-6.2-sol default · ~/work',
+        '  space toggle · ←/→ reorder · enter save · esc cancel'
+      ])
+    ).toBe(true)
+    expect(
+      codexShowsAPanel([
+        '  Experimental features',
+        '› [ ] Custom status line',
+        '',
+        '  space toggle · enter save · esc cancel'
+      ])
+    ).toBe(true)
+  })
+
+  it('reads the tab’s screen only when it was not handed one, and cannot say when the screen cannot be read', async () => {
+    const PICKER = ['› 1. GPT-6.1-Sol (current)', '  enter select · esc back']
+    let shown: string[] | undefined = PICKER
+    const reads: string[] = []
+    const showsAPanel = codexShowsAPanelOnItsScreen(async (tabId) => (reads.push(tabId), shown))
+    expect(await showsAPanel('tab-1', COMPOSER)).toBeUndefined()
+    expect(reads).toEqual([])
+    expect(await showsAPanel('tab-1')).toBe(true)
+    expect(reads).toEqual(['tab-1'])
+    shown = undefined
+    expect(await showsAPanel('tab-1')).toBeUndefined()
+  })
+
   it('sees the full-screen /resume list and the /diff pager, which only q closes', () => {
     expect(
       codexShowsAPanel([
@@ -66,5 +106,54 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
         ''
       ])
     ).toBe(true)
+  })
+})
+
+const CODEX_REFUSED = (name: string): string =>
+  `• Unrecognized command '${name}'. Type "/" for a list of supported commands.`
+
+// CODEX§21
+describe('Codex refused the command left in its composer: its newest notice, right above the composer, names that command', () => {
+  it('reads the name alone, whatever followed it, and only that name', () => {
+    const refused = ['', CODEX_REFUSED('/stauts'), '', '› /stauts foo', ...FOOTER]
+    expect(codexRefusedTheCommandLeftInItsComposer(refused, '/stauts foo')).toBe(true)
+    expect(codexRefusedTheCommandLeftInItsComposer(refused, '/stau')).toBe(false)
+    expect(codexRefusedTheCommandLeftInItsComposer(refused, '/status')).toBe(false)
+  })
+
+  it('reads it when a narrow tab wraps the notice in the middle of the name', () => {
+    const wrapped = [
+      "• Unrecognized command '/some-very-long-",
+      'unknown-command-name\'. Type "/" for a',
+      'list of supported commands.',
+      '› /some-very-long-unknown-command-name'
+    ]
+    expect(
+      codexRefusedTheCommandLeftInItsComposer(wrapped, '/some-very-long-unknown-command-name')
+    ).toBe(true)
+  })
+
+  it('does not take an older refusal, or a reply quoting one, for the newest notice', () => {
+    const quoted = [
+      CODEX_REFUSED('/review'),
+      "• The test expects Unrecognized command '/review' here.",
+      '› /review',
+      ...FOOTER
+    ]
+    expect(codexRefusedTheCommandLeftInItsComposer(quoted, '/review')).toBe(false)
+  })
+})
+
+// AGY§23
+describe('Antigravity refused the command left in its box: its box row shows the refusal of exactly that text', () => {
+  it('sees a bare unknown command, and nothing else', () => {
+    const box = (row: string): string[] => [RULE, row, RULE]
+    expect(agyRefusedTheCommandLeftInItsBox(box('> Unknown command: /stauts'), '/stauts')).toBe(
+      true
+    )
+    expect(agyRefusedTheCommandLeftInItsBox(box('> /stauts'), '/stauts')).toBe(false)
+    expect(agyRefusedTheCommandLeftInItsBox(box('> Unknown command: /stauts'), '/status')).toBe(
+      false
+    )
   })
 })

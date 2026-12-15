@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   A_HOOK_LINE_FIRED_BEFORE_THE_ANSWER_LANDS_WITHIN_MS,
   ClaudeDialogWatch
-} from '../../src/main/claudeDialogWatch'
+} from '../../src/agents/claude/main/claudeDialogWatch'
 import { PROGRAM_STATUS_REPLY } from '../../src/main/programStatus'
 
 const QUERY = '\x1b]7501;?\x07'
@@ -16,6 +16,7 @@ function watch() {
   const closed: string[] = []
   const statesAfter: string[] = []
   const shown: boolean[] = []
+  const drawn: string[] = []
   const w = new ClaudeDialogWatch({
     watchedProcess: (tabId) => processes.get(tabId),
     reply: (tabId, text) => void replies.push([tabId, text]),
@@ -23,9 +24,10 @@ function watch() {
     closed: (tabId, stateAfter) => {
       closed.push(tabId)
       statesAfter.push(stateAfter)
-    }
+    },
+    drawn: (tabId) => void drawn.push(tabId)
   })
-  return { w, processes, replies, closed, statesAfter, shown }
+  return { w, processes, replies, closed, statesAfter, shown, drawn }
 }
 
 describe('ClaudeDialogWatch — a local Claude tab tells Koloft when its dialog closes', () => {
@@ -44,12 +46,14 @@ describe('ClaudeDialogWatch — a local Claude tab tells Koloft when its dialog 
     expect(closed).toEqual(['t1'])
   })
 
-  it('a dialog followed straight by another counts as closed; the program ending does not', () => {
-    const { w, closed } = watch()
+  it('a dialog followed straight by another counts as closed, and each new dialog as drawn once; the program ending does not', () => {
+    const { w, closed, drawn } = watch()
     w.data('t1', QUERY + blocked('approve Bash: ls') + blocked('approve Bash: ls'))
     expect(closed).toEqual([])
+    expect(drawn).toEqual(['t1'])
     w.data('t1', blocked('approve Bash: make'))
     expect(closed).toEqual(['t1'])
+    expect(drawn).toEqual(['t1', 't1'])
     w.data('t1', frame('state=clear'))
     expect(closed).toEqual(['t1'])
   })

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { popoverX } from '@shared/accountUsage'
-import { HINT_IDS, type HintId } from '@shared/types'
+import type { HintId } from '@shared/types'
 import { pointsAtASidebarRow, type ActiveHint } from '../hints'
+import { fillsOf } from '../pluginUi'
+import { PART_HINT } from '../slots'
 import { useStore } from '../store'
 import { isSessionKind } from '../agentUi'
-import { BACKEND_LABEL, capabilitiesFor } from '@shared/sessionBackend'
-import { hostOf } from '@shared/remoteKey'
+import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { BROWSER_CONTROL_PAGE_NAME } from '@plugins/browser-control/api'
+import { Pic, type HintWords } from './hintPic'
 import '../hint.css'
 
 const CAPTURE_BEFORE_XTERM = true
@@ -14,29 +17,6 @@ const CARD_W = 268
 const GAP = 10
 const STILL_FRAMES = 10
 const HINT_THAT_NEVER_DIMS_THE_WINDOW: HintId = 'workbench'
-
-function Pic(p: { h: number; label: string; children: JSX.Element }): JSX.Element {
-  return (
-    <svg className="pic" viewBox={`0 0 244 ${p.h}`} role="img" aria-label={p.label}>
-      <rect
-        x="0.5"
-        y="0.5"
-        width="243"
-        height={p.h - 1}
-        rx="6"
-        fill="var(--bg-0)"
-        stroke="var(--line)"
-      />
-      {p.children}
-    </svg>
-  )
-}
-
-interface HintWords {
-  title: string
-  body: JSX.Element
-  pic: JSX.Element
-}
 
 interface AgentWords {
   name: string
@@ -93,7 +73,7 @@ const CONTENT: Record<HintId, HintWords | ((agent: AgentWords) => HintWords)> = 
     body: drivesBrowser ? (
       <>
         It is a <b>real browser</b> inside Koloft, and {name}&apos;s Playwright tools can drive it.
-        Turn that off in Settings ▸ Extensions.
+        Turn that off in {BROWSER_CONTROL_PAGE_NAME}.
       </>
     ) : (
       <>
@@ -158,41 +138,21 @@ const CONTENT: Record<HintId, HintWords | ((agent: AgentWords) => HintWords)> = 
         </g>
       </Pic>
     )
-  },
-  github: {
-    title: 'This project is on GitHub',
-    body: (
-      <>
-        The number is this branch&apos;s <b>pull request</b>. Click to read it here;
-        <b> right-click</b> for the repository and the pull-request list.
-      </>
-    ),
-    pic: (
-      <Pic h={44} label="the tab strip's GitHub button">
-        <g>
-          <rect x="11.5" y="12.5" width="60" height="19" rx="6" fill="none" stroke="var(--line)" />
-          <text x="28" y="25" className="pt" fill="var(--fg-dim)">
-            Files
-          </text>
-          <rect x="78" y="12.5" width="52" height="19" rx="6" fill="var(--bg-3)" />
-          <circle cx="90" cy="22" r="6" fill="var(--fg-dim)" />
-          <text x="101" y="25" className="pt-mono" fill="var(--fg)">
-            #265
-          </text>
-          <path d="M140 13 v18" stroke="var(--line-2)" strokeWidth="1" />
-        </g>
-      </Pic>
-    )
   }
 }
 
-function place(r: DOMRect, cardH: number, besideTheRows: boolean): { left: number; top: number } {
+function place(
+  r: DOMRect,
+  cardH: number,
+  besideTheRows: boolean,
+  iconColumnRight: number
+): { left: number; top: number } {
   const vh = window.innerHeight
   const below = r.bottom + GAP
   const underOrOver = below + cardH <= vh - GAP ? below : r.top - GAP - cardH
   const centerX = besideTheRows ? r.right + GAP + CARD_W / 2 : r.left + r.width / 2
   return {
-    left: popoverX(centerX, CARD_W, window.innerWidth, GAP),
+    left: Math.max(popoverX(centerX, CARD_W, window.innerWidth, GAP), iconColumnRight + GAP),
     top: Math.min(Math.max(GAP, besideTheRows ? r.top : underOrOver), vh - cardH - GAP)
   }
 }
@@ -210,7 +170,7 @@ function sameBox(b: Box, rect: DOMRect, pos: { left: number; top: number }): boo
   )
 }
 
-export function Hint({ id, selector, n, onDone, onOff }: ActiveHint): JSX.Element {
+export function Hint({ id, selector, n, of, onDone, onOff }: ActiveHint): JSX.Element | null {
   const cardRef = useRef<HTMLDivElement>(null)
   const cardH = useRef(0)
   const boxRef = useRef<Box | null>(null)
@@ -226,7 +186,10 @@ export function Hint({ id, selector, n, onDone, onOff }: ActiveHint): JSX.Elemen
     }
     if (!cardH.current) cardH.current = cardRef.current?.offsetHeight ?? 0
     const rect = el.getBoundingClientRect()
-    const pos = place(rect, cardH.current, pointsAtASidebarRow(selector))
+    const besideItsColumn = pointsAtASidebarRow(selector) || !!el.closest('.wb-rail')
+    const iconColumn = el.closest('.wb-panel')?.querySelector('.wb-rail')
+    const iconColumnRight = iconColumn?.getBoundingClientRect().right ?? 0
+    const pos = place(rect, cardH.current, besideItsColumn, iconColumnRight)
     if (boxRef.current && sameBox(boxRef.current, rect, pos)) return true
     boxRef.current = { rect, ...pos }
     setBox(boxRef.current)
@@ -246,7 +209,7 @@ export function Hint({ id, selector, n, onDone, onOff }: ActiveHint): JSX.Elemen
     }
     burst()
     const mo = new MutationObserver(burst)
-    for (const root of ['.side', '.wb-tabs']) {
+    for (const root of ['.side', '.wb-rail', '.wb-tabs']) {
       const el = document.querySelector(root)
       if (el) mo.observe(el, { childList: true, subtree: true, attributes: true })
     }
@@ -276,15 +239,15 @@ export function Hint({ id, selector, n, onDone, onOff }: ActiveHint): JSX.Elemen
   }, [onDone])
 
   const session = useStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
-  const content = CONTENT[id]
+  const content = CONTENT[id as HintId] ?? fillsOf(PART_HINT).find((hint) => hint.id === id)?.words
+  if (!content) return null
   const { title, body, pic } =
     typeof content === 'function'
       ? content(
           session && isSessionKind(session.kind)
             ? {
                 name: BACKEND_LABEL[session.kind],
-                drivesBrowser:
-                  capabilitiesFor(session.kind, hostOf(session.cwd)).browserControl === true
+                drivesBrowser: true
               }
             : { name: 'The session', drivesBrowser: false }
         )
@@ -320,7 +283,7 @@ export function Hint({ id, selector, n, onDone, onOff }: ActiveHint): JSX.Elemen
         <div className="t">{body}</div>
         {pic}
         <div className="foot">
-          <span className="n">{`tip ${n} of ${HINT_IDS.length}`}</span>
+          <span className="n">{`tip ${n} of ${of}`}</span>
           <button className="ob-link" onMouseDown={(e) => e.preventDefault()} onClick={onOff}>
             Don&apos;t show tips
           </button>

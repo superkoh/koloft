@@ -1,5 +1,8 @@
+import { execFileSync } from 'child_process'
 import fs from 'fs'
-import type { ElectronApplication, Page } from '@playwright/test'
+import path from 'path'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { ATTENTION_REASON } from '../../src/shared/types'
 import { test as e2eTest, expect, launchApp, quitAndClose } from '../e2e/helpers/app'
 import { seedSettings, type E2EEnv } from '../e2e/helpers/env'
 import {
@@ -7,6 +10,7 @@ import {
   boundSessionId,
   centerTerm,
   focusOwner,
+  notesArea,
   startSessionIn,
   terminalText,
   transcriptFile,
@@ -21,7 +25,10 @@ import {
   PICK_PAGE,
   cdpEndpointOf,
   connectCdp,
-  openPickPage
+  guestByUrl,
+  newWebTab,
+  openPickPage,
+  typeInAddressBar
 } from '../e2e/helpers/browser'
 import { startEchoServer } from '../e2e/helpers/fixtureServer'
 import {
@@ -32,6 +39,7 @@ import {
   KEY_P,
   KEY_RETURN,
   KEY_SPACE,
+  KEY_V,
   PINYIN_SIMPLIFIED,
   accessibilityTrusted,
   bannerShowing,
@@ -47,12 +55,17 @@ import {
   realDrag,
   realKey,
   typeNihao,
+  screenPointInGuest,
   screenPointOf,
   screenshot,
   selectInputSource,
   windowBounds
 } from './helpers/macInput'
 import { recordTyping, type TypingRecording } from './helpers/typingRecorder'
+
+function theOwnerIsAtTheMacSoRealFocusAloneSaysWhatTheySee(env: E2EEnv): void {
+  fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'active')
+}
 
 const test = e2eTest.extend<{
   shown: {
@@ -64,6 +77,7 @@ const test = e2eTest.extend<{
   shown: async ({ env }, use, testInfo) => {
     seedSettings(env, { hintsOff: true })
     env.launchEnv.KOLOFT_TEST_REAL_WINDOW = '1'
+    theOwnerIsAtTheMacSoRealFocusAloneSaysWhatTheySee(env)
     const app = await launchApp(env)
     const page = await app.firstWindow()
     await waitBooted(page)
@@ -110,6 +124,9 @@ const MAC_DRAG_SLACK_PX = 6
 const MACOS_ASKS_TO_ALLOW_NOTIFICATIONS = 'Notifications may include'
 const TIME_FOR_COMING_BACK_TO_CLEAR_ANYTHING_MS = 3_000
 const TIME_FOR_A_MENU_KEY_TO_LAND_MS = 1_500
+const PAST_KOLOFTS_GUARD_AGAINST_REPEATING_A_NOTICE_MS = 6_000
+const TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS = 1_000
+const WELL_BEFORE_A_WORD_LEFT_OPEN_STOPS_HOLDING_MS = 3_000
 
 async function allowNotificationsWhenMacOSAsks(shownAnyway: () => boolean): Promise<void> {
   await expect
@@ -139,12 +156,39 @@ function endTurn(page: Page, tabId: string): Promise<void> {
 const windowFocused = (app: ElectronApplication): Promise<boolean> =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())
 
-async function clickIntoTerminal(app: ElectronApplication, page: Page): Promise<void> {
-  const point = await screenPointOf(app, centerTerm(page))
+async function clickInto(app: ElectronApplication, target: Locator): Promise<void> {
+  const point = await screenPointOf(app, target)
   realClick(point)
   await expect.poll(() => windowFocused(app)).toBe(true)
   realClick(point)
+}
+
+async function clickIntoTerminal(app: ElectronApplication, page: Page): Promise<void> {
+  await clickInto(app, centerTerm(page))
   await expect.poll(() => focusOwner(page)).toBe('tui')
+}
+
+const textIn = (field: Locator): Promise<string> =>
+  field.evaluate((el) => (el as HTMLInputElement).value ?? el.textContent ?? '')
+
+async function typeAWordInto(field: Locator, fieldAfter: string): Promise<void> {
+  typeNihao()
+  realKey(KEY_SPACE)
+  await expect.poll(() => textIn(field)).toBe(fieldAfter)
+}
+
+async function theNextWordComesOutWholeIn(
+  field: Locator,
+  clickIntoIt: () => Promise<void>,
+  pageWhoseFieldLosesTheCaret: Page
+): Promise<void> {
+  await clickIntoIt()
+  await expect(field).toBeFocused()
+  await typeAWordInto(field, '你好')
+  await pageWhoseFieldLosesTheCaret.focus('#name')
+  await pageWhoseFieldLosesTheCaret.focus('#go')
+  await typeAWordInto(field, '你好你好')
+  await expect(field).toBeFocused()
 }
 
 async function goToBackground(app: ElectronApplication): Promise<void> {
@@ -215,6 +259,47 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     expect(await terminalShown()).toBe(true)
   })
 
+  test('⌘V in ⌘P with a screenshot on the clipboard, then with a picture file copied as Finder copies one, shows a picture each time and types nothing into the words', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    await sessionIn(page, 'ws-a')
+    await clickIntoTerminal(app, page)
+    realKey(KEY_P, COMMAND_FLAG)
+    const field = palette(page).getByRole('textbox', { name: 'Ask or jump' })
+    await expect(field).toBeFocused()
+    const pictures = palette(page)
+      .getByRole('list', { name: 'Pasted pictures' })
+      .getByRole('listitem')
+
+    const png = await app.evaluate(({ clipboard, nativeImage }) => {
+      const side = 16
+      const white = nativeImage.createFromBitmap(Buffer.alloc(side * side * 4, 255), {
+        width: side,
+        height: side
+      })
+      clipboard.writeImage(white)
+      return clipboard.readImage().isEmpty() ? '' : white.toPNG().toString('base64')
+    })
+    expect(png).not.toBe('')
+    realKey(KEY_V, COMMAND_FLAG)
+    await expect(pictures).toHaveCount(1)
+
+    const file = path.join(env.home, 'copied in Finder.png')
+    fs.writeFileSync(file, Buffer.from(png, 'base64'))
+    // PLATFORM§52
+    await expect
+      .poll(() => {
+        execFileSync('osascript', ['-e', `set the clipboard to (POSIX file "${file}")`])
+        return app.evaluate(({ clipboard }) => clipboard.read('public.file-url'))
+      })
+      .toContain(encodeURIComponent(path.basename(file)))
+    realKey(KEY_V, COMMAND_FLAG)
+    await expect(pictures).toHaveCount(2)
+    await expect(field).toHaveValue('')
+    screenshot(testInfo.outputPath('pasted-pictures.png'))
+  })
+
   test('dragging the title bar with the mouse moves the window along with it', async ({
     shown: { app, page }
   }, testInfo) => {
@@ -238,18 +323,19 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     screenshot(testInfo.outputPath('window-moved.png'))
   })
 
-  test('a turn that ends while Koloft is in the background draws its count on the Dock icon; coming back keeps it, and only the session working again clears it', async ({
+  test('a session that asks the owner while Koloft is in the background draws its count on the Dock icon; coming back keeps the count, and only the answer clears it', async ({
     shown: { app, page }
   }, testInfo) => {
     const tabId = await sessionIn(page, 'ws-a')
-    await endATurnWhileInBackground(app, page, tabId)
+    await goToBackground(app)
+    await typeInSession(page, tabId, '/bash echo hi\r')
     await allowNotificationsWhenMacOSAsks(() => dockBadgeDrawn(DOCK_NAME) === '1')
     await expect.poll(() => dockBadgeDrawn(DOCK_NAME)).toBe('1')
     screenshot(testInfo.outputPath('dock-badge.png'))
     await comeBackThroughTheDock(app)
     await page.waitForTimeout(TIME_FOR_COMING_BACK_TO_CLEAR_ANYTHING_MS)
     expect(dockBadgeDrawn(DOCK_NAME)).toBe('1')
-    await typeInSession(page, tabId, '/busy\r')
+    await typeInSession(page, tabId, '1')
     await expect.poll(() => dockBadgeDrawn(DOCK_NAME)).toBe('')
   })
 
@@ -313,6 +399,38 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     screenshot(testInfo.outputPath('banner.png'))
   })
 
+  test('a session’s notification leaves Notification Center once its tab has been on screen in the focused window: coming back with one session showing takes out its notification and leaves the other’s, until that tab is opened too', async ({
+    shown: { app, page }
+  }, testInfo) => {
+    // PLATFORM§52
+    test.skip(
+      !notificationCenterRunning(),
+      'this Mac runs no Notification Center to hold notifications'
+    )
+    const inNotificationCenter = (): Promise<string[]> =>
+      app.evaluate(async ({ Notification }) =>
+        (await Notification.getHistory()).map((n) => n.body).sort()
+      )
+    const turnDoneIn = (ws: string): string => `${ATTENTION_REASON['turn-done']} · ${ws}`
+    const first = await sessionIn(page, 'ws-a')
+    const second = await sessionIn(page, 'ws-b')
+    await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
+    await endATurnWhileInBackground(app, page, first)
+    await allowNotificationsWhenMacOSAsks(() => bannerTexts().includes(FAKE_SESSION_TITLE))
+    await app.evaluate(({ Notification }) => Notification.removeAll())
+    await page.waitForTimeout(PAST_KOLOFTS_GUARD_AGAINST_REPEATING_A_NOTICE_MS)
+    await endTurn(page, first)
+    await endTurn(page, second)
+    await expect
+      .poll(inNotificationCenter, { timeout: 30_000 })
+      .toEqual([turnDoneIn('ws-a'), turnDoneIn('ws-b')])
+    await comeBackThroughTheDock(app)
+    await expect.poll(inNotificationCenter).toEqual([turnDoneIn('ws-a')])
+    screenshot(testInfo.outputPath('one-withdrawn.png'))
+    await wsRows(page, 'ws-a').first().click()
+    await expect.poll(inNotificationCenter).toEqual([])
+  })
+
   test('with macOS Pinyin, Return while composing puts the letters in the line without sending it, and Space picks 你好 for the next Return to send', async ({
     shown: { app, page, recordTyping },
     env
@@ -359,7 +477,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       const before = (await terminalText(page, typing)).trimEnd()
       typeNihao()
       const clicked = driven.click('#name')
-      await page.waitForTimeout(1_000)
+      await page.waitForTimeout(TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS)
       realKey(KEY_SPACE)
       await expect
         .poll(async () =>
@@ -369,6 +487,209 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await clicked
       expect(await driven.evaluate(() => document.activeElement?.id)).toBe('name')
       screenshot(testInfo.outputPath('pinyin-kept.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
+  test('with macOS Pinyin, a word half typed in a field of a Workbench page — a one-line field, a field inside another site’s frame — survives another session’s agent clicking into a field of its own page; the click lands once the word is picked', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    await sessionIn(page, 'ws-b')
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(server.page('/form', '<body><input id="name"><input id="other"></body>'))
+      server.page('/another-sites-field', '<input>')
+      const url = server.page(
+        '/own',
+        '<body><input id="line"><br>' +
+          `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe></body>`
+      )
+      await newWebTab(page)
+      await typeInAddressBar(page, url)
+      const own = await guestByUrl(app, url)
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      for (const [field, agentsField] of [
+        [own.locator('#line'), 'name'],
+        [own.frameLocator('#framed').locator('input'), 'other']
+      ] as const) {
+        realClick(await screenPointInGuest(app, page, field))
+        await expect(field).toBeFocused()
+        typeNihao()
+        const clicked = driven.click(`#${agentsField}`)
+        await page.waitForTimeout(TIME_FOR_THE_AGENTS_CLICK_TO_LAND_IF_NOTHING_HELD_IT_MS)
+        realKey(KEY_SPACE)
+        await expect.poll(() => textIn(field)).toBe('你好')
+        const picked = Date.now()
+        await clicked
+        expect(Date.now() - picked).toBeLessThan(WELL_BEFORE_A_WORD_LEFT_OPEN_STOPS_HOLDING_MS)
+        expect(await driven.evaluate(() => document.activeElement?.id)).toBe(agentsField)
+      }
+      screenshot(testInfo.outputPath('pinyin-kept-in-page.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
+  test('with macOS Pinyin, a word typed in one session after another session’s agent moves its page’s caret out of a field — to a button, to nowhere, out of a shadow root or a frame, by sending the form, or disabling the field as it leaves — comes out as the picked word', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    const typing = await sessionIn(page, 'ws-b')
+    const typedSince = async (before: string): Promise<string> =>
+      (await terminalText(page, typing)).trimEnd().slice(before.length).replace(/\s/g, '')
+    const typeAWord = async (): Promise<void> => {
+      const before = (await terminalText(page, typing)).trimEnd()
+      typeNihao()
+      realKey(KEY_SPACE)
+      await expect.poll(() => typedSince(before)).toBe('你好')
+    }
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(
+        server.page(
+          '/form',
+          '<body><form action="/form"><input id="name"><button type="button" id="go">go</button></form><div id="boxed"></div>' +
+            '<iframe id="framed" srcdoc="&lt;input&gt;"></iframe>' +
+            '<script>document.getElementById("boxed").attachShadow({ mode: "open" }).innerHTML = "<input>"</script></body>'
+        )
+      )
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      await clickIntoTerminal(app, page)
+
+      await driven.focus('#name')
+      await driven.focus('#go')
+      await typeAWord()
+
+      await driven.focus('#name')
+      await driven.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await typeAWord()
+
+      await driven.evaluate(() =>
+        document.getElementById('boxed')?.shadowRoot?.querySelector('input')?.focus()
+      )
+      await driven.focus('#go')
+      await typeAWord()
+
+      await driven.focus('#name')
+      await Promise.all([driven.waitForEvent('load'), driven.press('#name', 'Enter')])
+      await typeAWord()
+
+      await driven.focus('#name')
+      await driven.evaluate(() => {
+        ;(document.getElementById('name') as HTMLInputElement).disabled = true
+        document.getElementById('go')?.focus()
+      })
+      await typeAWord()
+
+      await driven.frameLocator('#framed').locator('input').focus()
+      await driven.focus('#go')
+      await typeAWord()
+      screenshot(testInfo.outputPath('pinyin-whole.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
+  test('with macOS Pinyin, a word typed in the workspace note, and one typed in the Workbench address bar, after a session’s agent moves its page’s caret out of a field to a button comes out as the picked word after the words already there, and the field keeps the caret', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    await sessionIn(page, 'ws-b')
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(
+        server.page(
+          '/form',
+          '<body><input id="name"><button type="button" id="go">go</button></body>'
+        )
+      )
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      const note = notesArea(page)
+      await theNextWordComesOutWholeIn(note, () => clickInto(app, note), driven)
+      screenshot(testInfo.outputPath('pinyin-whole-in-note.png'))
+      await newWebTab(page)
+      const addressBar = page.locator(BROWSER.addressField).filter({ visible: true })
+      await theNextWordComesOutWholeIn(addressBar, () => clickInto(app, addressBar), driven)
+      screenshot(testInfo.outputPath('pinyin-whole-in-address-bar.png'))
+    } finally {
+      selectInputSource(ABC_LAYOUT)
+      await browser.close().catch(() => {})
+      await server.close()
+    }
+  })
+
+  // PLATFORM§10
+  test('with macOS Pinyin, a word typed in a Workbench page — in a one-line field, a text area, an editable block, a field inside another site’s frame — after another session’s agent moves its page’s caret out of a field to a button comes out as the picked word after the words already there, and the field keeps the caret', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const server = await startEchoServer()
+    await sessionIn(page, 'ws-a')
+    const browser = await connectCdp(page, await cdpEndpointOf(env))
+    await sessionIn(page, 'ws-b')
+    try {
+      const driven = await browser.contexts()[0].newPage()
+      await driven.goto(
+        server.page(
+          '/form',
+          '<body><input id="name"><button type="button" id="go">go</button></body>'
+        )
+      )
+      server.page('/another-sites-field', '<input>')
+      const url = server.page(
+        '/own',
+        '<body><input id="line"><br><textarea id="lines"></textarea>' +
+          '<div id="block" contenteditable style="min-height:2em;border:1px solid"></div>' +
+          `<iframe id="framed" src="${server.localhostUrl('/another-sites-field')}"></iframe></body>`
+      )
+      await newWebTab(page)
+      await typeInAddressBar(page, url)
+      const own = await guestByUrl(app, url)
+      await goToBackground(app)
+      // PLATFORM§52
+      selectInputSource(PINYIN_SIMPLIFIED)
+      await comeBackThroughTheDock(app)
+      for (const field of [
+        own.locator('#line'),
+        own.locator('#lines'),
+        own.locator('#block'),
+        own.frameLocator('#framed').locator('input')
+      ])
+        await theNextWordComesOutWholeIn(
+          field,
+          async () => realClick(await screenPointInGuest(app, page, field)),
+          driven
+        )
+      screenshot(testInfo.outputPath('pinyin-whole-in-page.png'))
     } finally {
       selectInputSource(ABC_LAYOUT)
       await browser.close().catch(() => {})
@@ -390,22 +711,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       realClick(await screenPointOf(app, page.locator(BROWSER.pickButton)))
       await expect(page.locator(BROWSER.pickButton)).toHaveAttribute('aria-pressed', 'true')
       await page.waitForTimeout(INSPECT_MODE_SETTLES_MS)
-      const content = await app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0].getContentBounds()
-      )
-      const host = await page.evaluate((u) => {
-        const el = [...document.querySelectorAll('webview')].find(
-          (w) => (w as unknown as { getURL(): string }).getURL() === u
-        )
-        const r = el?.getBoundingClientRect()
-        return r ? { x: r.x, y: r.y } : null
-      }, url)
-      const inGuest = await guest.locator('#buy').boundingBox()
-      if (!host || !inGuest) throw new Error('the picked button has no place on screen')
-      realClick({
-        x: content.x + host.x + inGuest.x + inGuest.width / 2,
-        y: content.y + host.y + inGuest.y + inGuest.height / 2
-      })
+      realClick(await screenPointInGuest(app, page, guest.locator('#buy')))
       await expect(page.locator(BROWSER.pickButton)).toHaveAttribute('aria-pressed', 'false')
       await expect.poll(() => focusOwner(page)).toBe('tui')
       realKey(KEY_O)

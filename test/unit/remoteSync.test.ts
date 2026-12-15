@@ -6,6 +6,7 @@ import { spawnSync } from 'child_process'
 import { launchMode, RemoteSync, type RemoteTarget } from '../../src/main/remote/sync'
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
+import { claudeRecordsFolder } from '../../src/agents/claude/main/claudeMirror'
 
 let runs: string[]
 let rsyncs: string[]
@@ -16,6 +17,8 @@ let changes: string[]
 let lefts: string[]
 let answerWhenQueueEmpty: (() => Promise<RunResult>) | undefined
 let rsyncAnswer: RunResult
+let rsyncGate: Promise<void>
+let hookPullGate: Promise<void>
 let target: RemoteTarget
 let sync: RemoteSync
 interface Bell {
@@ -42,7 +45,8 @@ function make(): RemoteSync {
     rsync: (host, remoteDir, localDir, extra) => {
       rsyncs.push(`${host} ${remoteDir}`)
       rsyncFlags.push(extra)
-      return Promise.resolve(rsyncAnswer)
+      const gate = remoteDir === '.koloft/hook-sessions' ? hookPullGate : rsyncGate
+      return gate.then(() => rsyncAnswer)
     },
     listen: (_host, _cmd, onLine, onEnd) => {
       const bell: Bell = {
@@ -59,6 +63,7 @@ function make(): RemoteSync {
       }
     },
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: (host) => changes.push(host),
     onLeft: (host, ids) => lefts.push(`${host}:${ids.join(',')}`)
   })
@@ -77,12 +82,14 @@ beforeEach(() => {
   answers = []
   answerWhenQueueEmpty = undefined
   rsyncAnswer = ok('')
+  rsyncGate = Promise.resolve()
+  hookPullGate = Promise.resolve()
   changes = []
   lefts = []
   bells = []
   target = {
     host: 'devbox',
-    mirrorProjectsRoot: '/ud/remote/devbox/projects',
+    byWorkspace: [claudeRecordsFolder('/ud/remote/devbox')],
     mirrorHookDir: '/ud/remote/devbox/hook-sessions',
     paths: ['/home/koh/api'],
     hasTabs: true,
@@ -148,25 +155,206 @@ it("keeps the machine's git answer (asked every 20s, kept while out of touch) an
   expect(sync.gitInfo('devbox', '/home/koh/api')?.worktrees.length).toBe(2)
 })
 
-// CC§8
-it("hands on the claude tool calls in flight the machine's heartbeat lists, and none once the heartbeat fails, so a call seen before the link dropped holds nothing", async () => {
-  const said: string[][] = []
+it('asked for its git answer now, a machine answers in a round at once, not after the 20s nor after that round copies a changed folder, and copies no unchanged folder again; one out of touch answers at once from what it kept', async () => {
+  target = { ...target, busy: false, hasTabs: false }
+  const asked = (cmd: string): boolean => scriptSent(cmd).includes('/home/koh/api')
+  let wt = ['/home/koh/api']
+  let transcripts = '1 10'
+  let down = false
+  answerWhenQueueEmpty = () => {
+    if (down) return Promise.resolve({ code: 255, stdout: '', stderr: 'down' })
+    const cmd = runsFull[runsFull.length - 1]
+    const git = asked(cmd)
+      ? '== /home/koh/api\ngit\n' + wt.map((d) => `worktree ${d}\n\n`).join('')
+      : ''
+    return Promise.resolve(ok(`transcripts ${transcripts}\nhooks 7 70\nk-aaa\n` + git))
+  }
+  sync.start()
+  await tick(1)
+  wt = ['/home/koh/api', '/home/koh/api--wt']
+  transcripts = '2 11'
+  let copyEnds = (): void => {}
+  rsyncGate = new Promise((done) => (copyEnds = done))
+  const copied = rsyncs.length
+
+  let answered = false
+  void sync.gitNow('devbox').then(() => (answered = true))
+  await tick(1)
+  expect(answered).toBe(true)
+  expect(sync.gitInfo('devbox', '/home/koh/api')?.worktrees.length).toBe(2)
+  expect(rsyncs.slice(copied)).toEqual(['devbox .claude/projects'])
+  copyEnds()
+  await tick(1)
+
+  down = true
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(sync.connected('devbox')).toBe(false)
+  const ran = runs.length
+  await sync.gitNow('devbox')
+  expect(runs.length).toBe(ran)
+  expect(sync.gitInfo('devbox', '/home/koh/api')?.worktrees.length).toBe(2)
+})
+
+it('a wait for the git answer asked while a round still copies folders ends within a few seconds, answered from what Koloft kept', async () => {
+  sync.start()
+  await tick(1)
+  answerWhenQueueEmpty = () => Promise.resolve(ok('transcripts 9 99\nhooks 7 70\nk-aaa\n'))
+  rsyncGate = new Promise(() => {})
+  await tick(2000)
+  let answered = false
+  void sync.gitNow('devbox').then(() => (answered = true))
+  await tick(2000)
+  expect(answered).toBe(false)
+  await tick(1000)
+  expect(answered).toBe(true)
+})
+
+it('a wait for the git answer ends when the machine is no longer pinned, or when the sync stops in the middle of a round', async () => {
+  let pinned = [target]
+  sync.stop()
+  sync = new RemoteSync({
+    run: () => Promise.resolve(ok('k-aaa\n')),
+    rsync: () => Promise.resolve(ok('')),
+    listen: () => () => {},
+    targets: () => pinned,
+    heartbeatPieces: () => [],
+    onChange: () => {}
+  })
+  sync.start()
+  await tick(1)
+  pinned = []
+  let unpinnedAnswered = false
+  void sync.gitNow('devbox').then(() => (unpinnedAnswered = true))
+  await tick(3000)
+  expect(unpinnedAnswered).toBe(true)
+
+  sync.stop()
+  sync = make()
+  sync.start()
+  await tick(1)
+  answers.push(() => new Promise<RunResult>(() => {}))
+  await tick(2000)
+  let stoppedAnswered = false
+  void sync.gitNow('devbox').then(() => (stoppedAnswered = true))
+  sync.stop()
+  await tick(1)
+  expect(stoppedAnswered).toBe(true)
+})
+
+it("hands on each agent's lines of the machine's heartbeat, stamped with when that heartbeat was asked, and that it cannot tell once the heartbeat fails", async () => {
+  const said: [readonly string[] | null, number][] = []
   sync = new RemoteSync({
     run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
     rsync: () => Promise.resolve(rsyncAnswer),
     targets: () => [target],
+    heartbeatPieces: () => [
+      { id: 'claude', shell: ':', shellAfterTheShellTabs: ':', linesStartWith: ['late '] }
+    ],
     onChange: () => {},
-    onToolShells: (_host, outputs) => said.push(outputs),
+    onHeartbeat: (_host, saidByAgent, at) =>
+      said.push([saidByAgent && (saidByAgent.get('claude') ?? []), at]),
     listen: () => () => {}
   })
-  const output = '/tmp/claude-1000/-home-koh-api/sid/tasks/bfg.output'
-  answers.push(() => Promise.resolve(ok(`k-aaa\ntoolshell ${output}\n`)))
+  let askedAt = 0
+  answers.push(() => {
+    askedAt = Date.now()
+    return new Promise((resolve) => setTimeout(() => resolve(ok('k-aaa\nlate 4242\n')), 500))
+  })
   answerWhenQueueEmpty = () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' })
   sync.start()
-  await tick(1)
-  expect(said).toEqual([[output]])
+  await tick(501)
+  expect(said).toEqual([[['late 4242'], askedAt]])
   await tick(2000)
-  expect(said.at(-1)).toEqual([])
+  expect(said.at(-1)?.[0]).toBeNull()
+})
+
+// AGY§29
+it('says what is new in the mirror appeared on the machine after the round before the last one that pulled it began, skipping a failed heartbeat and a round whose pull failed', async () => {
+  const pullFails = { code: 23, stdout: '', stderr: 'rsync error' }
+  const asked: number[] = []
+  const answered = (): Promise<RunResult> => {
+    asked.push(Date.now())
+    rsyncAnswer = asked.length === 2 ? pullFails : ok('')
+    return Promise.resolve(ok(''))
+  }
+  answers.push(answered, () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }))
+  answerWhenQueueEmpty = answered
+  sync.start()
+  await tick(1)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(0)
+  while (asked.length < 3) await tick(100)
+  await tick(1)
+  expect(runs).toHaveLength(4)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+})
+
+it('says the same while the hook pull that brings the lines in is still running as once it is over', async () => {
+  const asked: number[] = []
+  answerWhenQueueEmpty = () => (asked.push(Date.now()), Promise.resolve(ok('')))
+  let letTheHookPullEnd = (): void => {}
+  sync.start()
+  await tick(1)
+  expect(asked).toHaveLength(1)
+  hookPullGate = new Promise((done) => (letTheHookPullEnd = done))
+  const hookPulls = (): number => rsyncs.filter((r) => r.endsWith('.koloft/hook-sessions')).length
+  for (let waited = 0; waited < 50 && hookPulls() < 2; waited++) await tick(100)
+  expect(hookPulls()).toBe(2)
+  expect(asked).toHaveLength(2)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+  letTheHookPullEnd()
+  await tick(1)
+  expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+})
+
+it('keeps the lines each agent asked the heartbeat for, never as a tmux session, until the next answered heartbeat, through a failed one, and forgets them once the machine is no longer a target', async () => {
+  let pinned = [target]
+  sync = new RemoteSync({
+    run: () => (answers.shift() ?? answerWhenQueueEmpty!)(),
+    rsync: () => Promise.resolve(rsyncAnswer),
+    targets: () => pinned,
+    heartbeatPieces: () => [
+      {
+        id: 'claude',
+        shell: 'echo "tmp /x"',
+        shellAfterTheShellTabs: ':',
+        linesStartWith: ['tmp ']
+      },
+      {
+        id: 'codex',
+        shell: 'echo "home /h"',
+        shellAfterTheShellTabs: ':',
+        linesStartWith: ['home ']
+      }
+    ],
+    onChange: () => {},
+    listen: () => () => {}
+  })
+  answers.push(
+    () => Promise.resolve(ok('tmp /x\nhome /h\nk-aaa\n')),
+    () => Promise.resolve({ code: 255, stdout: '', stderr: 'down' }),
+    () => Promise.resolve(ok('k-aaa\n'))
+  )
+  answerWhenQueueEmpty = () => Promise.resolve(ok('k-aaa\n'))
+  sync.start()
+  await tick(1)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
+  expect(sync.heartbeatSaid('devbox', 'codex')).toEqual(['home /h'])
+  expect(sync.heartbeatSaid('devbox', 'agy')).toEqual([])
+  expect([...sync.alive('devbox')]).toEqual(['aaa'])
+  await tick(2000)
+  expect(sync.connected('devbox')).toBe(false)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /x'])
+  await tick(2000)
+  expect(sync.connected('devbox')).toBe(true)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual([])
+  answers.push(() => Promise.resolve(ok('tmp /y\n')))
+  sync.pokeNow('devbox')
+  await tick(1)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual(['tmp /y'])
+  pinned = []
+  await tick(2000)
+  expect(sync.heartbeatSaid('devbox', 'claude')).toEqual([])
 })
 
 // CC§2
@@ -275,6 +463,7 @@ it('a machine that answers but whose sessions fail to copy says so, with the dot
     rsync: () =>
       Promise.resolve({ code: 1, stdout: '', stderr: 'rsync(1): error: unexpected tag 103\n' }),
     targets: () => [target],
+    heartbeatPieces: () => [],
     listen: () => () => {},
     onChange: (host) => changes.push(host)
   })
@@ -483,6 +672,7 @@ it('a quiet extra folder (usage history) that fails to copy, as a big first copy
       ),
     listen: () => () => {},
     targets: () => [target],
+    heartbeatPieces: () => [],
     onChange: (host) => changes.push(host)
   })
   target.extraPulls = [
@@ -511,15 +701,132 @@ it('pulls an extra folder (agy’s brain) only when its own stamp changed, with 
   await tick(1)
   expect(rsyncs).toEqual([
     'devbox .claude/projects',
-    'devbox .koloft/hook-sessions',
-    'devbox .gemini/brain'
+    'devbox .gemini/brain',
+    'devbox .koloft/hook-sessions'
   ])
-  expect(rsyncFlags[2]).toEqual(['-m'])
+  expect(rsyncFlags[1]).toEqual(['-m'])
   expect(scriptSent(runsFull[0])).toContain("'1' '.gemini/brain'")
   expect(await pulledInRound()).toEqual([])
 
   brain = '6 51'
   expect(await pulledInRound()).toEqual(['devbox .gemini/brain'])
+})
+
+it('copies the extra folders two at a time beside the transcripts, the hooks only once the transcripts are in, and follows the copies once all have ended, a copy that threw included and tried again next round', async () => {
+  sync.stop()
+  const started: string[] = []
+  const finish = new Map<string, () => void>()
+  const followed: string[] = []
+  sync = new RemoteSync({
+    run: () =>
+      Promise.resolve(
+        ok('transcripts 1 10\nhooks 7 70\nextra 5 50\nextra 6 60\nextra 8 80\nk-aaa\n')
+      ),
+    rsync: (_host, remoteDir) => {
+      started.push(remoteDir)
+      return new Promise((done, fail) =>
+        finish.set(remoteDir, () =>
+          remoteDir === '.extra/sessions' ? fail(new Error('EACCES: mkdir')) : done(ok(''))
+        )
+      )
+    },
+    listen: () => () => {},
+    targets: () => [target],
+    heartbeatPieces: () => [],
+    onChange: () => {},
+    onHooksPulled: (host) => followed.push(host)
+  })
+  target.extraPulls = [
+    { from: '.gemini/brain', to: '/ud/remote/devbox/brain', flags: [] },
+    { from: '.extra/sessions', to: '/ud/remote/devbox/extra', flags: [] },
+    { from: '.codex/sessions', to: '/ud/remote/devbox/codex', flags: [] }
+  ]
+  sync.start()
+  await tick(1)
+  expect(started).toEqual(['.claude/projects', '.gemini/brain', '.extra/sessions'])
+
+  finish.get('.extra/sessions')?.()
+  await tick(1)
+  expect(started.at(-1)).toBe('.codex/sessions')
+
+  finish.get('.claude/projects')?.()
+  await tick(1)
+  expect(started.at(-1)).toBe('.koloft/hook-sessions')
+
+  finish.get('.koloft/hook-sessions')?.()
+  finish.get('.gemini/brain')?.()
+  await tick(1)
+  expect(followed).toEqual([])
+
+  finish.get('.codex/sessions')?.()
+  await tick(1)
+  expect(followed).toEqual(['devbox'])
+  expect(sync.problem('devbox')).toContain('EACCES')
+
+  const before = started.length
+  await tick(2000)
+  expect(started.slice(before)).toEqual(['.extra/sessions'])
+})
+
+it('once a copy is refused by a full ssh master, that machine copies one folder at a time from the next round on: the transcripts, then the hooks, then each extra folder', async () => {
+  sync.stop()
+  const started: string[] = []
+  let inFlight = 0
+  let mostAtOnce = 0
+  let round = 0
+  let refused = false
+  sync = new RemoteSync({
+    run: () => {
+      round++
+      return Promise.resolve(
+        ok(
+          `transcripts ${round} 10\nhooks ${round} 70\nextra ${round} 50\nextra ${round} 60\nk-aaa\n`
+        )
+      )
+    },
+    rsync: (_host, remoteDir) => {
+      started.push(remoteDir)
+      mostAtOnce = Math.max(mostAtOnce, ++inFlight)
+      const answer: RunResult = refused
+        ? ok('')
+        : {
+            code: 255,
+            stdout: '',
+            stderr:
+              'mux_client_request_session: session request failed: Session open refused by peer\npuser@devbox: Permission denied (password).\n'
+          }
+      refused = true
+      return new Promise((done) =>
+        setTimeout(() => {
+          inFlight--
+          done(answer)
+        }, 50)
+      )
+    },
+    listen: () => () => {},
+    targets: () => [target],
+    heartbeatPieces: () => [],
+    onChange: () => {}
+  })
+  target.extraPulls = [
+    { from: '.gemini/brain', to: '/ud/remote/devbox/brain', flags: [] },
+    { from: '.codex/sessions', to: '/ud/remote/devbox/codex', flags: [] }
+  ]
+  sync.start()
+  await tick(500)
+  expect(mostAtOnce).toBe(3)
+
+  started.length = 0
+  mostAtOnce = 0
+  await tick(2500)
+  expect(started).toEqual([
+    '.claude/projects',
+    '.koloft/hook-sessions',
+    '.gemini/brain',
+    '.codex/sessions'
+  ])
+  await tick(5000)
+  expect(mostAtOnce).toBe(1)
 })
 
 it('pulls the transcripts again when the pinned path resolves to another folder, even if the stamp matches', async () => {
@@ -547,6 +854,7 @@ it('stops polling a machine that is no longer pinned', async () => {
     rsync: () => Promise.resolve(ok('')),
     listen: () => () => {},
     targets: () => pinned,
+    heartbeatPieces: () => [],
     onChange: () => {}
   })
   sync.start()
@@ -602,6 +910,92 @@ it('a watched path is stamped on every heartbeat: the first stamp is only the ba
   sync.unwatch('devbox', file)
   await tick(2000)
   expect(scriptSent(runsFull[runsFull.length - 1])).not.toContain(file)
+})
+
+describe('a path watched again', () => {
+  const dir = '/home/koh/api/src'
+  let stamp = '1.0 3'
+  const seen: string[] = []
+  const watch = (keep: boolean): void => sync.watch('devbox', dir, (s) => seen.push(s), keep)
+  beforeEach(() => {
+    stamp = '1.0 3'
+    seen.length = 0
+    answerWhenQueueEmpty = () => {
+      const asked = scriptSent(runsFull[runsFull.length - 1]).includes(dir)
+      return Promise.resolve(ok(asked ? `stamp ${stamp}\nk-aaa\n` : 'k-aaa\n'))
+    }
+  })
+
+  it('by a watcher that keeps its stamp reports a change once when the stamp moved while unwatched, and nothing when it did not', async () => {
+    watch(true)
+    sync.start()
+    await tick(1)
+    sync.unwatch('devbox', dir)
+    await tick(2000)
+    watch(true)
+    await tick(2000)
+    expect(seen).toEqual([])
+    sync.unwatch('devbox', dir)
+
+    stamp = '2.0 4'
+    await tick(2000)
+    watch(true)
+    await tick(2000)
+    expect(seen).toEqual(['2.0 4'])
+    await tick(2000)
+    expect(seen).toEqual(['2.0 4'])
+  })
+
+  it('by a watcher that keeps its stamp reports a change once even when it was unwatched before its first stamp', async () => {
+    watch(true)
+    sync.unwatch('devbox', dir)
+    sync.start()
+    await tick(1)
+    watch(true)
+    await tick(2000)
+    expect(seen).toEqual(['1.0 3'])
+  })
+
+  it('by a watcher that keeps its stamp still reports a change made while unwatched when a plain watcher of the same path came back first', async () => {
+    watch(true)
+    sync.start()
+    await tick(1)
+    sync.unwatch('devbox', dir)
+    stamp = '2.0 4'
+    await tick(2000)
+    watch(false)
+    await tick(2000)
+    watch(true)
+    await tick(2000)
+    expect(seen).toEqual(['2.0 4'])
+  })
+
+  it('by a watcher that keeps its stamp asks an idle machine at once, not at its next idle round', async () => {
+    target = { ...target, busy: false, hasTabs: false }
+    watch(true)
+    sync.start()
+    await tick(1)
+    sync.unwatch('devbox', dir)
+    stamp = '2.0 4'
+    await tick(60_000)
+    const idle = runs.length
+    watch(true)
+    await tick(1)
+    expect(runs.length).toBe(idle + 1)
+    expect(seen).toEqual(['2.0 4'])
+  })
+
+  it('by a plain watcher takes its first stamp as the baseline, whatever moved while it was unwatched', async () => {
+    watch(false)
+    sync.start()
+    await tick(1)
+    sync.unwatch('devbox', dir)
+    stamp = '2.0 4'
+    await tick(2000)
+    watch(false)
+    await tick(2000)
+    expect(seen).toEqual([])
+  })
 })
 
 it('unwatchAll drops every watched path at once, however many times each was watched, so a reloaded window leaves none stamped', async () => {

@@ -4,7 +4,7 @@ import { chromium, type Browser, type Page } from '@playwright/test'
 import { test, expect, launchApp } from './helpers/app'
 import { setGuestLimit, type E2EEnv } from './helpers/env'
 import { centerTerm, runIn, startSessionIn, waitBooted, waitForCalls, wsRows } from './helpers/p1'
-import { persistedTabsOnDisk } from './helpers/workbench'
+import { persistedTabsOnDisk, showCategory } from './helpers/workbench'
 import {
   BROWSER,
   addressField,
@@ -248,6 +248,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         expect(first.isClosed()).toBe(false)
         expect(second.isClosed()).toBe(false)
         await openBrowser(host)
+        await showCategory(host, 'web')
         await expect(openTabs(host)).toHaveCount(2)
 
         await second.close()
@@ -300,6 +301,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         await driven.goto(drivenUrl)
 
         await openBrowser(host)
+        await showCategory(host, 'web')
         await openTabOn(host, server.page('/u1', '<title>U1</title><body>u1</body>'))
         await expect(tabByTitle(host, 'U1')).toHaveCount(1, { timeout: 30_000 })
         await openTabOn(host, server.page('/u2', '<title>U2</title><body>u2</body>'))
@@ -390,6 +392,64 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
     }
   })
 
+  test('BB-69: an agent clicks and types inside a cross-origin iframe, a same-origin one and one nested in that, and the parent page under them gets none of it, not even in the field it had focused before; a wheel over an iframe that cannot scroll still scrolls the page', async ({
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const server = await startEchoServer()
+    try {
+      const url = await session(page, env)
+      const counter = `<button id="hit" onclick="document.getElementById('n').textContent = String(Number(document.getElementById('n').textContent) + 1)">hit</button><span id="n">0</span><input id="field">`
+      const crossOrigin = server.localhostUrl('/cross-child')
+      const sameOrigin = server.url('/same-child')
+      const nested = server.url('/nested-child')
+      server.page('/cross-child', `<body style="margin:30px">${counter}</body>`)
+      server.page('/nested-child', `<body style="margin:30px">${counter}</body>`)
+      server.page(
+        '/same-child',
+        `<body style="margin:30px">${counter}<br><iframe src="${nested}" width="250" height="120" style="margin-left:40px"></iframe></body>`
+      )
+      const parent = server.page(
+        '/both-frames',
+        `<body onclick="document.title = 'parent got a click'"><input id="outer"><div style="height:900px">tall</div><iframe src="${sameOrigin}" width="350" height="300" style="border:7px solid #888;padding:23px;margin-left:140px"></iframe><iframe src="${crossOrigin}" width="300" height="150" style="margin-left:90px"></iframe></body>`
+      )
+
+      const browser = await chromium.connectOverCDP(url)
+      try {
+        const p = await browser.contexts()[0].newPage()
+        await p.goto(parent)
+        await expect.poll(() => p.frames().length, { timeout: 30_000 }).toBe(4)
+        for (const childUrl of [crossOrigin, sameOrigin, nested]) {
+          const frame = p.frames().find((f) => f.url() === childUrl)!
+          await p.focus('#outer')
+          await frame.click('#n')
+          await p.keyboard.type('x')
+          await frame.click('#hit')
+          await frame.click('#hit')
+          await expect.poll(() => frame.textContent('#n'), { timeout: 10_000 }).toBe('2')
+          await frame.fill('#field', `typed into ${childUrl}`)
+          await frame.press('#field', 'Backspace')
+          expect(await frame.inputValue('#field')).toBe(`typed into ${childUrl}`.slice(0, -1))
+        }
+        expect(await p.title()).not.toBe('parent got a click')
+        expect(await p.inputValue('#outer')).toBe('')
+
+        const crossFrame = p.locator(`iframe[src="${crossOrigin}"]`)
+        await crossFrame.scrollIntoViewIfNeeded()
+        const box = (await crossFrame.boundingBox())!
+        const scrolledBefore = await p.evaluate(() => window.scrollY)
+        await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await p.mouse.wheel(0, -200)
+        await expect.poll(() => p.evaluate(() => window.scrollY)).toBeLessThan(scrolledBefore)
+      } finally {
+        await browser.close().catch(() => {})
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
   test('BB-61: a crash of a driven page is reported, and the tab survives it', async ({
     app,
     page,
@@ -405,6 +465,7 @@ test.describe('CDP target list: what a client is shown, what it costs, and what 
         const p = await browser.contexts()[0].newPage()
         await p.goto(server.url('/a'))
         await openBrowser(page)
+        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
 
         await crashGuest(app, '/a')

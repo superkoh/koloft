@@ -29,7 +29,13 @@ export interface ImageBlock {
   type: 'image'
 }
 
-export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ImageBlock
+// CC§36
+export interface ThinkingBlock {
+  type: 'thinking'
+  thinking: string
+}
+
+export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ImageBlock | ThinkingBlock
 
 export interface Origin {
   kind?: string
@@ -45,15 +51,19 @@ export interface ToolUseResult {
   agentId?: string
 }
 
-// CC§1 CC§2 CC§8 CC§9 CC§13
+// CC§1 CC§2 CC§8 CC§9 CC§13 CC§34
 export interface TranscriptRecord {
   type?: string
+  subtype?: string
   cwd?: string
   timestamp?: string
   requestId?: string
   isSidechain?: boolean
   isMeta?: boolean
+  isApiErrorMessage?: boolean
   isCompactSummary?: boolean
+  // CC§36
+  thinkingDisplay?: string
   origin?: Origin
   message?: {
     id?: string

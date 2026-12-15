@@ -1,38 +1,21 @@
-import { encodeCwd } from '@shared/cwdKey'
-import { problemOf, type RunResult } from './ssh'
+import { mapAtMost } from '@core/mapAtMost'
+import { within } from '@core/within'
+import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
+import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
 import {
   heartbeatCmd,
   hookBellCmd,
   HOOKS_CHANGED,
   parseHeartbeat,
-  type MachineTmp,
   NO_FILES_THERE,
   type MirrorStamps,
   type RemoteGitInfo,
   type ShellReport
 } from './install'
 import { sessionIdOfTmux } from './launch'
-import { REMOTE_CLAUDE_PROJECTS } from './paths'
+import type { HeartbeatPiece } from '@core/agent/agentsMain'
+import type { AgentId } from '@core/agent/registry'
 
-// CC§2 CC§4 PLATFORM§34
-function projectFlags(slugs: string[]): string[] {
-  return [
-    '--inplace',
-    '-m',
-    '--delete',
-    ...slugs.flatMap((slug) => {
-      const project = `/${slug}*`
-      return [
-        `--include=${project}/`,
-        `--include=${project}/*.jsonl`,
-        `--include=${project}/*.title`,
-        `--include=${project}/*/`,
-        `--include=${project}/*/**`
-      ]
-    }),
-    '--exclude=*'
-  ]
-}
 // PLATFORM§34
 const HOOK_FLAGS = ['-I', '--inplace', '--delete']
 const FAST_INTERVAL_MS = 2000
@@ -44,6 +27,10 @@ const STAY_FAST_AFTER_WORK_OR_INPUT_MS = 30_000
 const ROUNDS_FROM_THE_BELL_AT_LEAST_APART_MS = 300
 const A_WORKING_BELL_LIVES_AT_LEAST_MS = 10_000
 const BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS = 60_000
+const LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS = 3000
+const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
+
+const failedRun = (e: unknown): RunResult => ({ code: null, stdout: '', stderr: String(e) })
 
 export interface ExtraPull {
   from: string
@@ -54,7 +41,7 @@ export interface ExtraPull {
 
 export interface RemoteTarget {
   host: string
-  mirrorProjectsRoot: string
+  byWorkspace: FolderSplitByWorkspace[]
   mirrorHookDir: string
   extraPulls?: ExtraPull[]
   paths: string[]
@@ -69,20 +56,26 @@ export interface RemoteSyncDeps {
   rsync(host: string, remoteDir: string, localDir: string, extra: string[]): Promise<RunResult>
   listen(host: string, cmd: string, onLine: (line: string) => void, onEnd: () => void): () => void
   targets(): RemoteTarget[]
+  heartbeatPieces(): readonly HeartbeatPiece[]
   onChange(host: string): void
   onLeft?(host: string, sessionIds: string[]): void
   onHooksPulled?(host: string): void
   onConnected?(host: string): void
   onConnectedRound?(host: string): void
   onShells?(host: string, shells: ShellReport[]): void
-  onToolShells?(host: string, outputs: string[]): void
+  onHeartbeat?(
+    host: string,
+    saidByAgent: ReadonlyMap<AgentId, readonly string[]> | null,
+    at: number
+  ): void
 }
 
 interface HostState {
   alive: Set<string>
   git: Map<string, RemoteGitInfo>
-  tmp?: MachineTmp
+  saidByAgent: Map<AgentId, string[]>
   gitAt: number
+  waitingForGit: (() => void)[]
   connected: boolean
   failures: number
   problem?: string
@@ -90,6 +83,7 @@ interface HostState {
   dueAt: number
   fastUntil: number
   pulled: Record<string, string | undefined>
+  pullsOneAtATime: boolean
   running: boolean
   again: boolean
   waitingForNextPull: (() => void)[]
@@ -99,12 +93,22 @@ interface HostState {
   bellAfter: number
   rang: boolean
   endedAt: number
+  lookedAt: number
+  hookLinesPulledNowAreNewSince: number
 }
 
 interface Watch {
   count: number
   stamp?: string
+  keepsStampAcrossUnwatch: boolean
+  catchUpFrom?: string
   onChange: (stamp: string) => void
+}
+
+const UNWATCHED_BEFORE_ITS_FIRST_STAMP = '\0'
+
+function letGo(waiting: (() => void)[]): void {
+  for (const done of waiting) done()
 }
 
 function gitKey(git: Map<string, RemoteGitInfo>): string {
@@ -114,6 +118,7 @@ function gitKey(git: Map<string, RemoteGitInfo>): string {
 export class RemoteSync {
   private hosts = new Map<string, HostState>()
   private watches = new Map<string, Map<string, Watch>>()
+  private stampsOfUnwatched = new Map<string, Map<string, string>>()
   private stopped = true
 
   constructor(private deps: RemoteSyncDeps) {}
@@ -130,6 +135,7 @@ export class RemoteSync {
       if (st.timer) clearTimeout(st.timer)
       this.silenceBell(st)
       this.roundOver(st)
+      letGo(st.waitingForGit.splice(0))
     }
     this.hosts.clear()
   }
@@ -142,8 +148,8 @@ export class RemoteSync {
     return this.hosts.get(host)?.git.get(path)
   }
 
-  machineTmp(host: string): MachineTmp | undefined {
-    return this.hosts.get(host)?.tmp
+  heartbeatSaid(host: string, agent: AgentId): readonly string[] {
+    return this.hosts.get(host)?.saidByAgent.get(agent) ?? []
   }
 
   connected(host: string): boolean {
@@ -154,22 +160,51 @@ export class RemoteSync {
     return this.hosts.get(host)?.problem
   }
 
-  watch(host: string, path: string, onChange: (stamp: string) => void): void {
+  watch(
+    host: string,
+    path: string,
+    onChange: (stamp: string) => void,
+    reportsWhatChangedWhileUnwatched = false
+  ): void {
     let paths = this.watches.get(host)
     if (!paths) this.watches.set(host, (paths = new Map()))
-    const w = paths.get(path)
-    if (w) w.count++
-    else paths.set(path, { count: 1, onChange })
+    let w = paths.get(path)
+    if (w) {
+      w.count++
+      w.keepsStampAcrossUnwatch ||= reportsWhatChangedWhileUnwatched
+    } else {
+      w = { count: 1, keepsStampAcrossUnwatch: reportsWhatChangedWhileUnwatched, onChange }
+      paths.set(path, w)
+    }
+    if (!reportsWhatChangedWhileUnwatched) return
+    const kept = this.stampsOfUnwatched.get(host)
+    const stampWhenUnwatched = kept?.get(path)
+    if (stampWhenUnwatched === undefined) return
+    kept?.delete(path)
+    w.catchUpFrom = stampWhenUnwatched
+    this.askSoon(host)
   }
 
   unwatch(host: string, path: string): void {
     const paths = this.watches.get(host)
     const w = paths?.get(path)
-    if (paths && w && --w.count <= 0) paths.delete(path)
+    if (!paths || !w || --w.count > 0) return
+    paths.delete(path)
+    if (!w.keepsStampAcrossUnwatch) return
+    let kept = this.stampsOfUnwatched.get(host)
+    if (!kept) this.stampsOfUnwatched.set(host, (kept = new Map()))
+    kept.set(path, w.catchUpFrom ?? w.stamp ?? UNWATCHED_BEFORE_ITS_FIRST_STAMP)
+  }
+
+  private askSoon(host: string): void {
+    const st = this.hosts.get(host)
+    if (this.stopped || !st || st.running || st.failures) return
+    if (st.dueAt - Date.now() > FAST_INTERVAL_MS) this.next(host, st, 0)
   }
 
   unwatchAll(): void {
     this.watches.clear()
+    this.stampsOfUnwatched.clear()
   }
 
   private noticeStamps(host: string, asked: string[], stamps: string[]): void {
@@ -178,10 +213,15 @@ export class RemoteSync {
       const w = paths?.get(path)
       const stamp = stamps[i]
       if (!w || stamp === undefined) return
-      const before = w.stamp
+      const before = w.catchUpFrom ?? w.stamp
       w.stamp = stamp
+      w.catchUpFrom = undefined
       if (before !== undefined && before !== stamp) w.onChange(stamp)
     })
+  }
+
+  newInTheMirrorSince(host: string): number {
+    return this.hosts.get(host)?.hookLinesPulledNowAreNewSince ?? 0
   }
 
   nextPullDone(host: string): Promise<void> {
@@ -213,6 +253,15 @@ export class RemoteSync {
       return
     }
     this.next(host, st, 0)
+  }
+
+  gitNow(host: string): Promise<void> {
+    const st = this.hosts.get(host)
+    if (this.stopped || !st?.connected) return Promise.resolve()
+    const answered = new Promise<void>((done) => st.waitingForGit.push(done))
+    if (st.running) st.again = true
+    else this.next(host, st, 0)
+    return within(answered, LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS, host).catch(() => undefined)
   }
 
   typedInto(host: string): void {
@@ -275,12 +324,15 @@ export class RemoteSync {
         (st = {
           alive: new Set(),
           git: new Map(),
+          saidByAgent: new Map(),
           gitAt: 0,
+          waitingForGit: [],
           connected: false,
           failures: 0,
           dueAt: 0,
           fastUntil: 0,
           pulled: {},
+          pullsOneAtATime: false,
           running: false,
           again: false,
           waitingForNextPull: [],
@@ -288,7 +340,9 @@ export class RemoteSync {
           waitingForFirstRound: [],
           bellAfter: 0,
           rang: false,
-          endedAt: 0
+          endedAt: 0,
+          lookedAt: 0,
+          hookLinesPulledNowAreNewSince: 0
         })
       )
     return st
@@ -304,7 +358,9 @@ export class RemoteSync {
         if (st.timer) clearTimeout(st.timer)
         this.silenceBell(st)
         this.roundOver(st)
+        letGo(st.waitingForGit.splice(0))
         this.hosts.delete(host)
+        this.stampsOfUnwatched.delete(host)
       }
       for (const host of hosts) {
         const st = this.state(host)
@@ -320,9 +376,13 @@ export class RemoteSync {
     st.timer = undefined
     if (this.stopped || st.running) return
     const target = this.deps.targets().find((t) => t.host === host)
-    if (!target) return this.roundOver(st)
+    if (!target) {
+      letGo(st.waitingForGit.splice(0))
+      return this.roundOver(st)
+    }
     st.running = true
     const waiting = st.waitingForNextPull.splice(0)
+    const gitWanted = st.waitingForGit.splice(0)
     try {
       const before = {
         connected: st.connected,
@@ -330,32 +390,36 @@ export class RemoteSync {
         alive: [...st.alive].sort().join(','),
         git: gitKey(st.git)
       }
-      const askGit = Date.now() - st.gitAt >= GIT_INTERVAL_MS
+      const askGit = gitWanted.length > 0 || Date.now() - st.gitAt >= GIT_INTERVAL_MS
       const watched = [...(this.watches.get(host)?.keys() ?? [])]
-      const slugsNow = (): string[] => target.paths.map((p) => encodeCwd(st.git.get(p)?.real ?? p))
+      const subfoldersNow = (folder: FolderSplitByWorkspace): string[] =>
+        target.paths.map((p) => folder.subfolderOf(st.git.get(p)?.real ?? p))
       const extras = target.extraPulls ?? []
+      const pieces = this.deps.heartbeatPieces()
+      const askedAt = Date.now()
       const hb = await this.deps
         .run(
           host,
           heartbeatCmd(
+            pieces,
             askGit ? target.paths : [],
             watched,
-            slugsNow(),
+            target.byWorkspace.map((f) => ({ folder: f.from, subfolders: subfoldersNow(f) })),
             extras.map((e) => e.from),
             target.shellTabs
           )
         )
-        .catch((e: unknown) => ({ code: null, stdout: '', stderr: String(e) }))
-      let mirrors: MirrorStamps = { extras: [] }
+        .catch(failedRun)
+      let mirrors: MirrorStamps = { byWorkspace: [], extras: [] }
       if (hb.code === 0) {
         st.connected = true
         st.failures = 0
-        const parsed = parseHeartbeat(hb.stdout)
+        const parsed = parseHeartbeat(hb.stdout, pieces)
         mirrors = parsed.mirrors
         this.noticeStamps(host, watched, parsed.stamps)
-        st.tmp = parsed.tmp
+        st.saidByAgent = parsed.saidByAgent
         this.deps.onShells?.(host, parsed.shells)
-        this.deps.onToolShells?.(host, parsed.toolShells)
+        this.deps.onHeartbeat?.(host, parsed.saidByAgent, askedAt)
         const prevAlive = st.alive
         st.alive = new Set(
           parsed.alive.map((n) => sessionIdOfTmux(n)).filter((id): id is string => !!id)
@@ -367,11 +431,12 @@ export class RemoteSync {
           st.gitAt = Date.now()
         }
       } else {
-        this.deps.onToolShells?.(host, [])
+        this.deps.onHeartbeat?.(host, null, askedAt)
         st.connected = false
         st.failures++
         st.problem = problemOf(hb)
       }
+      letGo(gitWanted.splice(0))
       if (st.connected) {
         const pull = async (
           which: string,
@@ -382,18 +447,38 @@ export class RemoteSync {
         ): Promise<RunResult | undefined> => {
           if (stamp === NO_FILES_THERE) return undefined
           if (stamp !== undefined && st.pulled[which] === stamp) return undefined
-          const r = await this.deps.rsync(host, remoteDir, localDir, flags)
+          const r = await this.deps.rsync(host, remoteDir, localDir, flags).catch(failedRun)
           st.pulled[which] = r.code === 0 ? stamp : undefined
           return r
         }
-        const slugs = slugsNow()
-        const transcripts = await pull(
-          'transcripts',
-          mirrors.transcripts && `${slugs.join(' ')} ${mirrors.transcripts}`,
-          REMOTE_CLAUDE_PROJECTS,
-          target.mirrorProjectsRoot,
-          projectFlags(slugs)
-        )
+        const transcriptsPulled = target.byWorkspace.map((folder, i) => {
+          const subfolders = subfoldersNow(folder)
+          const stamp = mirrors.byWorkspace[i]
+          return pull(
+            `by workspace ${folder.from}`,
+            stamp && `${subfolders.join(' ')} ${stamp}`,
+            folder.from,
+            folder.to,
+            folder.flagsFor(subfolders)
+          )
+        })
+        const pullExtras = (atOnce: number): Promise<(RunResult | undefined)[]> =>
+          mapAtMost([...extras.keys()], atOnce, (i) =>
+            pull(
+              `extra ${extras[i].from}`,
+              mirrors.extras[i],
+              extras[i].from,
+              extras[i].to,
+              extras[i].flags
+            )
+          )
+        // PLATFORM§33 PLATFORM§34
+        const extrasPulled = st.pullsOneAtATime
+          ? undefined
+          : pullExtras(EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS)
+        const transcripts: (RunResult | undefined)[] = []
+        for (const pulled of transcriptsPulled) transcripts.push(await pulled)
+        st.hookLinesPulledNowAreNewSince = st.lookedAt
         const hooks = await pull(
           'hooks',
           mirrors.hooks,
@@ -401,20 +486,20 @@ export class RemoteSync {
           target.mirrorHookDir,
           HOOK_FLAGS
         )
-        const pulls = [transcripts, hooks]
-        for (const [i, extra] of extras.entries()) {
-          const r = await pull(
-            `extra ${extra.from}`,
-            mirrors.extras[i],
-            extra.from,
-            extra.to,
-            extra.flags
-          )
-          if (!extra.failsQuietly) pulls.push(r)
-        }
+        const extraResults = await (extrasPulled ?? pullExtras(1))
+        if ([...transcripts, hooks, ...extraResults].some((r) => r && refusedByAFullMaster(r)))
+          st.pullsOneAtATime = true
+        const pulls = [
+          ...transcripts,
+          hooks,
+          ...extraResults.filter((_, i) => !extras[i].failsQuietly)
+        ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        if (!hooks || hooks.code === 0) this.deps.onHooksPulled?.(host)
+        if (!hooks || hooks.code === 0) {
+          st.lookedAt = askedAt
+          this.deps.onHooksPulled?.(host)
+        }
       }
       if (
         before.connected !== st.connected ||
@@ -429,6 +514,7 @@ export class RemoteSync {
     } finally {
       st.running = false
       st.endedAt = Date.now()
+      letGo(gitWanted)
       for (const done of waiting) done()
       this.roundOver(st)
       if (this.stopped) return

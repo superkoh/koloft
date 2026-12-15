@@ -1,11 +1,11 @@
 import type { AccountMeta, BackendAvailability, BackendId, SessionMethods } from './types'
 import { hasUsableAccount, noUsableAccountLead } from './accountUsage'
 import { BACKEND_LABEL, backendAvailable, turnedOffLead } from './sessionBackend'
-import { settingsPaneName, type SettingsPaneId } from './paletteFeatures'
+import { settingsPaneName, type AppPaneId } from './settingsPanes'
 
 interface CannotRun {
   lead: string
-  fixedIn: SettingsPaneId
+  fixedIn: AppPaneId
 }
 
 function whyButlerCannotRunOn(
@@ -17,7 +17,7 @@ function whyButlerCannotRunOn(
   }
 ): CannotRun | undefined {
   if (!inputs.enabled[backend]) return { lead: turnedOffLead(backend), fixedIn: 'sessions' }
-  if (backend !== 'claude' && !backendAvailable(inputs.installed, backend))
+  if (!backendAvailable(inputs.installed, backend))
     return { lead: `${BACKEND_LABEL[backend]} is not installed — add it in `, fixedIn: 'accounts' }
   if (hasUsableAccount(inputs.accounts, backend)) return undefined
   return { lead: noUsableAccountLead(inputs.accounts, backend), fixedIn: 'accounts' }

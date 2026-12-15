@@ -1,9 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
-import { expect } from './app'
+import { expect, test } from './app'
 import type { E2EEnv, FakeGhCheck } from './env'
-import { encodeCwd, layoutOnDisk, withMember } from './p1'
+import { centerTerm, encodeCwd, layoutOnDisk, withMember } from './p1'
 import { assertFixtureDir } from './fixtureGuard'
 import { PNG_1X1 } from './filesFixture'
 import type { LayoutV2, PersistedTab, SessionWorkbenchState } from '../../../src/shared/types'
@@ -11,6 +11,9 @@ import type { LayoutV2, PersistedTab, SessionWorkbenchState } from '../../../src
 export const WORKBENCH = {
   column: '.wb-col',
   panel: '.wb-panel',
+  rail: '.wb-panel .wb-rail',
+  railButton: '.wb-panel .wb-rb',
+  railButtonOn: '.wb-panel .wb-rb.on',
   tabStrip: '.wb-panel .wb-tabs',
   dragHandle: '.wb-panel .wb-tabs .wb-drag',
   tab: '.wb-panel .wb-tab',
@@ -82,11 +85,51 @@ export async function activeKind(page: Page): Promise<string | null> {
   return page.locator(WORKBENCH.panel).first().getAttribute('data-kind')
 }
 
+export type RailCategory = 'changes' | 'files' | 'web' | 'terminal'
+
+export function railButton(page: Page, category: RailCategory): Locator {
+  return page.locator(`${WORKBENCH.railButton}[data-category="${category}"]`)
+}
+
+export function filesHalf(page: Page, name: 'Changes' | 'Browse'): Locator {
+  return railButton(page, name === 'Changes' ? 'changes' : 'files')
+}
+
+export async function shownCategory(page: Page): Promise<string | null> {
+  return page.locator(WORKBENCH.panel).first().getAttribute('data-category')
+}
+
+const A_COVERED_TARGET_FAILS_WITHIN_MS = 5_000
+
+export async function expectEveryRailIconClickableUnderTheTip(
+  page: Page,
+  alsoClickable: Locator[] = []
+): Promise<void> {
+  await expect(page.locator('.hint-card')).toBeVisible()
+  const icons = await page.locator(WORKBENCH.railButton).all()
+  expect(icons.length).toBeGreaterThan(0)
+  for (const target of [...icons, ...alsoClickable])
+    await target.click({ trial: true, timeout: A_COVERED_TARGET_FAILS_WITHIN_MS })
+}
+
+export async function showCategory(page: Page, category: RailCategory): Promise<void> {
+  if ((await shownCategory(page)) !== category) await railButton(page, category).click()
+  await expect(page.locator(WORKBENCH.panel).first()).toHaveAttribute('data-category', category, {
+    timeout: 20_000
+  })
+}
+
+export async function showFilesTab(page: Page): Promise<void> {
+  await showCategory(page, 'files')
+  const pinned = page.locator(WORKBENCH.tabFiles)
+  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
+  await expect(pinned).toHaveClass(/\bon\b/)
+}
+
 export async function openFileTab(page: Page, env: E2EEnv, absPath: string): Promise<void> {
   answerFileDialog(env, absPath)
-  await page.locator(WORKBENCH.panel).click({ position: { x: 5, y: 5 } })
+  await showCategory(page, 'files')
   await page.locator(WORKBENCH.newTab).click()
-  await page.locator(WORKBENCH.newMenuItem, { hasText: 'Open file…' }).click()
   await expect.poll(() => pendingFileDialogAnswers(env)).toEqual([])
   await expect.poll(() => activeKind(page)).not.toBe('files')
 }
@@ -116,13 +159,7 @@ export async function showChanges(page: Page): Promise<void> {
     await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
   }
-  const pinned = page.locator(WORKBENCH.tabFiles)
-  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
-  const changes = page
-    .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-    .filter({ hasText: 'Changes' })
-  await expect(changes).toBeVisible({ timeout: 20_000 })
-  if ((await changes.getAttribute('aria-pressed')) !== 'true') await changes.click()
+  await showCategory(page, 'changes')
   await expect(page.locator(`${WORKBENCH.panel} .fv`)).toHaveAttribute('data-view', 'changes', {
     timeout: 20_000
   })
@@ -318,13 +355,7 @@ export async function showBrowse(page: Page, onWelcomePage = false): Promise<voi
     await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
   }
-  const pinned = page.locator(WORKBENCH.tabFiles)
-  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
-  const browse = page
-    .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-    .filter({ hasText: 'Browse' })
-  await expect(browse).toBeVisible({ timeout: 20_000 })
-  if ((await browse.getAttribute('aria-pressed')) !== 'true') await browse.click()
+  await showFilesTab(page)
   await expect(page.locator(`${WORKBENCH.panel} .fv`)).toHaveAttribute('data-view', 'browse', {
     timeout: 20_000
   })
@@ -426,6 +457,7 @@ export async function selectWords(page: Page, words: string, upTo = words): Prom
   await expect(body).toContainText(upTo, { timeout: 30_000 })
   const at = await body.evaluate(
     (el, [first, last]) => {
+      window.getSelection()?.removeAllRanges()
       const find = (w: string, scroll = false): DOMRect | null => {
         const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
         while (walk.nextNode()) {
@@ -497,6 +529,29 @@ export async function expectOnePromptFromThePassage(
   expect(fromNote()[0]).toBe(paste + note + TYPED_AFTER_THE_PASTE)
 }
 
+export async function mentionPlanThenAsk(
+  page: Page,
+  planPath: string,
+  words: string
+): Promise<void> {
+  await openInBrowse(page, planPath)
+  await browseRow(page, planPath).click({ button: 'right' })
+  await rowMenu(page).getByText('@ Inject into terminal', { exact: true }).click()
+  await expect(rowMenu(page)).toHaveCount(0)
+  await centerTerm(page).click()
+  await page.keyboard.type(words)
+  await page.keyboard.press('Enter')
+}
+
+export async function expectOnePromptFromTheMention(
+  prompts: () => string[],
+  words: string
+): Promise<void> {
+  const fromWords = (): string[] => prompts().filter((p) => p.includes(words))
+  await expect.poll(fromWords, { timeout: 30_000 }).toHaveLength(1)
+  expect(fromWords()[0]).toBe(`@${PLAN_REL} ${words}`)
+}
+
 // CC§18
 export function outsideThePaste(prompt: string): string {
   return prompt.replace(/<pasted_content id="([^"]+)">[\s\S]*?<\/pasted_content id="\1">/g, '')
@@ -504,8 +559,10 @@ export function outsideThePaste(prompt: string): string {
 
 interface TranscriptRecord {
   type?: string
+  subtype?: string
+  isMeta?: boolean
   message?: { content?: unknown }
-  attachment?: { type?: string; content?: unknown }
+  attachment?: { type?: string; content?: unknown; hookEvent?: string }
 }
 
 function jsonlRecords(jsonl: string): TranscriptRecord[] {
@@ -535,15 +592,148 @@ export function claudeSkillListingsIn(jsonl: string): string[] {
   )
 }
 
+function replyTextsOf(record: TranscriptRecord): string[] {
+  const content = record.type === 'assistant' ? record.message?.content : undefined
+  return Array.isArray(content)
+    ? content.flatMap((part: { type?: string; text?: unknown }) =>
+        part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []
+      )
+    : []
+}
+
 export function claudeRepliesIn(jsonl: string): string[] {
-  return jsonlRecords(jsonl).flatMap((record) => {
-    const content = record.type === 'assistant' ? record.message?.content : undefined
-    return Array.isArray(content)
-      ? content.flatMap((part: { type?: string; text?: unknown }) =>
-          part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []
+  return jsonlRecords(jsonl).flatMap(replyTextsOf)
+}
+
+const CLAUDE_QUESTION_TOOL = 'AskUserQuestion'
+
+function questionsAskedIn(record: TranscriptRecord): [string, string][] {
+  const content = record.type === 'assistant' ? record.message?.content : undefined
+  return Array.isArray(content)
+    ? content.flatMap(
+        (part: {
+          type?: string
+          id?: string
+          name?: string
+          input?: { questions?: { question?: unknown }[] }
+        }) =>
+          part?.type === 'tool_use' && part.name === CLAUDE_QUESTION_TOOL && part.id
+            ? [
+                [
+                  part.id,
+                  (part.input?.questions ?? [])
+                    .map((q) => (typeof q?.question === 'string' ? q.question : ''))
+                    .join('\n')
+                ] as [string, string]
+              ]
+            : []
+      )
+    : []
+}
+
+function declinedQuestionIn(
+  record: TranscriptRecord,
+  asked: Map<string, string>
+): string | undefined {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  if (!Array.isArray(content)) return undefined
+  const declined = content.find(
+    (part: { type?: string; tool_use_id?: string; is_error?: boolean }) =>
+      part?.type === 'tool_result' && part.is_error === true && asked.has(part.tool_use_id ?? '')
+  ) as { tool_use_id: string } | undefined
+  return declined && asked.get(declined.tool_use_id)
+}
+
+const CLAUDE_TOOL_INTERRUPT = '[Request interrupted by user for tool use]'
+
+function isToolInterrupt(record: TranscriptRecord): boolean {
+  const content = record.type === 'user' ? record.message?.content : undefined
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (part: { type?: string; text?: unknown }) =>
+        part?.type === 'text' && part.text === CLAUDE_TOOL_INTERRUPT
+    )
+  )
+}
+
+// CC§2 CC§14 CC§21 CC§37
+export function claudeLastRepliesOfEndedTurnsIn(jsonl: string): string[] {
+  const ended: string[] = []
+  let lastReply = ''
+  let stopWasBlocked = false
+  const asked = new Map<string, string>()
+  let declinedBeforeItsInterrupt: string | undefined
+  for (const record of jsonlRecords(jsonl)) {
+    for (const [id, question] of questionsAskedIn(record)) asked.set(id, question)
+    const declined = declinedQuestionIn(record, asked)
+    if (declined !== undefined) {
+      declinedBeforeItsInterrupt = declined
+      continue
+    }
+    if (declinedBeforeItsInterrupt !== undefined && isToolInterrupt(record)) {
+      ended.push(lastReply || declinedBeforeItsInterrupt)
+      declinedBeforeItsInterrupt = undefined
+      continue
+    }
+    if (record.type === 'user' && !record.isMeta && typeof record.message?.content === 'string') {
+      lastReply = ''
+      declinedBeforeItsInterrupt = undefined
+    } else if (
+      record.attachment?.type === 'hook_blocking_error' &&
+      record.attachment.hookEvent === 'Stop'
+    )
+      stopWasBlocked = true
+    else if (record.type === 'system' && record.subtype === 'stop_hook_summary') {
+      if (!stopWasBlocked) ended.push(lastReply)
+      stopWasBlocked = false
+      declinedBeforeItsInterrupt = undefined
+    } else lastReply = replyTextsOf(record).at(-1) ?? lastReply
+  }
+  return ended
+}
+
+const A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS = 1_000
+const A_QUESTION_LINE = 'Asks: '
+const A_QUESTION_WITH_NO_TEXT_LINE = 'Asks you a question'
+const A_PLAN_LINE = 'Asks: Approve this plan?'
+
+// CC§14 CC§37
+export function declineEachQuestionThatEndsATurn(page: Page): () => void {
+  let looking = true
+  const escSent = new Set<string>()
+  void (async () => {
+    while (looking) {
+      const asking = await page
+        .evaluate(() =>
+          window.api.sessions
+            .list()
+            .then((all) => all.flatMap((s) => (s.asking ? [[s.tabId, s.asking]] : [])))
         )
-      : []
-  })
+        .catch((): string[][] => [])
+      if (!looking || page.isClosed()) return
+      const questions = asking.filter(
+        ([, line]) =>
+          (line.startsWith(A_QUESTION_LINE) && line !== A_PLAN_LINE) ||
+          line === A_QUESTION_WITH_NO_TEXT_LINE
+      )
+      const open = new Set(questions.map(([tabId, line]) => `${tabId}\n${line}`))
+      for (const key of escSent) if (!open.has(key)) escSent.delete(key)
+      for (const [tabId, line] of questions) {
+        const key = `${tabId}\n${line}`
+        if (escSent.has(key)) continue
+        escSent.add(key)
+        test.info().annotations.push({ type: 'declined with Esc', description: line })
+        await page
+          .evaluate((id) => window.api.terminal.write(id, '\x1b'), tabId)
+          .catch(() => undefined)
+      }
+      await new Promise((r) => setTimeout(r, A_QUESTION_ON_A_ROW_IS_LOOKED_FOR_EVERY_MS))
+    }
+  })()
+  return () => {
+    looking = false
+  }
 }
 
 export function claudeToolResultsIn(jsonl: string): string[] {

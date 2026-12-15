@@ -1,46 +1,43 @@
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, quitAndClose } from './helpers/app'
+import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { portOffset } from '../../src/shared/worktreeName'
+import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 import {
   addRemoteWorkspace,
+  breakConnection,
+  healConnection,
   installFakeRemote,
   killFakeRemote,
   launchWithRemote,
   liveTmuxSessions,
+  machineHome,
   REMOTE_WS_NAME,
   remoteDir,
   sshCommands
 } from './helpers/remote'
 import {
+  closeActiveTab,
   FAKE_SESSION_TITLE,
   gitInit,
   gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   INCLUDED_ENV,
   openWorktreeSession,
+  picksFor,
   resumedId,
-  sendShortcut,
+  startSessionIn,
+  terminalText,
   waitForCalls,
+  wsGroup,
   wsMenuTexts,
   wsRows
 } from './helpers/p1'
+import { claudeStatusLineDrawnAgainAfterItsFolderIsRemoved } from './helpers/statusline'
 
 test.afterEach(({ env }) => killFakeRemote(env))
-
-async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
-  const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false)) {
-    await confirm
-      .locator('.btn-primary, button', { hasText: /^Close$/ })
-      .first()
-      .click()
-  }
-}
 
 test.describe('worktree sessions in a remote workspace, driven by the machine’s own git answer', () => {
   test('E-RW-14: a remote git folder offers New worktree session, and creating one runs `-w` on the machine', async ({
@@ -252,4 +249,108 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
       await quitAndClose(app)
     }
   })
+
+  // CC§6
+  test('a remote Claude worktree session whose folder is removed from the machine while it runs still gets its status line drawn there on the next prompt', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    installFakeRemote(env)
+    gitInit(remoteDir(env))
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await expect
+        .poll(async () => (await wsMenuTexts(page, REMOTE_WS_NAME)).join(' | '), {
+          timeout: 60_000
+        })
+        .toContain('New worktree session')
+      const dlg = await openWorktreeSession(page, REMOTE_WS_NAME)
+      await dlg.getByRole('textbox').fill('gone-tree')
+      await page.keyboard.press('Enter')
+      await expect(dlg).toHaveCount(0)
+      await waitForCalls(env, 1, 60_000)
+      await claudeStatusLineDrawnAgainAfterItsFolderIsRemoved(
+        page,
+        path.join(machineHome(env), 'fake-claude-statusline.out'),
+        path.join(remoteDir(env), '.claude', 'worktrees', 'gone-tree')
+      )
+      expect(await waitForCalls(env, 1)).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft session close from a session on this Mac closes an ended ${backend} worktree session on the machine for good: it refuses while Koloft cannot reach the machine, and while that worktree holds a file not committed, naming it, then removes its row and its worktree folder and branch there`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installFakeRemote(env)
+      installOnTheMachine(env, backend)
+      gitInit(remoteDir(env))
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const parentTab = await startRemoteTab(page, env, backend)
+        expect(
+          await koloftInSession(
+            page,
+            parentTab,
+            `session new ${picksFor(backend)} -w kid --name kid -- hello`
+          )
+        ).toBe('0')
+        const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
+          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        )
+        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+        const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === kidTab
+        )!
+        const tree = path.join(remoteDir(env), '.claude', 'worktrees', 'kid')
+        expect(fs.statSync(tree).isDirectory()).toBe(true)
+        fs.writeFileSync(path.join(tree, 'left-behind.txt'), 'not committed')
+
+        await page.evaluate((tab) => window.api.terminal.kill(tab), kidTab)
+        await expect(kidRow).toHaveClass(/\bcold\b/, { timeout: 90_000 })
+
+        await startSessionIn(page, 'ws-a')
+        const closerTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+        const connectionDot = page
+          .locator('.ws-head', { hasText: REMOTE_WS_NAME })
+          .locator('.ws-conn')
+        breakConnection(env)
+        await expect(connectionDot).not.toHaveClass(/\bon\b/, { timeout: 60_000 })
+        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('1')
+        expect(await terminalText(page, closerTab)).toContain('Koloft cannot reach')
+        expect(fs.existsSync(tree)).toBe(true)
+        healConnection(env)
+        await expect(connectionDot).toHaveClass(/\bon\b/, { timeout: 60_000 })
+
+        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('1')
+        expect(await terminalText(page, closerTab)).toContain('left-behind.txt')
+        await expect(kidRow).toHaveCount(1)
+        expect(fs.existsSync(tree)).toBe(true)
+
+        const kidBranch = (): string =>
+          execFileSync(
+            'git',
+            ['-C', remoteDir(env), 'branch', '--list', 'worktree-kid', '--format=%(refname:short)'],
+            { encoding: 'utf8' }
+          ).trim()
+        execFileSync('git', ['-C', tree, 'clean', '-fdq'])
+        expect(
+          execFileSync('git', ['-C', tree, 'status', '--porcelain'], { encoding: 'utf8' })
+        ).toBe('')
+        expect(kidBranch()).toBe('worktree-kid')
+        expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('0')
+        await expect.poll(() => fs.existsSync(tree), { timeout: 60_000 }).toBe(false)
+        await expect.poll(kidBranch, { timeout: 30_000 }).toBe('')
+        expect(sshCommands(env).some((c) => c.includes("'worktree' 'remove'"))).toBe(true)
+        await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
+        await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 })

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { parseTaggedTable, toolsOf, treesByTab, withDescendants } from '../../src/main/machineTrees'
+import {
+  AGENT_PROGRAM,
+  parseTaggedTable,
+  toolsOf,
+  treesByTab,
+  withDescendants
+} from '../../src/main/machineTrees'
 
 const AT = 'Thu Nov 12 00:51:03 2026    '
 const KOLOFT = 100
@@ -15,7 +21,7 @@ const PS = [
   `  700     1  200000 ${AT} /opt/homebrew/bin/node /opt/homebrew/bin/claude --settings y KOLOFT_TAB_ID=pty-3`,
   `  800   100  150000 ${AT} /Users/me/.local/bin/codex app-server --stdio KOLOFT_TAB_ID=pty-4`,
   `  801   800   90000 ${AT} /bin/zsh -lc npm test`,
-  `  900   100  120000 ${AT} /Users/me/.local/share/muse/muse-bin-1.4.11 KOLOFT_TAB_ID=pty-5`,
+  `  900   100  120000 ${AT} /Users/me/.local/share/agy/agy-bin-1.4.0 KOLOFT_TAB_ID=pty-5`,
   `  901   900   30000 ${AT} node srv.mjs`,
   `  950   100   20000 ${AT} /bin/zsh -l KOLOFT_TAB_ID=pty-6`,
   `  951   950   20000 ${AT} /bin/sh /Users/me/rc-helper`
@@ -73,5 +79,14 @@ describe('which of a tab’s processes are tools that may give way', () => {
   it('never the process Koloft started for the tab, whatever its command line says', () => {
     expect(tools('pty-5')).toEqual([901])
     expect(tools('pty-6')).toEqual([951])
+  })
+})
+
+describe('the agents’ programs, built from the manifests', () => {
+  it('match exactly the command lines the hand-written pattern matched', () => {
+    const handWritten =
+      /^(?:\S*\/)?(?:node\s+\S*\/(?:claude|codex|agy)(?:\.js)?\s|node\s+\S*\/(?:claude-code|codex)\/\S*\s|(?:claude|codex|agy)(?:\s|$))/
+    expect(AGENT_PROGRAM.source).toBe(handWritten.source)
+    expect(AGENT_PROGRAM.flags).toBe(handWritten.flags)
   })
 })

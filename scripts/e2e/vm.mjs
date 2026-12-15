@@ -1,0 +1,460 @@
+import { spawn, spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { lockHolder, tryLock, unlock } from '../local-verify/lock.mjs'
+import { worktreeOf } from '../worktree-deps-state.mjs'
+import {
+  BASE_IMAGE,
+  GUEST_HOME,
+  GUEST_LOGIN,
+  GUEST_SHARES,
+  IP_WAIT_SECONDS,
+  SSH_OPTIONS,
+  asGuestUser,
+  quote,
+  sleep,
+  ssh,
+  sshArgs,
+  sshEnv,
+  tart,
+  waitForSsh,
+  writeAskpass
+} from '../macos-vm.mjs'
+
+export const VM_NAME = 'koloft-e2e'
+export const JSON_REPORT = 'PLAYWRIGHT_JSON_OUTPUT_NAME'
+const KIT = path.join(os.homedir(), 'Library', 'Caches', 'koloft-e2e-vm')
+const SHARED = path.join(KIT, 'shared')
+const GUEST_KIT = `${GUEST_SHARES}/kit`
+const GUEST_NODE = `${GUEST_HOME}/node`
+const READY_FILE = path.join(KIT, 'ready')
+const CLOSING_FILE = path.join(SHARED, 'closing')
+const LAST_USE_FILE = path.join(SHARED, 'last-use')
+const LOCK_FILE = path.join(KIT, 'lock')
+const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
+const LEASE_FILE = 'copy'
+const BOOT_LOG = path.join(KIT, 'tart-run.log')
+const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
+const IDLE_CHECK_SECONDS = 30
+const SECONDS_BETWEEN_CLOSING_AND_SHUTDOWN = 5
+const SHUTDOWN_WAIT_SECONDS = 180
+const NODE_DOES_NOT_START_IN_THE_VM = 3
+// PLATFORM§85
+const SCREEN = '1920x1200'
+const SHARE_OF_THIS_MACS_CPUS = 1 / 2
+const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
+const LEAST_MEMORY_MB = 4096
+const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
+const RSYNC = '/usr/bin/rsync'
+const WORKTREES = '.claude/worktrees'
+const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', `/${WORKTREES}`, '/dist']
+const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
+const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
+const KIB_PER_GIB = 1024 * 1024
+const HAS_A_COPY = 'has-a-copy'
+const PROCESS_LIST_MAX_BYTES = 64 * 1024 * 1024
+
+export function whyNoVm() {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64')
+    return 'this is not a Mac with Apple silicon'
+  if (spawnSync('tart', ['--version'], { stdio: 'ignore' }).error) return 'tart is not on PATH'
+  return null
+}
+
+function vmState() {
+  const vm = JSON.parse(tart(['list', '--format', 'json'])).find((v) => v.Name === VM_NAME)
+  return vm?.State ?? 'missing'
+}
+
+function stopVm() {
+  spawnSync('tart', ['stop', VM_NAME], { stdio: 'ignore' })
+}
+
+// PLATFORM§85
+function prepareScript() {
+  return `#!/bin/zsh
+set -eu
+zone=$1
+cp "${GUEST_KIT}/idle.sh" /var/root/koloft-e2e-idle.sh
+nohup /bin/zsh /var/root/koloft-e2e-idle.sh </dev/null >/dev/null 2>&1 &
+ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
+cmp -s "${GUEST_KIT}/node" ${GUEST_NODE} || cp "${GUEST_KIT}/node" ${GUEST_NODE}
+chown ${GUEST_LOGIN} ${GUEST_NODE}
+${GUEST_NODE} --version >/dev/null 2>&1 || exit ${NODE_DOES_NOT_START_IN_THE_VM}
+if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
+  touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+  label=$(softwareupdate -l 2>/dev/null | grep -E '\\* Label: Command Line Tools' | tail -1 | sed 's/^.*Label: //')
+  [ -n "$label" ] && softwareupdate -i "$label" >/dev/null
+  rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+fi
+/usr/bin/xcrun --find git >/dev/null
+sudo -u ${GUEST_LOGIN} defaults write com.apple.CrashReporter DialogType none
+`
+}
+
+// PLATFORM§85
+function idleScript() {
+  return `#!/bin/zsh
+last_session=$(date +%s)
+idle() {
+  pgrep -f 'sshd-session' >/dev/null && last_session=$(date +%s)
+  local used=$(stat -f %m "${GUEST_KIT}/last-use" 2>/dev/null || echo 0)
+  (( used > last_session )) && last_session=$used
+  (( $(date +%s) - last_session >= ${IDLE_SECONDS_BEFORE_SHUTDOWN} ))
+}
+while true; do
+  sleep ${IDLE_CHECK_SECONDS}
+  idle || continue
+  touch "${GUEST_KIT}/closing"
+  sleep ${SECONDS_BETWEEN_CLOSING_AND_SHUTDOWN}
+  if idle; then shutdown -h now; exit 0; fi
+  rm -f "${GUEST_KIT}/closing"
+done
+`
+}
+
+function stopIfAsked(stop) {
+  if (stop.asked) throw new Error(`stopped by ${stop.asked}`)
+}
+
+async function withLock(stop, work, file = LOCK_FILE, doing = `setting up ${VM_NAME}`) {
+  fs.mkdirSync(SHARED, { recursive: true, mode: 0o700 })
+  let told = false
+  while (!tryLock(file, { kind: VM_NAME })) {
+    stopIfAsked(stop)
+    if (!told)
+      console.log(
+        `e2e: waiting for another e2e run (pid ${lockHolder(file)?.pid ?? '?'}) to finish ${doing}`
+      )
+    told = true
+    await sleep(1000)
+  }
+  try {
+    return await work()
+  } finally {
+    unlock(file)
+  }
+}
+
+function withCopiesLock(stop, work) {
+  return withLock(stop, work, COPIES_LOCK_FILE, `making room in ${VM_NAME}`)
+}
+
+async function closingSettled(stop) {
+  for (let i = 0; i < SHUTDOWN_WAIT_SECONDS; i++) {
+    stopIfAsked(stop)
+    const state = vmState()
+    if (state !== 'running' || !fs.existsSync(CLOSING_FILE)) return state
+    await sleep(1000)
+  }
+  throw new Error(`${VM_NAME} was shutting down and did not stop in ${SHUTDOWN_WAIT_SECONDS} s`)
+}
+
+function create() {
+  console.log(
+    `e2e: creating the test VM ${VM_NAME} from ${BASE_IMAGE}, once (tart downloads the image first if this Mac does not have it, about 30 GB)`
+  )
+  tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
+}
+
+function shareOfThisMac() {
+  const cpus = Math.max(2, Math.floor(os.cpus().length * SHARE_OF_THIS_MACS_CPUS))
+  const memoryMb = Math.max(
+    LEAST_MEMORY_MB,
+    Math.floor((os.totalmem() / 1024 / 1024) * SHARE_OF_THIS_MACS_MEMORY)
+  )
+  return { cpus, memoryMb }
+}
+
+async function startAndPrepare() {
+  const { cpus, memoryMb } = shareOfThisMac()
+  tart(['set', VM_NAME, '--cpu', String(cpus), '--memory', String(memoryMb), '--display', SCREEN])
+  writeAskpass(KIT)
+  fs.copyFileSync(process.execPath, path.join(SHARED, 'node'), fs.constants.COPYFILE_FICLONE)
+  fs.writeFileSync(path.join(SHARED, 'prepare.sh'), prepareScript())
+  fs.writeFileSync(path.join(SHARED, 'idle.sh'), idleScript())
+  fs.rmSync(CLOSING_FILE, { force: true })
+  fs.rmSync(READY_FILE, { force: true })
+  const log = fs.openSync(BOOT_LOG, 'w')
+  const vm = spawn('tart', ['run', '--no-graphics', '--no-audio', `--dir=kit:${SHARED}`, VM_NAME], {
+    detached: true,
+    stdio: ['ignore', log, log]
+  })
+  fs.closeSync(log)
+  vm.unref()
+  let exited = false
+  vm.on('exit', () => (exited = true))
+  console.log(`e2e: starting ${VM_NAME} (${cpus} CPUs, ${Math.round(memoryMb / 1024)} GB)`)
+  let ip = null
+  for (let i = 0; i < IP_WAIT_SECONDS && !ip; i++) {
+    if (exited)
+      throw new Error(
+        `tart could not start ${VM_NAME}: ${fs.readFileSync(BOOT_LOG, 'utf8').trim() || 'no message'}`
+      )
+    const r = spawnSync('tart', ['ip', VM_NAME], { encoding: 'utf8' })
+    if (r.status === 0 && r.stdout.trim()) ip = r.stdout.trim()
+    else await sleep(1000)
+  }
+  if (!ip) throw new Error(`${VM_NAME} got no IP address in ${IP_WAIT_SECONDS} s`)
+  await waitForSsh(ip, KIT)
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (!SAFE_TIME_ZONE.test(zone)) throw new Error(`unexpected time zone name: ${zone}`)
+  const prepared = ssh(
+    ip,
+    KIT,
+    `sudo /bin/zsh ${quote(`${GUEST_KIT}/prepare.sh`)} ${quote(zone)}`,
+    { stdio: ['ignore', 'inherit', 'inherit'] }
+  )
+  if (prepared.status === NODE_DOES_NOT_START_IN_THE_VM)
+    throw new Error(
+      `the node running this script (${process.execPath}) does not start in ${VM_NAME}, most likely because it loads libraries only this Mac has; run the e2e entry with a self-contained node, such as the build from nodejs.org`
+    )
+  if (prepared.status !== 0)
+    throw new Error(`preparing ${VM_NAME} failed (exit ${prepared.status})`)
+  fs.writeFileSync(READY_FILE, '')
+  return ip
+}
+
+async function boot(stop) {
+  stop.actions.push(stopVm)
+  try {
+    return await startAndPrepare()
+  } catch (error) {
+    stopVm()
+    throw error
+  } finally {
+    stop.actions.splice(stop.actions.indexOf(stopVm), 1)
+  }
+}
+
+// ADR-0057
+export async function ensureVm(stop) {
+  return withLock(stop, async () => {
+    fs.writeFileSync(LAST_USE_FILE, '')
+    let state = vmState()
+    if (state === 'running' && fs.existsSync(CLOSING_FILE)) {
+      console.log(`e2e: ${VM_NAME} is about to shut down after being idle; waiting for it`)
+      state = await closingSettled(stop)
+    }
+    if (state === 'missing') create()
+    if (state === 'running' && !fs.existsSync(READY_FILE)) {
+      console.log(`e2e: ${VM_NAME} is running but was never set up; starting it again`)
+      stopVm()
+      state = 'stopped'
+    }
+    if (state !== 'running') return boot(stop)
+    return tart(['ip', VM_NAME])
+  })
+}
+
+function rsync(from, to) {
+  return spawnSync(
+    RSYNC,
+    [
+      '-a',
+      '--delete',
+      ...NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`),
+      '-e',
+      ['ssh', ...SSH_OPTIONS].join(' '),
+      from,
+      to
+    ],
+    { env: sshEnv(KIT), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' }
+  )
+}
+
+const unusedIn = (inUse) => (copy) =>
+  !new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(inUse)
+
+const copiesIn = (folder, listed) =>
+  listed
+    .split('\n')
+    .filter(Boolean)
+    .map((name) => path.join(folder, name))
+
+export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
+  return copiesIn(folder, listed)
+    .filter(unusedIn(inUse))
+    .filter((copy) => !existsHere(copy))
+}
+
+export function idleCopies({ folder, oldestFirst, inUse, leased }) {
+  return copiesIn(folder, oldestFirst).filter(unusedIn([inUse, ...leased].join('\n')))
+}
+
+function leasedCopies() {
+  const runs = path.join(SHARED, 'runs')
+  if (!fs.existsSync(runs)) return []
+  return fs
+    .readdirSync(runs)
+    .map((runId) => lockHolder(path.join(runs, runId, LEASE_FILE))?.copy)
+    .filter(Boolean)
+}
+
+function copiesFolder(cwd) {
+  const { mainRoot } = worktreeOf(cwd)
+  return mainRoot ? path.join(mainRoot, WORKTREES) : null
+}
+
+function processesInVm(ip, whatIsLeft) {
+  const r = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
+    maxBuffer: PROCESS_LIST_MAX_BYTES
+  })
+  if (r.status === 0 && r.stdout.trim()) return r.stdout
+  console.log(
+    `e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${r.error?.message ?? `exit ${r.status}`})`
+  )
+  return null
+}
+
+function removeCopiesOfGoneWorktrees(ip, cwd) {
+  const folder = copiesFolder(cwd)
+  if (!folder) return
+  const listed = ssh(ip, KIT, `ls -1 ${quote(folder)}`)
+  if (listed.status !== 0) return
+  const goneAndUnused = (inUse) =>
+    copiesOfGoneWorktrees({ folder, listed: listed.stdout, inUse, existsHere: fs.existsSync })
+  if (goneAndUnused('').length === 0) return
+  const inUse = processesInVm(ip, 'old copies')
+  if (!inUse) return
+  const gone = goneAndUnused(inUse)
+  if (gone.length === 0) return
+  const removed = ssh(ip, KIT, `sudo rm -rf ${gone.map(quote).join(' ')}`)
+  console.log(
+    removed.status === 0
+      ? `e2e: removed from ${VM_NAME} the copies of worktrees gone from this Mac: ${gone.join(', ')}`
+      : `e2e: could not remove old copies from ${VM_NAME}: ${removed.stderr.trim()}`
+  )
+}
+
+async function makeRoomFromIdleCopies(stop, ip, cwd) {
+  const short = (room) => room && room.freeGib < room.neededGib
+  let room = roomForTheCopy(ip, cwd)
+  const folder = copiesFolder(cwd)
+  if (!folder || !short(room)) return room
+  const removed = []
+  const failed = new Set()
+  const removeOldestIdle = () => {
+    room = roomForTheCopy(ip, cwd)
+    if (!short(room)) return false
+    const listed = ssh(ip, KIT, `ls -1tr ${quote(folder)}`)
+    if (listed.status !== 0) return false
+    const inUse = processesInVm(ip, 'idle copies')
+    if (!inUse) return false
+    const oldest = idleCopies({
+      folder,
+      oldestFirst: listed.stdout,
+      inUse,
+      leased: leasedCopies()
+    }).find((copy) => !failed.has(copy))
+    if (!oldest) return false
+    const r = ssh(ip, KIT, `sudo rm -rf ${quote(oldest)}`)
+    if (r.status === 0) removed.push(oldest)
+    else {
+      failed.add(oldest)
+      console.log(`e2e: could not remove ${oldest} from ${VM_NAME}: ${r.stderr.trim()}`)
+    }
+    return true
+  }
+  while (await withCopiesLock(stop, removeOldestIdle));
+  if (removed.length > 0)
+    console.log(
+      `e2e: made room in ${VM_NAME} by removing idle copies of other worktrees, oldest first: ${removed.join(', ')}`
+    )
+  return room
+}
+
+function roomForTheCopy(ip, cwd) {
+  const r = ssh(
+    ip,
+    KIT,
+    `df -k ${quote(cwd)} && { test -d ${quote(`${cwd}/node_modules`)} && echo ${HAS_A_COPY} || true; }`
+  )
+  if (r.status !== 0) return null
+  const lines = r.stdout.trim().split('\n')
+  const freeGib = Number(lines[1]?.split(/\s+/)[3]) / KIB_PER_GIB
+  const neededGib = lines.includes(HAS_A_COPY)
+    ? LEAST_FREE_GIB_TO_UPDATE_A_COPY
+    : LEAST_FREE_GIB_FOR_A_FIRST_COPY
+  return Number.isFinite(freeGib) ? { freeGib, neededGib } : null
+}
+
+// PLATFORM§85
+async function copyIntoVm(stop, ip, cwd) {
+  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
+  removeCopiesOfGoneWorktrees(ip, cwd)
+  const room = await makeRoomFromIdleCopies(stop, ip, cwd)
+  if (room && room.freeGib < room.neededGib)
+    throw new Error(
+      `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
+    )
+  const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
+  if (r.status !== 0) throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
+}
+
+// PLATFORM§85
+export async function runInVm({
+  stop,
+  ip,
+  cwd,
+  output,
+  playwrightArgs,
+  tests,
+  env,
+  withReport,
+  stdio
+}) {
+  const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+  const runDir = path.join(SHARED, 'runs', runId)
+  const guestRunDir = `${GUEST_KIT}/runs/${runId}`
+  const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
+  await withCopiesLock(stop, () => {
+    fs.mkdirSync(runDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(runDir, LEASE_FILE),
+      JSON.stringify({ pid: process.pid, since: new Date().toISOString(), copy: cwd })
+    )
+  })
+  try {
+    await copyIntoVm(stop, ip, cwd)
+  } catch (error) {
+    forget()
+    throw error
+  }
+  fs.writeFileSync(path.join(runDir, 'list.txt'), tests.join('\n') + '\n')
+  const guestEnv = {
+    ...env,
+    ...(withReport && { [JSON_REPORT]: `${guestRunDir}/report.json` })
+  }
+  const exports = Object.entries(guestEnv)
+    .map(([k, v]) => `export ${k}=${quote(v)}`)
+    .join('\n')
+  const fullArgs = [...playwrightArgs, '--test-list', `${guestRunDir}/list.txt`]
+  fs.writeFileSync(
+    path.join(runDir, 'run.sh'),
+    `#!/bin/zsh
+cd ${quote(cwd)} || exit 1
+touch .
+export TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)
+${exports}
+exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quote).join(' ')}
+`
+  )
+  const child = spawn(
+    'ssh',
+    sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
+    { env: sshEnv(KIT), stdio }
+  )
+  return {
+    child,
+    report: path.join(runDir, 'report.json'),
+    stop: () => ssh(ip, KIT, `pkill -INT -f ${quote(`runs/${runId}/`)}`),
+    collectOutput: () => {
+      fs.mkdirSync(output, { recursive: true })
+      rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
+    },
+    forget
+  }
+}

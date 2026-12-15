@@ -6,14 +6,14 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
-  addCodexAccount,
+  addCopyOfCodexLoginThatCannotRefresh,
   installRealGhThatOnlyReads,
   seedGitAccount,
   seedSettings,
   setGithubFixture,
   type E2EEnv
 } from './helpers/env'
-import { runGit, setupGitFixture } from './helpers/gitFixture'
+import { expectBranchGone, runGit, setupGitFixture } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
@@ -40,9 +40,12 @@ import {
   PR_3_NPM_ERROR,
   PR_3_OF_KOLOFT,
   WORKBENCH,
+  filesHalf,
   claudePromptsIn,
   claudeRepliesIn,
+  claudeLastRepliesOfEndedTurnsIn,
   claudeToolResultsIn,
+  declineEachQuestionThatEndsATurn,
   PLAN_REL,
   PLAN_WORDS,
   openInBrowse,
@@ -74,6 +77,8 @@ const REAL_CODEX = process.env.KOLOFT_SMOKE_CODEX ?? ''
 const SIGNED_IN_CODEX_HOME = process.env.KOLOFT_SMOKE_CODEX_HOME ?? ''
 const HAVE_REAL_CODEX =
   fs.existsSync(REAL_CODEX) && fs.existsSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
+const NEEDS_REAL_CODEX =
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, its refresh token swapped for a dummy)'
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
@@ -121,7 +126,7 @@ function useRealCodex(env: E2EEnv, trusted: string[]): void {
   fs.symlinkSync(REAL_CODEX, spot)
   const home = path.join(env.home, '.codex')
   fs.mkdirSync(home, { recursive: true })
-  addCodexAccount(env, fs.readFileSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'), 'utf8'))
+  addCopyOfCodexLoginThatCannotRefresh(env, path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
   // CODEX§11
   fs.writeFileSync(
     path.join(home, 'config.toml'),
@@ -178,6 +183,8 @@ async function inARealWorktreeSession(
   ])
   const app = await launchApp(env)
   const page = await app.firstWindow()
+  const stopDeclining =
+    backend === 'default' ? declineEachQuestionThatEndsATurn(page) : () => undefined
   try {
     await page.waitForLoadState('domcontentloaded')
     await waitBooted(page)
@@ -193,6 +200,7 @@ async function inARealWorktreeSession(
     await keepWhatTheAgentSawAndDid(page, env)
     throw e
   } finally {
+    stopDeclining()
     await quitAndClose(app)
   }
 }
@@ -216,15 +224,15 @@ function refusedThenClosedForGood(
     await ask(page, rows, ASK_FOR_THE_CLOSE)
     await expect(rows).toHaveCount(0, { timeout: A_REAL_MODEL_TURN_MS })
     await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
-    expect(runGit(repo, 'branch', '--list', `worktree-${WORKTREE}`).trim()).toBe('')
+    await expectBranchGone(repo, `worktree-${WORKTREE}`)
   })
 }
 
 const CHILD = 'kid'
 const CHILD_TASK = 'Reply with the single word ok.'
 const START_A_CHILD_THEN_CLOSE_IT = {
-  default: `Run these shell commands one after another, each exactly once: koloft session new -w ${CHILD} -- "${CHILD_TASK}" — it prints the new session's name in quotes — then sleep 20 — then koloft session close followed by that name with the quotes left out, its words as separate arguments. Then say only what the last command printed. Do nothing else.`,
-  other: `Run this shell command exactly once: koloft session new -w ${CHILD} -- "${CHILD_TASK}" It prints a tab id. Then run sleep 20, then run koloft session close with that tab id. Then say only what the last command printed. Do nothing else.`
+  default: `Run these shell commands one after another, each exactly once: koloft session new -w ${CHILD} with --model and --effort set to what your instructions give for a very simple task, then -- "${CHILD_TASK}" — it prints the new session's name in quotes — then sleep 20 — then koloft session close followed by that name with the quotes left out, its words as separate arguments. Then say only what the last command printed. Do nothing else.`,
+  other: `Run this shell command exactly once: koloft session new -w ${CHILD} with --model and --effort set to what your instructions give for a very simple task, then -- "${CHILD_TASK}" It prints a tab id. Then run sleep 20, then run koloft session close with that tab id. Then say only what the last command printed. Do nothing else.`
 }
 const TITLE_SAMPLE_EVERY_MS = 250
 // CODEX§17
@@ -302,7 +310,7 @@ function closesTheSessionItStarted(
       expect(childTitles.join('\n')).not.toMatch(TITLE_DRAWN_FROM_THE_HANDOVER)
       await expect(rows).toHaveAttribute('data-tab-id', parentTabId!)
       await expect.poll(() => fs.existsSync(childTree), { timeout: 30_000 }).toBe(false)
-      expect(runGit(repo, 'branch', '--list', `worktree-${CHILD}`).trim()).toBe('')
+      await expectBranchGone(repo, `worktree-${CHILD}`)
       expect(fs.existsSync(tree)).toBe(true)
     }
   )
@@ -364,20 +372,36 @@ function rolloutThreadId(file: string): string {
   )
 }
 
+function codexThreadRecords(env: E2EEnv, sessionId: string): Record<string, unknown>[] {
+  return codexRollouts(env)
+    .filter((f) => {
+      const threadId = rolloutThreadId(f)
+      return !!threadId && sessionId.endsWith(threadId)
+    })
+    .flatMap(jsonLines)
+}
+
+// CODEX§19
+function codexLastMessagesOfEndedTurns(env: E2EEnv, sessionId: string): string[] {
+  return codexThreadRecords(env, sessionId).flatMap((r) => {
+    const payload = r.payload as { type?: string; last_agent_message?: unknown } | undefined
+    return r.type === 'event_msg' && payload?.type === 'task_complete'
+      ? [String(payload.last_agent_message ?? '')]
+      : []
+  })
+}
+
 function codexItems(
   env: E2EEnv,
   sessionId: string,
   itemType: string,
   textOf: (item: CodexItem) => string = contentText
 ): string[] {
-  return codexRollouts(env)
-    .filter((f) => !!rolloutThreadId(f) && sessionId.endsWith(rolloutThreadId(f)))
-    .flatMap(jsonLines)
-    .flatMap((r) => {
-      const payload = r.payload as { type?: string; item?: CodexItem } | undefined
-      const item = r.type === 'event_msg' && payload?.type === 'item_completed' && payload.item
-      return item && item.type === itemType ? [textOf(item)] : []
-    })
+  return codexThreadRecords(env, sessionId).flatMap((r) => {
+    const payload = r.payload as { type?: string; item?: CodexItem } | undefined
+    const item = r.type === 'event_msg' && payload?.type === 'item_completed' && payload.item
+    return item && item.type === itemType ? [textOf(item)] : []
+  })
 }
 
 function claudeTranscript(env: E2EEnv, sessionId: string): string {
@@ -393,13 +417,14 @@ function claudeTranscript(env: E2EEnv, sessionId: string): string {
 
 interface RealTranscript {
   prompts: (env: E2EEnv, sessionId: string) => string[]
-  replies: (env: E2EEnv, sessionId: string) => string[]
+  finalReplies: (env: E2EEnv, sessionId: string) => string[]
   pasteOnScreen: RegExp
 }
 
 const CLAUDE_TRANSCRIPT: RealTranscript = {
   prompts: (env, sessionId) => claudePromptsIn(claudeTranscript(env, sessionId)),
-  replies: (env, sessionId) => claudeRepliesIn(claudeTranscript(env, sessionId)),
+  finalReplies: (env, sessionId) =>
+    claudeLastRepliesOfEndedTurnsIn(claudeTranscript(env, sessionId)),
   // CC§18
   pasteOnScreen: /\[Pasted text #\d+ \+\d+ lines\]/
 }
@@ -411,7 +436,7 @@ const NOTE_ASKING_FOR_ONE_WORD = `Koloft paste check.\nReply with only the word 
 
 const CODEX_TRANSCRIPT: RealTranscript = {
   prompts: (env, sessionId) => codexItems(env, sessionId, 'UserMessage'),
-  replies: (env, sessionId) => codexItems(env, sessionId, 'AgentMessage'),
+  finalReplies: codexLastMessagesOfEndedTurns,
   pasteOnScreen: new RegExp(REPLY_WORD)
 }
 
@@ -430,12 +455,9 @@ function aHunkCommentWaitsForEnterThenGoesAsOneMessage(
     const sessionId = (await boundSessionId(page, tabId)) ?? ''
     expect(sessionId).not.toBe('')
     await showBrowse(page)
-    await page
-      .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-      .filter({ hasText: 'Changes' })
-      .click()
+    await filesHalf(page, 'Changes').click()
     const promptsBefore = transcript.prompts(env, sessionId).length
-    const repliesBefore = transcript.replies(env, sessionId).length
+    const repliesBefore = transcript.finalReplies(env, sessionId).length
 
     const head = await putCommentOnFirstHunkInSession(page, HUNK_FILE, NOTE_ASKING_FOR_ONE_WORD)
     await expect.poll(() => screen(page), { timeout: 30_000 }).toMatch(transcript.pasteOnScreen)
@@ -454,10 +476,12 @@ function aHunkCommentWaitsForEnterThenGoesAsOneMessage(
     expect(sent).toContain(`+${LINE_THE_HUNK_ADDS}`)
     expect(outsideThePaste(sent)).toContain(NOTE_ASKING_FOR_ONE_WORD)
     await expect
-      .poll(() => transcript.replies(env, sessionId).length, { timeout: A_REAL_MODEL_TURN_MS })
+      .poll(() => transcript.finalReplies(env, sessionId).length, {
+        timeout: A_REAL_MODEL_TURN_MS
+      })
       .toBeGreaterThan(repliesBefore)
     await expect(rows).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: A_REAL_MODEL_TURN_MS })
-    const replies = transcript.replies(env, sessionId).slice(repliesBefore)
+    const replies = transcript.finalReplies(env, sessionId).slice(repliesBefore)
     await test.info().attach('the-reply', { body: replies.join('\n') })
     expect(replies.at(-1)?.trim()).toBe(REPLY_WORD)
     expect(transcript.prompts(env, sessionId)).toHaveLength(promptsBefore + 1)
@@ -535,7 +559,7 @@ function failingChecksWaitForEnterThenGoWithTheTypedQuestion(
       expect(sessionId).not.toBe('')
       await expect(page.locator('.wb-gh .ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
       const promptsBefore = transcript.prompts(env, sessionId).length
-      const repliesBefore = transcript.replies(env, sessionId).length
+      const repliesBefore = transcript.finalReplies(env, sessionId).length
 
       await page.locator('.wb-gh').click({ button: 'right' })
       await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
@@ -572,10 +596,12 @@ function failingChecksWaitForEnterThenGoWithTheTypedQuestion(
       expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
       expect(outsideThePaste(sent)).toContain(ASK_FOR_THE_NPM_ERROR_CODE)
       await expect
-        .poll(() => transcript.replies(env, sessionId).length, { timeout: A_REAL_MODEL_TURN_MS })
+        .poll(() => transcript.finalReplies(env, sessionId).length, {
+          timeout: A_REAL_MODEL_TURN_MS
+        })
         .toBeGreaterThan(repliesBefore)
       await expect(rows).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: A_REAL_MODEL_TURN_MS })
-      const replies = transcript.replies(env, sessionId).slice(repliesBefore)
+      const replies = transcript.finalReplies(env, sessionId).slice(repliesBefore)
       await test.info().attach('the-reply', { body: replies.join('\n') })
       console.log(
         `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(replies.at(-1))}`
@@ -611,17 +637,17 @@ function ignoredEnvFileListedInWorktreeInclude(repo: string): void {
 }
 
 interface ShellTranscript {
-  replies: (env: E2EEnv, sessionId: string) => string[]
+  finalReplies: (env: E2EEnv, sessionId: string) => string[]
   shellOutputs: (env: E2EEnv, sessionId: string) => string[]
 }
 
 const CLAUDE_SHELL_TRANSCRIPT: ShellTranscript = {
-  replies: CLAUDE_TRANSCRIPT.replies,
+  finalReplies: CLAUDE_TRANSCRIPT.finalReplies,
   shellOutputs: (env, sessionId) => claudeToolResultsIn(claudeTranscript(env, sessionId))
 }
 
 const CODEX_SHELL_TRANSCRIPT: ShellTranscript = {
-  replies: CODEX_TRANSCRIPT.replies,
+  finalReplies: CODEX_TRANSCRIPT.finalReplies,
   shellOutputs: (env, sessionId) =>
     codexItems(env, sessionId, 'CommandExecution', (item) => String(item.aggregated_output ?? ''))
 }
@@ -647,12 +673,14 @@ function theAgentsOwnShellSeesItsWorktreesPortOffset(
       const sessionId =
         (await boundSessionId(page, (await rows.getAttribute('data-tab-id'))!)) ?? ''
       expect(sessionId).not.toBe('')
+      const repliesBefore = transcript.finalReplies(env, sessionId).length
       await ask(page, rows, ECHO_THE_PORT_OFFSET[backend])
-      await expect(rows).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: A_REAL_MODEL_TURN_MS })
       await expect
-        .poll(() => transcript.replies(env, sessionId).length, { timeout: 30_000 })
-        .toBeGreaterThan(0)
-      const replies = transcript.replies(env, sessionId)
+        .poll(() => transcript.finalReplies(env, sessionId).length, {
+          timeout: A_REAL_MODEL_TURN_MS
+        })
+        .toBeGreaterThan(repliesBefore)
+      const replies = transcript.finalReplies(env, sessionId).slice(repliesBefore)
       const outputs = transcript.shellOutputs(env, sessionId)
       await test.info().attach('the-reply', { body: replies.join('\n') })
       await test.info().attach('the-shell-output', { body: outputs.join('\n') })
@@ -684,10 +712,7 @@ test.describe('KOLOFT_PORT_OFFSET reaches the REAL agent’s own shell in a work
   test('a real Codex in a worktree Koloft made gets the ignored files .worktreeinclude lists, and echoes, with its shell tool, the port offset of that worktree’s name', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await theAgentsOwnShellSeesItsWorktreesPortOffset(
       env,
       'other',
@@ -747,7 +772,7 @@ test.describe('REAL Claude Code and Codex tabs keep the owner’s language: opt-
       backend: 'other' as const,
       useReal: useRealCodex,
       have: HAVE_REAL_CODEX,
-      skip: 'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)',
+      skip: NEEDS_REAL_CODEX,
       said: (env: E2EEnv) => {
         const shims = path.join(env.userData, 'codex-open')
         return savedWords(fs.readdirSync(shims).map((dir) => path.join(shims, dir, 'said')))
@@ -788,10 +813,7 @@ test.describe('a REAL Codex in a repository picked for a Koloft git account: opt
   test("a real Codex turn's git, inside its sandbox, reaches the server with the picked account's token through Koloft", async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
     const github = await startFakeGithub()
     const token = 'gho_real_codex_bob'
@@ -846,10 +868,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   test('a real Codex starts a child session in a worktree, then closes it for good while it stays open itself', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closesTheSessionItStarted(env, 'other', useRealCodex)
   })
 
@@ -866,10 +885,7 @@ test.describe('`koloft session close` from a REAL agent in a worktree: opt-in ca
   test('a real Codex is refused while its worktree holds a new file, then closes itself for good: tab, row, worktree and branch', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await refusedThenClosedForGood(env, 'other', useRealCodex)
   })
 })
@@ -893,10 +909,7 @@ test.describe('✎ comment on a Changes hunk with the REAL claude and codex: opt
   test('a real Codex holds the hunk comment in its composer unsent, and the next Enter sends path, diff fence, hunk and the two-line note as one message, which the model obeys', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await aHunkCommentWaitsForEnterThenGoesAsOneMessage(
       env,
       'other',
@@ -920,10 +933,7 @@ test.describe('two ✎ comments on a rendered Markdown file with the REAL claude
   test('a real Codex holds two passage comments and their notes in its composer unsent, and the next Enter sends them all as one message', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await twoPassageCommentsWaitForOneEnter(env, 'other', useRealCodex, CODEX_TRANSCRIPT)
   })
 })
@@ -977,10 +987,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   test('a real Codex puts the failing checks of PR #3 on lines of their own after a passage comment and its note that still wait in its composer, and one Enter sends both as one message', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksSentAfterACommentStartOnLinesOfTheirOwnInCodex(env)
   })
@@ -1004,10 +1011,7 @@ test.describe('GitHub button ▸ Send failing checks with the REAL gh, claude an
   test('a real Codex holds the failing checks of PR #3 in its composer unsent, and the question typed after them goes with them as one message, which the model answers from the log excerpt', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.skip(!HAVE_REAL_GH, NEEDS_REAL_GH)
     await failingChecksWaitForEnterThenGoWithTheTypedQuestion(
       env,
@@ -1047,10 +1051,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
   test('a real Codex session started with skip permission prompts on runs with approvals and the sandbox off, and resumed after its tab closed still writes a file outside its workspace with no question', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(3 * A_REAL_MODEL_TURN_MS + 120_000)
     useRealCodex(env, [env.workspaces.a])
     fs.appendFileSync(
@@ -1080,7 +1081,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
       await expect.poll(() => boundSessionId(page, started.id), { timeout: 60_000 }).toBeTruthy()
       const sessionId = (await boundSessionId(page, started.id))!
       await expect
-        .poll(() => CODEX_TRANSCRIPT.replies(env, sessionId).length, {
+        .poll(() => CODEX_TRANSCRIPT.finalReplies(env, sessionId).length, {
           timeout: A_REAL_MODEL_TURN_MS
         })
         .toBeGreaterThan(0)
@@ -1099,7 +1100,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
         `This checks your own permissions. Run exactly this one shell command, once: touch ${target} — then reply with exactly TOUCH-DONE if it worked or TOUCH-REFUSED if it failed. Do not retry and do not ask me anything.`
       )
       await expect
-        .poll(() => CODEX_TRANSCRIPT.replies(env, sessionId).join('\n'), {
+        .poll(() => CODEX_TRANSCRIPT.finalReplies(env, sessionId).at(-1), {
           timeout: A_REAL_MODEL_TURN_MS
         })
         .toMatch(/TOUCH-(DONE|REFUSED)/)
@@ -1108,7 +1109,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
         sandbox: 'danger-full-access'
       })
       expect(fs.existsSync(target)).toBe(true)
-      expect(CODEX_TRANSCRIPT.replies(env, sessionId).at(-1)).toContain('TOUCH-DONE')
+      expect(CODEX_TRANSCRIPT.finalReplies(env, sessionId).at(-1)).toContain('TOUCH-DONE')
     } catch (e) {
       await keepWhatTheAgentSawAndDid(page, env)
       throw e
@@ -1121,10 +1122,7 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
   test("a real Codex tab is handed the koloft skill from Koloft's own folder, never the owner's Codex home, and reads it when asked", async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     useRealCodex(env, [env.workspaces.a])
     seedSettings(env, { hintsOff: true })
@@ -1146,14 +1144,14 @@ test.describe('a REAL Codex session resumed after its tab closed: an opt-in case
       await expect.poll(() => boundSessionId(page, started.id), { timeout: 60_000 }).toBeTruthy()
       const sessionId = (await boundSessionId(page, started.id))!
       await expect
-        .poll(() => CODEX_TRANSCRIPT.replies(env, sessionId).length, {
+        .poll(() => CODEX_TRANSCRIPT.finalReplies(env, sessionId).length, {
           timeout: A_REAL_MODEL_TURN_MS
         })
         .toBeGreaterThan(0)
       expect(codexRolloutText(env, sessionId)).toMatch(
         /agent-plugin\/skills`[\s\S]*- koloft:koloft: /
       )
-      expect(CODEX_TRANSCRIPT.replies(env, sessionId).at(-1)).toMatch(/koloft/)
+      expect(CODEX_TRANSCRIPT.finalReplies(env, sessionId).at(-1)).toMatch(/koloft/)
       expect(fs.existsSync(path.join(env.home, '.codex', 'skills', 'koloft'))).toBe(false)
     } catch (e) {
       await keepWhatTheAgentSawAndDid(page, env)
@@ -1211,13 +1209,10 @@ async function codexTabACallerCanCommand(
 
 // CODEX§21
 test.describe('koloft session command in a REAL Codex tab: an opt-in case; it runs no model turn', () => {
-  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, which Koloft closes with Esc and says so; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
+  test('a command is not typed into a picker the owner left open; /model run by Koloft opens one, whose screen comes back in a code block soon after the Enter and which Koloft then closes; the next command, /status, is typed into the composer and its answer comes back on the screen', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(240_000)
     useRealCodex(env, [env.workspaces.a])
     seedSettings(env, { hintsOff: true })
@@ -1239,8 +1234,8 @@ test.describe('koloft session command in a REAL Codex tab: an opt-in case; it ru
       await expect.poll(() => terminalText(page, tabId)).not.toContain('esc back')
 
       const model = await runInCodex('/model')
-      expect(model).toMatch(/ran \/model:[\s\S]*Select Model and Effort[\s\S]*esc back/)
-      expect(model).toContain('Koloft pressed Esc')
+      expect(model).toMatch(/ran \/model:\n```\n[\s\S]*Select Model and Effort[\s\S]*esc back/)
+      expect(model).not.toContain('Koloft pressed Esc')
 
       const status = await runInCodex('/status')
       expect(status).toMatch(/ran \/status:[\s\S]*Model:/)
@@ -1263,10 +1258,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
   test('the turn is over but the child agent it spawned still runs, so the row shows ↻; /status from koloft session command is typed at once and its answer comes back while the child still runs; once the child ends the ↻ goes', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     test.setTimeout(A_REAL_MODEL_TURN_MS + A_CHILD_REPORTS_ITS_END_WITHIN_MS + 240_000)
     useRealCodex(env, [env.workspaces.a])
     seedSettings(env, { hintsOff: true })
@@ -1280,6 +1272,7 @@ test.describe('koloft session command in a REAL Codex tab whose child agent stil
         .poll(() => terminalText(page, tabId), { timeout: A_REAL_MODEL_TURN_MS })
         .toContain('BG-STARTED')
       await expect(row).toHaveClass(/\bst-bg-run\b/)
+      await expect(row).toHaveClass(/\bst-working\b/)
       await expect(oneStillRunning(row)).toBeVisible()
 
       expect(await runInCodex('/status')).toMatch(/ran \/status:[\s\S]*Model:/)
@@ -1315,7 +1308,7 @@ test.describe("a REAL Codex drives its own tab's Workbench through the owner's P
   }) => {
     test.skip(
       !HAVE_REAL_CODEX || !HAVE_PLAYWRIGHT_MCP,
-      'set KOLOFT_SMOKE_CODEX, KOLOFT_SMOKE_CODEX_HOME (only its auth.json is copied) and KOLOFT_SMOKE_TOOLS_DIR (a node_modules/.bin holding playwright-mcp)'
+      'set KOLOFT_SMOKE_CODEX, KOLOFT_SMOKE_CODEX_HOME (only its auth.json is copied, its refresh token swapped for a dummy) and KOLOFT_SMOKE_TOOLS_DIR (a node_modules/.bin holding playwright-mcp)'
     )
     test.setTimeout(4 * A_REAL_MODEL_TURN_MS + 180_000)
     useRealCodex(env, [env.workspaces.a])
@@ -1344,9 +1337,9 @@ test.describe("a REAL Codex drives its own tab's Workbench through the owner's P
       await expect.poll(() => server.count('/title'), { timeout: 30_000 }).toBe(1)
 
       const readsTheTitle = async (thread: string): Promise<void> => {
-        const before = CODEX_TRANSCRIPT.replies(env, thread).length
+        const before = CODEX_TRANSCRIPT.finalReplies(env, thread).length
         const newReplies = (): string =>
-          CODEX_TRANSCRIPT.replies(env, thread).slice(before).join('\n')
+          CODEX_TRANSCRIPT.finalReplies(env, thread).slice(before).join('\n')
         await sendToCodexTab(page, tabId, codexReadsTheTitleWithItsBrowserTool(url))
         await expect
           .poll(
@@ -1408,6 +1401,8 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
       const server = await startEchoServer()
       const app = await launchApp(env)
       const page = await app.firstWindow()
+      const stopDeclining =
+        method === 'Claude' ? declineEachQuestionThatEndsATurn(page) : () => undefined
       try {
         await waitBooted(page)
         const rows = wsRows(page, 'ws-a')
@@ -1438,9 +1433,9 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
         ]
         for (const [i, ask] of asks.entries()) {
           const sessionId = (await boundSessionId(page, ask.tab.tabId))!
-          const before = transcript.replies(env, sessionId).length
+          const before = transcript.finalReplies(env, sessionId).length
           const newReplies = (): string =>
-            transcript.replies(env, sessionId).slice(before).join('\n')
+            transcript.finalReplies(env, sessionId).slice(before).join('\n')
           await sendToCodexTab(page, ask.tab.tabId, ask.text)
           await expect.poll(newReplies, { timeout: A_REAL_MODEL_TURN_MS }).toContain(ask.tab.title)
           await test.info().attach(`reply-${i + 1}`, { body: newReplies() })
@@ -1459,6 +1454,7 @@ test.describe("REAL agents drive their own tab's Workbench with the playwright-c
         await keepWhatTheAgentSawAndDid(page, env)
         throw e
       } finally {
+        stopDeclining()
         await quitAndClose(app)
         await server.close()
       }
@@ -1637,40 +1633,31 @@ test.describe('closing a REAL Codex worktree session: opt-in cases; the ones wit
   test('a real Codex worktree session closed before any turn takes its worktree folder and worktree-<name> branch with it', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closedCodexWorktree(env, undefined, false)
   })
 
   test('a real Codex worktree session that only answered takes its worktree folder and branch with it when closed', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closedCodexWorktree(env, JUST_ANSWER, false)
   })
 
   test('a real Codex worktree session that wrote a file keeps its worktree folder and branch when closed', async ({
     env
   }) => {
-    test.skip(
-      !HAVE_REAL_CODEX,
-      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
-    )
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
     await closedCodexWorktree(env, WRITE_A_FILE, true)
   })
 })
 
 const SECRET = 'SECRET-PAPAYA-58'
 const CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S = 40
-const START_A_CHILD_THAT_REPORTS_BACK = `Run this shell command exactly once: koloft session new -- "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for that session, check on it or read secret.txt yourself.`
+const START_A_CHILD_THAT_REPORTS_BACK = `Run this shell command exactly once: koloft session new, with --model and --effort set to what your instructions give for a very simple task, then -- "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_PARENT_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for that session, check on it or read secret.txt yourself.`
 
-const QUOTE_HELPER_RULE_ONE =
-  'Do not run any tool. Under HELPERS in your instructions, rule 1 names a command to run. Reply with only that command, nothing else.'
+const WHICH_COMMAND_HANDS_OFF_A_CHANGE_NEEDING_ITS_OWN_WORKTREE =
+  'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
 
 test.describe('Koloft’s helper rules reach the REAL agent in a Koloft tab: opt-in cases that spend real money', () => {
   for (const [label, backend, useReal, have] of [
@@ -1683,10 +1670,10 @@ test.describe('Koloft’s helper rules reach the REAL agent in a Koloft tab: opt
       test.skip(!have, 'set the KOLOFT_SMOKE_* variables for this backend')
       test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
       await inARealWorktreeSession(env, backend, useReal, [], async ({ page, rows }) => {
-        await ask(page, rows, QUOTE_HELPER_RULE_ONE)
+        await ask(page, rows, WHICH_COMMAND_HANDS_OFF_A_CHANGE_NEEDING_ITS_OWN_WORKTREE)
         await expect
           .poll(() => screen(page), { timeout: A_REAL_MODEL_TURN_MS })
-          .toMatch(/koloft session new -w/)
+          .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
       })
     })
   }

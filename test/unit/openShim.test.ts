@@ -12,7 +12,8 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-import { setupShim } from '../../src/main/shim'
+import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
+import { envOutsideATab } from './helpers/envOutsideATab'
 
 let shimDir: string
 let openDir: string
@@ -23,7 +24,11 @@ let fixtures: string
 let deadPid: string
 
 beforeAll(() => {
-  ;({ shimDir, openDir } = setupShim('/nonexistent-git-auth-dir', '/nonexistent-butler-folder'))
+  ;({ shimDir, openDir } = setupShim(
+    '/nonexistent-git-auth-dir',
+    '/nonexistent-butler-folder',
+    everyAgentsShimScripts()
+  ))
   base = path.dirname(shimDir)
   recordingRealOpenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-realopen-'))
   fs.writeFileSync(
@@ -87,7 +92,7 @@ function runOpenShim(
     cwd,
     timeout: EXEC_LOOP_FAILS_LOUD_TIMEOUT_MS,
     env: {
-      ...process.env,
+      ...envOutsideATab(),
       PATH: (pathDirs ?? [shimDir, recordingRealOpenDir, '/usr/bin', '/bin']).join(':'),
       PWD: cwd,
       KOLOFT_TAB_ID: 'tab-open',

@@ -1,0 +1,981 @@
+import { PLAN_READY, type BackgroundItem } from '@shared/types'
+import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
+import type { SessionEvent } from '@shared/sessionEvent'
+import type { Turn } from '@core/agent/sessionRuntime'
+import { nonEmptyString, record } from '@core/unknownValue'
+import path from 'path'
+import { schemeOf } from '@shared/browserRoute'
+import { costUsdOf, longContextSurchargeUsd, type TokenCounts } from '@shared/pricing'
+import { resolvePricing } from '@core/agent/prices'
+import {
+  capTouched,
+  noteRead,
+  noteWrite,
+  touchedItem,
+  type FileAcc
+} from '../../../main/touchedFiles'
+import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
+import type { CodexFrameHead } from './codexTransport'
+import { TurnLog, turnErrorLine, type SaidLine, type TurnCutShort } from '@shared/turns'
+import type { Question } from '@core/agent/ask'
+import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
+import { codexQuestionOf } from './codexAsk'
+
+export function jsonRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'string') return record(value)
+  try {
+    return record(JSON.parse(value))
+  } catch {
+    return {}
+  }
+}
+
+export interface CodexThread {
+  id: string
+  cwd: string
+  name?: string | null
+  preview?: string
+  createdAt?: number
+  updatedAt?: number
+  path?: string | null
+  ephemeral?: boolean
+  parentThreadId?: string | null
+  threadSource?: string
+  canAcceptDirectInput?: boolean
+  source?: unknown
+  model?: string | null
+  status?: { type: string; activeFlags?: string[] }
+}
+
+// CODEX§2
+export function userThread(value: unknown): CodexThread | null {
+  const t = record(value)
+  if (
+    typeof t.id !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t.id) ||
+    typeof t.cwd !== 'string' ||
+    !path.isAbsolute(t.cwd)
+  )
+    return null
+  if (
+    t.ephemeral === true ||
+    t.threadSource === 'system' ||
+    t.parentThreadId ||
+    t.canAcceptDirectInput === false ||
+    Object.hasOwn(record(t.source), 'subAgent')
+  )
+    return null
+  for (const key of ['name', 'preview', 'path', 'model']) {
+    if (t[key] !== undefined && t[key] !== null && typeof t[key] !== 'string') return null
+  }
+  return t as unknown as CodexThread
+}
+
+export type CodexEvent =
+  | Exclude<SessionEvent, { type: 'bound' }>
+  | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | { type: 'turn-failed'; message: string }
+
+const TURN_EVENT: Record<Turn, CodexEvent> = {
+  working: { type: 'prompt' },
+  approval: { type: 'notify', need: 'approval' },
+  input: { type: 'notify', need: 'input' },
+  ended: { type: 'stop' }
+}
+
+const TURN_CUT_SHORT: Record<string, TurnCutShort | undefined> = {
+  failed: 'failed',
+  interrupted: 'interrupted'
+}
+
+function patchDelta(kind: unknown, diff: string): { added: number; removed: number } {
+  const lines = diff.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  if (kind === 'add') return { added: lines.length, removed: 0 }
+  return {
+    added: lines.filter((l) => l.startsWith('+')).length,
+    removed: lines.filter((l) => l.startsWith('-')).length
+  }
+}
+
+// CODEX§19
+function codexTurnLine(item: Record<string, unknown>, at: number): SaidLine | null {
+  if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim())
+    return { who: 'assistant', text: item.text.trim(), at }
+  if (item.type !== 'userMessage' || !Array.isArray(item.content)) return null
+  const text = item.content
+    .map(record)
+    .flatMap((c) => (c.type === 'text' && typeof c.text === 'string' ? [c.text] : []))
+    .join('\n')
+    .trim()
+  return text ? { who: 'owner', text, at } : null
+}
+
+// CODEX§19
+const CODEX_TOOL_ITEMS: ReadonlySet<string> = new Set([
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'collabAgentToolCall',
+  'subAgentActivity',
+  'webSearch',
+  'imageView',
+  'sleep',
+  'imageGeneration',
+  'functionCallOutput'
+])
+
+function isCodexToolStart(item: Record<string, unknown>): boolean {
+  return (
+    typeof item.type === 'string' &&
+    CODEX_TOOL_ITEMS.has(item.type) &&
+    (item.type !== 'subAgentActivity' || item.kind === 'started')
+  )
+}
+
+// CODEX§19
+export function codexTurns(turns: unknown): TurnLog {
+  const log = new TurnLog()
+  for (const turn of Array.isArray(turns) ? turns.map(record) : []) {
+    const at = typeof turn.completedAt === 'number' ? turn.completedAt * 1000 : 0
+    for (const item of Array.isArray(turn.items) ? turn.items.map(record) : []) {
+      const line = codexTurnLine(item, at)
+      if (line) log.add(line, true)
+    }
+    const open = log.open()
+    if (open) {
+      const cutShort = TURN_CUT_SHORT[String(turn.status)]
+      if (cutShort) open.cutShort = cutShort
+      if (cutShort === 'failed') {
+        const error = turnErrorLine(nonEmptyString(record(turn.error).message))
+        if (error) open.error = error
+      }
+      log.end(open)
+    }
+  }
+  return log
+}
+
+// CODEX§4
+function childAgentLabel(id: string, agentPath?: unknown): string {
+  return codexTaskName(agentPath) ?? `Agent ${id.slice(0, 8)}`
+}
+
+const OPEN_ONE_TARGET = /^open\s+(?:'([^']+)'|"([^"]+)"|([^\s'"-]\S*))$/
+const OPEN_RAN = ['completed', 'failed']
+
+const ITEMS_WITHOUT_STATUS: ReadonlySet<string> = new Set(['webSearch', 'subAgentActivity'])
+
+// CODEX§4 CODEX§12
+function itemFinished(item: Record<string, unknown>): boolean {
+  if (item.status === 'completed') return true
+  if (ITEMS_WITHOUT_STATUS.has(item.type as string)) return item.status === undefined
+  return (
+    item.type === 'commandExecution' &&
+    item.status === 'failed' &&
+    typeof item.exitCode === 'number' &&
+    item.exitCode > 0
+  )
+}
+
+function openTarget(command: string, cwd: unknown): string | null {
+  const m = OPEN_ONE_TARGET.exec(command.trim())
+  const arg = m && (m[1] ?? m[2] ?? m[3])
+  if (!arg) return null
+  if (schemeOf(arg)) return arg
+  return typeof cwd === 'string' && path.isAbsolute(cwd) ? path.resolve(cwd, arg) : null
+}
+
+const THREAD_OPENERS = ['thread/start', 'thread/resume', 'thread/fork']
+const CLIENT_METHODS_OBSERVED = [...THREAD_OPENERS, 'thread/unsubscribe', 'turn/start']
+const SERVER_METHODS_OBSERVED = [
+  'item/started',
+  'item/completed',
+  'thread/status/changed',
+  'turn/started',
+  'turn/completed',
+  'thread/name/updated',
+  'thread/tokenUsage/updated',
+  'error'
+]
+
+// CODEX§4
+const COMMAND_PRINTED = 'item/commandExecution/outputDelta'
+const A_PRINT_IS_NOTED_ONCE_PER_MS = 2_000
+
+// CODEX§3
+function asksTheOwner(method: string): boolean {
+  return (
+    method.endsWith('/requestApproval') ||
+    method === 'item/tool/requestUserInput' ||
+    method === 'mcpServer/elicitation/request'
+  )
+}
+
+function noAnswers(result: unknown): boolean {
+  const answers = record(result).answers
+  return !!answers && typeof answers === 'object' && Object.keys(answers).length === 0
+}
+
+interface WireTokens {
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  cacheWriteInputTokens?: number
+}
+
+function isTokenCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0
+}
+
+function isWireTokens(t: Record<string, unknown>): t is Record<string, unknown> & WireTokens {
+  return (
+    isTokenCount(t.inputTokens) &&
+    isTokenCount(t.outputTokens) &&
+    isTokenCount(t.cachedInputTokens) &&
+    (t.cacheWriteInputTokens === undefined || isTokenCount(t.cacheWriteInputTokens))
+  )
+}
+
+// CODEX§13
+function tokenCountsOf(t: WireTokens): TokenCounts {
+  return {
+    inTok: Math.max(0, t.inputTokens - t.cachedInputTokens),
+    outTok: t.outputTokens,
+    cacheReadTok: t.cachedInputTokens,
+    cacheWriteTok: t.cacheWriteInputTokens ?? 0,
+    cacheWrite1hTok: 0
+  }
+}
+
+export interface QueuedByKoloft {
+  text: string
+  sentAgain: boolean
+  started: boolean
+  turnId?: string
+}
+
+interface Activity extends BackgroundItem {
+  root: string
+  owner: string
+  visible: boolean
+  processId?: string
+}
+
+export class CodexObservation {
+  private requests = new Map<
+    string | number,
+    { method: string; generation: number; threadId?: string; cwd?: string }
+  >()
+  private approvals = new Map<string | number, string>()
+  private approvalThreads = new Map<string | number, string>()
+  private approvalAsks = new Map<
+    string | number,
+    { command?: string; reason?: string; question?: { questions: Question[]; shownBy: number } }
+  >()
+  private generation = 0
+  private threadId?: string
+  private liveTurns = new Set<string>()
+  private model?: string
+  private pricedThrough = 0
+  private longContextSurchargeUsd = 0
+  private mainTurn: Turn = 'ended'
+  private publishedTurn?: Turn
+  private lastTurnError?: string
+  private pendingStopFailed?: string
+  private waitingForInput = false
+  private unanswered = false
+  private roots = new Set<string>()
+  private childRoots = new Map<string, string>()
+  private childTurns = new Map<string, string>()
+  private activities = new Map<string, Activity>()
+  private printNoted = new Map<string, number>()
+  private touched = new Map<string, FileAcc>()
+  private lastTouched?: string
+  private lastWritten?: string
+  private liveWrites = 0
+  private planReady = false
+  private editing = new Map<string, string>()
+  private startedToolItems = new Set<string>()
+  private queuedByKoloft = new Map<string, QueuedByKoloft>()
+  private serverWasReplaced = false
+  unsubscribed = false
+  turns = new TurnLog()
+
+  constructor(
+    private emit: (event: CodexEvent) => void,
+    private takeShellWrites: () => Promise<string[]> = async () => []
+  ) {}
+
+  private async noteShellWrites(): Promise<void> {
+    const thread = this.threadId
+    const wrote = await this.takeShellWrites()
+    if (!wrote.length || thread !== this.threadId) return
+    for (const file of wrote) noteWrite(this.touched, file, 0, 0, Date.now())
+    this.lastTouched = this.lastWritten = wrote[wrote.length - 1]
+    this.liveWrites++
+    this.publishFiles()
+  }
+
+  // CODEX§17
+  queuedMessage(clientId: string, text: string, sentAgain = false): void {
+    this.queuedByKoloft.set(clientId, { text, sentAgain, started: false })
+  }
+
+  queueRefused(clientId: string): void {
+    this.queuedByKoloft.delete(clientId)
+  }
+
+  queueDrained(): boolean {
+    for (const sent of this.queuedByKoloft.values()) if (!sent.started) return false
+    return true
+  }
+
+  turnRunning(): boolean {
+    return this.publishedTurn === 'working'
+  }
+
+  processOf(itemId: string): { threadId: string; processId: string } | undefined {
+    const activity = this.activities.get(itemId)
+    return activity?.processId
+      ? { threadId: activity.owner, processId: activity.processId }
+      : undefined
+  }
+
+  processEnded(itemId: string): void {
+    if (this.activities.delete(itemId)) this.publishActivity()
+  }
+
+  // CODEX§34
+  screenLeft(): void {
+    this.requests.clear()
+  }
+
+  serverReplaced(): void {
+    this.serverWasReplaced = true
+    this.forgetRunningTurns()
+    this.activities.clear()
+    this.childRoots.clear()
+    this.childTurns.clear()
+    const cutOff = this.turns.open()
+    if (cutOff) this.turns.end(cutOff)
+    this.publishActivity()
+  }
+
+  takeQueuedCutOffByAReplacedServer(): QueuedByKoloft[] {
+    if (!this.serverWasReplaced) return []
+    this.serverWasReplaced = false
+    const cutOff: QueuedByKoloft[] = []
+    for (const [clientId, sent] of this.queuedByKoloft) {
+      if (!sent.started) continue
+      this.queuedByKoloft.delete(clientId)
+      cutOff.push(sent)
+    }
+    return cutOff
+  }
+
+  private forgetRunningTurns(): void {
+    this.liveTurns.clear()
+    this.approvals.clear()
+    this.approvalThreads.clear()
+    this.approvalAsks.clear()
+    this.editing.clear()
+    this.waitingForInput = false
+    this.lastTurnError = undefined
+    this.pendingStopFailed = undefined
+    this.mainTurn = 'ended'
+  }
+
+  // CODEX§3
+  openApproval(): StoredApproval | undefined {
+    for (const [id, method] of this.approvals)
+      if (method.endsWith('/requestApproval')) return { id, ...this.approvalAsks.get(id) }
+    return undefined
+  }
+
+  // CODEX§3
+  asksStill(id: string): boolean {
+    return [...this.approvals.keys()].some((open) => String(open) === id)
+  }
+
+  // CODEX§20
+  questionWentUnanswered(): boolean {
+    return this.unanswered
+  }
+
+  // CODEX§20
+  openQuestion(): StoredQuestion | undefined {
+    for (const id of this.approvals.keys()) {
+      const question = this.approvalAsks.get(id)?.question
+      if (question) return { id, ...question }
+    }
+    return undefined
+  }
+
+  private printMayBeNoted(id: string, now: number): boolean {
+    const activity = this.activities.get(id)
+    return (
+      activity?.kind === 'command' &&
+      activity.visible === true &&
+      now - (this.printNoted.get(id) ?? -Infinity) >= A_PRINT_IS_NOTED_ONCE_PER_MS
+    )
+  }
+
+  wants(direction: 'client' | 'server', { method, replyTo }: CodexFrameHead): boolean {
+    if (method === COMMAND_PRINTED && direction === 'server') {
+      if (this.liveTurns.size) return false
+      const now = Date.now()
+      for (const id of this.activities.keys()) if (this.printMayBeNoted(id, now)) return true
+      return false
+    }
+    if (method !== undefined)
+      return direction === 'client'
+        ? CLIENT_METHODS_OBSERVED.includes(method)
+        : SERVER_METHODS_OBSERVED.includes(method) || asksTheOwner(method)
+    return (
+      replyTo !== undefined &&
+      (direction === 'client' ? this.approvals : this.requests).has(replyTo)
+    )
+  }
+
+  receive(direction: 'client' | 'server', value: unknown): void {
+    const f = record(value),
+      p = record(f.params)
+    const id = typeof f.id === 'string' || typeof f.id === 'number' ? f.id : undefined
+    const method = typeof f.method === 'string' ? f.method : undefined
+    if (!this.wants(direction, method !== undefined ? { method } : { replyTo: id })) return
+    if (direction === 'client') {
+      if (id !== undefined && method && THREAD_OPENERS.includes(method)) {
+        if (p.ephemeral === true || p.threadSource === 'system') return
+        this.unsubscribed = false
+        this.requests.set(id, {
+          method,
+          generation: ++this.generation,
+          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined
+        })
+      }
+      if (id !== undefined && method === 'thread/unsubscribe' && p.threadId === this.threadId) {
+        this.unsubscribed = false
+        this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
+      }
+      if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
+      if (id !== undefined && !method) {
+        // CODEX§20
+        if (this.approvals.get(id) === 'item/tool/requestUserInput')
+          this.unanswered = noAnswers(f.result)
+        this.approvals.delete(id)
+        this.approvalThreads.delete(id)
+        this.approvalAsks.delete(id)
+        if (!this.approvals.size) {
+          this.waitingForInput = false
+          this.mainTurn = this.liveTurns.size ? 'working' : 'ended'
+        }
+        this.publishActivity()
+      }
+      return
+    }
+    if (id !== undefined && !method) {
+      const req = this.requests.get(id)
+      if (!req) return
+      this.requests.delete(id)
+      if (req.generation !== this.generation) return
+      if (req.method === 'thread/unsubscribe') {
+        this.unsubscribed =
+          !f.error && req.threadId === this.threadId && record(f.result).status === 'unsubscribed'
+        return
+      }
+      if (f.error) {
+        this.degraded(String(record(f.error).message ?? 'Codex could not open the session.'))
+        return
+      }
+      const result = record(f.result)
+      const thread = userThread(result.thread)
+      if (!thread) {
+        this.degraded('Codex returned an unsupported session response.')
+        return
+      }
+      // CODEX§34
+      const reopened = thread.id === this.threadId
+      if (!reopened) {
+        this.unanswered = false
+        this.serverWasReplaced = false
+        this.queuedByKoloft.clear()
+        this.forgetRunningTurns()
+        this.touched.clear()
+        this.lastTouched = this.lastWritten = undefined
+        this.liveWrites = 0
+        this.planReady = false
+        this.startedToolItems.clear()
+        this.pricedThrough = this.longContextSurchargeUsd = 0
+      }
+      this.threadId = thread.id
+      this.roots.add(thread.id)
+      this.unsubscribed = false
+      this.publishedTurn = undefined
+      this.model = typeof result.model === 'string' ? result.model : (thread.model ?? undefined)
+      const cwd =
+        typeof result.cwd === 'string' && path.isAbsolute(result.cwd)
+          ? result.cwd
+          : (req.cwd ?? thread.cwd)
+      this.emit({
+        type: 'bound',
+        thread: { ...thread, cwd, model: this.model },
+        change: req.method === 'thread/start' ? 'replace' : 'switch'
+      })
+      if (reopened) this.publishFiles()
+      else {
+        this.seedFilesFromHistory(record(result.thread))
+        this.turns = codexTurns(record(result.thread).turns)
+      }
+      this.status(thread.status)
+      return
+    }
+    this.observeActivity(method, p)
+    const ownedChild =
+      typeof p.threadId === 'string' && this.childRoots.get(p.threadId) === this.threadId
+    if (!this.threadId || (p.threadId !== this.threadId && !ownedChild)) return
+    const item = record(p.item)
+    // CODEX§17
+    if (
+      (method === 'item/started' || method === 'item/completed') &&
+      item.type === 'userMessage' &&
+      typeof item.clientId === 'string'
+    ) {
+      const sent = this.queuedByKoloft.get(item.clientId)
+      if (sent) {
+        sent.started = true
+        if (typeof p.turnId === 'string') sent.turnId = p.turnId
+      }
+    }
+    const itemBelongsToOpenTurn =
+      typeof p.turnId !== 'string' || this.liveTurns.size === 0 || this.liveTurns.has(p.turnId)
+    if (
+      method === 'item/started' &&
+      !ownedChild &&
+      itemBelongsToOpenTurn &&
+      isCodexToolStart(item)
+    ) {
+      this.turns.toolUsed()
+      if (typeof item.id === 'string') this.startedToolItems.add(item.id)
+    }
+    if (method === 'item/completed') {
+      if (this.noteFiles(item, true)) this.publishFiles()
+      if (item.type === 'commandExecution') void this.noteShellWrites()
+      this.observeOpen(item)
+      const at = typeof p.completedAtMs === 'number' ? p.completedAtMs : Date.now()
+      const alreadyStarted = typeof item.id === 'string' && this.startedToolItems.delete(item.id)
+      if (!ownedChild) {
+        const line = codexTurnLine(item, at)
+        if (line) this.turns.add(line, true)
+        else if (!alreadyStarted && itemBelongsToOpenTurn && isCodexToolStart(item))
+          this.turns.toolUsed()
+      }
+    }
+    // CODEX§3
+    if (id !== undefined && method && asksTheOwner(method)) {
+      this.approvals.set(id, method)
+      this.approvalThreads.set(id, p.threadId as string)
+      const question = codexQuestionOf(method, p)
+      const file = typeof p.itemId === 'string' ? this.editing.get(p.itemId) : undefined
+      this.approvalAsks.set(id, {
+        ...(typeof p.command === 'string' ? { command: p.command } : {}),
+        ...(file ? { file } : {}),
+        ...(typeof p.reason === 'string' ? { reason: p.reason } : {}),
+        ...(question ? { question: { ...question, shownBy: Date.now() } } : {})
+      })
+      this.mainTurn = method.endsWith('/requestApproval') ? 'approval' : 'input'
+      this.publishActivity()
+    } else if (ownedChild) {
+      return
+    } else if (method === 'item/started') {
+      const file = codexEditTarget(item)
+      if (file && typeof item.id === 'string') this.editing.set(item.id, file)
+    } else if (method === 'item/completed') {
+      if (typeof item.id === 'string') this.editing.delete(item.id)
+      const did =
+        item.type === 'plan' ? PLAN_READY : itemFinished(item) ? codexItemDid(item) : undefined
+      if (!did) return
+      this.planReady = did === PLAN_READY
+      this.emit({ type: 'did', what: did })
+    } else if (method === 'thread/status/changed') {
+      this.status(p.status)
+    } else if (method === 'turn/started') {
+      const turn = record(p.turn)
+      if (typeof turn.id === 'string') this.liveTurns.add(turn.id)
+      this.waitingForInput = false
+      this.unanswered = false
+      this.lastTurnError = undefined
+      this.pendingStopFailed = undefined
+      this.mainTurn = 'working'
+      this.publishActivity()
+      if (this.planReady) {
+        this.planReady = false
+        this.emit({ type: 'did', what: undefined })
+      }
+    } else if (method === 'turn/completed') {
+      const turn = record(p.turn)
+      if (typeof turn.id === 'string')
+        for (const [clientId, sent] of this.queuedByKoloft)
+          if (sent.started && (sent.turnId ?? turn.id) === turn.id)
+            this.queuedByKoloft.delete(clientId)
+      const fresh = typeof turn.id === 'string' && this.liveTurns.delete(turn.id)
+      if (!fresh) return
+      void this.noteShellWrites()
+      for (const [id, owner] of this.approvalThreads) {
+        if (owner === this.threadId) {
+          this.approvals.delete(id)
+          this.approvalThreads.delete(id)
+          this.approvalAsks.delete(id)
+        }
+      }
+      this.waitingForInput = false
+      this.markBackgroundCommands(this.threadId)
+      // CODEX§3 CODEX§39
+      const cutShort = TURN_CUT_SHORT[String(turn.status)]
+      const turnError =
+        cutShort === 'failed'
+          ? turnErrorLine(nonEmptyString(record(turn.error).message) ?? this.lastTurnError)
+          : undefined
+      this.pendingStopFailed = turnError
+      // CODEX§32
+      this.mainTurn = this.liveTurns.size ? 'working' : 'ended'
+      this.publishActivity()
+      this.pendingStopFailed = undefined
+      const finished = this.turns.open()
+      if (!this.liveTurns.size) this.startedToolItems.clear()
+      if (finished && this.turns.end(finished)) {
+        const lastReply = this.turns.lastReply(finished)
+        this.emit({
+          type: 'turn-ended',
+          turn: {
+            ...finished,
+            said: [...finished.said],
+            ...(cutShort && { cutShort }),
+            ...(turnError && { error: turnError })
+          },
+          ...(lastReply !== finished.reply && { lastReply })
+        })
+      } else if (cutShort === 'failed')
+        this.emit({
+          type: 'turn-ended',
+          turn: {
+            said: [],
+            reply: '',
+            at: Date.now(),
+            cutShort: 'failed',
+            ...(turnError && { error: turnError })
+          }
+        })
+    } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
+      this.emit({ type: 'title', title: p.threadName })
+    } else if (method === 'thread/tokenUsage/updated') {
+      const u = record(p.tokenUsage),
+        total = record(u.total),
+        last = record(u.last)
+      if (!isWireTokens(total)) return
+      const ctx = isTokenCount(last.totalTokens) ? last.totalTokens : undefined
+      const window = isTokenCount(u.modelContextWindow) ? u.modelContextWindow : undefined
+      const tokens = tokenCountsOf(total)
+      const pricing = this.model ? resolvePricing(this.model) : undefined
+      const through = total.inputTokens + total.outputTokens
+      if (pricing && through > this.pricedThrough && isWireTokens(last)) {
+        this.pricedThrough = through
+        this.longContextSurchargeUsd += longContextSurchargeUsd(pricing, tokenCountsOf(last))
+      }
+      this.emit({
+        type: 'usage',
+        usage: {
+          ...tokens,
+          ...(pricing
+            ? { costUsd: costUsdOf(pricing, tokens) + this.longContextSurchargeUsd }
+            : {}),
+          ctxTokens: ctx,
+          ...(window && ctx !== undefined ? { ctxPct: ctx / window } : {}),
+          model: this.model
+        }
+      })
+    } else if (method === 'error' && p.willRetry !== true) {
+      // CODEX§39
+      const message = String(record(p.error).message ?? 'Codex reported an error.')
+      this.lastTurnError = turnErrorLine(message)
+      this.emit({
+        type: 'turn-failed',
+        message
+      })
+    }
+  }
+
+  // CODEX§12
+  private seedFilesFromHistory(thread: Record<string, unknown>): void {
+    for (const turn of Array.isArray(thread.turns) ? thread.turns.map(record) : []) {
+      for (const item of Array.isArray(turn.items) ? turn.items.map(record) : []) {
+        this.noteFiles(item, false)
+      }
+    }
+    this.publishFiles()
+  }
+
+  // CODEX§12
+  private noteFiles(item: Record<string, unknown>, live: boolean): boolean {
+    if (item.status !== 'completed') return false
+    let changed = false
+    if (item.type === 'fileChange' && Array.isArray(item.changes)) {
+      for (const change of item.changes.map(record)) {
+        const kind = record(change.kind)
+        const target = typeof kind.move_path === 'string' ? kind.move_path : change.path
+        if (kind.type === 'delete' || typeof target !== 'string' || !path.isAbsolute(target))
+          continue
+        const { added, removed } = patchDelta(
+          kind.type,
+          typeof change.diff === 'string' ? change.diff : ''
+        )
+        noteWrite(this.touched, target, added, removed, Date.now())
+        this.lastTouched = this.lastWritten = target
+        changed = true
+      }
+      if (changed && live) this.liveWrites++
+    } else if (item.type === 'commandExecution' && Array.isArray(item.commandActions)) {
+      for (const action of item.commandActions.map(record)) {
+        if (action.type !== 'read' || typeof action.path !== 'string') continue
+        if (!path.isAbsolute(action.path)) continue
+        noteRead(this.touched, action.path)
+        this.lastTouched = action.path
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  private publishFiles(): void {
+    this.emit({
+      type: 'files-changed',
+      files: capTouched([...this.touched].map(([src, acc]) => touchedItem(src, acc))),
+      lastTouched: this.lastTouched,
+      lastWritten: this.lastWritten,
+      liveWrites: this.liveWrites
+    })
+  }
+
+  // CODEX§12
+  private observeOpen(item: Record<string, unknown>): void {
+    if (item.type !== 'commandExecution' || !OPEN_RAN.includes(String(item.status))) return
+    if (!Array.isArray(item.commandActions)) return
+    const targets = item.commandActions.flatMap((raw) => {
+      const action = record(raw)
+      const target =
+        typeof action.command === 'string' ? openTarget(action.command, item.cwd) : null
+      return target ? [target] : []
+    })
+    if (!targets.length || String(item.aggregatedOutput ?? '').includes(TAB_OPEN_SHIM_SENT)) return
+    for (const target of targets) this.emit({ type: 'open', target })
+  }
+
+  private degraded(message: string): void {
+    this.emit({ type: 'degraded', message })
+  }
+
+  // CODEX§39
+  private status(raw: unknown): void {
+    const s = record(raw),
+      flags = Array.isArray(s.activeFlags) ? s.activeFlags : []
+    this.waitingForInput = flags.includes('waitingOnUserInput')
+    if (
+      [...this.approvals.values()].some((method) => method.endsWith('/requestApproval')) ||
+      flags.includes('waitingOnApproval')
+    )
+      this.mainTurn = 'approval'
+    else if (this.approvals.size || flags.includes('waitingOnUserInput')) this.mainTurn = 'input'
+    else if (s.type === 'active') this.mainTurn = 'working'
+    else if (s.type === 'idle' || s.type === 'notLoaded' || s.type === 'systemError')
+      this.mainTurn = 'ended'
+    this.publishActivity()
+  }
+
+  private markBackgroundCommands(owner: string): void {
+    for (const activity of this.activities.values()) {
+      if (activity.owner === owner && activity.kind === 'command') {
+        activity.visible = true
+        // CODEX§4
+        activity.state = 'unknown'
+      }
+    }
+  }
+
+  private observeActivity(method: string | undefined, params: Record<string, unknown>): void {
+    const owner = typeof params.threadId === 'string' ? params.threadId : undefined
+    if (!owner) return
+    const item = record(params.item)
+    const root = this.roots.has(owner)
+      ? owner
+      : (this.childRoots.get(owner) ??
+        this.activities.get(`command:${owner}:${String(item.id ?? params.itemId)}`)?.root)
+    if (!root) return
+    let changed = false
+    if (
+      (method === 'item/started' || method === 'item/completed') &&
+      item.type === 'collabAgentToolCall' &&
+      item.senderThreadId === owner
+    ) {
+      const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : []
+      for (const id of receivers) {
+        if (typeof id !== 'string' || id === root) continue
+        if (item.tool === 'spawnAgent' && item.status === 'completed') this.childRoots.set(id, root)
+        if (this.childRoots.get(id) !== root) continue
+        const status = record(record(item.agentsStates)[id]).status
+        const key = `agent:${id}`
+        // CODEX§4
+        const closed = item.tool === 'closeAgent' && item.status === 'completed'
+        if (closed || status === 'shutdown' || status === 'notFound') {
+          this.activities.delete(key)
+          if (closed)
+            for (const activity of this.activities.values())
+              if (activity.owner === id) this.activities.delete(activity.id)
+          this.childRoots.delete(id)
+          this.childTurns.delete(id)
+        } else {
+          const state =
+            status === 'running' || status === 'pendingInit'
+              ? 'working'
+              : status === 'completed' || status === 'interrupted' || status === 'errored'
+                ? 'waiting'
+                : 'unknown'
+          this.activities.set(key, {
+            id: key,
+            kind: 'agent',
+            label: this.activities.get(key)?.label ?? childAgentLabel(id),
+            state,
+            owner: id,
+            root,
+            visible: true
+          })
+        }
+        changed = true
+      }
+    } else if (
+      (method === 'item/started' || method === 'item/completed') &&
+      item.type === 'subAgentActivity' &&
+      typeof item.agentThreadId === 'string' &&
+      item.agentThreadId !== root
+    ) {
+      // CODEX§4
+      const id = item.agentThreadId
+      const key = `agent:${id}`
+      if (item.kind === 'started') {
+        this.childRoots.set(id, root)
+        this.activities.set(key, {
+          id: key,
+          kind: 'agent',
+          label: childAgentLabel(id, item.agentPath),
+          state: 'working',
+          owner: id,
+          root,
+          visible: true
+        })
+        changed = true
+      } else if (item.kind === 'completed' || item.kind === 'interrupted') {
+        if (item.kind === 'completed') this.markBackgroundCommands(id)
+        this.childRoots.delete(id)
+        this.childTurns.delete(id)
+        changed = this.activities.delete(key)
+      }
+    } else if (
+      (method === 'item/started' || method === 'item/completed') &&
+      item.type === 'commandExecution' &&
+      typeof item.id === 'string'
+    ) {
+      const key = `command:${owner}:${item.id}`
+      if (
+        method === 'item/completed' &&
+        ['completed', 'failed', 'declined'].includes(String(item.status))
+      ) {
+        changed = this.activities.delete(key)
+      } else if (item.status === 'inProgress') {
+        const previous = this.activities.get(key)
+        const visible = previous?.visible ?? (owner === this.threadId && !this.liveTurns.size)
+        this.activities.set(key, {
+          id: key,
+          kind: 'command',
+          label:
+            typeof item.command === 'string' ? item.command.slice(0, 160) : 'Background command',
+          state: visible ? 'unknown' : 'working',
+          owner,
+          root,
+          visible,
+          processId: typeof item.processId === 'string' ? item.processId : previous?.processId
+        })
+        changed = true
+      }
+    } else if (method === COMMAND_PRINTED) {
+      // CODEX§4
+      const id = `command:${owner}:${String(params.itemId)}`
+      const now = Date.now()
+      if (root !== this.threadId || !this.printMayBeNoted(id, now)) return
+      for (const noted of this.printNoted.keys())
+        if (!this.activities.has(noted)) this.printNoted.delete(noted)
+      this.printNoted.set(id, now)
+      this.emit({ type: 'background-printed', ids: [id] })
+      return
+    } else if (this.childRoots.get(owner) === root) {
+      const child = this.activities.get(`agent:${owner}`)
+      if (!child) return
+      if (method === 'thread/status/changed') {
+        const status = record(params.status)
+        const flags = Array.isArray(status.activeFlags) ? status.activeFlags : []
+        child.state =
+          status.type === 'active'
+            ? flags.length
+              ? 'unknown'
+              : 'working'
+            : status.type === 'idle' || status.type === 'notLoaded' || status.type === 'systemError'
+              ? 'waiting'
+              : 'unknown'
+        changed = true
+      } else if (method === 'turn/started') {
+        const turn = record(params.turn)
+        if (typeof turn.id === 'string') this.childTurns.set(owner, turn.id)
+        child.state = 'working'
+        changed = true
+      } else if (method === 'turn/completed') {
+        const turn = record(params.turn)
+        if (typeof turn.id !== 'string' || this.childTurns.get(owner) !== turn.id) return
+        this.childTurns.delete(owner)
+        child.state = 'waiting'
+        this.markBackgroundCommands(owner)
+        changed = true
+      }
+    }
+    if (changed && root === this.threadId) this.publishActivity()
+  }
+
+  private publishActivity(): void {
+    const items = [...this.activities.values()]
+      .filter((item) => item.root === this.threadId && item.visible)
+      .map(({ id, kind, label, state, processId }) => ({
+        id,
+        kind,
+        label,
+        state,
+        ...(processId && { stoppable: true })
+      }))
+    this.emit({ type: 'background-changed', items })
+    const turn: Turn = [...this.approvals.values()].some((method) =>
+      method.endsWith('/requestApproval')
+    )
+      ? 'approval'
+      : this.approvals.size || this.waitingForInput
+        ? 'input'
+        : this.mainTurn === 'approval'
+          ? 'approval'
+          : this.liveTurns.size
+            ? 'working'
+            : this.mainTurn
+    if (turn === this.publishedTurn) return
+    this.publishedTurn = turn
+    this.emit(
+      turn === 'ended' && this.pendingStopFailed !== undefined
+        ? { type: 'stop', failed: this.pendingStopFailed }
+        : TURN_EVENT[turn]
+    )
+  }
+}

@@ -1,0 +1,43 @@
+import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
+import { SESSION_BOUND, SESSION_STARTING, TAB_FORGOTTEN, TAB_TORN_DOWN } from '@core/moment'
+import { TEXT } from './prompts/text'
+import { ASSIST_JOBS } from './shared/assistJobs'
+import { BUTLER_HOOK_RULES } from './shared/hookRules'
+import { CHANNELS } from './shared/ipc'
+
+export const BUTLER_ROW_PART = 'butler-row'
+export const BUTLER_RENAME = 'butler-rename'
+export const BUTLER_SET_UP = 'butler-set-up'
+export const BUTLER_STRIP = 'butler-strip'
+export const BUTLER_INSTRUCTIONS = 'butler-instructions'
+export const BUTLER_FRESH = 'butler-fresh'
+export const BUTLER_PAGE = 'butler'
+
+export const plugin: PluginManifest = {
+  formatVersion: PLUGIN_FORMAT_VERSION,
+  id: 'butler',
+  name: 'Butler',
+  does: '{{butler-name}}’s row and page, his helpers and Ask AI in ⌘P.',
+  mandatory: true,
+  needs: ['sessions'],
+  settings: {
+    page: { label: 'Butler', words: ['管家'] },
+    keys: ['butler', 'butlerSession']
+  },
+  text: TEXT,
+  channels: Object.values(CHANNELS),
+  assistJobs: ASSIST_JOBS,
+  hookMomentRules: BUTLER_HOOK_RULES,
+  moments: {
+    listens: [SESSION_STARTING.name, TAB_TORN_DOWN.name, TAB_FORGOTTEN.name, SESSION_BOUND.name]
+  },
+  ui: [
+    { place: 'sidebar-row', id: BUTLER_ROW_PART },
+    { place: 'dialog', id: BUTLER_RENAME },
+    { place: 'dialog', id: BUTLER_SET_UP },
+    { place: 'below-terminal', id: BUTLER_STRIP },
+    { place: 'dialog', id: BUTLER_INSTRUCTIONS },
+    { place: 'dialog', id: BUTLER_FRESH },
+    { place: 'settings-page', id: BUTLER_PAGE }
+  ]
+}

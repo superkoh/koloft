@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { GithubFixture } from '../../../src/main/github'
+import type { GithubFixture } from '../../../src/core/gh'
 import type { AgentName } from './p1'
 
 export interface E2EEnv {
@@ -33,20 +33,24 @@ const SPEC_OPT_IN_PANEL_EXPANDED_NOT_SHIPPED_DEFAULT = { defaultOpen: true }
 
 // PLATFORM§11
 const FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT = '--use-fake-device-for-media-stream'
+// PLATFORM§85
+const NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS = '--disable-accelerated-video-decode'
+
+const NO_STOPPED_SESSION_IS_NUDGED_WITHIN_A_TEST_MS = 24 * 60 * 60 * 1000
 
 const FAKE_CLAUDE_SRC = path.join(__dirname, '..', 'fixtures', 'fake-claude.js')
 
 const UNPACKAGED_BUILD_APIKEY_SVC = 'koloft-dev-anthropic-api'
 export const E2E_CLAUDE_ACCOUNT = 'e2e-key'
-const E2E_CLAUDE_ACCOUNT_KEY = 'sk-ant-api03-e2e-fixture'
+export const E2E_CLAUDE_ACCOUNT_KEY = 'sk-ant-api03-e2e-fixture'
 export const E2E_CODEX_ACCOUNT = 'e2e-codex'
-export const E2E_MUSE_ACCOUNT = 'e2e-muse'
 export const E2E_AGY_ACCOUNT = 'e2e-agy'
+export const E2E_AGY_ACCOUNT_KEY = 'fake-gemini-key'
 export const UNPACKAGED_BUILD_AGY_SVC = 'koloft-dev-agy-home'
 
 export function seededAccount(
   name: string,
-  kind: 'oauth' | 'apikey' | 'codex-home' | 'muse-home' | 'agy-home' = 'oauth'
+  kind: 'oauth' | 'apikey' | 'codex-home' | 'agy-home' = 'oauth'
 ): Record<string, unknown> {
   return { name, kind, enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
 }
@@ -168,13 +172,36 @@ export function setupE2EEnv(): E2EEnv {
   )
 
   const nodeDir = path.dirname(process.execPath)
+  const inheritedEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !key.startsWith('KOLOFT_') &&
+        !key.startsWith('ANTIGRAVITY_') &&
+        !key.startsWith('CLAUDE_CODE_') &&
+        !key.startsWith('ANTHROPIC_') &&
+        !key.startsWith('CODEX_') &&
+        !key.startsWith('PLAYWRIGHT_') &&
+        !key.startsWith('PWTEST_') &&
+        !key.startsWith('GIT_CONFIG_') &&
+        !key.startsWith('TMUX') &&
+        key !== 'ANT_ACCOUNT' &&
+        key !== 'CLAUDECODE' &&
+        key !== 'CLAUDE_EFFORT' &&
+        key !== 'CLAUDE_JOB_DIR' &&
+        key !== 'CLAUDE_PID' &&
+        key !== 'AI_AGENT' &&
+        key !== 'WSL_INTEROP' &&
+        key !== 'WSL_DISTRO_NAME' &&
+        key !== 'GEMINI_API_KEY' &&
+        key !== 'ELECTRON_RENDERER_URL'
+    )
+  )
   const launchEnv: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...inheritedEnv,
     HOME: home,
     PATH: `${fakeBin}:${nodeDir}:/usr/bin:/bin:/usr/sbin:/sbin`,
     KOLOFT_CLAUDE_CMD: 'claude',
     KOLOFT_CODEX_CMD: 'codex-not-installed',
-    KOLOFT_MUSE_CMD: 'muse-not-installed',
     KOLOFT_AGY_CMD: 'agy-not-installed',
     KOLOFT_KEYCHAIN_FILE: keychainFile,
     // CC§2
@@ -186,11 +213,11 @@ export function setupE2EEnv(): E2EEnv {
     KOLOFT_EXTERNAL_OPENS_FILE: externalOpens,
     KOLOFT_FILE_DIALOG_FILE: fileDialogFile,
     KOLOFT_TEST_MACHINE_FILE: roomyMachineNotTheDevMacsOwnLoad,
+    KOLOFT_TEST_PRESENCE_FILE: path.join(home, 'owner-presence'),
+    KOLOFT_NUDGE_AFTER_MS: String(NO_STOPPED_SESSION_IS_NUDGED_WITHIN_A_TEST_MS),
     KOLOFT_TEST_BACKGROUND: '1',
-    KOLOFT_DOM_RENDERER: '1',
-    ELECTRON_RENDERER_URL: undefined
+    KOLOFT_DOM_RENDERER: '1'
   }
-  delete (launchEnv as Record<string, unknown>).ELECTRON_RENDERER_URL
 
   return {
     home,
@@ -203,7 +230,10 @@ export function setupE2EEnv(): E2EEnv {
     downloadDir,
     fileDialogFile,
     gitCalls: path.join(home, 'git-calls.txt'),
-    extraArgs: [FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT],
+    extraArgs: [
+      FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT,
+      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS
+    ],
     claudeCalls: path.join(home, 'fake-claude-calls.jsonl'),
     wrapperCalls: path.join(home, 'wrapper-calls.txt'),
     scratchpadBase,
@@ -233,7 +263,7 @@ function thisProcessAndItsParents(): Set<number> {
   return chain
 }
 
-const asLiteralRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const asLiteralRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export function processesNaming(pathFragment: string): number[] {
   const mine = thisProcessAndItsParents()
@@ -290,43 +320,62 @@ export function seedClaudeTrust(env: E2EEnv, dirs: string[]): void {
   fs.writeFileSync(path.join(env.home, '.claude.json'), JSON.stringify({ projects }))
 }
 
-export function installCodex(env: E2EEnv, authJson = '{}'): void {
+export function installCodexWithNoAccount(env: E2EEnv): void {
   const binary = path.join(env.fakeBin, 'codex')
   fs.symlinkSync(path.join(__dirname, '..', 'fixtures', 'fake-codex.js'), binary)
   env.launchEnv.KOLOFT_CODEX_CMD = binary
   env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
   fs.writeFileSync(path.join(env.home, '.zprofile'), `export PATH="${env.fakeBin}:$PATH"\n`)
+}
+
+export function installCodex(env: E2EEnv, authJson = '{}'): void {
+  installCodexWithNoAccount(env)
   addCodexAccount(env, authJson)
 }
 
-export function installMuse(env: E2EEnv): void {
-  const binary = path.join(env.fakeBin, 'muse')
-  fs.symlinkSync(path.join(__dirname, '..', 'fixtures', 'fake-muse.js'), binary)
-  env.launchEnv.KOLOFT_MUSE_CMD = binary
-  addMuseAccount(env)
-}
-
-// MUSE§13
-export function addMuseAccount(
-  env: E2EEnv,
-  name = E2E_MUSE_ACCOUNT,
-  authJson = JSON.stringify({ schema_version: 1, providers: { meta: { api_key: 'fake' } } })
-): void {
-  const config = path.join(env.userData, 'muse-homes', name, 'muse')
-  fs.mkdirSync(config, { recursive: true })
-  fs.writeFileSync(path.join(config, 'auth.json'), authJson, { mode: 0o600 })
-  const file = path.join(env.userData, 'settings.json')
-  const current = JSON.parse(fs.readFileSync(file, 'utf8')) as { accounts?: unknown[] }
-  seedSettings(env, {
-    accounts: [...(current.accounts ?? []), seededAccount(name, 'muse-home')]
-  })
-}
-
-export function installAgy(env: E2EEnv): void {
+export function installAgyWithNoAccount(env: E2EEnv): void {
   const binary = path.join(env.fakeBin, 'agy')
   fs.symlinkSync(path.join(__dirname, '..', 'fixtures', 'fake-agy.js'), binary)
   env.launchEnv.KOLOFT_AGY_CMD = binary
+}
+
+export function installAgy(env: E2EEnv): void {
+  installAgyWithNoAccount(env)
   addAgyAccount(env)
+}
+
+export function signInAgyWithGoogle(env: E2EEnv, name: string): void {
+  const appDir = path.join(env.userData, 'agy-homes', name, 'antigravity-cli')
+  fs.mkdirSync(path.join(appDir, 'cache'), { recursive: true })
+  fs.writeFileSync(
+    path.join(appDir, 'cache', 'onboarding.json'),
+    JSON.stringify({ onboardingComplete: true })
+  )
+  fs.writeFileSync(path.join(appDir, 'antigravity-oauth-token'), '{}')
+}
+
+export function writeAgyWeeklyUsage(env: E2EEnv, remaining: number): string {
+  const usage = path.join(env.home, 'fake-agy-usage.json')
+  fs.writeFileSync(
+    usage,
+    JSON.stringify({
+      groups: [
+        {
+          name: 'Gemini Models',
+          buckets: [
+            {
+              id: 'gemini-weekly',
+              name: 'Weekly Limit Remaining',
+              window: 'weekly',
+              remaining_fraction: remaining,
+              reset_time: new Date(Date.now() + 6 * 24 * 3600 * 1000).toISOString()
+            }
+          ]
+        }
+      ]
+    })
+  )
+  return usage
 }
 
 // AGY§5 AGY§6
@@ -337,7 +386,7 @@ export function addAgyAccount(env: E2EEnv, name = E2E_AGY_ACCOUNT): void {
     path.join(cache, 'onboarding.json'),
     JSON.stringify({ onboardingComplete: true })
   )
-  addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, name, 'fake-gemini-key')
+  addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, name, E2E_AGY_ACCOUNT_KEY)
   const file = path.join(env.userData, 'settings.json')
   const current = JSON.parse(fs.readFileSync(file, 'utf8')) as { accounts?: unknown[] }
   seedSettings(env, {
@@ -349,6 +398,7 @@ export interface AgyCall {
   pid: number
   argv: string[]
   cwd: string
+  cols: number | null
   env: Record<string, string | boolean | undefined> & { GEMINI_API_KEY: boolean }
   geminiDir: string
 }
@@ -379,8 +429,13 @@ export function agyApiCalls(env: E2EEnv, home = env.home): AgyApiCall[] {
     .map((line) => JSON.parse(line) as AgyApiCall)
 }
 
+const readsTheModelList = (c: AgyCall): boolean =>
+  c.argv.find((a) => !a.startsWith('-')) === 'models'
+
 export const agySessionCalls = (env: E2EEnv): AgyCall[] =>
-  agyCalls(env).filter((c) => c.argv[0]?.startsWith('--gemini_dir=') && !c.argv.includes('-p'))
+  agyCalls(env).filter(
+    (c) => c.argv[0]?.startsWith('--gemini_dir=') && !c.argv.includes('-p') && !readsTheModelList(c)
+  )
 
 export function ownersGemini(env: E2EEnv): string {
   return path.join(env.home, '.gemini')
@@ -423,65 +478,8 @@ export function trustInAgy(env: E2EEnv, dir: string): void {
   )
 }
 
-export interface MuseCall {
-  pid: number
-  argv: string[]
-  cwd: string
-  sessionId: string
-  pathHead: string
-  configHome: string | null
-  credentials: string | null
-}
-
-export function museCalls(env: E2EEnv): MuseCall[] {
-  const file = path.join(env.home, 'fake-muse-calls.jsonl')
-  if (!fs.existsSync(file)) return []
-  return fs
-    .readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as MuseCall)
-}
-
-function museItems(sessionId: string, home: string, kind: string): string[] {
-  const file = path.join(home, '.local', 'share', 'muse', 'sessions', 'fake', `${sessionId}.json`)
-  try {
-    const s = JSON.parse(fs.readFileSync(file, 'utf8')) as {
-      items: { kind: string; text: string }[]
-    }
-    return s.items.filter((i) => i.kind === kind).map((i) => i.text)
-  } catch {
-    return []
-  }
-}
-
-export function museSaid(env: E2EEnv, sessionId: string, home = env.home): string[] {
-  return museItems(sessionId, home, 'agentMessage')
-}
-
-export function museTyped(env: E2EEnv, sessionId: string): string[] {
-  return museItems(sessionId, env.home, 'userMessage')
-}
-
-// MUSE§10
-export function trustInMuse(env: E2EEnv, dir: string): void {
-  const config = path.join(env.home, '.config', 'muse')
-  fs.mkdirSync(config, { recursive: true })
-  fs.writeFileSync(
-    path.join(config, 'trust.json'),
-    JSON.stringify({
-      schema_version: 1,
-      projects: { [fs.realpathSync(dir)]: { decision: 'trusted' } }
-    })
-  )
-}
-
 export function installAgentFor(env: E2EEnv, agent: AgentName, ws: string): void {
   if (agent === 'Codex') installCodex(env)
-  if (agent === 'Muse') {
-    installMuse(env)
-    trustInMuse(env, ws)
-  }
   if (agent === 'Antigravity') {
     installAgy(env)
     trustInAgy(env, ws)
@@ -497,6 +495,17 @@ export function addCodexAccount(env: E2EEnv, authJson: string): void {
   seedSettings(env, {
     accounts: [...(current.accounts ?? []), seededAccount(E2E_CODEX_ACCOUNT, 'codex-home')]
   })
+}
+
+const A_REFRESH_TOKEN_CODEX_CANNOT_SPEND = 'copied-without-its-refresh-token'
+
+// CODEX§15 CODEX§16
+export function addCopyOfCodexLoginThatCannotRefresh(env: E2EEnv, authJsonFile: string): void {
+  const login = JSON.parse(fs.readFileSync(authJsonFile, 'utf8')) as {
+    tokens?: Record<string, unknown> | null
+  }
+  if (login.tokens) login.tokens.refresh_token = A_REFRESH_TOKEN_CODEX_CANNOT_SPEND
+  addCodexAccount(env, JSON.stringify(login, null, 2))
 }
 
 export function codexMissingWhoseCheckAnswersOnlyWhenLetGo(env: E2EEnv): () => void {

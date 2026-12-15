@@ -2,16 +2,35 @@ import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { seedSettings, type E2EEnv } from './helpers/env'
+import { installAgy, seedSettings, type E2EEnv } from './helpers/env'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { ownerSays } from '../../src/shared/agentGuide'
-import { addWorkspace, openMenu, startSessionIn, waitBooted, wsGroup } from './helpers/p1'
+import { STARTED_IN_THE_TERMINAL } from '../../src/plugins/sessions/main/sessionAsks'
 import {
+  A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS,
+  addWorkspace,
+  newSessionInWith,
+  openMenu,
+  startSessionIn,
+  terminalText,
+  termIds,
+  waitBooted,
+  waitRemoteFakeClaudeStartupTurnsEnded,
+  waitStartupTurnOver,
+  wsGroup
+} from './helpers/p1'
+import {
+  FAKE_GEMINI_PORT,
   HAVE_LINUX_CLAUDE,
   NEEDS_LINUX_CLAUDE,
+  agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
+  everyLoginOnTargetGets,
+  installCurlOnTarget,
   installLabSsh,
   remoteKeyFor,
+  runOnTarget,
+  startFakeGeminiOnTarget,
   startSshLab,
   stopSshLab,
   transcriptOnTarget,
@@ -24,11 +43,17 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const CHANNEL_NAME = 'koloft-all'
 const BACKGROUND_CONNECT_MS = 45_000
-const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
 const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
 const PAST_THE_PASTE_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1000
+const A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
+const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
+const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
+const NEVER_MADE = 'never-made-by-a-refused-command.txt'
+const RESULT_CARD_OF_A_FAKES_KOLOFT_LINE = '⌨️ **Alfred** ran /koloft session '
+const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
+const ARROW_DOWN = '\x1b[B'
 
 test.describe.configure({ timeout: 420_000 })
 test.beforeAll(() =>
@@ -150,17 +175,25 @@ async function typeIntoRemote(page: Page, tabId: string, text: string): Promise<
 }
 
 test.describe('The butler on this Mac looking after a Claude session on an SSH machine (Docker)', () => {
-  test('E-SSH-C1: the butler’s message reaches the remote session on its message socket there; the session’s question shows its row waiting for approval and is answered by the butler with koloft session answer, and the next with koloft session keys, pressed through ssh and tmux, and a dialog of two questions, the second taking several picks, with one koloft session answer line per question; the reply that ends that turn is handed to the butler, whose answer reaches the channel; the only card that reaches it is the ⌨️ result card of the fake’s /koloft session send (the fake’s /koloft runs no model turn, unlike the real claude’s koloft skill, whose answer takes that card’s place)', async ({
+  test('E-SSH-C1: the butler’s message reaches the remote session on its message socket there; the session’s question shows its row waiting for approval and is answered by the butler with koloft session answer, and the next with koloft session keys, pressed through ssh and tmux; a Bash command it asks to run is allowed by koloft session answer yes, and the session goes on to run it; a question answered in the butler’s own words takes those words; other words to a Bash command it asks to run next press Esc alone through ssh and tmux, and reach it as the butler’s message once that turn is over, so the command never runs; and a dialog of two questions, the second taking several picks, with one koloft session answer line per question; the reply that ends that turn is handed to the butler, whose answer reaches the channel; the only cards that reach it are ⌨️ result cards of the fake’s /koloft lines, the one of its session send among them (the fake’s /koloft runs no model turn, unlike the real claude’s koloft skill, whose answer takes that card’s place)', async ({
     env
   }) => {
     await withRemoteWorkspaceConductor(
       env,
-      () => undefined,
+      () => {
+        env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(NEVER_IN_ONE_CASE_MS)
+      },
       async ({ page, lab, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
+        await waitStartupTurnOver(page, 'kt-key')
         const remote = (await page.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.alive && !s.butler
+          (s) => s.alive && !s.overseer
         )!
+        await waitRemoteFakeClaudeStartupTurnsEnded(
+          page,
+          path.join(env.userData, 'remote', 'kt-key', 'projects'),
+          [remote.sessionId]
+        )
         const transcript = (): string => transcriptOnTarget(lab, remote.sessionId)
         const remoteStatus = async (): Promise<string | undefined> =>
           (await page.evaluate(() => window.api.sessions.list())).find(
@@ -208,6 +241,48 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
           )
           .toBe(true)
 
+        await expect
+          .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+          .toMatch(/^(waiting|idle)$/)
+        for (const [line, reply, result] of [
+          ['/bash make test', 'yes', '"Ran: make test"'],
+          ['/ask Which drink?|Tea|Coffee', '"Hot water please"', '"Picked: Hot water please"']
+        ] as const) {
+          await page.evaluate(
+            ([id, l]) => window.api.terminal.write(id, l + '\r'),
+            [remote.tabId, line]
+          )
+          await expect
+            .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+            .toBe('approval')
+          fake.say(OWNER, `/koloft session answer ${remote.sessionId} ${reply}`)
+          await expect
+            .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+            .toContain(result)
+          await expect
+            .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+            .toMatch(/^(waiting|idle)$/)
+        }
+
+        await page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, line),
+          [remote.tabId, '/bash make lint\r']
+        )
+        await expect
+          .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+          .toBe('approval')
+        fake.say(OWNER, `/koloft session answer ${remote.sessionId} "use pnpm instead"`)
+        await expect
+          .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+          .toContain('use pnpm instead')
+        const turnEndedByEsc = transcript().indexOf('[Request interrupted by user for tool use]')
+        expect(turnEndedByEsc).toBeGreaterThan(0)
+        expect(turnEndedByEsc).toBeLessThan(transcript().indexOf('use pnpm instead'))
+        expect(transcript()).not.toContain('Ran: make lint')
+        await expect
+          .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
+          .toMatch(/^(waiting|idle)$/)
+
         await page.evaluate(
           ([id, line]) => window.api.terminal.write(id, line),
           [remote.tabId, '/ask Which colour?|Red|Green||+Which fruits?|Apple|Banana|Cherry\r']
@@ -219,9 +294,122 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await expect
           .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toContain('Picked: Green, Apple, Cherry')
-        expect(fake.posted.filter((p) => p.card).map((p) => p.content.split('\n')[0])).toEqual([
+        const cards = fake.posted.filter((p) => p.card).map((p) => p.content.split('\n')[0])
+        expect(cards).toContain(
           `⌨️ **Alfred** ran /koloft session send ${remote.sessionId} hello from Discord:`
-        ])
+        )
+        expect(cards.filter((c) => !c.startsWith(RESULT_CARD_OF_A_FAKES_KOLOFT_LINE))).toEqual([])
+      }
+    )
+  })
+
+  // AGY§11 AGY§29
+  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer press its no key alone through ssh and tmux and reach its model as the next prompt once that turn is over, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; and one the owner already pressed a key on in its tab is left to the owner, who answers it there (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    await withRemoteWorkspaceConductor(
+      env,
+      (lab) => {
+        seedSettings(env, { skipPermissions: false })
+        installAgy(env)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(lab, { title: 'Lab', reply: 'Done' }, STAND_IN_LOG, 0)
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      },
+      async ({ page, lab, fake }) => {
+        const before = await termIds(page)
+        await newSessionInWith(page, 'kt-key', 'Antigravity')
+        let tabId = ''
+        await expect
+          .poll(
+            async () => (tabId = (await termIds(page)).find((t) => !before.includes(t)) ?? ''),
+            {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            }
+          )
+          .not.toBe('')
+        const list = () => page.evaluate(() => window.api.sessions.list())
+        await expect
+          .poll(() => terminalText(page, tabId), {
+            timeout: A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS
+          })
+          .toContain(HINT_UNDER_REAL_AGYS_INPUT_BOX)
+        const row = async (): Promise<{ status?: string; sessionId?: string } | undefined> =>
+          (await list()).find((s) => s.tabId === tabId)
+        const answers = (): string[] =>
+          runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG}`)
+            .split('\n')
+            .filter(Boolean)
+            .flatMap((l) => (JSON.parse(l) as { ran?: string }).ran ?? [])
+        const asks = async (question: string): Promise<string> => {
+          await typeIntoRemote(page, tabId, `ask_question: ${question}`)
+          await expect
+            .poll(async () => (await row())?.status, {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            })
+            .toBe('approval')
+          return (await row())!.sessionId!
+        }
+        const doneWith = async (pick: string): Promise<void> => {
+          await expect
+            .poll(() => answers().some((a) => a.includes(pick)), {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            })
+            .toBe(true)
+          await expect
+            .poll(async () => (await row())?.status, {
+              timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+            })
+            .toMatch(/^(waiting|idle)$/)
+        }
+
+        // AGY§14
+        await typeIntoRemote(page, tabId, `run_command: touch ${NEVER_MADE}`)
+        await expect
+          .poll(async () => (await row())?.status, {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+          .toBe('approval')
+        const id = (await row())!.sessionId!
+        fake.say(OWNER, `/koloft session answer ${id} "use pnpm instead"`)
+        const saidToTheModel = (): string[] =>
+          runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG}`)
+            .split('\n')
+            .filter(Boolean)
+            .flatMap((l) => (JSON.parse(l) as { everyUserText: string[] }).everyUserText)
+        await expect
+          .poll(() => saidToTheModel().some((said) => said.includes('use pnpm instead')), {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+          .toBe(true)
+        await expect
+          .poll(async () => (await row())?.status, {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+          .toMatch(/^(waiting|idle)$/)
+        expect(runOnTarget(lab, 'kuser', `find "$HOME" -name ${NEVER_MADE}`).trim()).toBe('')
+
+        await asks('Which colour?|Red|Green')
+        fake.say(OWNER, `/koloft session answer ${id} Green`)
+        await doneWith('Green')
+
+        await asks('Which size?|Small|Large')
+        await page.evaluate(([t, key]) => window.api.terminal.write(t, key), [tabId, ARROW_DOWN])
+        fake.say(OWNER, `/koloft session answer ${id} Small`)
+        await expect
+          .poll(() => said(fake).join('').replace(/\n/g, ''), {
+            timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+          })
+          .toContain(STARTED_IN_THE_TERMINAL)
+        expect(answers().some((a) => a.includes('Small'))).toBe(false)
+        await page.evaluate((t) => window.api.terminal.write(t, '\r'), tabId)
+        await doneWith('Large')
       }
     )
   })
@@ -235,7 +423,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
       async ({ page, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
         const remote = (await page.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.alive && !s.butler
+          (s) => s.alive && !s.overseer
         )!
 
         fake.say(OWNER, `/koloft session command ${remote.sessionId} /context`)
@@ -272,13 +460,13 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
           .poll(
             async () =>
               (await page.evaluate(() => window.api.sessions.list())).find(
-                (s) => s.alive && !s.butler && s.sessionId
+                (s) => s.alive && !s.overseer && s.sessionId
               )?.sessionId ?? '',
             { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS }
           )
           .not.toBe('')
         const remote = (await page.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.alive && !s.butler
+          (s) => s.alive && !s.overseer
         )!
         const transcript = (): string => transcriptOnTarget(lab, remote.sessionId)
         const remoteStatus = async (): Promise<string | undefined> =>

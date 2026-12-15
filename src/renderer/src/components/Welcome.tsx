@@ -10,13 +10,16 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { BackendId, DiscoveredFolder, SessionRow } from '@shared/types'
-import { SIGN_IN_FOLDER_OF } from '@shared/types'
 import {
   BACKEND_LABEL,
   BACKEND_PRODUCT,
   SESSION_BACKENDS,
-  backendAvailable
+  backendAvailable,
+  shortProductList
 } from '@shared/sessionBackend'
+import { agentManifest } from '@core/agent/registry'
+import type { AgentWelcomeWords } from '@core/agent/agentUi'
+import { agentUi } from '@agents/uis'
 import { accountToSignInAgain, hasUsableAccount } from '@shared/accountUsage'
 import { basename } from '@shared/preview'
 import { foldersToPin } from '@shared/firstRun'
@@ -25,6 +28,9 @@ import { plural, relTime } from '../sessionRows'
 import { resumeSession } from '../resumeFlow'
 import { aDialogIsOpen } from '../dialogOpen'
 import { useInstalledBackends } from '../useInstalledBackends'
+import { signInKindIdOf, signsInInATab } from '../signInLook'
+import { fillsOfNotTurnedOff } from '../pluginUi'
+import { OWNER_REACH } from '../slots'
 import { useSettingsUpdate } from './settings/useSettingsUpdate'
 import { SessionBackendIcon } from './SessionBackendIcon'
 import { SignInFailedDialog } from './settings/AccountsPane'
@@ -49,45 +55,21 @@ interface Folder {
   rows: SessionRow[]
 }
 
-const MAKER: Record<BackendId, string> = {
-  claude: 'Anthropic',
-  codex: 'OpenAI',
-  muse: 'Meta',
-  agy: 'Google'
-}
+const COUNT_WORDS: Record<number, string> = { 2: 'Two', 3: 'Three' }
 
-const SIGN_IN_HOW: Record<BackendId, string> = {
-  claude: 'Your browser opens once. Koloft keeps the account: no terminal, nothing to paste.',
-  codex:
-    'A terminal tab opens and Codex sends you to your browser. It closes by itself once you are in.',
-  muse: 'A terminal tab opens with a code to enter in your browser. It closes by itself once you are in.',
-  agy: 'A terminal tab opens: sign in with Google, pick colours and accept Google’s terms, then type /exit.'
-}
+const HOW_MANY_AGENTS = `${COUNT_WORDS[SESSION_BACKENDS.length] ?? SESSION_BACKENDS.length} agents.`
 
-// CC§9 CC§14 CODEX§11 MUSE§15 AGY§26
-const WHAT_SESSIONS_ASK: Record<BackendId, { asks: string; instead: string }> = {
-  claude: {
-    asks: 'Claude Code asks only about risky steps (its auto mode). Press Shift+Tab in a session to be asked every step.',
-    instead: 'Ask about risky steps instead'
-  },
-  codex: {
-    asks: 'Codex asks only about some steps, like one that leaves its sandbox.',
-    instead: 'Ask about some steps instead'
-  },
-  muse: {
-    asks: 'Muse Code asks only about some steps, like one that leaves its sandbox.',
-    instead: 'Ask about some steps instead'
-  },
-  agy: {
-    asks: 'Sessions ask you before each step.',
-    instead: 'Ask me first instead'
-  }
-}
+const welcomeWordsOf = (b: BackendId): AgentWelcomeWords => agentUi(b).welcome
 
 const SIDEBAR_ROWS_PER_FOLDER = 4
 const AUTO_NEXT_MS = 900
 const SIGN_IN_SETTLE_MS = 4000
 const LEAVE_MS = 650
+
+interface SigningIn {
+  agent: BackendId
+  inATab: boolean
+}
 
 const backendOf = (l: Launch): BackendId => (l.kind === 'resume' ? l.row.backendId : l.backend)
 
@@ -199,13 +181,18 @@ export function Welcome({
   const setWelcomeReplay = useStore((s) => s.setWelcomeReplay)
   const skipPermissions = useStore((s) => s.settings.skipPermissions)
   const methods = useStore((s) => s.settings.sessionMethods)
+  const phoneReach = useStore((s) => fillsOfNotTurnedOff(OWNER_REACH, s.settings)[0])
+  const phoneConnected = useStore((s) => !!phoneReach?.connected(s.settings))
+  const butler = useStore((s) => s.settings.butler.name)
+  const butlerChannel = butler.toLowerCase().replace(/\s+/g, '-')
 
   const [step, setStep] = useState<Step>(1)
   const [found, setFound] = useState<DiscoveredFolder[] | null>(null)
   const [pinning, setPinning] = useState(false)
   const [agent, setAgent] = useState<BackendId | null>(null)
   const [signError, setSignError] = useState<string | null>(null)
-  const [signingFor, setSigningFor] = useState<BackendId | null>(null)
+  const [signingIn, setSigningIn] = useState<SigningIn | null>(null)
+  const signingFor = signingIn?.agent ?? null
   const [peek, setPeek] = useState(false)
   const [pending, setPending] = useState<Launch | null>(null)
   const [prompt, setPrompt] = useState('')
@@ -245,30 +232,30 @@ export function Welcome({
     Date.now()
   )
   const targetFolder = target ? folders.find((f) => f.rows.includes(target)) : undefined
-  const loginPhase = signingFor === 'claude' ? login?.progress?.phase : undefined
-  const claudeBusy = loginPhase === 'starting' || loginPhase === 'browser'
-  const signTabOpen = !!signingFor && signingFor !== 'claude' && !!signInTabId
-  const waiting = claudeBusy || signTabOpen
+  const loginPhase = signingIn?.inATab === false ? login?.progress?.phase : undefined
+  const backgroundBusy = loginPhase === 'starting' || loginPhase === 'browser'
+  const signTabOpen = signingIn?.inATab === true && !!signInTabId
+  const waiting = backgroundBusy || signTabOpen
   const again = accounts ? accountToSignInAgain(accounts, pick) : undefined
   const accountName = again ?? defaultAccountName(pick, accounts ?? [])
 
+  const pinDue =
+    step === 2 && folders.length === 0 && !pinTried.current && !!found && found.length > 0
   useEffect(() => {
-    if (step !== 2 || found === null || folders.length > 0 || pinTried.current) return
-    const pins = foldersToPin(found, Date.now())
-    if (pins.length === 0) return
+    if (!pinDue || !found || pinTried.current) return
     pinTried.current = true
     setPinning(true)
     window.api.workspace
-      .pinRecent(pins.map((f) => f.path))
+      .pinRecent(foldersToPin(found, Date.now()).map((f) => f.path))
       .catch(() =>
         useStore.getState().showToast('Some sessions could not be read. The folders are pinned.')
       )
       .finally(() => setPinning(false))
-  }, [step, found, folders.length])
+  }, [pinDue, found])
 
   useEffect(() => {
     if (!signingFor || waiting || signedIn(signingFor)) return
-    const t = setTimeout(() => setSigningFor(null), SIGN_IN_SETTLE_MS)
+    const t = setTimeout(() => setSigningIn(null), SIGN_IN_SETTLE_MS)
     return () => clearTimeout(t)
   }, [signingFor, waiting, accounts])
 
@@ -327,7 +314,7 @@ export function Welcome({
   useEffect(() => {
     if (!ready || !goal) return
     const t = setTimeout(() => {
-      setSigningFor(null)
+      setSigningIn(null)
       if (pending && backendOf(pending) === goal) runRef.current(pending)
       else setStep(4)
     }, AUTO_NEXT_MS)
@@ -339,25 +326,31 @@ export function Welcome({
     const name = accountName
     const failed =
       'Could not start the sign-in. Try again, or add the account in Settings ▸ Accounts.'
-    if (pick === 'claude') {
-      beginLogin(again)
+    const agentNow = pick
+    const inATab = signsInInATab(agentNow)
+    if (!inATab) {
+      beginLogin(signInKindIdOf(agentNow), again)
       setLoginProgress({ phase: 'starting', name })
-      setSigningFor('claude')
-      if ((await window.api.accounts.startLogin(name, !!again)) !== 'ok') {
-        clearLogin()
-        setSigningFor(null)
-        setSignError(failed)
-      }
-      return
+      setSigningIn({ agent: agentNow, inATab })
     }
-    const r = await window.api.accounts.signIn(SIGN_IN_FOLDER_OF[pick], name, !!again)
+    const r = await window.api.accounts.beginSignIn(signInKindIdOf(agentNow), name, !!again)
     if (!r.ok) {
+      if (!inATab) {
+        clearLogin()
+        setSigningIn(null)
+      }
       setSignError(failed)
       return
     }
-    setSigningFor(pick)
+    const tab = r.progress.tab
+    if (!tab) return
+    if (!inATab) clearLogin()
+    setSigningIn({ agent: agentNow, inATab: true })
     setPeek(false)
-    openSignInTab(r, `${BACKEND_LABEL[pick]} sign in: ${name}`)
+    openSignInTab(
+      { tabId: tab.tabId, cwd: tab.cwd ?? '' },
+      `${BACKEND_LABEL[agentNow]} sign in: ${name}`
+    )
   }
 
   const install = async (b: BackendId): Promise<void> => {
@@ -367,9 +360,9 @@ export function Welcome({
     openSignInTab(r, `Install ${BACKEND_PRODUCT[b]}`)
   }
 
-  const claudeFailed = pick === 'claude' && login?.progress?.phase === 'failed'
+  const backgroundFailed = !signsInInATab(pick) && login?.progress?.phase === 'failed'
 
-  const reading = pinning || found === null
+  const reading = pinning || pinDue || found === null
   const primary = ((): { label: string; go: () => void; busy?: boolean; disabled?: boolean } => {
     if (step === 1) return { label: 'Continue', go: () => setStep(2), disabled: installed === null }
     if (step === 2) {
@@ -385,7 +378,7 @@ export function Welcome({
           go: () => (startable && pending ? run(pending) : setStep(4))
         }
       }
-      if (claudeBusy && pick === 'claude')
+      if (backgroundBusy && pick === signingFor)
         return { label: 'Waiting for your browser…', go: () => undefined, busy: true }
       if (signTabOpen && pick === signingFor)
         return { label: 'Show the sign-in tab', go: () => setPeek(false) }
@@ -466,8 +459,8 @@ export function Welcome({
                 ? 'Looking around your Mac…'
                 : `${readyCount} of ${SESSION_BACKENDS.length} ready on this Mac`}
             </Chip>
-            <Title plain="Four agents." script="One window." />
-            <p className="wl-sub">Koloft runs Claude Code, Codex, Muse and Antigravity.</p>
+            <Title plain={HOW_MANY_AGENTS} script="One window." />
+            <p className="wl-sub">{`Koloft runs ${shortProductList(SESSION_BACKENDS, 'and')}.`}</p>
             <div className="wl-agents">
               {SESSION_BACKENDS.map((b, i) => {
                 const t = tally[b]
@@ -482,7 +475,7 @@ export function Welcome({
                       <SessionBackendIcon backend={b} size={34} decorative />
                     </div>
                     <div className="wl-agent-name">{BACKEND_PRODUCT[b]}</div>
-                    <div className="wl-agent-maker">{MAKER[b]}</div>
+                    <div className="wl-agent-maker">{agentManifest(b).maker}</div>
                     <div className={'wl-agent-state' + (there ? ' ok' : '')}>
                       {installed === null ? (
                         <span className="wl-faint">Looking…</span>
@@ -557,7 +550,7 @@ export function Welcome({
             </Chip>
             <Title plain="One sign-in." script="Koloft does the rest." />
             <p className="wl-sub">
-              Koloft adds its own account and names it. Your Mac’s logins stay untouched.
+              {`${accounts && !signedIn(pick) && !again ? 'Koloft adds its own account and names it. ' : ''}Your Mac’s logins stay untouched.`}
             </p>
             <div className="wl-seg" role="tablist">
               {SESSION_BACKENDS.filter((b) => methods.enabled[b]).map((b) => (
@@ -585,20 +578,20 @@ export function Welcome({
                 <div className="wl-sign-done">
                   <IconCheck size={18} /> Signed in to {BACKEND_LABEL[pick]}
                 </div>
-              ) : claudeFailed ? (
+              ) : backgroundFailed ? (
                 <div className="wl-sign-text bad">
                   The sign-in did not finish.
                   {login?.progress?.tail && <pre>{login.progress.tail}</pre>}
                 </div>
-              ) : claudeBusy && pick === 'claude' ? (
+              ) : backgroundBusy && pick === signingFor ? (
                 <div className="wl-sign-text">
-                  {loginPhase === 'starting' && !isInstalled('claude')
-                    ? 'Installing Claude Code, then your browser opens…'
+                  {loginPhase === 'starting' && !isInstalled(pick)
+                    ? `Installing ${BACKEND_PRODUCT[pick]}, then your browser opens…`
                     : 'Finish in your browser. Koloft picks it up from there.'}
                   {login?.progress?.url && (
                     <button
                       className="ob-link"
-                      onClick={() => window.api.preview.osOpen(login.progress?.url ?? '')}
+                      onClick={() => window.api.os.open(login.progress?.url ?? '')}
                     >
                       Open the page again
                     </button>
@@ -607,14 +600,15 @@ export function Welcome({
               ) : (
                 <div className="wl-sign-text">
                   {!isInstalled(pick) && `Koloft installs ${BACKEND_PRODUCT[pick]} first. `}
-                  {SIGN_IN_HOW[pick]}
+                  {welcomeWordsOf(pick).howItSignsIn}
                 </div>
               )}
               {signError && <div className="wl-sign-text bad">{signError}</div>}
               <div className="wl-sign-note">
-                {again
-                  ? `This signs “${again}” in again.`
-                  : `The account is named “${accountName}”.`}{' '}
+                {!signedIn(pick) &&
+                  (again
+                    ? `This signs “${again}” in again. `
+                    : `The account is named “${accountName}”. `)}
                 Add more in Settings ▸ Accounts: each new session then takes the one with the most
                 left.
               </div>
@@ -665,24 +659,37 @@ export function Welcome({
               <div className="wl-cue c-p">
                 <b>⌘P</b> say it in plain words
               </div>
-              <div className="wl-phone">
-                <div className="wl-phone-head"># alfred</div>
-                <div className="wl-phone-msg">
-                  <span className="wl-phone-av">
-                    <IconAssist size={13} />
-                  </span>
-                  <div>
-                    <b>Alfred</b>
-                    <p>
-                      Hi, I’m Alfred. Connect Discord any time, and I’ll ask you here when a session
-                      needs you.
-                    </p>
+              {phoneReach && (
+                <>
+                  <div className="wl-phone">
+                    <div className="wl-phone-head">{`# ${butlerChannel}`}</div>
+                    <div className="wl-phone-msg">
+                      <span className="wl-phone-av">
+                        <IconAssist size={13} />
+                      </span>
+                      <div>
+                        <b>{butler}</b>
+                        {phoneConnected ? (
+                          <p>{`Hi, I’m ${butler}. I’ll ask you here when a session needs you.`}</p>
+                        ) : (
+                          <p>
+                            {`Hi, I’m ${butler}. Connect `}
+                            {phoneReach.name}
+                            {' any time, and I’ll ask you here when a session needs you.'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <div className="wl-cue c-al">
-                <b>Alfred</b> on your phone, once you connect Discord
-              </div>
+                  <div className="wl-cue c-al">
+                    <b>{butler}</b>
+                    {phoneConnected
+                      ? ' on your phone, through '
+                      : ' on your phone, once you connect '}
+                    {phoneReach.name}
+                  </div>
+                </>
+              )}
             </div>
           </>
         )}
@@ -732,12 +739,12 @@ export function Welcome({
                 <>
                   Sessions run each step without stopping to ask.{' '}
                   <button className="ob-link" onClick={() => update({ skipPermissions: false })}>
-                    {WHAT_SESSIONS_ASK[pick].instead}
+                    {welcomeWordsOf(pick).whatItsSessionsAsk.askInstead}
                   </button>
                 </>
               ) : (
                 <>
-                  {WHAT_SESSIONS_ASK[pick].asks}{' '}
+                  {welcomeWordsOf(pick).whatItsSessionsAsk.asks}{' '}
                   <button className="ob-link" onClick={() => update({ skipPermissions: true })}>
                     Don’t ask
                   </button>

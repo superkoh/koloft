@@ -99,8 +99,10 @@ export function BrowserOverlay({
       {dialogIsThisGuests && dialog && (
         <BrowserModal
           dialog={dialog}
+          inOverlay
           onAnswer={(id, answer) => {
-            window.api.browser.answerJsDialog(id, answer)
+            if (dialog.kind === 'auth') window.api.browser.answerAuthChallenge(id, answer)
+            else window.api.browser.answerJsDialog(id, answer)
             setOverlayDialog(null)
           }}
         />

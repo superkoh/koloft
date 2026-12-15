@@ -16,11 +16,12 @@ process.emitWarning = function (warning, ...rest) {
 }
 const { DatabaseSync } = require('node:sqlite')
 
-const VERSION = '1.4.0'
+const ASK_LATER_CHECKED_EVERY_MS = 200
 const ESC = '\x1b'
 const BEL = '\x07'
 const ENTER = '\r'
 const BACKSPACE = '\x7f'
+const CLEAR_THE_LINE = '\x15'
 const UP = '\u0000up'
 const DOWN = '\u0000down'
 const LEFT = '\u0000left'
@@ -64,6 +65,18 @@ const FULL_CASCADE_CONFIG = {
   toolConfig: { code: { applyEdits: true }, runCommand: { autoCommandConfig: {} } }
 }
 const MODEL_FAMILIES = [
+  {
+    base: 'gemini-4-neon',
+    label: 'Gemini 4 Neon',
+    efforts: ['high', 'xhigh', 'medium', 'low'],
+    fallback: 'medium'
+  },
+  {
+    base: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    efforts: ['high', 'xhigh', 'medium', 'low'],
+    fallback: 'medium'
+  },
   {
     base: 'gemini-4-argon',
     label: 'Gemini 4 Argon',
@@ -208,10 +221,17 @@ const printMode = flag('-p', '--print') !== undefined
 const skipPermissions = flags['--dangerously-skip-permissions'] === true
 const planMode = flag('--mode') === 'plan'
 let acceptEdits = flag('--mode') === 'accept-edits'
-const csrfToken = typeof flags['--csrf_token'] === 'string' ? flags['--csrf_token'] : undefined
+const csrfToken =
+  typeof flags['--csrf_token'] === 'string'
+    ? flags['--csrf_token']
+    : process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN
 const internalToken = crypto.randomUUID()
 
 const sentinel = (name) => path.join(home, name)
+const SAID_BY_KOLOFT = '(From Koloft:) '
+const VERSION = fs.existsSync(sentinel('fake-agy-version'))
+  ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
+  : '1.4.0'
 const readSentinel = (name, fallback) => {
   try {
     return fs.readFileSync(sentinel(name), 'utf8').trim()
@@ -287,6 +307,7 @@ appendJsonl(sentinel('fake-agy-calls.jsonl'), {
   pid: process.pid,
   argv,
   cwd: process.cwd(),
+  cols: process.stdout.columns ?? null,
   env: {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
@@ -301,12 +322,15 @@ appendJsonl(sentinel('fake-agy-calls.jsonl'), {
             'AGY_CLI_OSC7501',
             'AGY_CLI_OSC7501_MESSAGES',
             'AGY_CLI_DISABLE_AUTO_UPDATE',
+            'AGY_ADC_AUTH',
             'GOOGLE_GEMINI_BASE_URL',
-            'TERM_PROGRAM'
+            'TERM_PROGRAM',
+            'ANT_ACCOUNT'
           ].includes(k)
       )
     ),
     GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY),
+    ANTIGRAVITY_SERVER_CSRF_TOKEN: Boolean(process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN),
     pathHead: (process.env.PATH || '').split(':')[0]
   },
   geminiDir
@@ -569,10 +593,9 @@ function loadConversation(id) {
   })
 }
 
+// AGY§8
 const stringArgs = (args) =>
-  Object.fromEntries(
-    Object.entries(args).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
-  )
+  Object.fromEntries(Object.entries(args).map(([k, v]) => [k, JSON.stringify(v)]))
 function writeStep(c, record) {
   const index = c.nextStep++
   const full = {
@@ -763,6 +786,7 @@ let pasteBuffer = null
 let trustCursor = 0
 const queue = []
 const backgroundTasks = new Map()
+const backgroundChildren = new Map()
 const term = {
   statusOn: process.env.AGY_CLI_OSC7501 === 'on',
   statusOff: process.env.AGY_CLI_OSC7501 === 'off',
@@ -827,7 +851,9 @@ function statusInput() {
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',
     terminal_width: process.stdout.columns || 80,
-    tool_confirmation_pending: Boolean(pendingAsk),
+    // AGY§11
+    tool_confirmation_pending:
+      !!pendingAsk && pendingAsk.waitingStep.type !== TOOL_STEP_TYPES.ask_question,
     ...(taskCount ? { task_count: taskCount } : {}),
     transcript_path: c
       ? path.join(
@@ -1044,7 +1070,7 @@ const stamped = (body) => {
 }
 function markIdle(c, fullyIdle = true) {
   updateSummary(c.id, { status: IDLE, not_fully_idle: fullyIdle ? 0 : 1 })
-  streamPush(c, { status: IDLE, executorLoopStatus: IDLE, fullyIdle })
+  streamPush(c, { status: IDLE, executorLoopStatus: IDLE, ...(fullyIdle && { fullyIdle }) })
 }
 function fireStop(c, fields) {
   return fireHook('Stop', c.id, {
@@ -1136,13 +1162,14 @@ function askUser(turn, ask) {
         resolve(answer)
       }
     }
+    // AGY§14
+    sendFrame('blocked', ask.frame[0], ask.frame[1])
     say(ask.screen)
     updateSummary(c.id, { status: RUNNING, not_fully_idle: 1 })
     streamPush(c, {
       mainTrajectoryUpdate: { stepsUpdate: { indices: [position], steps: [waitingStep] } }
     })
     setAgentState('tool_use')
-    sendFrame('blocked', ask.frame[0], ask.frame[1])
   })
 }
 async function useTool(turn, tool) {
@@ -1175,7 +1202,7 @@ async function useTool(turn, tool) {
           error: tool.ask.deniedError,
           content: stamped('')
         })
-        return { apiDenied: true }
+        return { apiDenied: true, insteadOfIt: answer.insteadOfIt }
       }
       if (answer.via === 'confirm-only') return { notRun: true }
       if (answer.via === 'key' && tool.ask.deniedError)
@@ -1202,13 +1229,25 @@ async function useTool(turn, tool) {
     error: result.error,
     content: stamped(result.content)
   })
-  if (!result.error && !result.background)
-    fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
+  if ((!result.error || result.postToolUse) && !result.background)
+    fireHook('PostToolUse', c.id, {
+      error: result.error ?? '',
+      stepIdx,
+      toolCall,
+      ...(result.hookResult !== undefined && { result: result.hookResult })
+    })
   return result
 }
 async function endToolTurn(turn, result, success, failure) {
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
-  if (result.apiDenied) return finishTurn(turn, `Denied: ${failure}`)
+  // AGY§14
+  if (result.apiDenied)
+    return finishTurn(
+      turn,
+      result.insteadOfIt
+        ? `Denied: ${failure}. The user said to do this instead: ${result.insteadOfIt}`
+        : `Denied: ${failure}`
+    )
   if (result.notRun) return finishTurn(turn, `Not run: ${failure}`)
   if (result.declined)
     return declineTurn(turn, result.declined === 'key' ? 'User declined the tool call' : '')
@@ -1255,12 +1294,38 @@ function fileAsk(turn, file, kind) {
       }
       return undefined
     },
-    fromApi: (interaction) =>
-      interaction.permission
-        ? interaction.permission.allow
-          ? { allow: true, fromApi: true }
-          : { allow: false, via: 'api' }
-        : undefined
+    fromApi: permissionFromApi
+  }
+}
+// AGY§14
+function permissionFromApi(interaction) {
+  if (!interaction.permission) return undefined
+  return interaction.permission.allow
+    ? { allow: true, fromApi: true }
+    : { allow: false, via: 'api', insteadOfIt: interaction.permission.userDenyInstruction }
+}
+// AGY§26
+function readAsk(file) {
+  return {
+    needed: !skipPermissions && path.relative(process.cwd(), file).startsWith('..'),
+    stepType: 'CORTEX_STEP_TYPE_VIEW_FILE',
+    requestedInteraction: {
+      permission: {
+        resource: { action: 'read_file', target: file },
+        actionDescription: `Analyzing ${path.basename(file)}`,
+        triggerSource: { type: 'TYPE_DEFAULT_FALLBACK' }
+      }
+    },
+    frame: ['permission', `Approve ReadFile: Read: ${file}`],
+    screen: `File access\nRead: ${file}\nReason: outside workspace\nAllow access to this file?\n> 1. Yes, allow access\n  2. Yes, and always allow non-workspace access\n  3. No, deny access`,
+    deniedError: `user denied permission for read_file(${file})`,
+    onKey: (key) => {
+      if (key === '1' || key === ENTER) return { allow: true }
+      if (key === '3') return { allow: false, via: 'key' }
+      if (key === ESC) return { allow: false, via: 'esc' }
+      return undefined
+    },
+    fromApi: permissionFromApi
   }
 }
 function commandAsk(cmd) {
@@ -1287,14 +1352,9 @@ function commandAsk(cmd) {
       if (key === ESC) return { allow: false, via: 'esc' }
       return undefined
     },
-    fromApi: (interaction) => {
-      if (interaction.permission)
-        return interaction.permission.allow
-          ? { allow: true, fromApi: true }
-          : { allow: false, via: 'api' }
-      if (interaction.runCommand) return { allow: false, via: 'confirm-only' }
-      return undefined
-    }
+    fromApi: (interaction) =>
+      permissionFromApi(interaction) ??
+      (interaction.runCommand ? { allow: false, via: 'confirm-only' } : undefined)
   }
 }
 const modelShell = () =>
@@ -1325,13 +1385,14 @@ function runCommandEnv(c, stepIdx, toolCall) {
     ANTIGRAVITY_AGENTAPI_EXE: process.argv[1]
   }
 }
-function runShell(shell, cmd, env, logFile) {
+function runShell(shell, cmd, env, logFile, started = () => {}) {
   return new Promise((resolve) => {
     const child = spawn(shell, ['-c', cmd], {
       cwd: process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     })
+    started(child)
     let output = ''
     const collect = (chunk) => {
       output += chunk
@@ -1408,6 +1469,21 @@ async function editScenario(turn, target) {
   })
   return endToolTurn(turn, result, `Edited ${shown}`, shown)
 }
+async function readScenario(turn, target) {
+  const shown = target || 'fake-agy.txt'
+  const file = path.resolve(process.cwd(), shown)
+  const result = await useTool(turn, {
+    name: 'read_file',
+    args: { Path: file },
+    ask: readAsk(file),
+    run: () => {
+      const text = fs.readFileSync(file, 'utf8')
+      say(text.replace(/\n$/, ''))
+      return { content: text }
+    }
+  })
+  return endToolTurn(turn, result, `Read ${shown}`, shown)
+}
 async function bashScenario(turn, command) {
   const c = turn.conv
   const cmd = command || 'echo hello'
@@ -1434,6 +1510,17 @@ async function bashScenario(turn, command) {
   return endToolTurn(turn, result, `Ran: ${cmd}`, cmd)
 }
 async function askScenario(turn, spec) {
+  const shownFirst = readSentinel('fake-agy-open-before-ask')
+  if (shownFirst) {
+    fs.unlinkSync(sentinel('fake-agy-open-before-ask'))
+    const quoted = `'${shownFirst.replace(/'/g, `'\\''`)}'`
+    const opened = await runShell(
+      modelShell(),
+      `koloft open ${quoted}`,
+      runCommandEnv(turn.conv, 0, null)
+    )
+    say(opened.output.replace(/\n$/, ''))
+  }
   const parts = (spec || '')
     .split('|')
     .map((s) => s.trim())
@@ -1485,37 +1572,46 @@ async function askScenario(turn, spec) {
         if (several && key === ENTER) return ticks(ticked)
         if (/^[1-9]$/.test(key)) return pick(Number(key) - 1)
         if (key === ENTER) return pick(0)
-        if (key === ESC) return { allow: false, via: 'esc' }
+        if (key === ESC) {
+          say('(skipped)')
+          return { allow: true, option: 'User Skipped' }
+        }
         return undefined
       },
       fromApi: (interaction) => {
         const reply = interaction.askQuestion
         if (!reply) return undefined
-        if (reply.cancelled) return { allow: true, option: '', fromApi: true }
+        if (reply.cancelled) return { allow: true, cancelledByApi: true, fromApi: true }
         const ids = reply.responses?.[0]?.selectedOptionIds ?? []
         if (several) return { ...ticks(new Set(ids.map((id) => Number(id) - 1))), fromApi: true }
         const picked = pick(Number(ids[0]) - 1)
         return picked ? { ...picked, fromApi: true } : undefined
       }
     },
-    run: () => ({ content: `A1: ${tool.answer.option}` })
+    run: () =>
+      tool.answer.cancelledByApi
+        ? {
+            error: 'user cancelled ask_question',
+            postToolUse: true,
+            hookResult: '',
+            content: 'Encountered error in step execution: user cancelled ask_question'
+          }
+        : { content: `A1: ${tool.answer.option}`, hookResult: `A1: ${tool.answer.option}` }
   }
   const result = await useTool(turn, tool)
   return endToolTurn(turn, result, `Picked: ${tool.answer?.option || 'nothing'}`, question)
 }
-async function backgroundScenario(turn, command) {
-  const c = turn.conv
-  const cmd = command || 'sleep 2'
-  const args = {
-    CommandLine: cmd,
-    Cwd: process.cwd(),
-    WaitMsBeforeAsync: 0,
-    toolAction: 'Running command',
-    toolSummary: cmd
-  }
-  const result = await useTool(turn, {
+function backgroundCommand(c, cmd, whenItEnds, daemon = false) {
+  return {
     name: 'run_command',
-    args,
+    args: {
+      CommandLine: cmd,
+      Cwd: process.cwd(),
+      WaitMsBeforeAsync: 0,
+      toolAction: 'Running command',
+      toolSummary: cmd,
+      ...(daemon ? { IsDaemon: true } : {})
+    },
     run: (stepIdx, toolCall) => {
       const tasksDir = path.join(brainDir(c.id), '.system_generated', 'tasks')
       ensureDir(tasksDir)
@@ -1524,30 +1620,100 @@ async function backgroundScenario(turn, command) {
       const taskId = `${c.id}/task-${stepIdx}`
       backgroundTasks.set(taskId, {
         conversationId: c.id,
-        task: { taskId, toolName: 'run_command', description: cmd, stepIndex: stepIdx }
+        task: {
+          taskId,
+          toolName: 'run_command',
+          description: cmd,
+          stepIndex: stepIdx,
+          ...(daemon ? { isDaemon: true } : {})
+        }
       })
-      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile).then(() => {
-        backgroundTasks.delete(taskId)
+      runShell(modelShell(), cmd, runCommandEnv(c, stepIdx, toolCall), logFile, (child) =>
+        backgroundChildren.set(taskId, child)
+      ).then(() => {
+        backgroundChildren.delete(taskId)
+        if (!backgroundTasks.delete(taskId)) return
         fireHook('PostToolUse', c.id, { error: '', stepIdx, toolCall })
-        enqueueSelfTurn(c, `Background work finished: ${cmd}`)
+        whenItEnds()
       })
       return {
         background: true,
         content: `Command is running as a background task with task id: ${taskId}. Use manage_task to check on it. Logs at ${pathToFileURL(logFile).href}`
       }
     }
-  })
+  }
+}
+// AGY§13
+async function backgroundScenario(turn, command, daemon = false) {
+  const c = turn.conv
+  const cmd = command || 'sleep 2'
+  const result = await useTool(
+    turn,
+    backgroundCommand(c, cmd, () => enqueueSelfTurn(c, `Background work finished: ${cmd}`), daemon)
+  )
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  if (daemon) return finishTurn(turn, 'Started a daemon in the background')
   return finishTurn(turn, 'Started in the background', { fullyIdle: false })
+}
+const CARRY_ON_GATE = 'fake-agy-carry-on-go'
+// AGY§10 AGY§16
+async function carryOnScenario(turn, command) {
+  const c = turn.conv
+  const cmd = command || 'sleep 2'
+  const result = await useTool(
+    turn,
+    backgroundCommand(c, cmd, () => carryOnUnannounced(c, cmd).catch(crash))
+  )
+  if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
+  return finishTurn(turn, 'Started in the background; I will carry on once it ends', {
+    fullyIdle: false,
+    ending: 'none'
+  })
+}
+async function carryOnUnannounced(c, cmd) {
+  while (turnRunning || pendingAsk || phase !== 'prompt')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  if (conversation !== c) return
+  turnRunning = true
+  const turn = { conv: c, invocation: 0, origin: { self: true } }
+  try {
+    runScripts()
+    streamPush(c, { status: IDLE, executorLoopStatus: IDLE, backgroundTasksUpdate: {} })
+    streamPush(c, { status: RUNNING, executorLoopStatus: RUNNING })
+    updateSummary(c.id, { status: RUNNING, not_fully_idle: 0 })
+    const step = `echo after ${cmd}`
+    const stepRan = useTool(turn, {
+      name: 'run_command',
+      args: { CommandLine: step, Cwd: process.cwd(), toolAction: 'Running command' },
+      run: () => ({ content: `after ${cmd}` })
+    })
+    setAgentState('working')
+    await stepRan
+    say(`Carrying on after ${cmd}: ran ${step}`)
+    while (!fs.existsSync(sentinel(CARRY_ON_GATE))) await pause(100)
+    fs.rmSync(sentinel(CARRY_ON_GATE), { force: true })
+    await finishTurn(turn, `Carried on after ${cmd}`)
+  } catch (error) {
+    if (error !== CANCELLED) throw error
+    say(`⎿ ${INTERRUPTED}`)
+    markIdle(c)
+    sendFrame('done', null, 'Task complete')
+    setAgentState('idle')
+    sendFrame('idle')
+  } finally {
+    turnRunning = false
+    turnCancelled = false
+    setImmediate(drainQueue)
+  }
 }
 async function subagentScenario(turn, prompt) {
   const parent = turn.conv
   const task = prompt || 'Help with the task'
   let child
   const args = {
-    Subagents: [{ TypeName: 'self', Role: 'helper', Prompt: task }],
-    toolAction: 'Starting a subagent',
-    toolSummary: task
+    TypeName: 'self',
+    Role: task,
+    Prompt: task
   }
   const result = await useTool(turn, {
     name: 'invoke_subagent',
@@ -1660,19 +1826,43 @@ const ASKED_FOR_THE_PLAN_AGAIN = 'approve the same plan again'
 const SCENARIOS = {
   '/write': writeScenario,
   '/edit': editScenario,
+  '/read': readScenario,
   '/bash': bashScenario,
   '/ask': askScenario,
   '/bg': backgroundScenario,
+  '/bg-carry-on': carryOnScenario,
+  '/bg-daemon': (turn, command) => backgroundScenario(turn, command, true),
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
   '/fail': (turn) => failTurn(turn, EXECUTOR_500),
-  '/compact': compactScenario
+  '/speak-then-fail': async (turn) => {
+    await modelCall(turn, { content: 'Looking into it first.' })
+    say('Looking into it first.')
+    return failTurn(turn, EXECUTOR_500)
+  },
+  '/compact': compactScenario,
+  '/koloft': async (turn, argument) => {
+    const ran = await runShell(
+      modelShell(),
+      `koloft ${argument}`,
+      runCommandEnv(turn.conv, 0, null)
+    )
+    say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
+    return finishTurn(turn, `Ran koloft ${argument}`)
+  }
 }
 
-async function runTurn(text, origin = {}) {
+async function runTurn(said, origin = {}) {
+  const asksWhenKoloftSpeaks = sentinel('fake-agy-asks-when-koloft-speaks')
+  const text =
+    said.includes(SAID_BY_KOLOFT) && fs.existsSync(asksWhenKoloftSpeaks)
+      ? fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim()
+      : said
   turnRunning = true
   turnCancelled = false
+  // AGY§10
+  term.idleOnNextKey = false
   review = null
   const c = ensureConversation()
   const turn = { conv: c, invocation: 0, origin }
@@ -1741,7 +1931,9 @@ function openPanel(name, text, onKey) {
   }
 }
 function usageData() {
-  const custom = readJson(sentinel('fake-agy-usage.json'), null)
+  const custom =
+    readJson(path.join(appDir, 'fake-agy-usage.json'), null) ??
+    readJson(sentinel('fake-agy-usage.json'), null)
   if (custom) return custom
   if (apiKeyRoute()) return { groups: [] }
   return {
@@ -1862,6 +2054,28 @@ function slashCommand(command, argument) {
       ].join('\n')
     )
   if (command === '/help') return openPanel('help', helpText())
+  // AGY§13
+  if (command === '/tasks') {
+    const tasks = tasksOf(conversation.id)
+    return openPanel(
+      'tasks',
+      [
+        'Background tasks',
+        ...tasks.map((t, i) => `${i ? '  ' : '> '}${t.task.description}`),
+        'k kill · esc'
+      ].join('\n'),
+      (key) => {
+        if (key !== 'k' || !tasks.length) return false
+        const { taskId } = tasks[0].task
+        backgroundTasks.delete(taskId)
+        backgroundChildren.get(taskId)?.kill()
+        panel = null
+        say(`Killed ${tasks[0].task.description}`)
+        runScripts()
+        return true
+      }
+    )
+  }
   if (command === '/config') return openPanel('config', JSON.stringify(readSettings(), null, 2))
   if (command === '/artifact') {
     if (!review) return say('No artifacts to review')
@@ -1891,7 +2105,8 @@ const INSTANT_COMMANDS = new Set([
   '/model',
   '/help',
   '/config',
-  '/artifact'
+  '/artifact',
+  '/tasks'
 ])
 function handleLine(text, origin = {}) {
   if (text.startsWith('!')) return shellEscape(text.slice(1))
@@ -1915,9 +2130,28 @@ function koloftCommand(args) {
     say(`${ran.output}[fake-agy] koloft exit=${ran.code}`)
   )
 }
+const isUnknownCommand = (text) =>
+  /^\/\S+$/.test(text) && !INSTANT_COMMANDS.has(text) && !SCENARIOS[text]
+let refusedCommand = null
+function drawInputBox(row) {
+  const rule = '─'.repeat(process.stdout.columns || 80)
+  say(`${rule}\n${row}\n${rule}`)
+}
+// AGY§23
+function refuseUnknownCommand(text) {
+  refusedCommand = text
+  typed = text
+  drawInputBox(`> Unknown command: ${text}`)
+}
+function redrawOnceTheRefusedTextChanged() {
+  if (!refusedCommand || typed === refusedCommand) return
+  refusedCommand = null
+  drawInputBox(typed ? `> ${typed}` : '>')
+}
 function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
   if (!text) return
+  if (isUnknownCommand(text) && !turnRunning && !pendingAsk) return refuseUnknownCommand(text)
   say(`> ${text}`)
   if (turnRunning || pendingAsk) {
     queue.push({ text, origin: { typed: true } })
@@ -2100,6 +2334,7 @@ function onKey(key) {
   if (phase !== 'prompt') return setupKey(key)
   if (pendingAsk) return pendingAsk.onKey(key)
   if (panel) return panel.onKey(key)
+  if (key === ESC && refusedCommand && !turnRunning) return
   if (key === ESC) {
     typed = ''
     if (turnRunning) cancelTurn()
@@ -2107,12 +2342,17 @@ function onKey(key) {
   }
   if (key === ENTER) {
     const line = typed
+    if (line === refusedCommand) return
+    refusedCommand = null
     typed = ''
     return submit(line)
   }
-  if (key === BACKSPACE) typed = typed.slice(0, -1)
   // AGY§15
+  if (key === BACKSPACE) typed = typed.slice(0, -1)
+  else if (key === CLEAR_THE_LINE)
+    typed = typed.endsWith('\n') ? typed.slice(0, -1) : typed.slice(0, typed.lastIndexOf('\n') + 1)
   else if (key === '\n' || (key.length === 1 && key >= ' ')) typed += key
+  redrawOnceTheRefusedTextChanged()
 }
 function feed(chunk) {
   let text = chunk
@@ -2131,6 +2371,7 @@ function feed(chunk) {
       }
       // AGY§15
       typed += (pasteBuffer + text.slice(i, end)).replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+      redrawOnceTheRefusedTextChanged()
       pasteBuffer = null
       i = end + PASTE_END.length
       continue
@@ -2173,6 +2414,16 @@ const API_METHODS = {
   ListBackgroundTasks: (body, res) => {
     const tasks = tasksOf(body.cascadeId)
     reply(res, 200, tasks.length ? { tasks } : {})
+  },
+  // AGY§13
+  CancelCascadeSteps: (body, res) => {
+    for (const step of body.stepIndices ?? []) {
+      const taskId = `${body.cascadeId}/task-${step}`
+      backgroundChildren.get(taskId)?.kill()
+      backgroundTasks.delete(taskId)
+    }
+    reply(res, 200, {})
+    runScripts()
   },
   GetCascadeTrajectory: (body, res) => {
     if (!conversationExists(body.cascadeId)) return notFound(res, body.cascadeId)
@@ -2576,8 +2827,14 @@ function main() {
     process.stderr.write(model.error + '\n')
     process.exit(1)
   }
-  if (printMode) headless().catch(crash)
-  else startTui().catch(crash)
+  if (printMode) return headless().catch(crash)
+  startTui().catch(crash)
+  setInterval(() => {
+    if (!fs.existsSync(sentinel('fake-agy-ask-later'))) return
+    fs.rmSync(sentinel('fake-agy-ask-later'), { force: true })
+    queue.push({ text: '/ask Ship it?|Yes|No', origin: {} })
+    drainQueue()
+  }, ASK_LATER_CHECKED_EVERY_MS).unref()
 }
 
 if (argv[0] === '--version') {

@@ -3,14 +3,8 @@ import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolveCliRuntime, type CliSpec } from '../../src/main/cliRuntime'
-import {
-  MIN_AGY_VERSION,
-  MIN_CODEX_VERSION,
-  MIN_MUSE_VERSION,
-  TESTED_AGY_LINE,
-  TESTED_CODEX_LINE,
-  TESTED_MUSE_LINE
-} from '../../src/main/cliMinimums'
+import { MIN_AGY_VERSION, TESTED_AGY_LINE } from '../../src/agents/agy/main/agyMinimum'
+import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../../src/agents/codex/main/codexMinimum'
 import { isNewer } from '../../src/main/releaseNotes'
 
 let directory: string
@@ -101,7 +95,6 @@ describe('resolveCliRuntime when the login shell names a function or alias of th
 describe('the tested line of each agent', () => {
   it.each([
     { agent: 'Codex', min: MIN_CODEX_VERSION, tested: TESTED_CODEX_LINE },
-    { agent: 'Muse Code', min: MIN_MUSE_VERSION, tested: TESTED_MUSE_LINE },
     { agent: 'Antigravity', min: MIN_AGY_VERSION, tested: TESTED_AGY_LINE }
   ])(
     'never sits below the minimum, or the oldest $agent Koloft accepts would warn as untested',

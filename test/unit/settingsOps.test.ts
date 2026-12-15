@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
   buildResetPatch,
@@ -7,9 +9,12 @@ import {
   WORKBENCH_WIDTH_FLOOR,
   sanitizeNotesHeight,
   NOTES_HEIGHT_FLOOR,
-  sanitizeLoadedSettings
+  sanitizeLoadedSettings,
+  DEFAULT_SETTINGS
 } from '@shared/settingsOps'
-import { DEFAULT_SETTINGS, HINT_IDS } from '@shared/types'
+import { GLOBAL_SCOPE } from '@shared/scope'
+
+const EVERY_ACCOUNT_KIND_AS_SAVED_ON_DISK = ['oauth', 'apikey', 'custom', 'codex-home', 'agy-home']
 
 describe('buildResetPatch (FR-12)', () => {
   it('excludes the whole account domain: accounts, skipPermissions, fablePriority', () => {
@@ -40,7 +45,6 @@ describe('buildResetPatch (FR-12)', () => {
         'hintsOff',
         'hintsSeen',
         'keepAwake',
-        'ownerAsleepSince',
         'onboardingSeen',
         'notesFolded',
         'notesHeight',
@@ -48,6 +52,7 @@ describe('buildResetPatch (FR-12)', () => {
         'notifyApprovalSound',
         'notifyExited',
         'notifyTurnDone',
+        'pluginsOn',
         'sidebarHidden',
         'sidebarWidth',
         'statuslineBuiltin',
@@ -74,9 +79,22 @@ describe('sanitizeSettingsPatch (FR-13)', () => {
     })
   })
 
+  it('strips the session defaults, which only the main process writes, since only it knows which repository a folder is', () => {
+    const patch = { sessionDefaults: { '/x': { picks: {} } }, fontSize: 20 } as never
+    expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
+  })
+
   it('strips the Discord block, which only the main process writes', () => {
     const patch = { discord: { bindings: [] }, fontSize: 20 } as never
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
+  })
+
+  it('strips the butler’s conversation, which only the main process writes, and lets his name through', () => {
+    const patch = {
+      butlerSession: { sessionIds: ['s'] },
+      butler: { name: 'Jeeves', formerNames: [] }
+    } as never
+    expect(sanitizeSettingsPatch(patch)).toEqual({ butler: { name: 'Jeeves', formerNames: [] } })
   })
 
   it('lets the git auto-fetch switch through untouched (no whitelist to extend)', () => {
@@ -174,7 +192,7 @@ describe('U-OB-03: sanitizeLoadedSettings and the onboarding keys', () => {
   it('treats a document without onboardingSeen as an upgrade: welcome and tips seen', () => {
     const loaded = sanitizeLoadedSettings({ fontSize: 14 })
     expect(loaded.onboardingSeen).toBe(true)
-    expect(loaded.hintsSeen).toEqual([...HINT_IDS])
+    expect(loaded.hintsSeen).toEqual(['workbench', 'approval', 'agent-web', 'worktree', 'github'])
   })
 
   it('keeps the first-run defaults for an empty document', () => {
@@ -202,7 +220,7 @@ describe('sanitizeLoadedSettings and the Assist choice', () => {
 
   it('keeps each job’s own pick, and drops a pick that names no tool, a model name no command line takes, and Max on a small job', () => {
     const rows = {
-      turn: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+      handover: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
       route: { backend: 'claude', model: 'has space', effort: 'max' },
       title: { backend: 'nope', model: 'haiku' },
       docs: { model: 'haiku' },
@@ -211,7 +229,7 @@ describe('sanitizeLoadedSettings and the Assist choice', () => {
     }
     expect(sanitizeLoadedSettings({ assist: { rows } }).assist).toEqual({
       rows: {
-        turn: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+        handover: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
         route: { backend: 'claude' },
         butler: { backend: 'agy', effort: 'max' }
       }
@@ -239,6 +257,37 @@ describe('sanitizeLoadedSettings and the "skip permission prompts" answer Koloft
     expect(sanitizeLoadedSettings(saved).skipPermissionsAgreed).toBe(false)
     expect(sanitizeLoadedSettings({ skipPermissionsAgreed: true }).skipPermissionsAgreed).toBe(true)
     expect(buildResetPatch()).not.toHaveProperty('skipPermissionsAgreed')
+  })
+})
+
+describe('sanitizeLoadedSettings and the session defaults of each repository', () => {
+  it('keeps a pick with a model name a command line takes and a known effort, the trimmed rules, and drops what is left empty', () => {
+    expect(
+      sanitizeLoadedSettings({
+        sessionDefaults: {
+          'octo/app': {
+            picks: {
+              claude: { model: 'opus', effort: 'high' },
+              codex: { model: 'sol; rm -rf', effort: 'ultra' },
+              agy: { effort: 'low' },
+              nobody: { model: 'x' }
+            },
+            rules: '  Docs: sonnet, low.  '
+          },
+          '/work/empty': { picks: { claude: {} }, rules: '   ' },
+          '/work/junk': 3
+        } as never
+      }).sessionDefaults
+    ).toEqual({
+      'octo/app': {
+        picks: { claude: { model: 'opus', effort: 'high' }, agy: { effort: 'low' } },
+        rules: 'Docs: sonnet, low.'
+      }
+    })
+  })
+
+  it('About ▸ Reset leaves them alone, like the to-do notes', () => {
+    expect(buildResetPatch()).not.toHaveProperty('sessionDefaults')
   })
 })
 
@@ -271,6 +320,19 @@ describe('sanitizeLoadedSettings and keys Koloft no longer has', () => {
     expect(sanitizeLoadedSettings({ fontSize: 13, showUsage: true } as never)).not.toHaveProperty(
       'showUsage'
     )
+  })
+
+  it('drops the time an older build saved while its owner-asleep switch was on, so the next save clears it from disk', () => {
+    expect(
+      sanitizeLoadedSettings({ fontSize: 13, ownerAsleepSince: 1_700_000_000_000 } as never)
+    ).not.toHaveProperty('ownerAsleepSince')
+  })
+})
+
+describe('sanitizeLoadedSettings and a setting that is one agent’s own', () => {
+  it('"prefer accounts with fable allowance" loads on from a file that never saved it, and as saved from one that did', () => {
+    expect(sanitizeLoadedSettings({ fontSize: 13 }).fablePriority).toBe(true)
+    expect(sanitizeLoadedSettings({ fablePriority: false }).fablePriority).toBe(false)
   })
 })
 
@@ -334,7 +396,7 @@ describe('session methods', () => {
   it('loads old settings with Claude as default and every method enabled', () => {
     expect(sanitizeLoadedSettings({}).sessionMethods).toEqual({
       defaultBackend: 'claude',
-      enabled: { claude: true, codex: true, muse: true, agy: true }
+      enabled: { claude: true, codex: true, agy: true }
     })
     expect(buildResetPatch()).not.toHaveProperty('sessionMethods')
   })
@@ -349,8 +411,8 @@ describe('session methods', () => {
         sessionMethods: { defaultBackend: 'codex', enabled: { claude: false, codex: false } }
       }).sessionMethods
     ).toEqual({
-      defaultBackend: 'muse',
-      enabled: { claude: false, codex: false, muse: true, agy: true }
+      defaultBackend: 'agy',
+      enabled: { claude: false, codex: false, agy: true }
     })
     expect(
       sanitizeLoadedSettings({
@@ -363,41 +425,352 @@ describe('session methods', () => {
       sanitizeLoadedSettings({
         sessionMethods: {
           defaultBackend: 'claude',
-          enabled: { claude: false, codex: true, muse: false, agy: false }
+          enabled: { claude: false, codex: true, agy: false }
         }
       }).sessionMethods
     ).toEqual({
       defaultBackend: 'codex',
-      enabled: { claude: false, codex: true, muse: false, agy: false }
+      enabled: { claude: false, codex: true, agy: false }
     })
     expect(
       sanitizeLoadedSettings({
         sessionMethods: {
           defaultBackend: 'agy',
-          enabled: { claude: false, codex: false, muse: false, agy: false }
+          enabled: { claude: false, codex: false, agy: false }
         }
       }).sessionMethods
     ).toEqual({
       defaultBackend: 'claude',
-      enabled: { claude: true, codex: false, muse: false, agy: false }
+      enabled: { claude: true, codex: false, agy: false }
     })
   })
   it('moves Assist off a method that is switched off, to the default method, takes back a job’s pick of it, and leaves the picks of methods that are on', () => {
-    const off = { claude: false, codex: true, muse: true, agy: true }
+    const off = { claude: false, codex: true, agy: true }
     expect(
       sanitizeLoadedSettings({
         assist: {
           backend: 'claude',
           rows: { turn: { backend: 'claude', model: 'opus' }, route: { backend: 'agy' } }
         },
-        sessionMethods: { defaultBackend: 'muse', enabled: off }
+        sessionMethods: { defaultBackend: 'codex', enabled: off }
       }).assist
-    ).toEqual({ backend: 'muse', rows: { route: { backend: 'agy' } } })
+    ).toEqual({ backend: 'codex', rows: { route: { backend: 'agy' } } })
     expect(
       sanitizeLoadedSettings({
         assist: { backend: 'agy' },
-        sessionMethods: { defaultBackend: 'muse', enabled: off }
+        sessionMethods: { defaultBackend: 'codex', enabled: off }
       }).assist
     ).toEqual({ backend: 'agy' })
+  })
+})
+
+describe('loading settings written before the butler', () => {
+  const channel = (channelId: string) => ({ guildId: '100', channelId, name: `ch-${channelId}` })
+  const oldBinding = (id: string, scope: string, channelId: string) => ({
+    id,
+    scope,
+    backend: 'claude',
+    channel: channel(channelId),
+    touched: []
+  })
+  const v038 = {
+    discord: {
+      userId: '555',
+      bindings: [
+        {
+          ...oldBinding('g', GLOBAL_SCOPE, '1'),
+          sessionIds: ['old-1', 'old-2'],
+          lastSessionKey: 'old-2'
+        },
+        { ...oldBinding('a', '/ws/a', '2'), backend: 'codex', sessionIds: ['ws-1'] }
+      ]
+    }
+  }
+
+  it('the global Assist’s conversation becomes the butler’s, and a workspace Assist’s is left behind', () => {
+    const s = sanitizeLoadedSettings(v038)
+    expect(s.butlerSession).toEqual({ sessionIds: ['old-1', 'old-2'], lastSessionKey: 'old-2' })
+    expect(s.discord).toEqual({ userId: '555', channel: channel('1') })
+  })
+
+  it('the Assist records of the release before this one become the butler’s conversation, and are not written back', () => {
+    const s = sanitizeLoadedSettings({
+      ...v038,
+      assistSessions: [
+        { scope: GLOBAL_SCOPE, sessionIds: ['new-1'], lastSessionKey: 'new-1' },
+        { scope: '/ws/a', sessionIds: ['ws-2'], lastSessionKey: 'ws-2' }
+      ]
+    })
+    expect(s.butlerSession).toEqual({
+      sessionIds: ['new-1', 'old-1', 'old-2'],
+      lastSessionKey: 'new-1'
+    })
+    expect(s).not.toHaveProperty('assistSessions')
+  })
+
+  it('reading the file it writes back changes nothing', () => {
+    const once = JSON.parse(JSON.stringify(sanitizeLoadedSettings(v038)))
+    const twice = sanitizeLoadedSettings(once)
+    expect(twice.butlerSession).toEqual(once.butlerSession)
+    expect(twice.discord).toEqual(once.discord)
+  })
+
+  it('which plugins the butler’s conversation knows to be on or off survives a restart, without what is not a switch; a damaged record is dropped', () => {
+    const loaded = (pluginsSeen: unknown): unknown =>
+      sanitizeLoadedSettings({
+        butlerSession: { sessionIds: ['s1'], lastSessionKey: 's1', pluginsSeen }
+      }).butlerSession
+    expect(loaded({ key: 's1', on: { todo: false, passwords: true, github: 'off' } })).toEqual({
+      sessionIds: ['s1'],
+      lastSessionKey: 's1',
+      pluginsSeen: { key: 's1', on: { todo: false, passwords: true } }
+    })
+    expect(loaded({ on: { todo: false } })).toEqual({ sessionIds: ['s1'], lastSessionKey: 's1' })
+    expect(loaded('todo')).toEqual({ sessionIds: ['s1'], lastSessionKey: 's1' })
+  })
+
+  it('the tool Assist ran on is kept, so the owner is not asked to agree to skipping permissions again', () => {
+    const s = sanitizeLoadedSettings({
+      ...v038,
+      assist: { on: false, backend: 'codex' },
+      skipPermissions: true
+    })
+    expect(s.assist).toEqual({ backend: 'codex' })
+    expect(s.skipPermissionsAgreed).toBe(true)
+  })
+
+  it('the butler’s conversation is left out of a settings reset and of what the window may write', () => {
+    expect(buildResetPatch()).not.toHaveProperty('butlerSession')
+    expect(sanitizeSettingsPatch({ butlerSession: { sessionIds: [] }, fontSize: 12 })).toEqual({
+      fontSize: 12
+    })
+  })
+})
+
+describe('a settings file an older Koloft wrote', () => {
+  const older = JSON.parse(
+    fs.readFileSync(path.join(__dirname, 'settings-older-koloft', 'settings.json'), 'utf8')
+  )
+
+  it('loads the butler’s name, his conversation and the Discord block exactly as before', () => {
+    const { butler, butlerSession, discord } = sanitizeLoadedSettings(older)
+    expect({ butler, butlerSession, discord }).toMatchInlineSnapshot(`
+      {
+        "butler": {
+          "formerNames": [
+            "Alfred",
+            "A name far longer than the forty charact",
+          ],
+          "name": "Jeeves the butler",
+        },
+        "butlerSession": {
+          "carried": {
+            "effort": "high",
+            "model": "opus",
+          },
+          "knowsTodo": [
+            "todo-1",
+            "todo-2",
+            "todo-3",
+          ],
+          "lastSessionKey": "key-butler",
+          "sessionIds": [
+            "s-butler",
+            "s-assist",
+            "s-binding",
+          ],
+        },
+        "discord": {
+          "category": {
+            "channelId": "300",
+            "guildId": "100",
+            "name": "Koloft",
+          },
+          "channel": {
+            "channelId": "200",
+            "guildId": "100",
+            "name": "global",
+          },
+          "lastMessageId": "800",
+          "oldThreadsArchived": true,
+          "rooms": [
+            {
+              "keys": [
+                "claude:abc",
+                "claude:def",
+              ],
+              "lastMessageId": "510",
+              "name": "fix login",
+              "putDown": true,
+              "threadId": "500",
+            },
+            {
+              "keys": [
+                "codex:jkl",
+              ],
+              "name": "plain room",
+              "threadId": "502",
+            },
+          ],
+          "userId": "4242",
+          "userName": "owner",
+        },
+      }
+    `)
+  })
+
+  it('loads every key exactly as before: each key the file holds cleaned as before, retired keys dropped, a key Koloft does not know kept, every other key at its default', () => {
+    const loaded = sanitizeLoadedSettings(older) as unknown as Record<string, unknown>
+    const fromFile = Object.fromEntries(
+      Object.keys(older)
+        .filter((k) => k in loaded)
+        .map((k) => [k, loaded[k]])
+    )
+    expect(fromFile).toMatchInlineSnapshot(`
+      {
+        "aKeyANewerKoloftWrote": {
+          "kept": true,
+        },
+        "accounts": [
+          {
+            "addedAt": 1700000000001,
+            "enabled": true,
+            "fable": "no",
+            "fableCheckedAt": 1700000500000,
+            "kind": "oauth",
+            "name": "made-up-pro",
+            "status": "ok",
+          },
+          {
+            "addedAt": 1700000000002,
+            "enabled": false,
+            "fable": "yes",
+            "kind": "oauth",
+            "name": "made-up-max",
+            "status": "expired",
+          },
+          {
+            "addedAt": 1700000000003,
+            "enabled": true,
+            "fable": "unknown",
+            "kind": "apikey",
+            "name": "made-up-key",
+            "status": "unverified",
+          },
+          {
+            "addedAt": 1700000000004,
+            "baseUrl": "https://llm-proxy.example.test/v1",
+            "enabled": true,
+            "fable": "unknown",
+            "kind": "custom",
+            "model": "made-up-model-7b",
+            "name": "made-up-proxy",
+            "status": "ok",
+          },
+          {
+            "addedAt": 1700000000005,
+            "enabled": true,
+            "fable": "unknown",
+            "kind": "codex-home",
+            "name": "made-up-codex",
+            "status": "ok",
+          },
+          {
+            "addedAt": 1700000000006,
+            "enabled": true,
+            "fable": "unknown",
+            "kind": "agy-home",
+            "name": "made-up-gemini",
+            "status": "expired",
+          },
+        ],
+        "assist": {
+          "backend": "claude",
+        },
+        "butler": {
+          "formerNames": [
+            "Alfred",
+            "A name far longer than the forty charact",
+          ],
+          "name": "Jeeves the butler",
+        },
+        "butlerSession": {
+          "carried": {
+            "effort": "high",
+            "model": "opus",
+          },
+          "knowsTodo": [
+            "todo-1",
+            "todo-2",
+            "todo-3",
+          ],
+          "lastSessionKey": "key-butler",
+          "sessionIds": [
+            "s-butler",
+            "s-assist",
+            "s-binding",
+          ],
+        },
+        "discord": {
+          "category": {
+            "channelId": "300",
+            "guildId": "100",
+            "name": "Koloft",
+          },
+          "channel": {
+            "channelId": "200",
+            "guildId": "100",
+            "name": "global",
+          },
+          "lastMessageId": "800",
+          "oldThreadsArchived": true,
+          "rooms": [
+            {
+              "keys": [
+                "claude:abc",
+                "claude:def",
+              ],
+              "lastMessageId": "510",
+              "name": "fix login",
+              "putDown": true,
+              "threadId": "500",
+            },
+            {
+              "keys": [
+                "codex:jkl",
+              ],
+              "name": "plain room",
+              "threadId": "502",
+            },
+          ],
+          "userId": "4242",
+          "userName": "owner",
+        },
+        "fontSize": 13,
+        "skipPermissions": true,
+      }
+    `)
+    expect(Object.keys(loaded).sort()).toEqual(
+      [...Object.keys(DEFAULT_SETTINGS), 'aKeyANewerKoloftWrote'].sort()
+    )
+    for (const [k, v] of Object.entries(DEFAULT_SETTINGS))
+      if (
+        !(k in older) &&
+        k !== 'skipPermissionsAgreed' &&
+        k !== 'onboardingSeen' &&
+        k !== 'hintsSeen'
+      )
+        expect(loaded[k], k).toEqual(v)
+  })
+
+  it('loads one account of each kind with every field it was saved with', () => {
+    const kinds = older.accounts.map((a: { kind: string }) => a.kind)
+    expect(new Set(kinds)).toEqual(new Set(EVERY_ACCOUNT_KIND_AS_SAVED_ON_DISK))
+    expect(sanitizeLoadedSettings(older).accounts).toStrictEqual(older.accounts)
+  })
+
+  it('loads the same again from what it writes back', () => {
+    const loaded = sanitizeLoadedSettings(older)
+    expect(sanitizeLoadedSettings(JSON.parse(JSON.stringify(loaded)))).toStrictEqual(loaded)
   })
 })

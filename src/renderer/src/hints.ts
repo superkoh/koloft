@@ -1,8 +1,8 @@
-import type { HintId, SessionStatus } from '@shared/types'
+import type { SessionStatus } from '@shared/types'
 
 export interface HintSnapshot {
   activeTabId: string | null
-  githubBtn: boolean
+  partsShown: Readonly<Record<string, boolean>>
   agentOpen: { ownerTabId: string; tabId: string; nonce: number } | null
   sessions: {
     tabId: string
@@ -18,12 +18,19 @@ export interface HintSnapshot {
 }
 
 export interface HintFire {
-  id: HintId
+  id: string
+  selector: string
+}
+
+export interface PartHintFire {
+  id: string
+  part: string
   selector: string
 }
 
 export interface ActiveHint extends HintFire {
   n: number
+  of: number
   onDone: () => void
   onOff: () => void
 }
@@ -50,11 +57,21 @@ export function selectorOf(h: HintFire, panelShown: boolean, sidebarHidden: bool
   return h.selector
 }
 
+type Row = HintSnapshot['rows'][number]['rows'][number]
+
+function runsInMainFolder(r: Row): boolean {
+  return r.worktree === 'main' && (r.running || !!r.pending)
+}
+
 function rowTabId(s: HintSnapshot, rowId: string): string {
   return s.sessions.find((x) => x.sessionId === rowId && x.alive)?.tabId ?? rowId
 }
 
-export function firedHints(prev: HintSnapshot, next: HintSnapshot): HintFire[] {
+export function firedHints(
+  prev: HintSnapshot,
+  next: HintSnapshot,
+  partHints: readonly PartHintFire[] = []
+): HintFire[] {
   const out: HintFire[] = []
 
   const active = next.sessions.find((s) => s.tabId === next.activeTabId)
@@ -70,9 +87,8 @@ export function firedHints(prev: HintSnapshot, next: HintSnapshot): HintFire[] {
     out.push({ id: 'agent-web', selector: wbTabSelector(opened.tabId) })
   }
 
-  if (next.githubBtn && !prev.githubBtn) {
-    out.push({ id: 'github', selector: '.wb-gh' })
-  }
+  for (const { id, part, selector } of partHints)
+    if (next.partsShown[part] && !prev.partsShown[part]) out.push({ id, selector })
 
   const amber = next.sessions.find(
     (s) =>
@@ -85,13 +101,16 @@ export function firedHints(prev: HintSnapshot, next: HintSnapshot): HintFire[] {
   for (const ws of next.rows) {
     const before = prev.rows.find((w) => w.workspace.path === ws.workspace.path)
     if (!before) continue
-    const started = ws.rows.find((r) => {
-      if (r.worktree !== 'main' || !(r.running || r.pending)) return false
+    const running = ws.rows.filter(runsInMainFolder)
+    const started = running.filter((r) => {
       const was = before.rows.find((b) => b.id === r.id)
       return !was?.running && !was?.pending
     })
-    if (started && before.rows.some((b) => b.id !== started.id && b.running)) {
-      out.push({ id: 'worktree', selector: rowSelector(rowTabId(next, started.id)) })
+    if (!started.length) continue
+    const runningBefore = before.rows.filter(runsInMainFolder).length
+    if (runningBefore > 0 && running.length > runningBefore) {
+      const newTab = started.find((r) => r.pending) ?? started[0]
+      out.push({ id: 'worktree', selector: rowSelector(rowTabId(next, newTab.id)) })
       break
     }
   }

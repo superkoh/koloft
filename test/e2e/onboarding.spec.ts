@@ -10,7 +10,6 @@ import {
   codexMissingWhoseCheckAnswersOnlyWhenLetGo,
   installAgy,
   installCodex,
-  installMuse,
   ownersGemini,
   seedSettings,
   type E2EEnv
@@ -22,6 +21,7 @@ import {
   snap,
   terminalText,
   termIds,
+  waitBooted,
   waitForCalls
 } from './helpers/p1'
 
@@ -141,6 +141,18 @@ async function advanceTo(page: Page, step: number): Promise<void> {
   }
 }
 
+async function recordEveryChipText(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen: string[] = []
+    ;(window as unknown as { chipTexts: string[] }).chipTexts = seen
+    new MutationObserver(() => {
+      const text = document.querySelector('.wl[data-step="2"] .wl-chip')?.textContent
+      if (text && seen[seen.length - 1] !== text) seen.push(text)
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  return () => page.evaluate(() => (window as unknown as { chipTexts: string[] }).chipTexts)
+}
+
 function sidebarFolders(page: Page): Locator {
   return page.locator('.isl-sessions .ws-name')
 }
@@ -157,18 +169,17 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await expectStep(page, 1)
-      await expect(welcome(page).locator('.wl-title')).toHaveText('Four agents. One window.')
+      await expect(welcome(page).locator('.wl-title')).toHaveText('Three agents. One window.')
       await expect(welcome(page).locator('.wl-sub')).toHaveText(
-        'Koloft runs Claude Code, Codex, Muse and Antigravity.'
+        'Koloft runs Claude Code, Codex and Antigravity.'
       )
       await expect(welcome(page).locator('.wl-agent-name')).toHaveText([
         'Claude Code',
         'Codex',
-        'Muse Code',
         'Antigravity CLI'
       ])
       await expect(agentCard(page, 'Claude Code')).toHaveClass(/\bready\b/, { timeout: 20_000 })
-      for (const missing of ['Codex', 'Muse Code', 'Antigravity CLI']) {
+      for (const missing of ['Codex', 'Antigravity CLI']) {
         await expect(agentCard(page, missing)).toContainText('Not on this Mac')
         await expect(
           agentCard(page, missing).locator('button', { hasText: 'Install' })
@@ -192,7 +203,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-02: screen 2 pins the folders used in the last two weeks (a gone or stale folder never) and brings their terminal sessions into the sidebar, grey', async ({
+  test('T-OB-02: screen 2 pins the folders used in the last two weeks (a gone or stale folder never) and brings their terminal sessions into the sidebar, grey, never saying it found nothing while it still reads them', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -209,12 +220,15 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     try {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      const chipTexts = await recordEveryChipText(page)
       await advanceTo(page, 2)
 
       await expect(sidebarFolders(page)).toHaveText(['ws-a', 'ws-b'], { timeout: 20_000 })
       const rows = welcome(page).locator('.wl-row-t')
       await expect(rows).toHaveText(['A one', 'A two', 'B one'], { timeout: 20_000 })
       await expect(welcome(page).locator('.wl-chip')).toHaveText(/Found 3 sessions in 2 folders/)
+      expect((await chipTexts()).filter((t) => /Found 0 sessions/.test(t))).toEqual([])
       await expect(page.locator('.isl-sessions .ws-tab.cold', { hasText: 'A one' })).toHaveCount(1)
       await expect(welcome(page)).not.toContainText('Deleted one')
       await expect(welcome(page)).not.toContainText('Stale one')
@@ -225,31 +239,15 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  // CODEX§15 MUSE§5 AGY§8
-  test('T-OB-17: the welcome also finds the folders Codex, Muse and Antigravity were used in, with no Claude Code history at all, and counts each agent’s sessions', async ({
+  // CODEX§15 AGY§8
+  test('T-OB-17: the welcome also finds the folders Codex and Antigravity were used in, with no Claude Code history at all, and counts each agent’s sessions', async ({
     env
   }) => {
     test.setTimeout(120_000)
     firstRun(env)
     installCodex(env)
-    installMuse(env)
     installAgy(env)
-    const now = Math.floor(Date.now() / 1000)
     codexThreadIn(env, env.workspaces.a, 'Codex in ws-a', 60)
-    const museSession = '01a17db8-7cda-7722-8212-7f60790ea9c8'
-    const museListed = path.join(env.home, '.local', 'share', 'muse', 'sessions', 'fake')
-    fs.mkdirSync(museListed, { recursive: true })
-    fs.writeFileSync(
-      path.join(museListed, museSession + '.json'),
-      JSON.stringify({
-        id: museSession,
-        cwd: fs.realpathSync(env.workspaces.b),
-        title: 'Muse in ws-b',
-        createdAt: new Date((now - 120) * 1000).toISOString(),
-        updatedAt: new Date((now - 120) * 1000).toISOString(),
-        items: []
-      })
-    )
     fs.mkdirSync(path.join(env.home, 'agy-ws'))
     const agyFolder = fs.realpathSync(path.join(env.home, 'agy-ws'))
     const agyApp = path.join(ownersGemini(env), 'antigravity-cli')
@@ -272,14 +270,14 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await expectStep(page, 1)
-      for (const agent of ['Codex', 'Muse Code', 'Antigravity CLI'])
+      for (const agent of ['Codex', 'Antigravity CLI'])
         await expect(agentCard(page, agent)).toContainText('1 session · 1 folder', {
           timeout: 20_000
         })
       await expect(agentCard(page, 'Claude Code')).toContainText('No sessions yet')
 
       await advanceTo(page, 2)
-      await expect(sidebarFolders(page)).toHaveText(['agy-ws', 'ws-a', 'ws-b'], {
+      await expect(sidebarFolders(page)).toHaveText(['agy-ws', 'ws-a'], {
         timeout: 20_000
       })
       await snap(page, 'T-OB-17')
@@ -374,6 +372,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect(welcome(page).locator('.wl-perm')).toContainText(
         'Sessions run each step without stopping to ask.'
       )
+      await expect(welcome(page).locator('.wl-phone')).toContainText('Discord')
       await snap(page, 'T-OB-05')
       await page.keyboard.press('Enter')
 
@@ -387,6 +386,54 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
       await expect.poll(() => settingsOnDisk(env).onboardingSeen, { timeout: 20_000 }).toBe(true)
       expect(settingsOnDisk(env).skipPermissionsAgreed).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-24: with Discord turned off in Settings ▸ Plugins, the last screen shows no phone inviting the owner to connect Discord', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    firstRun(env, { pluginsOn: { discord: false } })
+    terminalSession(env, env.workspaces.a, 'Fix login bug', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 4)
+      await expect(primary(page)).toHaveText(/Resume “Fix login bug”/)
+      await expect(welcome(page).locator('.wl-cue')).toHaveCount(2)
+      await expect(welcome(page).locator('.wl-phone')).toHaveCount(0)
+      await expect(welcome(page)).not.toContainText('Discord')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-25: with Discord already set up and the butler renamed, the last screen’s phone names the butler by its name and does not ask to connect Discord', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    firstRun(env, {
+      butler: { name: 'Jeeves', formerNames: ['Alfred'] },
+      discord: { channel: { guildId: '111', channelId: '222', name: 'koloft-all' } }
+    })
+    terminalSession(env, env.workspaces.a, 'Fix login bug', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 4)
+      const phone = welcome(page).locator('.wl-phone')
+      const cue = welcome(page).locator('.wl-cue.c-al')
+      await expect(phone).toContainText('Hi, I’m Jeeves.')
+      await expect(cue).toHaveText('Jeeves on your phone, through Discord')
+      await expect(welcome(page)).not.toContainText('Alfred')
+      await expect(phone).not.toContainText(/connect/i)
+      await expect(cue).not.toContainText(/connect/i)
     } finally {
       await quitAndClose(app)
     }
@@ -435,9 +482,6 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await expect(tag).toContainText('Codex')
       await expect(perm).toContainText(/Codex asks only about some steps/)
       await ask.press('Tab')
-      await expect(tag).toContainText('Muse')
-      await expect(perm).toContainText(/Muse Code asks only about some steps/)
-      await ask.press('Tab')
       await expect(tag).toContainText('Antigravity')
       await expect(perm).toContainText(/before each step/)
       await ask.press('Tab')
@@ -472,9 +516,9 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await expectStep(page, 1)
-      for (const agent of ['Claude Code', 'Codex', 'Muse Code', 'Antigravity CLI'])
+      for (const agent of ['Claude Code', 'Codex', 'Antigravity CLI'])
         await expect(agentCard(page, agent)).toContainText('Not on this Mac', { timeout: 20_000 })
-      await expect(welcome(page).locator('.wl-chip')).toHaveText(/0 of 4 ready/)
+      await expect(welcome(page).locator('.wl-chip')).toHaveText(/0 of 3 ready/)
       await expect(welcome(page)).not.toContainText('npm')
       await snap(page, 'T-OB-06')
 
@@ -541,6 +585,220 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
+  test('T-OB-14b: Install clicked again while its installer still runs brings back that installer’s tab and starts no second one; once Ctrl-C has stopped that installer, Install runs it again', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env)
+    codexInstalledOnlyLater(env)
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      const install = agentCard(page, 'Codex').locator('button', { hasText: 'Install' })
+
+      await install.click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expectStep(page, 1)
+
+      await install.click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe('codex\n')
+
+      fs.rmSync(stalls)
+      await page.evaluate((id) => window.api.terminal.write(id, '\x03'), tabId)
+      await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 20_000 })
+        .toMatch(/^shell-is-back$/m)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expectStep(page, 1)
+      await install.click()
+      await expect(agentCard(page, 'Codex')).toHaveClass(/\bready\b/, { timeout: 30_000 })
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
+        'codex\ncodex\n'
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-14c: Install and sign in clicked while that agent’s card install still runs starts no second installer', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env, { accounts: [] })
+    codexInstalledOnlyLater(env)
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      await agentCard(page, 'Codex').locator('button', { hasText: 'Install' }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+
+      await advanceTo(page, 3)
+      await welcome(page).locator('.wl-seg button', { hasText: 'Codex' }).click()
+      await expect(primary(page)).toHaveText(/Install Codex and sign in/)
+      await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe('codex\n')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-14e: Install Claude and sign in clicked while Claude’s card install still runs brings back that tab in place of the browser sign-in, and starts no second installer', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env, { accounts: [] })
+    env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+    env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = FAKE_INSTALLER
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await expectStep(page, 1)
+      await agentCard(page, 'Claude Code').locator('button', { hasText: 'Install' }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+
+      await advanceTo(page, 3)
+      await expect(primary(page)).toHaveText(/Install Claude and sign in/)
+      await primary(page).click()
+      await expect(page.locator('.wl-aside')).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
+        'claude\n'
+      )
+      await page.locator('.wl-aside button', { hasText: 'Back to the welcome' }).click()
+      await expect(primary(page)).toHaveText(/Show the sign-in tab/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-14f: Install Claude and sign in clicked again from a replayed welcome while the first one still installs Claude in the background keeps that install running and starts no second installer', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    firstRun(env, { accounts: [] })
+    env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+    env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = FAKE_INSTALLER
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    terminalSession(env, env.workspaces.a, 'A one', HOUR)
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await advanceTo(page, 3)
+      await expect(primary(page)).toHaveText(/Install Claude and sign in/)
+      await primary(page).click()
+      await expect(welcome(page)).toContainText('Installing Claude Code, then your browser opens…')
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      const installer = Number(fs.readFileSync(stalls, 'utf8'))
+
+      await page.keyboard.press('Escape')
+      await expect(welcome(page)).toHaveCount(0, { timeout: 20_000 })
+      await page.locator('.tb-ico[title="Settings"]').click()
+      await page.locator('.set-ni', { hasText: 'Welcome' }).click()
+      await page
+        .locator('.settings-modal .set-row button.mini', { hasText: 'Show welcome again' })
+        .click()
+      await advanceTo(page, 3)
+      await expect(primary(page)).toHaveText(/Install Claude and sign in/)
+      await primary(page).click()
+      await expect(welcome(page)).toContainText('Installing Claude Code, then your browser opens…')
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(isRunning(installer)).toBe(true)
+      expect(fs.readFileSync(path.join(env.home, 'fake-tool-installs.txt'), 'utf8')).toBe(
+        'claude\n'
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('T-OB-14d: Install in Settings ▸ Accounts clicked while that agent’s sign-in tab still installs it starts no second installer; once Ctrl-C has stopped that install, Install runs it again', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    codexInstalledOnlyLater(env)
+    const stalls = path.join(env.home, 'fake-tool-installer-stalls')
+    fs.writeFileSync(stalls, '')
+    const installs = path.join(env.home, 'fake-tool-installs.txt')
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const codexAccounts = page
+        .locator('.set-grp', { hasText: /^Codex$/ })
+        .locator('xpath=following-sibling::div[contains(@class,"acct-section")][1]')
+      const openAccounts = async (): Promise<void> => {
+        await page.locator('.tb-ico[title="Settings"]').click()
+        await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+        await expect(codexAccounts).toBeVisible({ timeout: 20_000 })
+      }
+
+      await openAccounts()
+      await codexAccounts.locator('.acct-foot button', { hasText: 'Sign in to Codex' }).click()
+      await codexAccounts.locator('.acct-add input').fill('work')
+      await codexAccounts.locator('.acct-add-actions button', { hasText: /^Sign in$/ }).click()
+      await expect.poll(() => fs.readFileSync(stalls, 'utf8'), { timeout: 20_000 }).not.toBe('')
+      await expect.poll(() => termIds(page), { timeout: 20_000 }).toHaveLength(1)
+      const [tabId] = await termIds(page)
+
+      if (!(await codexAccounts.isVisible())) await openAccounts()
+      await codexAccounts.locator('.choice').click()
+      await page.waitForTimeout(SETTLE_FOR_A_TAB_THAT_MUST_STAY_OPEN_MS)
+      expect(await termIds(page)).toEqual([tabId])
+      expect(fs.readFileSync(installs, 'utf8')).toBe('codex\n')
+
+      fs.rmSync(stalls)
+      await page.evaluate((id) => window.api.terminal.write(id, '\x03'), tabId)
+      await page.evaluate((id) => window.api.terminal.write(id, 'echo shell-is-back\r'), tabId)
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 20_000 })
+        .toMatch(/^shell-is-back$/m)
+      if (!(await codexAccounts.isVisible())) await openAccounts()
+      await codexAccounts.locator('.choice').click()
+      await expect
+        .poll(() => fs.readFileSync(installs, 'utf8'), { timeout: 20_000 })
+        .toBe('codex\ncodex\n')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('T-OB-23: with no agent on this Mac, a folder’s empty panel offers the four installs in place of the grey button; one click installs in a terminal tab, and the panel comes back lit with no card flashing back', async ({
     env
   }) => {
@@ -555,7 +813,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await page.waitForLoadState('domcontentloaded')
       const panel = page.locator('.w-empty')
       const cards = panel.locator('.ob-choices .choice')
-      await expect(cards).toHaveText([/^Claude/, /^Codex/, /^Muse/, /^Antigravity/], {
+      await expect(cards).toHaveText([/^Claude/, /^Codex/, /^Antigravity/], {
         timeout: 30_000
       })
       await expect(panel.locator('button[data-default]')).toHaveCount(0)
@@ -666,7 +924,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     firstRun(env, {
       sessionMethods: {
         defaultBackend: 'claude',
-        enabled: { claude: true, codex: false, muse: true, agy: true }
+        enabled: { claude: true, codex: false, agy: true }
       }
     })
     installCodex(env)
@@ -679,7 +937,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await page.waitForLoadState('domcontentloaded')
       await advanceTo(page, 3)
       const tabs = welcome(page).locator('.wl-seg button')
-      await expect(tabs).toHaveText([/Claude Code/, /Muse/, /Antigravity/])
+      await expect(tabs).toHaveText([/Claude Code/, /Antigravity/])
       await expect(welcome(page).locator('.wl-seg button.on')).toContainText('Claude Code')
       await expect(primary(page)).toBeEnabled()
       await primary(page).click()
@@ -689,7 +947,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const tag = welcome(page).locator('.wl-agtag')
       await expect(tag).toContainText('Claude')
       await ask.press('Tab')
-      await expect(tag).toContainText('Muse')
+      await expect(tag).toContainText('Antigravity')
     } finally {
       await quitAndClose(app)
     }
@@ -800,12 +1058,11 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
     }
   })
 
-  test('T-OB-22: in the Assist question from the butler row, with no account yet, only one sign-in or paste form shows at a time: Claude’s, Paste it, Codex’s, Muse’s or Antigravity’s, each opened closing the one before, and one opened while Claude’s sign-in runs taking its place', async ({
+  test('T-OB-22: in the Assist question from the butler row, with no account yet, only one sign-in or paste form shows at a time: Claude’s, Paste it, Codex’s or Antigravity’s, each opened closing the one before, and one opened while Claude’s sign-in runs taking its place', async ({
     env
   }) => {
     test.setTimeout(120_000)
     installCodex(env)
-    installMuse(env)
     installAgy(env)
     seedSettings(env, { onboardingSeen: true, assist: null, accounts: [] })
 
@@ -831,8 +1088,6 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       await onlyForm('Paste token')
       await choice('Codex').click()
       await onlyForm('Sign in to Codex')
-      await choice('Muse').click()
-      await onlyForm('Sign in to Muse')
       await choice('Antigravity').click()
       await onlyForm('Sign in to Antigravity')
       await assist.getByRole('button', { name: 'Paste it' }).click()
@@ -869,7 +1124,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
 
       const pane = page.locator('.settings-modal .set-main')
       await expect(pane).toContainText('What Koloft does')
-      await expect(pane).toContainText('Claude Code, Codex, Muse and Antigravity sessions')
+      await expect(pane).toContainText('Claude Code, Codex and Antigravity sessions')
       await expect(pane.locator('.wp-cards .wp-card')).toHaveCount(8)
       await expect(pane.locator('table.wp-diff tbody tr')).toHaveCount(7)
       await expect(pane.locator('table.wp-diff')).toContainText('Plain terminal')

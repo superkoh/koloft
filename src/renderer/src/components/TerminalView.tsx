@@ -5,7 +5,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { consumeAdoptedNudge, useStore } from '../store'
-import { activateTerminalLink } from '../termLinks'
+import { activateTerminalLink, fileLinkProvider, type FileLinkOwner } from '../termLinks'
 import { suppressXtversionReply } from '../xtversionMask'
 import { copyOsc52ToClipboard } from '../osc52'
 import { isLayoutDragging, onLayoutDragEnd } from '../resizeGate'
@@ -17,7 +17,11 @@ import {
   registerWebglRepair,
   unregisterWebglRepair
 } from '../webglRepair'
-import { registerScreen, screenSizedToPane } from '../terminalScreens'
+import {
+  registerScreen,
+  screenSizedToPane,
+  wheelWouldTypeArrowKeysForAnEndedProgram
+} from '../terminalScreens'
 import { loadMonoFonts, monoFontsLoaded } from '../monoFonts'
 import { CLEAR_TO_LINE_START, TO_LINE_END, TO_LINE_START } from '@shared/lineEditKeys'
 
@@ -31,7 +35,7 @@ const ACK_FLUSH_AFTER_MS = 100
 const CAP_SLACK_AGAINST_FIT_ROUNDING_PX = 1
 export const NO_FOCUS_SIGNAL = 0
 
-// CC§12 CODEX§25 MUSE§17 AGY§15 PLATFORM§2 PLATFORM§21
+// CC§12 CODEX§25 AGY§15 PLATFORM§2 PLATFORM§21
 const COMMAND_KEY_LINE_EDITS = new Map([
   ['ArrowLeft', TO_LINE_START],
   ['ArrowRight', TO_LINE_END],
@@ -54,6 +58,7 @@ type TerminalViewProps = {
   onOutput?: () => void
   maxCols?: number
   copiesToClipboard?: boolean
+  fileLinksFrom?: FileLinkOwner
 }
 
 // PLATFORM§66
@@ -95,9 +100,12 @@ function LiveTerminal({
   onRepainted,
   onOutput,
   maxCols,
-  copiesToClipboard = false
+  copiesToClipboard = false,
+  fileLinksFrom
 }: TerminalViewProps & { fontFamily: string }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
+  const fileLinksFromRef = useRef(fileLinksFrom)
+  fileLinksFromRef.current = fileLinksFrom
   const onUserInputRef = useRef(onUserInput)
   onUserInputRef.current = onUserInput
   const onRepaintedRef = useRef(onRepainted)
@@ -241,6 +249,7 @@ function LiveTerminal({
     term.loadAddon(new Unicode11Addon())
     term.unicode.activeVersion = '11'
     term.loadAddon(new WebLinksAddon(activateTerminalLink))
+    term.registerLinkProvider(fileLinkProvider(term, () => fileLinksFromRef.current))
     // CC§12
     suppressXtversionReply(term)
     if (copiesToClipboard) copyOsc52ToClipboard(term, window.api.terminal.copy)
@@ -254,6 +263,7 @@ function LiveTerminal({
       reg[id] = term
     }
     const unregisterScreen = registerScreen(id, term)
+    term.attachCustomWheelEventHandler(() => !wheelWouldTypeArrowKeysForAnEndedProgram(id, term))
     repaintedRef.current = false
 
     // PLATFORM§20
@@ -392,7 +402,7 @@ function LiveTerminal({
         // PLATFORM§22
         if (compositionHelper?._isSendingComposition === false) commitGrace = false
       }
-      // CC§12 CODEX§2 MUSE§7 AGY§15
+      // CC§12 CODEX§2 AGY§15
       if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (e.type === 'keydown') window.api.terminal.write(id, '\n')
         return false

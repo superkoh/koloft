@@ -9,7 +9,17 @@ const { lagReactTasks, stopLaggingReactTasks, expectReactTasksLagged } =
 const drawn: Record<string, number> = {}
 const guests: Record<string, { onLoading(loading: boolean): void }> = {}
 const ranInPage: string[] = []
-let pageFullscreen: (on: boolean) => void = () => {}
+let pageFullscreen: (f: { guestId: number; on: boolean }) => void = () => {}
+let permissionRefused: (r: {
+  origin: string
+  permission: string
+  guestId: number
+}) => void = () => {}
+const guestIds = new Map<string, number>()
+const guestIdOfUrl = (url: string): number => {
+  if (!guestIds.has(url)) guestIds.set(url, guestIds.size + 1)
+  return guestIds.get(url)!
+}
 
 function counting(name: string) {
   return () => {
@@ -41,7 +51,7 @@ vi.mock('../../src/renderer/src/components/BrowserGuest', async (orig) => ({
     guests[props.url] = props
     useEffect(() => {
       props.onElement({
-        getWebContentsId: () => props.url.length,
+        getWebContentsId: () => guestIdOfUrl(props.url),
         getURL: () => props.url,
         canGoBack: () => false,
         canGoForward: () => false,
@@ -90,11 +100,16 @@ const api = anyApi() as Record<string, unknown>
 const browserApi = new Proxy(api.browser as Record<string, unknown>, {
   get: (b, k) =>
     k === 'onFullscreen'
-      ? (cb: (on: boolean) => void) => {
+      ? (cb: typeof pageFullscreen) => {
           pageFullscreen = cb
           return () => {}
         }
-      : b[k as string]
+      : k === 'onPermissionRefused'
+        ? (cb: typeof permissionRefused) => {
+            permissionRefused = cb
+            return () => {}
+          }
+        : b[k as string]
 })
 ;(window as unknown as { api: unknown }).api = new Proxy(api, {
   get: (t, k) => (k === 'browser' ? browserApi : t[k as string])
@@ -130,6 +145,7 @@ const statesFor = (p: string) =>
   ({
     [`pty-${p}-a`]: {
       tabs: [
+        tab('changes', 'changes'),
         tab('files', 'files'),
         tab(`${p}-w1`, 'web', { url: `http://${p}.test/one` }),
         tab(`${p}-w2`, 'web', { url: `http://${p}.test/two` }),
@@ -137,27 +153,49 @@ const statesFor = (p: string) =>
         tab(`${p}-t1`, 'terminal', { cwd: '/repo' })
       ],
       activeId: 'files',
-      recency: []
+      recency: ['changes', 'files', `${p}-w1`, `${p}-w2`, `${p}-f1`, `${p}-t1`]
     },
     [`pty-${p}-b`]: {
-      tabs: [tab('files', 'files'), tab(`${p}-t2`, 'terminal', { cwd: '/repo' })],
+      tabs: [
+        tab('changes', 'changes'),
+        tab('files', 'files'),
+        tab(`${p}-t2`, 'terminal', { cwd: '/repo' }),
+        tab(`${p}-w3`, 'web', { url: `http://${p}.test/three` })
+      ],
       activeId: 'files',
-      recency: []
+      recency: ['changes', 'files', `${p}-t2`, `${p}-w3`]
     }
   }) as unknown as WorkbenchPaneProps['states']
+
+async function showTab(container: HTMLElement, id: string): Promise<void> {
+  const inStrip = (): Element | null => container.querySelector(`[data-wb-tab-id="${id}"]`)
+  for (const category of ['files', 'web', 'terminal']) {
+    if (inStrip()) break
+    await act(async () => {
+      fireEvent.click(container.querySelector(`.wb-rb[data-category="${category}"]`)!)
+    })
+  }
+  await act(async () => {
+    fireEvent.mouseDown(inStrip()!)
+  })
+}
 
 let openFind: () => void = () => {}
 
 function Panel({
   p,
   visible = true,
-  dialog = null,
-  onDialogAnswer
+  dialogs = [],
+  onDialogAnswer,
+  session = 'a',
+  onExternalOpen
 }: {
   p: string
   visible?: boolean
-  dialog?: WorkbenchPaneProps['dialog']
+  dialogs?: WorkbenchPaneProps['dialogs']
   onDialogAnswer?: WorkbenchPaneProps['onDialogAnswer']
+  session?: 'a' | 'b'
+  onExternalOpen?: WorkbenchPaneProps['onExternalOpen']
 }) {
   const states = useRef(statesFor(p))
   const [shown, setShown] = useState(states.current)
@@ -175,16 +213,16 @@ function Panel({
   const fixed = useRef({ live: new Set([`pty-${p}-a`, `pty-${p}-b`]), pinned: {}, ops: [] }).current
   return (
     <WorkbenchPane
-      tabId={`pty-${p}-a`}
+      tabId={`pty-${p}-${session}`}
       states={shown}
       liveTabs={fixed.live}
       visible={visible}
       full={false}
       command={command}
-      dialog={dialog}
+      dialogs={dialogs}
       onUpdate={onUpdate}
       onEvicted={none}
-      onExternalOpen={none}
+      onExternalOpen={onExternalOpen ?? none}
       onCertProceed={none}
       onDialogAnswer={onDialogAnswer ?? none}
       onToggleFull={none}
@@ -192,7 +230,7 @@ function Panel({
       onEscapeFellThrough={none}
       onReturnFocus={none}
       treeRoot="/repo"
-      activeTabId={`pty-${p}-a`}
+      activeTabId={`pty-${p}-${session}`}
       pinned={fixed.pinned}
       tabForSession={() => undefined}
       cdpOps={fixed.ops}
@@ -212,11 +250,7 @@ function seedSession(p: string): void {
 async function panelOnFirstPage(p: string): Promise<HTMLElement> {
   seedSession(p)
   const { container } = render(<Panel p={p} />)
-  for (const id of [`${p}-w2`, `${p}-f1`, `${p}-w1`]) {
-    await act(async () => {
-      fireEvent.mouseDown(container.querySelector(`[data-wb-tab-id="${id}"]`)!)
-    })
-  }
+  for (const id of [`${p}-w2`, `${p}-f1`, `${p}-w1`]) await showTab(container, id)
   return container
 }
 
@@ -254,30 +288,67 @@ describe('WorkbenchPane: a busy tab bar or find bar redraws no tab body', () => 
 })
 
 describe('WorkbenchPane: a page’s dialog', () => {
-  it('while the Workbench is off screen, a page’s confirm takes neither focus nor Esc from the terminal; it takes both once the Workbench shows', () => {
+  const confirmOn = (p: string, page: 'one' | 'two', id: string) =>
+    ({
+      id,
+      kind: 'confirm',
+      origin: `http://${p}.test`,
+      message: 'Sure?',
+      guestId: guestIdOfUrl(`http://${p}.test/${page}`)
+    }) as const
+
+  it('a page’s confirm shows only over that page while it is on screen, and never takes focus or Esc from the terminal; a click on the dimmed page gives it the keys and answers nothing', async () => {
     const p = 'wbdialog'
     seedSession(p)
     const answers: unknown[] = []
-    const dialog = {
-      id: 'c-1',
-      kind: 'confirm',
-      origin: 'https://site.test',
-      message: 'Sure?'
-    } as const
     const terminal = document.body.appendChild(document.createElement('textarea'))
     try {
       terminal.focus()
-      const props = { p, dialog, onDialogAnswer: (id: string) => answers.push(id) } as const
-      const { rerender, getByRole } = render(<Panel {...props} visible={false} />)
-      fireEvent.keyDown(terminal, { key: 'Escape' })
+      const props = {
+        p,
+        dialogs: [confirmOn(p, 'one', 'c-1')],
+        onDialogAnswer: (id: string) => answers.push(id)
+      }
+      const { rerender, container } = render(<Panel p={p} visible={false} />)
+      await showTab(container, `${p}-w1`)
+      await showTab(container, 'files')
+      rerender(<Panel {...props} visible={false} />)
+      rerender(<Panel {...props} visible />)
+      expect(container.querySelector('.bmodal')).toBeNull()
+
+      await showTab(container, `${p}-w2`)
+      expect(container.querySelector('.bmodal')).toBeNull()
+
+      await showTab(container, `${p}-w1`)
+      expect(container.querySelector('.wb-body > .bmodal-backdrop .bmodal')).not.toBeNull()
+      expect(document.body.querySelector(':scope > .bmodal-backdrop')).toBeNull()
       expect(document.activeElement).toBe(terminal)
+      fireEvent.keyDown(terminal, { key: 'Escape' })
       expect(answers).toEqual([])
 
-      rerender(<Panel {...props} visible />)
-      expect(document.activeElement).toBe(getByRole('button', { name: 'Cancel' }))
+      fireEvent.mouseDown(container.querySelector('.wb-body > .bmodal-backdrop')!)
+      expect(answers).toEqual([])
+      expect(document.activeElement).toBe(container.querySelector('.bmodal-foot button'))
     } finally {
       terminal.remove()
     }
+  })
+
+  it('a page’s confirm takes focus and Esc when the keys are already in the Workbench', async () => {
+    const p = 'wbdialogin'
+    seedSession(p)
+    const answers: unknown[] = []
+    const onDialogAnswer = (id: string): void => void answers.push(id)
+    const { rerender, container, getByRole } = render(
+      <Panel p={p} onDialogAnswer={onDialogAnswer} />
+    )
+    await showTab(container, `${p}-w1`)
+    container.querySelector<HTMLElement>('.wb-panel')!.focus()
+
+    rerender(<Panel p={p} dialogs={[confirmOn(p, 'one', 'c-2')]} onDialogAnswer={onDialogAnswer} />)
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Cancel' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(answers).toEqual(['c-2'])
   })
 })
 
@@ -286,10 +357,51 @@ describe('WorkbenchPane page full screen', () => {
     const container = await panelOnFirstPage('wbfull')
     lagReactTasks()
     ranInPage.length = 0
-    await Promise.resolve().then(() => pageFullscreen(true))
+    await Promise.resolve().then(() =>
+      pageFullscreen({ guestId: guestIdOfUrl('http://wbfull.test/one'), on: true })
+    )
     await waitFor(() => expect(container.querySelector('.wb-panel.pagefull')).not.toBeNull())
     expectReactTasksLagged()
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(ranInPage).toEqual([expect.stringContaining('exitFullscreen')])
+  })
+
+  it('a page not on screen going full screen is told to leave it, and the panel stays as it is', async () => {
+    const container = await panelOnFirstPage('wbfullother')
+    ranInPage.length = 0
+    await act(async () =>
+      pageFullscreen({ guestId: guestIdOfUrl('http://wbfullother.test/two'), on: true })
+    )
+    expect(ranInPage).toEqual([expect.stringContaining('exitFullscreen')])
+    expect(container.querySelector('.wb-panel.pagefull')).toBeNull()
+  })
+})
+
+describe('WorkbenchPane refusal note', () => {
+  it('a refusal from a page of a session not on screen shows no note and leaves the note shown alone; one from a page of the session on screen shows, and its button opens that page, not the page in front', async () => {
+    const p = 'wbrefused'
+    const opened: string[] = []
+    const open = (url: string): void => void opened.push(url)
+    seedSession(p)
+    const { container, rerender } = render(<Panel p={p} session="b" onExternalOpen={open} />)
+    const visit = (id: string): Promise<void> => showTab(container, id)
+    await visit(`${p}-w3`)
+    rerender(<Panel p={p} onExternalOpen={open} />)
+    await visit(`${p}-w2`)
+    await visit(`${p}-w1`)
+    const refusedBy = (path: string) => ({
+      origin: `http://${p}.test`,
+      permission: 'display-capture',
+      guestId: guestIdOfUrl(`http://${p}.test/${path}`)
+    })
+    const note = (): HTMLElement | null => container.querySelector('.bperm.refused')
+
+    await act(async () => permissionRefused(refusedBy('three')))
+    expect(note()).toBeNull()
+
+    await act(async () => permissionRefused(refusedBy('two')))
+    await act(async () => permissionRefused(refusedBy('three')))
+    fireEvent.click(note()!.querySelector('.bperm-b')!)
+    expect(opened).toEqual([`http://${p}.test/two`])
   })
 })

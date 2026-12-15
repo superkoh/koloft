@@ -56,9 +56,9 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
         uses: [
           {
             where: 'Conversation',
-            what: 'Closes the session tab. Asks first while the session is working or waiting on a permission, or when a file is unsaved.'
+            what: 'Asks first, then closes the session for good: ends it, takes its row out of the list and deletes its worktree and branch if it has one. When that would lose work, offers only closing the tab. A tab with no session yet just closes. File ▸ Close Tab closes just the tab.'
           },
-          { where: 'Workbench', what: 'Closes the active panel tab. The Files tab stays.' },
+          { where: 'Workbench', what: 'Closes the active panel tab. Changes and Browse stay.' },
           { where: 'Note', what: 'Nothing.' }
         ]
       },
@@ -93,14 +93,14 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
           { what: 'Shows or hides the sidebar; its width is kept.' },
           {
             where: 'Hidden',
-            what: 'The sidebar button counts the sessions that need you, as the Dock badge does.'
+            what: 'The bell beside the button still counts the sessions asking you, as the Dock badge does.'
           }
         ]
       }
     ]
   },
   {
-    title: 'Workbench panel',
+    title: 'Workbench: the panel and its four categories',
     items: [
       {
         keys: ['⇧⌘B'],
@@ -120,19 +120,49 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
         ]
       },
       {
+        keys: ['⌘1', '⌘2', '⌘3', '⌘4'],
+        name: 'Web pages / Changes / Files / Terminal',
+        uses: [
+          {
+            what: 'Opens the panel on that category and moves the caret into it. From Changes or Files, Esc sends the caret back to the conversation.'
+          },
+          { where: 'Web pages, none open', what: 'Opens a new web tab.' },
+          { where: 'Terminal, none open', what: 'Opens a shell.' },
+          { where: '⌘4, session not running', what: 'Nothing.' },
+          { where: 'Dialog open', what: 'Nothing.' }
+        ]
+      },
+      {
+        keys: ['⇧⌘F'],
+        name: 'Search files',
+        uses: [
+          { what: 'Opens the panel on Files with the caret in search.' },
+          { where: 'Search open', what: 'Closes search and clears it.' },
+          { where: 'No session', what: 'Nothing.' }
+        ]
+      },
+      {
         keys: ['⌃`'],
         name: 'New terminal tab',
         uses: [
           { what: 'Opens a shell in the panel and puts the caret there.' },
           { where: 'Session not running', what: 'Nothing.' }
         ]
-      },
+      }
+    ]
+  },
+  {
+    title: 'Workbench: tabs of the category (caret in the panel)',
+    items: [
       {
         keys: ['⌘T'],
         name: 'New tab',
         uses: [
-          { where: 'Workbench', what: 'Opens a tab of the same kind as the active one.' },
-          { where: 'Files tab', what: 'Nothing.' },
+          { where: 'Files', what: 'Asks which file to open.' },
+          { where: 'Web pages', what: 'Opens a new web tab.' },
+          { where: 'Terminal', what: 'Opens a shell.' },
+          { where: 'Changes', what: 'Nothing.' },
+          { where: 'Dialog open', what: 'Nothing.' },
           { where: 'Elsewhere', what: 'Nothing.' }
         ]
       },
@@ -140,17 +170,28 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
         keys: ['⌥⌘←', '⌥⌘→'],
         name: 'Previous / next tab',
         uses: [
-          { where: 'Workbench', what: 'Cycles the panel tabs, wrapping at both ends.' },
+          {
+            where: 'Workbench',
+            what: 'Cycles the tabs of the category on screen, wrapping at both ends.'
+          },
+          { where: 'Changes', what: 'Nothing.' },
           { where: 'Elsewhere', what: 'Nothing.' }
         ]
-      },
+      }
+    ]
+  },
+  {
+    title: 'Workbench: inside a category',
+    items: [
       {
-        keys: ['⇧⌘F'],
-        name: 'Search files',
+        keys: ['⌥⌘↑', '⌥⌘↓'],
+        name: 'Previous / next changed file',
         uses: [
-          { what: 'Opens the panel on the Files tab with the caret in search.' },
-          { where: 'Search open', what: 'Closes search and clears it.' },
-          { where: 'No session', what: 'Nothing.' }
+          {
+            where: 'Changes on screen',
+            what: 'Scrolls to the file before or after, wherever the caret is, the conversation included.'
+          },
+          { where: 'Elsewhere', what: 'Goes to whatever has the caret.' }
         ]
       },
       {
@@ -184,7 +225,7 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
             what: 'Closes the first thing open, in this order: image zoom, find bar, menu, then full width back to side-by-side.'
           },
           { where: 'Terminal tab', what: 'Goes to the shell.' },
-          // CODEX§25 MUSE§7 AGY§15
+          // CODEX§25 AGY§15
           { where: 'Conversation', what: 'Goes to the agent, which stops a running turn.' },
           { where: 'Note', what: 'Sends the caret back to where it was.' },
           { where: 'Dialog', what: 'Closes it.' }
@@ -243,7 +284,7 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
       {
         keys: ['⇧⏎'],
         name: 'New line',
-        // CC§12 CODEX§2 MUSE§7 AGY§15
+        // CC§12 CODEX§2 AGY§15
         uses: [{ what: "Adds a line in the agent's input box without sending." }]
       }
     ]

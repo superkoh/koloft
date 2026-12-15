@@ -44,7 +44,12 @@ quote were English 30% of the time against 13% under the owner's own words (67% 
 1% once the turn had been compacted, 37% against 15% past 60 tool calls).
 A Codex tab gets the same quote, at the prompt and after every tool, through Codex's own
 `UserPromptSubmit` and `PostToolUse` hooks (CODEX§27); a message another session sends it
-starts "(From the session …" and keeps the owner's quote. How far Codex's models drift
+starts "(From the session …" and keeps the owner's quote.
+A message the butler passes on ("(From the butler, Koloft's AI, …") keeps the owner's
+quote too, in every agent's tab, even once Koloft has proved it sent it: the reminder
+follows only the owner's own words, typed in that tab or sent through Koloft's Discord
+relay. Rejected: taking a butler message Koloft proved it sent as the owner's words,
+though it carries them in « »; the owner decided the butler's messages never count. How far Codex's models drift
 was not measured: the rule is carried over because the owner reads both kinds of tab.
 A session another session starts (`koloft session new`) is quoted by the owner's words,
 not by its task: the task is written by an AI, often in English (a path to a brief, or
@@ -71,6 +76,10 @@ translates Koloft's English sentence into the language of the owner's words; Kol
 puts the owner's words, the caller's name and the `koloft session send` command in
 itself, so the model cannot change them, and keeps the English sentence when the call
 fails or the reply is not the language's name followed by one line holding each slot once.
+It also keeps it when that name is English, whatever the line says: gpt-6-luna (Codex
+0.169.0, Assist's one-shot arguments, an English owner's words cut at 150 characters,
+2026-11-22) named English and wrote the line in Spanish 1 time in 20, and a Codex child
+handed that Spanish note answered the English owner in Spanish.
 The hook no longer reads the owner's words out of the preamble, since a translated one has
 no fixed words to find them by. The sentence says the words were written to the session
 that started the child, not to the child, and only show the language: a child otherwise
@@ -166,9 +175,36 @@ shipped script against the same script naming the description (in the line about
 last note too): Bash descriptions in Chinese 0 / 32 against 28 / 28; notes English
 11 / 36 against 13 / 34. The notes got no better and, at 0–75% and 0–67% English per
 run, no measurably worse either: judge the next wording change on both numbers. The other
-tabs keep the plain words: Muse's `bash` tool has a `description` (MUSE§8) and
-Antigravity's tools a `toolSummary` (AGY§13), but whether their screens show them, and
-whether they drift, is not probed; whether a Codex command has a title at all is not probed.
+tabs keep the plain words: Antigravity's tools have a `toolSummary` (AGY§13), but whether their screens show it, and
+whether it drifts, is not probed; whether a Codex command has a title at all is not probed.
+The reminder adds "(if it is English, in English)" after "in the language of that message".
+Without it, a Sonnet 5.5 butler answering an owner who wrote English on Discord answered in
+German, Spanish, Dutch or Portuguese. The butler prompt's own lines that set the owner's language
+against English ("even though these instructions are in English", "even when the owner writes to
+you in another language", "in the owner's language") are part of why: with no reminder, cutting any
+one of them stopped it (below). Whether the « » or "whatever language … use" add to it is inferred,
+not checked: no run changed them. Seen in the real-Claude
+Discord smoke cases on Claude Code 2.1.346 (2026-12-12): the butler's first reply was not English
+in about 11 of 12. Measured the same day with an interactive Claude Code 2.1.346 tab (`--model
+sonnet --effort medium`, a pty, the butler prompt as the SessionStart context, the owner's English
+Discord message as a peer message, a stand-in `koloft`), first reply not English:
+
+| what the tab had | not English |
+| --- | --- |
+| no MCP server, no plugin, no reminder | 9 / 20 |
+| the same, the shipped reminder | 1 / 15 |
+| the same, no reminder, any one of those three lines cut | 0 / 10 each |
+| the account's MCP servers and the docs plugin, as a real tab has, the shipped reminder | 8 / 8 |
+| the same, one of the three lines cut | 5 / 8, 8 / 8, 8 / 8 |
+| the same, the reminder with "(if it is English, in English)" | 0 / 8 |
+| the same, the owner writing Spanish, then German | right language 6 / 6, 6 / 6 |
+
+`claude -p` with the same hooks and no MCP server answered English every time, with the shipped
+reminder and without (0 / 13), so it cannot measure this; its requests ask for the thinking display
+"omitted" where a tab's ask for "updates", which is the one difference seen (not probed as the
+cause). Codex and Antigravity tabs get
+the same words, unmeasured. A Chinese, Japanese or Korean quote takes the named-language line
+instead, which this does not change.
 **Rejected**: repeating a generic sentence (above: it barely helped — the quote is what
 works). Naming the language alone ("Reply in Chinese") — 13 / 16 above, no better than
 the quote; it is used only with the check of the last note, and only where the

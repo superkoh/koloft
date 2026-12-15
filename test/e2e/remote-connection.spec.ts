@@ -2,7 +2,16 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, pretendWindowFocused, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  launchApp,
+  ownerWatchesTheWindow,
+  pendingAttention,
+  quitAndClose,
+  triggerRestart
+} from './helpers/app'
+import { TAB_IDS_KEPT_PER_TAB } from '../../src/main/tabIds'
 import {
   addRemoteWorkspace,
   breakConnection,
@@ -12,13 +21,15 @@ import {
   launchWithRemote,
   liveTmuxSessions,
   machineAgyCalls,
+  machineClaudeTranscript,
   machineCodexLog,
   machineHome,
-  machineMuseCalls,
   OTHER_AGENTS_ON_THE_MACHINE,
+  promptContextsOnTheMachine,
   REMOTE_WS_NAME,
   remoteDir,
   sshCommands,
+  tabScriptAttaches,
   tmuxClientsOf
 } from './helpers/remote'
 import {
@@ -30,6 +41,8 @@ import {
   killSession,
   listeningPortsOf,
   newSessionInWith,
+  openSessionTerminal,
+  panelTerm,
   processAlive,
   readCalls,
   runIn,
@@ -45,6 +58,7 @@ import {
 import { seedSettings, type E2EEnv } from './helpers/env'
 import { codexCalls } from './helpers/codex'
 import { portFreeOnTheMac } from './helpers/fixtureServer'
+import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const SEVERAL_FAILED_2S_HEARTBEATS_MS = 8000
@@ -79,9 +93,6 @@ function codexServersAliveThere(env: E2EEnv): string[] {
     )
   )
 }
-
-const attachesThere = (env: E2EEnv): number =>
-  sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+attach/.test(c)).length
 
 const busyTurn = (_env: E2EEnv, page: Page): Promise<void> =>
   runIn(page, centerTerm(page), TURN_LONGER_THAN_ONE_MIRROR_PULL)
@@ -130,13 +141,6 @@ const ON_THE_MACHINE: Record<
     runningThere: codexServersAliveThere,
     afterARestart: 'its thread resumed on one new app-server there, as the idle one ended at quit'
   },
-  Muse: {
-    longTurn: turnWithAReplyDelayedBy('fake-muse-delay'),
-    launches: (env) => machineMuseCalls(env).length,
-    launchesARestartAdds: 0,
-    runningThere: liveTmuxSessions,
-    afterARestart: 'attached to the same muse there, never a second one'
-  },
   Antigravity: {
     longTurn: turnWithAReplyDelayedBy('fake-agy-delay'),
     launches: (env) => machineAgyCalls(env).length,
@@ -149,8 +153,12 @@ const ON_THE_MACHINE: Record<
 const RUNS_A_COMMAND_IN_ITS_SESSION: Partial<Record<AgentName, (command: string) => string>> = {
   Claude: (command) => `/sh ${command}`,
   Codex: (command) => `/sh ${command}`,
-  Muse: (command) => `/sh ${command}`,
   Antigravity: (command) => `!${command}`
+}
+
+const AGENT_PID_IN_A_TMUX_ON_THE_MACHINE: Partial<Record<AgentName, (env: E2EEnv) => number>> = {
+  Claude: (env) => readCalls(env)[0].pid,
+  Antigravity: (env) => machineAgyCalls(env)[0].pid
 }
 
 const EVERY_AGENT_ON_THE_MACHINE: {
@@ -185,7 +193,8 @@ async function untilItCameBackOnTheMachine(
     await expect
       .poll(() => there.launches(env), { timeout: 60_000 })
       .toBe(launchesBeforeQuit + there.launchesARestartAdds)
-  else await expect.poll(() => attachesThere(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
+  else
+    await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
 }
 
 const remoteTabIds = (page: Page): Promise<string[]> =>
@@ -245,6 +254,27 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
     }
   })
 
+  test('reaching a machine removes the owner-asleep switch file an older Koloft left in its hook folder, and no other file there, so a session still running there is no longer told the owner sleeps', async ({
+    env
+  }) => {
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const hooks = path.join(machineHome(env), '.koloft', 'hook-sessions')
+      const left = path.join(hooks, 'owner-asleep')
+      const anotherTabsNotice = path.join(hooks, 'pty-other-1.notice')
+      fs.mkdirSync(hooks, { recursive: true })
+      fs.writeFileSync(left, '')
+      fs.writeFileSync(anotherTabsNotice, '')
+      await addRemoteWorkspace(page, env)
+      await expect
+        .poll(() => fs.existsSync(left), { timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS })
+        .toBe(false)
+      expect(fs.existsSync(anotherTabsNotice)).toBe(true)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('E-RW-08: after a Koloft restart the remote session that was open is attached again by itself — the same claude, never a second one — and its hooks still reach the attached tab', async ({
     env
   }) => {
@@ -275,11 +305,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
       })
 
-      await expect
-        .poll(() => sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+attach/.test(c)).length, {
-          timeout: 60_000
-        })
-        .toBeGreaterThanOrEqual(1)
+      await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
       await expect(row).toHaveClass(/\bactive\b/, { timeout: 30_000 })
       await expect(centerTerm(page2)).toBeVisible({ timeout: 30_000 })
       expect(processAlive(first.pid)).toBe(true)
@@ -292,6 +318,123 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
     } finally {
       await quitAndClose(app2)
+    }
+  })
+
+  // ADR-0028
+  test('after a Koloft restart takes a remote Claude tab back, a koloft session send to it from another tab is taken as sent by Koloft, never flagged as not sent by Koloft', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    seedSettings(env, { hintsOff: true })
+    const claude = EVERY_AGENT_ON_THE_MACHINE.find((a) => a.label === 'Claude')!
+    let id = ''
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      id = await startOnTheMachine(page, claude)
+      await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+    } finally {
+      await quitAndClose(app)
+    }
+
+    const app2 = await launchApp(env)
+    try {
+      const page2 = await app2.firstWindow()
+      await waitBooted(page2)
+      await untilItCameBackOnTheMachine(env, claude.label, 0)
+      await expect(wsRows(page2, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+        timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
+      })
+      await startSessionIn(page2, 'ws-a')
+      const sender = (await wsRows(page2, 'ws-a').first().getAttribute('data-tab-id'))!
+      await page2.evaluate(
+        ([t, l]) => window.api.terminal.write(t, l + '\r'),
+        [sender, `/koloft session send ${id} reached the tab taken back`]
+      )
+      const transcript = machineClaudeTranscript(env, id)
+      await expect
+        .poll(() => (fs.existsSync(transcript) ? fs.readFileSync(transcript, 'utf8') : ''), {
+          timeout: 90_000
+        })
+        .toContain('Peer said:')
+      expect(
+        promptContextsOnTheMachine(env, 'claude', id).filter((c) => c.includes(NOT_SENT_BY_KOLOFT))
+      ).toEqual([])
+    } finally {
+      await quitAndClose(app2)
+    }
+  })
+
+  // ADR-0028
+  test('a remote Claude tab restarted with ⇧⌘R and then taken back by enough Koloft restarts that its ids outgrow what the tab keeps still takes a koloft session send to it as sent by Koloft', async ({
+    env
+  }) => {
+    test.setTimeout(600_000)
+    seedSettings(env, { hintsOff: true })
+    const claude = EVERY_AGENT_ON_THE_MACHINE.find((a) => a.label === 'Claude')!
+    const tabStarts = (): number =>
+      sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+start/.test(c)).length
+    let id = ''
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      id = await startOnTheMachine(page, claude)
+      await triggerRestart(app)
+      await expect.poll(tabStarts, { timeout: 60_000 }).toBe(2)
+      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/\bst-waiting\b/, {
+        timeout: 60_000
+      })
+      await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+    } finally {
+      await quitAndClose(app)
+    }
+
+    for (let restart = 1; restart < TAB_IDS_KEPT_PER_TAB - 1; restart++) {
+      const attachesBefore = tabScriptAttaches(env)
+      const again = await launchApp(env)
+      try {
+        const p = await again.firstWindow()
+        await waitBooted(p)
+        await expect
+          .poll(() => tabScriptAttaches(env), { timeout: 60_000 })
+          .toBe(attachesBefore + 1)
+        await expect(wsRows(p, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+          timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
+        })
+        await p.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      } finally {
+        await quitAndClose(again)
+      }
+    }
+
+    const attachesBefore = tabScriptAttaches(env)
+    const last = await launchApp(env)
+    try {
+      const p = await last.firstWindow()
+      await waitBooted(p)
+      await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBe(attachesBefore + 1)
+      await expect(wsRows(p, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+        timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
+      })
+      expect(tabStarts()).toBe(2)
+      await startSessionIn(p, 'ws-a')
+      const sender = (await wsRows(p, 'ws-a').first().getAttribute('data-tab-id'))!
+      await p.evaluate(
+        ([t, l]) => window.api.terminal.write(t, l + '\r'),
+        [sender, `/koloft session send ${id} reached the tab restarted long ago`]
+      )
+      const transcript = machineClaudeTranscript(env, id)
+      await expect
+        .poll(() => (fs.existsSync(transcript) ? fs.readFileSync(transcript, 'utf8') : ''), {
+          timeout: 90_000
+        })
+        .toContain('Peer said:')
+      expect(
+        promptContextsOnTheMachine(env, 'claude', id).filter((c) => c.includes(NOT_SENT_BY_KOLOFT))
+      ).toEqual([])
+    } finally {
+      await quitAndClose(last)
     }
   })
 
@@ -390,7 +533,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
   for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
     const there = ON_THE_MACHINE[agent.label]
 
-    test(`a remote ${agent.label} session’s unread red dot survives a Koloft restart, stays when the row is clicked in a focused window, and goes once the session works again`, async ({
+    test(`the hollow ring of a remote ${agent.label} turn nobody saw survives a Koloft restart, goes out when the row is clicked in a focused window with the owner at the Mac, and its mark goes once the session works again`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -403,7 +546,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         await addRemoteWorkspace(page, env)
         id = await startOnTheMachine(page, agent)
         const row = wsRows(page, REMOTE_WS_NAME).first()
-        const unread = row.locator('.ws-tab-unread')
+        const unread = row.locator('.ws-tab-unread.just-done')
         await there.longTurn(env, page)
         await expect(row).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
         await expect(unread).toHaveCount(0)
@@ -425,13 +568,14 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
           timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
         })
         expect(await boundInTheRemoteRow(page2)).toBe(id)
-        await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+        await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
 
-        await pretendWindowFocused(app2)
+        await ownerWatchesTheWindow(app2, env)
         await switchToRow(page2, row)
-        await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
+        await expect(row.locator('.ws-tab-unread')).toHaveCount(0)
+        expect(await pendingAttention(page2)).toMatchObject([{ kind: 'turn-done', seen: true }])
         await there.longTurn(env, page2)
-        await expect(row.locator('.ws-tab-unread')).toHaveCount(0, { timeout: 60_000 })
+        await expect.poll(() => pendingAttention(page2), { timeout: 60_000 }).toEqual([])
       } finally {
         await quitAndClose(app2)
       }
@@ -517,6 +661,50 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
   }
 
   for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
+    const pidThere = AGENT_PID_IN_A_TMUX_ON_THE_MACHINE[agent.label]
+    if (!pidThere) continue
+
+    // PLATFORM§35
+    test(`a remote ${agent.label} tab taken back after a Koloft restart whose agent then dies says the agent's exit code and keeps its tab, as it would had Koloft never restarted`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      agent.install?.(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await addRemoteWorkspace(page, env)
+        await startOnTheMachine(page, agent)
+        await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      } finally {
+        await quitAndClose(app)
+      }
+
+      const app2 = await launchApp(env)
+      try {
+        const page2 = await app2.firstWindow()
+        await waitBooted(page2)
+        await untilItCameBackOnTheMachine(env, agent.label, 0)
+        const row = wsRows(page2, REMOTE_WS_NAME).first()
+        await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, {
+          timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
+        })
+        const tabId = (await row.getAttribute('data-tab-id'))!
+
+        killSession(pidThere(env), env)
+
+        await expect
+          .poll(() => terminalText(page2, tabId), { timeout: 30_000 })
+          .toContain('stopped with exit code 137')
+        await expect(row.locator('.ws-tab-sub')).toContainText('exited (code 137)')
+        expect(await remoteTabIds(page2)).toEqual([tabId])
+      } finally {
+        await quitAndClose(app2)
+      }
+    })
+  }
+
+  for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
     const typedToRun = RUNS_A_COMMAND_IN_ITS_SESSION[agent.label]
     if (!typedToRun) continue
 
@@ -582,6 +770,56 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
     })
   }
 
+  for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
+    // PLATFORM§67
+    test(`after a Koloft restart brings a remote ${agent.label} tab back, its listening ports still list the server started from its Workbench shell before the restart`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      agent.install?.(env)
+      seedSettings(env, { hintsOff: true })
+      const port = await portFreeOnTheMac()
+      const pids = path.join(machineHome(env), 'servers.pid')
+      let launchesBeforeQuit = 0
+      try {
+        const { app, page } = await launchWithRemote(env)
+        try {
+          await addRemoteWorkspace(page, env)
+          await startOnTheMachine(page, agent)
+          const [tab] = await remoteTabIds(page)
+          await openSessionTerminal(app, page)
+          await runIn(
+            page,
+            panelTerm(page),
+            `nohup python3 -m http.server ${port} --bind 127.0.0.1 --directory ${machineHome(env)} >/dev/null 2>&1 & echo $! >> ${pids}`
+          )
+          await expect.poll(() => listeningPortsOf(page, tab), { timeout: 60_000 }).toEqual([port])
+          await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+          launchesBeforeQuit = ON_THE_MACHINE[agent.label].launches(env)
+        } finally {
+          await quitAndClose(app)
+        }
+
+        const app2 = await launchApp(env)
+        try {
+          const page2 = await app2.firstWindow()
+          await waitBooted(page2)
+          await untilItCameBackOnTheMachine(env, agent.label, launchesBeforeQuit)
+          await expect(wsRows(page2, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
+            timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
+          })
+          const [tab] = await remoteTabIds(page2)
+          await expect.poll(() => listeningPortsOf(page2, tab), { timeout: 60_000 }).toEqual([port])
+        } finally {
+          await quitAndClose(app2)
+        }
+      } finally {
+        for (const pid of fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split('\n') : [])
+          if (pid) killSession(Number(pid), env)
+      }
+    })
+  }
+
   test('E-RW-16: /exit after an attach drops the row from the working set', async ({ env }) => {
     test.setTimeout(300_000)
     const { app, page } = await launchWithRemote(env)
@@ -606,11 +844,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await expect(row).toBeVisible({ timeout: 30_000 })
       await expect(row).not.toHaveClass(/\bcold\b/, { timeout: 60_000 })
       await row.click()
-      await expect
-        .poll(() => sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+attach/.test(c)).length, {
-          timeout: 60_000
-        })
-        .toBeGreaterThanOrEqual(1)
+      await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
       await expect(centerTerm(page2)).toBeVisible({ timeout: 30_000 })
       await page2.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
 

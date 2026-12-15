@@ -1,6 +1,7 @@
 import * as pty from 'node-pty'
 import { EventEmitter } from 'events'
 import { spawn } from 'child_process'
+import { randomInt } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -8,8 +9,11 @@ import type { ScreenSize, TabKind } from '@shared/types'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { shq } from '@shared/shellQuote'
 import { formatRemoteKey } from '@shared/remoteKey'
+import { misleadsWhatStartsInsideAnAgentsSession } from '@core/agent/registry'
 import { aboveItsTools } from './agentLift'
+import { OWNING_TAB_ENV } from './owningTabEnv'
 import { OscCwdParser } from './oscCwd'
+import { passOf, TAB_PASS_ENV } from './tabPass'
 import { userShell } from './userShell'
 import {
   onlyTheTerminalsOwnAnswers,
@@ -17,7 +21,7 @@ import {
   typeKeys,
   typedPieces,
   withoutMouseAndFocusReports
-} from './typeKeys'
+} from '@core/typeKeys'
 
 export interface PtyHandle {
   id: string
@@ -41,10 +45,12 @@ interface CreateArgs {
   argv?: string[]
   aboveItsTools?: boolean
   processEnv?: NodeJS.ProcessEnv
+  envSetForThisTab?: Record<string, string>
   koloftShim: false | { hookSettings(tabId: string): string | undefined }
   finishEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
   kind: TabKind
   cwd: string
+  shownCwd?: string
   cols?: number
   rows?: number
   setupCommand?: string
@@ -60,12 +66,12 @@ interface CreateArgs {
   extraEnv?: {
     KOLOFT_FIRST_PROMPT?: string
     KOLOFT_SESSION_NAME?: string
+    KOLOFT_PICTURE_FOLDER?: string
     KOLOFT_AGENT_PLUGIN?: string
     KOLOFT_AGENT_PROMPT?: string
+    KOLOFT_OWNER_TEXT?: string
     KOLOFT_DOCS_PLUGIN?: string
     KOLOFT_PORT_OFFSET?: string
-    CLAUDE_CODE_FORCE_SYNC_OUTPUT?: string
-    CLAUDE_CODE_DECSTBM?: string
   }
 }
 
@@ -107,7 +113,7 @@ const SIGNAL_LENGTH_LESS_ONE = '\x1b[?2004h'.length - 1
 // PLATFORM§2
 const LONGEST_LINE_A_BUSY_TTY_KEEPS = 1023
 const CTRL_C = '\x03'
-// PLATFORM§2 PLATFORM§35 CC§12 CODEX§25 MUSE§11 AGY§27
+// PLATFORM§2 PLATFORM§35 CC§12 CODEX§25 AGY§27
 const BRACKETED_PASTE_SWITCH = /\x1b\[\?2004([hl])/g
 // CC§12 CC§18
 const A_KEY_SENT_ON_ITS_OWN = /(\x1b\[200~[\s\S]*?\x1b\[201~|(?<!\x1b)\r)/
@@ -119,7 +125,7 @@ interface LinesToType {
   programReads(): Promise<void>
 }
 
-// PLATFORM§2 CC§12 CODEX§25 MUSE§11
+// PLATFORM§2 CC§12 CODEX§25
 function typeOnceTheShellReads(write: (text: string) => void, text: string): LinesToType {
   if (text === '') return { shellSaid: () => {}, held: () => false, programReads: async () => {} }
   let tail = ''
@@ -179,6 +185,13 @@ export function foregroundName(reported: unknown): string | null {
   return name === '' ? null : name
 }
 
+const RUN_PART_LENGTH = 4
+
+const randomRunPart = (): string =>
+  randomInt(36 ** RUN_PART_LENGTH)
+    .toString(36)
+    .padStart(RUN_PART_LENGTH, '0')
+
 export class PtyManager extends EventEmitter {
   shimDir?: string
   regDir?: string
@@ -192,9 +205,11 @@ export class PtyManager extends EventEmitter {
   private running = new Set<pty.IPty>()
   private readyWaiters = new Map<string, Set<() => void>>()
   private typing = new Map<string, Promise<void>>()
+  private timesReached = new WeakMap<PtyHandle, number>()
+  private reachedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private counter = 0
-  private instanceTag = process.pid.toString(36)
+  private instanceTag = `${process.pid.toString(36)}-${randomRunPart()}`
 
   nextId(): string {
     return `pty-${this.instanceTag}-${++this.counter}`
@@ -222,30 +237,31 @@ export class PtyManager extends EventEmitter {
     ) {
       env.LANG = 'en_US.UTF-8'
     }
-    // CC§9 PLATFORM§2
+    // PLATFORM§2
     for (const key of Object.keys(env)) {
       if (
-        key.startsWith('CLAUDE_CODE_') ||
-        key === 'CLAUDECODE' ||
-        key === 'CLAUDE_EFFORT' ||
-        key === 'CLAUDE_JOB_DIR' ||
-        key === 'CLAUDE_PID' ||
-        key === 'AI_AGENT' ||
+        misleadsWhatStartsInsideAnAgentsSession(key) ||
+        key === 'KOLOFT_NOTICE' ||
         key === 'TERM_SESSION_ID' ||
         key === 'KOLOFT_UTIL' ||
         key === 'KOLOFT_AUX' ||
         key === 'KOLOFT_AUX_TITLE' ||
         key === 'KOLOFT_SESSION_DIR' ||
         key === 'KOLOFT_OPEN_DIR' ||
+        key === 'KOLOFT_PICK_DIR' ||
         key === 'KOLOFT_HOOK_SETTINGS' ||
         key === 'KOLOFT_FIRST_PROMPT' ||
         key === 'KOLOFT_SESSION_NAME' ||
+        key === 'KOLOFT_PICTURE_FOLDER' ||
         key === 'KOLOFT_CDP_DIR' ||
         key === 'KOLOFT_AGENT_DIR' ||
         key === 'KOLOFT_AGENT_PLUGIN' ||
         key === 'KOLOFT_AGENT_PROMPT' ||
+        key === 'KOLOFT_OWNER_TEXT' ||
         key === 'KOLOFT_DOCS_PLUGIN' ||
         key === 'KOLOFT_PORT_OFFSET' ||
+        key === 'KOLOFT_SHELL_WROTE' ||
+        key === OWNING_TAB_ENV ||
         key === 'ANT_ACCOUNT' ||
         (BROWSER_TAB_ENV as readonly string[]).includes(key)
       ) {
@@ -253,6 +269,8 @@ export class PtyManager extends EventEmitter {
       }
     }
     if (args.util) env.KOLOFT_UTIL = '1'
+    if (args.util && args.ownerTabId && this.ptys.has(args.ownerTabId))
+      env[OWNING_TAB_ENV] = args.ownerTabId
     if (this.regDir && !args.util) env.KOLOFT_SESSION_DIR = this.regDir
     if (this.openDir) env.KOLOFT_OPEN_DIR = this.openDir
     if (this.pickDir) env.KOLOFT_PICK_DIR = this.pickDir
@@ -260,6 +278,7 @@ export class PtyManager extends EventEmitter {
     if (this.agentDir && args.koloftShim) env.KOLOFT_AGENT_DIR = this.agentDir
     if (process.env.KOLOFT_TEST_BACKGROUND !== '1') delete env.KOLOFT_KEYCHAIN_FILE
     env.KOLOFT_PID = String(process.pid)
+    env[TAB_PASS_ENV] = passOf(id)
     const hookSettings =
       args.util || !args.koloftShim ? undefined : args.koloftShim.hookSettings(id)
     if (hookSettings) env.KOLOFT_HOOK_SETTINGS = hookSettings
@@ -269,17 +288,18 @@ export class PtyManager extends EventEmitter {
       for (const k of [
         'KOLOFT_FIRST_PROMPT',
         'KOLOFT_SESSION_NAME',
+        'KOLOFT_PICTURE_FOLDER',
         'KOLOFT_AGENT_PLUGIN',
         'KOLOFT_AGENT_PROMPT',
+        'KOLOFT_OWNER_TEXT',
         'KOLOFT_DOCS_PLUGIN',
-        'KOLOFT_PORT_OFFSET',
-        'CLAUDE_CODE_FORCE_SYNC_OUTPUT',
-        'CLAUDE_CODE_DECSTBM'
+        'KOLOFT_PORT_OFFSET'
       ] as const) {
         const v = args.extraEnv[k]
         if (v !== undefined) env[k] = v
       }
     }
+    if (args.envSetForThisTab) Object.assign(env, args.envSetForThisTab)
 
     if (args.finishEnv) {
       env = Object.fromEntries(
@@ -305,7 +325,7 @@ export class PtyManager extends EventEmitter {
       id,
       proc,
       kind: args.kind,
-      cwd: args.cwd,
+      cwd: args.shownCwd ?? args.cwd,
       alive: true,
       util: args.util === true,
       resumeSessionId: args.resumeSessionId,
@@ -320,8 +340,6 @@ export class PtyManager extends EventEmitter {
 
     let titlePoll: ReturnType<typeof setInterval> | undefined
 
-    const launchCommand =
-      typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
       if (Buffer.byteLength(command) <= LONGEST_LINE_A_BUSY_TTY_KEEPS) return command
@@ -330,17 +348,24 @@ export class PtyManager extends EventEmitter {
       sourcedFiles.push(file)
       return `. ${shq(file)}`
     }
-    const lines = typeOnceTheShellReads(
-      (text) => {
-        try {
-          proc.write(text)
-        } catch {}
-      },
-      [args.setupCommand, launchCommand]
+    let toType: string
+    try {
+      const launchCommand =
+        typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+      toType = [args.setupCommand, launchCommand]
         .filter((command): command is string => !!command)
         .map((command) => shortEnoughToType(command) + '\r')
         .join('')
-    )
+    } catch (err) {
+      this.kill(id)
+      for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
+      throw err
+    }
+    const lines = typeOnceTheShellReads((text) => {
+      try {
+        proc.write(text)
+      } catch {}
+    }, toType)
     this.linesToType.set(handle, lines)
 
     const followsThisMac = args.util && !args.utilMachine
@@ -418,7 +443,28 @@ export class PtyManager extends EventEmitter {
   }
 
   type(id: string, keys: string[], stillWanted?: () => boolean): Promise<boolean> {
-    return this.exclusive(id, () => typeKeys((data) => this.write(id, data), keys, stillWanted))
+    const typeOne = (data: string): void => {
+      this.koloftReached(id)
+      this.write(id, data)
+    }
+    return this.exclusive(id, () => typeKeys(typeOne, keys, stillWanted))
+  }
+
+  koloftReached(id: string): void {
+    const handle = this.ptys.get(id)
+    if (!handle) return
+    this.timesReached.set(handle, this.timesKoloftReached(id) + 1)
+    this.reachedAt.set(handle, Date.now())
+  }
+
+  koloftReachedAt(id: string): number | undefined {
+    const handle = this.ptys.get(id)
+    return handle && this.reachedAt.get(handle)
+  }
+
+  timesKoloftReached(id: string): number {
+    const handle = this.ptys.get(id)
+    return (handle && this.timesReached.get(handle)) ?? 0
   }
 
   async paste(id: string, text: string, typedAfter = ''): Promise<void> {
@@ -528,10 +574,6 @@ export class PtyManager extends EventEmitter {
   // PLATFORM§41
   killWhatOutlivesTheQuit(): void {
     killLaterIfStillOurs([...this.running].map((proc) => proc.pid))
-  }
-
-  killUtilOrphans(): void {
-    for (const h of this.list()) if (h.util) this.kill(h.id)
   }
 
   reapDead(): void {

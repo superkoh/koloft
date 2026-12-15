@@ -1,0 +1,17 @@
+- dialog "Welcome to Koloft":
+  - banner:
+    - button "Skip setup esc"
+  - main:
+    - text: Signed in · Claude
+    - heading "One sign-in. Koloft does the rest." [level=1]
+    - paragraph: Your Mac’s logins stay untouched.
+    - tablist:
+      - tab "Claude Code last used" [selected]:
+        - text: Claude Code
+        - emphasis: last used
+      - tab "Codex"
+      - tab "Antigravity CLI"
+    - img
+    - text: "Signed in to Claude Add more in Settings ▸ Accounts: each new session then takes the one with the most left."
+  - contentinfo:
+    - button "Continue ↩"

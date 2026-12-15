@@ -7,6 +7,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@shared': resolve(__dirname, 'src/shared'),
+      '@core': resolve(__dirname, 'src/core'),
+      '@plugins': resolve(__dirname, 'src/plugins'),
+      '@agents': resolve(__dirname, 'src/agents'),
+      '@renderer': resolve(__dirname, 'src/renderer/src'),
       // PLATFORM§21
       '@xterm/headless': resolve(
         __dirname,
@@ -17,6 +21,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/unit/**/*.test.{ts,tsx}'],
+    setupFiles: ['test/unit/setup/pollingFsWatch.ts'],
     execArgv: ['--experimental-sqlite'],
     // PLATFORM§65
     env: { ELECTRON_OVERRIDE_DIST_PATH: resolve(__dirname, 'test/unit/no-electron-binary') },

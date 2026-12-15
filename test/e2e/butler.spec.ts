@@ -11,10 +11,9 @@ import {
 } from './helpers/app'
 import {
   E2E_CLAUDE_ACCOUNT,
+  agySessionCalls,
   installAgy,
   installCodex,
-  installMuse,
-  museCalls,
   seedSettings,
   type E2EEnv
 } from './helpers/env'
@@ -26,6 +25,7 @@ import {
   discordOnDisk,
   closeMenu,
   FAKE_CODEX_SESSION_TITLE,
+  landsOnTheWorkspaceRow,
   menuItemTexts,
   newSessionInWith,
   notesIsland,
@@ -47,10 +47,11 @@ import {
   waitForAllCalls,
   waitForCalls,
   waitStartupTurnOver,
-  wsRows
+  wsRows,
+  picksFor
 } from './helpers/p1'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { openSettings } from './helpers/extensions'
+import { closeSettings, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
   killFakeRemote,
@@ -59,7 +60,7 @@ import {
   remoteDir,
   seedRemoteWorkspace
 } from './helpers/remote'
-import { GLOBAL_SCOPE } from '../../src/shared/conductors'
+import { GLOBAL_SCOPE } from '../../src/shared/scope'
 
 test.setTimeout(120_000)
 
@@ -203,11 +204,40 @@ function peerLines(env: E2EEnv): string {
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''
 }
 
+function codexLaunchDirs(env: E2EEnv): string[] {
+  const f = path.join(env.home, 'fake-codex-calls.jsonl')
+  if (!fs.existsSync(f)) return []
+  return fs
+    .readFileSync(f, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { cwd: string }).cwd)
+}
+
+const HELPER_KINDS = [
+  {
+    named: 'a Claude Code',
+    backend: 'claude',
+    install: (): void => {},
+    launchedIn: (env: E2EEnv): string[] =>
+      readAllCalls(env)
+        .slice(1)
+        .map((c) => c.cwd)
+  },
+  { named: 'a Codex', backend: 'codex', install: installCodex, launchedIn: codexLaunchDirs },
+  {
+    named: 'an Antigravity',
+    backend: 'agy',
+    install: installAgy,
+    launchedIn: (env: E2EEnv): string[] => agySessionCalls(env).map((c) => c.cwd)
+  }
+] as const
+
 const AGY_EVERYWHERE = {
   assist: { backend: 'agy' },
   sessionMethods: {
     defaultBackend: 'agy',
-    enabled: { claude: true, codex: true, muse: true, agy: true }
+    enabled: { claude: true, codex: true, agy: true }
   }
 }
 
@@ -328,7 +358,11 @@ test.describe('The butler: one global session at the top of the sessions list, k
       await openButler(page)
       const tabId = await butlerTabId(page, env)
       await page.evaluate(
-        (id) => window.api.terminal.write(id, '/koloft session new -- look into the logs\r'),
+        (id) =>
+          window.api.terminal.write(
+            id,
+            '/koloft session new --model sonnet --effort low -- look into the logs\r'
+          ),
         tabId
       )
       const [, helper] = await waitForAllCalls(env, 2, 60_000)
@@ -346,6 +380,33 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
+  for (const helper of HELPER_KINDS) {
+    test(`${helper.named} helper in the butler’s folder whose tab is closed shows as closed under the butler row, though that folder is no pinned workspace`, async ({
+      env
+    }) => {
+      helper.install(env)
+      const { app, page, close } = await launched(env)
+      try {
+        await openButler(page)
+        const start = {
+          tabId: await butlerTabId(page, env),
+          line: `/koloft session new ${picksFor(helper.backend)} --backend ${helper.backend} -- look into the logs\r`
+        }
+        await page.evaluate(({ tabId, line }) => window.api.terminal.write(tabId, line), start)
+        const helperRow = butlerHelperRows(page)
+        await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        expect(helper.launchedIn(env).map((dir) => fs.realpathSync(dir))).toEqual([
+          fs.realpathSync(butlerFolder(env))
+        ])
+        await switchToRow(page, helperRow)
+        await sendShortcut(app, 'shortcut:close-tab')
+        await expect(helperRow).toHaveClass(/\bcold\b/)
+      } finally {
+        await close()
+      }
+    })
+  }
+
   test('a to-do helper in the butler’s folder ends the way the to-do method says: it reports to the butler, then koloft session close takes its tab and row away for good', async ({
     env
   }) => {
@@ -357,7 +418,11 @@ test.describe('The butler: one global session at the top of the sessions list, k
         (s) => s.tabId === tabId
       )!
       await page.evaluate(
-        (id) => window.api.terminal.write(id, '/koloft session new -- sort out the to-dos\r'),
+        (id) =>
+          window.api.terminal.write(
+            id,
+            '/koloft session new --model sonnet --effort low -- sort out the to-dos\r'
+          ),
         tabId
       )
       const helperRow = butlerHelperRows(page)
@@ -487,31 +552,6 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  // ADR-0029 MUSE§12
-  test('a Muse butler is told its role when its session starts, runs in its own folder with the owner’s skip-permissions setting like any tab, and its session stays out of the workspace rows', async ({
-    env
-  }) => {
-    installMuse(env)
-    const { page, close } = await launched(env, { assist: { backend: 'muse' } })
-    try {
-      await openButler(page)
-      await expect.poll(() => butlerSessionOnDisk(env)?.sessionIds.length).toBe(1)
-      const [call] = museCalls(env)
-      expect(call.cwd).toBe(butlerFolder(env))
-      expect(call.argv).toEqual(['--permission-profile', ':unrestricted'])
-      const tabId = await butlerTabId(page, env)
-      await page.evaluate((id) => window.api.terminal.write(id, 'hello\r'), tabId)
-      const toldFile = path.join(env.home, 'fake-muse-told.jsonl')
-      await expect.poll(() => fs.existsSync(toldFile), { timeout: 30_000 }).toBe(true)
-      expect(fs.readFileSync(toldFile, 'utf8')).toContain(BUTLER_ROLE_OPENS)
-      expect(readAllCalls(env)).toEqual([])
-      await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
-      await expect(wsRows(page, 'ws-a')).toHaveCount(0)
-    } finally {
-      await close()
-    }
-  })
-
   // AGY§8
   test('an Antigravity butler opened from the sidebar with nothing to say stays open past the start deadline, and its first message binds it', async ({
     env
@@ -588,6 +628,33 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
+  // AGY§21
+  test('an Antigravity butler set to Gemini 4 Carbon starts on Neon when the account has no Carbon, and says so under its name', async ({
+    env
+  }) => {
+    installAgy(env)
+    const { page, close } = await launched(env, {
+      assist: {
+        backend: 'agy',
+        rows: { butler: { backend: 'agy', model: 'gemini-4-carbon', effort: 'high' } }
+      }
+    })
+    try {
+      await butlerRow(page).click()
+      await expect(
+        page.locator('.toast-msg', {
+          hasText: 'Alfred: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
+        })
+      ).toBeVisible({ timeout: 60_000 })
+      await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
+      const { argv } = agySessionCalls(env)[0]
+      expect(argv[argv.indexOf('--model') + 1]).toBe('gemini-4-neon')
+      expect(argv[argv.indexOf('--effort') + 1]).toBe('high')
+    } finally {
+      await close()
+    }
+  })
+
   // AGY§5 AGY§8
   test('an Antigravity butler opened from the sidebar that is stuck on a setup screen is closed at the start deadline as "did not start", with nothing said to it', async ({
     env
@@ -651,7 +718,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('the butler closes an ended Claude session and an ended Codex session for good, and is refused an ended session on another machine, which stays listed', async ({
+  test('the butler closes an ended Claude session, an ended Codex session and an ended session on another machine for good', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -684,9 +751,9 @@ test.describe('The butler: one global session at the top of the sessions list, k
       await expect(wsRows(page, 'ws-b')).toHaveCount(0)
 
       expect(await koloftSays(page, "session close 'Yesterday on the build machine'")).toContain(
-        'runs on another machine'
+        'Closing "Yesterday on the build machine" now'
       )
-      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0)
     } finally {
       await close()
       killFakeRemote(env)
@@ -778,9 +845,12 @@ test.describe('The butler: one global session at the top of the sessions list, k
     try {
       await startSessionIn(page, 'ws-a')
       await openButler(page)
-      expect(await koloftSays(page, 'session new --workspace ws-b -- "Check the docs."')).toContain(
-        'Started'
-      )
+      expect(
+        await koloftSays(
+          page,
+          `session new ${picksFor('claude')} --workspace ws-b -- "Check the docs."`
+        )
+      ).toContain('Started')
       await expect(wsRows(page, 'ws-b')).toHaveCount(1, { timeout: 30_000 })
       const mark = '.ws-tab-sub .session-backend-icon[title="started by Alfred"]'
       await expect(wsRows(page, 'ws-b').locator(mark)).toHaveCount(1, { timeout: 30_000 })
@@ -822,7 +892,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
 
       const started = await koloftRun(
         page,
-        'session new --workspace ws-b --backend codex -- "Check the docs."'
+        `session new ${picksFor('codex')} --workspace ws-b --backend codex -- "Check the docs."`
       )
       expect(started.exit).toBe(0)
       await expect
@@ -855,7 +925,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
     }
   })
 
-  test('closing an ordinary session’s tab lands on the butler, opening it when it was not open; closing the butler’s own tab does not open it again', async ({
+  test('closing an ordinary session’s tab selects its workspace row and leaves a closed butler closed; closing the butler’s own tab while a session is open does not open it again', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -865,16 +935,14 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await waitStartupTurnOver(page, 'ws-a')
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(wsRows(page, 'ws-a')).toHaveClass(/cold/)
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
-      await expect.poll(() => butlerCalls(env).length).toBe(1)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
+      expect(butlerCalls(env)).toHaveLength(0)
 
       await startSessionIn(page, 'ws-b')
-      await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-      await waitStartupTurnOver(page, 'ws-b')
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(wsRows(page, 'ws-b')).toHaveClass(/cold/)
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/)
-
+      await butlerRow(page).click()
+      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
+      await expect.poll(() => butlerCalls(env).length).toBe(1)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
       await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
@@ -885,7 +953,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
     }
   })
 
-  test('a watched session that ends by itself lands on the butler too; one that ends while the owner watches another leaves the screen where it is', async ({
+  test('a watched session that ends by itself selects its workspace row too; one that ends while the owner watches another leaves the screen where it is', async ({
     env
   }) => {
     const { page, close } = await launched(env)
@@ -893,7 +961,8 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await startSessionIn(page, 'ws-a')
       await runIn(page, centerTerm(page), '/exit')
       await expect(wsRows(page, 'ws-a')).toHaveCount(0, { timeout: 30_000 })
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      expect(butlerCalls(env)).toHaveLength(0)
 
       const before = readAllCalls(env).length
       await startSessionIn(page, 'ws-a')
@@ -907,6 +976,42 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
       await expect(wsRows(page, 'ws-b')).toHaveClass(/\bactive\b/)
       await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
+    } finally {
+      await close()
+    }
+  })
+})
+
+test.describe('The butler row while Discord is switched in Settings ▸ Plugins', () => {
+  async function switchDiscord(page: Page, on: boolean): Promise<void> {
+    await openSettings(page)
+    await page.locator('.set-ni', { hasText: 'Plugins' }).click()
+    await page.getByRole('switch', { name: 'Discord', exact: true }).setChecked(on)
+    await closeSettings(page)
+  }
+
+  test('turning Discord off while the butler row shows takes its channel line and its Discord menu entries away, and turning it on brings them back, the row working all along', async ({
+    env
+  }) => {
+    const { page, close } = await launched(env, {
+      discord: { channel: { guildId: '111', channelId: '222', name: CHANNEL_A } }
+    })
+    try {
+      const where = butlerRow(page).locator('.ws-tab-sub')
+      await expect(where).toHaveText(`#${CHANNEL_A}`)
+      const plainMenu = ['Open↩', 'Rename…', 'Start a fresh conversation']
+      await switchDiscord(page, false)
+      await expect(where).toHaveText('')
+      expect(await butlerMenu(page)).toEqual(plainMenu)
+      await expect(page.locator('.menu .sep')).toHaveCount(0)
+      await closeMenu(page)
+      await switchDiscord(page, true)
+      await expect(where).toHaveText(`#${CHANNEL_A}`)
+      expect(await butlerMenu(page)).toEqual([
+        ...plainMenu,
+        'Change Discord channel…',
+        'Unbind Discord'
+      ])
     } finally {
       await close()
     }
@@ -961,7 +1066,7 @@ test.describe('The butler without Discord: talked to from the sidebar, the butle
       assist: { backend: 'claude' },
       sessionMethods: {
         defaultBackend: 'claude',
-        enabled: { claude: true, codex: true, muse: true, agy: true }
+        enabled: { claude: true, codex: true, agy: true }
       }
     })
     const toggleClaudeAccount = (on: boolean): Promise<unknown> =>
@@ -976,7 +1081,7 @@ test.describe('The butler without Discord: talked to from the sidebar, the butle
       const line = (await why.textContent()) ?? ''
       const inFull = (await why.getAttribute('title')) ?? ''
       expect(inFull).toContain(line)
-      for (const other of ['Codex', 'Muse', 'Antigravity']) expect(inFull).toContain(other)
+      for (const other of ['Codex', 'Antigravity']) expect(inFull).toContain(other)
 
       await butlerRow(page).locator('.ws-tab-main').click()
       await expect(page.locator('.toast-msg')).toContainText(line)

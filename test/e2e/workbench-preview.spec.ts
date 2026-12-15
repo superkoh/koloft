@@ -6,6 +6,7 @@ import { installAgentFor, installCodex, seedSettings, type E2EEnv } from './help
 import {
   addRemoteWorkspace,
   agyReady,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   launchWithRemote,
   machineHome,
@@ -91,7 +92,7 @@ function recordedTermFrames(page: Page): Promise<string[]> {
 
 const WRITTEN_DOC = 'plan.md'
 
-const OTHER_AGENTS: OtherAgentName[] = ['Codex', 'Muse', 'Antigravity']
+const OTHER_AGENTS: OtherAgentName[] = ['Codex', 'Antigravity']
 
 const A_TURN_THAT_ENDS_BEFORE_ITS_WRITE_ARRIVES_GOES_UNJUDGED_MS = 15_000
 const VERDICT_POLL_MS = 250
@@ -136,7 +137,6 @@ async function launchCollapsed(env: E2EEnv) {
 const BINDS_LATE_FILE: Record<AgentName, string> = {
   Claude: 'fake-claude-delay',
   Codex: 'fake-codex-delay',
-  Muse: 'fake-muse-bind-delay',
   Antigravity: 'fake-agy-open-ms'
 }
 
@@ -174,7 +174,12 @@ async function startBound(page: Page, wsName: string, agent: AgentName): Promise
   if (agent === 'Antigravity') {
     await agyReady(page)
     await runIn(page, centerTerm(page), 'first words')
-    await agyConversationOnceFirstTurnEnded(page)
+    const { tabId } = await agyConversationOnceFirstTurnEnded(page)
+    await itsFirstTurnHasEndedOnItsRow(page, tabId)
+    await expect(page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)).toHaveClass(
+      /\bst-waiting\b/,
+      { timeout: 60_000 }
+    )
   }
   await waitPanelAttached(page)
   await expect(page.locator('.ws .ws-tab.st-pending')).toHaveCount(0, { timeout: 60_000 })

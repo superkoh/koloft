@@ -1,0 +1,81 @@
+import { app } from 'electron'
+import fs from 'fs'
+import path from 'path'
+import type { SentNote } from '@core/agent/sessionBackends'
+import { openingsKoloftMustHaveSent } from '@core/hookMoments'
+import { sentIdsFile, sentWordsFile, sentWordsLine } from '../../../main/hookFiles'
+
+export interface HookDirs {
+  hookDir: string
+  settingsDir: string
+  regDir: string
+}
+
+export function pruneStale(dir: string, maxAgeMs = 12 * 60 * 60 * 1000, everyEntry = false): void {
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return
+  }
+  const now = Date.now()
+  for (const name of names) {
+    if (!everyEntry && !name.endsWith('.json') && !name.endsWith('.jsonl')) continue
+    const full = path.join(dir, name)
+    try {
+      if (now - fs.statSync(full).mtimeMs > maxAgeMs)
+        fs.rmSync(full, { recursive: everyEntry, force: true })
+    } catch {}
+  }
+}
+
+const TAB_MARKER =
+  /^(.+)\.(answerable|conductor|said|said\.task-first|typed|discord-ids|discord-said|allow|notice(\.\w+)*)$/
+
+// ADR-0004
+function pruneMarkersOfDeadTabs(regDir: string, peerOwnsTab: (tabId: string) => boolean): void {
+  let names: string[]
+  try {
+    names = fs.readdirSync(regDir)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const tabId = TAB_MARKER.exec(name)?.[1]
+    if (tabId && !peerOwnsTab(tabId)) fs.rmSync(path.join(regDir, name), { force: true })
+  }
+}
+
+export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
+  const base = app.getPath('userData')
+  const hookDir = path.join(base, 'hooks')
+  const settingsDir = path.join(hookDir, 'settings')
+  const regDir = path.join(base, 'hook-sessions')
+
+  fs.mkdirSync(settingsDir, { recursive: true })
+  fs.mkdirSync(regDir, { recursive: true })
+  pruneStale(regDir)
+  pruneStale(settingsDir)
+  pruneMarkersOfDeadTabs(regDir, peerOwnsTab)
+
+  return { hookDir, settingsDir, regDir }
+}
+
+// ADR-0028
+export function opensAsOnlyKoloftSends(text: string): boolean {
+  return openingsKoloftMustHaveSent().some((o) => text.startsWith(o))
+}
+
+export function noteSent(regDir: string, tabId: string, note: SentNote): void {
+  if ('id' in note) fs.appendFileSync(sentIdsFile(regDir, tabId), `${note.id}\n`)
+  else fs.appendFileSync(sentWordsFile(regDir, tabId), sentWordsLine(note.words))
+}
+
+export function forgetAssistMarkers(regDir: string, tabId: string): void {
+  for (const file of [
+    sentIdsFile(regDir, tabId),
+    sentWordsFile(regDir, tabId),
+    path.join(regDir, `${tabId}.typed`)
+  ])
+    fs.rmSync(file, { force: true })
+}

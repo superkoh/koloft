@@ -8,8 +8,6 @@ import {
   installAgy,
   installCodex,
   installFakeGh,
-  installMuse,
-  museCalls,
   setGithubFixture,
   type E2EEnv
 } from './helpers/env'
@@ -26,20 +24,22 @@ import {
   terminalText,
   waitBooted,
   waitForAllCalls,
+  wsMenuTexts,
   wsRows,
   type ClaudeCall
 } from './helpers/p1'
 import { answerFileDialog } from './helpers/workbench'
 import { setupGitFixture } from './helpers/gitFixture'
-import { BACKEND_LABEL, messagingOf } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
+import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
   installFakeRemote,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   machineAgyCalls,
   machineCodexLog,
   machineHome,
-  machineMuseCalls,
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_HOST,
   REMOTE_WS_NAME,
@@ -77,6 +77,19 @@ async function ask(app: ElectronApplication, page: Page, text: string): Promise<
   await askBox(page).fill(text)
 }
 
+async function askAtTheRemoteWorkspace(
+  app: ElectronApplication,
+  page: Page,
+  words: string
+): Promise<void> {
+  await ask(app, page, `@${REMOTE_HOST}`)
+  const suggested = palette(page).getByRole('group', { name: 'Workspaces' })
+  await expect(suggested.locator('.cb-row')).toHaveCount(1)
+  await page.keyboard.press('Tab')
+  await expect(askBox(page)).toHaveValue(new RegExp(`^@${REMOTE_HOST}:\\S+ $`))
+  await page.keyboard.type(words)
+}
+
 function textAfterDashes(call: ClaudeCall): string {
   return call.argv[call.argv.indexOf('--') + 1] ?? ''
 }
@@ -103,7 +116,7 @@ function codexWireText(env: E2EEnv): string {
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''
 }
 
-function savedOwnerWords(env: E2EEnv, backend: 'claude' | 'codex' | 'muse'): string {
+function savedOwnerWords(env: E2EEnv, backend: 'claude' | 'codex'): string {
   const claude = backend === 'claude'
   const root = path.join(env.userData, claude ? 'hook-sessions' : `${backend}-open`)
   if (!fs.existsSync(root)) return ''
@@ -118,8 +131,8 @@ function savedOwnerWords(env: E2EEnv, backend: 'claude' | 'codex' | 'muse'): str
     .join('\n')
 }
 
-function agyTitlesSet(env: E2EEnv): unknown[] {
-  const file = path.join(env.home, 'fake-agy-api.jsonl')
+function agyTitlesSet(env: E2EEnv, home = env.home): unknown[] {
+  const file = path.join(home, 'fake-agy-api.jsonl')
   if (!fs.existsSync(file)) return []
   return fs
     .readFileSync(file, 'utf8')
@@ -151,7 +164,7 @@ async function makeDefaultAgent(page: Page, backend: BackendId): Promise<void> {
       window.api.settings.set({
         sessionMethods: {
           defaultBackend: b,
-          enabled: { claude: true, codex: true, muse: true, agy: true }
+          enabled: { claude: true, codex: true, agy: true }
         }
       }),
     backend
@@ -183,7 +196,7 @@ interface AgentStart {
 }
 
 const OTHER_AGENTS_HERE: ({
-  backend: 'codex' | 'muse' | 'agy'
+  backend: 'codex' | 'agy'
   install: (env: E2EEnv) => void
 } & AgentStart)[] = [
   {
@@ -194,7 +207,6 @@ const OTHER_AGENTS_HERE: ({
     titleSentToTheAgent: (env) =>
       codexNamesSet(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
   },
-  { backend: 'muse', install: installMuse, launches: museCalls, firstPrompt: lastArgument },
   {
     backend: 'agy',
     install: installAgy,
@@ -204,6 +216,15 @@ const OTHER_AGENTS_HERE: ({
   }
 ]
 
+function worktreeItStartedIn(workspace: string, call: Launch): string | undefined {
+  const root = fs.realpathSync(workspace)
+  const ranIn = fs.realpathSync(call.cwd)
+  const named = firstPromptAfter('-w')(call.argv)
+  if (named) return ranIn === root ? named : undefined
+  const inside = path.relative(path.join(root, '.claude', 'worktrees'), ranIn)
+  return inside && !inside.startsWith('..') ? inside : undefined
+}
+
 const ON_THE_MACHINE: Record<OtherAgentName, { backend: BackendId } & AgentStart> = {
   Codex: {
     backend: 'codex',
@@ -212,15 +233,11 @@ const ON_THE_MACHINE: Record<OtherAgentName, { backend: BackendId } & AgentStart
     titleSentToTheAgent: (env) =>
       codexNamesSet(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
   },
-  Muse: {
-    backend: 'muse',
-    launches: (env) => machineMuseCalls(env).filter((c) => !c.argv.includes('resume')),
-    firstPrompt: lastArgument
-  },
   Antigravity: {
     backend: 'agy',
     launches: machineAgyCalls,
-    firstPrompt: firstPromptAfter('-i')
+    firstPrompt: firstPromptAfter('-i'),
+    titleSentToTheAgent: (env) => agyTitlesSet(env, machineHome(env))
   }
 }
 
@@ -392,7 +409,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
     }
   })
 
-  test('a git workspace never starts in its main checkout: when Assist answers main, or the owner names the workspace with @, the session starts in a fresh worktree of its own', async ({
+  test('a git workspace never starts in its main checkout: when Assist answers main the session starts in a fresh worktree of its own, and when the owner names the workspace with @ it starts in a worktree Assist names for the task', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -411,16 +428,44 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
       const first = atOnce.argv.join(' ').match(fresh)?.[1]
       expect(first).toBeDefined()
 
+      assistAnswers(env, 'read-the-readme')
       await ask(app, page, '@ws-a read the readme')
       await page.keyboard.press('Enter')
       const calls = await waitForAllCalls(env, 2, 30_000)
-      const second = calls[1].argv.join(' ').match(fresh)?.[1]
-      expect(second).toBeDefined()
-      expect(second).not.toBe(first)
+      expect(calls[1].argv.join(' ')).toContain('-w read-the-readme ')
+      expect(textAfterDashes(calls[1])).toBe('read the readme')
     } finally {
       await quitAndClose(app)
     }
   })
+
+  for (const { backend, install, launches, firstPrompt } of OTHER_AGENTS_HERE) {
+    test(`local ${BACKEND_LABEL[backend]}: @ naming a git workspace starts it in a worktree Assist names for the task`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      install(env)
+      gitInit(env.workspaces.a)
+      assistAnswers(env, 'read-the-readme')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await makeDefaultAgent(page, backend)
+        await ask(app, page, '@ws-a read the readme')
+        await page.keyboard.press('Enter')
+
+        await expect.poll(() => launches(env).length, { timeout: 40_000 }).toBe(1)
+        const [call] = launches(env)
+        expect(worktreeItStartedIn(env.workspaces.a, call)).toBe('read-the-readme')
+        expect(firstPrompt(call.argv)).toBe('read the readme')
+        await expect(page.locator('.modal')).toHaveCount(0)
+        expect(readAllCalls(env)).toHaveLength(0)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
 
   test('an issue Assist names starts in a new worktree named for it, and the first prompt carries the issue first, then a blank line, then what was typed; the same issue again never reuses that worktree, it starts in issue-218-2', async ({
     env
@@ -603,16 +648,15 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
   })
 
   const keepsBusy: Record<
-    'claude' | 'codex' | 'muse' | 'agy',
+    'claude' | 'codex' | 'agy',
     { install: (env: E2EEnv) => void; busy: string }
   > = {
     claude: { install: () => {}, busy: '/busy' },
     codex: { install: installCodex, busy: 'hold this turn open' },
-    muse: { install: installMuse, busy: '/approve' },
     agy: { install: installAgy, busy: '/busy' }
   }
 
-  for (const backend of ['claude', 'codex', 'muse', 'agy'] as const) {
+  for (const backend of ['claude', 'codex', 'agy'] as const) {
     const { install, busy } = keepsBusy[backend]
     test(`a ${backend} butler: what ⌘P cannot do opens the butler when it is closed, on Koloft's note that a helper has it, which is never saved as the owner's words, and starts in a helper of the butler's, under its row, which the screen moves to; while the butler is busy the next one starts in a second helper`, async ({
       env
@@ -629,7 +673,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
               assist: { backend: b },
               sessionMethods: {
                 defaultBackend: b,
-                enabled: { claude: true, codex: true, muse: true, agy: true }
+                enabled: { claude: true, codex: true, agy: true }
               }
             }),
           backend
@@ -650,7 +694,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           .poll(() => sent(first), { timeout: 60_000 })
           .toContain('Theownertypedthisin⌘P:turnondarkmode')
         const butlerTab = (await butlerRow(page).getAttribute('data-tab-id')) ?? ''
-        if (messagingOf(backend, false) === 'typed')
+        if (agentManifest(backend).flags.mightNotTakeAMessageWhileItsTurnRuns)
           await expect
             .poll(async () => (await terminalText(page, butlerTab)).replace(/\s+/g, ''), {
               timeout: 60_000
@@ -749,7 +793,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
     }
   })
 
-  test('local new project: Assist gives only a name, the folder is picked once in the New Project dialog and remembered, after which a new project starts at once, its name counting up rather than reuse a folder', async ({
+  test('local new project: Assist gives only a name, the session starts with the title Assist gave on its row, the folder is picked once in the New Project dialog and remembered, after which a new project starts at once, its name counting up rather than reuse a folder', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -777,6 +821,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
       expect(fs.realpathSync(call.cwd)).toBe(path.join(parent, 'ledger'))
       expect(textAfterDashes(call)).toBe('start a new bookkeeping site')
       await expect(wsRows(page, 'ledger')).toHaveCount(1, { timeout: 30_000 })
+      await expect(titledRow(page, 'ledger', 'Ledger')).toHaveCount(1, { timeout: 30_000 })
       await expect
         .poll(() => (settingsOnDisk(env).newProjectFolders as Record<string, string>)?.local)
         .toBe(parent)
@@ -805,12 +850,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        await ask(app, page, `@${REMOTE_HOST}`)
-        const suggested = palette(page).getByRole('group', { name: 'Workspaces' })
-        await expect(suggested.locator('.cb-row')).toHaveCount(1)
-        await page.keyboard.press('Tab')
-        await expect(askBox(page)).toHaveValue(new RegExp(`^@${REMOTE_HOST}:\\S+ $`))
-        await page.keyboard.type('read the logs')
+        await askAtTheRemoteWorkspace(app, page, 'read the logs')
         await page.keyboard.press('Enter')
         const [onRemote] = await waitForAllCalls(env, 1, 90_000)
         expect(onRemote.cwd).toBe(remoteDir(env))
@@ -833,9 +873,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        await ask(app, page, `@${REMOTE_HOST}`)
-        await page.keyboard.press('Tab')
-        await page.keyboard.type('read the logs')
+        await askAtTheRemoteWorkspace(app, page, 'read the logs')
         await page.keyboard.press('Enter')
         const [onRemote] = await waitForAllCalls(env, 1, 90_000)
         expect(onRemote.cwd).toBe(remoteDir(env))
@@ -864,6 +902,9 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
         expect(onRemote.cwd).toBe(remoteDir(env))
         expect(textAfterDashes(onRemote)).toBe('check the deploy script')
         expect(nameOf(onRemote)).toBe('Deploy check')
+        await expect(titledRow(page, REMOTE_WS_NAME, 'Deploy check')).toHaveCount(1, {
+          timeout: 60_000
+        })
 
         assistAnswers(env, { workspace: null, machine: REMOTE_HOST, newFolder: 'crawler' })
         await ask(app, page, `on ${REMOTE_HOST}, a new price crawler`)
@@ -885,8 +926,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
 
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
       const { backend, launches, firstPrompt, titleSentToTheAgent } = ON_THE_MACHINE[agent.label]
-      const named = backend !== 'agy'
-      test(`remote ${agent.label}: a request starts ${agent.label} at once in the ssh workspace with its first prompt, ${named ? 'and the title Assist gave on its row' : 'its row titled by agy from the request, since agy on another machine takes no name from Koloft'}`, async ({
+      test(`remote ${agent.label}: a request starts ${agent.label} at once in the ssh workspace with its first prompt and the title Assist gave, which ${agent.label} on that machine takes too, so the row keeps it once its tab is closed and after Koloft starts again`, async ({
         env
       }) => {
         test.setTimeout(300_000)
@@ -894,7 +934,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
         agent.install(env)
         seedRemoteWorkspace(env)
         assistAnswers(env, { workspace: 3, worktree: 'main', title: 'Deploy check', why: 'proj' })
-        const app = await launchApp(env)
+        let app = await launchApp(env)
         try {
           const page = await app.firstWindow()
           await waitBooted(page)
@@ -907,16 +947,331 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           const [call] = launches(env)
           expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
           expect(firstPrompt(call.argv)).toBe('check the deploy script')
-          // AGY§8 AGY§16
-          const title = named ? 'Deploy check' : 'check the deploy script'
-          await expect(titledRow(page, REMOTE_WS_NAME, title)).toHaveClass(/\bst-waiting\b/, {
+          const row = titledRow(page, REMOTE_WS_NAME, 'Deploy check')
+          const tabId = await row.getAttribute('data-tab-id', { timeout: 60_000 })
+          await itsFirstTurnHasEndedOnItsRow(page, tabId!)
+          await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+          // AGY§16 AGY§29
+          await expect
+            .poll(() => titleSentToTheAgent?.(env), { timeout: 30_000 })
+            .toContain('Deploy check')
+          expect(readAllCalls(env)).toHaveLength(0)
+          await sendShortcut(app, 'shortcut:close-tab')
+          await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+        } finally {
+          await quitAndClose(app)
+        }
+        app = await launchApp(env)
+        try {
+          const page = await app.firstWindow()
+          await waitBooted(page)
+          await expect(titledRow(page, REMOTE_WS_NAME, 'Deploy check')).toHaveClass(/\bcold\b/, {
             timeout: 60_000
           })
-          if (titleSentToTheAgent)
-            await expect
-              .poll(() => titleSentToTheAgent(env), { timeout: 30_000 })
-              .toContain('Deploy check')
-          expect(readAllCalls(env)).toHaveLength(0)
+          await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+    }
+
+    for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
+      const { backend, launches, titleSentToTheAgent } = ON_THE_MACHINE[agent.label]
+      test(`remote ${agent.label}: a new project made on the machine from the New Project dialog starts ${agent.label} there with the title typed in its Title box on its row, which ${agent.label} on that machine takes too`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        installFakeRemote(env)
+        agent.install(env)
+        seedRemoteWorkspace(env)
+        const remoteParent = path.join(machineHome(env), 'projects')
+        fs.mkdirSync(remoteParent, { recursive: true })
+        assistAnswers(env, { workspace: null, machine: REMOTE_HOST, newFolder: 'crawler' })
+        const app = await launchApp(env)
+        try {
+          const page = await app.firstWindow()
+          await waitBooted(page)
+          await makeDefaultAgent(page, backend)
+          await ask(app, page, `on ${REMOTE_HOST}, a new price crawler`)
+          await page.keyboard.press('Enter')
+          const made = page.getByRole('dialog', { name: 'New Project' })
+          await expect(made.locator('.ws-remote')).toHaveText(REMOTE_HOST, { timeout: 30_000 })
+          await made.getByRole('textbox', { name: 'Title' }).fill('Price crawler')
+          await made.getByRole('textbox', { name: 'In' }).fill(remoteParent)
+          await made.getByRole('textbox', { name: 'In' }).press('Enter')
+          await expect(made).toHaveCount(0)
+          await expect.poll(() => launches(env).length, { timeout: 90_000 }).toBe(1)
+          await expect(titledRow(page, 'crawler', 'Price crawler')).toHaveClass(/\bst-waiting\b/, {
+            timeout: 60_000
+          })
+          await expect
+            .poll(() => titleSentToTheAgent?.(env), { timeout: 30_000 })
+            .toContain('Price crawler')
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+    }
+
+    const EVERY_AGENT_ON_THE_MACHINE = [
+      {
+        label: 'Claude',
+        backend: 'claude' as BackendId,
+        install: (): void => {},
+        launches: (env: E2EEnv): Launch[] =>
+          readAllCalls(env).map(({ argv, cwd }) => ({ argv, cwd })),
+        firstPrompt: firstPromptAfter('--')
+      },
+      ...OTHER_AGENTS_ON_THE_MACHINE.map((agent) => ({ ...agent, ...ON_THE_MACHINE[agent.label] }))
+    ]
+    for (const { label, backend, install, launches, firstPrompt } of EVERY_AGENT_ON_THE_MACHINE) {
+      test(`remote ${label}: @ naming a git ssh workspace starts it on that machine in a worktree Assist names for the task`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        installFakeRemote(env)
+        install(env)
+        gitInit(remoteDir(env))
+        seedRemoteWorkspace(env)
+        assistAnswers(env, 'read-the-readme')
+        const app = await launchApp(env)
+        try {
+          const page = await app.firstWindow()
+          await waitBooted(page)
+          await makeDefaultAgent(page, backend)
+          await expect
+            .poll(async () => (await wsMenuTexts(page, REMOTE_WS_NAME)).join(' | '), {
+              timeout: 60_000
+            })
+            .toContain('New worktree session')
+          await askAtTheRemoteWorkspace(app, page, 'read the readme')
+          await page.keyboard.press('Enter')
+
+          await expect.poll(() => launches(env).length, { timeout: 90_000 }).toBe(1)
+          const [call] = launches(env)
+          expect(worktreeItStartedIn(remoteDir(env), call)).toBe('read-the-readme')
+          expect(firstPrompt(call.argv)).toBe('read the readme')
+          await expect(page.locator('.modal')).toHaveCount(0)
+          expect(readAllCalls(env)).toHaveLength(backend === 'claude' ? 1 : 0)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+    }
+  })
+})
+
+const ONE_PIXEL_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const PICTURE_LINE = 'Picture: '
+
+const COPIED_FROM_A_SPREADSHEET = {
+  'text/html': '<table><tr><td>a</td></tr></table>',
+  'text/plain': 'a'
+}
+const COPIED_WITH_COPY_IMAGE_IN_A_BROWSER = { 'text/html': '<img src="https://example.com/a.png">' }
+
+async function pastePicture(page: Page, alongside: Record<string, string> = {}): Promise<void> {
+  await askBox(page).evaluate(
+    (box, [png, texts]) => {
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0))
+      const carried = new DataTransfer()
+      carried.items.add(new File([bytes], 'shot.png', { type: 'image/png' }))
+      for (const [type, text] of Object.entries(texts)) carried.setData(type, text)
+      box.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: carried, bubbles: true, cancelable: true })
+      )
+    },
+    [ONE_PIXEL_PNG, alongside] as const
+  )
+}
+
+const pastedPictures = (within: Locator): Locator =>
+  within.getByRole('list', { name: 'Pasted pictures' }).getByRole('listitem')
+
+async function askWithPicture(app: ElectronApplication, page: Page, text: string): Promise<void> {
+  await ask(app, page, text)
+  await pastePicture(page)
+  await expect(pastedPictures(palette(page))).toHaveCount(1)
+}
+
+function picturesNamedIn(prompt: string): string[] {
+  return [...prompt.matchAll(/^Picture: (\S+\.png)/gm)].map((found) => found[1])
+}
+
+function expectThePastedPictureUnder(folder: string, prompt: string): void {
+  const [file, ...more] = new Set(picturesNamedIn(prompt))
+  expect(more).toHaveLength(0)
+  expect(path.dirname(file)).toBe(fs.realpathSync(folder))
+  expect(fs.readFileSync(file).toString('base64')).toBe(ONE_PIXEL_PNG)
+}
+
+function folderClaudeMayRead(call: ClaudeCall): string | undefined {
+  return call.argv[call.argv.indexOf('--add-dir') + 1]
+}
+
+const picturesOnThisMac = (env: E2EEnv): string => path.join(env.userData, 'palette-pictures')
+const picturesOnTheMachine = (env: E2EEnv): string =>
+  path.join(machineHome(env), '.koloft', 'element-picks')
+
+test.describe('a picture pasted in ⌘P goes with the words to the session that takes them', () => {
+  test('local Claude: each pasted picture shows under the words, also one copied with a browser’s Copy Image, while cells copied with their text stay a text paste; × takes one away; a picture with no words cannot start; ⏎ sends the words with a "Picture:" line naming the saved file and lets Claude read that folder without asking, and Assist is asked about the words only', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    assistAnswers(env, { workspace: 2, worktree: 'main', title: 'Bravo work', why: 'ws-b.' })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await ask(app, page, '')
+      await pastePicture(page, COPIED_FROM_A_SPREADSHEET)
+      await pastePicture(page)
+      await pastePicture(page, COPIED_WITH_COPY_IMAGE_IN_A_BROWSER)
+      const shown = pastedPictures(palette(page))
+      await expect(shown).toHaveCount(2)
+      await expect(palette(page).locator('.pal-tips')).toHaveText(
+        'Say what to do with the picture · Esc'
+      )
+      await expect(palette(page).locator('.pal-pill', { hasText: 'Ask AI' })).toBeDisabled()
+      await shown.first().getByRole('button', { name: 'Remove picture' }).click()
+      await expect(shown).toHaveCount(1)
+
+      await askBox(page).fill(PROMPT)
+      await page.keyboard.press('Enter')
+      const [call] = await waitForAllCalls(env, 1, 30_000)
+      const sent = textAfterDashes(call)
+      expect(sent.startsWith(`${PROMPT}\n\n${PICTURE_LINE}`)).toBe(true)
+      expectThePastedPictureUnder(picturesOnThisMac(env), sent)
+      expect(folderClaudeMayRead(call)).toBe(fs.realpathSync(picturesOnThisMac(env)))
+      expect(assistWasAsked(env)).toContain(PROMPT)
+      expect(assistWasAsked(env)).not.toContain(PICTURE_LINE)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  for (const { backend, install, launches, firstPrompt } of OTHER_AGENTS_HERE) {
+    test(`local ${BACKEND_LABEL[backend]}: its first prompt ends with the "Picture:" line of the file saved on this Mac`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      install(env)
+      gitInit(env.workspaces.a)
+      assistAnswers(env, {
+        workspace: 1,
+        worktree: { new: 'palette-search' },
+        title: 'Palette search',
+        sure: true,
+        why: 'The palette lives in ws-a.'
+      })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await makeDefaultAgent(page, backend)
+        await askWithPicture(app, page, PROMPT)
+        await page.keyboard.press('Enter')
+        await expect.poll(() => launches(env).length, { timeout: 40_000 }).toBe(1)
+        const sent = firstPrompt(launches(env)[0].argv) ?? ''
+        expect(sent.startsWith(`${PROMPT}\n\n${PICTURE_LINE}`)).toBe(true)
+        expectThePastedPictureUnder(picturesOnThisMac(env), sent)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
+
+  test('the butler’s helper gets the picture with the words it is handed', async ({ env }) => {
+    test.setTimeout(240_000)
+    assistAnswers(env, { hand: 'koloft', title: 'Dark mode', why: 'A Koloft setting.' })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await askWithPicture(app, page, 'make it look like this')
+      await page.keyboard.press('Enter')
+      const handed = (): string =>
+        readAllCalls(env)
+          .map(textAfterDashes)
+          .find((text) => text.includes('The owner typed this in ⌘P: make it look like this')) ?? ''
+      await expect.poll(handed, { timeout: 60_000 }).not.toBe('')
+      expectThePastedPictureUnder(picturesOnThisMac(env), handed())
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('the New Project dialog shows the pasted picture under the words and starts the session with it', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(env.home, 'projects-')))
+    assistAnswers(env, { workspace: null, machine: 'local', newFolder: 'ledger', title: 'Ledger' })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await askWithPicture(app, page, 'start a new bookkeeping site')
+      await page.keyboard.press('Enter')
+      const dlg = page.getByRole('dialog', { name: 'New Project' })
+      await expect(pastedPictures(dlg)).toHaveCount(1, { timeout: 30_000 })
+      answerFileDialog(env, parent)
+      await dlg.getByRole('button', { name: 'Choose folder…' }).click()
+      await expect(dlg.locator('.modal-foot .btn-primary')).toBeEnabled()
+      await dlg.getByRole('textbox', { name: 'Folder name' }).press('Enter')
+      const [call] = await waitForAllCalls(env, 1)
+      expectThePastedPictureUnder(picturesOnThisMac(env), textAfterDashes(call))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test.describe('remote', () => {
+    test('remote Claude: the picture is copied to the machine, and the first prompt names the copy there', async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installFakeRemote(env)
+      seedRemoteWorkspace(env)
+      assistAnswers(env, { workspace: 3, worktree: 'main', title: 'Deploy check', why: 'proj' })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await askWithPicture(app, page, 'check the deploy script')
+        await page.keyboard.press('Enter')
+        const [onRemote] = await waitForAllCalls(env, 1, 90_000)
+        expect(onRemote.cwd).toBe(remoteDir(env))
+        expectThePastedPictureUnder(picturesOnTheMachine(env), textAfterDashes(onRemote))
+        expect(folderClaudeMayRead(onRemote)).toBe(fs.realpathSync(picturesOnTheMachine(env)))
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
+      const { backend, launches, firstPrompt } = ON_THE_MACHINE[agent.label]
+      test(`remote ${agent.label}: the picture is copied to the machine, and the first prompt names the copy there`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        installFakeRemote(env)
+        agent.install(env)
+        seedRemoteWorkspace(env)
+        assistAnswers(env, { workspace: 3, worktree: 'main', title: 'Deploy check', why: 'proj' })
+        const app = await launchApp(env)
+        try {
+          const page = await app.firstWindow()
+          await waitBooted(page)
+          await makeDefaultAgent(page, backend)
+          await askWithPicture(app, page, 'check the deploy script')
+          await page.keyboard.press('Enter')
+          await expect.poll(() => launches(env).length, { timeout: 90_000 }).toBe(1)
+          expectThePastedPictureUnder(
+            picturesOnTheMachine(env),
+            firstPrompt(launches(env)[0].argv) ?? ''
+          )
         } finally {
           await quitAndClose(app)
         }

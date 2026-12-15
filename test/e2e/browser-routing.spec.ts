@@ -48,10 +48,10 @@ import {
   artifactBody,
   openInBrowse,
   persistedTabsOnDisk,
+  railButton,
   showBrowse,
   waitPanelAttached,
   wbActiveTab,
-  wbTabs,
   wbUnreadTabs
 } from './helpers/workbench'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
@@ -188,11 +188,11 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
 
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
     await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('README.md', { timeout: 30_000 })
-    expect(await openTabs(page).count()).toBe(tabsBefore)
     expect(await globeHasUnread(page)).toBe(false)
 
-    await wbTabs(page).nth(1).click()
+    await railButton(page, 'web').click()
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('web')
+    expect(await openTabs(page).count()).toBe(tabsBefore)
     await openSessionTerminal(app, page)
     // PLATFORM§2
     await runIn(
@@ -396,11 +396,16 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await runningSession(page)
       const url = server.localhostUrl('/a')
 
+      const replies = centerTerm(page).locator('.xterm-rows > div', {
+        hasText: `handled: ${url}`
+      })
       await runIn(page, centerTerm(page), url)
+      await expect(replies).toHaveCount(1, { timeout: 30_000 })
       await clickTerminalLink(page, url)
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
 
       await runIn(page, centerTerm(page), url)
+      await expect(replies).toHaveCount(2, { timeout: 30_000 })
       await clickTerminalLink(page, url)
 
       await expect(openTabs(page)).toHaveCount(1)
@@ -737,7 +742,7 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
     for (const u of await guestUrls(app)) expect(['', 'about:blank']).toContain(u)
   })
 
-  test('BB-C25: a guest `window.close()` closes only its own tab, never the host window (its second tab comes from View ▸ New Browser Tab, the one witness that menu tab commands reach the panel)', async ({
+  test('BB-C25: a guest `window.close()` closes only its own tab, never the host window (its second tab comes from View ▸ New Tab, the one witness that menu tab commands reach the panel)', async ({
     app,
     page,
     env

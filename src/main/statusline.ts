@@ -5,19 +5,24 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
-import { AGY_COST_ENV } from './agyHooks'
+import { bundlePath, compileCacheIn, EXEC_MARKER, type StatuslinePaths } from './statuslineParts'
 
-// CC§6
-export interface StatusLineSetting {
-  type: 'command'
-  command: string
-  padding: number
-}
+export {
+  bundlePath,
+  EXEC_MARKER,
+  statusLineSetting,
+  unpackedModulePath,
+  type StatusLineSetting,
+  type StatuslinePaths
+} from './statuslineParts'
 
-export interface StatuslinePaths {
-  wrapper: string
-  config: string
-}
+// CC§6 AGY§11 PLATFORM§36
+const PROMPT_CACHE_SEGMENT_COMMAND = String.raw`p=$(sed -n 's/.*"prompt_cache":{\([^}]*\).*/\1/p')
+case $p in ''|*'"caching_observed":false'*) exit 0 ;; *'"warm":false'*) echo 'cache cold'; exit 0 ;; esac
+e=$(expr "$p" : '.*"expires_at":\([0-9][0-9]*\)')
+[ -n "$e" ] || exit 0
+s=$((e - $(date +%s)))
+if [ "$s" -gt 0 ]; then echo "cache $(((s + 59) / 60))m"; else echo 'cache cold'; fi`
 
 // CC§6
 export const DEFAULT_THEME = {
@@ -47,6 +52,11 @@ export const DEFAULT_THEME = {
       { id: 'c2bac7fd-4ed4-4c7b-a07b-42de719cb731', type: 'version' },
       { id: 'caf386ef-9bb2-4a6b-84f1-f02ff9292b43', type: 'model' },
       { id: '5a7c1e02-3b6d-4f8e-9c21-7d0e4b9a6f13', type: 'thinking-effort' },
+      {
+        id: 'ec3f5b06-7289-41e6-a252-0d5b3674a952',
+        type: 'custom-command',
+        commandPath: PROMPT_CACHE_SEGMENT_COMMAND
+      },
       { id: '2d3200c7-33ee-40c8-9910-76db5eb917c9', type: 'session-cost' },
       {
         id: 'c789245c-7aca-443c-9606-047a87f4f5d6',
@@ -82,18 +92,6 @@ export const DEFAULT_THEME = {
   }
 }
 
-// PLATFORM§4
-export function unpackedModulePath(...parts: string[]): string {
-  const raw = path.resolve(__dirname, '..', '..', 'node_modules', ...parts)
-  return app.isPackaged
-    ? raw.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`)
-    : raw
-}
-
-export function bundlePath(): string {
-  return unpackedModulePath('ccstatusline', 'dist', 'ccstatusline.js')
-}
-
 // ADR-0004
 export function perInstallHash(): string {
   return crypto.createHash('sha256').update(process.execPath).digest('hex').slice(0, 10)
@@ -102,8 +100,6 @@ export function perInstallHash(): string {
 function perInstallWrapperName(): string {
   return `run-${perInstallHash()}.sh`
 }
-
-export const EXEC_MARKER = '# koloft-exec: '
 
 interface WrapperParts {
   head: string
@@ -118,6 +114,7 @@ function wrapperScript(p: WrapperParts): string {
 ${p.head}
 # PLATFORM§36
 export NODE_COMPILE_CACHE=${p.cacheDir}
+[ -d "$(pwd -P 2>/dev/null)" ] || cd / 2>/dev/null
 # CC§6 PLATFORM§36
 [ -n "$COLUMNS" ] && export CCSTATUSLINE_WIDTH="$COLUMNS"
 # CC§6 PLATFORM§2 PLATFORM§36
@@ -184,11 +181,9 @@ export function pruneDeadInstalls(
 
 function pruneDeadWrappers(dir: string, keep: string): void {
   pruneDeadInstalls(dir, keep, (entry) =>
-    /^(agy-)?run-[0-9a-f]+\.sh$/.test(path.basename(entry)) ? entry : undefined
+    /^([a-z]+-)?run-[0-9a-f]+\.sh$/.test(path.basename(entry)) ? entry : undefined
   )
 }
-
-const compileCacheIn = (dir: string): string => path.join(dir, 'vcache')
 
 export function setupStatusline(): StatuslinePaths {
   const dir = path.join(app.getPath('userData'), 'statusline')
@@ -205,54 +200,4 @@ export function setupStatusline(): StatuslinePaths {
   pruneDeadWrappers(dir, name)
 
   return { wrapper, config }
-}
-
-// AGY§11 PLATFORM§36
-export const AGY_STATUSLINE_JS = `const fs = require('fs')
-const { Readable } = require('stream')
-const { pathToFileURL } = require('url')
-const [bundle, config] = process.argv.slice(2)
-let input = {}
-try {
-  input = JSON.parse(fs.readFileSync(0, 'utf8'))
-} catch {
-  process.exit(0)
-}
-if (!input.model) process.exit(0)
-let cost
-try {
-  cost = Number(fs.readFileSync(process.env.${AGY_COST_ENV}, 'utf8'))
-} catch {}
-if (Number.isFinite(cost)) input.cost = { ...(input.cost || {}), total_cost_usd: cost }
-Object.defineProperty(process, 'stdin', {
-  configurable: true,
-  value: Readable.from([Buffer.from(JSON.stringify(input))], { objectMode: false })
-})
-process.argv = [process.argv[0], bundle, '--config', config]
-import(pathToFileURL(bundle).href)
-`
-
-export function setupAgyStatusline(paths: StatuslinePaths): string {
-  const dir = path.dirname(paths.wrapper)
-  const script = path.join(dir, 'agy-statusline.js')
-  fs.writeFileSync(script, AGY_STATUSLINE_JS)
-  const wrapper = path.join(dir, `agy-${path.basename(paths.wrapper)}`)
-  fs.writeFileSync(
-    wrapper,
-    `#!/usr/bin/env bash
-${EXEC_MARKER}${process.execPath}
-export ELECTRON_RUN_AS_NODE=1
-# PLATFORM§36
-export NODE_COMPILE_CACHE=${shq(compileCacheIn(dir))}
-[ -n "$COLUMNS" ] && export CCSTATUSLINE_WIDTH="$COLUMNS"
-exec ${shq(process.execPath)} ${shq(script)} ${shq(bundlePath())} ${shq(paths.config)}
-`,
-    { mode: 0o755 }
-  )
-  return `/bin/bash ${shq(wrapper)}`
-}
-
-// CC§6
-export function statusLineSetting(paths: StatuslinePaths): StatusLineSetting {
-  return { type: 'command', command: shq(paths.wrapper), padding: 0 }
 }

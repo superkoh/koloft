@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { test, expect } from './helpers/app'
-import type { ElectronApplication, Page } from '@playwright/test'
+import { test, expect, expectNoToastAtAnyMomentOfAWindow } from './helpers/app'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   centerTerm,
   clickAppMenuItem,
@@ -15,15 +15,29 @@ import {
 import {
   BROWSER_MENU_IDS,
   addressField,
+  countHandBacksInTheWindow,
+  crashGuest,
   guestByUrl,
+  guestContents,
+  inputMethodIn,
   newWebTab,
   rendererZoomFactor,
   typeInAddressBar
 } from './helpers/browser'
-import { WORKBENCH, openFileTab, wbActiveTab, workbenchPanel } from './helpers/workbench'
+import {
+  WORKBENCH,
+  openFileTab,
+  showFilesTab,
+  wbActiveTab,
+  workbenchPanel
+} from './helpers/workbench'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 
 let server: FixtureServer
+
+const TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS = 1_000
+// PLATFORM§10
+const A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT = ['document:change', 'line:change']
 
 test.beforeAll(async () => {
   server = await startEchoServer()
@@ -46,6 +60,53 @@ async function sessionWithWebTab(page: Page, url: string): Promise<void> {
   await newWebTab(page)
   await expect(addressField(page)).toBeVisible({ timeout: 20_000 })
   await typeInAddressBar(page, url)
+}
+
+async function aPageTheOwnerTypesInAndAnotherSessionsPage(
+  app: ElectronApplication,
+  page: Page,
+  caseId: string
+): Promise<{
+  own: Page
+  line: Locator
+  heard: () => Promise<string[]>
+  forgetWhatWasHeard: () => Promise<void>
+  aFieldOfTheOtherPageLosesTheCaret: () => Promise<void>
+}> {
+  await sessionWithWebTab(
+    page,
+    server.page(
+      `/${caseId}-driven`,
+      '<!doctype html><input id="name"><button type="button" id="go">go</button>'
+    )
+  )
+  const driven = await guestByUrl(app, `/${caseId}-driven`)
+  await startSessionIn(page, 'ws-b')
+  await newWebTab(page)
+  await typeInAddressBar(
+    page,
+    server.page(
+      `/${caseId}-own`,
+      '<!doctype html><input id="line"><div id="block" contenteditable>one two</div>' +
+        '<script>window.__heard=[];const types=["blur","focus","focusout","focusin","change"];' +
+        'for (const id of ["line","block"]) for (const t of types) document.getElementById(id).addEventListener(t,()=>window.__heard.push(id+":"+t));' +
+        'for (const t of types) document.addEventListener(t,()=>window.__heard.push("document:"+t),true)</script>'
+    )
+  )
+  const own = await guestByUrl(app, `/${caseId}-own`)
+  return {
+    own,
+    line: own.locator('#line'),
+    heard: () => own.evaluate(() => (window as unknown as { __heard: string[] }).__heard),
+    forgetWhatWasHeard: () =>
+      own.evaluate(() => {
+        ;(window as unknown as { __heard: string[] }).__heard.length = 0
+      }),
+    aFieldOfTheOtherPageLosesTheCaret: async () => {
+      await driven.locator('#name').focus()
+      await driven.locator('#go').focus()
+    }
+  }
 }
 
 // PLATFORM§10
@@ -152,11 +213,15 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     test.setTimeout(300_000)
     await startSessionIn(page, 'ws-a')
     await openSessionTerminal(app, page)
+    await openSessionTerminal(app, page)
     await panelTerm(page).click()
     await expect.poll(() => litIsland(page), { timeout: 15_000 }).toBe('panel')
+    const shellLeft = (await wbActiveTab(page).getAttribute('data-wb-tab-id'))!
 
     await page.keyboard.press('Meta+Alt+ArrowRight')
-    await expect(wbActiveTab(page)).toHaveClass(/pinned/, { timeout: 20_000 })
+    await expect(wbActiveTab(page)).not.toHaveAttribute('data-wb-tab-id', shellLeft, {
+      timeout: 20_000
+    })
     await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
     expect(await page.evaluate(() => document.activeElement?.closest('.wb-term') !== null)).toBe(
       false
@@ -199,7 +264,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await expect.poll(() => server.count('/fx04'), { timeout: 20_000 }).toBe(1)
     expect(await rendererZoomFactor(app)).toBe(1)
 
-    await page.locator(WORKBENCH.tabFiles).click()
+    await showFilesTab(page)
     await workbenchPanel(page).click({ position: { x: 5, y: 5 } })
     await expect.poll(() => litIsland(page), { timeout: 15_000 }).toBe('panel')
 
@@ -210,6 +275,48 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await clickAppMenuItem(app, page, BROWSER_MENU_IDS.zoomIn)
     // PLATFORM§8
     await expect.poll(() => rendererZoomFactor(app), { timeout: 20_000 }).not.toBe(1)
+  })
+
+  test('View ▸ Web Pages, Changes, Files and Terminal (⌘1 to ⌘4) show that category from the conversation and carry the caret into it — the page, the shell, or the panel — and open a shut panel on the way', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(240_000)
+    const url = server.page('/fx06', '<!doctype html><title>FX06</title><p id="p">hi')
+    await sessionWithWebTab(page, url)
+    await guestByUrl(app, '/fx06')
+    const shows = async (id: string, category: string): Promise<void> => {
+      await centerTerm(page).click()
+      await expect.poll(() => focusOwner(page)).toBe('tui')
+      await clickAppMenuItem(app, page, id)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', category, {
+        timeout: 20_000
+      })
+    }
+
+    await shows('show-changes', 'changes')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+
+    await shows('show-web', 'web')
+    await expect.poll(() => activeTag(page), { timeout: 15_000 }).toBe('WEBVIEW')
+
+    await shows('show-terminal', 'terminal')
+    await expect
+      .poll(() => page.evaluate(() => !!document.activeElement?.closest('.wb-panel .xterm')), {
+        timeout: 15_000
+      })
+      .toBe(true)
+
+    await shows('show-files', 'files')
+    await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+    expect(await activeTag(page)).not.toBe('WEBVIEW')
+
+    await toggleWorkbench(app, page)
+    await expect(workbenchPanel(page)).toBeHidden()
+    await clickAppMenuItem(app, page, 'show-web')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 20_000 })
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+    await expect.poll(() => activeTag(page), { timeout: 15_000 }).toBe('WEBVIEW')
   })
 
   test('T-FX-05: ⇧⌘B lands the caret per kind on the way in, and back in the conversation on the way out', async ({
@@ -234,7 +341,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await expect.poll(() => activeTag(page), { timeout: 15_000 }).toBe('WEBVIEW')
     await expect.poll(() => litIsland(page), { timeout: 15_000 }).toBe('panel')
 
-    await page.locator(WORKBENCH.tabFiles).click()
+    await showFilesTab(page)
     await roundTrip()
     await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
     expect(await activeTag(page)).not.toBe('WEBVIEW')
@@ -325,5 +432,110 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
       .toBe(true)
     await expect(workbenchPanel(page)).toBeVisible()
     await expect(page.locator(WORKBENCH.panel)).not.toHaveClass(/full/)
+  })
+
+  // PLATFORM§10
+  test('T-FX-08: when a field of another session’s page loses the caret, the page field the owner types in keeps its caret and selection and hears neither a blur nor a focus, a word open in it holds the hand-back until it is picked, and a page the caret has left for the terminal hears nothing', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx08')
+    const { openAWord, pickTheWord } = await inputMethodIn(own)
+
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await line.evaluate((el) => (el as HTMLInputElement).setSelectionRange(1, 2))
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
+    await expect(line).toBeFocused()
+    expect(
+      await line.evaluate((el) => {
+        const field = el as HTMLInputElement
+        return [field.selectionStart, field.selectionEnd]
+      })
+    ).toEqual([1, 2])
+
+    await own.keyboard.type('d')
+    await openAWord()
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
+    await pickTheWord()
+    await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
+
+    const block = own.locator('#block')
+    await block.click()
+    await block.evaluate((el) => getSelection()?.collapse(el.firstChild, 'one '.length))
+    await own.keyboard.type('X')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
+    await expect(block).toBeFocused()
+    await own.keyboard.type('Y')
+    await expect(block).toHaveText('one XYtwo')
+
+    await line.click()
+    await own.keyboard.type('e')
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await heard()).toEqual([])
+  })
+
+  // PLATFORM§10
+  test('T-FX-09: a page that crashed while it held the caret raises no error when a field of another session’s page loses the caret', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx09')
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await forgetWhatWasHeard()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await expect.poll(heard).toEqual(A_HAND_BACK_AS_THE_LINE_FIELD_HEARS_IT)
+
+    await crashGuest(app, '/fx09-own')
+    await expect
+      .poll(
+        async () => (await guestContents(app)).find((g) => g.url.includes('/fx09-own'))?.crashed
+      )
+      .toBe(true)
+    expect(await activeTag(page)).toBe('WEBVIEW')
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await expectNoToastAtAnyMomentOfAWindow(page)
+  })
+
+  // PLATFORM§10
+  test('T-FX-10: the owner leaving a page field for the terminal, with a word open in the field and a hand-back held for it, ends the word, and the hand-back then goes to the terminal, once, while the page field hears nothing', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const { own, line, heard, forgetWhatWasHeard, aFieldOfTheOtherPageLosesTheCaret } =
+      await aPageTheOwnerTypesInAndAnotherSessionsPage(app, page, 'fx10')
+    const { openAWord } = await inputMethodIn(own)
+
+    await line.click({ timeout: 20_000 })
+    await own.keyboard.type('abc')
+    await openAWord()
+    await aFieldOfTheOtherPageLosesTheCaret()
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    const handBacksInTheWindow = await countHandBacksInTheWindow(page)
+    await forgetWhatWasHeard()
+    await centerTerm(page).click()
+    await expect.poll(() => focusOwner(page)).toBe('tui')
+    await expect.poll(handBacksInTheWindow).toBe(1)
+    await page.waitForTimeout(TIME_FOR_A_HAND_BACK_TO_REACH_EVERY_PAGE_MS)
+    expect(await handBacksInTheWindow()).toBe(1)
+    expect(await heard()).toEqual([])
   })
 })

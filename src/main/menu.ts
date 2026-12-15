@@ -1,10 +1,12 @@
 import { app, Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron'
-import type { BrowserCommand } from '@shared/types'
+import type { BrowserCommand, ShowCategoryShortcut } from '@shared/types'
+import { WORKBENCH_CATEGORIES, type WorkbenchCategoryRow } from '@shared/workbenchCategories'
 
 export type MenuShortcut =
   | 'new-session'
   | 'new-worktree-session'
   | 'close-tab'
+  | 'close-session'
   | 'find'
   | 'find-files'
   | 'check-update'
@@ -23,6 +25,7 @@ export type MenuShortcut =
 export function setupAppMenu(
   onShortcut: (action: MenuShortcut, from?: BaseWindow) => void,
   onBrowserCommand: (cmd: BrowserCommand, from?: BaseWindow) => void,
+  onShowCategory: (cmd: ShowCategoryShortcut, from?: BaseWindow) => void,
   keepAwake = false
 ): void {
   const isMac = process.platform === 'darwin'
@@ -35,6 +38,16 @@ export function setupAppMenu(
     label,
     accelerator,
     click: (_item, win) => onBrowserCommand(id, win)
+  })
+  const categoryItem = ({
+    command,
+    menuLabel,
+    digit
+  }: WorkbenchCategoryRow): MenuItemConstructorOptions => ({
+    id: command,
+    label: menuLabel,
+    accelerator: `CmdOrCtrl+${digit}`,
+    click: (_item, win) => onShowCategory(command, win)
   })
   const shortcut =
     (action: MenuShortcut): MenuItemConstructorOptions['click'] =>
@@ -96,9 +109,14 @@ export function setupAppMenu(
       },
       { type: 'separator' },
       {
+        id: 'close-session',
+        label: 'Close Session…',
+        accelerator: 'CmdOrCtrl+W',
+        click: shortcut('close-session')
+      },
+      {
         id: 'close-tab',
         label: 'Close Tab',
-        accelerator: 'CmdOrCtrl+W',
         click: shortcut('close-tab')
       },
       { type: 'separator' },
@@ -179,6 +197,9 @@ export function setupAppMenu(
         click: shortcut('toggle-sidebar')
       },
       browserItem('toggle-browser', 'Toggle Workbench', 'Shift+CmdOrCtrl+B'),
+      ...WORKBENCH_CATEGORIES.map((c) =>
+        c.command === 'show-terminal' ? { ...categoryItem(c), enabled: false } : categoryItem(c)
+      ),
       {
         id: 'focus-notes',
         label: 'Notes',
@@ -192,8 +213,8 @@ export function setupAppMenu(
         click: shortcut('next-waiting-session')
       },
       { type: 'separator' },
-      browserItem('browser-new-tab', 'New Browser Tab'),
-      browserItem('browser-close-tab', 'Close Browser Tab'),
+      { ...browserItem('browser-new-tab', 'New Tab'), enabled: false },
+      { ...browserItem('browser-close-tab', 'Close Workbench Tab'), enabled: false },
       browserItem('browser-focus-address', 'Focus Address Bar', 'CmdOrCtrl+L'),
       browserItem('browser-back', 'Back', 'CmdOrCtrl+['),
       browserItem('browser-forward', 'Forward', 'CmdOrCtrl+]'),
@@ -247,11 +268,22 @@ export function setupAppMenu(
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-export function setWorkbenchAvailable(available: boolean, terminal: boolean): void {
+export function setWorkbenchAvailable(
+  available: boolean,
+  terminal: boolean,
+  newTab: boolean,
+  closeTab: boolean
+): void {
   const item = Menu.getApplicationMenu()?.getMenuItemById('toggle-focus-mode')
   if (item) item.enabled = available
-  const term = Menu.getApplicationMenu()?.getMenuItemById('new-terminal-tab')
-  if (term) term.enabled = terminal
+  const tab = Menu.getApplicationMenu()?.getMenuItemById('browser-new-tab')
+  if (tab) tab.enabled = newTab
+  const close = Menu.getApplicationMenu()?.getMenuItemById('browser-close-tab')
+  if (close) close.enabled = closeTab
+  for (const id of ['new-terminal-tab', 'show-terminal']) {
+    const term = Menu.getApplicationMenu()?.getMenuItemById(id)
+    if (term) term.enabled = terminal
+  }
 }
 
 export function setFindAvailable(available: boolean): void {
@@ -264,9 +296,7 @@ export function setSaveAvailable(available: boolean): void {
   if (item) item.enabled = available
 }
 
-export function setKeepAwakeChecked(on: boolean, changeable: boolean): void {
+export function setKeepAwakeChecked(on: boolean): void {
   const item = Menu.getApplicationMenu()?.getMenuItemById('keep-awake')
-  if (!item) return
-  item.checked = on
-  item.enabled = changeable
+  if (item) item.checked = on
 }

@@ -60,13 +60,21 @@ export async function quitAndClose(app: ElectronApplication): Promise<void> {
   await app.close().catch(() => {})
 }
 
-export async function launchApp(env: E2EEnv): Promise<ElectronApplication> {
+export async function launchApp(
+  env: E2EEnv,
+  { preloadInMain }: { preloadInMain?: string } = {}
+): Promise<ElectronApplication> {
   if (!fs.existsSync(MAIN_ENTRY)) {
     throw new Error(`${MAIN_ENTRY} not found — run \`npm run build\` before test:e2e`)
   }
   return electron.launch({
     // PLATFORM§4
-    args: [MAIN_ENTRY, `--user-data-dir=${env.userData}`, ...(env.extraArgs ?? [])],
+    args: [
+      ...(preloadInMain ? ['-r', preloadInMain] : []),
+      MAIN_ENTRY,
+      `--user-data-dir=${env.userData}`,
+      ...(env.extraArgs ?? [])
+    ],
     cwd: REPO_ROOT,
     env: env.launchEnv as Record<string, string>
   })
@@ -95,6 +103,19 @@ export async function osOutlets(app: ElectronApplication): Promise<OsOutletsSeen
   )
 }
 
+export async function clickOsNotification(
+  app: ElectronApplication,
+  title: string
+): Promise<boolean> {
+  return app.evaluate(
+    (_electron, targetTitle) =>
+      (
+        globalThis as { __koloftClickOsNotification?: (t: string) => boolean }
+      ).__koloftClickOsNotification?.(targetTitle) ?? false,
+    title
+  )
+}
+
 export async function triggerRestart(app: ElectronApplication, times = 1): Promise<void> {
   await app.evaluate(({ Menu }, count) => {
     for (let i = 0; i < count; i++) {
@@ -105,9 +126,12 @@ export async function triggerRestart(app: ElectronApplication, times = 1): Promi
   }, times)
 }
 
-export async function pretendWindowFocused(app: ElectronApplication): Promise<void> {
+export async function ownerWatchesTheWindow(app: ElectronApplication, env: E2EEnv): Promise<void> {
+  fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'active')
   await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0].isFocused = () => true
+    const win = BrowserWindow.getAllWindows()[0]
+    win.isFocused = () => true
+    win.emit('focus')
   })
 }
 

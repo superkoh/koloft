@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('node-pty', () => ({ spawn: mocks.spawn }))
 
 import { PtyManager, foregroundName, tabInstancePid } from '../../src/main/ptyManager'
-import { CODEX_TAB_ENV } from '../../src/main/codexSessions'
+import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
 
 const SHIM = { hookSettings: (): undefined => undefined }
 const SHIM_WITH_HOOKS = { hookSettings: (id: string) => `/koloft/hooks/${id}.json` }
@@ -41,13 +41,26 @@ const POLLUTANTS = {
   CLAUDE_JOB_DIR: '/Users/me/.claude/jobs/5d5cfc93',
   CLAUDE_PID: '54978',
   AI_AGENT: '1',
+  ANTIGRAVITY_AGENT: '1',
+  ANTIGRAVITY_CONVERSATION_ID: 'bd1ae5c8-096d-4407-97a5-e64ac5f8fb1b',
   TERM_SESSION_ID: 'w0t1p0:ABC',
   KOLOFT_SESSION_DIR: '/parent-koloft/reg',
   KOLOFT_OPEN_DIR: '/parent-koloft/opens',
+  KOLOFT_PICK_DIR: '/parent-koloft/picks',
   KOLOFT_HOOK_SETTINGS: '/parent-koloft/hooks/pty-x-1.json',
   KOLOFT_AGENT_DIR: '/parent-koloft/agent',
   KOLOFT_AGENT_PLUGIN: '/parent-koloft/agent-plugin',
   KOLOFT_DOCS_PLUGIN: '/parent-koloft/docs-plugin',
+  KOLOFT_HOLD_TAB: 'pty-parent-1',
+  KOLOFT_AGY_LOG: '/parent-koloft/agy-open/parent/agy.jsonl',
+  KOLOFT_AGY_START: '/parent-koloft/agy-open/parent/agy-session-start.json',
+  KOLOFT_AGY_COST: '/parent-koloft/agy-open/parent/agy-cost',
+  KOLOFT_AGY_OWNER_TITLE: '/parent-koloft/owner-title.sh',
+  KOLOFT_NOTICE: '/parent-koloft/hook-sessions/pty-parent-1.notice',
+  KOLOFT_CODEX_SAID: '/parent-koloft/codex-open/parent/said',
+  KOLOFT_CODEX_DISCORD_SAID: '/parent-koloft/hook-sessions/pty-parent-1.discord-said',
+  KOLOFT_CODEX_REPLY_LANGUAGE: '/parent-koloft/codex-reply-language.sh',
+  KOLOFT_SHELL_WROTE: '/parent-koloft/hook-sessions/pty-parent-1.shell-wrote.jsonl',
   ANT_ACCOUNT: 'whoever-started-koloft'
 }
 
@@ -88,9 +101,22 @@ describe('PtyManager per-tab environment', () => {
     const env = spawnedEnv()
     for (const k of Object.keys(POLLUTANTS)) expect(env[k]).toBeUndefined()
     expect(Object.keys(env).some((k) => k.startsWith('CLAUDE_CODE_'))).toBe(false)
+    expect(Object.keys(env).some((k) => k.startsWith('ANTIGRAVITY_'))).toBe(false)
   })
 
-  it("a Claude launch's synchronized-output switches outlive the strip of every inherited CLAUDE_CODE_* variable", () => {
+  it("a Workbench shell's processes carry its session tab's id, so what they start counts as the session's after its tab id changes; a placeholder id such as a sleeping tab's asleep-1, which later runs hand out again, is never carried", () => {
+    const mgr = new PtyManager()
+    const session = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    const envOf = (ownerTabId: string): Record<string, string> => {
+      mocks.spawn.mockClear()
+      mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true, ownerTabId })
+      return spawnedEnv()
+    }
+    expect(envOf(session.id).KOLOFT_HOLD_TAB).toBe(session.id)
+    expect(envOf('asleep-1').KOLOFT_HOLD_TAB).toBeUndefined()
+  })
+
+  it("what a launch sets for its own tab outlives the strip of the same names inherited from an agent's session — Claude Code's synchronized-output switches, Antigravity's hook log and notice — and a tab that sets none gets none of them", () => {
     const outer = process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT
     process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT = 'inherited'
     try {
@@ -99,13 +125,21 @@ describe('PtyManager per-tab environment', () => {
         kind: 'claude',
         koloftShim: SHIM,
         cwd: os.tmpdir(),
-        extraEnv: { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDE_CODE_DECSTBM: '1' }
+        envSetForThisTab: {
+          CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
+          CLAUDE_CODE_DECSTBM: '1',
+          KOLOFT_AGY_LOG: '/tab/agy.jsonl',
+          KOLOFT_NOTICE: '/tab/pty-1.notice'
+        }
       })
       expect(spawnedEnv().CLAUDE_CODE_FORCE_SYNC_OUTPUT).toBe('1')
       expect(spawnedEnv().CLAUDE_CODE_DECSTBM).toBe('1')
+      expect(spawnedEnv().KOLOFT_AGY_LOG).toBe('/tab/agy.jsonl')
+      expect(spawnedEnv().KOLOFT_NOTICE).toBe('/tab/pty-1.notice')
       mocks.spawn.mockClear()
       mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().CLAUDE_CODE_FORCE_SYNC_OUTPUT).toBeUndefined()
+      expect(spawnedEnv().KOLOFT_AGY_LOG).toBeUndefined()
     } finally {
       if (outer === undefined) delete process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT
       else process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT = outer
@@ -157,10 +191,10 @@ describe('PtyManager per-tab environment', () => {
       envFor({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true }).KOLOFT_AGENT_DIR
     ).toBe('/koloft/agent')
     const own = envFor({
-      kind: 'muse',
+      kind: 'agy',
       koloftShim: false,
       cwd: os.tmpdir(),
-      executable: '/bin/muse',
+      executable: '/bin/agy',
       processEnv: { PATH: '/own/tools' }
     })
     expect(own.KOLOFT_AGENT_DIR).toBeUndefined()
@@ -249,6 +283,32 @@ describe('PtyManager per-tab environment', () => {
     }
   })
 
+  it('passes the browser endpoint and account a backend sets for its own tab to the process, over the inherited ones it removes', () => {
+    const mine = 'ws://127.0.0.1:4100/cdp/' + 'b'.repeat(32)
+    new PtyManager().create({
+      kind: 'agy',
+      koloftShim: false,
+      cwd: os.tmpdir(),
+      executable: '/bin/agy',
+      processEnv: {
+        PATH: '/usr/bin',
+        KOLOFT_BROWSER_CDP: 'ws://127.0.0.1:9999/cdp/' + 'a'.repeat(32),
+        ANT_ACCOUNT: 'whoever-started-koloft'
+      },
+      envSetForThisTab: {
+        ANT_ACCOUNT: 'work',
+        KOLOFT_BROWSER_CDP: mine,
+        PLAYWRIGHT_MCP_CDP_ENDPOINT: mine,
+        PLAYWRIGHT_CLI_SESSION: 'koloft-pty-1'
+      }
+    })
+    const own = spawnedEnv()
+    expect(own.KOLOFT_BROWSER_CDP).toBe(mine)
+    expect(own.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(mine)
+    expect(own.PLAYWRIGHT_CLI_SESSION).toBe('koloft-pty-1')
+    expect(own.ANT_ACCOUNT).toBe('work')
+  })
+
   it('forces a UTF-8 locale when none is inherited', () => {
     const mgr = new PtyManager()
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir() })
@@ -298,6 +358,60 @@ describe('PtyManager handles after the pty exits', () => {
     mocks.state.exit?.({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
   })
+
+  describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const tooLongToType = `echo ${'x'.repeat(2000)}`
+    let kill: MockInstance
+    beforeEach(() => {
+      kill = vi.spyOn(mocks.proc, 'kill')
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+    const refusedLeavesNothing = (mgr: PtyManager, start: () => unknown): void => {
+      expect(start).toThrow(full)
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+      expect(kill).toHaveBeenCalledTimes(1)
+      expect(mgr.list()).toEqual([])
+    }
+
+    it('the launch line itself writes the tab files and that write fails', () => {
+      const mgr = new PtyManager()
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          launchCommand: () => {
+            throw full
+          }
+        })
+      )
+    })
+
+    it('a line too long to type is written to a file and that write fails after an earlier one worked', async () => {
+      const mgr = new PtyManager()
+      const write = fs.writeFileSync
+      const written: string[] = []
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+        if (written.length > 0) throw full
+        written.push(String(file))
+        return write(file, ...rest)
+      })
+      refusedLeavesNothing(mgr, () =>
+        mgr.create({
+          kind: 'claude',
+          koloftShim: SHIM,
+          cwd: os.tmpdir(),
+          setupCommand: tooLongToType,
+          launchCommand: tooLongToType
+        })
+      )
+      expect(written).toHaveLength(1)
+      await vi.waitFor(() => expect(fs.existsSync(written[0])).toBe(false))
+    })
+  })
 })
 
 describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
@@ -333,6 +447,21 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('PtyManager.timesKoloftReached: how often Koloft typed or sent something into a tab', () => {
+  it('counts what goes through type and every message Koloft marks, and not a bare write, the way the owner’s keys come in', async () => {
+    const mgr = new PtyManager()
+    const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    const before = mgr.timesKoloftReached(h.id)
+    mgr.write(h.id, 'hello')
+    expect(mgr.timesKoloftReached(h.id)).toBe(before)
+    await mgr.type(h.id, ['2'])
+    const afterTyping = mgr.timesKoloftReached(h.id)
+    expect(afterTyping).toBeGreaterThan(before)
+    mgr.koloftReached(h.id)
+    expect(mgr.timesKoloftReached(h.id)).toBeGreaterThan(afterTyping)
   })
 })
 
@@ -384,7 +513,7 @@ it("puts a tab's account line above the program's first output, once, the way th
   const seen: string[] = []
   mgr.on('data', (d: { data: string }) => seen.push(d.data))
   mgr.create({
-    kind: 'muse',
+    kind: 'agy',
     koloftShim: false,
     cwd: os.tmpdir(),
     banner: 'koloft: → ann · 5h 10%'
@@ -648,10 +777,10 @@ describe('PtyManager opens a session tab at the size the session screen was last
     expect(sizeOfSpawn(1)).toEqual({ cols: 80, rows: 24 })
 
     mocks.spawn.mockClear()
-    for (const kind of ['claude', 'codex', 'muse', 'agy', 'shell'] as const)
+    for (const kind of ['claude', 'codex', 'agy', 'shell'] as const)
       mgr.create({ kind, koloftShim: SHIM, cwd: os.tmpdir() })
     expect(mocks.spawn.mock.calls.map((_, call) => sizeOfSpawn(call))).toEqual(
-      Array(5).fill({ cols: 140, rows: 49 })
+      Array(4).fill({ cols: 140, rows: 49 })
     )
   })
 })
@@ -664,6 +793,16 @@ describe('tabInstancePid', () => {
     expect(tabInstancePid('tab-1')).toBeNull()
     expect(tabInstancePid('pty-')).toBeNull()
     expect(tabInstancePid('pty-0-1')).toBeNull()
+  })
+})
+
+describe('PtyManager.nextId', () => {
+  it('two Koloft runs that get the same pid mint different tab ids, so an id saved before a restart never names a tab of a later run', () => {
+    const earlierRun = new PtyManager()
+    const laterRun = new PtyManager()
+    const earlierIds = [earlierRun.nextId(), earlierRun.nextId()]
+    const laterIds = [laterRun.nextId(), laterRun.nextId()]
+    expect(laterIds.filter((id) => earlierIds.includes(id))).toEqual([])
   })
 })
 
@@ -917,12 +1056,12 @@ describe("foregroundName: node-pty's report is untrusted input whatever its typi
 
 it('starts a program asked to sit above its tools through taskpolicy -a, its own arguments after it, and any other program directly', () => {
   const mgr = new PtyManager()
-  const tab = { kind: 'muse', koloftShim: false, cwd: '/repo', executable: '/bin/muse' } as const
+  const tab = { kind: 'agy', koloftShim: false, cwd: '/repo', executable: '/bin/agy' } as const
   mgr.create({ ...tab, argv: ['resume', 'abc'], aboveItsTools: true })
   mgr.create({ ...tab, argv: ['resume', 'abc'] })
   expect(mocks.spawn.mock.calls.map(([file, args]) => [file, args])).toEqual([
-    ['/usr/sbin/taskpolicy', ['-a', '/bin/muse', 'resume', 'abc']],
-    ['/bin/muse', ['resume', 'abc']]
+    ['/usr/sbin/taskpolicy', ['-a', '/bin/agy', 'resume', 'abc']],
+    ['/bin/agy', ['resume', 'abc']]
   ])
 })
 

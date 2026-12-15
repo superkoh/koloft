@@ -9,10 +9,8 @@ import {
   E2E_AGY_ACCOUNT,
   E2E_CLAUDE_ACCOUNT,
   E2E_CODEX_ACCOUNT,
-  E2E_MUSE_ACCOUNT,
   installAgy,
   installCodex,
-  installMuse,
   seededAccount as acct,
   seedNoClaudeAccountButStillSetUp,
   seedSettings,
@@ -22,12 +20,16 @@ import {
   centerTerm,
   clickAppMenuItem,
   openMenu,
+  sendShortcut,
   startSessionIn,
   termIds,
   terminalText,
-  waitBooted
+  waitBooted,
+  wsRows
 } from './helpers/p1'
-import { noAccountLine, SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/shared/accountUsage'
+import { untilTheActiveTabsTranscriptIsWritten } from './helpers/restartNoAccount'
+import { noAccountLine } from '../../src/shared/accountUsage'
+import { SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../../src/agents/claude/shared/shimFoundNoAccount'
 
 const TOKENS: Record<string, string> = {
   alpha: 'sk-ant-oat01-fixture-alpha',
@@ -258,7 +260,9 @@ test('E1: settings CRUD — no launch-command field, only the verifiable add ent
     await page.locator('.acct-add-actions button', { hasText: 'Verify and save' }).click()
     await expect(claudeAccounts(page).locator('.acct-row')).toHaveCount(1, { timeout: 15_000 })
     await expect(claudeAccounts(page).locator('.acct-name')).toHaveText('bravo')
-    await expect(page.locator('.acct-badge.fable')).toBeVisible()
+    await expect(
+      claudeAccounts(page).locator('.acct-badge.good', { hasText: /^FABLE$/ })
+    ).toBeVisible()
 
     await page.locator('.acct-row input[type="checkbox"]').first().uncheck()
     await expect(page.locator('.acct-row.off')).toHaveCount(1)
@@ -752,6 +756,51 @@ test.describe('pool surfaces: the aggregate is the mean of exactly the measured 
   })
 })
 
+test('E4c: once no account has fable allowance left, a session that koloft session new starts on fable runs on opus at max, and the reply says so', async ({
+  env
+}) => {
+  test.setTimeout(150_000)
+  const mock = await startProbeMock()
+  for (const t of [TOKENS.alpha, TOKENS.bravo, TOKENS.charlie])
+    mock.script.set(t, { u5: 0.1, u7: 0.2, uoi: 0.99 })
+  env.launchEnv.KOLOFT_PROBE_BASE_URL = mock.base
+  seedPool(env)
+  const { app, page } = await launchConfigured(env)
+  try {
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await waitForCalls(env, 1)
+    const row = wsRows(page, 'ws-a').first()
+    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+    const tab = (await row.getAttribute('data-tab-id'))!
+    const reply = await shInTab(
+      page,
+      env,
+      tab,
+      'koloft session new --model fable --effort high -- go'
+    )
+    expect(reply.trimEnd()).toMatch(
+      /\S No Claude account has fable allowance left, so it runs on --model opus --effort max\.$/
+    )
+    const kid = (await waitForCalls(env, 2, 60_000))[1]
+    expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('opus')
+    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('max')
+  } finally {
+    await app.close().catch(() => {})
+    await mock.close()
+  }
+})
+
+async function shInTab(page: Page, env: E2EEnv, tabId: string, cmd: string): Promise<string> {
+  const out = path.join(env.home, `sh-${Date.now()}.txt`)
+  await page.evaluate(([tab, line]) => window.api.terminal.write(tab, line + '\r'), [
+    tabId,
+    `/sh ${cmd} > ${out} 2>&1; touch ${out}.done`
+  ] as const)
+  await expect.poll(() => fs.existsSync(`${out}.done`), { timeout: 30_000 }).toBe(true)
+  return fs.readFileSync(out, 'utf8')
+}
+
 test('E6: probe outage degrades to round-robin fast — never a blocked launch', async ({ env }) => {
   test.setTimeout(120_000)
   env.launchEnv.KOLOFT_PROBE_BASE_URL = 'http://127.0.0.1:1'
@@ -908,6 +957,69 @@ for (const resume of RESUMES) {
   })
 }
 
+test('E9c: a session resumed the moment it has bound — by Restart Session, or by quitting Koloft and reopening it — stays on the account it ran on, though with no usage known a fresh pick takes the other one', async ({
+  env
+}) => {
+  test.setTimeout(180_000)
+  env.launchEnv.KOLOFT_PROBE_BASE_URL = 'http://127.0.0.1:1'
+  seedKeychain(env)
+  seedSettings(env, { accounts: [acct('alpha'), acct('bravo')], hintsOff: true })
+  const tokenOf = (c: CallRecord): string | null => c.oauthToken
+  const activeTab = (page: Page): Promise<string | null> =>
+    page
+      .locator('.ws .ws-tab.active')
+      .first()
+      .getAttribute('data-tab-id', { timeout: 1_000 })
+      .catch(() => null)
+  const startOne = async (page: Page): Promise<{ sessionId: string; token: string | null }> => {
+    const before = readCalls(env).length
+    const wasActive = await activeTab(page)
+    await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+    await page.locator('.menu .mi', { hasText: 'New session' }).click()
+    await expect.poll(() => activeTab(page)).not.toBe(wasActive)
+    const sessionId = await untilTheActiveTabsTranscriptIsWritten(page)
+    const fresh = readCalls(env)
+      .slice(before)
+      .filter((c) => c.sessionId === sessionId && !c.argv.includes('--resume'))
+    expect(fresh).toHaveLength(1)
+    return { sessionId, token: tokenOf(fresh[0]) }
+  }
+  const resumedOf = (sessionId: string, after: number): CallRecord[] =>
+    readCalls(env)
+      .slice(after)
+      .filter((c) => c.argv.includes('--resume') && c.argv.includes(sessionId))
+  let { app, page } = await launchConfigured(env)
+  try {
+    await waitBooted(page)
+    let onTheSecond = await startOne(page)
+    for (let tries = 1; onTheSecond.token !== TOKENS.bravo && tries < 3; tries++)
+      onTheSecond = await startOne(page)
+    expect(onTheSecond.token, 'a fresh pick takes the other account').toBe(TOKENS.bravo)
+    await quitAndClose(app)
+    let before = readCalls(env).length
+    ;({ app, page } = await launchConfigured(env))
+    await waitBooted(page)
+    await expect
+      .poll(() => resumedOf(onTheSecond.sessionId, before).length, { timeout: 30_000 })
+      .toBeGreaterThan(0)
+    expect(
+      new Set(resumedOf(onTheSecond.sessionId, before).map(tokenOf)),
+      'quit and reopened'
+    ).toEqual(new Set([TOKENS.bravo]))
+    for (let i = 0; i < 3; i++) {
+      const started = await startOne(page)
+      before = readCalls(env).length
+      await sendShortcut(app, 'shortcut:restart-session')
+      await expect.poll(() => resumedOf(started.sessionId, before).length).toBeGreaterThan(0)
+      expect(resumedOf(started.sessionId, before).map(tokenOf), `restart ${i + 1}`).toEqual([
+        started.token
+      ])
+    }
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
 test('E11: an expired account recovers in place via “Sign in again”, keeping its position and the user’s disable', async ({
   env
 }) => {
@@ -965,11 +1077,10 @@ test('E11: an expired account recovers in place via “Sign in again”, keeping
   }
 })
 
-test('a Codex, Muse or Antigravity account found signed out leaves the pool with the same OS notification an expired Claude account gets, once', async ({
+test('a Codex or Antigravity account found signed out leaves the pool with the same OS notification an expired Claude account gets, once', async ({
   env
 }) => {
   installCodex(env)
-  installMuse(env)
   installAgy(env)
   const app = await launchApp(env)
   try {
@@ -977,18 +1088,14 @@ test('a Codex, Muse or Antigravity account found signed out leaves the pool with
     await waitBooted(page)
     const statuses = async (): Promise<(string | undefined)[]> => {
       const views = await page.evaluate(() => window.api.accounts.probe())
-      return [E2E_CODEX_ACCOUNT, E2E_MUSE_ACCOUNT, E2E_AGY_ACCOUNT].map(
+      return [E2E_CODEX_ACCOUNT, E2E_AGY_ACCOUNT].map(
         (name) => views.find((a) => a.name === name)?.status
       )
     }
-    expect(await statuses()).toEqual(['ok', 'ok', 'ok'])
+    expect(await statuses()).toEqual(['ok', 'ok'])
     const notifiedBefore = (await osOutlets(app)).notifications.length
 
     fs.rmSync(path.join(env.userData, 'codex-homes', E2E_CODEX_ACCOUNT, 'auth.json'))
-    fs.writeFileSync(
-      path.join(env.userData, 'muse-homes', E2E_MUSE_ACCOUNT, 'muse', 'auth.json'),
-      '{}'
-    )
     fs.rmSync(
       path.join(
         env.userData,
@@ -999,14 +1106,13 @@ test('a Codex, Muse or Antigravity account found signed out leaves the pool with
         'onboarding.json'
       )
     )
-    expect(await statuses()).toEqual(['expired', 'expired', 'expired'])
+    expect(await statuses()).toEqual(['expired', 'expired'])
     const notified = (await osOutlets(app)).notifications.slice(notifiedBefore)
-    expect(notified).toHaveLength(3)
+    expect(notified).toHaveLength(2)
     expect(notified).toEqual(
       expect.arrayContaining(
         [
           ['Codex', E2E_CODEX_ACCOUNT],
-          ['Muse', E2E_MUSE_ACCOUNT],
           ['Antigravity', E2E_AGY_ACCOUNT]
         ].map(([label, name]) => ({
           title: `${label} account expired`,
@@ -1015,8 +1121,8 @@ test('a Codex, Muse or Antigravity account found signed out leaves the pool with
       )
     )
 
-    expect(await statuses()).toEqual(['expired', 'expired', 'expired'])
-    expect((await osOutlets(app)).notifications).toHaveLength(notifiedBefore + 3)
+    expect(await statuses()).toEqual(['expired', 'expired'])
+    expect((await osOutlets(app)).notifications).toHaveLength(notifiedBefore + 2)
   } finally {
     await quitAndClose(app)
   }
@@ -1044,12 +1150,17 @@ test('E10: guided login captures the printed token (even wrapped at 80 columns) 
 
     await app.evaluate(({ BrowserWindow }) => {
       const sent: string[] = []
+      const progress: unknown[] = []
       ;(globalThis as unknown as { __terminalSent: string[] }).__terminalSent = sent
+      ;(globalThis as unknown as { __loginProgress: unknown[] }).__loginProgress = progress
       for (const win of BrowserWindow.getAllWindows()) {
         const send = win.webContents.send.bind(win.webContents)
         win.webContents.send = (channel: string, ...args: unknown[]) => {
           if (channel === 'terminal:data' || channel === 'terminal:exit')
             sent.push(JSON.stringify([channel, ...args]))
+          const news = args[0] as { progress: unknown } | undefined
+          if (channel === 'accounts:sign-in-progress' && news?.progress)
+            progress.push(news.progress)
           return send(channel, ...args)
         }
       }
@@ -1089,6 +1200,14 @@ test('E10: guided login captures the printed token (even wrapped at 80 columns) 
         fs.existsSync(env.externalOpens) ? fs.readFileSync(env.externalOpens, 'utf8') : ''
       )
       .toContain(AUTH_URL)
+    const authPageUrls = await app.evaluate(() =>
+      (
+        globalThis as unknown as { __loginProgress: { phase: string; url?: string }[] }
+      ).__loginProgress
+        .filter((p) => p.phase === 'browser')
+        .map((p) => p.url)
+    )
+    expect(authPageUrls).toEqual([AUTH_URL])
     await expect(page.locator('.tb-ico[aria-label="Opened page"]')).toHaveCount(0)
   } finally {
     await app.close().catch(() => {})
@@ -1096,15 +1215,17 @@ test('E10: guided login captures the printed token (even wrapped at 80 columns) 
   }
 })
 
-test('guided login: a captured token the probe rejects as expired reports failure and is written to neither the Keychain nor the pool, and Show terminal opens the sign-in terminal with what it printed', async ({
+test('guided login: a sign-in that times out after setup-token printed its link reports failure with the link as plain text, without the terminal’s link codes', async ({
   env
 }) => {
   test.setTimeout(120_000)
-  const REJECTED_TOKEN = 'sk-ant-oat01-rejected-login-fixture-abcdef0123456789'
-  const mock = await startProbeMock()
-  mock.script.set(REJECTED_TOKEN, { status: 401 })
-  env.launchEnv.KOLOFT_PROBE_BASE_URL = mock.base
-  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = REJECTED_TOKEN
+  const TIMEOUT_LONG_ENOUGH_FOR_THE_LINK_TO_PRINT_UNDER_LOAD_MS = 15_000
+  const AUTH_URL = 'https://example.invalid/oauth/authorize?state=no-token'
+  env.launchEnv.KOLOFT_FAKE_SETUP_URL = AUTH_URL
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'none'
+  env.launchEnv.KOLOFT_LOGIN_TIMEOUT_MS = String(
+    TIMEOUT_LONG_ENOUGH_FOR_THE_LINK_TO_PRINT_UNDER_LOAD_MS
+  )
   fs.writeFileSync(env.keychainFile, JSON.stringify({}))
   seedNoClaudeAccountButStillSetUp(env)
 
@@ -1115,9 +1236,228 @@ test('guided login: a captured token the probe rejects as expired reports failur
     await page.locator('.acct-add input[type="text"]').fill('bravo')
     await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
 
+    const tail = page.locator('.acct-login-state.bad .acct-login-tail')
+    await expect(tail).toContainText('Sign-in timed out', {
+      timeout: 45_000
+    })
+    const shown = (await tail.textContent()) ?? ''
+    expect(shown.split('\n').at(-1)).toBe(`Browser didn't open? Visit: ${AUTH_URL}`)
+    expect(shown).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f]|\]8;;/)
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: a setup-token that exits without a token reports it at once, showing only what setup-token printed, not the hidden shell’s prompt or PATH line, and Show terminal still opens what it printed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'not-a-token'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    const tail = page.locator('.acct-login-state.bad .acct-login-tail')
+    await expect(tail).toHaveText(
+      [
+        'setup-token exited without printing a token',
+        'Paste this token into your environment:',
+        'not-a-token'
+      ].join('\n'),
+      { timeout: 30_000 }
+    )
+
+    await page
+      .locator('.acct-login-state.bad')
+      .getByRole('button', { name: 'Show terminal' })
+      .click()
+    await expect
+      .poll(async () => {
+        const [tab] = await termIds(page)
+        return tab ? terminalText(page, tab) : ''
+      })
+      .toContain('not-a-token')
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: a window reloaded after setup-token exited without a token does not take the kept sign-in terminal in as a tab', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'not-a-token'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+    await expect(page.locator('.acct-login-state.bad .acct-login-tail')).toContainText(
+      'not-a-token',
+      { timeout: 30_000 }
+    )
+
+    await page.reload()
+    await waitBooted(page)
+    const seen: string[] = []
+    const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
+    while (Date.now() < until) {
+      seen.push(...(await termIds(page)))
+      await page.waitForTimeout(250)
+    }
+    expect(seen).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: a window reloaded while the hidden sign-in runs does not take its terminal in as a tab', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  env.launchEnv.KOLOFT_FAKE_SETUP_URL = 'https://example.invalid/oauth/authorize?state=reload'
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = 'none'
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+    await expect(page.getByRole('button', { name: 'Open authorization page' })).toBeVisible({
+      timeout: 30_000
+    })
+    expect(await termIds(page)).toEqual([])
+
+    expect(await tabsTakenInAfterReload(page)).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: with Claude Code missing, an install that fails before the sign-in starts reports the install failed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  env.launchEnv.KOLOFT_TEST_CLAUDE_PROBE = 'missing'
+  env.launchEnv.KOLOFT_TEST_TOOL_INSTALLER = path.join(
+    __dirname,
+    'fixtures',
+    'fake-tool-installer.js'
+  )
+  fs.writeFileSync(path.join(env.home, 'fake-tool-installer-fails'), '')
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    const tail = page.locator('.acct-login-state.bad .acct-login-tail')
+    await expect(tail).toContainText('Installing Claude Code failed', { timeout: 45_000 })
+    await expect(tail).toContainText('Could not resolve host')
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+const REJECTED_TOKEN = 'sk-ant-oat01-rejected-login-fixture-abcdef0123456789'
+
+async function signInWhoseTokenIsRejected(env: E2EEnv) {
+  const mock = await startProbeMock()
+  mock.script.set(REJECTED_TOKEN, { status: 401 })
+  env.launchEnv.KOLOFT_PROBE_BASE_URL = mock.base
+  env.launchEnv.KOLOFT_FAKE_SETUP_TOKEN = REJECTED_TOKEN
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
     await expect(page.locator('.acct-login-state.bad')).toContainText('rejected', {
       timeout: 45_000
     })
+  } catch (e) {
+    await app.close().catch(() => {})
+    await mock.close()
+    throw e
+  }
+  return { app, page, mock }
+}
+
+async function tabsTakenInAfterReload(page: Page): Promise<string[]> {
+  const AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS = 5_000
+  const SAMPLED_OFTEN_ENOUGH_TO_SEE_A_TAB_THAT_FLASHES_MS = 250
+  await page.reload()
+  await waitBooted(page)
+  const seen = new Set<string>()
+  const until = Date.now() + AN_ADOPTED_TAB_HAS_MOUNTED_ITS_TERMINAL_WITHIN_MS
+  while (Date.now() < until) {
+    for (const id of await termIds(page)) seen.add(id)
+    await page.waitForTimeout(SAMPLED_OFTEN_ENOUGH_TO_SEE_A_TAB_THAT_FLASHES_MS)
+  }
+  return [...seen]
+}
+
+test('guided login: a window reloaded after a sign-in failed does not take its kept terminal in as a tab', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const { app, page, mock } = await signInWhoseTokenIsRejected(env)
+  try {
+    await expect(
+      page.locator('.acct-login-state.bad').getByRole('button', { name: 'Show terminal' })
+    ).toBeEnabled()
+    expect(await tabsTakenInAfterReload(page)).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+    await mock.close()
+  }
+})
+
+test('guided login: a sign-in terminal Show terminal opened after the sign-in failed is taken in again by a reloaded window', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const { app, page, mock } = await signInWhoseTokenIsRejected(env)
+  try {
+    await page
+      .locator('.acct-login-state.bad')
+      .getByRole('button', { name: 'Show terminal' })
+      .click()
+    await expect.poll(() => termIds(page)).toHaveLength(1)
+    const [shown] = await termIds(page)
+    expect(await tabsTakenInAfterReload(page)).toEqual([shown])
+  } finally {
+    await app.close().catch(() => {})
+    await mock.close()
+  }
+})
+
+test('guided login: a captured token the probe rejects as expired reports failure and is written to neither the Keychain nor the pool, and Show terminal opens the sign-in terminal with what it printed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const { app, page, mock } = await signInWhoseTokenIsRejected(env)
+  try {
     expect(mock.requests).toContain(REJECTED_TOKEN)
     expect(await claudeAccountList(page)).toEqual([])
     expect(fs.readFileSync(env.keychainFile, 'utf8')).not.toContain(REJECTED_TOKEN)

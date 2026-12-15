@@ -1,10 +1,13 @@
-import { describe, it, expect, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import { once } from 'events'
+import { PassThrough } from 'stream'
 import {
+  answerStreamOf,
   defaultControlDir,
   ensureControlDir,
   listenOverSsh,
@@ -118,6 +121,61 @@ describe('when the shared connection to a machine has no room for another comman
     await runSsh('full-box', 'true', opts)
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
   })
+
+  describe('only a command started since the machine last moved can move it again', () => {
+    const go = path.join(tmp, 'spill-go')
+    const opts = { controlDir: tmp }
+    const refusal =
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
+    const waitForGo = `while [ ! -f ${JSON.stringify(go)} ]; do /bin/sleep 0.05; done`
+    beforeEach(() => {
+      fs.rmSync(go, { force: true })
+      sshThat(
+        [
+          'case "$*" in',
+          `  *drops-late*) ${waitForGo}; exit 255;;`,
+          `  *refused-late*) ${waitForGo}; ${refusal};;`,
+          '  *drops-now*) exit 255;;',
+          `  *refused*) ${refusal};;`,
+          'esac'
+        ].join('\n')
+      )
+    })
+    const started = (calls: number): Promise<void> =>
+      vi.waitFor(() => expect(socketsUsed()).toHaveLength(calls))
+
+    it('one refused late, started on the shared connection before the machine moved off it and back', async () => {
+      const late = runSsh('stale-box', 'refused-late', opts)
+      await started(1)
+      await runSsh('stale-box', 'refused', opts)
+      await runSsh('stale-box', 'drops-now', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('stale-box', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill', '%C'])
+    })
+
+    it('one started on the shared connection before another was refused there', async () => {
+      const late = runSsh('late-on-shared', 'drops-late', opts)
+      await runSsh('late-on-shared', 'refused', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('late-on-shared', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C-spill'])
+    })
+
+    it('one started on the connection of its own before that one failed and the shared one refused again', async () => {
+      await runSsh('late-on-spill', 'refused', opts)
+      const late = runSsh('late-on-spill', 'drops-late', opts)
+      await started(2)
+      await runSsh('late-on-spill', 'drops-now', opts)
+      await runSsh('late-on-spill', 'refused', opts)
+      fs.writeFileSync(go, '')
+      await late
+      await runSsh('late-on-spill', 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill', '%C', '%C-spill'])
+    })
+  })
 })
 
 describe('what the sidebar says when a machine cannot be reached', () => {
@@ -222,5 +280,31 @@ describe('a machine whose shell prints a greeting and a title escape as it start
       )
     )
     expect(lines).toEqual(['hooks changed', 'still here'])
+  })
+
+  it('a live stream Koloft reads loses the greeting even when the mark comes split across reads, and keeps what follows byte for byte', async () => {
+    const stdout = new PassThrough()
+    const read = answerStreamOf(remoteAnswerCommand('true'), stdout)
+    const got: Buffer[] = []
+    read.on('data', (b: Buffer) => got.push(b))
+    for (const piece of [
+      'Welcome to the box\nkoloft-answer-st',
+      'arts-here',
+      '\n{"id":1}\n',
+      '\0\xff'
+    ])
+      stdout.write(Buffer.from(piece, 'latin1'))
+    stdout.end()
+    await once(read, 'end')
+    expect(Buffer.concat(got)).toEqual(Buffer.from('{"id":1}\n\0\xff', 'latin1'))
+  })
+
+  it('an error on the ssh stdout of a live stream reaches the stream Koloft reads, so it never goes unheard in the main process', async () => {
+    const stdout = new PassThrough()
+    const read = answerStreamOf(remoteAnswerCommand('true'), stdout)
+    const heard = once(read, 'error')
+    stdout.destroy(new Error('read ECONNRESET'))
+    const [error] = (await heard) as [Error]
+    expect(error.message).toBe('read ECONNRESET')
   })
 })

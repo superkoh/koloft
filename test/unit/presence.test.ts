@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AWAY_AFTER_MS, Presence } from '../../src/main/presence'
+import { AWAY_AFTER_MS, OwnerPresence, Presence } from '../../src/core/presence'
 
 const A_SECOND_LATER = 1000
 
@@ -39,6 +39,23 @@ describe('Presence — the owner is at the Mac only while their own hands are on
     expect(presence.lastHandsAt()).toBe(t.now)
   })
 
+  it('only the input that ends a spell away says the owner came back: not input while they stay, and not input the Mac did not see', () => {
+    const { t, presence } = clock()
+    t.macIdle = 0
+    expect(presence.handsOn()).toEqual({ cameBack: false })
+    t.now += AWAY_AFTER_MS
+    t.macIdle = 300
+    expect(presence.handsOn()).toEqual({ cameBack: false })
+    t.now += A_SECOND_LATER
+    t.macIdle = 0
+    expect(presence.handsOn()).toEqual({ cameBack: true })
+    t.now += A_SECOND_LATER
+    expect(presence.handsOn()).toEqual({ cameBack: false })
+    presence.screenLocked()
+    t.now += A_SECOND_LATER
+    expect(presence.handsOn()).toEqual({ cameBack: true })
+  })
+
   it('a locked screen is away at once, until the owner next touches Koloft', () => {
     const { t, presence } = clock()
     t.macIdle = 0
@@ -48,5 +65,26 @@ describe('Presence — the owner is at the Mac only while their own hands are on
     t.now += A_SECOND_LATER
     presence.handsOn()
     expect(presence.away()).toBe(false)
+  })
+})
+
+function owner(awayForTests?: boolean) {
+  const t = { now: 1_000_000, macIdle: 0 }
+  const presence = new OwnerPresence({
+    now: () => t.now,
+    macIdleSeconds: () => t.macIdle,
+    awayForTests: () => awayForTests
+  })
+  return { t, presence }
+}
+
+describe('OwnerPresence — one answer to where the owner is: at the Mac or away', () => {
+  it('a test’s word on whether the owner is away is taken before the hands on Koloft', () => {
+    expect(owner(true).presence.where()).toBe('away')
+    expect(owner(false).presence.where()).toBe('at-the-mac')
+    const { t, presence } = owner()
+    expect(presence.where()).toBe('at-the-mac')
+    t.now += AWAY_AFTER_MS
+    expect(presence.where()).toBe('away')
   })
 })

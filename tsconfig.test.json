@@ -12,7 +12,11 @@
     "resolveJsonModule": true,
     "noEmit": true,
     "paths": {
-      "@shared/*": ["./src/shared/*"]
+      "@shared/*": ["./src/shared/*"],
+      "@core/*": ["./src/core/*"],
+      "@plugins/*": ["./src/plugins/*"],
+      "@agents/*": ["./src/agents/*"],
+      "@renderer/*": ["./src/renderer/src/*"]
     }
   },
   "include": [

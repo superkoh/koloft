@@ -1,6 +1,6 @@
 {
   "name": "koloft",
-  "version": "0.72.0",
+  "version": "0.83.0",
   "description": "A macOS app that runs and manages your Claude Code sessions — every session in a folder, with a Workbench beside it.",
   "main": "./out/main/index.js",
   "author": {
@@ -17,7 +17,7 @@
   },
   "homepage": "https://github.com/superkoh/koloft#readme",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "electron-vite dev",
@@ -35,30 +35,34 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:comments": "node scripts/check-comments.mjs",
+    "check:plugin-imports": "node scripts/check-plugin-imports.mjs",
+    "check:agent-words": "node scripts/check-agent-words.mjs",
+    "check:agent-imports": "node scripts/check-agent-imports.mjs",
+    "check:agent-removal": "node scripts/check-agent-removal.mjs",
     "test:unit": "vitest run",
     "test:unit:changed": "vitest run --changed=main",
     "test:unit:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/e2e.mjs",
     "handtest": "node test/handtest/run.mjs",
     "test": "npm run test:unit && npm run test:e2e"
   },
   "dependencies": {
-    "@playwright/cli": "0.1.23",
+    "@playwright/cli": "0.1.25",
     "ccstatusline": "2.2.34",
     "electron-chrome-extensions": "^4.9.0",
     "electron-chrome-web-store": "^0.13.0",
     "node-pty": "^1.0.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@babel/parser": "^7.29.9",
-    "@electron/asar": "^3.4.1",
+    "@electron/asar": "^4.3.4",
     "@electron/rebuild": "^4.2.1",
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.65.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.0.0",
@@ -69,8 +73,8 @@
     "@xterm/addon-webgl": "0.20.0-beta.298",
     "@xterm/headless": "6.1.0-beta.302",
     "@xterm/xterm": "6.1.0-beta.302",
-    "dompurify": "^3.4.17",
-    "electron": "^43.8.7",
+    "dompurify": "^3.5.1",
+    "electron": "^43.9.1",
     "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "jiti": "^2.7.0",
@@ -78,24 +82,26 @@
     "katex": "^0.19.1",
     "markdown-it": "^15.0.3",
     "markdown-it-footnote": "^4.0.0",
-    "mermaid": "^12.3.0",
+    "mermaid": "^12.4.1",
     "pngjs": "^7.0.0",
-    "postcss": "^8.5.32",
+    "postcss": "^8.5.34",
     "potrace": "^2.1.8",
-    "prettier": "^3.9.10",
+    "prettier": "^3.10.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",
     "shiki": "^4.6.0",
     "typescript": "^7.0.2",
     "vite": "^7.3.7",
-    "vitest": "^5.1.0",
+    "vitest": "^5.1.2",
     "zustand": "^5.1.0"
   },
   "overrides": {
     "adm-zip": "^0.6.1",
     "katex": "$katex",
-    "minimatch@>=7.0.0 <11.0.1": "^11.0.1",
-    "phin@<3.7.1": "^3.7.1"
+    "minimatch@>=7.0.0 <11.0.8": "^11.0.8",
+    "node-gyp": "^13.2.0",
+    "phin@<3.7.1": "^3.7.1",
+    "tar": "^8.1.8"
   }
 }

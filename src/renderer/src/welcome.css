@@ -11,23 +11,6 @@
   font-display: block;
 }
 
-.wl-blob.claude,
-.wl-agent.claude {
-  --c: #ff7a3d;
-}
-.wl-blob.codex,
-.wl-agent.codex {
-  --c: #2fc4b2;
-}
-.wl-blob.muse,
-.wl-agent.muse {
-  --c: #7a5cff;
-}
-.wl-blob.agy,
-.wl-agent.agy {
-  --c: #f0609e;
-}
-
 .wl {
   --wl-sans: 'Geist', var(--font);
   --wl-serif: 'Instrument Serif', Georgia, serif;
@@ -45,12 +28,12 @@
   color: var(--wl-ink);
   font-family: var(--wl-sans);
   animation: wlFadeIn 0.5s ease both;
+}
+.wl.leaving {
   transition:
     opacity 0.65s ease,
     transform 0.65s var(--wl-move),
     filter 0.65s ease;
-}
-.wl.leaving {
   opacity: 0;
   transform: scale(1.04);
   filter: blur(6px);
@@ -76,21 +59,16 @@
 .wl-blob.on {
   opacity: 0.2;
 }
-.wl-blob.claude {
+.wl-blob:nth-child(1) {
   left: -18vmax;
   top: 6vmax;
 }
-.wl-blob.codex {
+.wl-blob:nth-child(2) {
   left: 10vmax;
   bottom: -34vmax;
   animation-duration: 19s;
 }
-.wl-blob.muse {
-  right: -8vmax;
-  top: -26vmax;
-  animation-duration: 25s;
-}
-.wl-blob.agy {
+.wl-blob:nth-child(3) {
   right: -22vmax;
   bottom: -20vmax;
   animation-duration: 28s;
@@ -519,8 +497,8 @@
   padding: 26px 28px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.1);
+  /* PLATFORM§24 */
   background: var(--wl-panel);
-  backdrop-filter: blur(18px);
   text-align: center;
 }
 .wl-sign-mark {
@@ -661,6 +639,7 @@
   box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.9);
   transform: rotate(3deg);
   animation: wlPhone 0.8s var(--wl-move) 1700ms both;
+  overflow-wrap: anywhere;
 }
 .wl-phone-head {
   padding-bottom: 8px;

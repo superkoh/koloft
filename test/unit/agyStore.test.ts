@@ -5,14 +5,19 @@ import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   agyTranscript,
+  ancestryOfAgyConversation,
+  annotationFile,
   diffCounts,
+  doneToolCalls,
   lastDiffFor,
   listAgyConversations,
   ownersWords,
+  readAgyConversationTitle,
   readAgyTurns,
   saidInTranscript,
   TranscriptFollower
-} from '../../src/main/agyStore'
+} from '../../src/agents/agy/main/agyStore'
+import type { Turn } from '../../src/shared/turns'
 import { appendTranscript, ownerTyped, writeSummaries } from './helpers/agyStore'
 
 let gemini: string
@@ -30,17 +35,55 @@ afterEach(() => {
 const uris = (...dirs: string[]): string => JSON.stringify(dirs.map((d) => pathToFileURL(d).href))
 
 describe('listAgyConversations (the summaries db, AGY§8)', () => {
-  it('lists only top-level conversations of the CLI that have at least one step', async () => {
+  it('lists only top-level conversations of the CLI that have at least one step, counting a written transcript as steps while the summaries row still says 0', async () => {
     writeSummaries(gemini, [
       { conversation_id: 'top', workspace_uris: uris('/w/a') },
       { conversation_id: 'child', workspace_uris: uris('/w/a'), parent_conversation_id: 'top' },
       { conversation_id: 'unused-new', workspace_uris: uris('/w/a'), step_count: 0 },
+      { conversation_id: 'no-transcript', workspace_uris: uris('/w/a'), step_count: 0 },
+      { conversation_id: 'stale-row', workspace_uris: uris('/w/a'), step_count: 0 },
       { conversation_id: 'desktop', workspace_uris: uris('/w/a'), app_data_dir: 'antigravity' },
       { conversation_id: 'cli', workspace_uris: uris('/w/a'), app_data_dir: 'antigravity-cli' },
       { conversation_id: 'nowhere', workspace_uris: '[]' }
     ])
+    appendTranscript(agyTranscript(gemini, 'stale-row'), [
+      { type: 'USER_INPUT', content: ownerTyped('hi') }
+    ])
+    appendTranscript(agyTranscript(gemini, 'unused-new'), [])
     const ids = (await listAgyConversations(gemini)).map((e) => e.id).sort()
-    expect(ids).toEqual(['cli', 'top'])
+    expect(ids).toEqual(['cli', 'stale-row', 'top'])
+  })
+
+  it('dates a conversation whose summaries row never caught up by its transcript, and names it from its annotations pbtxt', async () => {
+    writeSummaries(gemini, [
+      { conversation_id: 'stale', workspace_uris: uris('/w'), step_count: 0 }
+    ])
+    const file = agyTranscript(gemini, 'stale')
+    appendTranscript(file, [{ type: 'USER_INPUT', content: ownerTyped('hi') }])
+    const usedAt = new Date(Date.UTC(2026, 10, 20, 7, 48, 48))
+    fs.utimesSync(file, usedAt, usedAt)
+    fs.mkdirSync(path.dirname(annotationFile(gemini, 'stale')), { recursive: true })
+    fs.writeFileSync(annotationFile(gemini, 'stale'), 'title:"Fix the login"\n')
+    const [entry] = await listAgyConversations(gemini)
+    expect(entry).toMatchObject({
+      id: 'stale',
+      name: 'Fix the login',
+      updatedAt: usedAt.getTime() / 1000
+    })
+  })
+
+  it('names a conversation from its annotations pbtxt whenever the summaries row has no title, whatever its step count', async () => {
+    writeSummaries(gemini, [
+      { conversation_id: 'counted', workspace_uris: uris('/w'), step_count: 2 },
+      { conversation_id: 'titled', workspace_uris: uris('/w'), title: 'From the row' }
+    ])
+    for (const id of ['counted', 'titled']) {
+      fs.mkdirSync(path.dirname(annotationFile(gemini, id)), { recursive: true })
+      fs.writeFileSync(annotationFile(gemini, id), 'title:"From the pbtxt"\n')
+    }
+    const byId = Object.fromEntries((await listAgyConversations(gemini)).map((e) => [e.id, e]))
+    expect(byId.counted.name).toBe('From the pbtxt')
+    expect(byId.titled.name).toBe('From the row')
   })
 
   it('leaves out a conversation whose own db was deleted, though agy keeps its row in the summaries db', async () => {
@@ -112,12 +155,71 @@ describe('listAgyConversations (the summaries db, AGY§8)', () => {
     expect(await listAgyConversations(gemini)).toEqual([])
     expect(fs.existsSync(path.join(gemini, 'antigravity-cli'))).toBe(false)
   })
+
+  it('reads one conversation title even while step_count is 0, and falls back to its annotations pbtxt (including protobuf text escapes and unreadable db)', async () => {
+    writeSummaries(gemini, [
+      {
+        conversation_id: 'zero-steps',
+        workspace_uris: uris('/w/a'),
+        title: 'Fresh title',
+        step_count: 0
+      },
+      {
+        conversation_id: 'only-ann',
+        workspace_uris: uris('/w/a'),
+        title: '',
+        step_count: 0
+      }
+    ])
+    const ann = annotationFile(gemini, 'only-ann')
+    fs.mkdirSync(path.dirname(ann), { recursive: true })
+    fs.writeFileSync(ann, 'title:"Fix user\\\'s \\"bug\\" \\344\\270\\255\\346\\226\\207"\n')
+    expect(await readAgyConversationTitle(gemini, 'zero-steps')).toBe('Fresh title')
+    expect(await readAgyConversationTitle(gemini, 'only-ann')).toBe('Fix user\'s "bug" 中文')
+    expect(await readAgyConversationTitle(gemini, 'missing')).toBeUndefined()
+
+    const brokenGemini = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-broken-')))
+    try {
+      const brokenDb = path.join(brokenGemini, 'antigravity-cli', 'conversation_summaries.db')
+      fs.mkdirSync(path.dirname(brokenDb), { recursive: true })
+      fs.writeFileSync(brokenDb, 'not a sqlite file')
+      const brokenAnn = annotationFile(brokenGemini, 'fallback-id')
+      fs.mkdirSync(path.dirname(brokenAnn), { recursive: true })
+      fs.writeFileSync(brokenAnn, 'title:"From annotation despite corrupt db"\n')
+      expect(await readAgyConversationTitle(brokenGemini, 'fallback-id')).toBe(
+        'From annotation despite corrupt db'
+      )
+    } finally {
+      fs.rmSync(brokenGemini, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('the transcript (AGY§8)', () => {
   it("reads the owner's words out of agy's USER_REQUEST wrapper, and takes unwrapped text as it is", () => {
     expect(ownersWords(ownerTyped('先别改代码'))).toBe('先别改代码')
     expect(ownersWords('  /compact \n')).toBe('/compact')
+  })
+
+  it("pairs each tool call with agy's result line for it by order, with that line's step and time, past any other line between them; a response short of a result line pairs none of its calls, so no result goes to the wrong call", async () => {
+    const write = (p: string) => ({ name: 'write_file', args: { Path: JSON.stringify(p) } })
+    appendTranscript(transcript, [
+      { step_index: 0, type: 'USER_INPUT', content: ownerTyped('go') },
+      { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [write('/a'), write('/b')] },
+      { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: '2026-12-07T13:31:44Z' },
+      { step_index: 3, type: 'EPHEMERAL_MESSAGE' },
+      { step_index: 4, type: 'GENERIC', status: 'DONE' },
+      { step_index: 5, type: 'PLANNER_RESPONSE', tool_calls: [write('/lost'), write('/c')] },
+      { step_index: 6, type: 'GENERIC', status: 'DONE' },
+      { step_index: 7, type: 'PLANNER_RESPONSE', tool_calls: [write('/d')] },
+      { step_index: 8, type: 'GENERIC', status: 'CANCELED' }
+    ])
+    const done = await doneToolCalls(transcript, new Set(['write_file']))
+    expect(done.map((c) => [JSON.parse(String(c.args.Path)), c.step])).toEqual([
+      ['/a', 2],
+      ['/b', 4]
+    ])
+    expect(done[0].at).toBe(Date.parse('2026-12-07T13:31:44Z'))
   })
 
   it('pairs each owner message with the replies after it, skipping tool steps, and keeps the last n turns', async () => {
@@ -220,7 +322,73 @@ describe('the transcript (AGY§8)', () => {
     })
   })
 
-  it('reading only what each turn added, through a tool output longer than one read piece and a last line whose newline is not written yet, gives the same last turn and tokens as reading the whole transcript once', async () => {
+  it('two turns that both ended before one read come out once each, oldest first, and a read that finds nothing new gives no turn', async () => {
+    const follower = new TranscriptFollower(transcript)
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('the task') },
+      { type: 'PLANNER_RESPONSE', content: 'task done' },
+      { type: 'USER_INPUT', content: ownerTyped('a quick question') },
+      { type: 'PLANNER_RESPONSE', content: 'quick answer' }
+    ])
+    const replies = (await follower.catchUp()).turns.map((t) => t.reply)
+    expect(replies).toEqual(['task done', 'quick answer'])
+    expect((await follower.catchUp()).turns).toEqual([])
+  })
+
+  it('a turn whose answer has not landed at one read comes out at the read that finds it', async () => {
+    const follower = new TranscriptFollower(transcript)
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'one' },
+      { type: 'USER_INPUT', content: ownerTyped('second') }
+    ])
+    expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['one', ''])
+    appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'two' }])
+    expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['two'])
+  })
+
+  it('a resumed conversation whose transcript was not there to read when it was opened gives only its last turn at the first read, not its history', async () => {
+    const follower = new TranscriptFollower(transcript, Promise.resolve())
+    expect((await follower.catchUp()).turns).toEqual([])
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('long ago') },
+      { type: 'PLANNER_RESPONSE', content: 'old answer' },
+      { type: 'USER_INPUT', content: ownerTyped('just now') },
+      { type: 'PLANNER_RESPONSE', content: 'new answer' }
+    ])
+    expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['new answer'])
+  })
+
+  it('a last line whose newline is not written yet comes out once, not again when its newline lands', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const line = JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'done' })
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.writeFileSync(transcript, line)
+    expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['done'])
+    fs.appendFileSync(transcript, '\n')
+    expect((await follower.catchUp()).turns).toEqual([])
+  })
+
+  it('a resumed conversation gives none of the turns it had when it was opened, only the ones after', async () => {
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('long ago') },
+      { type: 'PLANNER_RESPONSE', content: 'old answer' },
+      { type: 'USER_INPUT', content: ownerTyped('just before') },
+      { type: 'PLANNER_RESPONSE', content: 'older answer' }
+    ])
+    const follower = new TranscriptFollower(transcript, Promise.resolve())
+    expect((await follower.catchUp()).turns).toEqual([])
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('next') },
+      { type: 'PLANNER_RESPONSE', content: 'next answer' },
+      { type: 'USER_INPUT', content: ownerTyped('and next') },
+      { type: 'PLANNER_RESPONSE', content: 'last answer' }
+    ])
+    const later = (await follower.catchUp()).turns.map((t) => t.reply)
+    expect(later).toEqual(['next answer', 'last answer'])
+  })
+
+  it('reading only what each turn added, through a tool output longer than one read piece and a last line whose newline is not written yet, ends on the same last turn and tokens as reading the whole transcript once', async () => {
     const longerThanOneReadPiece = 'x'.repeat(300 * 1024)
     const steps = [
       { type: 'USER_INPUT', content: ownerTyped('first') },
@@ -234,42 +402,239 @@ describe('the transcript (AGY§8)', () => {
     const full = path.join(gemini, 'whole.jsonl')
     fs.writeFileSync(full, whole)
     const once = await new TranscriptFollower(full).catchUp()
-    expect(once.turn?.reply).toBe('part a\n\npart b')
+    expect(once.turns.at(-1)?.reply).toBe('part a\n\npart b')
     expect(once.tokens).toEqual({ input: 111, output: 22, cacheRead: 5 })
     fs.mkdirSync(path.dirname(transcript), { recursive: true })
     const follower = new TranscriptFollower(transcript)
     const longLineMiddle = whole.indexOf(longerThanOneReadPiece) + 200 * 1024
-    for (const cut of [37, 120, 121, longLineMiddle, whole.length - 1]) {
+    const told: Turn[] = []
+    let tokens = once.tokens
+    for (const cut of [37, 120, 121, longLineMiddle, whole.length - 1, whole.length]) {
       fs.writeFileSync(transcript, whole.slice(0, cut))
-      await follower.catchUp()
+      const read = await follower.catchUp()
+      told.push(...read.turns)
+      tokens = read.tokens
     }
-    expect(await follower.catchUp()).toEqual(once)
-    fs.writeFileSync(transcript, whole)
-    expect(await follower.catchUp()).toEqual(once)
+    expect([told.at(-1), tokens]).toEqual([once.turns.at(-1), once.tokens])
   })
 
   it('a transcript it cannot read gives no turn and the tokens read before, neither the last turn again nor zero tokens', async () => {
     const follower = new TranscriptFollower(transcript)
-    expect(await follower.catchUp()).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0 } })
+    const none = { input: 0, output: 0, cacheRead: 0 }
+    expect(await follower.catchUp()).toEqual({ turns: [], tokens: none })
     appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'kept', input_tokens: 9 }])
-    expect((await follower.catchUp()).turn?.reply).toBe('kept')
+    expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['kept'])
     fs.renameSync(transcript, transcript + '.away')
-    expect(await follower.catchUp()).toEqual({ tokens: { input: 9, output: 0, cacheRead: 0 } })
+    expect(await follower.catchUp()).toEqual({ turns: [], tokens: { ...none, input: 9 } })
     fs.renameSync(transcript + '.away', transcript)
     appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'more', input_tokens: 1 }])
     expect((await follower.catchUp()).tokens.input).toBe(10)
   })
 
-  it('reads a transcript again from the start once it got shorter', async () => {
+  it('reads a transcript again from the start once it got shorter, giving only its last turn', async () => {
     const follower = new TranscriptFollower(transcript)
     appendTranscript(transcript, [
       { type: 'USER_INPUT', content: ownerTyped('long gone') },
-      { type: 'PLANNER_RESPONSE', content: 'old reply', input_tokens: 500 }
+      { type: 'PLANNER_RESPONSE', content: 'old reply '.repeat(100), input_tokens: 500 }
     ])
     await follower.catchUp()
     fs.writeFileSync(transcript, '')
-    appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'new', input_tokens: 7 }])
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('kept from before') },
+      { type: 'PLANNER_RESPONSE', content: 'rewritten', input_tokens: 3 },
+      { type: 'USER_INPUT', content: ownerTyped('latest') },
+      { type: 'PLANNER_RESPONSE', content: 'new', input_tokens: 7 }
+    ])
     const read = await follower.catchUp()
-    expect([read.turn?.reply, read.tokens.input]).toEqual(['new', 7])
+    expect([read.turns.map((t) => t.reply), read.tokens.input]).toEqual([['new'], 10])
+  })
+
+  it('reads parent_conversation_id and full ancestor chains (including agent_name and killed) for child and grandchild conversations', async () => {
+    writeSummaries(gemini, [
+      { conversation_id: 'parent-1', workspace_uris: uris('/w/a') },
+      {
+        conversation_id: 'child-1',
+        workspace_uris: uris('/w/a'),
+        parent_conversation_id: 'parent-1',
+        agent_name: 'teamwork'
+      },
+      {
+        conversation_id: 'grandchild-1',
+        workspace_uris: uris('/w/a'),
+        parent_conversation_id: 'child-1',
+        agent_name: 'teamwork_interviewer',
+        killed: 1
+      }
+    ])
+    expect(await ancestryOfAgyConversation(gemini, 'child-1')).toEqual({
+      parentId: 'parent-1',
+      ancestors: ['parent-1'],
+      agentName: 'teamwork'
+    })
+    expect(await ancestryOfAgyConversation(gemini, 'parent-1')).toEqual({
+      parentId: '',
+      ancestors: []
+    })
+    expect(await ancestryOfAgyConversation(gemini, 'missing')).toBeUndefined()
+    expect(await ancestryOfAgyConversation(gemini, 'grandchild-1')).toEqual({
+      parentId: 'child-1',
+      ancestors: ['child-1', 'parent-1'],
+      agentName: 'teamwork_interviewer',
+      killed: true
+    })
+  })
+
+  // AGY§14
+  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question or cancelled, and clears it on the next turn', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const askCall = { name: 'ask_question', args: { questions: '[]' } }
+    const stamped = (body: string) =>
+      `Created At: 2026-12-11T16:30:55-08:00\nCompleted At: 2026-12-11T16:30:56-08:00\n${body}`
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('one question') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Okay, pausing.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Okay, pausing.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('two questions') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped\nA2: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Both skipped.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Both skipped.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('cancelled via api') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      {
+        type: 'GENERIC',
+        status: 'ERROR',
+        error: 'user cancelled ask_question',
+        content: stamped('Encountered error in step execution: user cancelled ask_question')
+      },
+      { type: 'PLANNER_RESPONSE', content: 'Cancelled.' }
+    ])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Cancelled.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'Follow-up without user.' }])
+    expect((await follower.catchUp()).turns).toMatchObject([
+      { reply: 'Cancelled.\n\nFollow-up without user.', cutShort: 'interrupted' }
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('carry on') },
+      { type: 'PLANNER_RESPONSE', content: 'Back to work.' }
+    ])
+    const [next] = (await follower.catchUp()).turns
+    expect(next.reply).toBe('Back to work.')
+    expect(next.cutShort).toBeUndefined()
+  })
+
+  // AGY§14
+  it('does not mark a turn interrupted when any question was answered, when a later ask_question in the same turn was answered, or when another tool printed User Skipped', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const askCall = { name: 'ask_question', args: { questions: '[]' } }
+    const cmdCall = { name: 'run_command', args: { CommandLine: 'echo' } }
+    const stamped = (body: string) =>
+      `Created At: 2026-12-11T16:30:55-08:00\nCompleted At: 2026-12-11T16:30:56-08:00\n${body}`
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('partial skip') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: Apple\nA2: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Using Apple.' },
+      { type: 'USER_INPUT', content: ownerTyped('empty answer') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: ') },
+      { type: 'PLANNER_RESPONSE', content: 'Got empty.' },
+      { type: 'USER_INPUT', content: ownerTyped('skipped then answered') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: Banana') },
+      { type: 'PLANNER_RESPONSE', content: 'Using Banana.' },
+      { type: 'USER_INPUT', content: ownerTyped('other tool') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [cmdCall] },
+      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped') },
+      { type: 'PLANNER_RESPONSE', content: 'Command printed that.' }
+    ])
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, t.cutShort])).toEqual([
+      ['Using Apple.', undefined],
+      ['Got empty.', undefined],
+      ['Using Banana.', undefined],
+      ['Command printed that.', undefined]
+    ])
+  })
+
+  // AGY§8
+  it('tracks lastReply per turn as the text after the last tool call, falling back to the last spoken segment before a trailing tool call', async () => {
+    const follower = new TranscriptFollower(transcript)
+    const readCall = { name: 'read_file', args: { Path: '/repo/a.ts' } }
+    const writeCall = { name: 'write_file', args: { Path: '/repo/b.ts' } }
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('multi-step') },
+      { type: 'PLANNER_RESPONSE', content: 'Checking a.ts.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'contents' },
+      { type: 'PLANNER_RESPONSE', content: 'Done.\n\nSummary here.' },
+      { type: 'USER_INPUT', content: ownerTyped('single') },
+      { type: 'PLANNER_RESPONSE', content: 'Only one reply.' },
+      { type: 'USER_INPUT', content: ownerTyped('ends on tool') },
+      { type: 'PLANNER_RESPONSE', content: 'Step 1.', tool_calls: [readCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'PLANNER_RESPONSE', content: 'Step 2.', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'USER_INPUT', content: ownerTyped('tool only') },
+      { type: 'PLANNER_RESPONSE', content: '', tool_calls: [writeCall] },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' }
+    ])
+
+    const { turns } = await follower.catchUp()
+    expect(turns.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Checking a.ts.\n\nDone.\n\nSummary here.', 'Done.\n\nSummary here.'],
+      ['Only one reply.', 'Only one reply.'],
+      ['Step 1.\n\nStep 2.', 'Step 2.'],
+      ['', '']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('bg task') },
+      { type: 'PLANNER_RESPONSE', content: 'Started the tests, I will report.' }
+    ])
+    const first = (await follower.catchUp()).turns
+    expect(first.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.', 'Started the tests, I will report.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'SYSTEM_MESSAGE', content: 'Background task finished.' },
+      { type: 'PLANNER_RESPONSE', content: 'All tests pass.' }
+    ])
+    const woken = (await follower.catchUp()).turns
+    expect(woken.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Started the tests, I will report.\n\nAll tests pass.', 'All tests pass.']
+    ])
+
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('blocked stop') },
+      { type: 'PLANNER_RESPONSE', content: 'Full report: A, B, C.' },
+      { type: 'SYSTEM_MESSAGE', content: 'Stop hook blocked termination.' },
+      { type: 'PLANNER_RESPONSE', content: 'Noted.' }
+    ])
+    const keptBeforeStop = (await follower.catchUp()).turns
+    expect(keptBeforeStop.map((t) => [t.reply, follower.lastReply(t)])).toEqual([
+      ['Full report: A, B, C.\n\nNoted.', 'Full report: A, B, C.\n\nNoted.']
+    ])
   })
 })

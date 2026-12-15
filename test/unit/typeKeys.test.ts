@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { bracketedPaste, clicksTheMouse, pasteFor, pressesAKey } from '../../src/main/typeKeys'
+import {
+  bracketedPaste,
+  clicksTheMouse,
+  pasteFor,
+  pressesAKey,
+  typesWords
+} from '../../src/core/typeKeys'
 
 describe('what the owner sends a terminal', () => {
   it('counts as a key press for arrows, Shift+Tab, Esc and text, and not for mouse, focus or the terminal’s own replies', () => {
@@ -14,6 +20,12 @@ describe('what the owner sends a terminal', () => {
       ''
     ])
       expect(pressesAKey(report)).toBe(false)
+  })
+
+  it('counts as typing words only for keys that put a character in the box, not Enter, Backspace, Ctrl keys, Esc, arrows, Shift+Tab or PageUp', () => {
+    for (const key of ['hello', 'a', 'hello\r', '你好']) expect(typesWords(key)).toBe(true)
+    for (const key of ['\r', '\x7f', '\x15', '\x03', '\t', '\x1b', '\x1b[A', '\x1b[Z', '\x1b[5~'])
+      expect(typesWords(key)).toBe(false)
   })
 
   // CC§14
@@ -36,9 +48,9 @@ describe('a bracketed paste', () => {
 })
 
 describe('a paste from the Workbench into a session', () => {
-  // CC§18 CODEX§23 MUSE§7
+  // CC§18 CODEX§23
   it('starts with two line feeds, so a picked element or failing checks put in before Enter do not run on from the note typed after a comment', () => {
-    for (const kind of ['claude', 'codex', 'muse'] as const)
+    for (const kind of ['claude', 'codex'] as const)
       expect(pasteFor('checks\n\n', kind)).toBe('\x1b[200~\n\nchecks\n\n\x1b[201~')
   })
 

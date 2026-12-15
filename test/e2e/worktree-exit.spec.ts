@@ -3,10 +3,10 @@ import path from 'path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { rowsWithSub } from './helpers/blackbox'
-import { runGit } from './helpers/gitFixture'
+import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   gitInit,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   openWorktreeSession,
   startSessionIn,
   terminalText,
@@ -74,10 +74,10 @@ test.describe('leaving a worktree session with /exit', () => {
       await exitChoosingRemove(page, tabId)
       await expect(worktreeRow(page, 'leaving')).toHaveCount(0, { timeout: 4000 })
       expect(fs.existsSync(wt)).toBe(true)
-      await landsOnTheButler(page)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
 
       await expect.poll(() => fs.existsSync(wt), { timeout: 30_000 }).toBe(false)
-      expect(branchExists(env.workspaces.a, 'worktree-leaving')).toBe(false)
+      await expectBranchGone(env.workspaces.a, 'worktree-leaving')
       await expect(worktreeRow(page, 'leaving')).toHaveCount(0)
     } finally {
       await quitAndClose(app).catch(() => {})

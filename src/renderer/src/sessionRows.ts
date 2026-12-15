@@ -9,14 +9,31 @@ import type {
   TabKind,
   WorkspaceRows
 } from '@shared/types'
-import { PLACEHOLDER_SESSION_TITLE, PLAN_READY } from '@shared/types'
+import {
+  asksTheOwner,
+  attentionReason,
+  isPlaceholderSessionTitle,
+  isUnseenNews,
+  PLAN_READY,
+  sessionsAskingTheOwner
+} from '@shared/types'
 import { basename } from '@shared/preview'
+import { idleTeammateCount, parkedItemName } from '@shared/backgroundItem'
 import { NOTES_HEIGHT_FLOOR } from '@shared/settingsOps'
 import { statusUnavailable } from '@shared/sessionBackend'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
 import { isWorkspaceWorkbenchKey, workspaceOfWorkbenchKey } from '@shared/workbenchState'
-import { everyWorkspaceRows } from './butlerRows'
 
 export { statusUnavailable }
+
+export function everyWorkspaceRows(s: {
+  workspaceRows: WorkspaceRows[]
+  claimedWorkspaces: WorkspaceRows[]
+}): WorkspaceRows[] {
+  return s.claimedWorkspaces.length > 0
+    ? [...s.workspaceRows, ...s.claimedWorkspaces]
+    : s.workspaceRows
+}
 
 export function relTime(mtimeMs: number, nowMs: number): string {
   const s = Math.floor(Math.max(0, nowMs - mtimeMs) / 1000)
@@ -36,52 +53,79 @@ export function leftoverLabel(p: LeftoverProcess): string {
   return p.command.replace(/^\S*\//, '')
 }
 
-const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set(['server', 'monitor', 'teammate'])
+const PARKED_KINDS: ReadonlySet<BackgroundItem['kind']> = new Set([
+  'server',
+  'monitor',
+  'teammate',
+  'waiter'
+])
+
+export type BackgroundStop = { state: 'stopping' | 'stopped' } | { state: 'failed'; why: string }
+
+export const backgroundStopKey = (tabId: string, itemId: string): string => `${tabId}\n${itemId}`
+
+const STOP_BUTTON_LABEL_CHARS = 36
+
+export function stopButtonLabel(label: string): string {
+  const chars = Array.from(label)
+  return chars.length > STOP_BUTTON_LABEL_CHARS
+    ? `${chars.slice(0, STOP_BUTTON_LABEL_CHARS).join('').trimEnd()} …`
+    : label
+}
+
+const STOP_ANY = 'Stop any you no longer need.'
 
 export function parkedBadge(
-  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs'>[],
+  items: Pick<BackgroundItem, 'kind' | 'label' | 'ageMs' | 'quietMs' | 'stoppable'>[],
   backend?: SessionBackend,
   leftovers: LeftoverProcess[] = []
 ): { text: string; lines: string[]; hint: string } {
   let n = leftovers.length
   const lines = items.map((p) => {
-    if (p.kind === 'teammate') {
-      const k = parseInt(p.label, 10) || 1
-      n += k
-      return `${k} teammate${k === 1 ? '' : 's'} idle`
-    }
-    n += 1
-    if (p.kind === 'monitor') return `monitor · ${p.label}`
-    return `server · ${p.label}` + (p.ageMs === undefined ? '' : ` · running ${shortDur(p.ageMs)}`)
+    n += p.kind === 'teammate' ? idleTeammateCount(p) : 1
+    const line = parkedItemName(p)
+    if (p.kind === 'waiter' && p.quietMs !== undefined)
+      return `${line} · quiet ${shortDur(p.quietMs)}`
+    return (p.kind === 'server' || p.kind === 'waiter') && p.ageMs !== undefined
+      ? `${line} · running ${shortDur(p.ageMs)}`
+      : line
   })
   lines.push(...leftovers.map((p) => `left running · ${leftoverLabel(p)}`))
+  const agent = backend ?? AGENT_OF_UNNAMED_OLD_DATA
   return {
     text: `⏸ ${n}`,
     lines,
-    hint: leftovers.length
-      ? 'Programs this session started keep running on their own. Stop any you no longer need.'
-      : backend === 'codex'
-        ? 'Stop these tasks in the Codex session to free the resources.'
-        : backend === 'muse'
-          ? 'Stop them in the Muse session (/tasks lists them) to free the resources.'
-          : backend === 'agy'
-            ? 'Stop them in the Antigravity session (/tasks lists them) to free the resources.'
-            : 'Stop them in the session (ctrl+b lists background tasks) to free the resources.'
+    hint:
+      leftovers.length || !agent
+        ? 'Programs this session started keep running on their own. Stop any you no longer need.'
+        : !items.length || !items.every((p) => p.stoppable)
+          ? agentManifest(agent).howToStopItsBackgroundTasks
+          : items.every((p) => p.kind === 'waiter')
+            ? `These commands only wait. ${STOP_ANY}`
+            : STOP_ANY
   }
 }
 
 export function sessionActivityBadge(
   session?: Pick<SessionInfo, 'background' | 'backendId' | 'details' | 'turnOver'>,
   leftovers: LeftoverProcess[] = []
-): (ReturnType<typeof parkedBadge> & { heading: string; running?: boolean }) | null {
+):
+  | (ReturnType<typeof parkedBadge> & {
+      heading: string
+      running?: boolean
+      stoppable: BackgroundItem[]
+    })
+  | null {
   if (statusUnavailable(session))
     return {
       text: '?',
       heading: 'Status unavailable',
       lines: ['Live status is unavailable; the session may still be running.'],
-      hint: 'Check the terminal for its current state.'
+      hint: 'Check the terminal for its current state.',
+      stoppable: []
     }
   const all = session?.background ?? []
+  const stoppable = all.filter((item) => item.stoppable)
   const parkedItems = all.filter((item) => PARKED_KINDS.has(item.kind))
   const background = all.filter((item) => !PARKED_KINDS.has(item.kind))
   const parked =
@@ -89,7 +133,7 @@ export function sessionActivityBadge(
       ? parkedBadge(parkedItems, session?.backendId, leftovers)
       : null
   if (!background.length)
-    return parked ? { ...parked, heading: `${parked.text} parked · not working` } : null
+    return parked ? { ...parked, heading: `${parked.text} parked · not working`, stoppable } : null
   const unknown = background.some((item) => item.state === 'unknown')
   const working = background.some((item) => item.state === 'working')
   const lines = background.map(
@@ -101,12 +145,16 @@ export function sessionActivityBadge(
     text: `${working ? '↻' : unknown ? '?' : '⏸'} ${background.length}${parked ? ` ${parked.text}` : ''}`,
     heading: afterTurn ? 'Turn done · still running' : 'Background activity',
     lines: [...lines, ...(parked?.lines ?? [])],
-    hint: unknown
-      ? 'Unknown activity may still be running. Check the session before stopping it.'
-      : afterTurn
-        ? 'This turn is over and you can type. The work above keeps going.'
-        : 'Manage these tasks in the session.',
-    running: working
+    hint:
+      stoppable.length === all.length && !leftovers.length
+        ? STOP_ANY
+        : unknown
+          ? 'Unknown activity may still be running. Check the session before stopping it.'
+          : afterTurn
+            ? 'This turn is over and you can type. The work above keeps going.'
+            : 'Manage these tasks in the session.',
+    running: working,
+    stoppable
   }
 }
 
@@ -128,7 +176,7 @@ export function rowStateClass(
   if (!running) return 'cold'
   switch (status) {
     case 'working':
-      return turnOver ? 'st-waiting st-bg-run' : 'st-working'
+      return turnOver ? 'st-working st-bg-run' : 'st-working'
     case 'waiting':
       return 'st-waiting'
     case 'approval':
@@ -199,25 +247,46 @@ function markOn(
   return e.tabId === tabId || (!!sessionId && e.sessionId === sessionId)
 }
 
-export function waitingTabs(
-  pending: readonly AttentionEvent[],
-  tabs: readonly { id: string; sessionId?: string }[]
-): string[] {
-  const waiting: string[] = []
-  for (const e of [...pending].sort((a, b) => a.at - b.at)) {
-    const tab = tabs.find((t) => markOn(e, t.id, t.sessionId))
-    if (tab && !waiting.includes(tab.id)) waiting.push(tab.id)
-  }
-  return waiting
+export function unreadMarkClass(mark: AttentionEvent | undefined): string | undefined {
+  if (!mark) return undefined
+  if (asksTheOwner(mark)) return 'ws-tab-unread'
+  return isUnseenNews(mark) ? 'ws-tab-unread just-done' : undefined
 }
 
-export function nextWaitingTab(
-  pending: readonly AttentionEvent[],
-  activeTabId: string | null,
-  tabs: readonly { id: string; sessionId?: string }[]
+export function askedBeforeItStopped(
+  shownCls: string,
+  mark: AttentionEvent | undefined
 ): string | undefined {
-  const waiting = waitingTabs(pending, tabs)
-  return waiting[(waiting.indexOf(activeTabId ?? '') + 1) % waiting.length]
+  return mark?.wasAsking && !shownCls.startsWith('st-working') ? mark.asked : undefined
+}
+
+export function failedTurnLine(
+  shownCls: string,
+  mark: AttentionEvent | undefined
+): string | undefined {
+  return mark?.kind === 'turn-failed' && !shownCls.startsWith('st-working')
+    ? attentionReason(mark)
+    : undefined
+}
+
+export function tabOfMark<T extends { id: string; sessionId?: string }>(
+  mark: AttentionEvent,
+  tabs: readonly T[]
+): T | undefined {
+  return tabs.find((t) => markOn(mark, t.id, t.sessionId))
+}
+
+export function askingInTurnAfter(
+  pending: readonly AttentionEvent[],
+  activeTab: { id: string; sessionId?: string } | undefined
+): AttentionEvent[] {
+  const asking = sessionsAskingTheOwner(pending)
+  const here = asking.findIndex((e) => !!activeTab && markOn(e, activeTab.id, activeTab.sessionId))
+  return [...asking.slice(here + 1), ...asking.slice(0, here + 1)]
+}
+
+export function mostPressing(marks: readonly AttentionEvent[]): AttentionEvent | undefined {
+  return marks.find(asksTheOwner) ?? marks.find(isUnseenNews) ?? marks[0]
 }
 
 export function liveTabOf(
@@ -229,7 +298,7 @@ export function liveTabOf(
 }
 
 export function shownTitle(rowTitle: string, liveTitle: string | undefined): string {
-  return liveTitle && liveTitle !== PLACEHOLDER_SESSION_TITLE ? liveTitle : rowTitle
+  return liveTitle && !isPlaceholderSessionTitle(liveTitle) ? liveTitle : rowTitle
 }
 
 export function workspaceName(ws: WorkspaceRows['workspace']): string {
@@ -298,7 +367,7 @@ export function rowLookups<S extends { sessionId: string; tabId: string; alive: 
       return liveTabOfSession.get(row.id)?.tabId ?? openTabOfSession.get(row.id)?.id
     },
     sessionOn: (tabId) => sessionOnTab.get(tabId),
-    attentionOn: (rowId, tabId) => attention.find((e) => markOn(e, tabId, rowId)),
+    attentionOn: (rowId, tabId) => mostPressing(attention.filter((e) => markOn(e, tabId, rowId))),
     hasAliveTab: (sessionId) => aliveTabSessions.has(sessionId)
   }
 }
@@ -360,15 +429,15 @@ export function withEndedRows(all: WorkspaceRows[], tabs: readonly EndedTab[]): 
 
 export function shownRows(s: {
   workspaceRows: WorkspaceRows[]
-  butlerWorkspace: WorkspaceRows | null
+  claimedWorkspaces: WorkspaceRows[]
   tabs: readonly EndedTab[]
-}): { workspaceRows: WorkspaceRows[]; butlerWorkspace: WorkspaceRows | null } {
+}): { workspaceRows: WorkspaceRows[]; claimedWorkspaces: WorkspaceRows[] } {
   const every = everyWorkspaceRows(s)
   const all = withEndedRows(every, s.tabs)
-  if (all === every) return { workspaceRows: s.workspaceRows, butlerWorkspace: s.butlerWorkspace }
-  return s.butlerWorkspace
-    ? { workspaceRows: all.slice(0, -1), butlerWorkspace: all[all.length - 1] }
-    : { workspaceRows: all, butlerWorkspace: null }
+  if (all === every)
+    return { workspaceRows: s.workspaceRows, claimedWorkspaces: s.claimedWorkspaces }
+  const listed = s.workspaceRows.length
+  return { workspaceRows: all.slice(0, listed), claimedWorkspaces: all.slice(listed) }
 }
 
 export function mixesBackends(rows: { backendId: SessionBackend }[]): boolean {

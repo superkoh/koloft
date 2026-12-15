@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, type BackendId } from '../../src/shared/types'
+import type { BackendId } from '../../src/shared/types'
+import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { koloftAssist } from '../../src/main/assist'
+import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 import {
   parseRoute,
   routeJob,
@@ -11,7 +13,6 @@ import {
 const BINARIES: Record<BackendId, string | undefined> = {
   claude: process.env.KOLOFT_REAL_ROUTE_CLAUDE,
   codex: process.env.KOLOFT_REAL_ROUTE_CODEX,
-  muse: process.env.KOLOFT_REAL_ROUTE_MUSE,
   agy: process.env.KOLOFT_REAL_ROUTE_AGY
 }
 
@@ -99,7 +100,7 @@ const CASES: [string, string[]][] = [
   ['blog 写一篇 Rust 入门', ['workspace:blog']]
 ]
 
-for (const backend of ['claude', 'codex', 'muse'] as const) {
+for (const backend of ['claude', 'codex', 'agy'] as const) {
   const binary = BINARIES[backend]
   const assist = koloftAssist({
     picks: () => ({
@@ -108,7 +109,9 @@ for (const backend of ['claude', 'codex', 'muse'] as const) {
       accounts: []
     }),
     enabled: (b) => b === backend,
-    target: async () => (binary ? { binary, env: process.env } : null)
+    oneShot: (b) => EVERY_AGENTS_ONE_SHOT[b],
+    target: async () => (binary ? { binary, env: process.env, done: () => {} } : null),
+    onThisAccount: async (_backend, asked) => asked
   })
 
   describe.skipIf(!binary)(

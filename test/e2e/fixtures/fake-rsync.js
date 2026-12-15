@@ -38,6 +38,16 @@ function mirrorRewritingOnlyChangedBytesLikeInplace(fromDir, toDir) {
   }
 }
 
+const HOOK_PULLS_WAIT = path.join(STATE, 'hook-pulls-wait')
+const HOOK_PULL_WAITING = path.join(STATE, 'hook-pull-waiting')
+const WAIT_STEP_MS = 100
+if (rel.endsWith('.koloft/hook-sessions') && fs.existsSync(HOOK_PULLS_WAIT)) {
+  fs.writeFileSync(HOOK_PULL_WAITING, '')
+  const step = new Int32Array(new SharedArrayBuffer(4))
+  while (fs.existsSync(HOOK_PULLS_WAIT)) Atomics.wait(step, 0, 0, WAIT_STEP_MS)
+  fs.rmSync(HOOK_PULL_WAITING, { force: true })
+}
+
 const pullsHeldBack = fs.existsSync(path.join(STATE, 'mirror-hold'))
 if (fs.existsSync(from) && !pullsHeldBack) mirrorRewritingOnlyChangedBytesLikeInplace(from, dst)
 process.exit(0)

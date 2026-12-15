@@ -11,7 +11,7 @@ import {
   sanitizeSessionWorkbench,
   WORKSPACE_WORKBENCH_STARTS_OPEN_WHATEVER_THE_SESSION_DEFAULT
 } from '@shared/workbenchState'
-import { identityOf } from '@shared/sessionBackend'
+import { ownedByTheOwnerOfUnnamedOldData } from '@shared/sessionBackend'
 
 export interface MigrateDeps {
   dirExists(p: string): boolean
@@ -158,11 +158,11 @@ function toV4(raw: unknown, deps: MigrateDeps): LayoutV4 {
   return startCollapsed(toV3(raw, deps))
 }
 
-function claudeKeysBecomeMembers(v4: LayoutV4): LayoutV5 {
+function unnamedOldKeysBecomeMembers(v4: LayoutV4): LayoutV5 {
   return {
     ...v4,
     version: 5,
-    members: Object.keys(v4.sessions).filter((id) => identityOf(id).backendId === 'claude')
+    members: Object.keys(v4.sessions).filter(ownedByTheOwnerOfUnnamedOldData)
   }
 }
 
@@ -181,7 +181,7 @@ function toV5(raw: unknown, deps: MigrateDeps): LayoutV5 {
       members: readIds(raw, 'members')
     }
   }
-  return claudeKeysBecomeMembers(toV4(raw, deps))
+  return unnamedOldKeysBecomeMembers(toV4(raw, deps))
 }
 
 function sessionsBecomePanels({ sessions, ...v5 }: LayoutV5): LayoutV6 {

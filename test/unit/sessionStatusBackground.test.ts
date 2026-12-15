@@ -1,354 +1,53 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
-import path from 'path'
-import os from 'os'
-import type { EventEmitter } from 'events'
-import type { SessionInfo, SessionStatus } from '@shared/types'
+import type { SessionStatus } from '@shared/types'
 
-const HOLD_MS = 400
-const SILENCE_MS = 1500
-const SCAN_MS = 250
-const RESUME_MS = 300
-const SERVER_QUIET_MS = 300
-const TEAMMATE_QUIET_MS = 500
-const PROCS_SCAN_MS = 100
-const IDLE_MS = 2000
-const IDLE_CLOSE_MS = 400
-const ACK_AGE_PAST_THE_TRUNCATION_TICK_YET_INSIDE_ITS_SILENCE_CAP_MS = SILENCE_MS - 400
-
-let SessionTracker: typeof import('../../src/main/sessionTracker').SessionTracker
-let encodeCwd: typeof import('../../src/main/sessionTracker').encodeCwd
-let sessionEventFromHook: typeof import('../../src/main/sessionTracker').sessionEventFromHook
-let home: string
-let projectsRoot: string
-
-beforeAll(async () => {
-  home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-bgstatus-home-'))
-  process.env.HOME = home
-  process.env.KOLOFT_STOP_HOLD_MS = String(HOLD_MS)
-  process.env.KOLOFT_BG_SILENCE_MS = String(SILENCE_MS)
-  process.env.KOLOFT_SUBAGENT_SCAN_MS = String(SCAN_MS)
-  process.env.KOLOFT_RESUME_AFTER_STOP_MS = String(RESUME_MS)
-  process.env.KOLOFT_SERVER_QUIET_MS = String(SERVER_QUIET_MS)
-  process.env.KOLOFT_TEAMMATE_QUIET_MS = String(TEAMMATE_QUIET_MS)
-  process.env.KOLOFT_PROCS_SCAN_MS = String(PROCS_SCAN_MS)
-  process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
-  process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
-  projectsRoot = path.join(home, '.claude', 'projects')
-  ;({ SessionTracker, encodeCwd, sessionEventFromHook } =
-    await import('../../src/main/sessionTracker'))
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-run-state-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-afterAll(() => {
-  delete process.env.KOLOFT_STOP_HOLD_MS
-  delete process.env.KOLOFT_BG_SILENCE_MS
-  delete process.env.KOLOFT_SUBAGENT_SCAN_MS
-  delete process.env.KOLOFT_RESUME_AFTER_STOP_MS
-  delete process.env.KOLOFT_SERVER_QUIET_MS
-  delete process.env.KOLOFT_TEAMMATE_QUIET_MS
-  delete process.env.KOLOFT_PROCS_SCAN_MS
-  delete process.env.KOLOFT_IDLE_MS
-  delete process.env.KOLOFT_IDLE_CLOSE_MS
-  fs.rmSync(home, { recursive: true, force: true })
-})
+import {
+  HOLD_MS,
+  SILENCE_MS,
+  SCAN_MS,
+  RESUME_MS,
+  ACK_AGE_PAST_THE_TRUNCATION_TICK_YET_INSIDE_ITS_SILENCE_CAP_MS,
+  sessionEventFromHook,
+  runtimeOf,
+  newTracker,
+  sleep,
+  makeWorkspace,
+  writeJsonl,
+  appendJsonl,
+  writeSubagentJsonl,
+  shellTaskId,
+  spawnRec,
+  forkedSkillRec,
+  shellAckRec,
+  notifText,
+  attachNotifRec,
+  queueNotifRec,
+  interruptRec,
+  monitorAckRec,
+  mainAssistantRec,
+  notifRec,
+  subagentRec,
+  initialLines,
+  status,
+  waitFor,
+  SID,
+  bindCaughtUp,
+  stageProcs,
+  commandUseRec,
+  parked,
+  useRunStateTrackers
+} from './helpers/sessionStatusBackground'
 
-const trackers: InstanceType<typeof SessionTracker>[] = []
-afterEach(() => {
-  for (const t of trackers) for (const s of t.list()) t.untrack(s.tabId)
-  trackers.length = 0
-})
-
-function newTracker(): InstanceType<typeof SessionTracker> {
-  const t = new SessionTracker()
-  trackers.push(t)
-  return t
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-
-function makeWorkspace(): string {
-  return fs.realpathSync(fs.mkdtempSync(path.join(home, 'ws-')))
-}
-
-function jsonlPath(cwd: string, sessionId: string): string {
-  const dir = path.join(projectsRoot, encodeCwd(cwd))
-  fs.mkdirSync(dir, { recursive: true })
-  return path.join(dir, sessionId + '.jsonl')
-}
-
-function writeJsonl(cwd: string, sessionId: string, lines: unknown[]): string {
-  const file = jsonlPath(cwd, sessionId)
-  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
-  return file
-}
-
-function appendJsonl(file: string, lines: unknown[]): void {
-  fs.appendFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
-}
-
-function writeSubagentJsonl(
-  cwd: string,
-  sessionId: string,
-  name: string,
-  lines: unknown[],
-  subPath = ''
-): void {
-  const dir = path.join(projectsRoot, encodeCwd(cwd), sessionId, 'subagents', subPath)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, name), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
-}
-
-const agentTaskId = (toolUseId: string): string => 'a' + toolUseId
-const shellTaskId = (toolUseId: string): string => 'b' + toolUseId
-
-// CC§8
-function spawnRec(
-  toolUseId: string,
-  cwd: string,
-  status: 'async_launched' | 'teammate_spawned' | 'remote_launched' = 'async_launched',
-  extra: Record<string, unknown> = {}
-): unknown {
-  return {
-    type: 'user',
-    timestamp: new Date().toISOString(),
-    toolUseResult: { status, agentId: agentTaskId(toolUseId), ...extra },
-    message: {
-      role: 'user',
-      content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'Spawned successfully.' }]
-    },
-    cwd
-  }
-}
-
-// CC§8
-function forkedSkillRec(
-  toolUseId: string,
-  cwd: string,
-  background = true,
-  commandName = 'code-review'
-): unknown {
-  return {
-    type: 'user',
-    timestamp: new Date().toISOString(),
-    toolUseResult: {
-      success: true,
-      commandName,
-      status: 'forked',
-      ...(background ? { background: true } : {}),
-      agentId: agentTaskId(toolUseId),
-      result: `Running in the background as @${commandName}`
-    },
-    message: {
-      role: 'user',
-      content: [
-        {
-          type: 'tool_result',
-          tool_use_id: toolUseId,
-          content: `Skill "${commandName}" launched (forked execution, running in the background).`
-        }
-      ]
-    },
-    cwd
-  }
-}
-
-// CC§8
-function shellAckRec(toolUseId: string, cwd: string, extra: Record<string, unknown> = {}): unknown {
-  return {
-    type: 'user',
-    timestamp: new Date().toISOString(),
-    toolUseResult: {
-      stdout: '',
-      stderr: '',
-      interrupted: false,
-      isImage: false,
-      backgroundTaskId: shellTaskId(toolUseId),
-      ...extra
-    },
-    message: {
-      role: 'user',
-      content: [
-        {
-          type: 'tool_result',
-          tool_use_id: toolUseId,
-          content: `Command running in background with ID: b${toolUseId}.`
-        }
-      ]
-    },
-    cwd
-  }
-}
-
-// CC§8
-function notifText(toolUseId: string, status: string, taskId = agentTaskId(toolUseId)): string {
-  return (
-    `<task-notification>\n<task-id>${taskId}</task-id>\n` +
-    `<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n` +
-    `<summary>done</summary>\n</task-notification>`
-  )
-}
-
-// CC§8
-function attachNotifRec(
-  toolUseId: string,
-  cwd: string,
-  status = 'completed',
-  taskId = agentTaskId(toolUseId)
-): unknown {
-  return {
-    type: 'attachment',
-    timestamp: new Date().toISOString(),
-    attachment: {
-      type: 'queued_command',
-      prompt: notifText(toolUseId, status, taskId),
-      commandMode: 'task-notification'
-    },
-    cwd
-  }
-}
-
-// CC§8
-function queueNotifRec(
-  toolUseId: string,
-  operation: 'enqueue' | 'remove' = 'enqueue',
-  status = 'completed',
-  taskId = agentTaskId(toolUseId)
-): unknown {
-  return {
-    type: 'queue-operation',
-    operation,
-    timestamp: new Date().toISOString(),
-    content: notifText(toolUseId, status, taskId)
-  }
-}
-
-// CC§2
-function interruptRec(cwd: string, atMs = Date.now(), forToolUse = false): unknown {
-  return {
-    type: 'user',
-    timestamp: new Date(atMs).toISOString(),
-    isSidechain: false,
-    message: {
-      role: 'user',
-      content: [
-        {
-          type: 'text',
-          text: forToolUse
-            ? '[Request interrupted by user for tool use]'
-            : '[Request interrupted by user]'
-        }
-      ]
-    },
-    cwd
-  }
-}
-
-// CC§8
-function monitorAckRec(toolUseId: string, cwd: string): unknown {
-  return {
-    type: 'user',
-    timestamp: new Date().toISOString(),
-    toolUseResult: { taskId: 'm' + toolUseId, timeoutMs: 900_000, persistent: false },
-    message: {
-      role: 'user',
-      content: [
-        {
-          type: 'tool_result',
-          tool_use_id: toolUseId,
-          content: `Monitor started (task m${toolUseId}…).`
-        }
-      ]
-    },
-    cwd
-  }
-}
-
-function mainAssistantRec(cwd: string, atMs = Date.now(), sidechain = false): unknown {
-  return {
-    type: 'assistant',
-    timestamp: new Date(atMs).toISOString(),
-    isSidechain: sidechain,
-    message: { role: 'assistant', content: [{ type: 'text', text: 'working…' }] },
-    cwd
-  }
-}
-
-function notifRec(
-  toolUseId: string,
-  cwd: string,
-  status: 'completed' | 'failed' | 'killed' = 'completed'
-): unknown {
-  return {
-    type: 'user',
-    timestamp: new Date().toISOString(),
-    origin: { kind: 'task-notification' },
-    message: { role: 'user', content: notifText(toolUseId, status) },
-    cwd
-  }
-}
-
-function subagentRec(atMs: number): unknown {
-  return {
-    type: 'assistant',
-    timestamp: new Date(atMs).toISOString(),
-    message: { role: 'assistant', content: [{ type: 'text', text: 'thinking…' }] }
-  }
-}
-
-function initialLines(cwd: string): unknown[] {
-  return [
-    { type: 'user', message: { role: 'user', content: 'do some work' }, cwd },
-    {
-      type: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'on it' }] },
-      cwd
-    }
-  ]
-}
-
-function status(tracker: InstanceType<typeof SessionTracker>, tabId: string): string | undefined {
-  return tracker.list().find((s) => s.tabId === tabId)?.status
-}
-
-function waitFor(
-  tracker: EventEmitter,
-  pred: (s: SessionInfo) => boolean,
-  timeoutMs = 10_000
-): Promise<SessionInfo> {
-  return new Promise((resolve, reject) => {
-    const done = (s: SessionInfo): void => {
-      clearTimeout(to)
-      tracker.off('update', onUpdate)
-      resolve(s)
-    }
-    const onUpdate = (list: SessionInfo[]): void => {
-      const hit = list.find(pred)
-      if (hit) done(hit)
-    }
-    const to = setTimeout(() => {
-      tracker.off('update', onUpdate)
-      reject(new Error('timed out waiting for session update'))
-    }, timeoutMs)
-    tracker.on('update', onUpdate)
-    const cur = (tracker as unknown as { list(): SessionInfo[] }).list().find(pred)
-    if (cur) done(cur)
-  })
-}
-
-const SID = '22222222-2222-4222-8222-222222222222'
-
-async function bindCaughtUp(
-  tracker: InstanceType<typeof SessionTracker>,
-  tabId: string,
-  cwd: string,
-  lines: unknown[]
-): Promise<string> {
-  tracker.track(tabId, cwd)
-  const file = writeJsonl(cwd, SID, lines)
-  tracker.bindSession(tabId, file, SID, cwd)
-  await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
-  return file
-}
+useRunStateTrackers()
 
 describe('run-state vs background work: any live background task keeps the session working through a turn-end until it drains', () => {
   it('a live background spawn holds working through a turn-end (no waiting edge)', async () => {
@@ -358,7 +57,9 @@ describe('run-state vs background work: any live background task keeps the sessi
     tracker.setStatus('tabB1', 'working')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
 
     appendJsonl(file, [spawnRec('toolu_bg1', cwd)])
     await tracker.reportTurnEnd('tabB1')
@@ -377,7 +78,9 @@ describe('run-state vs background work: any live background task keeps the sessi
     expect(status(tracker, 'tabB16')).toBe('working')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
     tracker.receive('tabB16', sessionEventFromHook('notify', 'Claude is waiting for your input')!)
     await sleep(200)
 
@@ -440,6 +143,37 @@ describe('run-state vs background work: any live background task keeps the sessi
     await waitFor(tracker, (s) => s.tabId === 'tabB5' && s.status === 'working', 8000)
 
     await waitFor(tracker, (s) => s.tabId === 'tabB5' && s.status === 'waiting', 8000)
+  }, 20_000)
+
+  // CC§8
+  it('a subagent still writing when the only task its turn end named, its own shell, is gone holds the dot until it goes quiet, then rests it once, never blinking', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabB5b', cwd, initialLines(cwd))
+    tracker.setStatus('tabB5b', 'working')
+    appendJsonl(file, [
+      commandUseRec('toolu_sh5b', cwd, 'sleep 25'),
+      shellAckRec('toolu_sh5b', cwd)
+    ])
+    stageProcs(tracker, { btoolu_sh5b: {} })
+    await tracker.reportTurnEnd('tabB5b', [{ id: 'btoolu_sh5b', type: 'shell' }])
+    expect(status(tracker, 'tabB5b')).toBe('working')
+
+    const edges: SessionStatus[] = []
+    runtimeOf(tracker).on('status', (e: { tabId: string; next: SessionStatus }) => {
+      if (e.tabId === 'tabB5b') edges.push(e.next)
+    })
+    const lines: unknown[] = [subagentRec(Date.now())]
+    writeSubagentJsonl(cwd, SID, 'agent-unlisted.jsonl', lines)
+    stageProcs(tracker, {})
+    const growthEnds = Date.now() + 2500
+    while (Date.now() < growthEnds) {
+      await sleep(50)
+      lines.push(subagentRec(Date.now()))
+      writeSubagentJsonl(cwd, SID, 'agent-unlisted.jsonl', lines)
+    }
+    await waitFor(tracker, (s) => s.tabId === 'tabB5b' && s.status === 'waiting', 8000)
+    expect(edges).toEqual(['waiting'])
   }, 20_000)
 
   it('stale subagent content never promotes (record time, not fold time)', async () => {
@@ -573,7 +307,7 @@ describe('run-state vs background work: any live background task keeps the sessi
     const tracker = newTracker()
     const file = await bindCaughtUp(tracker, 'tabB20', cwd, initialLines(cwd))
     tracker.setStatus('tabB20', 'approval')
-    tracker.on('status', (e: { tabId: string; next: SessionStatus }) => {
+    runtimeOf(tracker).on('status', (e: { tabId: string; next: SessionStatus }) => {
       if (e.tabId === 'tabB20' && e.next === 'working') throw new Error('listener failed')
     })
 
@@ -759,7 +493,9 @@ describe('run-state vs background work: any live background task keeps the sessi
     tracker.setStatus('tabF1', 'working')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
 
     writeSubagentJsonl(cwd, SID, 'agent-forked.jsonl', [subagentRec(Date.now() - 1000)])
     appendJsonl(file, [forkedSkillRec('toolu_fork', cwd), mainAssistantRec(cwd)])
@@ -892,7 +628,9 @@ describe('run-state vs background work: any live background task keeps the sessi
     tracker.setStatus('tabD1', 'working')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
 
     appendJsonl(file, [spawnRec('toolu_wrap', cwd)])
     await tracker.reportTurnEnd('tabD1')
@@ -973,7 +711,9 @@ describe("run-state from the turn-end payload: the Stop hook's own task list dec
     tracker.setStatus('tabP1', 'working')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
 
     await tracker.reportTurnEnd('tabP1', [
       { id: 'a1', type: 'subagent' },
@@ -1036,11 +776,28 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
     tracker.setStatus('tabI2', 'approval')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
 
     appendJsonl(file, [interruptRec(cwd, Date.now(), true)])
     await waitFor(tracker, (s) => s.tabId === 'tabI2' && s.status === 'waiting', 8000)
     expect(edges.some((e) => e.next === 'working')).toBe(false)
+  }, 12_000)
+
+  it('an Esc on a question lands waiting though the question leaves the screen just after the interrupt is written', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabI9', cwd, initialLines(cwd))
+    tracker.setStatus('tabI9', 'working')
+    runtimeOf(tracker).showDialog('tabI9', true)
+    expect(status(tracker, 'tabI9')).toBe('approval')
+    const escAt = Date.now()
+    await sleep(10)
+    runtimeOf(tracker).showDialog('tabI9', false)
+
+    appendJsonl(file, [interruptRec(cwd, escAt, true)])
+    await waitFor(tracker, (s) => s.tabId === 'tabI9' && s.status === 'waiting', 8000)
   }, 12_000)
 
   it('an interrupt with live background tasks holds working until the drain', async () => {
@@ -1064,7 +821,9 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
     tracker.setStatus('tabI4', 'working')
 
     const edges: Array<{ prev?: SessionStatus; next: SessionStatus }> = []
-    tracker.on('status', (e: { prev?: SessionStatus; next: SessionStatus }) => edges.push(e))
+    runtimeOf(tracker).on('status', (e: { prev?: SessionStatus; next: SessionStatus }) =>
+      edges.push(e)
+    )
 
     appendJsonl(file, [
       interruptRec(cwd),
@@ -1103,809 +862,4 @@ describe('Esc interrupt as turn-end: no Stop ever fires, so the interrupt record
     await sleep(SCAN_MS * 3 + 200)
     expect(status(tracker2, 'tabI6')).toBe('working')
   }, 10_000)
-})
-
-type StagedShell = { ageMs?: number; listening?: boolean; cpuMs?: number }
-
-function stageProcs(
-  tracker: InstanceType<typeof SessionTracker>,
-  shells: Record<string, StagedShell>
-): void {
-  tracker.pidOf = () => 4242
-  tracker.inspect = async () => ({
-    at: Date.now(),
-    shells: new Map(
-      Object.entries(shells).map(([id, s]) => [
-        id,
-        {
-          pid: 1,
-          ageMs: s.ageMs ?? 0,
-          listening: !!s.listening,
-          cpuMsByPid: new Map([[1, s.cpuMs ?? 0]]),
-          outputBytes: 0
-        }
-      ])
-    )
-  })
-}
-
-function commandUseRec(
-  toolUseId: string,
-  cwd: string,
-  command: string | Record<string, unknown>,
-  name = 'Bash'
-): unknown {
-  const input = typeof command === 'string' ? { command } : command
-  return {
-    type: 'assistant',
-    timestamp: new Date().toISOString(),
-    message: {
-      role: 'assistant',
-      content: [{ type: 'tool_use', id: toolUseId, name, input }]
-    },
-    cwd
-  }
-}
-
-function writeTeammateJsonl(
-  cwd: string,
-  sessionId: string,
-  agentId: string,
-  lines: unknown[]
-): string {
-  const dir = path.join(projectsRoot, encodeCwd(cwd), sessionId, 'subagents')
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(
-    path.join(dir, `agent-${agentId}.meta.json`),
-    JSON.stringify({ agentType: 'worker', name: agentId, taskKind: 'in_process_teammate' })
-  )
-  const file = path.join(dir, `agent-${agentId}.jsonl`)
-  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
-  return file
-}
-
-function parked(tracker: InstanceType<typeof SessionTracker>, tabId: string): unknown {
-  return tracker.list().find((s) => s.tabId === tabId)?.background
-}
-
-// CC§8
-describe('run-state from the typed task list: each task judged by what it is, and what is parked shows as a badge, not the dot', () => {
-  it('parses the hook list; an empty string is an empty list, no string is no list', async () => {
-    const { parseReportedTasks } = await import('../../src/main/sessionTracker')
-    expect(parseReportedTasks('b0167powo:shell,t6fdjbjat:teammate')).toEqual([
-      { id: 'b0167powo', type: 'shell' },
-      { id: 't6fdjbjat', type: 'teammate' }
-    ])
-    expect(parseReportedTasks('')).toEqual([])
-    expect(parseReportedTasks(undefined)).toBeUndefined()
-    expect(parseReportedTasks(3)).toBeUndefined()
-  })
-
-  it('a reported Monitor is parked, not work: the turn-end lands waiting', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL1', cwd, initialLines(cwd))
-    tracker.setStatus('tabL1', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_mon', cwd, 'tail -f /tmp/bot.log', 'Monitor'),
-      monitorAckRec('toolu_mon', cwd)
-    ])
-    await tracker.reportTurnEnd('tabL1', [{ id: 'mtoolu_mon', type: 'shell' }])
-    expect(status(tracker, 'tabL1')).toBe('waiting')
-    expect(parked(tracker, 'tabL1')).toEqual([
-      { id: 'mtoolu_mon', kind: 'monitor', label: 'tail -f /tmp/bot.log', state: 'waiting' }
-    ])
-  })
-
-  it('a reported shell holds working and is listed as running while a tool shell holds its output file, and both clear once it is gone', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL2', cwd, initialLines(cwd))
-    tracker.setStatus('tabL2', 'working')
-    appendJsonl(file, [commandUseRec('toolu_sh', cwd, 'npm test'), shellAckRec('toolu_sh', cwd)])
-    stageProcs(tracker, { btoolu_sh: { ageMs: 0 } })
-    await tracker.reportTurnEnd('tabL2', [{ id: 'btoolu_sh', type: 'shell' }])
-    expect(status(tracker, 'tabL2')).toBe('working')
-    expect(tracker.turnOver('tabL2')).toBe(true)
-    expect(parked(tracker, 'tabL2')).toEqual([
-      { id: 'btoolu_sh', kind: 'command', label: 'npm test', state: 'working' }
-    ])
-    stageProcs(tracker, {})
-    await waitFor(tracker, (s) => s.tabId === 'tabL2' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL2')).toBeUndefined()
-  }, 10_000)
-
-  it('a reported shell that listens on a port and has gone quiet is a server: parked, and the turn-end lands', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL3', cwd, initialLines(cwd))
-    tracker.setStatus('tabL3', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_srv', cwd, 'python3 -m http.server 4179'),
-      shellAckRec('toolu_srv', cwd)
-    ])
-    stageProcs(tracker, { btoolu_srv: { listening: true, cpuMs: 100 } })
-    await tracker.reportTurnEnd('tabL3', [{ id: 'btoolu_srv', type: 'shell' }])
-    expect(status(tracker, 'tabL3')).toBe('working')
-    await waitFor(tracker, (s) => s.tabId === 'tabL3' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL3')).toEqual([
-      {
-        id: 'btoolu_srv',
-        kind: 'server',
-        label: 'python3 -m http.server 4179',
-        state: 'waiting',
-        ageMs: 0
-      }
-    ])
-  }, 10_000)
-
-  it('a listening shell still burning CPU is work, not a server (a test run with its own web server)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL4', cwd, initialLines(cwd))
-    tracker.setStatus('tabL4', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_e2e', cwd, 'npx playwright test'),
-      shellAckRec('toolu_e2e', cwd)
-    ])
-    let cpuMs = 0
-    tracker.pidOf = () => 4242
-    tracker.inspect = async () => ({
-      at: Date.now(),
-      shells: new Map([
-        [
-          'btoolu_e2e',
-          {
-            pid: 1,
-            ageMs: 0,
-            listening: true,
-            cpuMsByPid: new Map([[1, (cpuMs += 60_000)]]),
-            outputBytes: 0
-          }
-        ]
-      ])
-    })
-    await tracker.reportTurnEnd('tabL4', [{ id: 'btoolu_e2e', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
-    expect(status(tracker, 'tabL4')).toBe('working')
-    expect(parked(tracker, 'tabL4')).toEqual([
-      { id: 'btoolu_e2e', kind: 'command', label: 'npx playwright test', state: 'working' }
-    ])
-  }, 10_000)
-
-  it('a listening shell whose programs keep exiting and being replaced is work: the CPU an exited one used still counts (an e2e run relaunching its app for each test)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL5', cwd, initialLines(cwd))
-    tracker.setStatus('tabL5', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_relaunch', cwd, 'npx playwright test'),
-      shellAckRec('toolu_relaunch', cwd)
-    ])
-    const runnerPid = 1
-    let scan = 0
-    tracker.pidOf = () => 4242
-    tracker.inspect = async () => {
-      scan++
-      const cpuMsByPid = new Map([
-        [runnerPid, 100],
-        [100 + scan, 2_000]
-      ])
-      return {
-        at: Date.now(),
-        shells: new Map([
-          ['btoolu_relaunch', { pid: 1, ageMs: 0, listening: true, cpuMsByPid, outputBytes: 0 }]
-        ])
-      }
-    }
-    await tracker.reportTurnEnd('tabL5', [{ id: 'btoolu_relaunch', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
-    expect(status(tracker, 'tabL5')).toBe('working')
-    expect(parked(tracker, 'tabL5')).toEqual([
-      { id: 'btoolu_relaunch', kind: 'command', label: 'npx playwright test', state: 'working' }
-    ])
-  }, 10_000)
-
-  it('a listening shell that keeps printing is work even while its CPU is low (an e2e run waiting inside a test)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL7', cwd, initialLines(cwd))
-    tracker.setStatus('tabL7', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_printing', cwd, 'npx playwright test'),
-      shellAckRec('toolu_printing', cwd)
-    ])
-    let outputBytes = 0
-    tracker.pidOf = () => 4242
-    tracker.inspect = async () => ({
-      at: Date.now(),
-      shells: new Map([
-        [
-          'btoolu_printing',
-          {
-            pid: 1,
-            ageMs: 0,
-            listening: true,
-            cpuMsByPid: new Map([[1, 100]]),
-            outputBytes: (outputBytes += 80)
-          }
-        ]
-      ])
-    })
-    await tracker.reportTurnEnd('tabL7', [{ id: 'btoolu_printing', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
-    expect(status(tracker, 'tabL7')).toBe('working')
-    expect(parked(tracker, 'tabL7')).toEqual([
-      { id: 'btoolu_printing', kind: 'command', label: 'npx playwright test', state: 'working' }
-    ])
-  }, 10_000)
-
-  it('a long job that listens on nothing is work however old it is', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL6', cwd, initialLines(cwd))
-    tracker.setStatus('tabL6', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_wait', cwd, 'until ! pgrep -f vitest; do sleep 5; done'),
-      shellAckRec('toolu_wait', cwd)
-    ])
-    stageProcs(tracker, { btoolu_wait: { ageMs: 5 * 3600_000 } })
-    await tracker.reportTurnEnd('tabL6', [{ id: 'btoolu_wait', type: 'shell' }])
-    await sleep(SERVER_QUIET_MS * 4 + SCAN_MS * 2)
-    expect(status(tracker, 'tabL6')).toBe('working')
-    expect(parked(tracker, 'tabL6')).toEqual([
-      {
-        id: 'btoolu_wait',
-        kind: 'command',
-        label: 'until ! pgrep -f vitest; do sleep 5; done',
-        state: 'working'
-      }
-    ])
-  }, 10_000)
-
-  it('a running background subagent is listed by the description its Agent call gave', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL7', cwd, initialLines(cwd))
-    tracker.setStatus('tabL7', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_ag', cwd, { description: 'Review the diff' }, 'Agent'),
-      spawnRec('toolu_ag', cwd)
-    ])
-    await tracker.reportTurnEnd('tabL7', [{ id: 'atoolu_ag', type: 'subagent' }])
-    expect(status(tracker, 'tabL7')).toBe('working')
-    expect(parked(tracker, 'tabL7')).toEqual([
-      { id: 'atoolu_ag', kind: 'agent', label: 'Review the diff', state: 'working' }
-    ])
-  })
-
-  it('a reported shell is trusted when the OS cannot be asked (no pid wired)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL5', cwd, initialLines(cwd))
-    tracker.setStatus('tabL5', 'working')
-    await tracker.reportTurnEnd('tabL5', [{ id: 'bunknown', type: 'shell' }])
-    expect(status(tracker, 'tabL5')).toBe('working')
-  })
-
-  it("a remote session's reported shell is trusted: this Mac cannot see the machine", async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    tracker.track('tabL5R', cwd, {
-      host: 'devbox',
-      projectsRoot,
-      tmuxName: 'k-' + SID
-    })
-    const file = writeJsonl(cwd, SID, initialLines(cwd))
-    tracker.bindSession('tabL5R', file, SID, cwd)
-    await waitFor(tracker, (s) => s.tabId === 'tabL5R' && s.title === 'do some work')
-    stageProcs(tracker, {})
-    tracker.setStatus('tabL5R', 'working')
-    await tracker.reportTurnEnd('tabL5R', [{ id: 'bremote', type: 'shell' }])
-    expect(status(tracker, 'tabL5R')).toBe('working')
-  })
-
-  it('teammates work while a transcript of theirs grows, and are parked idle once quiet', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL6', cwd, initialLines(cwd))
-    stageProcs(tracker, {})
-    writeTeammateJsonl(cwd, SID, 'tm1', [subagentRec(Date.now())])
-    await sleep(SCAN_MS + 150)
-    tracker.setStatus('tabL6', 'working')
-    await tracker.reportTurnEnd('tabL6', [
-      { id: 'ttm1', type: 'teammate' },
-      { id: 'ttm2', type: 'teammate' }
-    ])
-    expect(status(tracker, 'tabL6')).toBe('working')
-    await waitFor(tracker, (s) => s.tabId === 'tabL6' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL6')).toEqual([
-      { id: 'teammates', kind: 'teammate', label: '2 idle', state: 'waiting' }
-    ])
-  }, 10_000)
-
-  it('a tool call in flight (a shell the list does not name) holds a quiet teammate as working', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL18', cwd, initialLines(cwd))
-    stageProcs(tracker, { bfg: { ageMs: 0 } })
-    tracker.setStatus('tabL18', 'working')
-    await tracker.reportTurnEnd('tabL18', [{ id: 'ttm1', type: 'teammate' }])
-    expect(status(tracker, 'tabL18')).toBe('working')
-    await sleep(TEAMMATE_QUIET_MS + SCAN_MS + 100)
-    expect(status(tracker, 'tabL18')).toBe('working')
-    stageProcs(tracker, {})
-    await waitFor(tracker, (s) => s.tabId === 'tabL18' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL18')).toEqual([
-      { id: 'teammates', kind: 'teammate', label: '1 idle', state: 'waiting' }
-    ])
-  }, 10_000)
-
-  it('a tool call in flight holds a quiet subagent as working past the silence cap, and the dot rests once that call ends', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL18a', cwd, initialLines(cwd))
-    writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
-    stageProcs(tracker, { bfg: { ageMs: 0 } })
-    tracker.setStatus('tabL18a', 'working')
-    await tracker.reportTurnEnd('tabL18a', [{ id: 'a1', type: 'subagent' }])
-    await sleep(SILENCE_MS + SCAN_MS + 200)
-    expect(status(tracker, 'tabL18a')).toBe('working')
-    expect(parked(tracker, 'tabL18a')).toEqual([
-      { id: 'a1', kind: 'agent', label: 'subagent', state: 'working' }
-    ])
-    stageProcs(tracker, {})
-    await waitFor(tracker, (s) => s.tabId === 'tabL18a' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL18a')).toBeUndefined()
-  }, 12_000)
-
-  it("on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, and the dot rests once the machine no longer reports it", async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    tracker.track('tabL18r', cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
-    const file = writeJsonl(cwd, SID, initialLines(cwd))
-    tracker.bindSession('tabL18r', file, SID, cwd)
-    await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.title === 'do some work')
-    writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
-    tracker.toolShellsOnMachineSaid('devbox', [
-      `/tmp/claude-1000/-home-u-proj/${SID}/tasks/bfg.output`,
-      '/tmp/claude-1000/-home-u-proj/another-session/tasks/bzz.output'
-    ])
-    tracker.setStatus('tabL18r', 'working')
-    await tracker.reportTurnEnd('tabL18r', [{ id: 'a1', type: 'subagent' }])
-    await sleep(SILENCE_MS + SCAN_MS + 200)
-    expect(status(tracker, 'tabL18r')).toBe('working')
-    tracker.toolShellsOnMachineSaid('devbox', [
-      '/tmp/claude-1000/-home-u-proj/another-session/tasks/bzz.output'
-    ])
-    await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL18r')).toBeUndefined()
-  }, 12_000)
-
-  it('a fresh teammate spawn counts as activity before its transcript exists', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL7', cwd, initialLines(cwd))
-    stageProcs(tracker, {})
-    tracker.setStatus('tabL7', 'working')
-    appendJsonl(file, [spawnRec('toolu_tm', cwd, 'teammate_spawned')])
-    await tracker.reportTurnEnd('tabL7', [{ id: 'tnew', type: 'teammate' }])
-    expect(status(tracker, 'tabL7')).toBe('working')
-  })
-
-  it('a subagent or a cloud session on the list holds working until the next report drops it', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL8', cwd, initialLines(cwd))
-    stageProcs(tracker, {})
-    tracker.setStatus('tabL8', 'working')
-    await tracker.reportTurnEnd('tabL8', [{ id: 'a1', type: 'subagent' }])
-    expect(status(tracker, 'tabL8')).toBe('working')
-    await tracker.reportTurnEnd('tabL8', [])
-    expect(status(tracker, 'tabL8')).toBe('waiting')
-    tracker.setStatus('tabL8', 'working')
-    await tracker.reportTurnEnd('tabL8', [{ id: 'c1', type: 'cloud-session' }])
-    expect(status(tracker, 'tabL8')).toBe('working')
-    await tracker.reportTurnEnd('tabL8', [])
-    expect(status(tracker, 'tabL8')).toBe('waiting')
-  })
-
-  it('housekeeping task types (dream, auto-mode scan, MCP watchers) are neither work nor a badge', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL9', cwd, initialLines(cwd))
-    tracker.setStatus('tabL9', 'working')
-    await tracker.reportTurnEnd('tabL9', [
-      { id: 'd1', type: 'dream' },
-      { id: 's1', type: 'auto-mode-scan' },
-      { id: 'w1', type: 'monitor' }
-    ])
-    expect(status(tracker, 'tabL9')).toBe('waiting')
-    expect(parked(tracker, 'tabL9')).toBeUndefined()
-  })
-
-  it('an idle nudge re-judges the reported list, so a live listed shell keeps it working', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabL10', cwd, initialLines(cwd))
-    tracker.setStatus('tabL10', 'working')
-    stageProcs(tracker, { bpre: { ageMs: 0 } })
-    await tracker.reportTurnEnd('tabL10', [{ id: 'bpre', type: 'shell' }])
-    expect(status(tracker, 'tabL10')).toBe('working')
-    await tracker.reportTurnEnd('tabL10')
-    expect(status(tracker, 'tabL10')).toBe('working')
-  })
-
-  it('an idle nudge cannot be held by a spawn ack the list has since replaced with an idle teammate', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL11', cwd, initialLines(cwd))
-    stageProcs(tracker, {})
-    tracker.setStatus('tabL11', 'working')
-    appendJsonl(file, [spawnRec('toolu_mate', cwd, 'teammate_spawned')])
-    await sleep(SCAN_MS + 150)
-    await sleep(TEAMMATE_QUIET_MS + 100)
-    await tracker.reportTurnEnd('tabL11', [{ id: 'tmate', type: 'teammate' }])
-    expect(status(tracker, 'tabL11')).toBe('waiting')
-    tracker.setStatus('tabL11', 'working')
-    await tracker.reportTurnEnd('tabL11')
-    expect(status(tracker, 'tabL11')).toBe('waiting')
-  })
-
-  it('a terminal task-notification retires its task from the reported list', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL12', cwd, initialLines(cwd))
-    stageProcs(tracker, {})
-    tracker.setStatus('tabL12', 'working')
-    await tracker.reportTurnEnd('tabL12', [{ id: agentTaskId('x1'), type: 'subagent' }])
-    expect(status(tracker, 'tabL12')).toBe('working')
-    appendJsonl(file, [attachNotifRec('x1', cwd)])
-    await waitFor(tracker, (s) => s.tabId === 'tabL12' && s.status === 'waiting', 6000)
-  }, 10_000)
-
-  it('a spawn acked after the report joins the list, so an Esc is judged on it', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL13', cwd, initialLines(cwd))
-    stageProcs(tracker, {})
-    tracker.setStatus('tabL13', 'working')
-    await tracker.reportTurnEnd('tabL13', [])
-    expect(status(tracker, 'tabL13')).toBe('waiting')
-    tracker.setStatus('tabL13', 'working')
-    stageProcs(tracker, { btoolu_esc: { ageMs: 0 } })
-    appendJsonl(file, [
-      commandUseRec('toolu_esc', cwd, 'npm run build'),
-      shellAckRec('toolu_esc', cwd),
-      interruptRec(cwd)
-    ])
-    await sleep(SCAN_MS + 200)
-    expect(status(tracker, 'tabL13')).toBe('working')
-    stageProcs(tracker, {})
-    await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'waiting', 6000)
-  }, 10_000)
-
-  it('a session boundary (/clear, /resume) drops the previous list and its badge', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL14', cwd, initialLines(cwd))
-    tracker.setStatus('tabL14', 'working')
-    stageProcs(tracker, { bsrv: { listening: true } })
-    await tracker.reportTurnEnd('tabL14', [{ id: 'bsrv', type: 'shell' }])
-    await waitFor(tracker, (s) => s.tabId === 'tabL14' && !!s.background, 6000)
-    tracker.bindSession('tabL14', file, SID, cwd, '', 'clear')
-    expect(parked(tracker, 'tabL14')).toBeUndefined()
-    expect(status(tracker, 'tabL14')).toBe('waiting')
-  }, 10_000)
-
-  it("an Esc judges the shells of the interrupted turn on a FRESH OS view, not the previous turn's", async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL15', cwd, initialLines(cwd))
-    tracker.setStatus('tabL15', 'working')
-    stageProcs(tracker, { bold: { ageMs: 0 } })
-    await tracker.reportTurnEnd('tabL15', [{ id: 'bold', type: 'shell' }])
-    expect(status(tracker, 'tabL15')).toBe('working')
-    await tracker.reportTurnEnd('tabL15', [])
-    expect(status(tracker, 'tabL15')).toBe('waiting')
-    tracker.setStatus('tabL15', 'working')
-    stageProcs(tracker, { btoolu_new: { ageMs: 0 } })
-    appendJsonl(file, [
-      commandUseRec('toolu_new', cwd, 'npm run e2e'),
-      shellAckRec('toolu_new', cwd),
-      interruptRec(cwd)
-    ])
-    await sleep(SCAN_MS + 200)
-    expect(status(tracker, 'tabL15')).toBe('working')
-    stageProcs(tracker, {})
-    await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'waiting', 6000)
-  }, 10_000)
-})
-
-function stageAllClear(tracker: InstanceType<typeof SessionTracker>): void {
-  stageProcs(tracker, {})
-  tracker.activeTabId = () => null
-  tracker.heldTabs = () => new Set<string>()
-  tracker.needsUser = () => false
-}
-
-function recordAutoCloses(tracker: EventEmitter): string[] {
-  const seen: string[] = []
-  tracker.on('auto-close', ({ tabId }: { tabId: string }) => seen.push(tabId))
-  return seen
-}
-
-async function idleSession(
-  tracker: InstanceType<typeof SessionTracker>,
-  tabId: string,
-  cwd: string
-): Promise<string[]> {
-  const closes = recordAutoCloses(tracker)
-  await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd))
-  await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'idle', 5000)
-  return closes
-}
-
-async function waitForClose(closes: string[], tabId: string): Promise<void> {
-  const until = Date.now() + 8000
-  while (!closes.includes(tabId) && Date.now() < until) await sleep(25)
-  expect(closes).toContain(tabId)
-}
-
-async function expectStays(closes: string[]): Promise<void> {
-  await sleep(IDLE_CLOSE_MS * 2 + 300)
-  expect(closes).toEqual([])
-}
-
-// CC§12
-describe('auto-closing an idle session: every reason to keep it is read fresh at close time, and one still there only postpones', () => {
-  it('closes an idle session nothing is holding — once', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA1', cwd)
-    await waitForClose(closes, 'tabA1')
-    await sleep(IDLE_CLOSE_MS + 300)
-    expect(closes).toEqual(['tabA1'])
-  }, 15_000)
-
-  it('never closes a session that has never said anything (no status at all)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = recordAutoCloses(tracker)
-    tracker.track('tabA2', cwd)
-    await sleep(IDLE_MS + IDLE_CLOSE_MS * 2 + 300)
-    expect(closes).toEqual([])
-  }, 10_000)
-
-  it('never closes the tab the user is looking at', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    tracker.activeTabId = () => 'tabA3'
-    const closes = await idleSession(tracker, 'tabA3', cwd)
-    await expectStays(closes)
-  }, 10_000)
-
-  // CC§8
-  it('never closes a session that has a wakeup scheduled (a /loop between ticks), and closes it once the loop is done', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = recordAutoCloses(tracker)
-    await bindCaughtUp(tracker, 'tabA9', cwd, initialLines(cwd))
-    tracker.setWakeupPending('tabA9', true)
-    await waitFor(tracker, (s) => s.tabId === 'tabA9' && s.status === 'idle', 5000)
-    await expectStays(closes)
-    tracker.setWakeupPending('tabA9', false)
-    await waitForClose(closes, 'tabA9')
-  }, 20_000)
-
-  // CC§9
-  it('never closes a session whose programs are still running on their own', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    tracker.leftBehind = (sid) => sid === SID
-    const closes = await idleSession(tracker, 'tabA10', cwd)
-    await expectStays(closes)
-  }, 10_000)
-
-  it('closes an idle remote session too, with no process check (this Mac cannot see that machine)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    tracker.inspect = async () => null
-    const closes = recordAutoCloses(tracker)
-    tracker.track('tabA4', cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
-    const file = writeJsonl(cwd, SID, initialLines(cwd))
-    tracker.bindSession('tabA4', file, SID, cwd)
-    await waitFor(tracker, (s) => s.tabId === 'tabA4' && s.status === 'idle', 5000)
-    await waitForClose(closes, 'tabA4')
-  }, 10_000)
-
-  it('never closes a session holding something parked (a Monitor badge)', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = recordAutoCloses(tracker)
-    const file = await bindCaughtUp(tracker, 'tabA5', cwd, initialLines(cwd))
-    tracker.setStatus('tabA5', 'working')
-    appendJsonl(file, [
-      commandUseRec('toolu_mon', cwd, 'tail -f /tmp/bot.log', 'Monitor'),
-      monitorAckRec('toolu_mon', cwd)
-    ])
-    await tracker.reportTurnEnd('tabA5', [{ id: 'mtoolu_mon', type: 'shell' }])
-    await waitFor(tracker, (s) => s.tabId === 'tabA5' && s.status === 'idle', 5000)
-    await expectStays(closes)
-    expect(parked(tracker, 'tabA5')).toBeDefined()
-  }, 10_000)
-
-  it('holds a tab with an unsaved edit at the first window, and closes it at the next', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    let dirty = new Set(['tabA6'])
-    tracker.heldTabs = () => dirty
-    const closes = await idleSession(tracker, 'tabA6', cwd)
-    await expectStays(closes)
-
-    dirty = new Set<string>()
-    await waitForClose(closes, 'tabA6')
-  }, 15_000)
-
-  it('never closes a tab whose approval is still unanswered, and closes it once answered', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    let unanswered = true
-    tracker.needsUser = () => unanswered
-    const closes = await idleSession(tracker, 'tabA12', cwd)
-    await expectStays(closes)
-
-    unanswered = false
-    await waitForClose(closes, 'tabA12')
-  }, 15_000)
-
-  it('restarts the clock while it is being typed into, and closes once that stops', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA7', cwd)
-    const typing = setInterval(() => tracker.noteActivity('tabA7'), IDLE_CLOSE_MS / 2)
-    await expectStays(closes)
-    clearInterval(typing)
-    await waitForClose(closes, 'tabA7')
-  }, 15_000)
-
-  it('never closes a session whose claude still holds a live tool shell', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA8', cwd)
-    stageProcs(tracker, { bbg: { ageMs: 0 } })
-    await expectStays(closes)
-  }, 10_000)
-
-  it('never closes a session the process table cannot be read for', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA9', cwd)
-    tracker.inspect = async () => null
-    await expectStays(closes)
-  }, 10_000)
-
-  it('refuses when it is typed into while the process table is still being read', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    let finishLook: () => void = () => {}
-    let lookStarted: () => void = () => {}
-    const looking = new Promise<void>((r) => (lookStarted = r))
-    tracker.inspect = async () => {
-      lookStarted()
-      await new Promise<void>((r) => (finishLook = r))
-      return { at: Date.now(), shells: new Map() }
-    }
-    const closes = await idleSession(tracker, 'tabA11', cwd)
-    await looking
-    tracker.noteActivity('tabA11')
-    finishLook()
-    await expectStays(closes)
-  }, 10_000)
-
-  it('drops the pending close the moment the session goes back to work', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA10', cwd)
-    tracker.setStatus('tabA10', 'working')
-    await expectStays(closes)
-  }, 10_000)
-})
-
-// CC§1
-describe('a compaction the owner asked for', () => {
-  const hook = (event: string) => sessionEventFromHook(event)!
-
-  it('shows the session working while it compacts, then back to how it was', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabK1', cwd, initialLines(cwd))
-    tracker.setStatus('tabK1', 'waiting')
-    tracker.receive('tabK1', hook('compacting'))
-    expect(status(tracker, 'tabK1')).toBe('working')
-    tracker.receive('tabK1', hook('compacted'))
-    expect(status(tracker, 'tabK1')).toBe('waiting')
-  })
-
-  it('a turn that starts before the compaction ends is not undone by it', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabK2', cwd, initialLines(cwd))
-    tracker.setStatus('tabK2', 'waiting')
-    tracker.receive('tabK2', hook('compacting'))
-    tracker.receive('tabK2', hook('prompt'))
-    tracker.receive('tabK2', hook('compacted'))
-    expect(status(tracker, 'tabK2')).toBe('working')
-  })
-
-  it('neither the "/compact" line nor the summary Claude writes into the transcript is a new prompt, so neither can outlast the compaction as working', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabK4', cwd, initialLines(cwd))
-    tracker.setStatus('tabK4', 'waiting')
-    appendJsonl(file, [{ type: 'user', message: { role: 'user', content: '/compact' }, cwd }])
-    await sleep(RESUME_MS * 2)
-    expect(status(tracker, 'tabK4')).toBe('waiting')
-    tracker.receive('tabK4', hook('compacting'))
-    tracker.receive('tabK4', hook('compacted'))
-    expect(status(tracker, 'tabK4')).toBe('waiting')
-    appendJsonl(file, [
-      {
-        type: 'user',
-        isCompactSummary: true,
-        message: { role: 'user', content: 'This session is being continued from a previous …' },
-        cwd
-      }
-    ])
-    await sleep(RESUME_MS * 2)
-    expect(status(tracker, 'tabK4')).toBe('waiting')
-    appendJsonl(file, [
-      {
-        type: 'user',
-        message: { role: 'user', content: 'a typed prompt' },
-        origin: { kind: 'human' },
-        cwd
-      }
-    ])
-    await waitFor(tracker, (s) => s.tabId === 'tabK4' && s.status === 'working')
-  })
-
-  it('Claude compacting a finished session on its own, even twice over, moves no status and ends no turn', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabK5', cwd, initialLines(cwd))
-    tracker.setStatus('tabK5', 'waiting')
-    const edges: string[] = []
-    tracker.on('status', (e: { next: string }) => edges.push(`status ${e.next}`))
-    tracker.on('turn-over', (e: { over: boolean }) => edges.push(`over ${e.over}`))
-    tracker.receive('tabK5', { type: 'compacting', trigger: 'auto' })
-    tracker.receive('tabK5', { type: 'compacting', trigger: 'auto' })
-    tracker.receive('tabK5', hook('compacted'))
-    expect(status(tracker, 'tabK5')).toBe('waiting')
-    expect(edges).toEqual([])
-  })
-
-  it('a compaction in the middle of a turn leaves it working', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    await bindCaughtUp(tracker, 'tabK3', cwd, initialLines(cwd))
-    tracker.setStatus('tabK3', 'working')
-    tracker.receive('tabK3', hook('compacting'))
-    tracker.receive('tabK3', hook('compacted'))
-    expect(status(tracker, 'tabK3')).toBe('working')
-  })
 })

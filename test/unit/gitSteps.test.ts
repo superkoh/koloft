@@ -3,7 +3,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { addPrWorktree, commitAll, pushBranch, type GitRun } from '../../src/main/gitSteps'
+import {
+  addPrWorktree,
+  commitAll,
+  pushBranch,
+  readReadiness,
+  type GitRun
+} from '../../src/main/gitSteps'
 import { localGitRun } from '../../src/main/host/localHost'
 
 const ID = ['-c', 'user.email=unit@koloft.test', '-c', 'user.name=koloft-unit']
@@ -43,6 +49,13 @@ describe('Commit…', () => {
       'a.txt',
       'new.txt'
     ])
+  })
+
+  it("leaves Koloft's session worktrees out of the commit when the project does not ignore them", async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
+    fs.writeFileSync(path.join(repo, 'main-change.txt'), 'main\n')
+    expect(await commitAll(run, 'Main change')).toEqual({ ok: true })
+    expect(git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('main-change.txt')
   })
 
   it('refuses an empty message without touching git', async () => {
@@ -110,5 +123,38 @@ describe('Push', () => {
     const r = await pushBranch(run)
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toMatch(/^fatal: /)
+  })
+})
+
+describe('what the Workbench git menu asks git when it opens', () => {
+  it('says the branch as it is now, whether there is anything to commit and whether origin is there to push to', async () => {
+    expect(await readReadiness(run)).toEqual({
+      head: { branch: 'feature/login' },
+      commitable: false,
+      hasPushRemote: true
+    })
+    git(repo, 'checkout', '-q', '--detach')
+    expect(await readReadiness(run)).toMatchObject({ head: { detached: true } })
+  })
+
+  it('counts a new file as something to commit, as git add -A does, even where git status is set to hide new files', async () => {
+    git(repo, 'config', 'status.showUntrackedFiles', 'no')
+    fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n')
+    expect(await readReadiness(run)).toMatchObject({ commitable: true })
+  })
+
+  it('reads a checkout whose only new folder is a Koloft session worktree as nothing to commit, as Commit… leaves it out', async () => {
+    git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
+    expect(await readReadiness(run)).toMatchObject({ commitable: false })
+  })
+
+  it('reads a repo whose only remote is not named origin as nowhere to push', async () => {
+    git(repo, 'remote', 'rename', 'origin', 'upstream')
+    expect(await readReadiness(run)).toMatchObject({ hasPushRemote: false })
+  })
+
+  it('answers nothing outside a git repository', async () => {
+    const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-plain-')))
+    expect(await readReadiness((args) => localGitRun(plain, args))).toBeNull()
   })
 })

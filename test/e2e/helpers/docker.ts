@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
+import { shq } from '../../../src/shared/shellQuote'
 import { seedSettings, type E2EEnv } from './env'
 import { writeExec } from './remote'
 
@@ -28,6 +29,9 @@ export const LAB_ALIASES = [
   'kt-pw',
   'kt-tcsh',
   'kt-fish',
+  'kt-dash',
+  'kt-ksh',
+  'kt-mksh',
   'kt-noisy',
   'kt-few',
   'kt-remotecmd',
@@ -100,12 +104,21 @@ function ensureImage(name: string, sources: string[]): string {
   return image
 }
 
+// PLATFORM§73
+function labExec(container: string, command: string[], execFlags: string[] = []): string[] {
+  return ['exec', ...execFlags, container, 'sh', '-c', 'umask 022 && exec "$@"', 'sh', ...command]
+}
+
 async function hostKeyOf(container: string): Promise<string> {
   const deadline = Date.now() + LAB_READY_DEADLINE_MS
   for (;;) {
-    const r = spawnSync(docker(), ['exec', container, 'cat', '/etc/ssh/ssh_host_ed25519_key.pub'], {
-      encoding: 'utf8'
-    })
+    const r = spawnSync(
+      docker(),
+      labExec(container, ['cat', '/etc/ssh/ssh_host_ed25519_key.pub']),
+      {
+        encoding: 'utf8'
+      }
+    )
     const [type, key] = (r.stdout ?? '').trim().split(/\s+/)
     if (r.status === 0 && key) return `${type} ${key}`
     if (Date.now() > deadline) throw new Error(`no host key in ${container}: ${r.stderr}`)
@@ -135,6 +148,12 @@ function labConfig(lab: SshLab, emptyKnownHosts: string, agentOnlyPub: string): 
     '  User tuser',
     'Host kt-fish',
     '  User fuser',
+    'Host kt-dash',
+    '  User duser',
+    'Host kt-ksh',
+    '  User kshuser',
+    'Host kt-mksh',
+    '  User mkuser',
     'Host kt-noisy',
     '  User nuser',
     'Host kt-few',
@@ -176,7 +195,7 @@ function sshWorks(lab: SshLab, alias: LabAlias): boolean {
 
 export async function startSshLab(
   env: E2EEnv,
-  opts: { oldGit?: boolean; noNode?: boolean } = {}
+  opts: { oldGit?: boolean; noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
 ): Promise<SshLab> {
   const dir = path.join(env.home, 'ssh-lab')
   fs.mkdirSync(dir, { recursive: true })
@@ -229,7 +248,7 @@ export async function startSshLab(
         ...extra,
         from
       ])
-    run(lab.target, [])
+    run(lab.target, opts.targetCanMakeASandbox ? ['--privileged'] : [])
     if (opts.oldGit)
       run(lab.oldGit, [], ensureImage('koloft-e2e-sshd-oldgit', OLD_GIT_IMAGE_SOURCES))
     if (opts.noNode)
@@ -314,13 +333,17 @@ export function thawMachine(lab: SshLab): void {
   dk(['unpause', lab.target])
 }
 
+function asUserIn(container: string, user: string, script: string): string[] {
+  return labExec(container, ['sh', '-c', script], ['-u', user, '-w', `/home/${user}`])
+}
+
 export function runOnTarget(
   lab: SshLab,
   user: string,
   script: string,
   container = lab.target
 ): string {
-  return dk(['exec', '-u', user, '-w', `/home/${user}`, container, 'sh', '-c', script])
+  return dk(asUserIn(container, user, script))
 }
 
 export async function runOnTargetWhileServing(
@@ -329,98 +352,135 @@ export async function runOnTargetWhileServing(
   script: string,
   container = lab.target
 ): Promise<string> {
-  const { stdout } = await promisify(execFile)(docker(), [
-    'exec',
-    '-u',
-    user,
-    '-w',
-    `/home/${user}`,
-    container,
-    'sh',
-    '-c',
-    script
-  ])
+  const { stdout } = await promisify(execFile)(docker(), asUserIn(container, user, script))
   return stdout
 }
 
 export function runOnBastion(lab: SshLab, user: string, script: string): string {
-  return dk(['exec', '-u', user, '-w', `/home/${user}`, lab.bastion, 'sh', '-c', script])
+  return dk(asUserIn(lab.bastion, user, script))
+}
+
+export function runOnTargetAsRoot(lab: SshLab, script: string): string {
+  return dk(labExec(lab.target, ['sh', '-c', script]))
+}
+
+export function installCurlThatNeverAnswersOnTarget(lab: SshLab): void {
+  runOnTargetAsRoot(
+    lab,
+    `printf '#!/bin/sh\\nexec sleep 600\\n' > /usr/local/bin/curl && chmod 755 /usr/local/bin/curl`
+  )
 }
 
 export function installOnTarget(lab: SshLab, file: string, at: string): void {
   dk(['cp', file, `${lab.target}:${at}`])
-  dk(['exec', lab.target, 'chmod', '755', at])
+  dk(labExec(lab.target, ['chmod', '755', at]))
 }
 
 export function installFakeCodexOnTarget(lab: SshLab): void {
   const dir = '/usr/local/lib/fake-codex'
-  dk(['exec', lab.target, 'mkdir', '-p', `${dir}/node_modules`])
+  dk(labExec(lab.target, ['mkdir', '-p', `${dir}/node_modules`]))
   dk(['cp', path.join(FIXTURES, 'fake-codex.js'), `${lab.target}:${dir}/fake-codex.js`])
   dk([
     'cp',
     path.dirname(require.resolve('ws/package.json')),
     `${lab.target}:${dir}/node_modules/ws`
   ])
-  dk([
-    'exec',
-    lab.target,
-    'sh',
-    '-c',
-    `printf '#!/bin/sh\\nexec node ${dir}/fake-codex.js "$@"\\n' > /usr/local/bin/codex && chmod 755 /usr/local/bin/codex`
-  ])
-}
-
-// MUSE§10
-function trustMuseProjOnTarget(lab: SshLab, user: string): void {
-  runOnTarget(
-    lab,
-    user,
-    `mkdir -p .config/muse && printf '%s' ${JSON.stringify(
-      JSON.stringify({
-        schema_version: 1,
-        projects: { [`/home/${user}/proj`]: { decision: 'trusted' } }
-      })
-    )} > .config/muse/trust.json`
+  dk(
+    labExec(lab.target, [
+      'sh',
+      '-c',
+      `printf '#!/bin/sh\\nexec node ${dir}/fake-codex.js "$@"\\n' > /usr/local/bin/codex && chmod 755 /usr/local/bin/codex`
+    ])
   )
 }
 
-export function installFakeMuseOnTarget(lab: SshLab, users: string[]): void {
-  installOnTarget(lab, path.join(FIXTURES, 'fake-muse.js'), '/usr/local/bin/muse')
-  for (const user of users) trustMuseProjOnTarget(lab, user)
-}
-
 export function installCurlOnTarget(lab: SshLab): void {
-  dk([
-    'exec',
-    lab.target,
-    'sh',
-    '-c',
-    'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl'
-  ])
+  dk(
+    labExec(lab.target, [
+      'sh',
+      '-c',
+      'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl'
+    ])
+  )
 }
 
 export const FAKE_RESPONSES_PORT = 8090
 
-export function startFakeResponsesOnTarget(lab: SshLab, command: string, log: string): void {
+export function startFakeResponsesOnTarget(
+  lab: SshLab,
+  command: string,
+  log: string,
+  thenCommands: string[] = []
+): void {
   const at = '/usr/local/lib/fake-responses.js'
   dk(['cp', path.join(FIXTURES, 'fake-responses.js'), `${lab.target}:${at}`])
-  dk([
-    'exec',
-    '-d',
-    '-u',
-    'kuser',
-    lab.target,
-    'node',
-    at,
-    String(FAKE_RESPONSES_PORT),
-    command,
-    log
-  ])
+  dk(
+    labExec(
+      lab.target,
+      ['node', at, String(FAKE_RESPONSES_PORT), command, log, ...thenCommands],
+      ['-d', '-u', 'kuser']
+    )
+  )
 }
 
-export function servePageOnTarget(lab: SshLab, port: number, html: string): void {
-  const server = `require('http').createServer((q, s) => s.end(${JSON.stringify(html)})).listen(${port}, '127.0.0.1')`
-  dk(['exec', '-d', '-u', 'kuser', lab.target, 'node', '-e', server])
+export const FAKE_GEMINI_PORT = 8091
+
+export function startFakeGeminiOnTarget(
+  lab: SshLab,
+  says: { title: string; reply: string },
+  log: string,
+  turnTakesMs: number
+): void {
+  const at = '/usr/local/lib/fake-gemini.js'
+  dk(['cp', path.join(FIXTURES, 'fake-gemini.js'), `${lab.target}:${at}`])
+  dk(
+    labExec(
+      lab.target,
+      ['node', at, String(FAKE_GEMINI_PORT), says.title, says.reply, log, String(turnTakesMs)],
+      ['-d', '-u', 'kuser']
+    )
+  )
+}
+
+export function everyLoginOnTargetGets(lab: SshLab, name: string, value: string): void {
+  dk(
+    labExec(lab.target, [
+      'sh',
+      '-c',
+      `printf '%s=%s\\n' "$1" "$2" >> /etc/environment`,
+      'sh',
+      name,
+      value
+    ])
+  )
+}
+
+// AGY§5 AGY§8
+export function agyTrustsTheProjectAndFindsKoloftsNode(
+  lab: SshLab,
+  user: string,
+  ownersOtherSettings: Record<string, unknown> = {}
+): void {
+  const settings = { trustedWorkspaces: [`/home/${user}/proj`], ...ownersOtherSettings }
+  runOnTarget(
+    lab,
+    user,
+    [
+      'mkdir -p .gemini/antigravity-cli .koloft/node/bin',
+      `printf '%s' ${shq(JSON.stringify(settings))} > .gemini/antigravity-cli/settings.json`,
+      'ln -s "$(command -v node)" .koloft/node/bin/node'
+    ].join(' && ')
+  )
+}
+
+export function servePageOnTarget(
+  lab: SshLab,
+  port: number,
+  html: string,
+  host = '127.0.0.1'
+): void {
+  const server = `require('http').createServer((q, s) => s.end(${JSON.stringify(html)})).listen(${port}, '${host}')`
+  dk(labExec(lab.target, ['node', '-e', server], ['-d', '-u', 'kuser']))
 }
 
 export function loginsAccepted(lab: SshLab, user: string): number {
@@ -479,30 +539,6 @@ export function installClaudeOnTheMachine(
       })
     )} > .claude.json`
   )
-}
-
-const LINUX_MUSE_DIR = process.env.KOLOFT_SMOKE_MUSE_LINUX_DIR ?? ''
-export const HAVE_LINUX_MUSE = fs.existsSync(path.join(LINUX_MUSE_DIR, 'muse'))
-export const NEEDS_LINUX_MUSE =
-  'set KOLOFT_SMOKE_MUSE_LINUX_DIR (the ~/.local/bin of a Linux muse install for the lab machine’s CPU: its launcher and its muse-bin-* binary)'
-
-// MUSE§1 MUSE§5
-const MUSE_ON_THE_ECHO_MODEL = `#!/bin/sh
-MUSE_NO_AUTO_UPDATE=1; export MUSE_NO_AUTO_UPDATE
-case "$1" in serve|--version|auth|login|exec) exec "$HOME/.local/muse-official/muse" "$@" ;; esac
-exec "$HOME/.local/muse-official/muse" --provider echo "$@"
-`
-
-export function installRealMuseOnTheMachine(lab: SshLab, user: string): void {
-  const home = `/home/${user}`
-  dk(['exec', lab.target, 'mkdir', '-p', `${home}/.local/muse-official`, `${home}/.local/bin`])
-  dk(['cp', `${LINUX_MUSE_DIR}/.`, `${lab.target}:${home}/.local/muse-official/`])
-  dk(['exec', lab.target, 'chown', '-R', `${user}:${user}`, `${home}/.local`])
-  const launcher = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-lab-muse-')), 'muse')
-  fs.writeFileSync(launcher, MUSE_ON_THE_ECHO_MODEL)
-  installOnTarget(lab, launcher, `${home}/.local/bin/muse`)
-  fs.rmSync(path.dirname(launcher), { recursive: true, force: true })
-  trustMuseProjOnTarget(lab, user)
 }
 
 export function useRealClaudeOnTheMachine(

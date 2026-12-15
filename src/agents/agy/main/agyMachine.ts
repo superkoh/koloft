@@ -1,0 +1,134 @@
+import type { Machine } from '../../../main/host/machine'
+import { needsSignIn, problemOf, sshLinkBroke } from '../../../main/remote/ssh'
+import { backgroundTasksIn, type AgyBackgroundTask } from './agyApi'
+import { parseAnnotationTitle, type SummaryRow } from './agyStore'
+import {
+  AGY_HELD_ELSEWHERE_EXIT,
+  AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS,
+  agyApiCmd,
+  agyHeldCmd,
+  agyTitleCmd,
+  listAgyCmd,
+  parseAgyConfig,
+  readAgyConfigCmd,
+  type AgyApiAction,
+  type AgyMachineLaunch,
+  type AgyMachinePlan,
+  type RemoteAgyConfig
+} from './agyTab'
+
+export async function readAgyConfig(
+  machine: Machine,
+  account: string,
+  saidWhenTheMachineWantsAPasswordFirst: string
+): Promise<RemoteAgyConfig> {
+  const r = await machine.run(readAgyConfigCmd(account))
+  if (needsSignIn(r)) throw new Error(saidWhenTheMachineWantsAPasswordFirst)
+  if (sshLinkBroke(r)) throw new Error(problemOf(r))
+  return parseAgyConfig(r.stdout.toString('utf8'))
+}
+
+export async function agyHeldElsewhere(machine: Machine, conversationId: string): Promise<boolean> {
+  return (await machine.run(agyHeldCmd(conversationId))).code === AGY_HELD_ELSEWHERE_EXIT
+}
+
+async function callAgyApi(
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  action: AgyApiAction,
+  text: string
+): Promise<boolean> {
+  const r = await machine.run(agyApiCmd(tmuxName, conversationId, action), {
+    input: Buffer.from(text),
+    timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
+  })
+  return r.code === 0
+}
+
+export const agySend = (
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  text: string
+): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'send', text)
+
+export const agyRename = (
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  title: string
+): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'rename', title)
+
+export const agyCancelStep = (
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  stepIndex: number
+): Promise<boolean> =>
+  callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
+
+// AGY§13
+export async function agyBackgroundTasks(
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string
+): Promise<AgyBackgroundTask[]> {
+  const r = await machine.run(agyApiCmd(tmuxName, conversationId, 'tasks'), {
+    input: Buffer.alloc(0),
+    timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
+  })
+  if (r.code !== 0) throw new Error(problemOf(r))
+  const lastLine = r.stdout.toString('utf8').trim().split('\n').pop() ?? ''
+  return backgroundTasksIn(JSON.parse(lastLine), conversationId)
+}
+
+export async function agyConversationTitle(
+  machine: Machine,
+  conversationId: string
+): Promise<string | undefined> {
+  const r = await machine.run(agyTitleCmd(conversationId))
+  if (r.code !== 0) return undefined
+  const text = r.stdout.toString('utf8').trim()
+  if (!text) return undefined
+  try {
+    const parsed = JSON.parse(text) as { title?: unknown; pbtxt?: unknown }
+    if (typeof parsed.title === 'string' && parsed.title) return parsed.title
+    if (typeof parsed.pbtxt === 'string' && parsed.pbtxt) return parseAnnotationTitle(parsed.pbtxt)
+  } catch {}
+  return undefined
+}
+
+export class AgyMachineOutOfReach extends Error {}
+
+export async function agyConversations(machine: Machine): Promise<SummaryRow[]> {
+  const r = await machine.run(listAgyCmd(machine.packageName()))
+  if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
+  if (r.code !== 0) throw new Error(problemOf(r))
+  const rows: unknown = JSON.parse(r.stdout.toString('utf8') || '[]')
+  return Array.isArray(rows) ? (rows as SummaryRow[]) : []
+}
+
+export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> {
+  await machine.ready()
+  const opened = await machine.tmux.open(
+    spec.resumeId ? { session: spec.resumeId } : { tab: spec.tabId }
+  )
+  const attach = opened.mode === 'attach'
+  const loginPath = attach ? '' : await opened.loginPath
+  return {
+    attach,
+    tmuxName: opened.tmuxName,
+    spawnCwd: opened.spawnCwd,
+    shell: opened.shell,
+    resized: opened.resized,
+    launchCommand: () =>
+      opened.launchCommand(spec.tabId, {
+        cwd: machine.bare(spec.cwd),
+        env: attach ? undefined : spec.env,
+        portOffset: spec.portOffset,
+        loginPath,
+        program: attach ? { ...spec.program, files: {} } : spec.program
+      })
+  }
+}

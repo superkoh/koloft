@@ -71,6 +71,31 @@ method. A recheck adds its date, version and command to the bullet.
   `zsh -lc`, with the user's own `PATH` additions kept. (2026-09-25, macOS 27.0, zsh:
   `command -v open` printed the wrapper's `open`; `command -v codex` still printed
   `~/.local/bin/codex`, which the user's `~/.zprofile` adds.)
+- **A `~/.zshenv` that sets `ZDOTDIR` takes zsh past such a wrapper.** zsh reads each
+  later dotfile from whatever `ZDOTDIR` holds at that moment, so a user `~/.zshenv`
+  (sourced by the wrapper's `.zshenv`) that says `ZDOTDIR=~/.config/zsh` sends zsh to
+  `~/.config/zsh/.zprofile`, and the folder is never put first. The wrapper holds when
+  each of its files, `.zshenv` included, first gives `ZDOTDIR` the value zsh itself would
+  have there (the user's folder, or unset), sources `${ZDOTDIR:-$HOME}/<file>`,
+  remembers what that file left in `ZDOTDIR`, and then exports `ZDOTDIR` back to what it
+  held when the file began: itself when zsh read the file, or the folder of another
+  wrapper that sourced it as the user's (a wrapper exporting itself there sends zsh's
+  next file to it, past the other wrapper's own). So
+  `ZDOTDIR="${ZDOTDIR:-$HOME/.config/zsh}"` and `unset ZDOTDIR` in `~/.zshenv` both
+  lead on to the files zsh would read. A user `.zlogin` or `.zshrc` can rebuild `PATH`
+  after `.zprofile`, so the wrapper puts the folder first again at the end of each of
+  the three (`path=(<folder> ${path:#<folder>})`, which also drops the earlier copy),
+  only when zsh read the file itself.
+  (2026-11-15, macOS 27.0 zsh 5.9, in real Codex turns, CODEX§12, and
+  `codexOpenShim.test.ts`.)
+- **`BASH_ENV` puts a folder first again in `bash -lc`.** A login bash reads
+  `/etc/profile` (where `path_helper` runs), then the first of `~/.bash_profile`,
+  `~/.bash_login`, `~/.profile`, and only then the file `BASH_ENV` names, so a folder
+  that file prepends wins and the user's profile still runs. macOS's own `/bin/bash`
+  3.2.57 reads `BASH_ENV` in `bash -c` too, except when its stdin is a socket: then it
+  takes bash's "started by sshd" branch, sources `~/.bashrc` and skips `BASH_ENV`.
+  Node's `spawnSync` pipes on macOS count as a socket; with `stdio: ['ignore', …]` the
+  same `bash -c` read `BASH_ENV`. (2026-11-15, macOS 27.0, a scratch node script.)
 - **`zsh -lc` skips `~/.zshrc`** (a login shell that is not interactive), so a
   `command -v` run through it can miss a tool that every interactive session finds.
   Only `zsh -l -i` loads the user's full profile. (2026-09-24, macOS 27.0, zsh with a
@@ -141,6 +166,18 @@ method. A recheck adds its date, version and command to the bullet.
   zsh's Ctrl+U deletes the whole line wherever the caret is; bash's deletes from the
   caret back to the line's start. 2026-11-09, macOS 27.0 `/bin/zsh -f` and
   `/bin/bash --norc` (3.2), interactive, in a python pty read through `pyte`.
+- **An empty HOME does not hide Homebrew from a login shell.** On a Mac with Homebrew,
+  `/etc/paths.d/homebrew` holds `/opt/homebrew/bin`, and `zsh -l -i -c` and
+  `bash -l -i -c` with a fresh HOME and `PATH=/usr/bin:/bin:/usr/sbin:/sbin` both
+  printed a PATH ending in `/opt/homebrew/bin` and found a brew cask
+  `/opt/homebrew/bin/codex`. `zsh -o NO_GLOBAL_RCS -l -i -c` (zsh's own options showed
+  `login` on, `globalrcs` off) printed a PATH without it, found no `codex`, and still
+  read the HOME's own `.zprofile`: a `PATH` line there held. zsh reads `/etc/zshenv`
+  before that option takes effect (zsh manual, STARTUP/SHUTDOWN FILES), so a Mac whose
+  `/etc/zshenv` adds Homebrew still shows it; this Mac had no `/etc/zshenv`. The
+  official Codex installer picks `~/.zprofile` only when `$SHELL` ends in `/zsh`, so a
+  wrapper shell keeps that name. (2026-11-17, macOS 27.2, zsh 5.9, Codex 0.169.0 as a
+  brew cask, a scratch node script.)
 
 ## §3 macOS system tools and limits
 
@@ -182,6 +219,19 @@ method. A recheck adds its date, version and command to the bullet.
   `/usr/bin/security` in its ACL**, so any process running as the user can read it
   through `security find-generic-password`, whatever the service name, and a real
   authorization prompt does not show up in normal use.
+- **`security find-generic-password -s <service> -a <account>` exits 44 when no such item
+  exists**, printing `security: SecKeychainSearchCopyNext: The specified item could not be
+  found in the keychain.` on stderr. Seen 2026-10-15 and 2026-10-18 on the development Mac,
+  run by hand in a session (no `-w`) for two items that were not there.
+- **`security` exit codes for a generic password, item by item**: `add-generic-password`
+  that stores it exits 0; `find-generic-password` that finds it exits 0;
+  `delete-generic-password` that removes it exits 0 and prints `password has been
+  deleted.` on stderr; a `find` after that exits 44; a `delete` of an item that is not
+  there also exits 44, with the same `SecKeychainSearchCopyNext` line as `find`. Measured
+  2026-11-24 on macOS 27.2.1, against a throwaway keychain file made with `security
+  create-keychain` in a temporary folder and named at the end of every command, then
+  removed with `delete-keychain`; the login keychain was not touched and the search list
+  was the same before and after.
 - **`lsof` exits 1** whenever one of the pids it was asked about has nothing to show,
   while still printing the rest (2026-09-24, macOS 27.0: `lsof -p <live>,999999`
   exited 1).
@@ -196,6 +246,16 @@ method. A recheck adds its date, version and command to the bullet.
   leaves the headers out, and the same package then unpacked whole with no output on
   `debian:bookworm-slim` (GNU tar 1.34) and `alpine:3` (BusyBox). (2026-11-09, bsdtar
   3.5.3 on macOS 27, piped into `docker run -i <image> tar xzf -`.)
+- **GNU tar unpacking into a folder the login cannot write exits 2**, after printing
+  `tar: <file>: Cannot open: Permission denied` and `tar: Exiting with failure status due
+  to previous errors`, so an `&& echo <marker>` after it prints nothing. (2026-11-24, GNU
+  tar 1.34 on Debian bookworm, the e2e Docker ssh lab image, as uid 1000:
+  `tar cf - f | tar xmf - -C <folder with mode 555>`.) **When the archive holds its top
+  folder (`tar cf - -C <dir> .`), that failed unpack still sets the target folder's mode
+  to the archived folder's**: a `555` folder the login owns was `700` afterwards, with no
+  file in it, and the exit code was still 2 — so the same unpack run again succeeds. (Same
+  day and image: `tar cf - -C <dir with mode 700> . | tar xmf - -C <folder with mode
+  555>`, then `stat -c %a`.)
 - **A copy of a signed system binary saved under another name is SIGKILLed** when run.
 - **A file downloaded by Node has no `com.apple.quarantine` flag**, so an app installed
   from it opens without Gatekeeper.
@@ -250,20 +310,56 @@ method. A recheck adds its date, version and command to the bullet.
   the first window show still makes the app active and takes focus.
 - **A Notification that nothing holds on to can be garbage-collected** while its banner
   is still in Notification Center; its `click` handler then never fires.
+- **On macOS `Notification.close()` takes a delivered notification out of Notification
+  Center and emits `close` before it returns.** `Notification::Close` calls
+  `CocoaNotification::Dismiss`, which calls `UNUserNotificationCenter
+  removeDeliveredNotificationsWithIdentifiers:` with the notification's id and then
+  `NotificationDismissed`, which emits `close`. Nothing else emits `close` for a
+  notification with no actions: a banner that times out into Notification Center emits
+  nothing, and the user swiping it away reaches the app only for a category with a
+  custom dismiss action, which only a notification with actions, a reply or a close
+  button gets. Read in Electron 43.8.7's source
+  (`shell/browser/api/electron_api_notification.cc`,
+  `shell/browser/notifications/mac/cocoa_notification.mm`,
+  `notification_center_delegate.mm`) on 2026-11-14; the selector is in the shipped
+  `Electron Framework` binary's strings. Measured the same day in the tart VM below
+  (macOS 27.0, the ad-hoc signed Electron 43.8.7): with two delivered notifications,
+  `close()` on one took it out of `Notification.getHistory()` (the app's delivered list)
+  within a poll, while the other stayed listed until it was closed too.
 - **`shell.openPath` and `shell.openExternal` go through LaunchServices, not PATH**, so
   a fake `open` on PATH cannot catch them. `openPath` does not reject on failure: it
   resolves with an error string (empty on success). `openExternal` and
   `showItemInFolder` report nothing like that.
-- **An unhandled promise rejection in main**, with no `unhandledRejection` handler
-  installed, becomes Electron's native "A JavaScript error occurred in the main
-  process" dialog.
+- **An error nobody caught in main holds the whole app until someone clicks.** A throw
+  in a timer (or any callback with no caller of ours above it), with no
+  `uncaughtException` listener of the app's own, makes Electron call
+  `dialog.showErrorBox('A JavaScript error occurred in the main process', …)`, a modal
+  box. The process lives on, but main's JavaScript takes no new work until the box is
+  dismissed. With a listener of the app's own on `uncaughtException`, Electron calls
+  the listener and opens no box. A promise rejection nobody handled opens no box either:
+  it prints `UnhandledPromiseRejectionWarning` to stderr and never reaches
+  `uncaughtException`. Measured 2026-11-18 on Electron 43.8.7 (macOS 27.2) in a
+  throwaway hidden app with `dialog.showErrorBox` swapped for a recorder. That the real
+  box holds main was read off the installed app (the same Electron) that night: the
+  unified log shows six boxes come up in the main process, and for the two that came up
+  alone while a window had focus, the `main-stalls.log` line spans from the box coming
+  up to within 100 ms of the click that closed it (2.2 s, and 6 h 52 min while nobody
+  was at the Mac); all 38 `koloft` calls from sessions that got no answer that night
+  fell between a box coming up and its click. A `sample` of that app taken while a
+  seventh box was up shows its main thread in `-[NSAlert runModal]`, called from
+  JavaScript run by `node::Environment::RunTimers`.
+
+Koloft dependents: once its window is made, `index.ts` listens for `uncaughtException`
+itself, writes the stack to `main-errors.log` in `userData` and shows a toast; before
+that, with no window to show a toast in, Electron's box stays. It writes a rejected
+promise nobody handled to the same log, with no toast.
 
 ## §5 Electron: windows, renderers and quitting
 
 - **A destroyed window or WebContents throws "Object has been destroyed"** on use:
   `BrowserWindow.webContents` is a getter that throws, `webContents.send` throws, and
   every getter (such as `getURL`) throws inside a `destroyed` handler (measured for
-  `getURL`). A throw inside a timer callback in main crashes main. The BrowserWindow
+  `getURL`). A throw inside a timer callback in main is an error nobody caught (§4). The BrowserWindow
   object outlives its webContents, so a null check on the window is not enough.
 - **`maximize()` shows a window that was created hidden** (macOS).
 - **`setBounds` throws** if any value is NaN.
@@ -483,6 +579,13 @@ method. A recheck adds its date, version and command to the bullet.
   - `disableHtmlFullscreenWindowResize` changes nothing, set on the guest or on the
     host window.
   - A hidden window that is allowed to follow the guest shows itself.
+  - **The `<webview>` itself becomes the host document's `fullscreenElement`, even while it
+    is `visibility: hidden`, and the rest of the host page then takes no clicks**:
+    `elementFromPoint` on a sidebar row answers `<html>`, and Playwright's click on it waits
+    forever on "`<html>` intercepts pointer events". A guest not on screen can enter
+    fullscreen (here with the user gesture of a CDP evaluate) and its `requestFullscreen()`
+    resolves. Measured 2026-12-04, Electron 43.8.7, the e2e suite's hidden window, with a
+    probe in BB-C74.
 - **Taking a `<webview>` out of the DOM ends its renderer process and gives its memory
   back; one that is only `visibility: hidden` keeps both.** With three hidden-or-shown
   pages on three origins (a title and about 100 KB of text each), `app.getAppMetrics()`
@@ -507,6 +610,17 @@ method. A recheck adds its date, version and command to the bullet.
   guest (measured). A capture that races the first paint comes back empty.
 - **Host captures do not draw a guest.** Neither Playwright's `page.screenshot()` of the
   host nor `win.capturePage()` shows any trace of a `<webview>` filling the area.
+- **On a wide-gamut screen a capture holds the screen's colours, and reading it back as
+  sRGB came out one step off.** `capturePage()` then `toPNG()` writes the screen's
+  values with the screen's profile in an `iCCP` chunk: a page of `rgb(10,120,250)` is
+  stored as `62,104,245`, and `rgb(200,10,10)` as `174,41,23`. `nativeImage.createFromPath`
+  converts it back to sRGB as `9,120,250` and `200,9,9`. Measured 2026-12-03 on Electron
+  43.8.7 and macOS 27.2.1, on one screen whose `colorSpace` reads
+  `r:[0.6816,0.3106] g:[0.2656,0.6502] b:[0.1406,0.0605]` at scale 2, in two ways:
+  a hidden `BrowserWindow` holding one flat colour with no Koloft code, and a
+  `<webview>` guest's `capturePage(rect)` of a picked element (the element-pick e2e),
+  which read the same two values. Only these two colours were tried; other colours and
+  other screen profiles were not measured.
 
 ## §10 Focus between the host page and a `<webview>`
 
@@ -514,7 +628,11 @@ method. A recheck adds its date, version and command to the bullet.
   Electron 43, T-FX-01's probe). After a click inside a guest, the element becomes the
   host's `document.activeElement` but matches neither `:focus` nor `:focus-within`, and
   no focus event fires in the host; the guest's webContents fires neither focus nor
-  blur. `focusout` fires while the old element is still active.
+  blur. `focusout` fires while the old element is still active. The way out is just as
+  quiet (measured on Electron 43 with `KOLOFT_TEST_BACKGROUND=1`, 2026-11-19,
+  instructions-by-agent's web-page case): a click on a plain host element moves
+  `activeElement` from the `<webview>` to `<body>` with no `blur` or `focusout` on the
+  `<webview>`; the host's own `pointerdown` for that click still fires.
 - **While a guest holds the caret, the host's `document.hasFocus()` is false** on a real
   window (measured in a manual round), and window `blur`/`focus` fire for that
   hand-over; only main's BrowserWindow focus events tell "went into a page" from "left
@@ -556,6 +674,104 @@ method. A recheck adds its date, version and command to the bullet.
   `webContents.getFocusedWebContents()` named that guest the whole time, while the
   host's xterm textarea held the caret. A guest page's own script moving focus has the
   same effect and no host-side hook can stop it.
+- **A guest field losing the caret breaks the host's next input-method word, even with
+  no word open at the time.** Measured 2026-12-03, Electron 43.8.7, macOS 27 Pinyin
+  (cirruslabs golden-gate tart image) through real keys: once a `<webview>` page's
+  text field gave the caret to a non-text target — a button, `<body>` by `blur()`, or a
+  form sent with Enter that reloads the page — the next "nihao" typed in the host
+  terminal came out as raw letters before the picked word ("n i好"), still 2 s later,
+  in the same session's tab and in another's. A host `<textarea>` that is no terminal
+  breaks the same way: with "你好" already typed in the workspace note, the next word
+  left it as "你好n i好". Moving the caret field to field, a
+  screenshot, a new tab, and typing into the already-focused field left it whole.
+  What gave the word back, 3 of 3 each: in the host, focusing another hidden
+  `<textarea>` and then the terminal's textarea again, in one go or one frame apart;
+  `blur()` then `focus()` of the terminal's textarea a frame or a `setTimeout(0)`
+  apart. What did not: `blur(); focus()` in one go, toggling `inputmode`, nudging the
+  selection or the value, and main's `webContents.focus()` on the host. Neither the
+  guest nor the host gets an event at that moment, so the guest's own `focusout` is
+  the only signal. In Claude Code's fullscreen mode the terminal reports focus
+  (`ESC[I`/`ESC[O`, CC§12), so a focus swap there types those unless dropped.
+  The swap gives the word back even when no listener in the host hears it (same day and
+  setup): with its `blur`, `focusout`, `focus` and `focusin` stopped at `window` in the
+  capture phase (`stopImmediatePropagation`), the next word came out whole in the
+  terminal, in the note's `<textarea>` and in the Workbench address bar's `<input>`,
+  and each field kept its caret after the text already there (a React `onBlur` or
+  `onFocus` on the field does not run). xterm then sends no focus report: in the hidden
+  e2e window a terminal with `?1004h` on wrote `ESC[O` `ESC[I` for a plain blur and
+  click, and nothing for the swap. What else the swap does to the field (Chrome
+  158.0.8127.108 headless, the same day): a selected range stays selected in an
+  `<input>` and in a `<textarea>`; a `<textarea>` scrolled 3000 px away from its caret
+  stays there; a mouse drag that is selecting text goes on selecting; and a field whose
+  text changed since it got the caret fires `change` at the swap, after which the real
+  blur fires none.
+- **The same break reaches a word typed inside another guest, and only that guest's own
+  page gives it back.** Measured 2026-12-04, Electron 43.8.7, macOS 27 Pinyin (the same
+  tart image) through real keys: with the caret in a field of a visible `<webview>` page
+  — an `<input>`, a `<textarea>`, a `contenteditable` block — another session's hidden
+  guest moving its caret from a field to a button made the next "nihao" come out as
+  "n i好" in that field, every time (10 of 10). The host's active element is then the
+  `<webview>`, so the host's swap has no field to work on. What gave the word back, 3
+  of 3 each, run inside the page that holds the caret: `blur()` then `focus()` of the
+  field in one go (in the host that does nothing) or a `setTimeout(0)` apart, and
+  focusing a hidden `<textarea>` then the field again, in one go or a frame apart. What
+  did not: main's `webContents.focus()` on that guest; and the host focusing a hidden
+  `<textarea>` and then the `<webview>` again, which also moved the caret inside the
+  page. A session preload script (`type: 'frame'`) runs in the guest's `srcdoc` iframe
+  too, and `frame.send` to each of `mainFrame.framesInSubtree` reaches its
+  `ipcRenderer.on`: with the preload doing `blur(); focus()` in whichever frame has
+  `document.hasFocus()` and a text field as its active element, the next word came out
+  whole in all three kinds of field and in an `<input>` inside the iframe. A guest the
+  caret has left for the host terminal still answers `document.hasFocus()` true, keeps
+  its field as active element and hears no `blur`, so only the host's active element —
+  that `<webview>` or not — says which page holds the caret (such a page swapped anyway
+  fired `change`; the word typed in the terminal still came out whole, 3 of 3). Inside
+  one guest the frames do tell: a cross-site iframe (its own process) the caret has left
+  for a field of the top frame answers `hasFocus()` false with `<body>` active, and the
+  swap works in a field inside such an iframe too (hidden e2e window, the same day). A
+  `<webview>` whose page crashed while it held the caret stays the host's active
+  element, and sending to its frames (`mainFrame.framesInSubtree`, then `frame.send`)
+  throws "Render frame was disposed before WebFrameMain could be accessed". A
+  cross-site iframe whose own process was killed while its page lives on is another
+  matter: it stays in `framesInSubtree`, `detached` and `isDestroyed()` both true, and
+  `send` to it does nothing and throws nothing (reading its `url` or `osProcessId`
+  throws that error; hidden e2e window, the same day). With the
+  app in the background (Finder in front) the guest that held the caret hears no `blur`
+  either and still answers `hasFocus()` true; the swap done then gave the word back
+  once the app was in front again, 3 of 3, as the host's swap did for the terminal. The
+  preload's isolated world can keep the swap from the page:
+  `stopImmediatePropagation` in its own capture-phase `window` listeners for `blur`,
+  `focusout`, `focus` and `focusin` stops the page's listeners for them, on the field
+  and on `document` in the capture phase (hidden e2e window, the same day). The page
+  then hears only `change`, when the field's text changed since it got the caret; a
+  selected range in an `<input>` and the caret in the middle of a `contenteditable`
+  stay where they were, and no `selectionchange` fires (the hidden-`<textarea>` swap
+  fires one). A mouse drag that is selecting text in the field when the swap runs goes
+  on to its end (CDP mouse, hidden e2e window, 2 of 2).
+- **A word half typed inside a guest ends when any other guest moves its focus.** Same
+  day and setup: with "nihao" open in a page's `<input>`, another session's hidden
+  guest getting a Playwright `click` on a field, or a `focus()` from a field to a
+  button or back, left raw "ni hao" in the field and the Space typed a space; with no
+  focus move in the other guest the word was picked, 3 of 3. Holding the other guest's
+  focus move until the word is picked keeps it (measured 2026-12-05, the same image and
+  Electron): with the Playwright `click` on the other guest's field held from the
+  word's `compositionstart` to its `compositionend`, as a session preload script hears
+  them in an `<input>` of the top frame and of an iframe on another site, Space picked
+  你好 and the click then landed, 30 of 30, where the same case without the hold left
+  "ni hao ". With a `srcdoc` iframe in that place 9 of 30 left "ni hao " in it: main
+  heard no word from the frame, though a listener in the frame's own page heard its
+  `compositionstart` (the preload missing from the frame as in §14, with Playwright
+  attached to the guest as the early reader: inferred, not checked).
+  For that Pinyin word a listener in the page hears `compositionstart` and a
+  `compositionupdate` per key (and one more at Space) with `isTrusted` true, then
+  `compositionend` with `isTrusted` false, 2 of 2; a word made by CDP's
+  `Input.imeSetComposition` and ended by `Input.insertText` reads the same (hidden e2e
+  window, the same day). So `isTrusted` tells a word's start and keys from an event the
+  page's own script dispatches (`new CompositionEvent`, always false), and cannot tell
+  its end. A page that navigates away with such a word open fires no `compositionend`
+  for it, and its `pagehide` listener still runs and its `ipcRenderer.send` from there
+  reaches main (same window, same day: a hold ended only by `compositionend` lasted
+  its full 8 s after the navigation, one ended in `pagehide` too was over at once).
 
 ## §11 `<webview>` guests: permissions
 
@@ -709,6 +925,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   names were identical to flag-off, and `require`/`process`/`Buffer`/`electron` stayed
   undefined. Before the fix, Discord's developer portal kept refusing its hCaptcha in the
   guest (owner report); after it, the captcha passed by hand.
+- **Even with that flag, the preload never runs in a same-origin iframe whose window a
+  script of the parent touched before the frame's document loaded, nor in one a script
+  filled with `document.write`.** Measured 2026-12-05, Electron 43.8.7, hidden e2e
+  window, 6 of 6 loads of a page served from `127.0.0.1`: an `<iframe src>` to the same
+  origin whose `contentWindow.document` the parent read while still parsing, and an
+  `<iframe>` with no `src` filled by `contentWindow.document.open()`, `write()`,
+  `close()`. In both, no `ipcRenderer.send` from the frame reached main (the probe
+  build's preload sent one on its first line), a `frame.send` from main to it got no
+  answer though `framesInSubtree` listed it, and `chrome.loadTimes`, which the preload
+  sets in the page's world, was `undefined` there. The preload did run in a `srcdoc`
+  iframe (untouched, or read first and then given its `srcdoc`), in an untouched
+  same-origin `<iframe src>`, and in an `<iframe src>` to another site (`localhost`)
+  whether or not the parent read it early. A CDP client attached to the guest can be
+  that early reader: see §10 for a `srcdoc` iframe under Playwright.
 - **Real Chrome's built-ins read as native**: `Function.prototype.toString` of `alert`,
   `confirm`, `prompt` gives `function alert() { [native code] }` (name = the key,
   length 0, no `prototype`); `getHighEntropyValues` length 1; the `brands` and
@@ -769,6 +999,21 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   not load.
 - **A content script with `run_at: document_start` can run before
   `document.documentElement` exists.**
+- **Native messaging (read 2026-11-13 in electron-chrome-extensions 4.9.0's
+  `dist/cjs/index.js`):** on macOS the library reads `<host>.json` from
+  `/Library/Google/Chrome/NativeMessagingHosts`, then
+  `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`, then
+  `NativeMessagingHosts` in the app's `userData`, and takes the first file that reads
+  and has a valid shape; a missing or broken one is skipped with only a debug line. It
+  spawns the host from the main process with the extension origin as its one argument —
+  so the host's parent is the app itself. Two differences from Chrome, not yet seen
+  happening: `receive`, a stdout `data` listener in the main process with no
+  `try`, reads one message per chunk, so a message split over two chunks (or a chunk
+  under 4 bytes) throws there, an uncaught exception in the main process, and a second
+  message in the same chunk is dropped; `send` writes `message.length` (UTF-16 units,
+  not bytes) as the length, so a message with non-ASCII text is cut short. On a Mac
+  without Chrome, whether a host's installer writes to any of those folders is not
+  probed.
 
 ## §16 CDP through `webContents.debugger`
 
@@ -880,9 +1125,124 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
     transparent (a clip on a red button inside it came back all 0,0,0,0), also with
     `captureBeyondViewport`. The guest's own `webContents.capturePage(rect)`, with
     `rect` in the viewport's DIP, drew it (centre pixel the button's red).
-- **An agent's click inside a cross-origin iframe does not land through the relay**
-  (measured the same day: Playwright's `frame.click()` on a button in such an iframe
-  left the page's click counter at 0, with no element pick running).
+- **Where Playwright sends input for a frame, and what an in-page copy of it needs.**
+  Measured 2026-12-10, Electron 43.9.1 / macOS 27.2.1, in the built app (e2e BB-69,
+  `cdp-log.txt`), a page on `127.0.0.1` holding a same-origin iframe and one from
+  `localhost` (its own target), with a Playwright client through the relay:
+  - `frame.click()`, `frame.fill()` and `frame.press()` in either iframe send every
+    `Input.dispatchMouseEvent`, `Input.insertText` and `Input.dispatchKeyEvent` on the
+    page's own (root) session, the mouse point in the top page's viewport. Run as a
+    script there, `document.elementFromPoint` gives the `<iframe>` element, and after
+    the focus moved into a frame `document.activeElement` is that `<iframe>`, for the
+    out-of-process frame too. Fired at the `<iframe>`, the click ran the parent's
+    `body` click handler and none in the frame; the text went nowhere.
+  - `Runtime.evaluate` handing back that `<iframe>` as a node, `DOM.describeNode
+    {objectId}` gives the frame's id in `node.frameId` (for the out-of-process frame,
+    its target id, the one in the client's `Target.attachedToTarget`), and
+    `DOM.getBoxModel {objectId}`'s `content` quad its place in the viewport of the
+    topmost frame of that process, not of the frame that holds it: for a same-origin
+    iframe inside a same-origin iframe, taking the outer frame's corner off first and
+    then the inner one's missed the button; taking only the inner one's corner off
+    the top page's point hit it. The same script, run with the point so moved on the
+    frame's own session (out of process, where its own viewport starts again) or in
+    `Page.createIsolatedWorld {frameId}` (same process), clicked and typed in the frame.
+  - A click inside a frame leaves the parent's `document.activeElement` where it was
+    unless something focuses the `<iframe>`: with an `<input>` of the parent focused,
+    a click on plain text in the frame and then `keyboard.type` put the text in the
+    parent's input. `focus()` on the `<iframe>` at the press moved it there.
+  - On the out-of-process frame's session, `execCommand('insertText')` in its focused
+    field typed, but `execCommand('delete')` for a Backspace removed nothing until
+    `Emulation.setFocusEmulationEnabled {enabled: true}` was sent on that session too
+    (one run each way); Playwright sends it on the root session only.
+  - A cross-origin iframe with a 7 px border and 23 px padding made Playwright's own
+    hit check before the click report "`<html>` intercepts pointer events" and retry
+    until its timeout; with no border or padding it went on. The offset is
+    Playwright's own: its out-of-process frame's `_framePosition`
+    (`playwright-core/lib/coreBundle.js` in the version this repo pins) answers the
+    `<iframe>`'s `boundingBox()`, its border box, with neither border nor padding
+    added (read in the source, not traced on the wire).
+- **Real input into an iframe of a guest, and a picture of it.** Measured 2026-11-11,
+  Electron 43.8.6 / macOS 27.0, by a scratch main script: a host page with two
+  `<webview>`s (one with a visible box, one `visibility:hidden`), each showing a page
+  on `127.0.0.1` with an iframe from `localhost` (its own target) that counts clicks
+  and holds a text field. On this Mac in a window never shown (app not active), and
+  in a tart VM with the window shown and focused, and shown with the display asleep
+  (Electron's idle state `locked`):
+  - A real `Input.dispatchMouseEvent` (moved, pressed, released) on the guest's root
+    session at a point over the iframe ran the iframe's click handler with
+    `isTrusted: true` when the guest had a visible box. On the `visibility:hidden`
+    guest the same click ran the parent page's handler instead, and the iframe's not
+    at all.
+  - Through the iframe's own session (`Target.attachToTarget {flatten: true}`), the
+    same command with the iframe's own coordinates landed in every one of those
+    states, on the `visibility:hidden` guest too; `Input.dispatchKeyEvent` and
+    `Input.insertText` on that session typed into the iframe's field.
+    `Page.captureScreenshot` on that session fails: "Command can only be executed on
+    top-level targets".
+  - Either real click made the `<webview>` the host's `document.activeElement` and
+    the host's `document.hasFocus()` false, taking the caret from a focused host
+    field; the keys that followed went to the iframe, none to the host field.
+  - `webContents.sendInputEvent` `mouseDown` + `mouseUp` on the guest ran no click
+    handler in the iframe, in any state.
+  - The guest's `capturePage(rect)` and a root-session `Page.captureScreenshot` with
+    a `clip` both drew the iframe in its place (the button's red inside it, the
+    page's blue beside it) for the guest with a visible box, display asleep included.
+    The transparent iframe of 2026-10-28 above did not show here; what differs is not
+    known.
+  - **`capturePage()` with no rect can draw the iframe in the wrong place.** In the
+    VM, 7 of 12 such captures drew the iframe's content at the picture's top-left
+    corner instead of at its (100, 150), while the page reported no scroll and the
+    iframe at (100, 150); the `capturePage(rect)` and CDP `clip` captures of the
+    whole viewport taken right before were right every time (6 of 6). On the Mac's
+    own screen the no-rect capture was right.
+  - **In a window hidden by `hide()`, with background throttling on,** the picture
+    and both kinds of click worked in 11 of 11 rounds of launches that were not the
+    first after the VM booted (up to 30 s after hiding). In the first Electron launch
+    after each of 5 VM boots, commands went unanswered for 8 s in the first round
+    (`Input.dispatchMouseEvent`, the host's `executeJavaScript`), and in 2 of the 5
+    the root-session clicks ran no handler in the second round either, while the
+    click through the iframe's own session landed in the second round in all 5. With
+    `backgroundThrottling: false` (2 rounds, not a first launch), and with
+    `setBackgroundThrottling(false)` called right after `hide()` (4 rounds that were
+    not a first launch), nothing went unanswered; a first launch with that call still
+    had unanswered commands. Whether the fresh boot or the hidden window caused them
+    was not separated.
+  - With the screen locked (`SACLockScreenImmediate`, Electron's idle state
+    `locked`) and the window shown: the picture and both kinds of click worked.
+- **A frame from the page's own site is not a target of its own.** Same day and
+  script family, real pages in a never-shown window: the frames of the reCAPTCHA demo
+  on `www.google.com` and of the hCaptcha demo (page on `accounts.hcaptcha.com`,
+  frames on `newassets.hcaptcha.com`) were in `Page.getFrameTree` and not in
+  `Target.getTargets`; `Page.createIsolatedWorld {frameId}` plus `Runtime.evaluate
+  {contextId}` read their DOM, and `DOM.getFrameOwner` plus `DOM.getBoxModel` gave
+  their place in the page. A Turnstile frame (`challenges.cloudflare.com`) on another
+  site's page was a target of its own, and no element in it could be found from
+  script (a closed shadow tree). One real root-session click on the reCAPTCHA demo's
+  28 px tick box set `aria-checked="true"` (1 of 1); one on hCaptcha's tick box
+  opened its picture question, which is a single 500 × 470 `<canvas>` with no element
+  per picture. A Cloudflare whole-page check ("Just a moment…") moved on 9 s after
+  one click through its Turnstile frame's own session, but a load of the same address
+  minutes later, in the same profile, was past the check with no click, so the click
+  is not shown to be what passed it.
+- **The same picture and click inside Koloft, and how page zoom maps them.** Measured
+  2026-11-12, Electron 43.8.6, the built app in the e2e suite's never-shown window
+  (`discord-page-tap.spec.ts`), a Workbench page on `127.0.0.1` with an iframe from
+  `localhost` that counts clicks, the page zoomed to 1.5 with `setZoomFactor`:
+  - `capturePage(rect)` takes the rect in zoomed pixels: the page's CSS box times the
+    zoom factor drew the iframe in its place.
+  - `Input.dispatchMouseEvent` takes the page's own CSS pixels, not zoomed ones: at
+    the CSS point it landed in the iframe (`isTrusted: true`); at that point times 1.5
+    it missed (title unchanged after 20 s).
+  - A page whose session was not the one on screen gave no picture
+    (`capturePage(rect)` did not answer in 20 s) until the Workbench rendered it as a
+    staged page (§9); then the picture and the click both worked. With a Playwright
+    client attached through the relay (which turns on focus emulation), the picture and
+    the click worked the same, staged or not (one run each; no test keeps this case).
+  - The Koloft window zoomed to 1.25 with the host's `setZoomFactor`, on a 2× display:
+    the guest's `devicePixelRatio` read 2.5 and its `innerWidth` 558 against the host's
+    1152, so the guest took the window's zoom on; `devicePixelRatio` over the display's
+    scale gave the right rect, and the guest's `getZoomFactor()` also read 1.25 in this
+    run (the "answers 1" case of §8 did not show). Taps at the page's CSS points landed.
 
 ## §17 Playwright as a CDP client
 
@@ -902,9 +1262,39 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   default command timeout is also 30 s.
 - **`playwright-cli` gives each action 5 s by default** (`timeouts.action: 5e3`,
   navigation 60 s), read 2026-10-21 in the default config of the playwright-core that
-  `@playwright/cli` bundles in this repo's `node_modules`. A relay that holds a click
-  longer than that makes the agent's action fail on its side while the command still
-  runs later.
+  `@playwright/cli` bundles in this repo's `node_modules`; read again 2026-12-07 in
+  `coreBundle.js` of @playwright/cli 0.1.23 (playwright-core 1.65.0-alpha-2026-10-30),
+  still `action: 5e3`, and the same in playwright-core 1.66.0-alpha-2026-11-18, which
+  @playwright/cli 0.1.25 depends on (`npm view`, then `npm pack`). A relay that holds a click longer than that makes the agent's
+  action fail on its side while the command still runs later.
+- **What a click sends, and what it sends once it timed out.** A Playwright
+  `page.click` (playwright-core 1.65 alpha through Koloft's relay, hidden e2e window,
+  2026-12-07, `KOLOFT_CDP_LOG`) on a button ready to click sends six
+  `Runtime.callFunctionOn`, `DOM.scrollIntoViewIfNeeded` and `DOM.getContentQuads`,
+  then three `Input.dispatchMouseEvent` (moved, pressed, released); the whole action
+  took 12–25 ms, 6 of 6. With a word open in another page from before the click, the
+  relay held its first `Runtime.callFunctionOn`, the click failed at 5 s with "Timeout
+  5000ms exceeded", and once the word was picked the held command ran and nothing more
+  came: no `Input.*`, and the button's click count did not change. So for a click,
+  only an `Input.*` command that was itself held, because the word opened in the
+  middle of the action, can land after the client gave up. Actions that change the
+  page with no `Input.*` command (`selectOption`, `setInputFiles`) are not probed yet.
+- **An action's commands come with gaps of at most 500 ms between them, unless the
+  caller asks for a longer `delay`; separate actions have a pause between them.** Between two tries of one action Playwright
+  waits 0, 20, 100, 100, then 500 ms (`_retryAction`'s `waitTime`, read 2026-12-07 in
+  the `coreBundle.js` of playwright-core 1.65.0-alpha-2026-10-30). The other
+  `progress.wait` calls there are a `delay` the caller asks for (the `delay` option of
+  `type`, `press` and `click`, as long as the caller sets it), a wait run alongside a
+  double `requestAnimationFrame` evaluate that is underway the whole time, and waits
+  outside CDP (HTTP retries, Android). Read only, not run. Through Koloft's
+  relay the same day (hidden e2e window, a relay trace that marked each command
+  arriving after more than 1 s with none of that client's commands underway): a
+  click on a button shown only 3 s after the page asked for it took 1.8 s and was
+  one such run; a click after 1.5 s or 5 s of no activity started a new run each
+  time, so no command stays unanswered between actions; two clicks sent back to back
+  made one run with the click before them. That run used the Playwright library as the
+  client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
+  inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
 - **Target id must equal main-frame id.** Playwright stores a page's session by target
   id and looks it up by main-frame id (crPage.ts); in Chrome both are the same 32-hex
   string, so made-up target ids break every page action with "Frame has been detached"
@@ -964,7 +1354,17 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   Bash sandbox (`sandbox.enabled`, CC 2.1.310) `open` fails before any of this, with
   `EPERM` on its daemon file under `~/Library/Caches/ms-playwright/daemon/`, whether the
   variable is set or not. (Measured 2026-10-25 with @playwright/cli 0.1.22 as Koloft
-  0.54.0 ships it.)
+  0.54.0 ships it.) On a Linux machine over SSH (Docker lab, Debian, @playwright/cli
+  0.1.23 through Koloft's machine wrapper, 2026-12-03) it is the same: unset, a remote
+  tab's first `open` put `page-<time>.yml` and two `console-<time>.log` into
+  `.playwright-cli/` of the project; set, they went to that folder and the project got
+  nothing. The folder it makes takes the process's umask (under 022: the folder 0755, the
+  files 0644). So a fixed name under `/tmp` is one account's: a second account's `mkdir`
+  of its own folder under `/tmp/koloft-playwright` made by the first failed with
+  "Permission denied", and that account could read the first one's snapshot. `~/.koloft`
+  there was 0755 too; only a parent folder made 0700 keeps the snapshots from other
+  accounts. The snapshot path `open` prints is relative to the working folder
+  (`../.koloft/…` from the project).
 - **Two installs of playwright-cli share a daemon only through a `.playwright`
   folder.** Without one, each install's own root names its bucket, so the same session
   name in the same folder gave two daemons, each reading its own page. With a
@@ -1158,7 +1558,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   `@xterm/xterm` 6.1.0-beta.302 `lib/xterm.mjs`, 2026-11-05); the clipboard addon is a
   separate package.
 - **OSC 8 links**: xterm's own OSC 8 provider wins over the web-links addon, and with no
-  `linkHandler` it falls back to a native `confirm()` plus `window.open`.
+  `linkHandler` it falls back to a native `confirm()` plus `window.open`. Unless the
+  `linkHandler` sets `allowNonHttpProtocols`, it drops every OSC 8 address that is not
+  an `http:` or `https:` URL, a bare path and `file://` included, so the cells under
+  such a link go to the other link providers as plain text (read from `@xterm/xterm`
+  `src/browser/OscLinkProvider.ts`, 2026-11-14).
 - **Under the WebGL renderer the terminal has no text nodes**; `innerText` is empty, so
   read the buffer through the xterm instance.
 - **xterm's CSS hard-codes the IME composition box** (`.xterm .composition-view`) to
@@ -1341,6 +1745,24 @@ inferred, not checked.
   objects; the same text in a `hidden` element, the placeholder sized by row count, cost
   no task over 50 ms. A `hidden` element's text is still in the DOM, so a TreeWalker (DOM
   ⌘F) finds it, but its ranges have no box and copy leaves it out.
+- **`backdrop-filter: blur(...)` collapses macOS CoreAnimation overlays to one
+  full-window surface and repaints the whole window on every hover or background tick.**
+  Measured 2026-11-21 (Electron 43.8.7, macOS 27.2.1 on a 160 Hz display, `contentTracing`
+  with `viz` and `disabled-by-default-viz.debug.overlay_planes` on a 1200×800 window with
+  an animating sidebar bar, a WebGL canvas and a `<webview>`): with no modal,
+  `ScheduleOverlays()` stayed at `num_overlays: 5` and `FinishPaintRenderPass` was `0`;
+  with `backdrop-filter: blur(6px)` on a `position: fixed; inset: 0` modal backdrop,
+  `num_overlays` dropped to `1` and `FinishPaintRenderPass` hit `180–193/s` at 160 FPS
+  (and `42/s` on 20 Hz modal button hover even with every background animation paused).
+  A 560×220 card with `backdrop-filter: blur(18px)` over an animating `.wl-blob` radial
+  gradient did the same (`num_overlays: 1`, `FinishPaintRenderPass: 161/s`; without
+  `backdrop-filter`, `num_overlays: 6`, `FinishPaintRenderPass: 0/s`).
+  Blurring the sibling root container with `filter: blur(6px)` while pausing CSS
+  animations under it kept `num_overlays: 6` (both with a WebGL canvas and with a
+  `<webview>`), dropped idle swaps to `0` and kept `FinishPaintRenderPass` at `0` during
+  modal hovers while looking the same. In macOS Screen Sharing (RFB over TCP 5900),
+  collapsing overlays plus full-window 120–160 Hz repaints made the remote pointer flicker
+  and vanish whenever a blurred modal was open.
 
 ## §25 React and zustand
 
@@ -1767,7 +2189,20 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   step: job 107036731098 (PR #3, `npm ci`) came back as 38 lines, 3,366 bytes, all
   `check\tRun npm ci\t…`, with `##[error]Process completed with exit code 1.` as the last
   line (that the step name decides this is inferred, not checked). **The first line's
-  time starts with a UTF-8 byte-order mark** (`﻿2026-09-23T03:47:43.4098300Z`).
+  time starts with a UTF-8 byte-order mark**
+  (`﻿2026-09-23T03:47:43.4098300Z`).
+- **GitHub no longer names the steps, so gh prints the whole job.** On 2026-11-17 the run
+  log archive (`gh api repos/o/r/actions/runs/<run>/logs`) held only `0_check.txt` and
+  `check/system.txt`, no per-step file, both for PR #3's run 35815732286 and for run
+  43818243996 of 2026-11-16. So `--log-failed` on job 107036731098 printed the whole job,
+  212 lines, 22.6 KB, every line `check\tUNKNOWN STEP\t…`, with gh 2.89.0 (an empty
+  `XDG_CACHE_HOME`, so a fresh download), 2.102.0 and 2.104.0 alike. In that text each
+  step opens with a `##[group]Run <step>` line, the failed step's last line is
+  `##[error]Process completed with exit code 1.`, and the cleanup after it opens with a
+  line `Post job cleanup.`. gh keeps the archive in `~/.cache/gh/run-log-<run>-<n>.zip`.
+- **gh 2.102.0 and 2.104.0 write ESC as the two characters `^[`**, so a colour code
+  reaches stdout as `^[[36;1m`; 2.89.0 wrote the ESC byte. Same job, output to a pipe or
+  file (2026-11-17).
 - **`gh pr checks` reads a closed pull request the same way**: PR #3 (closed) printed
   `check` as `fail` and `close` as `skipping` (workflow "Pull requests are not open yet"),
   exit 0, so Koloft's menu reads `Checks · 1 failing of 2`.
@@ -1851,6 +2286,75 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `gh issue -R acme/app new --help` prints the create help. Their title and body come from
   `-t`/`--title`, `-b`/`--body` and `-F`/`--body-file` (`-` is standard input).
   (2026-11-09, gh 2.89.0, by hand.)
+- **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…
+  -f description=…`) is written by any login with push access and read back with its
+  context, state, description and time. A later write with the same context on the same
+  commit wins, whatever its state. A description over 140 characters is refused (300
+  was), and so is a commit GitHub does not have ("No commit found for SHA"): push first,
+  then stamp. (2026-12-07, gh 2.104.0, by hand against a throwaway branch of
+  superkoh/koloft, deleted after.)
+- **A ruleset rule "require status check `X`" with an empty bypass list stops
+  `gh pr merge --squash --admin`**, while a rule in another ruleset that admins may
+  bypass (one approval) is still skipped by `--admin`. With "require branches to be up
+  to date" also on, a merge is refused with `Required status check "X" is expected.`
+  when `X` is missing and also when it passed but the branch is behind the base (the
+  same words); `… is failing.` and `… is pending.` for those states. A status on the
+  old head does not carry to a new commit that merges the base in. The merge API
+  refuses the same way, and so does moving the base branch by API (or `git push`) to a
+  commit without the status; with `X` on the top commit it goes in, and GitHub checks
+  only that top commit. The rule names no app: a status written with `gh api` counts.
+  A merge commit whose message carries `[skip ci]` runs no CI, and a squash merge of
+  the PR keeps only the PR's title and body, not that message. Merging three such PRs
+  one after another, the third was refused once with "Base branch was modified" and
+  went in on a retry a second later. (2026-12-07, gh 2.104.0 against throwaway `verify-probe/**`
+  branches and rulesets of superkoh/koloft, all deleted after.)
+- **Right after a `git push`, `gh pr view --json headRefOid` can still name the old
+  head**: about a second after pushing 21792b1 to PR #3125 it printed the previous
+  head, and the right one when asked again. So code that just pushed trusts the sha it
+  pushed, not the PR's reported head. (2026-12-07, gh 2.104.0, by hand.)
+- **How far a PR's head is behind `main`, and its stamp, without a fetch**: `gh api
+  repos/o/r/compare/main...<sha> --jq .behind_by` prints the number of `main`'s
+  commits the head lacks (2 for #3125's head once `main` moved twice; `status` was
+  `diverged`). `gh api repos/o/r/commits/<sha>/status` gave `statuses: []` and `state: pending` on a
+  commit with none; that it lists the latest status per context there is from GitHub's
+  docs, not measured. `gh run
+  list --workflow ci.yml --branch main --json status,conclusion,url` lists newest
+  first; a run cut short by a newer push reads `completed` / `cancelled`. About 1.5 s
+  for a PR view, then the other three at once. (2026-12-07, gh 2.104.0, by hand
+  against superkoh/koloft.)
+- **A workflow's `concurrency` with `cancel-in-progress: false`** lets the run going
+  finish and keeps only the newest of the runs waiting behind it, the others ending
+  `cancelled` (GitHub's docs, 2026-12-07; not measured).
+- **`gh pr view` on a branch with no pull request** exits 1 with
+  `no pull requests found for branch "<branch>"`. **`gh api <path> --paginate --jq
+  '.[] | {…}'`** prints one compact JSON object a line across all pages; an issue
+  comment's `author_association` is `OWNER` for the repo owner. (2026-12-07, gh 2.104.0,
+  by hand against superkoh/koloft.)
+- **`gh pr list --label <l>` reads a search index that lags**: two PRs labelled one after
+  the other, the list taken a second later held only the first; and about two minutes
+  after one of them merged (and lost its branch), the list still gave it as open and
+  labelled. `gh pr view <n> --json state,labels` gave the true state at once. So a list
+  by label is only a list of PRs to look at one by one.
+- **`gh label create <name>` for a label that exists** exits 1 with `label with name
+  "<name>" already exists; use \`--force\` to update its color and description`.
+- **`repos/o/r/issues/<n>/events`** lists a `labeled` event per label added, with
+  `.label.name` and `created_at` to the second.
+- **`gh run list --branch <b> --workflow ci.yml --json status,conclusion`**: a run a
+  newer push cancelled is `status: completed` with `conclusion: cancelled` (5 of the 7
+  newest runs on `main`); a branch with no runs prints `[]`.
+- **`gh pr view <n> --json mergeCommit`** prints `{"mergeCommit":{"oid":"<sha>"}}` once
+  merged.
+- **`[skip ci]` in a PR's head commit message skips the `pull_request` workflows too**:
+  no `pr-title.yml` run came for PRs whose only commit carried it, neither on opening nor
+  when a merge-in commit that also carried it was pushed. So the title check never runs
+  on the commit a `--merge` batch pushes; a ruleset that requires it is passed only with
+  `--admin`.
+- **The repo squashes with `COMMIT_OR_PR_TITLE` / `COMMIT_MESSAGES`, and GitHub does not
+  count a merge commit**: a PR of one commit plus a pushed merge of its base squashed to
+  `<that commit's subject> (#N)`, as a one-commit PR does, and the merge commit's own
+  message (`… [skip ci]`) did not reach the squash, so `main`'s CI still runs on it.
+- The seven bullets above: 2026-12-07, gh 2.104.0, against superkoh/koloft and throwaway
+  `verify-probe/lv-*` branches and PRs #3130–#3132, closed and deleted after.
 
 ## §33 ssh
 
@@ -1908,11 +2412,16 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   run). The fake Codex runs its command with `sh -c` (zsh's `-c` where `/bin/zsh`
   exists), so this measures the PATH Koloft hands the app-server, not what a real Codex
   adds. On the bash and zsh machines a fake Claude Code tab's `command -v ztool` did not
-  find the tool: the tab script of Claude Code, Muse Code and Antigravity tabs adds
-  fixed folders only and asks no login shell (Muse Code and Antigravity share that
-  script; not run). What each real agent's own shell tool adds on top was not measured.
-  (2026-11-11, OpenSSH_10.3p1 on macOS 27 to the e2e Docker ssh lab image, Debian
-  bookworm, plus zsh 5.9; a scratch Playwright spec driving a built Koloft.)
+  find the tool while its tab script added fixed folders only. (2026-11-11, OpenSSH_10.3p1
+  on macOS 27 to the e2e Docker ssh lab image, Debian bookworm, plus zsh 5.9; a scratch
+  Playwright spec driving a built Koloft.)
+- **The real Claude Code and Antigravity shell tools add nothing from the
+  user's rc files either**: started with that fixed-folder PATH and `SHELL=/bin/zsh`, each
+  missed a program only `~/.zshrc` puts on PATH (CC§3, AGY§25), and each found it
+  once the `"$SHELL" -lic` PATH was appended. So the tab script of those two is handed
+  that PATH too. When the ask gives none they run without it, not with the Codex
+  script's own `bash -lc`: inside tmux nothing would stop that shell if the login files
+  it reads hang (inferred from where it runs, not run).
 - **ssh exits 255 when the host cannot be reached**, and rsync over ssh does the same.
 - **A `RemoteCommand` in `~/.ssh/config` makes every ssh that also names a command
   fail** with `Cannot execute command-line and remote command.` (exit 255);
@@ -1942,7 +2451,14 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   (2026-09-29 on an Ubuntu 24.04 box with the stock `sshd_config`: with 14 sessions
   held, the 15th printed that line and then `Authenticated … using "publickey"`; with
   10 held, the 11th still rode the master, so the real limit there was not pinned
-  down.)
+  down.) On a password login with no `MaxSessions` line the limit is exactly 10: with
+  the master opened by a password and nine more `sleep` sessions held on it (Koloft's
+  own ssh options), the 11th `BatchMode` command, and an rsync over it, printed that
+  line, then `Permission denied (password).`, and exited 255; a command on the
+  `%C-spill` master failed the same way, as it has to log in too. Each session showed
+  on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
+  OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
+  lab image reached on a published port, a scratch node script.)
 - **A reverse forward can be added to a live ControlMaster.** `ssh -O forward -R
   0:127.0.0.1:<port> host` prints the port sshd picked on **stdout** and exits 0; the
   machine listens on its 127.0.0.1 and ::1 only, and normal commands keep riding the
@@ -2014,6 +2530,54 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a ProxyJump bastion, Koloft's
   `sshOptions` with BatchMode, the e2e Docker ssh lab image, a scratch node script timing
   `spawnSync`.)
+- **Ending every sshd process of one login on the machine drops the Mac's connections
+  there, and what was started over them fares three ways.** After
+  `pkill -u <user> -f '^sshd(-session)?: <user>'` on the machine:
+  - a program run in the foreground of an `ssh` (Codex's `app-server proxy`) is gone;
+  - a program started over ssh with `setsid nohup … &` keeps running under the same pid
+    (Codex's `app-server --listen`);
+  - the tmux server and its pane keep running under the same pane pid, and a later
+    `tmux attach` over a new connection lands in that pane, also after the session was
+    renamed.
+
+  (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
+  E-SSH-E8.)
+- **Typed text sent into an `ssh -tt … tmux attach` whose line has gone silent is lost
+  once ssh gives up, or arrives late; text typed after ssh gave up waits in the Mac's
+  pty and reaches the next `ssh -tt`, with each Enter turned into a newline** —
+  measured with a stand-in for a remote tab's line, not the tab itself. The stand-in: a
+  pty on the Mac running `while :; do ssh -tt <Koloft's sshOptions> host 'tmux attach
+  -d -t s'; [ $? = 255 ] || exit; sleep 2; done`. Koloft's own line (`launchLine`) runs
+  the tab script, which attaches with `tmux -L koloft -u attach -d`, and prints escape
+  codes, `clear` and a notice before its `sleep 2`. The machine's pane ran `stty raw
+  -echo; cat -v > file`, so the file holds every byte the pane got. Printable markers,
+  some ending in `\r`, were typed at each moment:
+
+  | typed when | line cut by dropping packets (3 runs) | machine frozen (2 runs) |
+  |---|---|---|
+  | 3 s and 8 s after the cut, ssh still up | 5 of 6 never arrived; 1 (a 3 s one) arrived once, late, after the line came back with ssh already gone | none of 4 arrived |
+  | after ssh exited 255, during the `sleep 2` and the failed retries | arrived once each | arrived once each |
+  | while the next `ssh -tt` was connecting | arrived once | arrived once |
+
+  - In a fourth packet-drop run the line came back 20 s after the cut: the marker typed
+    3 s after the cut arrived once, and ssh never exited.
+  - ssh gave up 57–58 s after the cut. It sends a keepalive after each 15 s with nothing
+    received and quits at the fourth unanswered one, so about `ServerAliveInterval ×
+    (ServerAliveCountMax + 1)` = 60 s after the last byte it received, which came a
+    couple of seconds before the cut.
+  - A `\r` typed after ssh exited reached the pane as `\n`, every run: between two
+    `ssh -tt` the pty is back in cooked mode, whose `ICRNL` rewrites it as it is typed.
+    Control keys (Ctrl-C, Ctrl-D, Backspace), which cooked mode also acts on, were not
+    probed.
+  - No key arrived twice in any run.
+
+  "Dropping packets" is `docker network disconnect` of the machine from the network its
+  bastion reaches it on, then `connect` again (same IP); "frozen" is `docker pause` then
+  `unpause`. A bastion that froze, and a line cut on the Mac's own side, were not probed.
+  (2026-12-13, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image, a scratch Python pty
+  harness, not Koloft's own tab script.)
 
 ## §34 rsync
 
@@ -2056,6 +2620,45 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   macOS, and on Debian 12 under bash, tcsh and fish. (2026-09-30: this Mac's openrsync
   through a stand-in ssh that logs its argv; Debian 12 `node:22-bookworm-slim`
   containers.)
+- **Each rsync over a ControlMaster costs several round trips, so pulls run at once end
+  far sooner than the same pulls one after another**, and nothing broke with them
+  together. A sync round (the real heartbeat, then the transcript, hook and agy-brain
+  pulls, each with one file appended so all three were due; 15 rounds a way, medians),
+  one after another against all at once: 66 → 35 ms with no added delay, 978 → 389 ms
+  with 30 ms added round trip, 2877 → 1111 ms with 100 ms. Against the transcripts and
+  then the hooks in turn, with the brain beside them: 67 → 49, 999 → 693, 2841 →
+  1959 ms. With all seven pulls a round can carry (adding Codex `sessions` and
+  `archived_sessions`, Muse `sessions`, agy `conversations`; 10 rounds, 30 ms): 2327 →
+  411 ms all at once, 2216 → 1008 ms with the transcripts then the hooks in turn and
+  the extras two at a time beside them. Every pull exited 0 and the mirrored transcript
+  matched the machine's size. Each pull at once is one more session on the master (§33): on a
+  publickey login with `MaxSessions 2` (the hook bell plus three pulls is four
+  sessions) nothing failed, the pulls past the limit made their own logins, and the
+  round took longer together than one after another (77 → 136 ms with no added delay).
+  (2026-11-13: this Mac's openrsync and
+  OpenSSH_10.3p1 to rsync 3.2.7 in the e2e sshd image, reached directly on a published
+  port with Koloft's own ssh options, delay added with `tc netem` in the container; a
+  scratch node script.)
+- **A password machine with the default `MaxSessions` 10 reaches its limit at six to
+  seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
+  tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
+  folders kept due by a loop appending to them, every `BatchMode` ssh logged by a
+  stand-in `ssh`, the machine's dot read every 250 ms in the second run of each. The
+  machine held one session per tab and one for the hook bell (one more at times with
+  one pull at a time, not explained). Each refusal moved the background commands to
+  the `%C-spill` master, where every one failed with `Permission denied (password)`
+  until a failure cleared the move, so the dot read "not connected … sign in there"
+  in between.
+
+  | Pulls | Tabs that ran clean | Sixth tab | Seventh tab | Eighth tab |
+  |---|---|---|---|---|
+  | one at a time (`main`), 2 runs | 1–5 | run 2: dot "not connected" for 2.5 s while it opened, then clean | run 1: a few refusals while it opened, then connected; run 2: 12 of 20 commands failed in 20 s, dot "not connected" at the end | did not open |
+  | three at once (no fallback), 1 run | 1–6 | clean | 19 of 54 commands failed in 20 s, dot "not connected" | did not open |
+  | three at once until a pull is refused, then one at a time, 2 runs | 1–5 | run 1: one pull and one command failed; run 2: dot "not connected" twice in 7.5 s; then one at a time | run 1: connected, 35 pulls with none failed; run 2: did not open | did not open (run 1) |
+
+  (2026-11-15: this Mac's openrsync and OpenSSH_10.3p1 to the e2e sshd image through
+  its jump host, Koloft built from #1868 and with `main`'s `sync.ts`; a scratch
+  Playwright spec.)
 
 ## §35 tmux
 
@@ -2067,6 +2670,19 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   255 alone says the kill did not reach the machine: `can't find session: <name>` with
   a server running, `error connecting to …` with none (2026-10-10, tmux 3.3a in the
   e2e sshd Docker image, run directly).
+- **A session's id (`#{session_id}`, `$N`) stays the same through `rename-session`, and
+  `kill-session -t '$N'` ends that session alone**; an id with no session exits 1
+  (`can't find session`). A pane can read its own session's id with `display-message
+  -p`, no client attached. Ids are per server and start again at `$0` once the server
+  restarts, so an id kept from before a restart can name another session: pair it with
+  `#{session_created}` and match both in `list-sessions -F`. `display-message -t '$N'`
+  for an id with no session prints an empty line and exits 0 from 3.2a on (1 in 2.6), so
+  it cannot tell whether the id is alive. (2026-11-14, tmux 2.6, 3.2a, 3.3a, 3.4, 3.5a and
+  3.8 in Docker, two detached sessions on one `-L` socket, 1 run each.)
+- **`rename-session` to a name another session has exits 1 (`duplicate session: <name>`)
+  and leaves both names as they were; a rename to the session's own name exits 0.**
+  (2026-11-16, tmux 2.6, 3.2a and 3.8 in Docker, two detached sessions on one `-L`
+  socket, 1 run each.)
 - **With no `default-shell`, tmux runs the new-session command through `$SHELL`**, the
   login shell — for a fish user, sh syntax is a syntax error.
 - **With `mouse off`, tmux 3.6b passes the pane's mouse-mode requests (1000/1002/1006)
@@ -2080,6 +2696,15 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   not a valid value (`bad value: all`, the option stays off), and that error in a `-f`
   config file leaves the new pane in view-mode, eating every key (October 2026, tmux 3.3a
   in Docker, probed for remote Muse tabs).
+- **A passthrough a pane prints while no client is attached is never sent later.** A
+  client that attaches gets the pane's screen redrawn, not the `ESC P tmux; … ESC \` it
+  missed; one printed while a client is attached reaches it. So a remote tab that
+  attaches again after Koloft restarts sees no old 7501 frame, only the ones printed
+  from then on (2026-11-18, tmux 3.3a in the `koloft-e2e-sshd` Docker image,
+  `allow-passthrough on` from a `-f` config, a wrapped `ESC ] 7501 ; state=working`
+  printed in a detached session, then `attach` in a python pty with
+  `TERM=xterm-256color`: the pane's text arrived, the frame did not; a frame printed in
+  a new window after attaching arrived).
 - **Before 3.3 tmux has no `allow-passthrough` and always passes a pane's `ESC P tmux; …
   ESC \` on.** tmux 3.2a (Ubuntu 22.04) and 2.6 (Ubuntu 18.04) do not know the option
   (`invalid option` / `unknown option: allow-passthrough`), so Koloft's `set -gq
@@ -2125,12 +2750,32 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   own screen (2026-10-25, tmux 3.3a in the `koloft-muse-probe` Docker image and in the agy
   probe image, a python pty answering the terminal's queries, its output replayed into
   `@xterm/headless`). So a remote tab's account line goes in the pane's run lines.
+  Narrowing the pane can still push it up into tmux's history: with a line longer than
+  the new width below it, 107 to 69 columns left `history_size` at 1 and the account line
+  off the screen (2026-12-06,
+  tmux 3.3a in the e2e sshd image, `printf` of the line and a 90-character line, then
+  `resize-window`).
 - **The tmux client exits 0 however the program in the pane ends** — exit 1, SIGKILL, or
   the session killed from outside — and prints `[exited]`. To pass the program's code on,
   the pane's shell runs it in a subshell, writes `$?` to a file, and the script that ran
   the client exits with it; `tmux capture-pane -p` run from that shell after the program
   ended still holds the program's last screen (2026-10-28, tmux 3.3a in the
   `koloft-e2e-sshd` Docker image: codes 3, 137 and 0 came through, the screen was captured).
+- **`list-panes -s -t '=<name>:' -F '#{pane_start_command}'` gives the command every pane
+  of the session was started with, one per line, the same after `rename-session`, so a
+  client that attaches later can read which tab script started the session.**
+  `display-message -p` with the same target gives only the active pane's: with a pane
+  split off and a second window opened, it gave that window's `sleep 31`, while
+  `list-panes -s` listed all three, the tab script's first. The quoting differs by
+  version: 2.6 prints the command bare (`sh "$HOME/.koloft/tabs/OLD.sh" run`), 3.2a and
+  3.3a wrap it in `"` with `\"` and `\$`, 3.4 with `\"` and `\\$`; the
+  `/.koloft/tabs/<id>.sh` part is the same in all. `=<name>:` matches the whole name only:
+  `=k-:` found no session `k-b`, while a bare `k-` did. A session that is gone, or a `=`
+  prefix only, prints `can't find session` to stderr and exits 1 on every version, and so
+  does no server running (2026-11-25, Docker: Ubuntu 18.04's 2.6, 22.04's 3.2a, 24.04's
+  3.4 and the `koloft-e2e-sshd` image's 3.3a, a detached session on a `-L` socket started
+  as `sh "$HOME/.koloft/tabs/OLD.sh" run`, then renamed, split and given a second window,
+  1 run each).
 - **On a machine whose `/bin/sh` is dash, a Ctrl-C reaching the pane kills the waiting
   shell** once its child exits, even when the child handled the signal, so nothing after the
   child runs. `trap : INT QUIT` in that shell keeps it alive and still hands the child the
@@ -2233,10 +2878,20 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   python pty answering as Koloft's terminal does (DA2 `ESC[>0;276;0c`, and no XTVERSION
   reply, since Koloft masks xterm's, CC§12), with agy 1.5.7 and muse 1.4.15 run directly
   in the pane (without Koloft's launcher script and status relay), each through start, trust question, a turn with a tool run, a resize,
-  `/clear` and exit (AGY§33, MUSE§23 list what each asked inside): those two were the
+  `/clear` and exit (AGY§33 lists what agy asked inside): those two were the
   only questions the outer terminal got, both in Koloft's off-screen pass-through list
   (2026-11-12, the `agy-a-img` and `koloft-muse-probe-1411` Docker images, Debian's tmux
   3.3a, 1 run each).
+- **`tmux -L <socket> ls -F '#S'` tells "no session runs" from other failures only by
+  its words; every failure exits 1.** With sessions it prints one name a line and exits
+  0. With no socket folder yet (as after a reboot) it prints `error connecting to
+  /tmp/tmux-<uid>/<socket> (No such file or directory)`; after the server ended, by
+  `kill-server` or by `kill -9`, its socket file stays and it prints `no server running
+  on /tmp/tmux-<uid>/<socket>`. Both exit 1, as `has-session` does for a name that is
+  not there (§78), so an exit code alone cannot say a session is gone. A client of
+  another tmux version (`protocol version mismatch`) is inferred, not checked, to fail
+  with other words. (2026-12-07, Debian's tmux 3.3a in the e2e lab image in Docker,
+  `docker exec`, 1 run each.)
 
 ## §36 ccstatusline
 
@@ -2267,6 +2922,43 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   `{"type":"module"}` folder also renders on node 22.12.0 (Docker
   `node:22.12.0-bookworm-slim`), and that node creates the `NODE_COMPILE_CACHE`
   folder itself.
+- **Loading the bundle crashes with `ENOENT` (`uv_cwd`) if the process's cwd was
+  removed** (2.2.34, read and run 2026-11-21 on macOS arm64): `stack-utils`, eagerly
+  imported by `ink`'s `ErrorOverview.js`, calls `process.cwd()` at module load time.
+  When a session deletes its own working directory (such as removing its git worktree),
+  `[ -d . ]` and `cd .` still succeed on macOS while `pwd -P` fails (`getcwd` returns
+  `ENOENT`). Falling back with `[ -d "$(pwd -P 2>/dev/null)" ] || cd / 2>/dev/null`
+  before starting the runtime (and `process.chdir('/')` on a failed `process.cwd()` in
+  `AGY_STATUSLINE_JS`) lets ccstatusline render cleanly with exit 0 even when
+  `input.cwd` no longer exists.
+- **`thinking-effort` reads `effort.level` from status JSON** (2.2.34, read and run
+  2026-11-21): if `effort` is absent, lacks a `level` key, or holds a string rejected
+  by `normalizeThinkingEffort` (`/^(?=.*[a-z0-9])[a-z0-9-]{2,20}$/i`), ccstatusline
+  parses `transcript_path` and then falls back to Claude Code's
+  `~/.claude/settings.json` `effortLevel`. Antigravity reports effort at `model.effort`
+  (AGY§11) — and on its first startup ticks before the model catalog loads, omits
+  `model.effort` while already carrying `(<Effort>)` at the end of `model.display_name`
+  (observed 2026-11-21 on agy 1.5.14). Translating a valid `model.effort` (or trailing
+  known effort suffix) to `effort: { level: effort || null }` shows Antigravity's
+  effort and keeps an effort-less or unrecognized model at `default` instead of
+  reading Claude Code's settings.
+- **`custom-command` runs its command with `sh -c`, the status JSON on its stdin, and
+  draws nothing when the output is empty** (2.2.34, read and run 2026-12-04 on macOS
+  arm64): the JSON is `JSON.stringify` of the parsed input with `terminal_width` added,
+  so it is compact and keeps the input's key order; the command starts from a second
+  `process.execPath -e` process each render (no cache, `customCommandCacheTtlSeconds`
+  defaults to 0); a non-zero exit draws `[Exit: <code>]`, a signal `[Signal: …]`, and
+  passing its 1000 ms default `[Timeout]`. One such segment added about 60 ms to a render
+  (median of 10, Electron 43 as node with `NODE_COMPILE_CACHE` on macOS arm64, a
+  version + model + thinking-effort line: 113 ms without, 172 ms with, 2026-12-04).
+- **Its own `cache-timer` widget cannot show only Claude Code's `prompt_cache`**
+  (2.2.34, read and run 2026-12-04, six status JSONs): with `prompt_cache` warm it draws
+  `Cache: 🟢 52m 12s`, past `expires_at` or `warm: false` `Cache: ❄️ COLD`; with the field
+  `null`, absent, or `caching_observed: false` it falls back to a 5-minute timer from the
+  transcript's last reply (`Cache: 🟢 2m 54s`), and draws `HOT` while a turn runs. A
+  `custom-command` with a POSIX `sed`/`expr`/`date` script gives `cache 53m` /
+  `cache cold` / nothing for the same inputs, under macOS `/bin/sh` and under dash
+  (Docker `ubuntu:24.04`).
 
 ## §37 Shell tools on a remote machine (for the remote Workbench)
 
@@ -2306,6 +2998,31 @@ command by hand:
   shells are bash, fish and tcsh.) On a macOS machine, `path_helper` in
   the login files may put a real `claude` in `/usr/local/bin` ahead of that prefix —
   inferred, not checked.
+- **dash (`/bin/sh`) and ksh93 (`/bin/ksh`, 93u+m/1.0.4) lose the prefix the same way**:
+  `sh -l` and `ksh -l` read `/etc/profile` and `~/.profile`, and the Workbench shell said
+  `koloft: not found`. Exporting `ENV` to a file that puts the prefix back is not enough
+  with `-l`: both read `$ENV` after the profile, so a `~/.profile` that sets its own `ENV`
+  (`ENV=$HOME/.shrc; export ENV`) wins and that file never runs, and a set `ENV` stops
+  ksh93 reading `~/.kshrc`, which it reads by default when `ENV` is unset. `sh -i` and
+  `ksh -i` (no `-l`) read only `$ENV`, so an `ENV` file that puts back the `ENV` the shell
+  came with, sources `/etc/profile` and `~/.profile`, then the `ENV` the profile left (or
+  `~/.kshrc` in ksh93), then puts the prefix back, keeps the prefix and the user's rc file.
+  mksh R59 does the same, with `~/.mkshrc` as its default rc and `@(#)MIRBSD KSH R59` in
+  `KSH_VERSION` (ksh93's holds `93u+m`). An `ENV` written in single quotes in `.profile`
+  (`ENV='$HOME/.shrc'`) has to be expanded before it names a file (POSIX; seen in BusyBox
+  below; the dash lab user's `.profile` is written that way). A line dash cannot parse in a
+  file read with `.` (`function f { echo hi; }` in `.profile`) stops the whole `$ENV` file
+  there; read with `command .`, dash goes on after the error, as ksh93, mksh and bash do
+  with either. Started that way the
+  shell is interactive but not a login shell (`$0` has no `-`). ksh93's `sleep` is a
+  builtin, so `sleep 60` there leaves `ksh` as the foreground program; `/bin/sleep 60`
+  shows `sleep`. (2026-12-06: the e2e sshd image, `node:22-bookworm-slim` with Debian's
+  `ksh` and `mksh` packages, as users whose login shells are `/bin/sh`, `/bin/ksh` and
+  `/bin/mksh`.) BusyBox ash (`alpine:3`, where `adduser` gives `/bin/sh`) and macOS 27's
+  `/bin/sh` (bash 3.2) also read `$ENV` when started with `-i`, and BusyBox expands
+  `$HOME` in it (2026-12-06, `docker run alpine:3`, and this Mac). OpenBSD's pdksh reads
+  no rc when `ENV` is unset, and ksh 2020.0.0 (`KSH_VERSION` without `93`) reads
+  `~/.kshrc` — inferred, not checked.
 - **A shell's foreground program and folder, asked from outside it.** `ps -o tpgid= -p <shell pid>`
   gives the group that owns the shell's terminal, and `ps -o comm= -p <that group>` its name:
   `bash`, `tcsh`, `fish` at the prompt, `sleep` while `sleep 60` runs. On Linux that name is
@@ -2717,6 +3434,19 @@ Gateway (the live connection that pushes events):
   `rename`; removing a folder gave `rename` for every file in it and for the folder. So a
   recursive watcher, too, must look at the file to tell a new or deleted one from an
   append.
+- **A directory watcher loses events while the same process opens or closes other
+  watchers.** Measured 2026-11-20 on macOS 27.2.1 (APFS) under Node 24.22.3 and under
+  Electron 43.8.7's own Node 24.22.1 (`ELECTRON_RUN_AS_NODE=1`): one `fs.watch` on a
+  folder, then 200 times, 20 ms apart, a new subfolder with a file in it. With nothing
+  else going on every subfolder was reported (0 of 600 missed over three runs); when
+  each step also opened an `fs.watch` on another folder and closed an older one, 1, 12, 4
+  and 2 of 200 were never reported. In Koloft's e2e app the projects-folder watcher
+  stayed silent for 15 s about a new folder made 57 ms after the first list was pushed,
+  while the app was opening its other watchers (1 run in 40, and 1 in 150). Why
+  (libuv's one shared FSEvents stream being restarted) is inferred, not checked. A
+  watcher that must not miss a new entry needs a second way to notice it: an
+  `fs.watchFile` on the folder sees its mtime change, and a fresh listing names the
+  entry.
 
 ## §41 What an Electron app's quit does to its children
 
@@ -2739,6 +3469,16 @@ Gateway (the live connection that pushes events):
   2026-10-27 (Electron 43.8.1, node-pty 1.1.0, macOS 27.0) in the e2e app: a Workbench
   shell running `trap '' HUP; exec sleep 600` kept Koloft up past 120 s, the same shell
   without the trap quit in 88 ms.
+- **A pty program that exits while Node is shutting down can crash the app with
+  SIGABRT.** Every such crash report has the same main-thread stack: `node::FreeEnvironment`
+  → `RunCleanup` → `CleanupHandles` → `uv_run` → node-pty's
+  `Napi::ThreadSafeFunction::CallJS` → `Napi::Error::ThrowAsJavaScriptException` →
+  `__cxa_throw` → `std::terminate` → `abort`. So the exit callback node-pty queued
+  tries to call into JS after JS is gone, and the C++ exception that follows is not
+  caught. macOS then shows "… quit unexpectedly" (§52). 26 reports from e2e and dev
+  builds on one Mac between 2026-11-29 and 2026-12-06, and 3 of 6 real-window runs on
+  GitHub's runner on 2026-12-07; in 5 later runs there, where the whole suite ran in
+  2.0 min instead of 4.8, none. Electron 43.8.7, node-pty 1.1.0, macOS 26.7.2 and 27.
 
 ## §42 A Node command-line tool run on Electron's own Node
 
@@ -3107,6 +3847,26 @@ server unless a line says so.
   banner for the whole run, though the Dock badge was still drawn. `lsregister -f` on the
   bundle right after `codesign` gave `didGrant: 1 hasError: 0` and the question. Measured
   2026-10-30, macOS 27.0 26A428, Electron 43.8.1, in the tart VM above.
+- **A file put on the clipboard by a short-lived `osascript` is sometimes not there when it
+  returns.** Right after `osascript -e 'set the clipboard to (POSIX file "…")'` exited,
+  Electron's `clipboard.availableFormats()` in the app was `[]` in 6 of 40 runs, and a
+  real ⌘V 3 s later still pasted nothing (the paste event had no types); in the other 34
+  it held `text/uri-list` and the paste carried the file as `image/png`. JXA's
+  `NSPasteboard.generalPasteboard.writeObjects([NSURL])` from `osascript -l JavaScript`
+  did the same in 1 of 40 though it returned `true`.
+  Writing again until the app reads the file URL back, then pressing ⌘V, pasted every
+  time. Why it comes up empty was not probed. Measured 2026-11-27, GitHub's
+  `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7, in `real-window.spec.ts`.
+- **An app that crashes leaves "… quit unexpectedly" on screen, drawn late, over whatever
+  is there next, until someone answers it.** On GitHub's runner the box (Reopen / Ignore /
+  Report…) sat in the middle of the 1024×768 screen, where the next cases' Koloft window
+  drew its Workbench page, and stayed through every later case; real clicks meant for the
+  page landed on it. Its crash report reached `~/Library/Logs/DiagnosticReports` about
+  40 s after the crash. `defaults write com.apple.CrashReporter DialogType none`, run
+  before the crash, kept the box off while the report was still written: an Electron app
+  with a window that called `process.abort()` showed the box 90 s later with the
+  default and nothing with `none`, and both left an `Electron-*.ips`. Measured
+  2026-12-07, GitHub's `macos-26-arm64` runner (macOS 26.7.2), Electron 43.8.7.
 
 ## §53 An SSH remote sent over https, and a server that refuses https
 
@@ -3358,6 +4118,17 @@ server unless a line says so.
   is short. Three short runs on 2026-11-11 saw its pages on the background queue twice
   and compressed no sooner than an unlowered process's once; no run was made under real
   memory pressure.
+- **A thread that has just run reads below its priority for a moment.** `ps -M` shows the
+  thread's current priority, which macOS lowers while it uses CPU and gives back within
+  about a second once it stops; `nice` stays 0 the whole time. `ps -o pri` is no steadier:
+  it prints the highest priority any thread of the process has at that moment
+  (`distnoted`, main thread 31 and another at 37 under `ps -M`, printed 37). A `node`
+  that spun for 300 ms beside 30 busy loops on a 30-core Mac read 22, 25, 29 and then 31
+  under `ps -M`, 250 ms apart. A fake `codex app-server` that had just answered a Koloft
+  tab, read while `vitest run` loaded the Mac, read 30 or 28 in 6 of 23 runs, and the
+  one run that read again read 31 250 ms later. So a priority read right after a program
+  did work is read again until it holds. Measured 2026-11-23 on macOS 27.2.1, Apple
+  silicon, by node scripts from a Koloft Claude Code tab.
 
 Koloft dependents: `aboveItsTools` in `src/main/agentLift.ts`, which starts every agent
 program on this Mac through `taskpolicy -a`, and `ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE`
@@ -3396,14 +4167,14 @@ cli/cli --limit 1 --json number,closingIssuesReferences`:
   "closingIssuesReferences"`, then the list of fields it knows.
 - **gh 2.72.0** takes the field and goes to GitHub (here `HTTP 401: Bad credentials`).
 
-Koloft dependents: `listTodoPulls` in `src/main/github.ts`, which lists again without the
+Koloft dependents: `listTodoPulls` in `src/plugins/todo/main/pulls.ts`, which lists again without the
 field and says so; a remote workspace's pull requests are listed by that machine's gh.
 
 ## §62 Node `fs.rmSync` on a symbolic link to a folder
 
 - **Node 24 refuses it without `recursive`.** `fs.rmSync(link, { force: true })`, where
   `link` is a symbolic link to a folder, throws `ERR_FS_EISDIR` ("Path is a directory") on
-  Node 24.13.0; on Node 22.12.0 (the version CI runs) it removes the link.
+  Node 24.13.0; on Node 22.12.0 (the version CI ran then) it removes the link.
 - **With `recursive: true` both remove only the link**: the folder it points to and its
   files stay.
 - Measured 2026-10-26 with a scratch script: Node 24.13.0 on macOS 27.0, Node 22.12.0 in the
@@ -3422,6 +4193,10 @@ call twice on one home, the second time over the link the first one made.
   that way differs from its own echo on the typed line.
 - Measured 2026-10-28 in the `debian:bookworm` Docker image: fish 3.6.0, zsh 5.9, the
   image's bash, `fakecli` a `/bin/sh` script printing `$A`.
+- **`env -u A` takes `A` out of what `cmd` gets.** On this Mac, `/usr/bin/env -u PATH -u
+  HOME A=1 /usr/bin/printenv A HOME PATH` printed `1` and nothing for `HOME` or `PATH`,
+  and `env -u A A=1 printenv A` printed `1`: the assignment wins over the `-u` before it.
+  Measured 2026-12-01, macOS 27.2's `/usr/bin/env` and GNU coreutils' in the e2e sshd image.
 - **zsh's `exec name` runs a function or a `hash` entry called `name`; a program that
   starts `name` itself never does.** With `claude() { …; command claude --from-function
   "$@"; }` in `.zshrc`, `zsh -i -c 'exec claude --resume x'` ran the function, and `exec
@@ -3431,10 +4206,11 @@ call twice on one home, the second time over the link the first one made.
   `claude` on `PATH` in all six. Measured 2026-11-11, this Mac's `/bin/zsh` and
   `/bin/bash`, a scratch `ZDOTDIR`; fish not run.
 
-Koloft dependents: `signInToHome` in `src/main/index.ts`, which types a Codex, Muse or
-Antigravity sign-in into the user's login shell with an account's environment,
-`MARK_OUTPUT_START` in `src/main/signInOutput.ts`, and `launchClaude` in
-`src/main/host/localHost.ts`, whose `exec /usr/sbin/taskpolicy -a claude …` (ADR-0042)
+Koloft dependents: `signInToHome` in `src/main/terminalSignIn.ts`, which types a Codex or
+Antigravity sign-in into the user's login shell with an account's environment, less the
+variables that would sign it in as another account,
+`MARK_OUTPUT_START` in `src/main/signInOutput.ts`, and `launchClaudeHere` in
+`src/agents/claude/main/claudeLaunch.ts`, whose `exec /usr/sbin/taskpolicy -a claude …` (ADR-0042)
 no longer runs a zsh function or `hash` entry named `claude`.
 
 ## §64 What a phone copy can be: a Markdown file in a hidden view, a diff on Discord's phone app
@@ -3451,7 +4227,7 @@ no longer runs a zsh function or `hash` entry named `claude`.
   picked over an `ansi` block and a coloured square at the start of each line.
 
 Koloft dependents: `markdownParts` (a Markdown copy goes as text) and `DIFF_LOOK` /
-`diffCopy` (a diff copy goes as pictures) in `src/main/discord/phoneCopy.ts`.
+`diffCopy` (a diff copy goes as pictures) in `src/plugins/discord/main/phoneCopy.ts`.
 
 ## §65 The `electron` npm package loaded by plain Node
 
@@ -3526,6 +4302,13 @@ and which `mermaidRender` waits on before its first diagram.
   string`), so a list goes to awk on standard input.
 - **Antigravity's `agy` itself listens on two 127.0.0.1 ports** (its own service), so
   a list of a session's servers leaves out the agent programs' own sockets.
+- **Any variable carries the same way.** A process may carry a second one,
+  `KOLOFT_HOLD_TAB`, naming the session tab it belongs to when `KOLOFT_TAB_ID` names
+  something else (a remote Codex app-server, a Workbench shell); the scan reads both.
+  Measured 2026-11-14 on macOS 27.0 and through the e2e fake remote: a
+  `nohup python3 -m http.server … &` started in a Workbench shell carried the shell's
+  `KOLOFT_HOLD_TAB` after the shell and Koloft quit, and the restarted Koloft's scan
+  for the session listed it.
 - Measured 2026-11-06 on macOS 27.0 (Darwin 27.0.0) and in `koloft-e2e-sshd` (Debian,
   as root, with and without `lsof` on `PATH`): three `python3 -m http.server` listeners
   started with two different `KOLOFT_TAB_ID` values, one through `nohup` (macOS) or
@@ -3543,9 +4326,30 @@ and which `mermaidRender` waits on before its first diagram.
   `KOLOFT_TAB_ID=pty-old-1`, one server still in the pane and one through
   `setsid nohup`; a scan for `pty-new-1` with the tmux name listed both, without it
   none, and a third server with another tab's id was never listed.
+- **`ps -A -o pid= -o ppid= -o etime= -o time=` runs on both, in two time formats.**
+  `etime` is `[[DD-]hh:]mm:ss` on both. `time` (CPU used) is `[DD-]hh:mm:ss` on Linux
+  procps, whole seconds only, and `mm:ss.cc` on macOS, its minutes going past 59
+  (`645:11.86`). Measured 2026-12-03 in `koloft-e2e-sshd` (Debian bookworm, procps) and
+  on macOS 27.2.
+- **What one look at a machine's tool shells, their programs and their listeners costs.**
+  Measured 2026-12-03 as the remote heartbeat runs it (20 runs each): in
+  `koloft-e2e-sshd` with 1,000 processes, 5 ms before and 7 ms after when no tool shell
+  ran, 16 ms before and 28 ms after with three (one with 40 children, one a listening
+  `python3 -m http.server`); with 300 processes 3 → 4 ms and 19 → 29 ms. On macOS 27.2
+  (about 950 processes, with live Claude Code sessions holding tool shells) 108 → 211 ms;
+  of the added time `ps -A` took 18 ms and `lsof -a -p <168 pids> -iTCP -sTCP:LISTEN`
+  57 ms, and each extra process about 3–5 ms (one `wc -c` per shell had cost 100 ms
+  more); with no tool shell found (about 900 processes, 30 runs) 31 → 39 ms, as only the
+  marker lines are added and neither `ps -A` nor `lsof` runs. GNU `find` prints `-printf` text for `/proc/self/fd/1` named as a start point,
+  which marks that the look ran; a `find` without `-printf` (BusyBox) is not probed. With
+  `ps` moved off `PATH` in the same image, the `/proc` look still listed both tool shells
+  and their output sizes, and printed no program of theirs.
 
 Koloft dependents: `SESSION_PORTS_SH` in `src/main/sessionPorts.ts` (the Workbench `+`
-menu's listening ports).
+menu's listening ports); `OWNING_TAB_ENV` in `src/main/owningTabEnv.ts`, set by
+`ptyManager.ts` and `remote/launch.ts` (Workbench shells) and
+`src/agents/codex/main/codexMachine.ts`; `TOOL_SHELLS_IN_FLIGHT` in
+`src/agents/claude/main/machineToolShells.ts` (a remote tab's background commands).
 
 ## §68 The text of a selection: `Selection.toString()` against `Range.toString()`
 
@@ -3629,9 +4433,8 @@ main thread; `fileWatch.ts` keeps a folder's watcher open after its last viewer 
 `fileEdit.ts` finds, reads, creates and flushes through `fs.promises`, and keeps only a
 save's last check and its rename together on the main thread; `signalLog`
 (`machineRoom.ts`) appends to and trims its log through `fs.promises`; `saveSettings`
-writes `settings.json` through `BackgroundFile`; `watchDir`, the GitHub-counts and
-git-freshness sweeps' "is the workspace folder still there" and the timed look at Muse's
-registry folders stat them through `fs.promises`.
+writes `settings.json` through `BackgroundFile`; `watchDir` and the GitHub-counts and
+git-freshness sweeps' "is the workspace folder still there" stat them through `fs.promises`.
 
 ## §70 Electron: the main process's JavaScript runs on the thread that takes the keys
 
@@ -3674,11 +4477,112 @@ registry folders stat them through `fs.promises`.
   `NSApplicationActivationPolicyAccessory` and the window never shown, one or two runs
   each, from a Koloft Claude Code tab. Not probed: App Nap or timer coalescing on an
   app with a Dock icon whose window stays covered for long.
+- **A worker thread can tell that the main thread is stuck, and `/usr/bin/sample` can
+  say what it is in.** A timer on the main thread cannot report a stall until the stall
+  is over. In a hidden Electron 43.8.7 app, the main thread bumped a number in a
+  `SharedArrayBuffer` every 250 ms and woke a `worker_threads` worker that sat in
+  `Atomics.wait` on it with a 1.5 s limit: 4 s of idling timed out no wait; a 9 s
+  `Atomics.wait` and a 6 s busy loop on the main thread each timed the worker's wait
+  out at 1.5 s. From the worker, `execFileSync('/usr/bin/sample', [pid, '1', '-file',
+  f])` then took 1.4–2.3 s and wrote a 270–284 KB text file with every thread's native
+  call stack while the main thread was still stuck. System frames in it are named
+  (`-[NSApplication run]`, `__CFRunLoopRun`); Electron's own frames are not, as its
+  framework ships stripped, and `sample` prints the nearest exported name instead. The
+  app quit as usual with the worker still waiting. The same on a copy of that
+  `Electron.app` signed ad hoc with the hardened runtime and the three entitlements the
+  shipped app carries (`allow-jit`, `allow-unsigned-executable-memory`,
+  `disable-library-validation`). Measured 2026-11-18 on macOS 27.2 (Darwin 27.2.0),
+  Apple silicon, once each. Left alone for 5 minutes in that hidden app (accessory
+  policy, no window), a 1 s timer on the main thread was never more than 5 ms late and
+  a 5 s wait in the worker never timed out. A worker that never returns to its own
+  event loop still gets `parentPort.postMessage` through to the main thread at once
+  (Koloft's e2e, the same day). Run from a shell, `sample` also reads the installed,
+  Developer ID signed and notarized Koloft 0.73.0 (the same day, once). Not probed: an
+  app with a Dock icon whose window stays covered for hours, where App Nap might hold
+  back the main thread's timers; what the watch sees when the Mac sleeps and wakes.
 
 Koloft dependents: `mainThreadStalls.ts`, while a Koloft window has focus (so App Nap
 and an idle Mac's battery are out of the picture), writes a line to `main-stalls.log` in
 `userData` whenever the main thread took no new work for 75 ms or more, with how much
-of that it spent on the CPU.
+of that it spent on the CPU. Focus or not, `mainThreadStuckWorker.ts` asks the main
+thread for a beat once a second with a message, so no timer on the main thread is
+involved (inferred, not checked: App Nap holds back timers, not messages). When an ask
+has had no answer for 5 s, it saves a `sample` of the process under `main-stuck/` in
+`userData` while the main thread is still stuck (the newest ten are kept; if `sample`
+fails or takes over 10 s, the file holds the reason). When the main thread takes work
+again, a line in `main-stalls.log` says how long that ask waited and names the file,
+and the next ask comes a minute later, so a main thread that sticks again and again is
+sampled at most about once a minute.
+
+## §71 1Password for Mac: which browsers its app lets the extension in
+
+How established: read 2026-11-13 on 1Password for Mac 8.12.44, macOS 27.0 (Darwin
+27.0.0), with `strings` on the host binary `1Password-BrowserSupport` (inside
+`1Password Browser Helper.app`, under the app's `Contents/Library/LoginItems`) and on
+`Contents/Frameworks/index.node`, plus `ps`, `pgrep` and the macOS unified log
+(`log show`). 1Password was not opened, and its settings, data and own log files were
+not read.
+
+- **The extension talks to the app through a native messaging host.** 1Password puts a
+  `com.1password.1password.json` host file in each browser's `NativeMessagingHosts`
+  folder. Chrome's copy points at `1Password-BrowserSupport` and allows six extension
+  origins, among them the store build (`aeblfdkhhhdcdjpifhhbdiojplfjncoa`) and the
+  Nightly build (`gejiddohjgogedgjnonbofjigllpkmbf`). The host is started with the
+  extension's origin as its one argument. In Chrome, the host's parent process is
+  Chrome's main process, and it stays up for as long as Chrome does (`ps`).
+- **The host checks the browser that started it before it talks to the app.** Its
+  strings name `browser_verification/apple.rs` and messages such as "BrowserSupport was
+  not part of the main browser's tree", "BrowserSupport spawned by misplaced
+  intermediate process", "encountered unsupported browser, attempting to check for a
+  helper", "browser was unsigned, rejecting it", "no possible browser subprocesses
+  matched the users approval list" and "Browser process validation failed". Other early
+  exits it names: "Settings file wasn't readable", "Settings file was invalid.",
+  "failed to get path to grandparent process", "Couldn't find any running application,
+  or failed to get its code signature".
+- **A built-in list of 24 bundle ids from 7 makers** passes that check: Firefox (3),
+  Vivaldi (2), Microsoft Edge (4), The Browser Company (Arc and Dia, 2), Perplexity Comet
+  (1), Google Chrome (4) and Brave (8). Elsewhere in the binary sit 24 team ids in groups
+  of the same sizes; that each bundle id is paired with its maker's team id is inferred
+  from the counts, not checked. Safari (`com.apple.Safari` and two variants) is handled
+  apart. `ai.koloft.app` is in neither binary (`grep -c` gives 0).
+- **Any other browser must be on the user's own approval list.** The official page
+  "Connect additional browsers to the 1Password app"
+  (https://support.1password.com/additional-browsers/, read 2026-11-13) gives the way:
+  Settings ▸ Browser ▸ Add Browser, then "choose a browser that's code signed by Apple
+  in the Applications folder". The same page warns that a connected browser "will
+  receive full access to the information saved in 1Password when the 1Password app is
+  unlocked". The strings show each entry holds a bundle id and a
+  code-signing requirement string ("requirements string from user settings was
+  corrupt"); that the stored string is the app's designated requirement is inferred,
+  not checked. Ways an addition is refused: "The selected application was signed in an
+  unsupported way or may be missing a required identifier.", `NotInApplicationsDirectory`,
+  `AppBundleIsSymlinked`, `AppBundleDoesNotExistOnDisk`, `UnableToGetMetadata`. Adding
+  needs 1Password unlocked ("trusted browsers can only be added while unlocked"), an
+  account that signs in with SSO needs biometrics on ("adding browsers with SSO
+  authorization is not supported. Please enable biometrics"), an admin can push entries
+  (`AdminDeployedBrowserProperties`) and custom browsers can be turned off
+  ("custom-browsers-unavailable-alert").
+- **A partner browser can be approved from the extension's side**:
+  `TrustedBrowserAddReason::Partner`, "received request to add a (most likely) partner
+  browser", "running browser is not signed by the expected team" and, in the host,
+  "waiting for potential partner browser authorization from B5X". `Partner` is the only
+  variant found. Which browsers count as partners, and whether an unknown browser is
+  ever offered this way, is not probed.
+- **A browser off both lists, as seen 2026-11-13 with Koloft 0.71.0** (the Developer
+  ID-signed, notarized release in `/Applications`) and the 1Password
+  Nightly extension installed in its Workbench browser: Koloft's main process starts
+  `1Password-BrowserSupport chrome-extension://gejiddohjgogedgjnonbofjigllpkmbf/`
+  (caught with `pgrep -P <Koloft pid>`), the same parent shape as Chrome. `log show`
+  lists one such host every minute since Koloft's last launch; each is gone 25–30 ms
+  after its first log line, which is about checking a code signature
+  (`SecTrustEvaluateIfNecessary`; whose signature, not checked). That it exits because
+  Koloft is on neither list is inferred, not checked: the other early exits above were
+  not ruled out, since 1Password's own log files were not read. Not probed: whether Add Browser
+  takes Koloft, and what the extension shows once the host stays up.
+
+Koloft dependents: the Workbench browser's extensions (`extensionManager.ts`) reach
+1Password only through the host above; how the extension library finds and starts a
+host is §15.
 
 ## §72 Making work give way on a Linux machine, as the user logged in over SSH
 
@@ -3717,3 +4621,350 @@ the measurement. One run per row, except where two are given.
 Koloft dependents: `ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE` in `src/main/agentLift.ts`
 lifts an agent program only on a machine with `/usr/sbin/taskpolicy` (§59); on a Linux
 machine it leaves the agent and its tools as they start.
+
+## §73 The umask of `docker exec` under OrbStack
+
+- **`docker exec` runs with umask 0000, whoever it runs as.** `docker exec -u kuser … sh -c
+  umask` and the same as root both printed `0000`; a file written there came out `-rw-rw-rw-`.
+  The container's own first process (`/proc/1/status`) and `docker run … sh -c umask` both
+  read `0022`, and so did `ssh kuser@127.0.0.1 umask` from inside the container: an ssh
+  login there gets 0022.
+- **ssh refuses such a file as its config.** With `~/.ssh/config` at 0666 `ssh x true`
+  stopped at "Bad owner or permissions on /home/kuser/.ssh/config"; at 0644 the same
+  command went on to check the host key.
+- Measured 2026-11-17: OrbStack (kernel `7.2.12-orbstack`), Docker Engine 29.8.2, on
+  macOS 27.2.1; the `koloft-e2e-sshd` image (Debian 12, OpenSSH 9.2p1). Inferred, not
+  checked: that colima's `docker exec` gave 0022, since the same e2e setup passed there
+  until the move to OrbStack.
+
+Koloft dependents: none in the app. Every `docker exec` in test/e2e/helpers/docker.ts goes
+through `labExec`, which sets umask 022, the umask an ssh login there gets, before its
+command. The `docker exec` calls remote-git-accounts.spec.ts makes itself (a port relay,
+a `chown`, a `chmod`) write no file, and do not.
+
+## §74 Reading another process's environment as the same user
+
+- **macOS: the command line always, the environment unless the program is part of
+  macOS.** `sysctl` `KERN_PROCARGS2` on a child process of the same user returned its
+  arguments every time, and its environment for `node` (a marker variable and `HOME` were
+  there) but not for `/bin/sleep` or `/bin/zsh`, whose environment part came back empty.
+  `ps -E -ww`, `ps eww` and `ps -axEww` agreed: the marker showed for `node` and not for
+  `sleep`. So one `ps -axEww` lists the environment of every same-user agent process
+  (claude, codex and agy are not part of macOS). Measured 2026-11-21 on macOS 27.2 (Darwin
+  27.2.0) with Python probes; that the split follows Apple's own signed binaries is
+  inferred, not checked.
+- **Linux: always.** As uid 1000 in a Debian container, `/proc/<pid>/environ` of a
+  same-user child (`sleep`) held the marker. Measured 2026-11-21 in the
+  `koloft-probe-muse-agy` Docker image.
+
+Koloft dependents: what `KOLOFT_TAB_PASS` (`src/main/tabPass.ts`) stops and what it does
+not, ADR-0052.
+
+## §75 A remote tab's account file: what each way out of its script leaves
+
+- **dash runs no EXIT trap when SIGHUP kills it.** On Debian 12's `/bin/sh` (dash
+  0.5.12-2), `sh -c 'trap "touch f" EXIT; sleep 5' &` then `kill -HUP` ended with code 129
+  and no `f`. With `trap "exit 129" HUP` added, the same signal left `f`. A cut ssh link,
+  and quitting Koloft, end a tab's script with SIGHUP, so a `trap … EXIT` that deletes a
+  file does nothing in exactly those cases.
+- **The files land readable by the user alone.** Sent with `tar xmf` under `umask 077`
+  (GNU tar 1.34, as the user), `stat` read `~/.koloft/tabs` 700, `<tab>.env` and the other
+  data files 600, `<tab>.sh` 700, all owned by the user; `~/.koloft` was 755.
+- **What each way out left while the tab script kept the account file on disk until tmux**
+  (the e2e fakes and made-up keys, `grep -rl <key> ~/.koloft` on the machine): a start that
+  failed before tmux — Antigravity with no agy and no curl to install it, Claude Code with
+  tmux moved away, both exit 4 — left `<tab>.env` with the key, also after the tab closed;
+  Koloft quit while the start still waited on the installer (a `curl` that never answered)
+  left it too; an Antigravity tab reattached after Koloft reopened left one more per
+  reopen. A Claude Code tab reattached after two reopens left none, since a reattach
+  picks no account. A start that ran left none.
+- **An Antigravity account signed in on the web, whose sign-in went as its own
+  `<tab>.auth.json` deleted by `trap … EXIT`:** a start that failed before tmux (no agy,
+  nothing to install it with, exit 4) left nothing, as the trap ran on that exit; Koloft
+  quit while the start still waited on the installer left `<tab>.auth.json` holding the
+  sign-in, as the SIGHUP skipped the trap (first bullet). Reattaching after a dropped link
+  and after a reopen left nothing, and no process environment on the machine held the
+  sign-in.
+- Measured 2026-11-24 in the `koloft-e2e-sshd` Docker image (Debian 12, OpenSSH 9.2p1),
+  reached through the lab's jump host by a dev build.
+
+Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) reads `<tab>.env`
+into a shell variable and deletes it before the machine's setup, and writes it back
+only just before it starts tmux, whose new session's script reads and deletes it at once
+(a start that lands on a session already running deletes it itself, §78); sending a tab
+deletes such files left over an hour ago whose tab has no script running.
+
+## §76 A tmux server shows the command line of the client that started it
+
+- **The server process keeps its first client's argv for as long as it lives.** In the
+  `koloft-e2e-sshd` Docker image (Debian 12, tmux 3.3a), after
+  `tmux -L koloft new-session -d -s k-x 'sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60'`,
+  `ps -A -o args=` listed the server as
+  `tmux -L koloft new-session -d -s k-x sh /root/.koloft/tabs/pty-first-1.sh run; sleep 60`,
+  next to the pane's own processes. Every later session on that socket runs under the same
+  server, so its line still names the first tab after that tab's own script is gone.
+- Measured 2026-11-29, one run.
+
+Koloft dependents: the sweep run when a tab is sent (`SWEEP_FILES_NO_RUNNING_TAB_READS`,
+`src/main/remote/launch.ts`) drops every `tmux` line from the process list before asking
+whether a running process names a tab, so the tab that started the server is not kept
+for good. The tab script, starting an agent afresh under a tmux name
+(`removeReportsOfDeadAgentsUnder`, same file), drops them the same way before it asks
+whether an earlier tab's agent still runs, so a dead agent's reports under that name are
+removed even when its tab started the server.
+
+## §77 An interactive zsh refuses `exit` while a job it started still runs
+
+- **`cmd & exit 5` leaves the shell running with its code lost; `( cmd & ); exit 5` ends
+  it with 5.** `/bin/zsh -f -i -c '<line>'` on a pty (Python `pty.fork`), macOS 27, zsh of
+  the system: with `{ nohup sleep 2 >/dev/null 2>&1 & exit 5; }` the shell printed
+  `you have running jobs.` and `warning: 1 jobs SIGHUPed`, and ended with 0, not 5. With
+  the job started inside a subshell, `{ ( nohup sh -c "sleep 1; : > f" >/dev/null 2>&1 & ); exit 5; }`,
+  it ended at once with 5 and `f` appeared a second later: the job is in no job table of
+  the shell, and `nohup` keeps it alive past the pty's end.
+- Measured 2026-11-30, one run of each.
+
+Koloft dependents: `launchLine` (`src/main/remote/launch.ts`) types into a tab's
+interactive login shell, and starts the ssh that clears a read ending from the machine
+inside a subshell before its `exit`.
+
+## §78 tmux: starting a session detached, then attaching, against `new-session -A`
+
+- **A name already taken makes `new-session -d` exit 1 and start nothing.** tmux 3.3a
+  (Debian 12) and 3.1c (Alpine 3.13): `new-session -d -s s1 …` a second time printed
+  `duplicate session: s1` and exited 1. `-P -F '#{session_id}'` printed the new session's
+  id (`$1`), and `has-session -t '$1'` still found it after `rename-session`.
+- **A width or height of 0 is refused the same way.** tmux 3.3a: `new-session -d -x 0 -y 24`
+  printed `width too small`, `-x 80 -y 0` `height too small`, each exiting 1 with no
+  session, and `has-session -t '=<name>'` then exited 1. A pty set to `stty cols 0 rows 0`
+  printed `0 0` for `stty size`.
+- **With `-x <cols> -y <rows>` from the outer terminal's `stty size`, the program in a
+  detached session starts at the client's size; without them at 80×24.** An outer python
+  pty of 120×40, Koloft's `tmux.conf`, tmux 3.3a: a program that prints `stty size` at
+  start and on SIGWINCH printed `40 120` once under `new-session -A -D` and under
+  `new-session -d -x 120 -y 40` then `attach -d`, and `24 80` then `40 120` under a bare
+  `new-session -d` then `attach -d`. Real Claude Code 2.1.336 (`"tui": "fullscreen"`) and
+  agy 1.5.23 (Linux arm64, a made-up key, no network) saw `40 120` first under both the
+  `-A` start and the `-d -x -y` start (agy two runs each, Claude Code six and seven), and
+  `24 80` under the bare one. Under both, the client got one clear screen and one
+  alternate-screen switch (Claude Code, three runs each), bytes that vary as much from run
+  to run under one as between the two (Claude Code 3.1–3.6 KB under `-A`, 2.9–4.4 KB under
+  `-d`; agy 2296 B every time), and the screen after 8 s was the same, line for line. Resizing the outer pty to
+  100×30 then made the pane 100×30 under both. A second client started the same way
+  detached the first under both (`-A -D`, and `attach -d`).
+- **The detached session has no client for at most about 5 ms.** Twenty `new-session -d`
+  then `attach -d` starts, `list-panes` and `list-clients` polled back to back: the client
+  was there at the first poll that saw the pane in 19, one poll (5.2 ms) later in one. A
+  frame sent through tmux while no client is attached is lost (`docs/claude-code-contract.md`
+  §12), but Claude Code's first status frame comes 0.8 s or more after its start (the same
+  section).
+- Measured 2026-12-03 in Docker (the `koloft-e2e-sshd` and `koloft-e2e-sshd-oldgit`
+  images, `--network none`), one run per line unless a count is given.
+
+Koloft dependents: on a start, `tabScript` (`src/main/remote/launch.ts`) starts the
+agent's tmux session with `new-session -d -P` at the size `stty size` gives (none when
+either number is 0), then attaches with `attach -d` to the id that printed; when that
+start exits non-zero, it deletes the tab's account and pass files, and attaches to the
+session of that name only when `has-session` finds one running, whose script will never
+read those files; otherwise it ends with the error tmux printed.
+
+## §79 Ctrl-C or Ctrl-\ in an interactive zsh drops the rest of the typed line
+
+- **A foreground command killed by Ctrl-C or Ctrl-\ ends the whole `a; b; c` line in
+  zsh, not in bash.** On a pty (Python `pty.fork`), `zsh -i` and `bash -i` of the
+  system, the line `<installer that sleeps>; [ -x <missing> ] && exit; printf '<OSC mark>'`
+  was typed and the key sent a second later: bash went on and printed the mark, zsh
+  printed nothing more.
+- **Wrapping the command in `sh -c "trap 'exit 130' INT QUIT; <command>"` keeps the rest
+  of the line in both.** The command still stops on the key (its own signal is not
+  trapped), and `sh` then ends by `exit`, not by the signal, so the shell runs on.
+- Measured 2026-12-03, macOS 27.2.1, zsh 5.9, bash 3.2.57, one run of each of the eight.
+
+Koloft dependents: `installThen` (`src/main/toolInstall.ts`) runs an agent's
+installer in the tab's shell and needs its end mark to print however the installer ends.
+
+## §80 A process started in a removed folder pays for listing that folder's parent
+
+- **Every lookup of the current folder from inside a removed one reads the whole parent
+  folder, so its cost grows with the number of names in the parent.** `/bin/bash -c true`
+  started from a removed folder (`cd d && rmdir d`) took 0.32–0.75 s when the parent was
+  the user's `$TMPDIR` holding 232,365 names, 0.03–0.04 s when it was a folder of 60,000
+  empty files, and 0.012–0.014 s when it was a fresh folder holding nothing else. A bare
+  `ls -f "$TMPDIR"` took 0.34–0.63 s, the same as that penalty. Each `pwd -P` in such a
+  shell pays it again; node started there pays it too (0.36–0.68 s against 0.03 s); a
+  `cd /` before the start does not.
+- **Under load it grows to seconds.** The Antigravity statusline wrapper run from a removed
+  folder in that `$TMPDIR` (a `/bin/sh` that starts `/bin/bash`, which runs
+  `pwd -P` before it starts node) took 1.0–1.6 s idle, 8.8 s on the first run of a cold cache, and 1.7–6.0 s
+  next to a full `vitest run` and six `yes` processes; the same run from a removed folder in
+  a fresh parent took 0.13–0.18 s under that load, like a run from a folder still there.
+  The Claude Code wrapper measured the same (1.3–3.8 s against 0.14–0.17 s).
+- Measured 2026-12-05, macOS 27.2.1, bash 3.2.57, Node 24.22.3, three to six runs of each.
+
+Koloft dependents: the statusline tests that start a statusline from a removed folder
+(`test/unit/statusline.test.ts`) remove a folder made inside a fresh parent of its own,
+since the shared `$TMPDIR` of a developer machine holds hundreds of thousands of names.
+
+## §81 macOS bash 3.2: a TERM trap that exits during `read -t` can leave the shell spinning for good
+
+- **If a trap runs `exit` while `read -t N` waits, and the EXIT trap then takes longer than
+  what is left of N, the shell never ends: it spins one CPU core at ~98% inside
+  `_sigtramp`, and TERM no longer ends it (only SIGKILL does).** The `read`'s own timer
+  still fires after the `read` is gone. A script of
+  `trap 'sleep 2; rm -f "$t"' EXIT; trap 'exit 143' TERM; while :; do read -t 1 <> "$t"; done`
+  (with `$t` a FIFO) given SIGTERM at a random moment: 10 of 10 stuck.
+- **A TERM trap that only sets a flag does not end `read -t` early:** with
+  `trap 'ended=1' TERM` the loop saw the flag only once `read -t 1` ran out, about 0.5 s
+  after the TERM (2 runs). That never got stuck (0 of 10) but keeps the shell up to a
+  second longer.
+- **`sleep 1 & wait $!` in place of `read -t 1` has neither problem:** `wait` returns as
+  soon as the trapped TERM comes, so the trap ran about 8 ms after it, and with the 2 s
+  EXIT trap above 0 of 10 got stuck.
+- **With a fast EXIT trap the `read -t` hang is rare, not gone.** Koloft's Claude Code ask
+  hook as it was (`trap 'exit 143' TERM`, an EXIT trap of one `rm -f`, `read -t 1` on a
+  FIFO) given SIGTERM at a random moment, eight at a time next to a running e2e suite: 2 of
+  300 stuck with its folder kept, 1 of 300 with its folder removed first. `sample` of each
+  stuck one showed only `_sigtramp`/`__sigreturn`; one left behind by a unit test ran for
+  12 days. The hook waiting with `sleep 1 & wait`, under the same runs: 0 of 300 each way.
+- **When the folder a `read -t 1 <> "$fifo"` redirects from is removed, the redirection
+  fails at once,** so a loop around it no longer waits a second per turn: it spins at
+  96–100% CPU (`sample`: `open` failing in a loop) until something else ends it.
+- Measured 2026-12-07, macOS 27.2.1, `/bin/bash` 3.2.57, Node 24.22.3.
+
+Koloft dependents: the Claude Code ask hook (`src/agents/claude/main/claudeHooks.ts`)
+waits with `sleep 1 & wait`, not `read -t`, and leaves its loop once its folder is gone.
+
+## §82 Vitest in a checkout whose path runs through a `.git` folder
+
+- **A worktree placed under a `.git` folder fails part of the unit suite**: with the same
+  commit and the same `node_modules`, a worktree at `<clone>/.git/local-verify/batch` ran
+  439 files and failed 26 of them, each with `Cannot find module
+  '/test/unit/setup/pollingFsWatch.ts'` (the vitest setup file), while a worktree of the
+  same clone outside `.git` passed all 7,209 tests; the seven CI checks passed in both.
+  That Vite's default `server.fs.deny` list (which holds `**/.git/**`) is the cause is
+  inferred, not checked. (2026-12-07, vitest 5.1.2, vite 7.3.7, Node 24.22.3.)
+
+Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch checkout in
+`<repo>/.local-verify/batch`, beside the git folder, not inside it.
+
+## §83 A tmux client redraws after a resize but sets neither its alternate screen nor its cursor and keypad keys again
+
+- **A remote tab is a tmux client, and a resize brings back only part of its modes**: at
+  attach the client sets `?1049h ?1h ESC=` (the alternate screen, application cursor keys,
+  application keypad) and its mouse and paste modes. After a one-row shrink and the size
+  put back (ADR-0007) it redraws the pane and sends its mouse modes and `?2004h` again,
+  never `?1049h`, `?1h` or `ESC=`: a terminal that starts empty then holds the pane on the
+  main screen, and arrow keys send other bytes than before. (2026-12-09, tmux 3.3a on the
+  e2e Docker ssh lab image, a full-screen Claude Code and agy in the pane; every byte the
+  Mac pty sent, in `b-pty.jsonl` of the LAN-control attach probe outside the repo, re-read
+  2026-12-10.)
+- **The attach itself sets them, whatever runs in the pane**: a plain `tmux attach` to a
+  pane running only `sleep` writes `?1049h ?1h ESC=` before anything else, then clears
+  the mouse and paste modes the pane has not asked for, and writes `?1l ESC>` and
+  `?1049l` as it ends. (2026-12-11, tmux 3.3a on the e2e Docker ssh lab image, under
+  `script` with `TERM=xterm-256color`.)
+
+Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
+`ESC >`, which are not `?N` modes.
+
+## §84 Signalling a process group from `sh`: only `kill -TERM -<pgid>` works in dash too
+
+- **dash takes `kill -TERM -<pgid>` and refuses the other spellings**: on Debian, whose `sh`
+  is dash, `kill -TERM -- -<pgid>` fails with `Illegal number: -` and
+  `kill -s TERM -<pgid>` fails with `Illegal option -1`; `kill -TERM -<pgid>` signals the
+  group. macOS `/bin/sh` (bash 3.2 as sh) takes `kill -TERM -<pgid>` the same way.
+  (2026-12-10, the e2e Docker ssh lab image `koloft-e2e-sshd`, user `node`, and macOS
+  27.2; each spelling run once against a `sleep` that led its own group.)
+- **A group can hold only zombies, and `kill -0 -<pgid>` still answers yes**: in a
+  container whose PID 1 never waits (the lab image run with `sleep` as its entrypoint), the
+  program left when its group leader died (`perl` under Claude Code's tool shell) stays
+  `Z <defunct>` in that group, and `kill -0 -<pgid>` succeeds for as long as it does. To
+  ask whether anything in a group still runs, read `ps -A -o pgid= -o stat=` and skip
+  `Z`. (2026-12-10, the same image, CC 2.1.345's tool shell, 2 runs.)
+
+Koloft dependents: the script that stops a Claude Code background command
+(`src/agents/claude/main/stopShell.ts`) runs on the Mac and over SSH.
+
+## §85 The test app leaks WindowServer ports; running it in a macOS VM
+
+- **Each launch of the e2e test app leaves about 3 ports in WindowServer, freed only at
+  logout.** macOS 27.2, Electron 43.9.1: over one evening about 1,900 test-app launches
+  grew WindowServer's port count by about 5,700, while hours with no test launch grew it
+  by 6 to 20. When WindowServer reaches its port limit (305,834 on that Mac) macOS kills
+  it with an `EXC_RESOURCE` port report, and the login session ends. (2026-12-10, a
+  per-minute `top -l 1 -pid <WindowServer> -stats ports` against the list of processes
+  connected to WindowServer; the kill read from launchd's log and the crash report.)
+- **In a tart macOS VM the leak lands in the VM's own WindowServer.** While about 420
+  tests ran in a VM, the host's WindowServer stayed within 27 ports; the VM's grew about
+  2-3.5 per launch, and a VM that shuts down starts from zero. (2026-12-10/11, tart 2.x,
+  guest `ghcr.io/cirruslabs/macos-golden-gate-vanilla` = macOS 27.2 26B123, counted
+  before and after each batch in the guest.)
+- **The guest's video driver leaks one object per Electron GPU process, and at 1,024
+  every GPU-process exit stalls about 14 s.** Each Electron GPU helper opens an
+  `AppleVideoToolboxParavirtualizationUserClient` that is not freed when it exits
+  (`ioclasscount` grew 1 per launch); every launch took about 1.9 s while the count was
+  1,023 or less and 15.3-15.4 s from 1,024 on, the time spent waiting for the GPU helper
+  to exit (kernel log: "stalling for detach from
+  AppleVideoToolboxParavirtualizationDriver"). `--disable-accelerated-video-decode` stops
+  the leak (40 launches, count unchanged); `--disable-accelerated-video-encode` alone does
+  not (40 launches, +40); GPU compositing stays on. A full e2e suite with the decode
+  switch kept the count at 3 from start to end. (2026-12-11, the same guest, Electron
+  43.9.1, a minimal hidden-window app and then the e2e suite.)
+- **At most two macOS VMs run at once on one Mac.** A third `tart run` fails with "The
+  number of VMs exceeds the system limit". (2026-12-11, three VMs started together.)
+- **The guest cannot run Docker** (`kern.hv_support` is 0, so no VM inside it), and a
+  container on the host's Docker could not open a connection to the guest, though the
+  guest could reach the container. (2026-12-11, read with `sysctl` in the guest; three
+  directions each tried once.)
+- **What the guest needs before the e2e suite passes there.** No git until the Command
+  Line Tools are installed (`softwareupdate -i` with the label `softwareupdate -l` lists,
+  about 80 s). A 1024×768 screen is too short for some windows the suite sizes; 1920×1200
+  (`tart set --display`) is enough. A `TMPDIR` shorter than the user's
+  `getconf DARWIN_USER_TEMP_DIR` changes where a terminal line wraps, and one spec then
+  misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
+  `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
+  `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **A shared file the host replaces stays "No such file" in the guest.** Once the guest
+  has looked a path up, a host-side delete-and-write of that name (`npm run build`
+  rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
+  the old file: `ls` of the folder leaves the name out, opening it fails, and the test app
+  starts blank: after one build, 175 of the 187 files under `out/` could not be opened,
+  and every test failed at `waitBooted`. New names show at once. `purge` does not clear
+  it. `kern.namecache_disabled=1` hides it, but setting it back to 0 brings the stale
+  names back, and leaving it at 1 makes a spec file take about 1.9 times as long (2.4 →
+  4.5 minutes). Unmounting and mounting the share again (`umount -f`, then
+  `mount_virtiofs com.apple.virtio-fs.automount`) clears it, but breaks anything reading
+  the share at the time; mounting the same tag a second time fails with "Resource busy".
+  Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
+  about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
+  tart 2.43.0.)
+- **`rsync -a src/ dst/` gives `dst` the modified time of `src`**, so a copy's folder
+  time says when its worktree last changed on the host, not when the copy was last made
+  or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
+  its copy dated 2020.)
+- **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
+  26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
+  GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
+the launch switches in `test/e2e/helpers/env.ts`.
+
+## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
+
+- **Only node-gyp 13.2.0 and later work with tar 8.** tar 8.0 removed Node streams and
+  callbacks (each command returns a promise). node-gyp 12.4.0 pipes the downloaded headers
+  into the stream `tar.extract()` used to return; node-gyp 13.2.0 is the first release
+  that asks for `tar ^8.0.2` (`npm view`, and reading `lib/install.js` of 12.4.0).
+- **node-gyp 13.2.0 does not load on Node 22.12.0.** `node-gyp install` throws
+  `TypeError: Cannot read properties of undefined (reading 'bind')` from
+  `undici/lib/interceptor/decompress.js` before any download; its undici 8 declares
+  `node >=22.19.0`. On Node 22.22.2 and 24.22.3 the same command downloads and unpacks
+  the Electron 43.9.1 headers, and on 22.22.2 `node-gyp rebuild` builds node-pty 1.1.0.
+- **node-gyp 13 declares `^22.22.2 || ^24.15.0 || >=26.0.0`**, and so do the nopt, abbrev,
+  proc-log and which it brings. Node 23, 24.0–24.14 and 25 were not tried.
+- Measured 2026-12-12 on macOS 27.2 (arm64), each Node version run with
+  `npx -p node@<version>`, node-gyp given a fresh `--devdir`.
+
+Koloft dependents: `engines` in `package.json`, the Node version of
+`.github/workflows/ci.yml` and `.github/workflows/real-window.yml`, and the `tar` and
+`node-gyp` entries of `overrides`.

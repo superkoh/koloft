@@ -1,6 +1,23 @@
 import type { SessionRoute } from './sessionRoute'
+import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
-import type { InboxAnswers, InboxLevel, InboxSnapshot } from './inbox'
+import type { PluginSettingValues } from '@plugins/settings'
+import type { InstructionsVersion } from '@core/ownerInstructions'
+import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type { CronEffort } from './efforts'
+import type { ShowCategoryShortcut } from './workbenchCategories'
+import {
+  ACCOUNT_KIND_IDS,
+  AGENT_IDS,
+  AGENT_PICKED_ON_FIRST_OPEN,
+  accountKindFacts,
+  agentManifest,
+  ofEachAgent,
+  type AccountKindId,
+  type AgentId,
+  type AgentSettingValues,
+  type SignInFolderOf
+} from '@core/agent/registry'
 
 export interface ProjectInfo {
   root: string
@@ -8,41 +25,38 @@ export interface ProjectInfo {
   worktreeName?: string
 }
 
-// CC§7 CODEX§15
-export type AccountKind = 'oauth' | 'apikey' | 'custom' | 'codex-home' | 'muse-home' | 'agy-home'
+export type AccountKind = AccountKindId
 
-export const ACCOUNT_KINDS: readonly AccountKind[] = [
-  'oauth',
-  'apikey',
-  'custom',
-  'codex-home',
-  'muse-home',
-  'agy-home'
-]
+export const ACCOUNT_KINDS: readonly AccountKind[] = ACCOUNT_KIND_IDS
 
-// CODEX§15 MUSE§13 AGY§5
-export const SIGN_IN_FOLDER_OF = {
-  codex: 'codex-home',
-  muse: 'muse-home',
-  agy: 'agy-home'
-} as const satisfies Partial<Record<BackendId, AccountKind>>
+export const isAccountKind = (kind: unknown): kind is AccountKind =>
+  ACCOUNT_KINDS.some((k) => k === kind)
+
+export const SIGN_IN_FOLDER_OF = Object.fromEntries(
+  AGENT_IDS.flatMap((id) =>
+    agentManifest(id)
+      .accountKinds.filter((kind) => kind.isASignInFolder)
+      .map((kind) => [id, kind.id])
+  )
+) as SignInFolderOf
 
 export type SignInBackend = keyof typeof SIGN_IN_FOLDER_OF
 export type SignInFolderKind = (typeof SIGN_IN_FOLDER_OF)[SignInBackend]
 
 export const SIGN_IN_FOLDER_KINDS: readonly AccountKind[] = Object.values(SIGN_IN_FOLDER_OF)
 
+// ADR-0001
+export const keepsSecretInKeychain = (kind: AccountKind): boolean =>
+  !accountKindFacts(kind).storesAPastedKeyItself
+
+export const takesAnEndpoint = (kind: AccountKind): boolean =>
+  accountKindFacts(kind).takesAnEndpoint
+
 export const BACKEND_OF_SIGN_IN_FOLDER = Object.fromEntries(
   Object.entries(SIGN_IN_FOLDER_OF).map(([backend, kind]) => [kind, backend])
 ) as Record<SignInFolderKind, SignInBackend>
 
-export const isSignInFolderKind = (kind: unknown): kind is SignInFolderKind =>
-  SIGN_IN_FOLDER_KINDS.some((k) => k === kind)
-
 export type AccountStatus = 'ok' | 'expired' | 'unverified'
-
-// CC§7
-export type FableCapability = 'yes' | 'no' | 'unknown'
 
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
@@ -69,6 +83,10 @@ export const GIT_PLATFORMS: readonly GitPlatform[] = [
 
 export function gitKeychainService(appName: string, host: string): string {
   return `${keychainNamespace(appName)}-git-${host.toLowerCase()}`
+}
+
+export function connectorKeychainService(appName: string, connectorId: string): string {
+  return `${keychainNamespace(appName)}-connector-${connectorId.toLowerCase()}`
 }
 
 export interface GitAuthor {
@@ -171,16 +189,15 @@ export interface WorkspaceGitAccount {
 }
 
 export function keychainServiceSuffix(kind: AccountKind): string {
-  if (kind === 'oauth') return '-claude-oauth'
-  if (isSignInFolderKind(kind)) return `-${kind}`
-  return kind === 'apikey' ? '-anthropic-api' : '-custom-endpoint'
+  return accountKindFacts(kind).keychainServiceSuffix
 }
 
 export interface AccountMeta {
   name: string
   kind: AccountKind
   enabled: boolean
-  fable: FableCapability
+  // CC§7
+  fable: 'yes' | 'no' | 'unknown'
   status: AccountStatus
   addedAt: number
   fableCheckedAt?: number
@@ -208,7 +225,7 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
   for (const a of raw as Partial<AccountMeta>[]) {
     if (!a || typeof a.name !== 'string' || !ACCOUNT_NAME_RE.test(a.name)) continue
     if (!a.kind || !ACCOUNT_KINDS.includes(a.kind)) continue
-    if (a.kind === 'custom' && !isHttpUrl(a.baseUrl)) continue
+    if (takesAnEndpoint(a.kind) && !isHttpUrl(a.baseUrl)) continue
     const key = `${a.kind}:${a.name.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -222,7 +239,7 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
       ...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)
         ? { fableCheckedAt: a.fableCheckedAt }
         : {}),
-      ...(a.kind === 'custom'
+      ...(takesAnEndpoint(a.kind)
         ? {
             baseUrl: a.baseUrl,
             model:
@@ -237,7 +254,8 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
 }
 
 // PLATFORM§27
-export type ProbeErrorKind = 'expired' | 'network' | 'model-unavailable' | 'unknown'
+export type ProbeErrorKind =
+  'expired' | 'network' | 'model-unavailable' | 'program-missing' | 'unknown'
 
 export interface UsageSnapshot {
   u5: number
@@ -258,31 +276,22 @@ export interface UsageSnapshot {
 }
 
 // CODEX§15
-export interface CodexLimitWindow {
+export interface LimitWindow {
   minutes: number
   used: number
   resetsAt: number
 }
 
-export interface CodexLimits {
-  windows: CodexLimitWindow[]
+export interface WindowLimits {
+  windows: LimitWindow[]
   at: number
   reached?: boolean
   credits?: { unlimited: boolean; balance?: number }
   resets?: { available: number; firstExpiresAt?: number }
 }
 
-// CODEX§15
-export const CODEX_RESET_OUTCOMES = [
-  'reset',
-  'nothingToReset',
-  'noCredit',
-  'alreadyRedeemed'
-] as const
-
-export type CodexResetOutcome = (typeof CODEX_RESET_OUTCOMES)[number] | 'failed'
-
 export interface QuotaBucket {
+  id?: string
   label: string
   used: number
   resetsAt?: number
@@ -291,21 +300,11 @@ export interface QuotaBucket {
 
 export interface AccountView extends AccountMeta {
   usage?: UsageSnapshot
-  limits?: CodexLimits
+  limits?: WindowLimits
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind
   apiKey?: true
-}
-
-export type SignInResult =
-  { ok: true; tabId: string; cwd: string } | { ok: false; error: 'invalid-name' | 'duplicate' }
-
-export interface SignInFailure {
-  backend: SignInBackend
-  name: string
-  again: boolean
-  tail: string
 }
 
 export interface LoginProgress {
@@ -317,13 +316,39 @@ export interface LoginProgress {
   cwd?: string
 }
 
+export interface SignInProgress {
+  kind: AccountKind
+  name: string
+  again: boolean
+  phase: 'starting' | 'browser' | 'inATab' | 'saved' | 'failed'
+  url?: string
+  tail?: string
+  tab?: { tabId: string; cwd?: string }
+}
+
+export type SignInStart =
+  | { ok: true; progress: SignInProgress }
+  | { ok: false; error: 'invalid-name' | 'duplicate' | 'unknown' | 'keychain' }
+
+export interface SignInNews {
+  progress: SignInProgress | null
+  heldFailure: SignInProgress | null
+}
+
+export interface SignInCommand {
+  binary?: string
+  env: Record<string, string>
+  envThatWouldSignItInAsAnotherAccount: readonly string[]
+  args?: string[]
+}
+
 export interface AccountAddResult {
   ok: boolean
   error?: 'invalid-name' | 'duplicate' | 'invalid-endpoint' | ProbeErrorKind
   account?: AccountView
 }
 
-export interface Settings {
+export interface AppSettings {
   sessionMethods: SessionMethods
   fontFamily: string
   fontSize: number
@@ -335,7 +360,6 @@ export interface Settings {
   sidebarHidden: boolean
   skipPermissions: boolean
   skipPermissionsAgreed: boolean
-  fablePriority: boolean
   accounts: AccountMeta[]
   notifyTurnDone: boolean
   notifyApproval: boolean
@@ -346,32 +370,53 @@ export interface Settings {
   statuslineBuiltin: boolean
   gitAutoFetch: boolean
   gitAutoPull: boolean
-  // PLATFORM§17
-  browserControl: boolean
   agentTools: boolean
+  pluginsOn: Record<string, boolean>
   notesHeight: number
   notesFolded: boolean
   keepAwake: boolean
-  ownerAsleepSince: number | null
   worldClocks: string[]
   onboardingSeen: boolean
   assist: AssistSetting
-  butler: ButlerSetting
   newProjectFolders: Record<string, string>
   hintsSeen: string[]
   hintsOff: boolean
-  discord: DiscordSettings
-  butlerSession: ButlerSession
   gitAccounts: GitAccount[]
   gitPicks: GitRepoPick[]
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
-  todoNotes: Record<string, string>
+  sessionDefaults: Record<string, SessionDefaults>
+  everyWorkspaceInstructions: InstructionsVersion[]
 }
 
-export const ASSIST_JOBS = ['title', 'handover', 'turn', 'docs', 'route'] as const
-export type AssistJobId = (typeof ASSIST_JOBS)[number]
-export type AssistRowId = AssistJobId | 'butler'
+export type Settings = AppSettings & AgentSettingValues & PluginSettingValues
+
+export interface OwnPick {
+  model?: string
+  effort?: CronEffort
+}
+
+export interface SessionDefaults {
+  picks: Partial<Record<BackendId, OwnPick>>
+  rules?: string
+  instructions?: InstructionsVersion[]
+  leavesOutEveryWorkspace?: true
+}
+
+export type SessionDefaultsDraft = Omit<SessionDefaults, 'instructions'> & {
+  instructions: string
+  instructionsOpened: string
+}
+
+export type SessionDefaultsRead =
+  | {
+      ok: true
+      defaults: SessionDefaults
+      familyEfforts: Partial<Record<BackendId, Record<string, CronEffort[]>>>
+    }
+  | { ok: false; error: string }
+
+export type AssistRowId = string
 
 export interface AssistPick {
   backend: BackendId
@@ -384,95 +429,42 @@ export interface AssistSetting {
   rows?: Partial<Record<AssistRowId, AssistPick>>
 }
 
-export interface ButlerSetting {
-  name: string
-  formerNames: string[]
-}
-
-export const DEFAULT_BUTLER_NAME = 'Alfred'
-
-export interface ButlerSession {
-  sessionIds: string[]
-  lastSessionKey?: string
-  knowsTodo?: string[]
-  // CC§3 CODEX§11
-  carried?: { model?: string; effort?: CronEffort }
-}
-
-export interface DiscordChannel {
-  guildId: string
-  channelId: string
-  name: string
-}
-
-export interface DiscordSettings {
-  userId?: string
-  userName?: string
-  channel?: DiscordChannel
-  lastMessageId?: string
-  category?: DiscordChannel
-  oldThreadsArchived?: true
-  rooms?: SessionRoom[]
-}
-
-export interface SessionRoom {
-  threadId: string
-  keys: string[]
-  name: string
-  lastMessageId?: string
-  putDown?: true
-}
-
-export type DiscordPhase =
-  'off' | 'connecting' | 'connected' | 'token' | 'intents' | 'unreachable' | 'elsewhere'
-
-export interface DiscordStatus {
-  phase: DiscordPhase
-  botName?: string
-  applicationId?: string
-  guilds: DiscordGuild[]
-  appOwner?: DiscordUser
-  failing: Record<string, string>
-  candidate?: { name: string; text: string; at: number }
-}
-
-export interface DiscordGuild {
-  id: string
-  name: string
-  ownerId?: string
-}
-
-export interface DiscordUser {
-  id: string
-  name: string
-}
-
-export const DISCORD_OFF: DiscordStatus = { phase: 'off', guilds: [], failing: {} }
-
-export type ConductorSaveResult =
-  { ok: true } | { ok: false; error: string; cannotMakeChannels?: boolean }
+export type { ButlerSession, ButlerSetting } from '@plugins/butler/shared/types'
+export { DEFAULT_BUTLER_NAME } from '@plugins/butler/shared/types'
+export type {
+  ConductorSaveResult,
+  DiscordChannel,
+  DiscordGuild,
+  DiscordPhase,
+  DiscordSettings,
+  DiscordStatus,
+  DiscordUser,
+  SessionRoom
+} from '@plugins/discord/shared/types'
+export { DISCORD_OFF } from '@plugins/discord/shared/types'
 
 export type ConductorOpenResult = { ok: true; tabId: string } | { ok: false; error: string }
 
 export interface PaletteRequest {
   words: string
+  pictures: string[]
   backend: BackendId
   title?: string
   about?: string
   at?: string
 }
 
-export const HINT_IDS = ['workbench', 'approval', 'agent-web', 'worktree', 'github'] as const
-export type HintId = (typeof HINT_IDS)[number]
+export const CORE_HINT_IDS = ['workbench', 'approval', 'agent-web', 'worktree'] as const
+export type HintId = (typeof CORE_HINT_IDS)[number]
 
 export const WORLD_CLOCK_MAX = 3
 
 export const SIDEBAR_MIN = 240
 
-export const DEFAULT_SETTINGS: Settings = {
+export const APP_DEFAULT_SETTINGS: AppSettings = {
   sessionMethods: {
-    defaultBackend: 'claude',
-    enabled: { claude: true, codex: true, muse: true, agy: true }
+    defaultBackend: AGENT_PICKED_ON_FIRST_OPEN,
+    enabled: ofEachAgent(() => true)
   },
   fontFamily:
     '"JetBrainsMono Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", Menlo, Monaco, monospace',
@@ -485,7 +477,6 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarHidden: false,
   skipPermissions: true,
   skipPermissionsAgreed: false,
-  fablePriority: true,
   accounts: [],
   notifyTurnDone: true,
   notifyApproval: true,
@@ -495,29 +486,26 @@ export const DEFAULT_SETTINGS: Settings = {
   statuslineBuiltin: true,
   gitAutoFetch: true,
   gitAutoPull: false,
-  browserControl: true,
   agentTools: true,
+  pluginsOn: {},
   notesHeight: 260,
   notesFolded: false,
   keepAwake: true,
-  ownerAsleepSince: null,
   worldClocks: [],
   onboardingSeen: false,
   assist: {},
-  butler: { name: DEFAULT_BUTLER_NAME, formerNames: [] },
   newProjectFolders: {},
   hintsSeen: [],
   hintsOff: false,
-  discord: {},
-  butlerSession: { sessionIds: [] },
   gitAccounts: [],
   gitPicks: [],
   gitSuggestionsDismissed: [],
   gitMachines: {},
-  todoNotes: {}
+  sessionDefaults: {},
+  everyWorkspaceInstructions: []
 }
 
-export type BackendId = 'claude' | 'codex' | 'muse' | 'agy'
+export type BackendId = AgentId
 export type HostId = 'local' | 'ssh'
 
 export interface UsageRecord extends TokenCounts {
@@ -568,6 +556,7 @@ export interface CreateTabOptions {
   resumeSessionId?: string
   // CC§3
   worktree?: string
+  anyFreeWorktreeName?: boolean
   permission?: LaunchPermission
   model?: string
   effort?: CronEffort
@@ -578,8 +567,10 @@ export interface CreateTabOptions {
   util?: boolean
   ownerTabId?: string
   role?: string
+  ownerText?: string
   ownerWords?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   trustFolder?: boolean
 }
 
@@ -595,6 +586,7 @@ export type CreateTabResult =
       id: string
       sessionId?: string
       cwd: string
+      worktree?: string
     }
   | { ok: false; code: 'invalid-args' }
 
@@ -608,8 +600,16 @@ export interface AdoptableTab {
   asleep?: true
 }
 
+export interface ShellTabBack {
+  id: string
+  ownerTabId: string
+  cwd: string
+  title?: string
+}
+
 export interface TabInventoryReply {
   tabs: AdoptableTab[]
+  shells: ShellTabBack[]
   activeTabBeforeReload: string | null
 }
 
@@ -635,8 +635,11 @@ export type GitNumstatMap = Record<string, { added: number; removed: number }>
 
 export type BaseChoice = 'merge-base' | 'head'
 
+export type GitHead = { branch: string } | { detached: true }
+
 export interface GitChanges {
   base: string | null
+  head: GitHead | null
   status: GitStatusMap
   numstat: GitNumstatMap
   missing: boolean
@@ -702,16 +705,20 @@ export interface ContentHit {
   text: string
 }
 
-export type AttentionKind = 'turn-done' | 'approval' | 'exited'
+export type AttentionKind = 'turn-done' | 'turn-failed' | 'approval' | 'exited'
 
 export interface AttentionSubject {
   title?: string
   sessionId?: string
+  asked?: string
+  questionInFull?: string
+  planInFull?: string
+  error?: string
 }
 
 export type SecretAskShape =
   | { kind: 'sudo'; command: string; prompt: string }
-  | { kind: 'page'; guestId: number; url: string; label: string }
+  | { kind: 'page' | 'tap'; guestId: number; url: string; label: string }
   | { kind: 'url'; signIn: string }
 
 export type SecretAskView = SecretAskShape & { id: string; tabId: string }
@@ -720,25 +727,56 @@ export interface AttentionEvent extends AttentionSubject {
   tabId: string
   kind: AttentionKind
   at: number
-  fyi?: boolean
+  seen?: boolean
   wasAsking?: boolean
   stoppedByRestart?: boolean
+  questionOfANudge?: boolean
+}
+
+export function asksTheOwner(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): boolean {
+  return e.kind === 'approval' || !!e.wasAsking
+}
+
+export function isUnseenNews(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'seen'>): boolean {
+  return !asksTheOwner(e) && !e.seen
+}
+
+export function sessionsAskingTheOwner<E extends AttentionEvent>(pending: readonly E[]): E[] {
+  const asking = new Map<string, E>()
+  for (const e of [...pending].sort((a, b) => a.at - b.at)) {
+    const session = e.sessionId || e.tabId
+    if (asksTheOwner(e) && !asking.has(session)) asking.set(session, e)
+  }
+  return [...asking.values()]
+}
+
+export function isAFinishedTurn(e: Pick<AttentionEvent, 'kind' | 'wasAsking'>): boolean {
+  return e.kind === 'turn-done' && !e.wasAsking
 }
 
 export interface OsOutletsSeenByTests {
   notifications: { title: string; body: string }[]
+  inNotificationCenter: { title: string; body: string }[]
   dockBadge: string
   windowHidden: boolean
 }
 
 export const ATTENTION_REASON: Record<AttentionKind, string> = {
   'turn-done': 'turn done — your move',
+  'turn-failed': 'turn failed',
   approval: 'waiting for your approval',
   exited: 'session exited unexpectedly'
 }
 
-export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'fyi'>): string {
-  return e.fyi ? 'turn done — just letting you know' : ATTENTION_REASON[e.kind]
+export const ASKED_BEFORE_IT_STOPPED_REASON = 'was asking you when it stopped'
+
+export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'error'>): string {
+  if (e.wasAsking) return ASKED_BEFORE_IT_STOPPED_REASON
+  if (e.kind === 'turn-failed') {
+    const why = turnErrorLine(e.error)
+    return why ? `${ATTENTION_REASON['turn-failed']}: ${why}` : ATTENTION_REASON['turn-failed']
+  }
+  return ATTENTION_REASON[e.kind]
 }
 
 export interface FlowStats {
@@ -767,10 +805,12 @@ export interface ListeningPort {
 
 export interface BackgroundItem {
   id: string
-  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate'
+  kind: 'agent' | 'command' | 'server' | 'monitor' | 'teammate' | 'waiter'
   label: string
   state: 'working' | 'waiting' | 'unknown'
   ageMs?: number
+  quietMs?: number
+  stoppable?: boolean
 }
 
 export interface SessionUsage {
@@ -787,13 +827,12 @@ export interface SessionUsage {
   ctxPct?: number
 }
 
-export const PLACEHOLDER_SESSION_TITLE = 'Claude session'
+export const PLACEHOLDER_TITLES = ofEachAgent((id) => `${agentManifest(id).name} session`)
 
-export const PLACEHOLDER_TITLES: Record<BackendId, string> = {
-  claude: PLACEHOLDER_SESSION_TITLE,
-  codex: 'Codex session',
-  muse: 'Muse session',
-  agy: 'Antigravity session'
+const PLACEHOLDER_TITLE_SET = new Set<string>(Object.values(PLACEHOLDER_TITLES))
+
+export function isPlaceholderSessionTitle(title: string | undefined): boolean {
+  return !!title && PLACEHOLDER_TITLE_SET.has(title)
 }
 
 export const PENDING_SESSION_TITLE = 'Starting…'
@@ -815,7 +854,7 @@ export interface BackendSessionInfo {
   // CC§1
   relocated?: boolean
   details?: {
-    codex?: { observation: 'live' | 'degraded' }
+    observation?: 'live' | 'degraded'
   }
   files?: PreviewItem[]
   lastTouched?: string
@@ -824,6 +863,7 @@ export interface BackendSessionInfo {
   lastAction?: string
   account?: string
   pickedAccount?: string
+  pickedAccountKind?: AccountKind
   // CC§2
   scratchpadDir?: string
   alive: boolean
@@ -839,19 +879,23 @@ export interface DocVerdict {
   at: number
 }
 
+export interface WorkspaceClaim {
+  by: string
+  shownAs: string
+}
+
+export interface FolderClaim extends WorkspaceClaim {
+  path: string
+}
+
 export interface SessionInfo extends BackendSessionInfo, SessionSource {
-  butler?: boolean
+  overseer?: boolean
   turnOver?: boolean
   asking?: string
   docVerdicts?: Record<string, DocVerdict>
 }
 
 export const PLAN_READY = 'Plan ready: implement it?'
-
-export interface ClaudeSessionInfo extends BackendSessionInfo {
-  jsonlPath: string | null
-  files: PreviewItem[]
-}
 
 export interface ReleaseNotes {
   version: string
@@ -927,6 +971,12 @@ export type PrChecks =
 
 export type GitStepResult = { ok: true } | { ok: false; reason: string }
 
+export interface GitReadiness {
+  head: GitHead
+  commitable: boolean
+  hasPushRemote: boolean
+}
+
 export interface GithubItem {
   kind: 'issue' | 'pr'
   number: number
@@ -975,11 +1025,18 @@ export interface BrowserPermissionAsk {
   id: string
   origin: string
   permission: string
+  guestId: number
+}
+
+export interface BrowserPageFullscreen {
+  guestId: number
+  on: boolean
 }
 
 export interface BrowserPermissionRefusal {
   origin: string
   permission: string
+  guestId: number
 }
 
 export type BrowserDownloadEvent =
@@ -999,6 +1056,9 @@ export interface BrowserAuthChallenge {
   kind: 'auth'
   origin: string
   realm: string
+  guestId: number
+  overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserJsDialog {
@@ -1009,6 +1069,7 @@ export interface BrowserJsDialog {
   defaultValue: string
   guestId: number
   overlay: boolean
+  onPage: boolean
 }
 
 export interface BrowserStripTarget {
@@ -1070,7 +1131,9 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev'
+export type { ShowCategoryShortcut }
+
+export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
 
 export type WindowCommand =
   'window-devtools' | 'window-zoom-in' | 'window-zoom-out' | 'window-zoom-reset'
@@ -1085,7 +1148,6 @@ export interface TerminalExit {
   exitCode: number
   signal?: number
   unexpected?: true
-  runStarted?: true
   accountIssue?: string
 }
 
@@ -1124,7 +1186,7 @@ export interface ScreenAnswer {
   sizedToPane: boolean
 }
 
-export interface KoloftApi {
+export interface CoreApi {
   isDev: boolean
   domRenderer: boolean
   testMode: boolean
@@ -1156,189 +1218,22 @@ export interface KoloftApi {
     answerScreen(a: ScreenAnswer): void
     logUnexpectedExit(s: UnexpectedExitScreen): void
   }
-  workbench: {
-    get(sessionId: string): Promise<SessionWorkbenchState>
-    setState(sessionId: string, state: SessionWorkbenchState): void
-    setAvailable(available: boolean, terminal: boolean): void
-    setFindAvailable(available: boolean): void
-    setSaveAvailable(available: boolean): void
-    setDirtyTabs(ids: string[]): void
-  }
   tabs: {
     list(): Promise<TabInventoryReply>
     moved(oldTabId: string, newTabId: string): void
     onKilledByMain(cb: (tabId: string) => void): () => void
     onSlept(cb: (tabId: string) => void): () => void
   }
-  sessions: {
-    backends(recheck?: boolean): Promise<BackendAvailability[]>
-    installTool(backend: BackendId): Promise<{ tabId: string; cwd: string } | null>
-    onToolsChanged(cb: () => void): () => void
-    onUpdate(cb: (sessions: SessionInfo[]) => void): () => void
-    onRelocated(cb: (e: { tabId: string; dir: string }) => void): () => void
-    noteActivity(tabId: string): void
-    list(): Promise<SessionInfo[]>
-    resumePlan(sessionId: string): Promise<ResumePlan>
-    resume(req: SessionResumeRequest): Promise<SessionResumeResult>
-    archive(id: string): Promise<boolean>
-    setResident(id: string, on: boolean): void
-    forceClose(id: string): Promise<{ ok: boolean }>
-    // CC§2
-    transcriptExists(sessionId: string): Promise<boolean>
-    noAccountToResume(sessionId: string): Promise<string | null>
-    leftovers(): Promise<Record<string, LeftoverProcess[]>>
-    onLeftovers(cb: (leftovers: Record<string, LeftoverProcess[]>) => void): () => void
-    stopLeftover(sessionId: string, pid: number): Promise<boolean>
-    ports(tabId: string): Promise<ListeningPort[] | null>
-    search(searchId: number, term: string): void
-    onSearchHits(cb: (found: SessionSearchHits) => void): () => void
-  }
-  inbox: {
-    list(): Promise<InboxSnapshot>
-    onChanged(cb: (snapshot: InboxSnapshot) => void): () => void
-    press(cardId: string, actionId: string, answers: InboxAnswers): void
-    confirm(cardId: string): void
-    undo(cardId: string): void
-    retry(cardId: string): void
-    dismiss(cardId: string): void
-    level(cardId: string, level: InboxLevel | null): void
-    top(cardId: string): void
-    clearNotes(): void
-  }
-  secret: {
-    list(): Promise<SecretAskView[]>
-    onAsks(cb: (asks: SecretAskView[]) => void): () => void
-    answer(id: string, value: string): void
-    done(id: string): void
-    decline(id: string): void
-  }
-  attention: {
-    list(): Promise<AttentionEvent[]>
-    activeTab(id: string | null): void
-    onActivateTab(cb: (tabId: string) => void): () => void
-    onChanged(cb: (pending: AttentionEvent[]) => void): () => void
-  }
-  preview: {
-    readText(path: string): Promise<string>
-    openFileDialog(): Promise<string | null>
-    osOpen(path: string): void
-    onOpenRequest(cb: (r: OpenRequest) => void): () => void
-  }
-  browserGuestLimit: number
   sessionScreenAtLoad: ScreenSize | null
   browserTabCap: number
-  browser: {
-    onOpenRequest(cb: (r: BrowserOpenRequest) => void): () => void
-    onDownload(cb: (d: BrowserDownload) => void): () => void
-    onDownloadEvent(cb: (e: BrowserDownloadEvent) => void): () => void
-    cancelDownload(id: string): void
-    retryDownload(id: string): void
-    onPermissionAsk(cb: (a: BrowserPermissionAsk) => void): () => void
-    onPermissionRefused(cb: (r: BrowserPermissionRefusal) => void): () => void
-    onPermissionDrop(cb: (id: string) => void): () => void
-    answerPermission(id: string, granted: boolean): void
-    cancelPermission(id: string): void
-    onAudioState(cb: (s: BrowserAudioState) => void): () => void
-    setMuted(guestId: number, muted: boolean): void
-    copyText(text: string): void
-    onFullscreen(cb: (on: boolean) => void): () => void
-    onBlockedScheme(cb: (url: string) => void): () => void
-    onAuthChallenge(cb: (c: BrowserAuthChallenge) => void): () => void
-    answerAuthChallenge(id: string, answer: BrowserDialogAnswer): void
-    onJsDialog(cb: (d: BrowserJsDialog) => void): () => void
-    answerJsDialog(id: string, answer: BrowserDialogAnswer): void
-    onOverlayOpen(cb: (o: BrowserOverlayOpen) => void): () => void
-    overlayReady(): void
-    setOverlayGuest(guestId: number, on: boolean): void
-    setGuestOwner(guestId: number, ownerTabId: string): void
-    reportStrip(sessionId: string, targets: BrowserStripTarget[]): void
-    reportComposing(on: boolean): void
-    onCdpOp(cb: (op: BrowserCdpOp) => void): () => void
-    answerCdpOp(res: BrowserCdpOpResult): void
-    onCdpAttached(cb: (a: BrowserCdpAttached) => void): () => void
-    onMemoryCritical(cb: (inUse: BrowserPagesInUse) => void): () => void
-    certProceed(url: string): Promise<void>
-    clearData(): Promise<void>
-    openExternal(url: string): void
-    toggleDevTools(guestId: number): void
-    pickElement(guestId: number, sessionTabId: string): Promise<string | null>
-    stopPick(guestId: number): void
-  }
-  extensions: {
-    list(): Promise<ExtensionInfo[]>
-    setEnabled(id: string, enabled: boolean): Promise<void>
-    uninstall(id: string): Promise<void>
-    onChanged(cb: () => void): () => void
-    activeGuest(webContentsId: number, url: string): void
-    openDropped(url: string): void
-    // PLATFORM§15
-    anchorPopup(rect: ExtensionPopupAnchor): Promise<void>
-    dismissPopup(): void
-    onPermissionRequest(cb: (r: ExtensionPermissionRequest) => void): () => void
-    answerPermissionRequest(id: string, granted: boolean): void
-  }
-  fs: {
-    listDir(path: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]>
-    dirExists(path: string): Promise<boolean>
-    search(
-      path: string,
-      query: string,
-      opts?: { showIgnored?: boolean }
-    ): Promise<{ hits: SearchHit[]; truncated: boolean }>
-    gitChanges(root: string, base: BaseChoice): Promise<GitChanges>
-    gitHeadLog(root: string): Promise<string | null>
-    watchDir(root: string): Promise<boolean>
-    unwatchDir(root: string): void
-    onDirChange(cb: DirChangeListener): () => void
-    watchFile(path: string): void
-    unwatchFile(path: string): void
-    // PLATFORM§28
-    onFileChange(cb: (path: string, fp?: EditFingerprint) => void): () => void
-    reveal(path: string): void
-    gitDiff(
-      root: string,
-      base?: string
-    ): Promise<{ text: string; truncated: boolean; notRepo: boolean; toplevel: string | null }>
-    gitFileDiff(
-      path: string,
-      base?: string,
-      untracked?: boolean
-    ): Promise<{ text: string; truncated: boolean }>
-    gitFileDiffFull(
-      path: string,
-      base?: string,
-      untracked?: boolean
-    ): Promise<{ text: string; truncated: boolean }>
-    searchContent(
-      root: string,
-      query: string,
-      opts?: { showIgnored?: boolean }
-    ): Promise<{ hits: ContentHit[]; truncated: boolean }>
-  }
-  // PLATFORM§6
-  edit: {
-    open(path: string): Promise<EditOpenResult>
-    write(
-      path: string,
-      text: string,
-      expect: EditFingerprint,
-      opts?: { force?: boolean; eol?: 'lf' | 'crlf' }
-    ): Promise<EditWriteResult>
-    create(dirPath: string, name: string): Promise<EditCreateResult>
-  }
-  notes: {
-    path(ws: string): Promise<string | null>
-  }
-  github: {
-    info(root: string, force?: boolean): Promise<GithubInfo | null>
-    target(root: string, what: GithubTarget): Promise<string | null>
-    onInfo(cb: (root: string, info: GithubInfo) => void): () => void
-    checks(root: string, pr: number): Promise<PrChecks>
-    failingChecksText(root: string, pr: number): Promise<string | null>
+  git: {
     commit(root: string, message: string): Promise<GitStepResult>
     push(root: string): Promise<GitStepResult>
-    openItems(root: string): Promise<GithubOpenItems>
-    prWorktree(root: string, pr: number, branch: string): Promise<PrWorktreeResult>
+    readiness(root: string): Promise<GitReadiness | null>
+  }
+  os: {
+    open(path: string): void
+    reveal(path: string): void
   }
   workspace: {
     pickFolder(): Promise<string | null>
@@ -1346,8 +1241,7 @@ export interface KoloftApi {
     remove(path: string): Promise<WorkspaceRemoveResult>
     removeConfirmed(path: string): Promise<void>
     move(path: string, before: string | null): Promise<void>
-    worktrees(path: string): Promise<WorktreeInfo[]>
-    historyRows(path: string): Promise<SessionRow[]>
+    historyRows(path: string, opts?: { quiet: boolean }): Promise<SessionRow[]>
     rows(): Promise<WorkspaceRows[]>
     onRows(cb: (rows: WorkspaceRows[]) => void): () => void
     fetchFreshness(path: string): Promise<WorkspaceFreshness | null>
@@ -1358,6 +1252,7 @@ export interface KoloftApi {
   }
   assist: {
     route(id: number, message: string): Promise<SessionRoute | null>
+    nameWorktree(id: number, task: string): Promise<string | null>
     cancel(id: number): void
   }
   settings: {
@@ -1377,23 +1272,14 @@ export interface KoloftApi {
       secret: string,
       endpoint?: { baseUrl: string; model?: string }
     ): Promise<AccountAddResult>
-    remove(name: string, kind: AccountKind): Promise<void>
+    remove(name: string, kind: AccountKind): Promise<boolean>
     toggle(name: string, kind: AccountKind, enabled: boolean): Promise<void>
     probe(): Promise<AccountView[]>
-    // CC§7
-    startLogin(
-      name: string,
-      reauth?: boolean
-    ): Promise<'ok' | 'invalid-name' | 'duplicate' | 'unknown'>
-    cancelLogin(): void
-    // CODEX§15 MUSE§13
-    signIn(kind: SignInFolderKind, name: string, again?: boolean): Promise<SignInResult>
-    signInFailure(): Promise<SignInFailure | null>
-    dismissSignInFailure(): void
-    onSignInFailure(cb: (f: SignInFailure | null) => void): () => void
-    // CODEX§15
-    codexUseReset(name: string): Promise<CodexResetOutcome>
-    onLoginProgress(cb: (p: LoginProgress) => void): () => void
+    act(kind: AccountKind, name: string, action: string): Promise<string>
+    beginSignIn(kind: AccountKind, name: string, again?: boolean): Promise<SignInStart>
+    heldSignInFailure(): Promise<SignInProgress | null>
+    onSignInProgress(cb: (news: SignInNews) => void): () => void
+    endSignIn(kind: AccountKind, name: string): void
     onUpdate(cb: (accounts: AccountView[]) => void): () => void
   }
   gitAccounts: {
@@ -1440,6 +1326,7 @@ export interface KoloftApi {
     onNewSession(cb: () => void): () => void
     onNewWorktreeSession(cb: () => void): () => void
     onCloseTab(cb: () => void): () => void
+    onCloseSession(cb: () => void): () => void
     onFind(cb: () => void): () => void
     onCheckUpdate(cb: () => void): () => void
     onOpenSettings(cb: () => void): () => void
@@ -1458,37 +1345,31 @@ export interface KoloftApi {
     // PLATFORM§20
     onRepair(cb: () => void): () => void
   }
-  cron: {
-    list(): Promise<CronState>
-    save(input: CronSaveInput): Promise<CronSaveResult>
-    delete(jobId: string): Promise<void>
-    setEnabled(jobId: string, on: boolean): Promise<void>
-    runNow(jobId: string): Promise<CronRunNowResult>
-    skills(workspacePath: string, backend: BackendId): Promise<SkillSuggestion[]>
-    // CC§9
-    trusted(workspacePath: string, backend: BackendId): Promise<boolean>
-    onState(cb: (s: CronState) => void): () => void
-    onToast(cb: (text: string) => void): () => void
+  toast: {
+    onShow(cb: (text: string) => void): () => void
   }
   machine: {
     onState(cb: (s: MachineState) => void): () => void
     now(): Promise<MachineState | null>
     free(tabId: string): Promise<boolean>
   }
-  conductors: {
-    bind(channel: DiscordChannel): Promise<ConductorSaveResult>
-    bindNewChannel(): Promise<ConductorSaveResult>
-    unbind(): Promise<void>
-    open(): Promise<ConductorOpenResult>
-    startFresh(): Promise<ConductorOpenResult>
-    fromPalette(request: PaletteRequest): Promise<ConductorOpenResult>
+  palette: {
+    savePicture(dataUrl: string): Promise<string | null>
   }
-  discord: {
-    status(): Promise<DiscordStatus>
-    onStatus(cb: (s: DiscordStatus) => void): () => void
-    pair(isMe: boolean): Promise<void>
-    channels(): Promise<DiscordChannel[]>
-    setUpWithButler(ownerWords?: string): Promise<ConductorOpenResult>
+  writeAsks: {
+    list(): Promise<WriteAskView[]>
+    onAsks(cb: (asks: WriteAskView[]) => void): () => void
+    answer(id: string, allowed: boolean): void
+    dismiss(id: string): void
+  }
+  connectors: {
+    list(): Promise<ConnectorsSnapshot>
+    onUpdate(cb: (snapshot: ConnectorsSnapshot) => void): () => void
+    makeDefault(connectorId: string, accountId: string): Promise<boolean>
+    remove(accountId: string): Promise<{ ok: boolean; problem?: string }>
+    check(): Promise<void>
+    setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
+    workspaceBindings(workspace: string): Promise<Record<string, string>>
   }
 }
 
@@ -1500,12 +1381,7 @@ export type Schedule =
   | { kind: 'after'; n: number; unit: 'minutes' | 'hours' }
 
 export type CronPermission = 'same' | 'acceptEdits' | 'skipAll'
-// CC§9
-export const CRON_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-export type CronEffort = (typeof CRON_EFFORTS)[number]
-export function isCronEffort(v: unknown): v is CronEffort {
-  return (CRON_EFFORTS as readonly unknown[]).includes(v)
-}
+export { CRON_EFFORTS, isCronEffort, type CronEffort } from './efforts'
 
 export interface CronJob {
   id: string
@@ -1513,7 +1389,7 @@ export interface CronJob {
   name: string
   task: string
   schedule: Schedule
-  backend?: BackendId
+  backend?: string
   model?: string
   effort?: CronEffort
   permission: CronPermission
@@ -1538,7 +1414,11 @@ export interface HistoryLine {
   sessionId?: string
   removed?: true
   kept?: string
-  liveState?: 'running' | 'done'
+  liveState?: 'running' | 'done' | 'failed'
+  error?: string
+  letTheNextRunGo?: true
+  sessionsItStartedOpen?: number
+  runsStillWaiting?: number
 }
 
 export interface CronFile {
@@ -1546,7 +1426,7 @@ export interface CronFile {
   jobs: CronJob[]
 }
 
-export type LiveState = 'launching' | 'running' | 'done'
+export type LiveState = 'launching' | 'running' | 'done' | 'failed'
 
 export interface LiveRun {
   jobId: string
@@ -1558,7 +1438,11 @@ export interface LiveRun {
   dueAt: number
   manual?: true
   kept?: string
-  closing?: 'soon' | 'after-background-work'
+  error?: string
+  closing?: 'soon' | 'after-background-work' | 'after-sessions-it-started' | 'after-parked-work'
+  sessionsItStartedOpen?: number
+  waitsOn?: string
+  letTheNextRunGo?: true
   note?: string
 }
 
@@ -1612,12 +1496,12 @@ export interface SessionAuxState {
   browser?: SessionBrowserState
 }
 
-export type WorkbenchTabKind = 'files' | 'web' | 'file' | 'terminal'
+export type WorkbenchTabKind = 'changes' | 'files' | 'web' | 'file' | 'terminal'
 
 export type ArtifactView = 'render' | 'diff' | 'source'
 
 export interface PersistedTab {
-  kind: Exclude<WorkbenchTabKind, 'files' | 'terminal'>
+  kind: Exclude<WorkbenchTabKind, 'changes' | 'files' | 'terminal'>
   title: string
   url?: string
   path?: string
@@ -1730,6 +1614,12 @@ export interface WorkspacePullSummary {
 export type WorkspacePullResult =
   { ok: true; summary: WorkspacePullSummary } | { ok: false; reason: string }
 
+export interface McpServer {
+  name: string
+  backend: BackendId
+  onlyIn?: string
+}
+
 export interface WorkspaceRows {
   workspace: {
     path: string
@@ -1737,19 +1627,13 @@ export interface WorkspaceRows {
     isGit: boolean
     hasHistory: boolean
     freshness?: WorkspaceFreshness
-    github?: WorkspaceGithub
+    plugins?: Readonly<Record<string, unknown>>
     gitAccount?: WorkspaceGitAccount
     gitPickable?: boolean
     remote?: { host: string; path: string; connected: boolean; problem?: string }
-    butler?: true
+    claim?: WorkspaceClaim
   }
   rows: SessionRow[]
-}
-
-export interface WorkspaceGithub {
-  repo: string
-  issues: number
-  prs: number
 }
 
 export interface WorktreeInfo {
@@ -1785,10 +1669,12 @@ export interface SessionResumeRequest {
   rebuild?: { worktreePath: string; branch: string; baseRef: string }
   role?: string
   conductor?: boolean
+  quietTurnEnds?: boolean
   permission?: LaunchPermission
   trustFolder?: boolean
   model?: string
   effort?: CronEffort
+  firstPrompt?: string
 }
 
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'

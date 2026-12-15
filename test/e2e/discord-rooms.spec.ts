@@ -1,24 +1,47 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { installAgy, installCodex, installMuse, seedSettings, type E2EEnv } from './helpers/env'
-import { startSessionIn, terminalText, waitBooted, waitConductorStarted } from './helpers/p1'
+import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import {
+  asLiteralRegex,
+  installAgy,
+  installCodex,
+  seedSettings,
+  trustInAgy,
+  type E2EEnv
+} from './helpers/env'
+import {
+  centerTerm,
+  newSessionInWith,
+  runIn,
+  startSessionIn,
+  terminalText,
+  waitBooted,
+  waitConductorStarted,
+  waitRemoteFakeClaudeStartupTurnsEnded,
+  picksFor,
+  type AgentName
+} from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
+import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import {
   addRemoteWorkspace,
+  agyReady,
   installCodexOnFakeRemote,
   installFakeRemote,
-  installMuseOnMachine,
   installRemoteAgy,
   killFakeRemote,
   machineHome,
+  mirrorProjectsRoot,
+  promptContextsOnTheMachine,
   REMOTE_HOST,
   REMOTE_WS_NAME
 } from './helpers/remote'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
-import { identityOf } from '../../src/shared/sessionBackend'
-import { CLOSED_IN_ROOM, STARTED_OVER_IN_ROOM } from '../../src/main/discord/rooms'
+import { agentSessionId, identityOf } from '../../src/shared/sessionBackend'
+import { CLOSED_IN_ROOM, STARTED_OVER_IN_ROOM } from '../../src/plugins/discord/main/rooms'
+import { NOT_FROM_THE_RELAY } from '../../src/plugins/discord/shared/hookRules'
+import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 
 test.setTimeout(180_000)
 
@@ -26,6 +49,11 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
 const ONE_DAY_MINUTES = 1440
+const AGENT_NAME: Record<BackendId, AgentName> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Antigravity'
+}
 
 function seedButler(env: E2EEnv): void {
   seedSettings(env, {
@@ -74,13 +102,21 @@ async function sessionOf(page: Page, backend: BackendId): Promise<SessionInfo> {
     .poll(
       async () => {
         const all = await page.evaluate(() => window.api.sessions.list())
-        found = all.find((s) => s.alive && !s.butler && s.backendId === backend && s.sessionId)
+        found = all.find((s) => s.alive && !s.overseer && s.backendId === backend && s.sessionId)
         return !!found
       },
       { timeout: STARTS_AND_ANSWERS_MS }
     )
     .toBe(true)
   return found!
+}
+
+async function itsTurnHasEnded(page: Page, sessionId: string): Promise<void> {
+  await expect
+    .poll(async () => (await pendingAttention(page)).some((e) => e.sessionId === sessionId), {
+      timeout: STARTS_AND_ANSWERS_MS
+    })
+    .toBe(true)
 }
 
 async function talkedToInItsRoom(
@@ -90,20 +126,23 @@ async function talkedToInItsRoom(
   workspace: string,
   onTheMachine?: (session: SessionInfo, messageId: string) => Promise<void>
 ): Promise<void> {
-  fake.say(OWNER, `/koloft session new --workspace ${workspace} --backend ${backend} -- warm up`)
+  fake.say(
+    OWNER,
+    `/koloft session new ${picksFor(backend)} --workspace ${workspace} --backend ${backend} -- warm up`
+  )
   const room = await theRoom(fake)
   expect(room.auto_archive_duration).toBe(ONE_DAY_MINUTES)
   await expect
     .poll(() => fake.threadMembers)
     .toContainEqual({ threadId: room.id, userId: OWNER.id })
-  const butler = (await page.evaluate(() => window.api.sessions.list())).find((s) => s.butler)!
+  const butler = (await page.evaluate(() => window.api.sessions.list())).find((s) => s.overseer)!
   await expect
     .poll(() => terminalText(page, butler.tabId), { timeout: STARTS_AND_ANSWERS_MS })
     .toContain(`<#${room.id}>`)
   await expect.poll(() => inRoom(fake, room.id).some((p) => p.includes('where it is'))).toBe(true)
   const session = await sessionOf(page, backend)
   const onTheMachineToo =
-    session.remote?.host === REMOTE_HOST || identityOf(session.sessionId).sourceId === REMOTE_HOST
+    session.remote?.host === REMOTE_HOST || identityOf(session.sessionId)?.sourceId === REMOTE_HOST
   expect(onTheMachineToo).toBe(workspace === REMOTE_WS_NAME)
 
   await expect
@@ -140,13 +179,13 @@ async function withTheButler(
 
 async function withTheButlerAndARemoteWorkspace(
   env: E2EEnv,
-  body: (page: Page, fake: FakeDiscord) => Promise<void>
+  body: (page: Page, fake: FakeDiscord, app: ElectronApplication) => Promise<void>
 ): Promise<void> {
   installFakeRemote(env)
   try {
-    await withTheButler(env, async (page, fake) => {
+    await withTheButler(env, async (page, fake, app) => {
       await addRemoteWorkspace(page, env)
-      await body(page, fake)
+      await body(page, fake, app)
     })
   } finally {
     killFakeRemote(env)
@@ -156,20 +195,12 @@ async function withTheButlerAndARemoteWorkspace(
 const LOCAL: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
   { backend: 'claude', install: () => {} },
   { backend: 'codex', install: installCodex },
-  { backend: 'muse', install: installMuse },
   { backend: 'agy', install: installAgy }
 ]
 
 const REMOTE: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
   { backend: 'claude', install: () => {} },
   { backend: 'codex', install: installCodexOnFakeRemote },
-  {
-    backend: 'muse',
-    install: (env) => {
-      installMuse(env)
-      installMuseOnMachine(env)
-    }
-  },
   {
     backend: 'agy',
     install: (env) => {
@@ -189,7 +220,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     })
 
   for (const { backend, install } of REMOTE)
-    test(`a ${backend} session on another machine gets its room the same way, and what the owner writes there reaches it on that machine and its reply comes back there`, async ({
+    test(`a ${backend} session on another machine gets its room the same way, and what the owner writes there reaches it on that machine, a Claude or Codex one told it is the owner’s words and never that Koloft did not send it, and its reply comes back there`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -201,10 +232,18 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
             expect(fs.readFileSync(`${marks}.discord-ids`, 'utf8')).toContain(
               `koloft-discord-${messageId}`
             )
-          if (backend === 'muse')
-            expect(fs.readFileSync(`${marks}.discord-said`, 'utf8')).toContain(
-              '[Discord] how is the room'
-            )
+          if (backend !== 'agy') {
+            const contexts = (): string[] =>
+              promptContextsOnTheMachine(env, backend, agentSessionId(session.sessionId))
+            await expect
+              .poll(() => contexts().some((c) => c.includes('«how is the room»')))
+              .toBe(true)
+            expect(
+              contexts().filter(
+                (c) => c.includes(NOT_FROM_THE_RELAY) || c.includes(NOT_SENT_BY_KOLOFT)
+              )
+            ).toEqual([])
+          }
         })
       )
     })
@@ -278,23 +317,224 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     })
   })
 
+  for (const { backend, install, remote } of [
+    ...LOCAL.map((kind) => ({ ...kind, remote: false })),
+    ...REMOTE.map((kind) => ({ ...kind, remote: true }))
+  ]) {
+    const startsOver = backend === 'codex' ? '/new' : '/clear'
+    const where = remote ? 'on another machine' : 'at the Mac'
+    const title = `a ${startsOver} in a ${backend} tab ${where} while Discord is turned off still carries the room, after a turn in the new conversation too: once Discord is on again and the session restarts, what the owner writes in the room reaches the new conversation, not the old one`
+    const run = backend === 'codex' ? test.fixme : test
+    run(
+      backend === 'codex'
+        ? `${title} (#2280: a Codex /new leaves the room behind even with Discord on)`
+        : title,
+      async ({ env }) => {
+        install(env)
+        if (!remote && backend === 'agy') trustInAgy(env, env.workspaces.a)
+        const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+        await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(
+          env,
+          async (page, fake, app) => {
+            if (backend === 'claude') await startSessionIn(page, ws, { remote })
+            else await newSessionInWith(page, ws, AGENT_NAME[backend])
+            if (backend === 'agy') {
+              await agyReady(page)
+              await runIn(page, centerTerm(page), 'warm up')
+            }
+            const first = await sessionOf(page, backend)
+            await itsTurnHasEnded(page, first.sessionId)
+            await expect
+              .poll(async () => (await sessionOf(page, backend)).status, {
+                timeout: STARTS_AND_ANSWERS_MS
+              })
+              .toBe('waiting')
+            fake.say(OWNER, `/koloft discord thread open ${first.sessionId}`)
+            const room = await theRoom(fake)
+            await expect
+              .poll(() => inRoom(fake, room.id).some((p) => p.includes('where it is')), {
+                timeout: STARTS_AND_ANSWERS_MS
+              })
+              .toBe(true)
+
+            await page.evaluate(() => window.api.settings.set({ pluginsOn: { discord: false } }))
+            await page.evaluate(({ id, line }) => window.api.terminal.write(id, `${line}\r`), {
+              id: first.tabId,
+              line: startsOver
+            })
+            const turnWhileOff = (): Promise<void> =>
+              page.evaluate(
+                (id) => window.api.terminal.write(id, 'while it was off\r'),
+                first.tabId
+              )
+            const idComesWithTheFirstTurn = backend === 'agy'
+            if (idComesWithTheFirstTurn) await turnWhileOff()
+            await expect
+              .poll(async () => (await sessionOf(page, backend)).sessionId, {
+                timeout: STARTS_AND_ANSWERS_MS
+              })
+              .not.toBe(first.sessionId)
+            const cleared = await sessionOf(page, backend)
+            if (!idComesWithTheFirstTurn) await turnWhileOff()
+            await itsTurnHasEnded(page, cleared.sessionId)
+
+            await page.evaluate(() => window.api.settings.set({ pluginsOn: { discord: true } }))
+            await expect.poll(() => fake.identifies, { timeout: STARTS_AND_ANSWERS_MS }).toBe(2)
+            await app.evaluate(({ Menu }) =>
+              Menu.getApplicationMenu()?.getMenuItemById('restart-session')?.click()
+            )
+            await expect
+              .poll(async () => (await sessionOf(page, backend)).tabId, {
+                timeout: STARTS_AND_ANSWERS_MS
+              })
+              .not.toBe(first.tabId)
+            const restarted = await sessionOf(page, backend)
+            expect(restarted.sessionId).toBe(cleared.sessionId)
+
+            fake.say(OWNER, 'after the switch', { channelId: room.id })
+            await expect
+              .poll(() => inRoom(fake, room.id).some((p) => p.includes('after the switch')), {
+                timeout: STARTS_AND_ANSWERS_MS
+              })
+              .toBe(true)
+            const live = (await page.evaluate(() => window.api.sessions.list())).filter(
+              (s) => s.alive && !s.overseer
+            )
+            expect(live.map((s) => s.sessionId)).toEqual([cleared.sessionId])
+            expect(fake.threads).toHaveLength(1)
+          }
+        )
+      }
+    )
+  }
+
+  for (const { backend, install, remote } of [
+    ...LOCAL.map((kind) => ({ ...kind, remote: false })),
+    ...REMOTE.map((kind) => ({ ...kind, remote: true }))
+  ])
+    test(`what the owner writes in the room of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} reaches it alone while the owner has words half typed in its input box at the Mac: the reply in the room answers the room's words and never holds the half-typed ones`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(300_000)
+      install(env)
+      if (!remote && backend === 'agy') trustInAgy(env, env.workspaces.a)
+      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        if (backend === 'claude') await startSessionIn(page, ws, { remote })
+        else await newSessionInWith(page, ws, AGENT_NAME[backend])
+        if (backend === 'agy') await runIn(page, centerTerm(page), 'warm up')
+        const session = await sessionOf(page, backend)
+        await expect
+          .poll(async () => (await sessionOf(page, backend)).status, {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe('waiting')
+        if (remote && backend === 'claude')
+          await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [
+            session.sessionId
+          ])
+        await page.evaluate((id) => window.api.terminal.write(id, 'half written'), session.tabId)
+        fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
+        const room = await theRoom(fake)
+        await expect
+          .poll(() => inRoom(fake, room.id).some((p) => p.includes('where it is')), {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+
+        fake.say(OWNER, 'sent from the phone', { channelId: room.id })
+        await expect
+          .poll(() => inRoom(fake, room.id).some((p) => p.includes('sent from the phone')), {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+        expect(inRoom(fake, room.id).filter((p) => p.includes('half written'))).toEqual([])
+      })
+    })
+
+  for (const { backend, install, remote } of [
+    ...LOCAL.map((kind) => ({ ...kind, remote: false })),
+    ...REMOTE.map((kind) => ({ ...kind, remote: true }))
+  ])
+    test(`a turn of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} that the owner starts from its room and that stops on an error is told in the room as a failed turn, with the reason`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(300_000)
+      install(env)
+      if (!remote && backend === 'agy') trustInAgy(env, env.workspaces.a)
+      const failing = FAILING_TURN[backend]
+      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        if (backend === 'claude') await startSessionIn(page, ws, { remote })
+        else await newSessionInWith(page, ws, AGENT_NAME[backend])
+        if (backend === 'agy') {
+          await agyReady(page)
+          await runIn(page, centerTerm(page), 'warm up')
+        }
+        const session = await sessionOf(page, backend)
+        if (backend !== 'codex') await itsTurnHasEnded(page, session.sessionId)
+        await expect
+          .poll(async () => (await sessionOf(page, backend)).status, {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe('waiting')
+        if (remote && backend === 'claude')
+          await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [
+            session.sessionId
+          ])
+        fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
+        const room = await theRoom(fake)
+        await expect
+          .poll(() => inRoom(fake, room.id).some((p) => p.includes('where it is')), {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toBe(true)
+
+        holdTheFailingTurn(
+          backend,
+          remote ? machineHome(env) : env.home,
+          failingTurnShowsWorkingMs(remote)
+        )
+        fake.say(OWNER, failing.line, { channelId: room.id })
+        await expect
+          .poll(() => inRoom(fake, room.id).join('\n'), { timeout: STARTS_AND_ANSWERS_MS })
+          .toMatch(new RegExp(`⚠ Turn failed: .*${asLiteralRegex(failing.reason)}`))
+      })
+    })
+
   test('the butler opens the room of a session started at the Mac with koloft discord thread open, and prints its link; a helper in its own folder gets none', async ({
     env
   }) => {
     await withTheButler(env, async (page, fake) => {
       await startSessionIn(page, 'ws-a')
       const session = await sessionOf(page, 'claude')
+      await expect
+        .poll(async () => (await sessionOf(page, 'claude')).status, {
+          timeout: STARTS_AND_ANSWERS_MS
+        })
+        .toBe('waiting')
       fake.say(OWNER, `/koloft discord thread open ${session.sessionId}`)
       const room = await theRoom(fake)
-      const butler = (await page.evaluate(() => window.api.sessions.list())).find((s) => s.butler)!
+      const butler = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.overseer
+      )!
+      const butlerSaid = async (): Promise<string> =>
+        (await terminalText(page, butler.tabId)).replace(/\n/g, '')
       await expect
-        .poll(() => terminalText(page, butler.tabId), { timeout: STARTS_AND_ANSWERS_MS })
-        .toContain(`<#${room.id}>`)
+        .poll(butlerSaid, { timeout: STARTS_AND_ANSWERS_MS })
+        .toContain(
+          `Opened the room of Fake session: project notes: <#${room.id}>. Give the owner that link exactly as written; Discord shows it as a link to the room.`
+        )
+      await expect
+        .poll(() => inRoom(fake, room.id), { timeout: STARTS_AND_ANSWERS_MS })
+        .toContain(
+          '📍 **Fake session: project notes**: where it is\n-# ws-a · Claude\n\nIt finished its turn.\n\nIt last said: “Creating NOTES.md.”'
+        )
       await expect
         .poll(() => fake.threadMembers)
         .toContainEqual({ threadId: room.id, userId: OWNER.id })
 
-      fake.say(OWNER, '/koloft session new --name Tidy -- sort it')
+      fake.say(OWNER, `/koloft session new ${picksFor('claude')} --name Tidy -- sort it`)
       await expect
         .poll(
           async () =>
@@ -306,8 +546,10 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         .toBe(true)
       fake.say(OWNER, '/koloft discord thread open Tidy')
       await expect
-        .poll(() => terminalText(page, butler.tabId), { timeout: STARTS_AND_ANSWERS_MS })
-        .toContain('gets no room')
+        .poll(butlerSaid, { timeout: STARTS_AND_ANSWERS_MS })
+        .toContain(
+          'koloft discord thread open: a helper in your own folder gets no room; its questions already come to your channel.'
+        )
       expect(fake.threads).toHaveLength(1)
     })
   })
@@ -316,7 +558,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     env
   }) => {
     await withTheButler(env, async (page, fake) => {
-      fake.say(OWNER, '/koloft session new --workspace ws-a -- warm up')
+      fake.say(OWNER, `/koloft session new ${picksFor('claude')} --workspace ws-a -- warm up`)
       const room = await theRoom(fake)
       await sessionOf(page, 'claude')
       fake.say(OWNER, 'only for the butler')

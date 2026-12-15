@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 
 // ADR-0040
-const RUNS = 3
-const LEVEL = 'medium'
+const RUNS = 2
+const LEVEL = 'high'
 const MODEL = 'claude-opus-5-5'
-const RUN_TIME_LIMIT_MINUTES = 15
+const RUN_TIME_LIMIT_MINUTES = 25
 const PARENT_SESSION_VARS = [
   'CLAUDECODE',
   'CLAUDE_EFFORT',
@@ -22,6 +22,28 @@ function freshSessionEnv() {
   }
   return env
 }
+
+// CC§20
+const holdsTheFindingsBlock = (text) => text.includes('```json')
+
+// CC§20
+const theModelCallFailed = (text) => text.startsWith('API Error:')
+
+// CC§9
+const AUTO_MODE_SKIPPED_AN_ACTION = '[auto_mode_unchecked]'
+
+// CC§9
+function actionsAutoModeSkipped(result) {
+  const ranToTheEnd = result?.is_error && result.subtype === 'success'
+  const errors = ranToTheEnd && Array.isArray(result.errors) ? result.errors : []
+  return errors.length &&
+    errors.every((e) => String(e).trimEnd().endsWith(AUTO_MODE_SKIPPED_AN_ACTION))
+    ? errors
+    : null
+}
+
+const errorsOf = (result) =>
+  Array.isArray(result?.errors) && result.errors.length ? `${result.errors.join('\n')}\n\n` : ''
 
 // CC§20
 function review(n) {
@@ -56,20 +78,35 @@ function review(n) {
       try {
         result = JSON.parse(stdout.trim().split('\n').at(-1))
       } catch {}
-      if (typeof result?.result === 'string' && !result.is_error) {
-        console.log(`${head}\n\n${result.result}\n`)
-        return resolve(true)
+      const answer = typeof result?.result === 'string' ? result.result : ''
+      const skipped = actionsAutoModeSkipped(result)
+      if ((!result?.is_error || skipped) && holdsTheFindingsBlock(answer)) {
+        const note = skipped ? `\n\nSome of its actions did not run:\n${skipped.join('\n')}` : ''
+        console.log(`${head}${note}\n\n${answer}\n`)
+        return resolve(skipped ? 'with-skipped-actions' : 'whole')
       }
       const why = child.killed
         ? `stopped at the ${RUN_TIME_LIMIT_MINUTES}-minute limit`
-        : `exit ${code ?? signal}`
-      console.log(`${head} failed (${why})\n\n${(result?.result ?? (stderr || stdout)).trim()}\n`)
-      resolve(false)
+        : code !== 0
+          ? `exit ${code ?? signal}`
+          : !result
+            ? 'no result line'
+            : result.is_error
+              ? 'claude reported an error'
+              : theModelCallFailed(answer)
+                ? 'the model API call failed'
+                : 'its answer holds no findings block'
+      console.log(
+        `${head} failed (${why})\n\n${errorsOf(result)}${(answer || stderr || stdout).trim()}\n`
+      )
+      resolve(null)
     })
   })
 }
 
 const finished = await Promise.all(Array.from({ length: RUNS }, (_, i) => review(i + 1)))
 const done = finished.filter(Boolean).length
-console.log(`${done} of ${RUNS} reviews finished.`)
+const thin = finished.filter((r) => r === 'with-skipped-actions').length
+const thinNote = thin ? ` ${thin} of them had actions that did not run.` : ''
+console.log(`${done} of ${RUNS} reviews finished.${thinNote}`)
 if (done < RUNS) process.exitCode = 1

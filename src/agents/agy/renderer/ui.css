@@ -1,0 +1,9 @@
+.wl-blob.agy,
+.wl-agent.agy {
+  --c: #f0609e;
+}
+.acct-badge.agy {
+  color: var(--fg-dim);
+  border-color: var(--line-2);
+  background: var(--bg-3);
+}

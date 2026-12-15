@@ -1,10 +1,26 @@
 import fs from 'fs'
+import { spawnSync } from 'child_process'
+import path from 'path'
 import type { Page, TestInfo } from '@playwright/test'
-import { test, expect, pendingAttention } from './helpers/app'
+import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { centerTerm, oneStillRunning, runIn, startSessionIn, waitBooted } from './helpers/p1'
 
-const SLOW_GREEN_RUN_WORTH_A_DUMP_MS = 20_000
+const SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS = 20_000
 const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
+const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS = 6_000
+const ONLY_WAITS_MS = 2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS
+const OUTLASTS_THE_CASE_MS = 150_000
+
+function pidsStillWritingTheBackgroundCommand(home: string): string {
+  const root = path.join(home, '.claude-tmp')
+  const outputs = fs
+    .readdirSync(root)
+    .map((sid) => path.join(root, sid, 'tasks', 'bash_e2e.output'))
+    .filter((f) => fs.existsSync(f))
+  expect(outputs).not.toHaveLength(0)
+  return spawnSync('lsof', ['-t', ...outputs], { encoding: 'utf8' }).stdout.trim()
+}
 
 interface Step {
   name: string
@@ -77,17 +93,17 @@ async function dumpState(page: Page, steps: Step[], info: TestInfo, home: string
   })
 }
 
-const greenWithRunningMarker = (page: Page) =>
-  oneStillRunning(page.locator('.ws .ws-tab.st-waiting.st-bg-run'))
+const workingLampWithRunningMarker = (page: Page) =>
+  oneStillRunning(page.locator('.ws .ws-tab.st-working.st-bg-run'))
 
-async function expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(
+async function expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(
   page: Page
 ): Promise<void> {
   for (let i = 0; i < 3; i++) {
     await page.waitForTimeout(700)
-    await expect(page.locator('.ws .ws-tab.st-working')).toHaveCount(0)
+    await expect(page.locator('.ws .ws-tab.st-working:not(.st-bg-run)')).toHaveCount(0)
     expect(await pendingAttention(page)).toHaveLength(0)
-    await expect(greenWithRunningMarker(page)).toBeVisible()
+    await expect(workingLampWithRunningMarker(page)).toBeVisible()
   }
 }
 
@@ -100,8 +116,8 @@ async function expectDrainedThenTurnDone(page: Page, timeout: number): Promise<v
     .toMatchObject([{ kind: 'turn-done' }])
 }
 
-test.describe('background work (subagents, shells, CC-reported tasks) after the turn ends: the lamp is breathing green with a ↻ marker, and turn-done waits until it drains', () => {
-  test('background subagent work shows green with ↻, with no turn-done attention, until it drains', async ({
+test.describe('background work (subagents, shells, CC-reported tasks) after the turn ends: the lamp breathes as working with a ↻ marker, and turn-done waits until it drains', () => {
+  test('background subagent work shows the working lamp with ↻, with no turn-done attention, until it drains', async ({
     page,
     env
   }) => {
@@ -116,10 +132,10 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     stamp(steps, 'startup turn rested')
 
     await runIn(page, centerTerm(page), '/bg-work')
-    await expect(greenWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+    await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
     stamp(steps, 'running marker up')
 
-    await expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(page)
+    await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     stamp(steps, 'sampling done')
     try {
@@ -130,12 +146,12 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await dumpState(page, steps, test.info(), env.home)
       throw e
     }
-    if (steps[steps.length - 1].at - steps[0].at > SLOW_GREEN_RUN_WORTH_A_DUMP_MS) {
+    if (steps[steps.length - 1].at - steps[0].at > SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS) {
       await dumpState(page, steps, test.info(), env.home)
     }
   })
 
-  test('a background shell the Stop lists shows green with ↻ while the OS still sees its process, until it drains', async ({
+  test('a background shell the Stop lists shows the working lamp with ↻ while the OS still sees its process, until it drains', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -145,15 +161,63 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
 
     await runIn(page, centerTerm(page), '/bg-shell')
-    await expect(greenWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+    await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
 
-    await expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(page)
+    await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     await expectDrainedThenTurnDone(page, 30_000)
   })
 
+  test('a background command that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it; what the session keeps is parked: the dot rests and the ⏸ card says how long it has been quiet', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
+    const peer = path.join(env.home, 'fake-claude-peer.jsonl')
+    const timesTold = (): number =>
+      fs.existsSync(peer)
+        ? fs.readFileSync(peer, 'utf8').split('These background commands').length - 1
+        : 0
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
+
+      await runIn(page, centerTerm(page), '/bg-shell')
+      await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+      expect(timesTold()).toBe(0)
+
+      await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
+      expect(fs.readFileSync(peer, 'utf8')).toContain('- bash_e2e · npm test')
+      const badge = page.locator('.ws .ws-tab .ws-tab-parked')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText('waiting · npm test · quiet <1m')
+      await expect(card).toContainText('These commands only wait. Stop any you no longer need.')
+      await page.keyboard.press('Escape')
+
+      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      expect(timesTold()).toBe(1)
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
+
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).not.toBe('')
+      await badge.click()
+      await card.getByRole('button', { name: 'Stop npm test' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 15_000 })
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CC§8
-  test('a turn-end whose Stop payload reports its own live background_tasks shows green with ↻ naming the task, with no ack on disk', async ({
+  test('a turn-end whose Stop payload reports its own live background_tasks shows the working lamp with ↻ naming the task, with no ack on disk', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -163,47 +227,74 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
 
     await runIn(page, centerTerm(page), '/bg-reported')
-    await expect(greenWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
-    await greenWithRunningMarker(page).click()
+    await expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout: 15_000 })
+    await workingLampWithRunningMarker(page).click()
     const card = page.locator('.tbu-pop.parked')
     await expect(card).toContainText('Turn done · still running')
     await expect(card).toContainText('agent · subagent · working')
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
 
-    await expectGreenAndRunningThroughTheFixtures5sBackgroundWindow(page)
+    await expectWorkingLampAndRunningThroughTheFixtures5sBackgroundWindow(page)
 
     await expectDrainedThenTurnDone(page, 30_000)
   })
 
   // CC§8
-  test('a Monitor left running is parked: the dot rests, and the row shows a ⏸ badge whose click opens its card, not the row menu', async ({
+  for (const [line, reportedAs] of [
+    ['/bg-monitor', 'a shell, as up to 2.1.328'],
+    ['/bg-monitor 2.1.329', 'a monitor, as since 2.1.329']
+  ]) {
+    test(`a Monitor left running, reported as ${reportedAs}, is parked: the dot rests, the row shows a ⏸ badge whose click opens its card, not the row menu, and the turn that left it leaves no mark`, async ({
+      page
+    }) => {
+      test.setTimeout(120_000)
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
+
+      await runIn(page, centerTerm(page), line)
+      const badge = page.locator('.ws .ws-tab .ws-tab-parked')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      await badge.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText('monitor · tail -f bot.log')
+      await expect(card).toContainText('ctrl+b')
+      await expect(page.locator('.menu')).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(card).toHaveCount(0)
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
+      expect(await pendingAttention(page)).toEqual([])
+    })
+  }
+
+  // CC§8
+  test('a wakeup Claude scheduled for itself (a /loop) is parked as its schedule and prompt, the turn that left it leaves no mark, and the badge goes once a turn-end lists none', async ({
     page
   }) => {
     test.setTimeout(120_000)
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
-
     await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
 
-    await runIn(page, centerTerm(page), '/bg-monitor')
+    await runIn(page, centerTerm(page), '/loop check the build')
     const badge = page.locator('.ws .ws-tab .ws-tab-parked')
     await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
     await badge.click()
     const card = page.locator('.tbu-pop.parked')
-    await expect(card).toContainText('monitor · tail -f bot.log')
-    await expect(card).toContainText('ctrl+b')
-    await expect(page.locator('.menu')).toHaveCount(0)
+    await expect(card).toContainText('monitor · Once (4 15 * * *): /loop check the build')
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
-    await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
-    await expect
-      .poll(() => pendingAttention(page), { timeout: 10_000 })
-      .toMatchObject([{ kind: 'turn-done' }])
+    await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
+    expect(await pendingAttention(page)).toEqual([])
+
+    await runIn(page, centerTerm(page), '/loop-stop')
+    await expect(badge).toHaveCount(0, { timeout: 15_000 })
   })
 
   // CC§8
-  test('a Monitor a plugin started, known only by its event notices, is parked too, so the turn it wakes ends as only news with no Assist asked', async ({
+  test('a Monitor a plugin started, known only by its event notices, is parked too, so the turn that left it ends with no mark and no Assist asked', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -214,8 +305,7 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
 
     await runIn(page, centerTerm(page), '/bg-plugin-monitor')
     await expect(page.locator('.ws .ws-tab .ws-tab-parked')).toHaveText('⏸ 1', { timeout: 15_000 })
-    await expect
-      .poll(() => pendingAttention(page), { timeout: 10_000 })
-      .toMatchObject([{ kind: 'turn-done', fyi: true }])
+    await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
+    expect(await pendingAttention(page)).toEqual([])
   })
 })

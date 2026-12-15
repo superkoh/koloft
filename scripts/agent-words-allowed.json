@@ -1,0 +1,86 @@
+[
+  {
+    "file": "src/core/agent/usage.ts",
+    "text": "claudeCalls?: PackedCalls",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a value Claude Code's code saved on the owner's disk keeps its name; renaming it would make every owner's usage files be read again"
+  },
+  {
+    "file": "src/main/gitCredentialManager.ts",
+    "text": "GCM_BITBUCKET_AUTHMODES: 'oauth',",
+    "namesAnAgent": false,
+    "reason": "Bitbucket's sign-in mode for Git Credential Manager, not an agent's account kind"
+  },
+  {
+    "file": "src/main/index.ts",
+    "text": "fable: 'unknown',",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: every account record saved on the owner's disk carries this field under its old name, and this line writes its default for a sign-in folder account; leaving it out would change what is saved"
+  },
+  {
+    "file": "src/main/layoutMigrate.ts",
+    "text": "if (!isRecord(tab) || tab.kind !== 'claude' || typeof tab.cwd !== 'string') continue",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: 'claude' is the tab kind the first layout file format wrote, when Claude Code was the only agent; reading an old file must match it whichever agents exist today"
+  },
+  {
+    "file": "src/plugins/workbench/main/pageRules.ts",
+    "text": "'Sec-CH-UA': `\"Not;A=Brand\";v=\"8\", \"Chromium\";v=\"${v}\", \"Google Chrome\";v=\"${v}\"`,",
+    "namesAnAgent": false,
+    "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
+  },
+  {
+    "file": "src/preload/guest.ts",
+    "text": "if (!list || list.some((b) => b.brand === 'Google Chrome')) return list",
+    "namesAnAgent": false,
+    "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
+  },
+  {
+    "file": "src/preload/guest.ts",
+    "text": "return chromium ? [...list, { brand: 'Google Chrome', version: chromium.version }] : list",
+    "namesAnAgent": false,
+    "reason": "Google Chrome is the browser brand a web page is told, not an agent's vendor"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "...(typeof a.fableCheckedAt === 'number' && Number.isFinite(a.fableCheckedAt)",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "? { fableCheckedAt: a.fableCheckedAt }",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/'",
+    "namesAnAgent": false,
+    "reason": "the Chrome Web Store's address, not an agent's vendor"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "fable: 'yes' | 'no' | 'unknown'",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "fable: a.fable === 'yes' || a.fable === 'no' ? a.fable : 'unknown',",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/types.ts",
+    "text": "fableCheckedAt?: number",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: a field of the account record saved on the owner's disk keeps its name"
+  },
+  {
+    "file": "src/shared/worktreeName.ts",
+    "text": "export const SESSION_WORKTREES_FOLDER = '.claude/worktrees'",
+    "namesAnAgent": true,
+    "reason": "ADR-0054: every agent's worktrees live in this folder on the owner's disk; the path stays, held in one constant"
+  }
+]

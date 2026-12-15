@@ -1,7 +1,6 @@
 import { execFile } from 'child_process'
 import fs from 'fs'
 import os from 'os'
-import path from 'path'
 import { dirExists, listDir, search, searchContent } from '../fileTree'
 import { watchFile, unwatchFile, watchDir, unwatchDir } from '../fileWatch'
 import { MAX_READ_BYTES, createFile, looksBinary, openForEdit, writeText } from '../fileEdit'
@@ -13,25 +12,16 @@ import {
   gitFileDiff,
   gitFileDiffFull
 } from '../gitStatus'
-import type { GithubLookup } from '../github'
+import type { GithubRepos } from '../githubRepos'
 import { LocalRunner, networkGit } from '../gitFreshness'
-import { GIT_STEP_TIMEOUT_MS, type GitRunResult } from '../gitSteps'
+import { GIT_STEP_TIMEOUT_MS, readHead, type GitRunResult } from '../gitSteps'
+import { coalesce } from '@core/coalesce'
 import { resolveSpawnCwd } from '../projectInfo'
 import { leaveForOS, osOpenFallback } from '../osOpen'
-import { aboveItsTools } from '../agentLift'
-import { claudeArgv } from '../claudeArgs'
-import {
-  acceptClaudeTrust,
-  claudeJsonPath,
-  claudeTrustsFolder,
-  markClaudeOnboarded
-} from '../claudeTrust'
-import { dirExistsSync, worktreeNameAround } from '../resumePlan'
-import { portOffset } from '@shared/worktreeName'
+import { dirExistsSync } from '../resumePlan'
 import { listSkills, type SkillFs } from '../skillList'
-import { AGENT_PROMPT_FILE } from '../agentPlugin'
-import { saidFile, seedHandedOverOwnerWords, writeConductorMarker } from '../hooks'
-import type { ClaudeLaunch, ClaudeLaunchPlan, Host } from './host'
+import type { Host } from './host'
+import type { BackendId } from '@shared/types'
 
 const skillFs: SkillFs = {
   readdir: (p) => fs.readdirSync(p),
@@ -46,7 +36,7 @@ const skillFs: SkillFs = {
   }
 }
 
-const GIT_CALL_TIMEOUT_MS = 5000
+export const GIT_CALL_TIMEOUT_MS = 5000
 export function localGitOut(
   cwd: string,
   args: string[],
@@ -90,76 +80,8 @@ export function localGitRun(cwd: string, args: string[], network = false): Promi
   })
 }
 
-export interface LocalClaudeDeps {
-  hookRegDir(): string
-  agentPlugin(): string | undefined
-  docsPlugin(): string | undefined
-  assistOf(cwd: string, resumeKey?: string): { role: string } | undefined
-  agentHomes(): { codexHome: string; configHome: string }
-}
-
-async function launchClaude(d: LocalClaudeDeps, spec: ClaudeLaunch): Promise<ClaudeLaunchPlan> {
-  const args = claudeArgv(process.env.KOLOFT_CLAUDE_CMD || 'claude', {
-    resumeSessionId: spec.resumeSessionId,
-    worktree: spec.worktree,
-    model: spec.model,
-    effort: spec.effort,
-    permission: spec.permission
-  })
-  if (!args.ok) return args
-  try {
-    markClaudeOnboarded(claudeJsonPath())
-  } catch (err) {
-    console.error('[koloft] could not mark Claude onboarding done', err)
-  }
-  if (spec.trustFolder) trustFolder(spec.cwd ?? spec.root)
-  const cwd = resolveSpawnCwd(spec.cwd ?? spec.root)
-  const launchCommand = `exec ${aboveItsTools(args.argv).join(' ')}`
-  const worktree = spec.worktree ?? worktreeNameAround(cwd)
-  // ADR-0029
-  const assist = d.assistOf(cwd, spec.resumeSessionId)
-  const conductor = !!spec.conductor || !!assist
-  const role = spec.role ?? assist?.role
-  const agentPlugin = d.agentPlugin()
-  return {
-    ok: true,
-    spawnCwd: cwd,
-    cwd,
-    conductor,
-    launchCommand: (tabId) => {
-      const regDir = d.hookRegDir()
-      if (role) writeConductorMarker(regDir, tabId, role)
-      if (spec.ownerWords) seedHandedOverOwnerWords(saidFile(regDir, tabId), spec.ownerWords)
-      return launchCommand
-    },
-    extraEnv: {
-      // CC§9
-      ...(spec.firstPrompt !== undefined || spec.name
-        ? { KOLOFT_FIRST_PROMPT: spec.firstPrompt ?? '', KOLOFT_SESSION_NAME: spec.name ?? '' }
-        : {}),
-      ...(worktree ? { KOLOFT_PORT_OFFSET: String(portOffset(worktree)) } : {}),
-      KOLOFT_DOCS_PLUGIN: d.docsPlugin(),
-      // CC§12
-      CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
-      CLAUDE_CODE_DECSTBM: '1',
-      ...(agentPlugin
-        ? {
-            KOLOFT_AGENT_PLUGIN: agentPlugin,
-            KOLOFT_AGENT_PROMPT: conductor ? undefined : path.join(agentPlugin, AGENT_PROMPT_FILE)
-          }
-        : {})
-    }
-  }
-}
-
-// ADR-0026
-function trustFolder(dir: string): void {
-  if (!fs.existsSync(dir)) return
-  try {
-    acceptClaudeTrust(claudeJsonPath(), dir)
-  } catch (err) {
-    console.error('[koloft] could not record Claude trust for', dir, err)
-  }
+export interface LocalHostDeps {
+  moreSkillFoldersEveryAccountReads(backend: BackendId): readonly string[]
 }
 
 async function readText(p: string): Promise<string> {
@@ -175,11 +97,16 @@ async function readText(p: string): Promise<string> {
   return buf.toString('utf8')
 }
 
-export function localHost(github: GithubLookup, claude: LocalClaudeDeps): Host {
+export function localHost(github: GithubRepos, deps: LocalHostDeps): Host {
   return {
     listDir,
     dirExists,
     dirExistsOrThrow: dirExists,
+    fileExists: (file) =>
+      fs.promises.stat(file).then(
+        (st) => st.isFile(),
+        () => false
+      ),
     makeDir: (dir) =>
       fs.promises.mkdir(dir).then(
         () => true,
@@ -190,12 +117,15 @@ export function localHost(github: GithubLookup, claude: LocalClaudeDeps): Host {
     gitChanges: async (root, choice) => {
       const base = choice === 'head' ? 'HEAD' : await diffBase(root).catch(() => null)
       const arg = base ?? undefined
-      const [status, numstat, exists] = await Promise.all([
+      const [status, numstat, exists, head] = await Promise.all([
         gitStatus(root, arg),
         gitNumstat(root, arg),
-        dirExists(root)
+        dirExists(root),
+        coalesce(['local', 'head', root].join('\0'), () =>
+          readHead((args) => localGitRun(root, args))
+        )
       ])
-      return { base, status, numstat, missing: !exists }
+      return { base, head, status, numstat, missing: !exists }
     },
     gitDiff,
     gitFileDiff,
@@ -214,10 +144,12 @@ export function localHost(github: GithubLookup, claude: LocalClaudeDeps): Host {
       const spawnCwd = resolveSpawnCwd(cwd)
       return { spawnCwd, cwd: spawnCwd }
     },
-    launch: (spec) => launchClaude(claude, spec),
-    trustsFolder: async (dir) => claudeTrustsFolder(claudeJsonPath(), dir),
     listSkills: async (root, backend) =>
-      listSkills(skillFs, backend, { workspace: root, home: os.homedir(), ...claude.agentHomes() }),
+      listSkills(skillFs, backend, {
+        workspace: root,
+        home: os.homedir(),
+        moreInTheHome: deps.moreSkillFoldersEveryAccountReads(backend)
+      }),
     keyed: (p) => p,
     gitOut: localGitOut,
     gitRun: localGitRun,

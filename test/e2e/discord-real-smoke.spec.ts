@@ -3,7 +3,12 @@ import path from 'path'
 import { execFileSync } from 'child_process'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { addCodexAccount, installGhForWorkspaceA, seedSettings, type E2EEnv } from './helpers/env'
+import {
+  addCopyOfCodexLoginThatCannotRefresh,
+  installGhForWorkspaceA,
+  seedSettings,
+  type E2EEnv
+} from './helpers/env'
 import {
   gitCommitAll,
   gitInit,
@@ -11,14 +16,15 @@ import {
   startSessionIn,
   terminalText,
   waitBooted,
-  wsRows
+  wsRows,
+  picksFor
 } from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { BUTLER_OFF_ITS_AGENT_LOG } from '../../src/shared/butlerStart'
 import { ownerSays } from '../../src/shared/agentGuide'
-import { PICK_OR_OWN_WORDS } from '../../src/main/discord/dialog'
+import { PICK_OR_OWN_WORDS } from '../../src/plugins/sessions/main/dialog'
 import { lastCodexTurnPermissions } from './helpers/codexRollout'
 
 function claudeTokenFromKeychain(): string {
@@ -45,7 +51,7 @@ const HAVE_REAL_CODEX =
 const NEEDS_REAL_CLAUDE =
   'set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain)'
 const NEEDS_REAL_CODEX =
-  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied)'
+  'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary) and KOLOFT_SMOKE_CODEX_HOME (a signed-in CODEX_HOME; only its auth.json is copied, its refresh token swapped for a dummy)'
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0
 test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
@@ -104,7 +110,7 @@ function useRealCodex(env: E2EEnv): void {
   fs.symlinkSync(REAL_CODEX, spot)
   const home = path.join(env.home, '.codex')
   fs.mkdirSync(home, { recursive: true })
-  addCodexAccount(env, fs.readFileSync(path.join(SIGNED_IN_CODEX_HOME, 'auth.json'), 'utf8'))
+  addCopyOfCodexLoginThatCannotRefresh(env, path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
   // CODEX§11
   fs.writeFileSync(
     path.join(home, 'config.toml'),
@@ -151,6 +157,15 @@ function ran(fake: FakeDiscord): string[] {
 
 function repliesAfter(fake: FakeDiscord, count: number): string[] {
   return conductorSaid(fake).slice(count)
+}
+
+const WORDS_ONLY_ENGLISH_USES =
+  /\b(the|and|it|its|to|for|you|what|when|now|this|with|after|back|has|i'm|i'll|i've)\b/gi
+const DIFFERENT_ENGLISH_WORDS_THAT_SHOW_ENGLISH = 2
+function readsAsEnglish(text: string): boolean {
+  const prose = text.replace(/`[^`]*`|«[^»]*»|„[^“”]*[“”]|“[^”]*”|"[^"]*"/g, ' ')
+  const words = new Set((prose.match(WORDS_ONLY_ENGLISH_USES) ?? []).map((w) => w.toLowerCase()))
+  return words.size >= DIFFERENT_ENGLISH_WORDS_THAT_SHOW_ENGLISH
 }
 
 interface Rec {
@@ -242,7 +257,7 @@ async function butlerRunsOn(page: Page, backend: BackendId, koloftLogged: string
     .poll(
       async () => {
         butler = (await page.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.butler && s.alive
+          (s) => s.overseer && s.alive
         )
         return !!butler || offItsAgent()
       },
@@ -305,7 +320,9 @@ function answerableMarker(env: E2EEnv, tabId: string): string {
 
 async function liveClaudeTab(page: Page): Promise<{ tabId: string; sessionId: string }> {
   await startSessionIn(page, 'ws-a')
-  return (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive && !s.butler)!
+  return (await page.evaluate(() => window.api.sessions.list())).find(
+    (s) => s.alive && !s.overseer
+  )!
 }
 
 const CLAUDE_INPUT_READY = /^❯/m
@@ -419,7 +436,7 @@ async function startedSession(page: Page): Promise<{ tabId: string; sessionId: s
     .poll(
       async () => {
         found = (await page.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.alive && !s.butler && s.sessionId
+          (s) => s.alive && !s.overseer && s.sessionId
         )
         return !!found
       },
@@ -495,7 +512,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
         .poll(() => conductorSaid(fake).join('\n'), { timeout: A_REAL_MODEL_TURN_MS })
         .toContain('SAVED')
       const conductor = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive && s.butler
+        (s) => s.alive && s.overseer
       )!
       const projects = path.join(env.home, '.claude', 'projects')
       const memory = fs
@@ -557,7 +574,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
         .poll(() => terminalText(page, target.tabId), { timeout: 2 * A_REAL_MODEL_TURN_MS })
         .toMatch(/1\. Red[\s\S]*2\. Green[\s\S]*3\. Blue/)
       const conductor = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive && s.butler
+        (s) => s.alive && s.overseer
       )!
       expect(saidBy(env, target.sessionId, 'user').filter(Boolean)).toHaveLength(1)
       expect(hookQuestionFiles(env, target.tabId)).toEqual([])
@@ -607,7 +624,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     await withConductor(env, fake, async (_app, page) => {
       await closesTheEndedSessionItIsAskedTo(env, fake, page, endedId)
       const conductor = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive && s.butler
+        (s) => s.alive && s.overseer
       )!
       expect(commandsRun(env, conductor.sessionId).join('\n')).toContain('koloft session close')
     })
@@ -622,7 +639,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     await withConductor(env, fake, async (_app, page) => {
       await startSessionIn(page, 'ws-a')
       const target = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive && !s.butler
+        (s) => s.alive && !s.overseer
       )!
 
       fake.say(
@@ -774,7 +791,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     await withConductor(env, fake, async (_app, page, butlerRunsOnItsBackend) => {
       await answersWholeInTheChannel(fake)
       const conductor = async (): Promise<{ tabId: string; sessionId: string } | undefined> =>
-        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive && s.butler)
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.alive && s.overseer)
       const first = (await conductor())!
       const started = lastCodexTurnPermissions(env, first.sessionId)
       expect(started).toEqual({ approval: 'never', sandbox: 'danger-full-access' })
@@ -845,7 +862,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     await withConductor(env, fake, async (_app, page) => {
       await answersWholeInTheChannel(fake)
       const conductor = (await page.evaluate(() => window.api.sessions.list())).find(
-        (s) => s.alive && s.butler
+        (s) => s.alive && s.overseer
       )!
       await typeLine(page, conductor.tabId, '/plan')
       await expect
@@ -873,7 +890,7 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
   const CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S = 40
   for (const conductor of ['claude', 'codex'] as const)
     for (const child of ['claude', 'codex'] as const)
-      test(`a real ${BACKEND_LABEL[child]} session a real ${BACKEND_LABEL[conductor]} conductor started reports back after the conductor’s tab was closed: Koloft opens the conductor again, which gets the report and passes it on to the channel`, async ({
+      test(`a real ${BACKEND_LABEL[child]} session a real ${BACKEND_LABEL[conductor]} conductor started reports back after the conductor’s tab was closed: Koloft opens the conductor again, which gets the report and passes it on to the channel, and its first reply to the owner, who wrote English, is English`, async ({
         env
       }) => {
         const needs = [conductor, child]
@@ -892,16 +909,19 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
         if (needs.includes('claude')) addClaudeAccountToKeychain(env)
         await withConductor(env, fake, async (_app, page, butlerRunsOnItsBackend) => {
           const conductorTab = async (): Promise<string | undefined> =>
-            (await page.evaluate(() => window.api.sessions.list())).find((s) => s.butler && s.alive)
-              ?.tabId
+            (await page.evaluate(() => window.api.sessions.list())).find(
+              (s) => s.overseer && s.alive
+            )?.tabId
           fake.say(
             OWNER,
-            `Start one new ${BACKEND_LABEL[child]} session (koloft session new --backend ${child} --workspace ws-a) in the ws-a workspace whose task is: "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for it, check on it or read it, and do not read secret.txt yourself; it reports back to you on its own. When its report reaches you, tell me exactly what it reported.`
+            `Start one new ${BACKEND_LABEL[child]} session (koloft session new ${picksFor(child)} --backend ${child} --workspace ws-a) in the ws-a workspace whose task is: "First run the shell command perl -e 'sleep ${CHILD_WORKS_WHILE_THE_CONDUCTOR_IS_CLOSED_S}' in the foreground and wait for it to end. Then read the file secret.txt in this folder and report its content back." Then end your turn at once: do not wait for it, check on it or read it, and do not read secret.txt yourself; it reports back to you on its own. When its report reaches you, tell me exactly what it reported.`
           )
           await expect(wsRows(page, 'ws-a')).toHaveCount(1, { timeout: A_REAL_MODEL_TURN_MS })
           await expect
             .poll(() => conductorSaid(fake).length, { timeout: A_REAL_MODEL_TURN_MS })
             .toBeGreaterThan(0)
+          const firstReply = conductorSaid(fake)[0]
+          expect(readsAsEnglish(firstReply), firstReply).toBe(true)
           const closed = (await conductorTab())!
           await page.evaluate((tab) => window.api.terminal.kill(tab), closed)
           await expect.poll(conductorTab).toBeUndefined()

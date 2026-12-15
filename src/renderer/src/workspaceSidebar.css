@@ -216,16 +216,11 @@
 .ws-tab.st-working::before,
 .ob-bar.st-working {
   background: var(--accent);
+  animation: barBreathe 2.4s var(--ease) infinite;
 }
 .ws-tab.st-waiting::before,
 .ob-bar.st-waiting {
   background: var(--good);
-}
-.ws-tab.st-working::before,
-.ws-tab.st-bg-run::before,
-.ob-bar.st-working,
-.ob-bar.st-bg-run {
-  animation: barBreathe 2.4s var(--ease) infinite;
 }
 .ws-tab.st-approval::before,
 .ob-bar.st-approval {
@@ -329,6 +324,10 @@
   border-radius: 50%;
   background: var(--red);
 }
+.ws-tab-unread.just-done {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--fg-faint);
+}
 .ws-tab-parked.ws-unread-count {
   font-weight: 700;
   color: var(--bg-0);
@@ -369,8 +368,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ws-tab.st-approval .ws-tab-act {
+.ws-tab.st-approval .ws-tab-act,
+.ws-tab.asked .ws-tab-act {
   color: var(--amber);
+}
+.ws-tab.failed .ws-tab-act {
+  color: var(--red);
 }
 .session-backend-icon {
   display: inline-flex;

@@ -11,6 +11,7 @@ import {
   scanPortsOnMachine,
   SESSION_PORTS_SH
 } from '../../src/main/sessionPorts'
+import { envOutsideATab } from './helpers/envOutsideATab'
 
 const run = promisify(execFile)
 
@@ -29,7 +30,7 @@ async function serve(tag: string): Promise<{ shellPid: number; port: number }> {
     '/bin/sh',
     ['-c', `KOLOFT_TAB_ID=${tag} "${process.execPath}" -e "$0"; :`, SERVER],
     {
-      env: { ...process.env, KOLOFT_TAB_ID: '' },
+      env: envOutsideATab(),
       detached: true,
       stdio: ['ignore', 'pipe', 'ignore']
     }
@@ -54,7 +55,7 @@ async function portsWithFakes(
   for (const [name, body] of Object.entries(fakes))
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}`, { mode: 0o755 })
   const r = await run('/bin/sh', ['-c', SESSION_PORTS_SH, 'ports', tags, tmuxName], {
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+    env: { ...envOutsideATab(), PATH: `${bin}:${process.env.PATH}` }
   }).catch((e: { stdout: string }) => e)
   const found = parseSessionPorts(r.stdout)
   return found && found.map((p) => p.port)
@@ -98,7 +99,7 @@ describe('a session tab’s listening ports', () => {
     try {
       const tab = `pty-t${randomUUID().slice(0, 8)}-1`
       const server = spawn(process.execPath, ['-e', SERVER], {
-        env: { ...process.env, KOLOFT_TAB_ID: tab },
+        env: { ...envOutsideATab(), KOLOFT_TAB_ID: tab },
         detached: true,
         stdio: ['ignore', 'pipe', 'ignore']
       })
