@@ -138,7 +138,7 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       }
     })
 
-  test('a Claude that dies before it starts keeps a row whose Close ends it for good; a tab the user closes logs nothing', async ({
+  test('a Claude that dies before it starts keeps a row with no Close for good, whose menu puts ⌘W beside Close and whose tip says ⌘W only closes it, and that Close ends it; a tab the user closes logs nothing', async ({
     env
   }) => {
     const app = await launchApp(env)
@@ -158,6 +158,8 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       await expect.poll(() => loggedExits(env)).toHaveLength(1)
       expect(loggedExits(env)[0]).toMatch(/ claude tab \S+ exited with code 1 /)
 
+      await page.mouse.move(0, 0)
+      await expect(kept).toHaveAttribute('title', /⌘W closes it$/)
       await openMenu(page, kept)
       expect(await menuItemTexts(page)).toEqual([
         'Start again⇧⌘R',

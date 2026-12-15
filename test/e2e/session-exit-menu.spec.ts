@@ -116,7 +116,7 @@ test.describe('unexpected-exit sidebar context menu', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const kind of KINDS)
-    test(`${kind.name}: unexpected exit shows the 4-item menu; Start again carries on, and Hand to a new session starts the same backend in the same workspace and clears the exit mark`, async ({
+    test(`${kind.name}: unexpected exit shows the 4-item menu with ⌘W beside Close for good, and a tip saying ⌘W closes it for good; Start again carries on, and Hand to a new session starts the same backend in the same workspace and clears the exit mark`, async ({
       env
     }) => {
       seedSettings(env, { hintsOff: true })
@@ -145,12 +145,14 @@ test.describe('unexpected-exit sidebar context menu', () => {
           .poll(async () => (await page.evaluate(() => window.api.inbox.list())).cards.length)
           .toBe(0)
 
+        await page.mouse.move(0, 0)
+        await expect(row).toHaveAttribute('title', /⌘W closes it for good$/)
         await openMenu(page, row)
         expect(await menuItemTexts(page)).toEqual([
           'Start again⇧⌘R',
           'Hand to a new session',
-          'Close⌘W',
-          'Close for good'
+          'Close',
+          'Close for good⌘W'
         ])
         await page.locator('.menu .mi', { hasText: /^Start again/ }).click()
 
