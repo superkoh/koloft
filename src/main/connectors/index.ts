@@ -35,9 +35,7 @@ export {
   OAUTH_EXCHANGE_TIMED_OUT,
   OAUTH_EXCHANGE_TIMEOUT_MS,
   startOAuthCallbackCapture,
-  type OAuthCaptureResult,
-  type OAuthCaptureRun,
-  type StartOAuthCaptureInput
+  type OAuthCaptureRun
 } from './oauthCallbackCapture'
 export {
   CONNECTOR_VERIFY_TIMEOUT_MS,
@@ -45,12 +43,8 @@ export {
   ConnectorSetupHost,
   type ConnectorSetupHostDeps
 } from './connectorSetupHost'
-export {
-  pickSetupBackend,
-  type PickSetupBackendInput,
-  type PickSetupBackendResult
-} from './pickSetupBackend'
-export { workspaceConnectorsPrompt, type WorkspaceConnectorsPromptDeps } from './workspacePrompt'
+export { pickSetupBackend, type PickSetupBackendResult } from './pickSetupBackend'
+export { workspaceConnectorsPrompt } from './workspacePrompt'
 export {
   TEST_CONNECTOR_ID,
   TEST_CONNECTOR_MANIFEST,

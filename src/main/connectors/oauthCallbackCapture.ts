@@ -6,6 +6,7 @@ import {
   type ConnectorOAuthCaptureSpec,
   type ConnectorSecretSubmitResult
 } from '@core/connector'
+import { escapeHtml } from '@shared/escapeHtml'
 
 export const OAUTH_EXCHANGE_TIMEOUT_MS = 60_000
 export const LONGEST_OAUTH_CALLBACK_WAIT_MS =
@@ -17,15 +18,6 @@ const HTML_HEADERS = {
   'Cache-Control': 'no-store',
   Connection: 'close'
 } as const
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
 
 function htmlPage(title: string, message: string, scrubPath?: string): string {
   const scrub = scrubPath
@@ -64,15 +56,10 @@ function normalizeCallbackPath(raw?: string): string {
   return raw.startsWith('/') ? raw : `/${raw}`
 }
 
-export type OAuthCaptureResult =
-  | { ok: true; accountId: string; label: string; mode: 'add' | 'reconnect' }
-  | { ok: false; error: string }
-
 export interface OAuthCaptureRun {
   callbackUrl: string
   state: string
-  authorizeUrl: string
-  promise: Promise<OAuthCaptureResult>
+  promise: Promise<ConnectorSecretSubmitResult>
   cancel(reason?: string): void
 }
 
@@ -97,15 +84,15 @@ export async function startOAuthCallbackCapture(
   let settled = false
   let handlingCallback = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let resolvePromise!: (result: OAuthCaptureResult) => void
+  let resolvePromise!: (result: ConnectorSecretSubmitResult) => void
 
-  const promise = new Promise<OAuthCaptureResult>((resolve) => {
+  const promise = new Promise<ConnectorSecretSubmitResult>((resolve) => {
     resolvePromise = resolve
   })
 
   const server = http.createServer()
 
-  const finish = (result: OAuthCaptureResult, forceCloseSockets = false): void => {
+  const finish = (result: ConnectorSecretSubmitResult, forceCloseSockets = false): void => {
     if (settled) return
     settled = true
     if (timer) {
@@ -235,22 +222,21 @@ export async function startOAuthCallbackCapture(
   const port = typeof addr === 'object' && addr ? addr.port : 0
   const callbackUrl = `http://127.0.0.1:${port}${callbackPath}`
 
-  let authorizeUrl: string
+  const run: OAuthCaptureRun = {
+    callbackUrl,
+    state,
+    promise,
+    cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' }, true)
+  }
   try {
-    authorizeUrl = await input.spec.authorizeUrl(callbackUrl, state)
+    const authorizeUrl = await input.spec.authorizeUrl(callbackUrl, state)
     await input.openUrl(authorizeUrl, input.spec.openIn ?? 'workbench')
   } catch (error) {
     const message = connectorErrorLine(
       error instanceof Error ? error.message : 'Could not open the authorization page.'
     )
     finish({ ok: false, error: message }, true)
-    return {
-      callbackUrl,
-      state,
-      authorizeUrl: '',
-      promise,
-      cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' }, true)
-    }
+    return run
   }
 
   if (!settled && !handlingCallback) {
@@ -260,11 +246,5 @@ export async function startOAuthCallbackCapture(
     timer.unref?.()
   }
 
-  return {
-    callbackUrl,
-    state,
-    authorizeUrl,
-    promise,
-    cancel: (reason) => finish({ ok: false, error: reason ?? 'Cancelled.' }, true)
-  }
+  return run
 }

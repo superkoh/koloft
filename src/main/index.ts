@@ -960,15 +960,17 @@ const tabsWithAPageWaiting = new Set<string>()
 function asksForASecret(tabId: string): boolean {
   return !!secretAsks?.views().some((a) => a.tabId === tabId)
 }
-function waitsOnTheOwnerNow(tabId: string): boolean {
+function asksThroughKoloft(tabId: string): boolean {
   return (
-    runtime.statusOf(tabId) === 'approval' ||
     asksForASecret(tabId) ||
     !!instructionAsks?.asking(tabId) ||
     !!connectorWriteAsks?.asking(tabId) ||
     !!connectorSetupHost?.keyAskOf(tabId) ||
     tabsWithAPageWaiting.has(tabId)
   )
+}
+function waitsOnTheOwnerNow(tabId: string): boolean {
+  return runtime.statusOf(tabId) === 'approval' || asksThroughKoloft(tabId)
 }
 function followItsAsk(tabId: string): void {
   if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
@@ -1007,11 +1009,7 @@ function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
     askOnScreenOf(tabId)?.what.kind === 'questions' &&
-    !asksForASecret(tabId) &&
-    !instructionAsks?.asking(tabId) &&
-    !connectorWriteAsks?.asking(tabId) &&
-    !connectorSetupHost?.keyAskOf(tabId) &&
-    !tabsWithAPageWaiting.has(tabId)
+    !asksThroughKoloft(tabId)
   )
 }
 function isTheTabTheOwnerPicked(tabId: string): boolean {

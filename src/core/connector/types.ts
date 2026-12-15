@@ -93,7 +93,6 @@ export interface ConnectorSetupMeta {
   completed?: {
     accountId: string
     label: string
-    mode: ConnectorSetupMode
   }
 }
 
@@ -104,7 +103,6 @@ export interface ConnectorPasteAskView {
   connectorName: string
   mode: ConnectorSetupMode
   targetAccountId?: string
-  targetAccountLabel?: string
   title: string
   hint: string
   placeholder: string

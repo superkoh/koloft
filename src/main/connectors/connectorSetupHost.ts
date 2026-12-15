@@ -168,13 +168,6 @@ export class ConnectorSetupHost {
     for (const tabId of [...this.sessions.keys()]) {
       this.forgetTab(tabId)
     }
-    for (const askId of [...this.pasteAsks.keys()]) {
-      this.finishPasteAsk(askId, { saved: false, reason: 'Cancelled.' })
-    }
-    for (const runs of this.activeOAuth.values()) {
-      for (const run of runs) run.cancel('Cancelled.')
-    }
-    this.activeOAuth.clear()
   }
 
   startSetup(input: {
@@ -236,10 +229,7 @@ export class ConnectorSetupHost {
       }
     }
 
-    const title =
-      input.mode === 'reconnect' && targetAccount
-        ? `Reconnect ${targetAccount.label}`
-        : `Connect ${def.name}`
+    const title = connectorPasteModalTitle(def.name, input.mode, targetAccount?.label)
     const firstPrompt = buildConnectorSetupPrompt(def, input.mode, targetAccount)
     const reservedTabId = this.deps.allocateTabId()
     const metaFor = (tabId: string): ConnectorSetupMeta => ({
@@ -274,12 +264,8 @@ export class ConnectorSetupHost {
     label: string,
     payload: string,
     mode: ConnectorSetupMode,
-    tabId: string | undefined,
-    stillValid?: () => boolean
+    tabId: string | undefined
   ): Promise<ConnectorSecretSubmitResult> {
-    if (stillValid && !stillValid()) {
-      return { ok: false, error: 'Setup was cancelled before saving.' }
-    }
     const savedSecret = await this.deps.secrets
       .setSecret(connectorId, accountId, payload)
       .catch(() => false)
@@ -291,7 +277,7 @@ export class ConnectorSetupHost {
       await this.deps.secrets.deleteSecret(connectorId, accountId).catch(() => false)
       return { ok: false, error: 'That account no longer exists.' }
     }
-    this.markSetupCompleted(tabId, accountId, updated.label, mode)
+    this.markSetupCompleted(tabId, accountId, updated.label)
     return { ok: true, accountId, label: updated.label, mode }
   }
 
@@ -354,28 +340,12 @@ export class ConnectorSetupHost {
           error: reconnectIdentityMismatchMessage(label, target.label)
         }
       }
-      return this.saveAndReconnect(
-        def.id,
-        target.id,
-        label,
-        payload,
-        'reconnect',
-        input.tabId,
-        input.stillValid
-      )
+      return this.saveAndReconnect(def.id, target.id, label, payload, 'reconnect', input.tabId)
     }
 
     const existing = this.deps.accounts.findByIdentity(def.id, identityKey)
     if (existing) {
-      return this.saveAndReconnect(
-        def.id,
-        existing.id,
-        label,
-        payload,
-        'add',
-        input.tabId,
-        input.stillValid
-      )
+      return this.saveAndReconnect(def.id, existing.id, label, payload, 'add', input.tabId)
     }
 
     const accountId = this.newId()
@@ -401,20 +371,15 @@ export class ConnectorSetupHost {
       }
     }
     this.deps.onAccountsChanged()
-    this.markSetupCompleted(input.tabId, accountId, label, 'add')
+    this.markSetupCompleted(input.tabId, accountId, label)
     return { ok: true, accountId, label, mode: 'add' }
   }
 
-  private markSetupCompleted(
-    tabId: string | undefined,
-    accountId: string,
-    label: string,
-    mode: ConnectorSetupMode
-  ): void {
+  private markSetupCompleted(tabId: string | undefined, accountId: string, label: string): void {
     if (!tabId) return
     const session = this.sessions.get(tabId)
     if (!session) return
-    session.completed = { accountId, label, mode }
+    session.completed = { accountId, label }
     this.emitSetupSessions()
   }
 
@@ -463,7 +428,6 @@ export class ConnectorSetupHost {
       connectorName: def.name,
       mode: session.mode,
       ...(session.targetAccountId && { targetAccountId: session.targetAccountId }),
-      ...(session.targetAccountLabel && { targetAccountLabel: session.targetAccountLabel }),
       title: connectorPasteModalTitle(
         def.name,
         session.mode,
