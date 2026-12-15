@@ -319,8 +319,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - The app has no `data-testid`s: prefer role/text/stable-class selectors. Workbench,
   Browser and edit-pane selectors are constants — `WORKBENCH` (helpers/workbench.ts),
   `BROWSER` (helpers/browser.ts), `EDIT` (helpers/editPane.ts). Their traps:
-  - The strip shows only the tabs of the category on screen (the rail: Changes, Files,
-    Web pages, Terminal), and Changes has no strip at all: `showCategory(page, …)`
+  - The strip shows only the tabs of the category on screen (the rail: Web pages, Changes,
+    Files, Terminal), and Changes has no strip at all: `showCategory(page, …)`
     before touching a tab, and remember that showing Web or Terminal activates its last
     used tab, or opens one when it has none. The pinned Browse tab sits only in the
     Files strip, so a tab count there is off by one: count `BROWSER.tabOpen` /

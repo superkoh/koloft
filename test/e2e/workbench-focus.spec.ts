@@ -277,7 +277,7 @@ test.describe('Workbench focus ring: the keys belong to whichever island is lit,
     await expect.poll(() => rendererZoomFactor(app), { timeout: 20_000 }).not.toBe(1)
   })
 
-  test('View ▸ Changes, Files, Web Pages and Terminal (⌘1 to ⌘4) show that category from the conversation and carry the caret into it — the page, the shell, or the panel — and open a shut panel on the way', async ({
+  test('View ▸ Web Pages, Changes, Files and Terminal (⌘1 to ⌘4) show that category from the conversation and carry the caret into it — the page, the shell, or the panel — and open a shut panel on the way', async ({
     app,
     page
   }) => {

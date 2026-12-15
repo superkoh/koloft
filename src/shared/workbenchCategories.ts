@@ -1,13 +1,13 @@
 export const WORKBENCH_CATEGORIES = [
+  { command: 'show-web', category: 'web', digit: '1', label: 'Web pages', menuLabel: 'Web Pages' },
   {
     command: 'show-changes',
     category: 'changes',
-    digit: '1',
+    digit: '2',
     label: 'Changes',
     menuLabel: 'Changes'
   },
-  { command: 'show-files', category: 'files', digit: '2', label: 'Files', menuLabel: 'Files' },
-  { command: 'show-web', category: 'web', digit: '3', label: 'Web pages', menuLabel: 'Web Pages' },
+  { command: 'show-files', category: 'files', digit: '3', label: 'Files', menuLabel: 'Files' },
   {
     command: 'show-terminal',
     category: 'terminal',

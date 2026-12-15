@@ -520,13 +520,13 @@ describe('app menu: ⌘W belongs to Close Session… alone', () => {
 
 describe('app menu: the Workbench categories on ⌘1 to ⌘4', () => {
   const categories = [
-    ['show-changes', 'Changes', 'CmdOrCtrl+1'],
-    ['show-files', 'Files', 'CmdOrCtrl+2'],
-    ['show-web', 'Web Pages', 'CmdOrCtrl+3'],
+    ['show-web', 'Web Pages', 'CmdOrCtrl+1'],
+    ['show-changes', 'Changes', 'CmdOrCtrl+2'],
+    ['show-files', 'Files', 'CmdOrCtrl+3'],
     ['show-terminal', 'Terminal', 'CmdOrCtrl+4']
   ]
 
-  it('exposes one View item per category, each on its own digit, and forwards its id when clicked', () => {
+  it('exposes one View item per category, in the rail’s order, each on its own digit, and forwards its id when clicked', () => {
     const seen: string[] = []
     const view = topLevel(
       buildMenu(
@@ -542,6 +542,10 @@ describe('app menu: the Workbench categories on ⌘1 to ⌘4', () => {
       item!.click!()
     }
     expect(seen).toEqual(categories.map(([id]) => id))
+    const ids = new Set(categories.map(([id]) => id))
+    expect(view.filter((i) => i.id && ids.has(i.id)).map((i) => i.id)).toEqual(
+      categories.map(([id]) => id)
+    )
   })
 
   it('greys out Terminal with New Terminal Tab, for a tab that can run no shell', () => {
