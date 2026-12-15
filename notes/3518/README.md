@@ -12,8 +12,9 @@ tab's `.status.jsonl` and when each transcript line reached disk.
 ```
 0 ms      SessionStart hook writes its line      <- Koloft binds after it has read this
 +15-80    the prompt line's own timestamp
-+190-310  the prompt line reaches disk           <- bind later than this: prompt counted as old history
-+860-7700 the first reply line reaches disk      <- bind later than this: the whole turn is silent
++190-310  the prompt line reaches disk           <- bind later than this: the first turn is never announced
++870-7600 the Stop hook writes its line
++860-7700 the first reply line reaches disk (in 21 of 22 runs 53-104 ms after the Stop line)
 ```
 
 - Koloft binds the tab when it reads that SessionStart line. Whether the first turn counts as
@@ -21,15 +22,19 @@ tab's `.status.jsonl` and when each transcript line reached disk.
 - The prompt line never reached disk before the hook line: 0 of 22 runs, on the Mac and in a
   Linux container, idle or with the CPU fully loaded.
 - If Koloft reads the hook line more than about 190 ms late, the prompt line is already on
-  disk, stamped before the bind, and is ended silently as history. The reply comes later and is
-  still announced, as a turn of its own with nobody's words in it (`said: []`); see
-  `turn-ended-probe.test.ts`.
-- If Koloft is more than about 0.9-7.7 s late, the reply is on disk too and the whole first
-  turn is never announced. That is the case the e2e test hit with the fake claude.
-- How late Koloft is: its own `main-stalls.log` on the owner's Mac, kept for 32 days, records
-  108 main-thread stalls of 200 ms or more, 27 of 1 s or more and 19 of 2 s or more. A stall
-  only matters when it falls in the first fraction of a second after a launch, so this is
-  rare, but it does happen in real use.
+  disk, stamped before the bind, and is ended silently as history. Its Stop then finds no open
+  turn, and the reply that lands after the Stop opens a turn no Stop ever ends, so nothing of
+  the first turn is announced and the row stays waiting (`turn-ended-probe.test.ts`, run
+  against the tracker in the order measured here: bind, prompt, Stop, reply 80 ms later).
+  With nothing on disk at bind the same run announces the prompt and the reply.
+- How late Koloft is: its own `main-stalls.log` on a working Mac, kept for 32 days, records
+  105 main-thread stalls of 200 ms or more, 24 of 1 s or more and 16 of 2 s or more (3 gaps
+  over 60 s, the Mac asleep, left out). A stall only matters when it falls in the first
+  fraction of a second after a launch, so this is rare (inferred, not counted), but it can
+  happen in real use. Two other ways to read the hook line late were not probed: `fs.watch`
+  missing the change (then the 1 s poll finds it) and a drain skipped because the tab is not
+  registered yet. Koloft's own hook-to-bind time inside a running app was not measured (it
+  logs no bind time).
 
 ## Mac (local tab)
 
@@ -70,8 +75,8 @@ Linux arm64 build of the same version, in the e2e lab's sshd image, same script
 
 Claude orders things the same way there. A remote tab reads the hook line through the
 mirror, polled every 2 s, so it is nearly always later than these windows. A fresh remote
-session already never counts its lines as history, so the result changes nothing for remote
-tabs either way.
+session already never counts its lines as history (#3382), so the result changes nothing for
+remote tabs either way.
 
 ## Files
 
@@ -80,7 +85,7 @@ tabs either way.
   processes for the run.
 - `run-in-docker.py`: the same probe in a container, with a Linux build of the CLI.
 - `summarize.py`: the tables above, and `--stalls=<main-stalls.log>` counts Koloft's stalls.
-- `turn-ended-probe.test.ts`: copy it into `test/unit/` and run it with vitest. With only the
-  prompt line on disk at bind, `turn-ended` fires with `said: []` and the reply; with both
-  lines on disk, nothing fires.
+- `turn-ended-probe.test.ts`: copy it into `test/unit/` and run it with vitest. Nothing on
+  disk at bind: `turn-ended` carries the prompt and the reply. The prompt on disk at bind, or
+  the prompt and the reply: no `turn-ended` at all, the row reads waiting.
 - `results/`: one JSON line per run.

@@ -2,6 +2,8 @@ import json
 import re
 import sys
 
+SLEEP_GAP_MS = 60000
+
 
 def rows(path):
     with open(path) as f:
@@ -43,9 +45,10 @@ def main():
                 if hit:
                     gaps.append(int(hit.group(1)))
         if gaps:
-            gaps.sort()
+            asleep = [g for g in gaps if g > SLEEP_GAP_MS]
+            gaps = sorted(g for g in gaps if g <= SLEEP_GAP_MS)
             over = lambda n: sum(1 for g in gaps if g >= n)
-            print(f'- Koloft main-thread stalls logged: {len(gaps)}; >=200 ms: {over(200)}; >=500 ms: {over(500)}; >=1000 ms: {over(1000)}; >=2000 ms: {over(2000)}; longest {gaps[-1]} ms')
+            print(f'- Koloft main-thread stalls logged: {len(gaps)} (left out {len(asleep)} gaps over {SLEEP_GAP_MS // 1000} s, the Mac asleep); >=200 ms: {over(200)}; >=500 ms: {over(500)}; >=1000 ms: {over(1000)}; >=2000 ms: {over(2000)}; longest {gaps[-1]} ms')
 
 
 if __name__ == '__main__':
