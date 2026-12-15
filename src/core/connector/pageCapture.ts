@@ -13,7 +13,6 @@ export type PageCaptureOutcome<R> =
   | { status: 'no-secret' }
   | { status: 'captured'; result: R }
 
-// PLATFORM§39
 export async function captureSecretFromPage<R>(
   pages: readonly GuestPage[],
   attached: boolean,
@@ -24,22 +23,14 @@ export async function captureSecretFromPage<R>(
   if (attached) return { status: 'attached' }
   const page = pages.find((p) => urlPattern.test(p.url()))
   if (!page) return { status: 'no-page' }
-  let raw: unknown = ''
-  try {
-    raw = await page.run(script).catch(() => '')
-    if (typeof raw !== 'string' || !raw.trim()) {
-      return { status: 'no-secret' }
-    }
-    const result = await save(raw)
-    return { status: 'captured', result }
-  } finally {
-    await page.reload().catch(() => undefined)
-  }
+  const raw = await page.run(script).catch(() => '')
+  await page.reload().catch(() => undefined)
+  if (typeof raw !== 'string' || !raw.trim()) return { status: 'no-secret' }
+  return { status: 'captured', result: await save(raw) }
 }
 
 export type PageReloadOutcome = 'attached' | 'no-page' | 'reloaded'
 
-// PLATFORM§39
 export async function reloadMatchingPages(
   pages: readonly GuestPage[],
   attached: boolean,

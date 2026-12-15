@@ -9,12 +9,15 @@ import {
 } from '@core/command'
 import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
+  CONNECTOR_SECRET_TOO_LARGE,
   CONNECTOR_SETUP_ONLY_REFUSAL,
   NO_AI_ACCOUNT_SETUP_MESSAGE,
   PAGE_CAPTURE_STILL_ATTACHED,
   buildConnectorSetupPrompt,
   captureSecretFromPage,
+  connectorErrorLine,
   connectorPasteModalTitle,
+  connectorSecretTooLarge,
   reconnectIdentityMismatchMessage,
   reloadMatchingPages,
   type ConnectorAccountMeta,
@@ -30,19 +33,12 @@ import type { BackendId } from '@shared/types'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
 import type { ConnectorSecretStore } from './connectorSecretStore'
-import {
-  DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
-  startOAuthCallbackCapture,
-  type OAuthCaptureRun
-} from './oauthCallbackCapture'
+import { startOAuthCallbackCapture, type OAuthCaptureRun } from './oauthCallbackCapture'
+import type { PickSetupBackendResult } from './pickSetupBackend'
 
 const CALLER_CHECK_MS = 2_000
 const SETUP_USAGE =
   'koloft: usage: koloft connector-setup status | capture | reload | oauth | ask-paste | done'
-
-export type PickSetupBackendResult =
-  | { ok: true; backend: BackendId }
-  | { ok: false; code: 'no-ai-account' | 'unavailable'; error: string }
 
 export interface ConnectorSetupHostDeps {
   registry: ConnectorRegistry
@@ -53,9 +49,9 @@ export interface ConnectorSetupHostDeps {
   onSetupSessionsChanged(sessions: ConnectorSetupMeta[]): void
   onPasteAsksChanged(asks: ConnectorPasteAskView[]): void
   pickBackend(): Promise<PickSetupBackendResult>
-  allocateTabId?: () => string
+  allocateTabId(): string
   launchSetupTab(input: {
-    tabId?: string
+    tabId: string
     backend: BackendId
     title: string
     firstPrompt: string
@@ -65,7 +61,7 @@ export interface ConnectorSetupHostDeps {
   openWorkbenchUrl(tabId: string, url: string): Promise<void> | void
   openExternalUrl(url: string): Promise<void> | void
   pasteWaitMs?: () => number
-  oauthTimeoutMs?: () => number
+  oauthTimeoutMs?: () => number | undefined
   newId?: () => string
 }
 
@@ -131,19 +127,35 @@ export class ConnectorSetupHost {
     pending.resolve(outcome)
   }
 
-  forgetTab(tabId: string): void {
-    const hadSession = this.sessions.delete(tabId)
+  private stopWaitingIn(tabId: string, reason: string): void {
     for (const [askId, pending] of [...this.pasteAsks.entries()]) {
-      if (pending.view.tabId === tabId) {
-        this.finishPasteAsk(askId, { saved: false, reason: 'Setup tab closed.' })
-      }
+      if (pending.view.tabId === tabId) this.finishPasteAsk(askId, { saved: false, reason })
     }
     const runs = this.activeOAuth.get(tabId)
     if (runs) {
       this.activeOAuth.delete(tabId)
-      for (const run of runs) run.cancel('Setup tab closed.')
+      for (const run of runs) run.cancel(reason)
     }
+  }
+
+  forgetTab(tabId: string): void {
+    const hadSession = this.sessions.delete(tabId)
+    this.stopWaitingIn(tabId, 'Setup tab closed.')
     if (hadSession) this.emitSetupSessions()
+  }
+
+  tabEnded(tabId: string, tabGoesOn: boolean): void {
+    if (tabGoesOn) this.stopWaitingIn(tabId, 'Setup session restarted.')
+    else this.forgetTab(tabId)
+  }
+
+  tabMoved(oldTabId: string, newTabId: string): void {
+    const session = this.sessions.get(oldTabId)
+    if (!session || oldTabId === newTabId) return
+    this.stopWaitingIn(oldTabId, 'Setup session restarted.')
+    this.sessions.delete(oldTabId)
+    this.sessions.set(newTabId, { ...session, tabId: newTabId })
+    this.emitSetupSessions()
   }
 
   dispose(): void {
@@ -198,7 +210,7 @@ export class ConnectorSetupHost {
         ? `Reconnect ${targetAccount.label}`
         : `Connect ${def.name}`
     const firstPrompt = buildConnectorSetupPrompt(def, input.mode, targetAccount)
-    const preallocatedTabId = this.deps.allocateTabId?.()
+    const reservedTabId = this.deps.allocateTabId()
     const metaFor = (tabId: string): ConnectorSetupMeta => ({
       tabId,
       connectorId: def.id,
@@ -210,42 +222,18 @@ export class ConnectorSetupHost {
       })
     })
 
-    if (preallocatedTabId) {
-      this.sessions.set(preallocatedTabId, metaFor(preallocatedTabId))
-      this.emitSetupSessions()
-    }
+    this.sessions.set(reservedTabId, metaFor(reservedTabId))
+    this.emitSetupSessions()
 
-    let tabId: string | null = null
-    try {
-      tabId = await this.deps.launchSetupTab({
-        ...(preallocatedTabId && { tabId: preallocatedTabId }),
-        backend: picked.backend,
-        title,
-        firstPrompt
-      })
-    } catch {
-      tabId = null
-    }
+    const tabId = await this.deps
+      .launchSetupTab({ tabId: reservedTabId, backend: picked.backend, title, firstPrompt })
+      .catch(() => null)
 
     if (!tabId) {
-      if (preallocatedTabId && this.sessions.delete(preallocatedTabId)) {
-        this.emitSetupSessions()
-      }
-      return {
-        ok: false,
-        code: 'failed',
-        error: 'Koloft could not start a setup session.'
-      }
+      if (this.sessions.delete(reservedTabId)) this.emitSetupSessions()
+      return { ok: false, code: 'failed', error: 'Koloft could not start a setup session.' }
     }
-
-    if (preallocatedTabId && tabId !== preallocatedTabId) {
-      this.sessions.delete(preallocatedTabId)
-      this.sessions.set(tabId, metaFor(tabId))
-      this.emitSetupSessions()
-    } else if (!preallocatedTabId) {
-      this.sessions.set(tabId, metaFor(tabId))
-      this.emitSetupSessions()
-    }
+    this.tabMoved(reservedTabId, tabId)
     return { ok: true, tabId }
   }
 
@@ -288,6 +276,9 @@ export class ConnectorSetupHost {
     if (!def || !def.setup) {
       return { ok: false, error: `Connector "${input.connectorId}" does not support key setup.` }
     }
+    if (connectorSecretTooLarge(input.rawSecret)) {
+      return { ok: false, error: CONNECTOR_SECRET_TOO_LARGE }
+    }
     const rawSecret = input.rawSecret.trim()
     if (!rawSecret) {
       return { ok: false, error: 'Please paste a key or select a credentials file.' }
@@ -300,7 +291,7 @@ export class ConnectorSetupHost {
       return { ok: false, error: `Could not verify this ${def.name} credential.` }
     }
     if (!verified.ok) {
-      return { ok: false, error: verified.error }
+      return { ok: false, error: connectorErrorLine(verified.error) }
     }
     if (input.stillValid && !input.stillValid()) {
       return { ok: false, error: 'Setup was cancelled before saving.' }
@@ -385,15 +376,6 @@ export class ConnectorSetupHost {
     if (!session) return
     session.completed = { accountId, label, mode }
     this.emitSetupSessions()
-  }
-
-  submitDirectSecret(input: {
-    connectorId: string
-    mode: ConnectorSetupMode
-    targetAccountId?: string
-    rawSecret: string
-  }): Promise<ConnectorSecretSubmitResult> {
-    return this.completeSecretCapture(input)
   }
 
   async submitPasteAsk(askId: string, rawSecret: string): Promise<ConnectorSecretSubmitResult> {
@@ -559,8 +541,7 @@ export class ConnectorSetupHost {
     }
     const run = await startOAuthCallbackCapture({
       spec,
-      timeoutMs:
-        this.deps.oauthTimeoutMs?.() ?? spec.timeoutMs ?? DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
+      timeoutMs: this.deps.oauthTimeoutMs?.(),
       openUrl: (url, target) =>
         target === 'browser'
           ? this.deps.openExternalUrl(url)

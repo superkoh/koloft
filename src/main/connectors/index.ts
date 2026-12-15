@@ -32,16 +32,19 @@ export {
 export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
 export {
   DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
+  OAUTH_EXCHANGE_TIMED_OUT,
+  OAUTH_EXCHANGE_TIMEOUT_MS,
   startOAuthCallbackCapture,
   type OAuthCaptureResult,
   type OAuthCaptureRun,
   type StartOAuthCaptureInput
 } from './oauthCallbackCapture'
+export { ConnectorSetupHost, type ConnectorSetupHostDeps } from './connectorSetupHost'
 export {
-  ConnectorSetupHost,
-  type ConnectorSetupHostDeps,
+  pickSetupBackend,
+  type PickSetupBackendInput,
   type PickSetupBackendResult
-} from './connectorSetupHost'
+} from './pickSetupBackend'
 export { workspaceConnectorsPrompt, type WorkspaceConnectorsPromptDeps } from './workspacePrompt'
 export {
   TEST_CONNECTOR_ID,

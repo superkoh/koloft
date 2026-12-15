@@ -119,7 +119,6 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
-  NO_AI_ACCOUNT_SETUP_MESSAGE,
   type ConnectorSetupMode
 } from '@core/connector'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
@@ -133,13 +132,13 @@ import {
   ConnectorRegistry,
   ConnectorSecretStore,
   ConnectorSetupHost,
-  DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
   TEST_CONNECTOR_ID,
   TEST_CONNECTOR_VERB,
   WriteAsks,
   createTestConnectorDefinition,
   runtimePluginsWithTestConnector,
   testConnectorEnabled,
+  pickSetupBackend,
   workspaceConnectorsPrompt,
   type PickSetupBackendResult
 } from './connectors'
@@ -2855,7 +2854,7 @@ app.whenReady().then(() => {
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     connectorWriteAsks?.forget(e.id)
-    connectorSetupHost?.forgetTab(e.id)
+    connectorSetupHost?.tabEnded(e.id, restarting || asleep)
     tabLifecycle.emit('exit', exit)
     if (!restarting) {
       earlierTabIds.delete(e.id)
@@ -3253,33 +3252,16 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
-  const pickSetupBackend = async (): Promise<PickSetupBackendResult> => {
-    const availability = await installedBackends()
-    const byId = new Map(availability.map((a) => [a.id, a]))
-    const missingCliOf = (backend: BackendId): string | null => {
-      const entry = byId.get(backend)
-      if (!entry || entry.available) return null
-      return entry.reason ?? `${BACKEND_LABEL[backend]} is not installed on this Mac.`
-    }
+  const pickBackendForSetup = async (): Promise<PickSetupBackendResult> => {
     const methods = loadSettings().sessionMethods
-    const available = new Set(
-      SESSION_BACKENDS.filter(
-        (b) => !turnedOffNow(b) && !sessionBackends.noUsableAccount(b) && !missingCliOf(b)
-      )
-    )
-    if (available.size > 0) {
-      return { ok: true, backend: effectiveBackend(methods, available) }
-    }
-    const enabledInstalled = SESSION_BACKENDS.filter((b) => !turnedOffNow(b) && !missingCliOf(b))
-    if (enabledInstalled.length > 0) {
-      return { ok: false, code: 'no-ai-account', error: NO_AI_ACCOUNT_SETUP_MESSAGE }
-    }
-    const fallback = effectiveBackend(methods, new Set(SESSION_BACKENDS))
-    const off = turnedOffNow(fallback)
-    if (off) return { ok: false, code: 'unavailable', error: off }
-    const missingCli = missingCliOf(fallback)
-    if (missingCli) return { ok: false, code: 'unavailable', error: missingCli }
-    return { ok: false, code: 'unavailable', error: 'No AI assistant is available on this Mac.' }
+    return pickSetupBackend({
+      backends: SESSION_BACKENDS,
+      installed: await installedBackends(),
+      turnedOff: turnedOffNow,
+      noUsableAccount: (b) => sessionBackends.noUsableAccount(b),
+      notInstalledLine: (b) => `${BACKEND_LABEL[b]} is not installed on this Mac.`,
+      pick: (usable) => effectiveBackend(methods, usable)
+    })
   }
   const setupInbox = connectorInbox
   connectorSetupHost = new ConnectorSetupHost({
@@ -3290,14 +3272,14 @@ app.whenReady().then(() => {
     onAccountsChanged: () => setupInbox.notifyChanged(),
     onSetupSessionsChanged: (sessions) => sendToRenderer(CH.connectors.setupSessions, sessions),
     onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
-    pickBackend: pickSetupBackend,
+    pickBackend: pickBackendForSetup,
     allocateTabId: () => ptyMgr.nextId(),
-    launchSetupTab: async ({ tabId: allocatedId, backend, title, firstPrompt }) => {
-      const cwd = path.join(userData, 'connector-setup')
+    launchSetupTab: async ({ tabId: reservedTabId, backend, title, firstPrompt }) => {
+      const cwd = path.join(userData, 'conductors', 'connector-setup')
       fs.mkdirSync(cwd, { recursive: true })
       const tabId = await launchQuietTab(
         {
-          ...(allocatedId && { tabId: allocatedId }),
+          tabId: reservedTabId,
           kind: backend,
           cwd,
           name: title,
@@ -3321,8 +3303,7 @@ app.whenReady().then(() => {
     },
     openExternalUrl: (url) => openUrlExternally(url),
     pasteWaitMs: () => cronTestMs('KOLOFT_CONNECTOR_PASTE_ASK_MS', CONNECTOR_PASTE_ASK_WAIT_MS),
-    oauthTimeoutMs: () =>
-      cronTestMs('KOLOFT_CONNECTOR_OAUTH_TIMEOUT_MS', DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS)
+    oauthTimeoutMs: () => cronTestMs('KOLOFT_CONNECTOR_OAUTH_TIMEOUT_MS', 0) || undefined
   })
   commands.register({ [CONNECTOR_SETUP_VERB]: connectorSetupHost.createVerb() })
   const link = buildDiscordLink({
@@ -5106,6 +5087,7 @@ function registerIpc(): void {
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
     connectorWriteAsks?.rehome(oldTabId, newTabId)
+    connectorSetupHost?.tabMoved(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
       carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
@@ -5333,7 +5315,7 @@ function registerIpc(): void {
     if (!isText(r.connectorId) || !isSetupMode(r.mode) || typeof r.rawSecret !== 'string') {
       return { ok: false, error: 'Invalid credential submission.' }
     }
-    return connectorSetupHost.submitDirectSecret({
+    return connectorSetupHost.completeSecretCapture({
       connectorId: r.connectorId,
       mode: r.mode,
       ...(isText(r.targetAccountId) && { targetAccountId: r.targetAccountId }),

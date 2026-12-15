@@ -128,7 +128,6 @@ export interface ConnectorServiceView {
   mandatory: boolean
   needs: readonly string[]
   supportsGuidedSetup: boolean
-  supportsPaste: boolean
   paste?: ConnectorPasteViewSpec
   accounts: ConnectorAccountView[]
 }

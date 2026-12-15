@@ -1,14 +1,126 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { seedSettings, type E2EEnv } from './helpers/env'
+import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { fakeCodexLog } from './helpers/codex'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
-import { startSessionIn, terminalText, waitBooted, wsRows } from './helpers/p1'
+import {
+  centerTerm,
+  newSessionInWith,
+  readAllCalls,
+  runIn,
+  startSessionIn,
+  terminalText,
+  waitBooted,
+  wsRows
+} from './helpers/p1'
+import {
+  OTHER_AGENTS_ON_THE_MACHINE,
+  REMOTE_WS_NAME,
+  addRemoteWorkspace,
+  killFakeRemote,
+  launchWithRemote,
+  machineCodexLog,
+  remoteKey
+} from './helpers/remote'
 import { CONNECTOR_SETUP_ONLY_REFUSAL, type ConnectorStoreFile } from '../../src/core/connector'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
 
+test.afterEach(({ env }) => killFakeRemote(env))
+
 const STEP_TIMEOUT_MS = 30_000
+const ASSIGNED_LINE = 'Connectors assigned to this workspace: Test Service (koloft test-connector)'
+
+type LogLine = Record<string, unknown>
+
+interface LocalServer {
+  url: string
+  hits: string[]
+  close(): Promise<void>
+}
+
+async function serve(handler: http.RequestListener): Promise<LocalServer> {
+  const hits: string[] = []
+  const server = http.createServer((req, res) => {
+    hits.push(req.url ?? '/')
+    handler(req, res)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${port}`,
+    hits,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      })
+  }
+}
+
+function svcKeyOf(env: E2EEnv): string {
+  return Object.keys(readKeychain(env)).find((svc) =>
+    svc.endsWith(`-connector-${TEST_CONNECTOR_ID}`)
+  )!
+}
+
+function keychainHolds(env: E2EEnv, secret: string): boolean {
+  if (!fs.existsSync(env.keychainFile)) return false
+  const svc = svcKeyOf(env)
+  return !!svc && Object.values(readKeychain(env)[svc] ?? {}).some((v) => v.includes(secret))
+}
+
+async function startSetupTab(page: Page): Promise<string> {
+  const main = await openConnectorsPane(page)
+  await main.getByRole('button', { name: 'Connect account', exact: true }).click()
+  await expect(page.locator('.connector-setup-bar')).toBeVisible({ timeout: STEP_TIMEOUT_MS })
+  const tabId = await page.evaluate(
+    async () => (await window.api.connectors.listSetupSessions())[0]?.tabId ?? ''
+  )
+  expect(tabId).toBeTruthy()
+  await expect
+    .poll(() => unwrappedTerminalText(page, tabId), { timeout: STEP_TIMEOUT_MS })
+    .toContain('[fake-claude] session')
+  return tabId
+}
+
+async function assignTestAccount(page: Page, workspace: string): Promise<void> {
+  const saved = await page.evaluate(
+    (connectorId) =>
+      window.api.connectors.submitSecret({
+        connectorId,
+        mode: 'add',
+        rawSecret: 'test-key:p1@acme.test:p1-token'
+      }),
+    TEST_CONNECTOR_ID
+  )
+  expect(saved.ok).toBe(true)
+  if (!saved.ok) return
+  expect(
+    await page.evaluate(
+      ([ws, connectorId, accountId]) =>
+        window.api.connectors.setBinding(ws, connectorId, accountId),
+      [workspace, TEST_CONNECTOR_ID, saved.accountId] as const
+    )
+  ).toBe(true)
+}
+
+function codexInstructions(log: LogLine[], cwd?: string): string[] {
+  return log
+    .filter((s) => !cwd || s.cwd === cwd)
+    .flatMap((s) =>
+      (s.argv as string[])
+        .filter((a) => a.startsWith('developer_instructions='))
+        .map((a) => JSON.parse(a.slice('developer_instructions='.length)) as string)
+    )
+}
+
+function agyStarts(log: LogLine[]): string[] {
+  return log.filter((r) => r.event === 'SessionStart').map((r) => String(r.systemMessage))
+}
 
 function readKeychain(env: E2EEnv): Record<string, Record<string, string>> {
   return JSON.parse(fs.readFileSync(env.keychainFile, 'utf8')) as Record<
@@ -284,6 +396,186 @@ test.describe('Connector guided setup host, secure secret capture, reconnect gua
       const finalPane = await openConnectorsPane(page)
       await expect(finalPane.locator('.acct-name', { hasText: /^alice@acme\.test$/ })).toBeVisible()
       await closeSettings(page)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+test.describe('The two other ways a setup tab takes a key without the AI seeing it', () => {
+  test('capture reads the key off the Workbench page, reloads that page, and saves the key in the Keychain; the session sees only the account', async ({
+    env
+  }) => {
+    const secret = 'page-captured-secret-303'
+    const site = await serve((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end(
+        `<!doctype html><title>Token</title><div data-test-secret>test-key:erin@acme.test:${secret}</div>`
+      )
+    })
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    seedSettings(env, { hintsOff: true, pluginsOn: { butler: false } })
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const tabId = await startSetupTab(page)
+      await runKoloftInTab(page, tabId, `open ${site.url}/test-connector-token`)
+      await expect.poll(() => site.hits.length, { timeout: STEP_TIMEOUT_MS }).toBe(1)
+
+      await runKoloftInTab(page, tabId, 'connector-setup capture')
+      await expect
+        .poll(() => unwrappedTerminalText(page, tabId), { timeout: STEP_TIMEOUT_MS })
+        .toContain('Saved Test Service credential for erin@acme.test')
+      expect(site.hits.length).toBeGreaterThanOrEqual(2)
+      expect(keychainHolds(env, secret)).toBe(true)
+      expect(await unwrappedTerminalText(page, tabId)).not.toContain(secret)
+      expect(collectTranscriptText(env.home)).not.toContain(secret)
+      await expect(page.locator('.connector-setup-bar')).toContainText('erin@acme.test')
+    } finally {
+      await quitAndClose(app)
+      await site.close()
+    }
+  })
+
+  test('oauth opens the sign-in page in the Workbench, takes the code on a one-time localhost callback, and saves the key in the Keychain; the session sees only the account', async ({
+    env
+  }) => {
+    const secret = 'oauth-callback-secret-404'
+    const provider = await serve((req, res) => {
+      const asked = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const back = new URL(asked.searchParams.get('redirect_uri') ?? 'http://127.0.0.1/')
+      back.searchParams.set('state', asked.searchParams.get('state') ?? '')
+      back.searchParams.set('code', `code:frank@acme.test:${secret}`)
+      res.writeHead(302, { Location: back.toString() })
+      res.end()
+    })
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    env.launchEnv.KOLOFT_TEST_CONNECTOR_OAUTH_URL = `${provider.url}/authorize`
+    seedSettings(env, { hintsOff: true, pluginsOn: { butler: false } })
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const tabId = await startSetupTab(page)
+      await runKoloftInTab(page, tabId, 'connector-setup oauth')
+      await expect
+        .poll(() => unwrappedTerminalText(page, tabId), { timeout: STEP_TIMEOUT_MS })
+        .toContain('Saved Test Service credential for frank@acme.test')
+      expect(provider.hits.some((h) => h.startsWith('/authorize?'))).toBe(true)
+      expect(keychainHolds(env, secret)).toBe(true)
+      expect(await unwrappedTerminalText(page, tabId)).not.toContain(secret)
+      expect(collectTranscriptText(env.home)).not.toContain(secret)
+    } finally {
+      await quitAndClose(app)
+      await provider.close()
+    }
+  })
+})
+
+test.describe('Every kind of session tab is told which connectors its workspace has (probe P1)', () => {
+  test('on this Mac, a Codex session in a workspace with an assigned connector is told its name and command and one in a workspace without is not; an Antigravity session there is told too', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    seedSettings(env, { hintsOff: true, pluginsOn: { butler: false } })
+    installCodex(env)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await assignTestAccount(page, env.workspaces.a)
+
+      const told = (ws: string): string[] =>
+        codexInstructions(
+          fakeCodexLog<LogLine>(env, 'fake-codex-server-calls.jsonl'),
+          fs.realpathSync(ws)
+        )
+      for (const ws of [env.workspaces.a, env.workspaces.b]) {
+        await newSessionInWith(page, path.basename(ws), 'Codex')
+        await expect.poll(() => told(ws).length, { timeout: 60_000 }).toBeGreaterThan(0)
+      }
+      for (const text of told(env.workspaces.a)) expect(text).toContain(ASSIGNED_LINE)
+      for (const text of told(env.workspaces.b)) expect(text).not.toContain(ASSIGNED_LINE)
+
+      const starts = (): string[] =>
+        agyStarts(fakeCodexLog<LogLine>(env, 'fake-agy-injected.jsonl'))
+      await newSessionInWith(page, path.basename(env.workspaces.a), 'Antigravity')
+      await expect(wsRows(page, path.basename(env.workspaces.a)).first()).toHaveAttribute(
+        'data-tab-id',
+        /.+/,
+        { timeout: 60_000 }
+      )
+      await expect
+        .poll(
+          async () => {
+            if (starts().length === 0) await runIn(page, centerTerm(page), 'first words')
+            return starts().length
+          },
+          { timeout: 60_000, intervals: [3000] }
+        )
+        .toBeGreaterThan(0)
+      expect(starts()[0]).toContain(ASSIGNED_LINE)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('on a remote workspace with an assigned connector, a Claude Code, Codex and Antigravity session are each told its name and command', async ({
+    env
+  }) => {
+    test.setTimeout(480_000)
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    seedSettings(env, { hintsOff: true, pluginsOn: { butler: false } })
+    for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await assignTestAccount(page, remoteKey(env))
+
+      const before = readAllCalls(env).length
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Claude')
+      await expect.poll(() => readAllCalls(env).length, { timeout: 60_000 }).toBe(before + 1)
+      expect(readAllCalls(env)[before].argv.join(' ')).toContain(ASSIGNED_LINE)
+
+      const rows = wsRows(page, REMOTE_WS_NAME)
+      for (const [i, agent] of OTHER_AGENTS_ON_THE_MACHINE.entries()) {
+        await newSessionInWith(page, REMOTE_WS_NAME, agent.label)
+        await agent.bound?.(page)
+        await expect(rows).toHaveCount(i + 2, { timeout: 60_000 })
+        const pending = rows.and(page.locator('.st-pending'))
+        await expect
+          .poll(
+            async () => {
+              const tab = await pending
+                .first()
+                .getAttribute('data-tab-id', { timeout: 1000 })
+                .catch(() => null)
+              if (!tab) return 0
+              await page.evaluate((t) => window.api.terminal.write(t, 'first words\r'), tab)
+              return pending.count()
+            },
+            { message: `${agent.label} binds`, timeout: 90_000, intervals: [3000] }
+          )
+          .toBe(0)
+      }
+      await expect
+        .poll(
+          () =>
+            codexInstructions(machineCodexLog<LogLine>(env, 'fake-codex-server-calls.jsonl'))
+              .length,
+          { timeout: 60_000 }
+        )
+        .toBe(1)
+      expect(
+        codexInstructions(machineCodexLog<LogLine>(env, 'fake-codex-server-calls.jsonl'))[0]
+      ).toContain(ASSIGNED_LINE)
+      const agy = agyStarts(machineCodexLog<LogLine>(env, 'fake-agy-injected.jsonl'))
+      expect(agy).toHaveLength(1)
+      expect(agy[0]).toContain(ASSIGNED_LINE)
     } finally {
       await quitAndClose(app)
     }

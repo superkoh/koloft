@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ConnectorsSnapshot } from '@core/connector'
+import {
+  CONNECTOR_SECRET_MAX_BYTES,
+  CONNECTOR_SECRET_TOO_LARGE,
+  type ConnectorsSnapshot
+} from '@core/connector'
 import { PLUGINS } from '@plugins/list'
 import { APP_PANES, PANES_BEFORE_PLUGIN_PAGES, settingsPaneName } from '@shared/settingsPanes'
 import { PALETTE_FEATURES } from '@shared/paletteFeatures'
@@ -29,7 +33,6 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
       mandatory: false,
       needs: [],
       supportsGuidedSetup: true,
-      supportsPaste: true,
       accounts: [
         {
           id: 'm1',
@@ -225,11 +228,10 @@ describe('ConnectorsPane', () => {
     await waitFor(() => expect(api.remove).toHaveBeenCalledTimes(2))
   })
 
-  it('starts guided setup, shows no-AI fallback with Open Accounts and Paste actions, supports Reconnect, and submits pasted/JSON credentials safely', async () => {
+  it('Connect account starts a guided setup for that connector and closes Settings so the new tab shows', async () => {
     const api = installMockApi()
     useStore.setState({ settingsOpen: true, settingsPane: 'connectors' })
     render(<ConnectorsPane />)
-
     await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect account' }))
@@ -237,6 +239,13 @@ describe('ConnectorsPane', () => {
       expect(api.startSetup).toHaveBeenCalledWith({ connectorId: 'mail-svc', mode: 'add' })
     )
     expect(useStore.getState().settingsOpen).toBe(false)
+  })
+
+  it('with no AI account, Reconnect offers Open Accounts and a paste dialog for that same account, which stays open on a wrong account and closes once the right one is saved', async () => {
+    const api = installMockApi()
+    useStore.setState({ settingsOpen: true, settingsPane: 'connectors' })
+    render(<ConnectorsPane />)
+    await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
 
     api.startSetup.mockResolvedValueOnce({
       ok: false,
@@ -297,6 +306,13 @@ describe('ConnectorsPane', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Reconnect personal@acme.test' })).toBeNull()
     )
+  })
+
+  it('I already have a key sends an imported .json file as the credential without showing its contents', async () => {
+    const api = installMockApi()
+    useStore.setState({ settingsOpen: true, settingsPane: 'connectors' })
+    render(<ConnectorsPane />)
+    await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: 'I already have a key' }))
     const addDialog = screen.getByRole('dialog', { name: 'Connect Mail Service' })
@@ -317,6 +333,29 @@ describe('ConnectorsPane', () => {
         rawSecret: '{"identityKey":"json@acme.test","token":"tok-secret"}'
       })
     )
+  })
+
+  it('refuses a file over the size limit without reading or sending it', async () => {
+    const api = installMockApi()
+    useStore.setState({ settingsOpen: true, settingsPane: 'connectors' })
+    render(<ConnectorsPane />)
+    await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'I already have a key' }))
+    const dialog = screen.getByRole('dialog', { name: 'Connect Mail Service' })
+    const fileInput = dialog.querySelector('input[type="file"]') as HTMLInputElement
+    const read = vi.fn(async () => '{}')
+    const big = {
+      name: 'movie.json',
+      size: CONNECTOR_SECRET_MAX_BYTES + 1,
+      text: read
+    } as unknown as File
+    fireEvent.change(fileInput, { target: { files: [big] } })
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(CONNECTOR_SECRET_TOO_LARGE)
+    )
+    expect(read).not.toHaveBeenCalled()
+    expect(api.submitSecret).not.toHaveBeenCalled()
   })
 })
 

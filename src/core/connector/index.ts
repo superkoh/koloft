@@ -34,12 +34,17 @@ export {
   type PageReloadOutcome
 } from './pageCapture'
 export {
+  CONNECTOR_ERROR_MAX_CHARS,
   CONNECTOR_PASTE_ASK_WAIT_MS,
+  CONNECTOR_SECRET_MAX_BYTES,
+  CONNECTOR_SECRET_TOO_LARGE,
   CONNECTOR_SETUP_ONLY_REFUSAL,
   CONNECTOR_SETUP_VERB,
   NO_AI_ACCOUNT_SETUP_MESSAGE,
   buildConnectorSetupPrompt,
+  connectorErrorLine,
   connectorPasteModalTitle,
+  connectorSecretTooLarge,
   reconnectIdentityMismatchMessage,
   workspaceConnectorsPromptLine,
   type WorkspaceConnectorHint

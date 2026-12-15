@@ -6,6 +6,20 @@ export const CONNECTOR_SETUP_ONLY_REFUSAL =
   'koloft: connector-setup can only be run inside a connector setup session.'
 export const NO_AI_ACCOUNT_SETUP_MESSAGE =
   'Sign in to an AI assistant in Settings ▸ Accounts first, or paste an existing key below.'
+export const CONNECTOR_SECRET_MAX_BYTES = 64 * 1024
+export const CONNECTOR_SECRET_TOO_LARGE = `That is larger than ${CONNECTOR_SECRET_MAX_BYTES / 1024} KB, which no key or credentials file needs. Check that you picked the right file.`
+export const CONNECTOR_ERROR_MAX_CHARS = 300
+
+export function connectorSecretTooLarge(text: string): boolean {
+  return new TextEncoder().encode(text).length > CONNECTOR_SECRET_MAX_BYTES
+}
+
+export function connectorErrorLine(text: string): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim()
+  return oneLine.length > CONNECTOR_ERROR_MAX_CHARS
+    ? `${oneLine.slice(0, CONNECTOR_ERROR_MAX_CHARS - 1)}…`
+    : oneLine
+}
 
 export function connectorPasteModalTitle(
   connectorName: string,

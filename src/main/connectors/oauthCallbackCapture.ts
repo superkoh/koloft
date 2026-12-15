@@ -1,8 +1,14 @@
 import crypto from 'crypto'
 import http from 'http'
-import type { ConnectorOAuthCaptureSpec, ConnectorSecretSubmitResult } from '@core/connector'
+import {
+  connectorErrorLine,
+  type ConnectorOAuthCaptureSpec,
+  type ConnectorSecretSubmitResult
+} from '@core/connector'
 
 export const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 10 * 60_000
+export const OAUTH_EXCHANGE_TIMEOUT_MS = 60_000
+export const OAUTH_EXCHANGE_TIMED_OUT = 'Timed out finishing the authorization.'
 
 const HTML_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
@@ -73,6 +79,7 @@ export interface StartOAuthCaptureInput {
   openUrl(url: string, target: 'workbench' | 'browser'): Promise<void> | void
   saveRawSecret(rawSecret: string, stillValid: () => boolean): Promise<ConnectorSecretSubmitResult>
   timeoutMs?: number
+  exchangeTimeoutMs?: number
 }
 
 export async function startOAuthCallbackCapture(
@@ -138,7 +145,9 @@ export async function startOAuthCallbackCapture(
         }
         const oauthError = parsed.searchParams.get('error')
         if (oauthError) {
-          const detail = parsed.searchParams.get('error_description') || oauthError
+          const detail = connectorErrorLine(
+            parsed.searchParams.get('error_description') || oauthError
+          )
           sendHtml(res, 400, 'Authorization failed', detail, callbackPath)
           finish({ ok: false, error: `Authorization failed: ${detail}` })
           return
@@ -157,10 +166,12 @@ export async function startOAuthCallbackCapture(
         }
 
         handlingCallback = true
-        if (timer) {
-          clearTimeout(timer)
-          timer = undefined
-        }
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(
+          () => finish({ ok: false, error: OAUTH_EXCHANGE_TIMED_OUT }, true),
+          input.exchangeTimeoutMs ?? OAUTH_EXCHANGE_TIMEOUT_MS
+        )
+        timer.unref?.()
 
         const exchanged = await input.spec.exchangeCode(code, callbackUrl)
         if (settled) {
@@ -168,8 +179,9 @@ export async function startOAuthCallbackCapture(
           return
         }
         if (!exchanged.ok) {
-          sendHtml(res, 400, 'Connection failed', exchanged.error, callbackPath)
-          finish({ ok: false, error: exchanged.error })
+          const error = connectorErrorLine(exchanged.error)
+          sendHtml(res, 400, 'Connection failed', error, callbackPath)
+          finish({ ok: false, error })
           return
         }
         const saved = await input.saveRawSecret(exchanged.rawSecret, () => !settled)
@@ -222,8 +234,9 @@ export async function startOAuthCallbackCapture(
     authorizeUrl = await input.spec.authorizeUrl(callbackUrl, state)
     await input.openUrl(authorizeUrl, input.spec.openIn ?? 'workbench')
   } catch (error) {
-    const message =
+    const message = connectorErrorLine(
       error instanceof Error ? error.message : 'Could not open the authorization page.'
+    )
     finish({ ok: false, error: message }, true)
     return {
       callbackUrl,

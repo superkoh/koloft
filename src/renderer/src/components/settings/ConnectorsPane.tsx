@@ -393,27 +393,23 @@ export function ConnectorsPane(): JSX.Element {
                   })}
                 </div>
               )}
-              {(service.supportsGuidedSetup || service.supportsPaste) && (
+              {service.supportsGuidedSetup && (
                 <div className="acct-foot">
-                  {service.supportsGuidedSetup && (
-                    <button
-                      type="button"
-                      className="mini"
-                      disabled={startingKey !== null}
-                      onClick={() => void startGuidedSetup(service, 'add')}
-                    >
-                      {startingKey === addingKey ? 'Starting…' : 'Connect account'}
-                    </button>
-                  )}
-                  {service.supportsPaste && (
-                    <button
-                      type="button"
-                      className="mini"
-                      onClick={() => openPasteModal(service, 'add')}
-                    >
-                      I already have a key
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="mini"
+                    disabled={startingKey !== null}
+                    onClick={() => void startGuidedSetup(service, 'add')}
+                  >
+                    {startingKey === addingKey ? 'Starting…' : 'Connect account'}
+                  </button>
+                  <button
+                    type="button"
+                    className="mini"
+                    onClick={() => openPasteModal(service, 'add')}
+                  >
+                    I already have a key
+                  </button>
                 </div>
               )}
               {serviceError && (
@@ -429,22 +425,20 @@ export function ConnectorsPane(): JSX.Element {
                         Open Accounts
                       </button>
                     )}
-                    {service.supportsPaste && (
-                      <button
-                        type="button"
-                        className="mini"
-                        onClick={() =>
-                          openPasteModal(
-                            service,
-                            serviceError.mode,
-                            serviceError.targetAccountId,
-                            serviceError.targetAccountLabel
-                          )
-                        }
-                      >
-                        Paste or import key
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="mini"
+                      onClick={() =>
+                        openPasteModal(
+                          service,
+                          serviceError.mode,
+                          serviceError.targetAccountId,
+                          serviceError.targetAccountLabel
+                        )
+                      }
+                    >
+                      Paste or import key
+                    </button>
                     <button type="button" className="mini" onClick={() => setSetupError(null)}>
                       Dismiss
                     </button>

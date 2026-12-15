@@ -9,7 +9,13 @@ import {
   type JSX
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { ConnectorPasteAskView, ConnectorSecretSubmitResult } from '@core/connector'
+import {
+  CONNECTOR_SECRET_MAX_BYTES,
+  CONNECTOR_SECRET_TOO_LARGE,
+  connectorSecretTooLarge,
+  type ConnectorPasteAskView,
+  type ConnectorSecretSubmitResult
+} from '@core/connector'
 import { IconClose } from '../icons'
 
 export interface ConnectorSecretModalProps {
@@ -61,6 +67,10 @@ export function ConnectorSecretModal({
 
   const loadFile = async (file: File | undefined): Promise<void> => {
     if (!file) return
+    if (file.size > CONNECTOR_SECRET_MAX_BYTES) {
+      setError(CONNECTOR_SECRET_TOO_LARGE)
+      return
+    }
     try {
       const text = await file.text()
       if (!text.trim()) {
@@ -101,6 +111,10 @@ export function ConnectorSecretModal({
   const handleSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
     if (!canSubmit) return
+    if (connectorSecretTooLarge(payload)) {
+      setError(CONNECTOR_SECRET_TOO_LARGE)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
