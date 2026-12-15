@@ -73,7 +73,7 @@ function quotedFix(word) {
   const value = word.slice(equals)
   if (SAFE_IN_SINGLE_QUOTES.test(value)) return `${word.slice(0, equals)}'${value}'`
   if (NO_QUOTING_NOR_PARAMETER.test(value))
-    return word.slice(0, equals) + value.replace(/[*?[\]]/g, '\\$&')
+    return word.slice(0, equals) + value.replace(/[\\*?[\]]/g, '\\$&')
   return null
 }
 
