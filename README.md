@@ -74,6 +74,8 @@ shell.
   `Settings ▸ Plugins ▸ Discord`.
 - **Workbench panel** — one per session. A column of icons on its left picks one of
   four parts (⌘1 to ⌘4), and each part has its own tabs:
+  - **Web pages**: a real in-app browser (logins, downloads, popups, Chrome extensions)
+    so an agent's `open <url>` never has to leave the app.
   - **Changes**: the files this session touched with an inline diff (⌥⌘↓ and ⌥⌘↑ step
     through them).
   - **Files**: **Browse**, a tree of the workspace, and the files you opened as tabs:
@@ -82,8 +84,6 @@ shell.
     shows in Browse too, as `Scratchpad`: Claude's scratchpad, the pictures a Codex
     session made, or an Antigravity session's own files (its plans, task lists and
     `scratch` folder).
-  - **Web pages**: a real in-app browser (logins, downloads, popups, Chrome extensions)
-    so an agent's `open <url>` never has to leave the app.
   - **Terminal**: shells in the session's directory (`View ▸ New Terminal Tab`, ⌃`).
 
   Each hunk in Changes has `✎ comment` in its header, which puts that hunk and your note
@@ -357,7 +357,7 @@ and approvals go to your own bot. The only hosts it ever reaches on its own are:
 | --- | --- |
 | `api.anthropic.com` | sends each subscription account a one-token message and reads its remaining rate-limit allowance off the reply, so the balancer can pick the least-loaded one: when Koloft opens, as a session starts (a reading from the last 30 seconds is reused), when Settings opens, when the topbar usage panel opens and its last reading is over 5 minutes old, and on `Refresh usage`; a Claude API key added by an older Koloft is only checked that it still works (an old custom endpoint is checked the same way, at its own server) |
 | `api.github.com`, `github.com` | checks for a newer Koloft and downloads its `.dmg`; through `gh`, reads a GitHub workspace's open issue and pull request counts, and the statusline asks `gh` about the branch's pull request; for a **remote** workspace's machine that lacks them, downloads `gh` itself and Git Credential Manager; signs in a GitHub git account and checks its token |
-| `gitlab.com`, `api.bitbucket.org`, `dev.azure.com`, `codeberg.org`, or your own git server | the server of a git account you add, only after you add one there. To check the token and read the username: when it is added, when Koloft starts, every 6 hours, when `Settings ▸ Accounts` opens, and when the server turns the token down during a git call (an account added as "Other server" is never checked). To see whether the account can push to a workspace's repository: when a workspace is added, and when the git panel's Account list opens. Bitbucket also reaches `bitbucket.org` for the browser sign-in |
+| `gitlab.com`, `api.bitbucket.org`, `dev.azure.com`, `codeberg.org`, or your own git server | the server of a git account you add, only after you add one there. To check the token and read the username: when it is added, when Koloft starts, every 6 hours, when `Settings ▸ Connectors` opens, and when the server turns the token down during a git call (an account added as "Other server" is never checked). To see whether the account can push to a workspace's repository: when a workspace is added, and when the git panel's Account list opens. Bitbucket also reaches `bitbucket.org` for the browser sign-in |
 | your workspace's git remote (often `github.com`) | every 5 minutes, to see whether the branch is behind — `Settings ▸ Appearance` turns auto-fetch off |
 | `claude.ai`, `chatgpt.com`, `antigravity.google` | the official installers of `claude`, `codex` and `agy`, only when you ask for a tool this Mac lacks: its Install button on the welcome, its "Click to install." card (when you set up Assist, or on the start page of a folder on this Mac while this Mac has none of the three), or signing in to it (on the welcome or in Settings ▸ Accounts) |
 | `claude.ai`, `antigravity.google`, `nodejs.org`, `unofficial-builds.nodejs.org` | only for a **remote** workspace, and only to install what that machine is missing — `claude` and `agy` from their official installers, Node from `nodejs.org` (or, on an old Linux, the unofficial build); `codex` and `playwright-cli` come from `npm`, which fetches them from npm's own site; `bash`, `tmux`, `rsync` and `python3` come from the machine's own package manager |

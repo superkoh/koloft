@@ -3,7 +3,9 @@ import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
+import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
 import type { CronEffort } from './efforts'
+import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -81,6 +83,10 @@ export const GIT_PLATFORMS: readonly GitPlatform[] = [
 
 export function gitKeychainService(appName: string, host: string): string {
   return `${keychainNamespace(appName)}-git-${host.toLowerCase()}`
+}
+
+export function connectorKeychainService(appName: string, connectorId: string): string {
+  return `${keychainNamespace(appName)}-connector-${connectorId.toLowerCase()}`
 }
 
 export interface GitAuthor {
@@ -1125,7 +1131,7 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type ShowCategoryShortcut = 'show-changes' | 'show-files' | 'show-web' | 'show-terminal'
+export type { ShowCategoryShortcut }
 
 export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
 
@@ -1349,6 +1355,21 @@ export interface CoreApi {
   }
   palette: {
     savePicture(dataUrl: string): Promise<string | null>
+  }
+  writeAsks: {
+    list(): Promise<WriteAskView[]>
+    onAsks(cb: (asks: WriteAskView[]) => void): () => void
+    answer(id: string, allowed: boolean): void
+    dismiss(id: string): void
+  }
+  connectors: {
+    list(): Promise<ConnectorsSnapshot>
+    onUpdate(cb: (snapshot: ConnectorsSnapshot) => void): () => void
+    makeDefault(connectorId: string, accountId: string): Promise<boolean>
+    remove(accountId: string): Promise<{ ok: boolean; problem?: string }>
+    check(): Promise<void>
+    setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
+    workspaceBindings(workspace: string): Promise<Record<string, string>>
   }
 }
 

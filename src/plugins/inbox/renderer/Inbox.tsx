@@ -54,6 +54,20 @@ const MOST_BUTTONS_IN_A_ROW = 3
 const ONE_TURN_MS = 6000
 
 type Menu = { kind: 'more'; card: string } | { kind: 'filter'; name: string } | null
+type FocusTarget = { cardId: string; seq: number }
+
+let pendingFocus: FocusTarget | null = null
+let focusSeq = 0
+const focusListeners = new Set<(target: FocusTarget) => void>()
+
+function receiveFocus(cardId: string): void {
+  const target: FocusTarget = { cardId, seq: ++focusSeq }
+  pendingFocus = target
+  const st = useStore.getState()
+  st.setSettingsOpen(false)
+  st.setCentrePage(INBOX_PAGE)
+  for (const listener of focusListeners) listener(target)
+}
 
 function greeting(hour: number): string {
   if (hour >= 5 && hour < 12) return 'Good morning'
@@ -143,6 +157,7 @@ export function InboxRow(): JSX.Element {
   const turn = useRef<Animation>(undefined)
   const arrivedUpTo = useRef(Date.now())
   const arrival = lastArrival(cards)
+  useEffect(() => window.api?.inbox?.onFocus?.(receiveFocus), [])
   useEffect(() => {
     if (arrival <= arrivedUpTo.current) return
     arrivedUpTo.current = arrival
@@ -189,7 +204,10 @@ export function InboxPage(): JSX.Element {
   const [sort, setSort] = useState<InboxSort>('priority')
   const [menu, setMenu] = useState<Menu>(null)
   const [answers, setAnswers] = useState<Record<string, InboxAnswers>>({})
-  const [openId, setOpenId] = useState<Record<string, string | undefined>>({})
+  const [openId, setOpenId] = useState<Record<string, string | undefined>>(() =>
+    pendingFocus ? { 'needs-you': pendingFocus.cardId } : {}
+  )
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(() => pendingFocus)
   const [now, setNow] = useState(Date.now())
   const page = useRef<HTMLDivElement>(null)
   const seen = useRef(new Map<string, { rect: DOMRect; el: HTMLElement; tab: InboxState }>())
@@ -199,6 +217,30 @@ export function InboxPage(): JSX.Element {
     const t = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS)
     return () => clearInterval(t)
   }, [])
+
+  useEffect(() => {
+    const onFocus = (target: FocusTarget): void => setFocusTarget(target)
+    focusListeners.add(onFocus)
+    if (pendingFocus) setFocusTarget(pendingFocus)
+    return () => {
+      focusListeners.delete(onFocus)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!focusTarget) return
+    setTab('needs-you')
+    setFilters({})
+    setMenu(null)
+    setOpenId((o) => ({ ...o, 'needs-you': focusTarget.cardId }))
+    if (pendingFocus?.seq === focusTarget.seq) pendingFocus = null
+    const id = focusTarget.cardId
+    const raf = requestAnimationFrame(() => {
+      const targetEl = page.current?.querySelector<HTMLElement>(`[data-cid="${CSS.escape(id)}"]`)
+      targetEl?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [focusTarget])
 
   useDismissOnOutside(!!menu, setMenu)
 

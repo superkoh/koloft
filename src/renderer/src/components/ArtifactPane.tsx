@@ -549,12 +549,12 @@ export function ArtifactPane({
       return
     }
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) {
-      openWebPage(href, tabId)
+      openWebPage(href, tabId, path)
       return
     }
     const inside = insideWorkspaceFence(previewLinkTarget(href, path))
     if (!inside) return
-    if (opensAsWebTab(inside)) openWebPage(inside, tabId)
+    if (opensAsWebTab(inside)) openWebPage(inside, tabId, path)
     else onNavigate(tabId, inside)
   }
 

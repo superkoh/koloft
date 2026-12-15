@@ -446,6 +446,21 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   `SessionEnd` `prompt_input_exit`), and each event's input had the same keys on both.
   Koloft's own `hookSettings()` and hook script were not run this time. Not run:
   linux-arm64.
+- **2.1.347 fires the same hooks in the same order, with the same keys, as 2.1.346, and
+  shows a `SessionStart` hook's `systemMessage` after `/clear`.** 2026-12-15, CC 2.1.347
+  beside 2.1.346, darwin-arm64, the TUI in a python pty with `pyte`, a throwaway `HOME`
+  with `"tui": "default"`, a stand-in Messages API, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
+  `--permission-mode default`, a logging hook on 16 events in a `--settings` file, one run
+  each. One session: two turns, a `touch` Bash box answered `1`, a second box closed with
+  Esc, `!sleep 8` stopped with Esc, one more turn, `/clear`, one more turn, `/exit`. Both
+  builds logged the same 20 events in the same order, and each event's input had the same
+  keys on both. On both, the Esc on the second box was followed by no `Stop` (OSC 7501 went
+  `idle`; the next hook was the next prompt's `UserPromptSubmit`), unlike the 2.1.346 bullet
+  above; one run, timing not varied. A `SessionStart` hook printing `systemMessage` and
+  `additionalContext`: the context reached the next request after `startup` and after
+  `/clear` on both builds; the message showed on screen after `startup` on both and after
+  `/clear` only on 2.1.347. Koloft's start hook prints only a conductor's
+  `additionalContext` (`claudeHooks.ts`, read from the code, not run). Not run: linux-arm64.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -737,6 +752,14 @@ Unless a bullet below says more, it is inferred, not checked.
   `isMeta` records and text that starts with `<bash-input`, `<bash-stdout`,
   `<bash-stderr` or `<local-command`, so a row reads both builds alike (read from the
   code, not run in Koloft). Not run: linux-arm64, and an Esc on `/compact`.
+- **The same record types and keys on 2.1.347, but an API error record of a 403 adds
+  `apiError: "request_forbidden"`.** 2026-12-15, beside 2.1.346, darwin-arm64, the session
+  of the §1 bullet for 2.1.347 and the §34 runs for 2.1.347, one run each: every record
+  type, its keys and its `message` keys were the same on both builds, except the
+  `isApiErrorMessage` record, which on 2.1.347 carries `apiError: "request_forbidden"` for
+  each 403 run (a JSON or an HTML body, API key or `CLAUDE_CODE_OAUTH_TOKEN`) and no
+  `apiError` for a 401; `error` stays `authentication_failed`. Koloft reads
+  `isApiErrorMessage` and the text, not `apiError` (`grep`).
 - **Streaming repeats the usage record.** The same assistant usage object is written
   several times — 3 times in real transcripts, with the same `message.id` and
   `requestId`. Some records carry neither id and each must count; records with model
@@ -1065,6 +1088,11 @@ synthetic `"No response requested."` reply of a resume.
   not checked. Not probed: macOS, a run with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`.
   Koloft dependents: the shim's per-launch account (§7); setting the switch for its tabs
   is issue #3159.
+- **The 2.1.347 changelog's prompt before a conversation goes on under another account is
+  not new code.** 2026-12-15, `strings` on the darwin-arm64 builds: "This session belongs
+  to another account…", `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` and `tengu_serene_hammock`
+  are in 2.1.346 and 2.1.347 alike, one each; the changelog says it is rolling out to
+  VS Code and background sessions. Not probed.
 - **`--resume <id> -w <name>` compose**: CC creates (or enters) the named worktree and
   resumes there with full history (E4); an existing name is entered and used as-is.
 - **Resume with a binding, worktree present** → CC re-enters it; **worktree missing** →
@@ -2461,6 +2489,16 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   is slow" was not run; Koloft's shim hands the picked account's secret over in an env
   var (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, by the
   account's kind), so the keychain is inferred to be out of that path (not checked).
+- **Since 2.1.347 a 403 whose body is not an API error no longer says "/login" or "Failed
+  to authenticate".** 2026-12-15, beside 2.1.346, darwin-arm64, a stand-in API on
+  `127.0.0.1` (Anthropic's own server not tried), `CLAUDE_CODE_MAX_RETRIES=0`, one run per
+  case per build. An HTML `403 Forbidden` page: `claude -p hello` printed `Failed to
+  authenticate. API Error: 403 Forbidden` on 2.1.346 and `API Error: 403 Forbidden` on
+  2.1.347, exit 1, with an `apiKeyHelper` key and with `CLAUDE_CODE_OAUTH_TOKEN` alike. A
+  JSON `permission_error` 403 ("Access denied: …", "Your organization does not allow this
+  request.") printed `API Error: 403 …` on both. A 401 printed `Not logged in · Please run
+  /login` (token) or `Invalid API key · Fix external API key` (key) on both. Koloft matches
+  none of these words in `src/` (`grep`).
 - **Saved limit resets need a full-scope login; the token Koloft holds cannot read or use
   them.** Read 2026-10-13 from the 2.1.296 binary (`strings`): a hidden `/limit-reset`
   command reads resets from `GET /api/oauth/usage?cedar_ember=1&skip_spend=1` (blocks
@@ -3564,6 +3602,13 @@ other bullets of §9 were not re-measured on this build.
   are byte-identical between the two builds. The changelog's fix for commands with a
   `timeout` over 10 minutes being stopped early in `-p` was not run: Koloft's one-shot
   passes `--tools ''`, so its runs call no command (read from the code).
+- **`-p` and `--help` read the same on 2.1.347.** 2026-12-15, darwin-arm64, beside
+  2.1.346, a throwaway `HOME` with an `apiKeyHelper` key, a stand-in API: `claude -p
+  hello` exit 0 on both. The 58 `--help` pages a crawl of the `Commands:` lists reached are
+  byte-identical. Koloft's own one-shot line was not rerun. Koloft's `default` permission
+  passes no flag (`claudeArgs.ts`), so a tab can start in auto mode and could meet the
+  2.1.347 changelog's prompt to allow an action auto mode blocked (`ctrl+x y` / `ctrl+x o`);
+  `ctrl+x y` is in 2.1.346 too (`strings`); the prompt was not probed.
 
 Koloft dependents: the scheduled-jobs runner's launch line and the shim's new-session
 branch (`src/agents/claude/main/claudeShim.ts`), `src/agents/claude/main/claudeArgs.ts`, the skill folders in `src/agents/claude/agent.ts`,
@@ -3863,6 +3908,10 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
     turn, one run each: `<pid>.json` held the same 19 keys on both, `status` `idle` then
     `busy`, and the `<pid>.<64 hex>.key` file held `peerToken`, `pidDomain` and
     `procStart` on both.
+  - **The same keys on 2.1.347.** 2026-12-15, darwin-arm64, beside 2.1.346, the session
+    of the §1 bullet for 2.1.347, one run each: `<pid>.json` held the same 19 keys on both
+    and the `<pid>.<64 hex>.key` file held `peerToken`, `pidDomain` and `procStart`; only
+    `idle` was caught (the copy meant to catch `busy` came after the turn ended).
 
 Koloft dependents: `src/agents/claude/main/claudeSessionRegistry.ts`, read before resuming a
 session; `restoreOpenTabs` in `src/main/index.ts`, which starts the Keep running
@@ -4516,6 +4565,18 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   each build send no OSC 7501 state at all; answering in the order the queries came,
   every session of both builds sent them. The changelog's fullscreen copy fix (dragging
   past the edge while selecting) was not run. Not run: linux-arm64.
+- **2.1.347 writes the same terminal control sequences as 2.1.346.** 2026-12-15,
+  darwin-arm64, a python pty with `pyte` answering CPR, DA1, DA2, OSC 10/11, DECRQM and the
+  OSC 7501 query in order, a stand-in API, one run each. `"tui": "default"` (the §1 session
+  for 2.1.347): the same 51 sequences other than colour and cursor moves, by this probe's
+  count, in the same order, among them `ESC[?2004h`, `ESC[?2031h`, `ESC[?1004h`, `ESC[>0q`,
+  `ESC[?u`, `ESC]7501;?`, `ESC[c`, the states `idle`, `working`, `done`,
+  `blocked:…:kind=permission:msg=<approve Bash: touch …>` and `clear`. `"tui":
+  "fullscreen"` (one turn, `/exit`): the same 47 on both, among them `ESC[?1049h` and mouse
+  modes 1000/1002/1003/1006. A 403 sent `blocked:app=claude-code:kind=auth` on both (§34).
+  The changelog's fix for Enter at startup accepting the fullscreen offer was not probed: a
+  fresh `HOME` with no `tui` started fullscreen with no offer on 2.1.346, and Koloft hands a
+  first prompt as `-- <prompt>` in argv (`claudeShim.ts`), not as typed text and Enter.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
 
@@ -4900,7 +4961,7 @@ sessions.
   settings file (a fake `apiKeyHelper` and `ANTHROPIC_BASE_URL`) and the first prompt
   were written by hand. Both times the request's last `system` block held the file's text and then the
   inline text, each as one exact substring (SHA-256 of the inline text matched), the
-  inline text last in the block. Not tried there: an inline text much longer than 7 KB.
+  inline text last in the block.
 - **On a remote machine an inline appended prompt of about 20 KB reaches the model whole
   too.** 2026-11-20, CC 2.1.329 linux-arm64 in the e2e SSH lab image, the same way as the
   bullet above (Koloft's `claudeTabSpec` + `writeTabPackage` rendered from this repo, run
@@ -4913,6 +4974,23 @@ sessions.
   `$(id)`, curly quotes and an emoji (19,691 bytes). The request's last `system` block
   held it as one exact string at its very end, after the prompt file's text, 2 of 2 runs,
   each on a new tab.
+- **On a remote machine an inline appended prompt reaches the model whole up to at least
+  110 KB; at 140 KB the launch fails, past Linux's cap on one argument.** 2026-12-14,
+  CC 2.1.346 linux-arm64 in the e2e SSH lab image, the same way as the bullet above
+  (Koloft's `claudeTabProgram` + `writeTabPackage` and the machine package from
+  `machinePackageFiles`, rendered from this repo, copied in with `docker cp`, run as
+  `ssh -tt <lab> 'sh "$HOME/.koloft/tabs/<tab>.sh" start 120 40'`). The owner text was
+  `everyWorkspacePart` and `workspaceInstructionsPart` each around a block of lines holding
+  Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`, `$(id)`, `\`, curly quotes and
+  an emoji. At 46,083 bytes (with the 5,791-byte `koloft-prompt.md`, 51,874 bytes of
+  Koloft text) the request's last `system` block held it at its very end, after the prompt
+  file's text, 3 of 3 runs, each on a new tab; at 110,083 bytes the same, 1 run. At
+  140,083 bytes the tab script's `exec python3 "$M/status-relay.py" "$@"` failed with
+  `exec: python3: Argument list too long` and the tab ended with exit code 126 before tmux
+  kept a session, 1 run. The lab's `getconf PAGE_SIZE` is 4096, and Linux caps one
+  argument at 32 pages counting its closing NUL, so at most 131,071 bytes of text (inferred
+  from the page size, not bisected). The prompt file travels as a file and is not under
+  that cap.
 - **A `SessionStart` hook's `additionalContext` reaches the model whole up to 10,000
   UTF-16 code units; past that only a 2 KB preview does.** 2026-11-18, CC 2.1.327
   darwin-arm64, `claude -p hello --settings <file>` with a scratch `HOME`, an
@@ -6046,6 +6124,11 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   not run: Koloft installs with `https://claude.ai/install.sh`; on such an npm install
   `ensure_claude_minimum` would read no version and let the session start, which would
   then print claude's own message (inferred, not checked).
+  Rechecked 2026-12-15 on CC 2.1.347: darwin-arm64 printed `2.1.347 (Claude Code)` for
+  `--version` and `-v`; linux-arm64 (Docker `--network none`, user `node`,
+  `node:22-bookworm-slim`) printed the same for `--version`, exit 0, `claude -p hello`
+  against a stand-in API exited 0, and an HTML 403 printed `API Error: 403 Forbidden`,
+  exit 1.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
@@ -6896,6 +6979,14 @@ request.
   `CLAUDE.md` reached the request on both builds. So the case the 2.1.345 changelog fixes
   ("rules in `~/.claude/rules` being ignored when that folder has a link that Claude Code
   can't read") was not reproduced with these two links.
+- **With `CLAUDE_CONFIG_DIR` pointing elsewhere, 2.1.346 and 2.1.347 alike read no
+  `~/.claude` instructions.** 2026-12-15, darwin-arm64, the method above (`claude -p
+  hello`, `HOME` and the project under `/private/tmp/<other>`), one run per case per build.
+  No variable: `~/.claude/CLAUDE.md`, `~/.claude/rules/h.md` and the project's `CLAUDE.md`
+  read. Set to another folder holding `CLAUDE.md` and `rules/c.md`: those two and the
+  project's read, `~/.claude`'s not. Set to an empty folder: only the project's. Set to
+  `$HOME/.claude`: all three. So the 2.1.347 changelog's breaking change was not seen
+  against 2.1.346 under `-p`; the TUI was not run. Koloft never sets `CLAUDE_CONFIG_DIR`.
 
 Not probed: a subfolder's file loaded later in a session that started at the repo root;
 a git repo's parent folders; rules files with `paths:` frontmatter.
@@ -7120,6 +7211,17 @@ normal streamed reply for the control. One run per line.
   403 Access denied: …` on 2.1.346. Koloft's hook script takes `last_assistant_message`
   as the failed turn's text, so a row now shows the shorter line (read from the code, not
   run in Koloft).
+- **On 2.1.347 an HTML 403 loses "Please run /login" in the TUI; the state and `error`
+  stay.** 2026-12-15, beside 2.1.346, darwin-arm64, the TUI method of this section with
+  `CLAUDE_CODE_MAX_RETRIES=1`, an `apiKeyHelper` key and, again, `CLAUDE_CODE_OAUTH_TOKEN`
+  with no helper, one run per case per build. JSON `permission_error` 403: OSC 7501
+  `blocked:app=claude-code:kind=auth`, `msg` `API Error: 403 Access denied: …`, on both
+  (2.1.346 already had no "/login" here). HTML `403 Forbidden`: `msg` and
+  `last_assistant_message` `Please run /login · API Error: 403 Forbidden` on 2.1.346 and
+  `API Error: 403 Forbidden` on 2.1.347. Both builds: one `StopFailure` with
+  `"error":"authentication_failed"`, no `Stop`. `kind=auth` is not in `DIALOG_KINDS`, so
+  Koloft opens no dialog and the row ends the turn as failed with the shorter line
+  (`turnErrorLine`; read from the code, not run in Koloft). Not run: linux-arm64 TUI.
 
 Koloft dependents: `hookSettings` in `src/agents/claude/main/claudeHooks.ts` sends
 `StopFailure` to the hook script as `stop-failed`, which drops one carrying `agent_id`,

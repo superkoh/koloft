@@ -168,9 +168,9 @@ describe('the keys a focused guest must hand to Koloft before the page or a menu
 
   it('carries ⌘1 to ⌘4 as the four Workbench categories, so a page cannot keep them, and leaves the digit alone with ⇧ or ⌥ held', () => {
     expect(['1', '2', '3', '4'].map((digit) => guestShortcut(key(digit)))).toEqual([
+      'show-web',
       'show-changes',
       'show-files',
-      'show-web',
       'show-terminal'
     ])
     expect(guestShortcut(key('1', { shift: true }))).toBeNull()
