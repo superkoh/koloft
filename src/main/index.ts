@@ -1922,23 +1922,23 @@ const FAMILY_EFFORTS_FROM_THE_ACCOUNTS = SESSION_BACKENDS.filter(
 )
 // AGY§21
 const ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS = 5000
+const A_LAUNCH_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS = 2000
 
 const listedModelsWithin = (backend: BackendId, ms: number): Promise<ListedModel[] | undefined> =>
   within(listedModels(backend), ms, 'the model list').catch(() => undefined)
 
 const modelsLastRead = new Map<BackendId, ListedModel[]>()
 
-function modelsReadSoFar(backend: BackendId): ListedModel[] | undefined {
-  void listedModels(backend)
-  return modelsLastRead.get(backend)
+async function modelsReadSoFarOrWithin(
+  backend: BackendId,
+  ms: number
+): Promise<ListedModel[] | undefined> {
+  const reading = listedModelsWithin(backend, ms)
+  return modelsLastRead.get(backend) ?? reading
 }
 
-async function modelsAssistGoesBy(backend: BackendId): Promise<ListedModel[] | undefined> {
-  return (
-    modelsReadSoFar(backend) ??
-    listedModelsWithin(backend, ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
-  )
-}
+const modelsAssistGoesBy = (backend: BackendId): Promise<ListedModel[] | undefined> =>
+  modelsReadSoFarOrWithin(backend, ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
 
 const defaultsOfProjects = projectDefaults({
   rootOf: (dir) => projectInfoOnHost(dir).root,
@@ -1978,7 +1978,8 @@ async function ownPick(
   const fromTheOwner = !asked.modelFromTheTable
   let listed: ListedModel[] | undefined
   if (needsTheAccountsModels(backend, asked.model)) listed = await models(backend)
-  else if (aNamedModelToCheck(backend, asked.model, fromTheOwner)) listed = modelsReadSoFar(backend)
+  else if (aNamedModelToCheck(backend, asked.model, fromTheOwner))
+    listed = await modelsReadSoFarOrWithin(backend, A_LAUNCH_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
   return resolveOwnPick(backend, asked, listed, fromTheOwner)
 }
 

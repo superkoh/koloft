@@ -208,10 +208,10 @@ describe('the model and thinking a session the owner starts runs on', () => {
     })
 
     it('never cuts a Codex model id that ends in a thinking level word, as Codex’s table gives no id only that one level', () => {
-      const endsInHigh = { id: 'gpt-6-luna-high', efforts: LMH }
+      const endsInHigh = { id: 'gpt-6-astra-high', efforts: LMH }
       expect(
-        resolveOwnPick('codex', { model: 'gpt-6-luna-high', effort: 'low' }, [endsInHigh], true)
-      ).toEqual({ pick: { model: 'gpt-6-luna-high', effort: 'low' } })
+        resolveOwnPick('codex', { model: 'gpt-6-astra-high', effort: 'low' }, [endsInHigh], true)
+      ).toEqual({ pick: { model: 'gpt-6-astra-high', effort: 'low' } })
     })
 
     // AGY§21
@@ -353,14 +353,24 @@ describe('the model and thinking a session the owner starts runs on', () => {
       expect(needsTheAccountsModels('codex', 'gpt-6-astra')).toBe(false)
     })
 
-    it('leaves a model of Assist’s own table that every account has as it is, and checks one not every account has', () => {
-      expect(aNamedModelToCheck('agy', 'gemini-4-hydrogen', false)).toBe(false)
+    it('leaves a button every account has, and so needs no list, as it is, the owner’s pick and Assist’s own table alike, even when the list read lacks it, and checks one not every account has', () => {
+      const SOL = { id: 'gpt-6.1-sol', efforts: LMH }
+      for (const fromTheOwner of [true, false]) {
+        expect(aNamedModelToCheck('agy', 'gemini-4-hydrogen', fromTheOwner)).toBe(false)
+        expect(aNamedModelToCheck('codex', 'gpt-6-luna', fromTheOwner)).toBe(false)
+        expect(
+          resolveOwnPick(
+            'agy',
+            { model: 'gemini-4-hydrogen', effort: 'high' },
+            [NEON],
+            fromTheOwner
+          )
+        ).toEqual({ pick: { model: 'gemini-4-hydrogen', effort: 'high' } })
+        expect(
+          resolveOwnPick('codex', { model: 'gpt-6-luna', effort: 'low' }, [SOL], fromTheOwner)
+        ).toEqual({ pick: { model: 'gpt-6-luna', effort: 'low' } })
+      }
       expect(aNamedModelToCheck('codex', 'gpt-6-astra', false)).toBe(false)
-      expect(
-        resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, [NEON], false)
-      ).toEqual({
-        pick: { model: 'gemini-4-hydrogen', effort: 'high' }
-      })
       expect(
         resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'high' }, [NEON, HYDROGEN], false)
       ).toEqual({

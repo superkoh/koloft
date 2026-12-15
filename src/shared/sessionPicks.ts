@@ -213,6 +213,15 @@ function idAndLevel(backend: BackendId, model: string): { id: string; level?: Cr
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
   !!model && listsModels(backend) && checkedEvenUnread(backend, idAndLevel(backend, model).id)
 
+function namedButNotOnEveryAccount(backend: BackendId, id: string): boolean {
+  const { modelEveryAccountTakes, normalTaskFamilyEveryAccountHas } = agentManifest(backend)
+  return (
+    !!namedModel(backend, id) &&
+    id !== modelEveryAccountTakes &&
+    !(normalTaskFamilyEveryAccountHas && id.endsWith(`-${normalTaskFamilyEveryAccountHas}`))
+  )
+}
+
 export const aNamedModelToCheck = (
   backend: BackendId,
   model: string | undefined,
@@ -221,7 +230,7 @@ export const aNamedModelToCheck = (
   fromTheOwner &&
   !!model &&
   listsModels(backend) &&
-  !!namedModel(backend, idAndLevel(backend, model).id)
+  namedButNotOnEveryAccount(backend, idAndLevel(backend, model).id)
 
 export function resolveOwnPick(
   backend: BackendId,
@@ -235,7 +244,7 @@ export function resolveOwnPick(
   const { id, level } = idAndLevel(backend, named)
   const checked = checkedEvenUnread(backend, id)
   const read = !!listed?.length
-  if (!checked && !(read && fromTheOwner && namedModel(backend, id))) return asItIs
+  if (!checked && !(read && fromTheOwner && namedButNotOnEveryAccount(backend, id))) return asItIs
   const wanted = level ?? asked.effort
   const models = read ? listed! : lastKnown(backend)
   const ran = runsOnAsked(backend, id, models, familyOfANamedModel)
