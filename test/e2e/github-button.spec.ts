@@ -41,6 +41,7 @@ import {
   PR_3_OF_KOLOFT,
   WORKBENCH,
   claudePrompts,
+  expectEveryRailIconClickableUnderTheTip,
   expectOnePromptFromTheChecks,
   railButton,
   sendFailingChecks,
@@ -127,7 +128,7 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     }
   })
 
-  test('G2: a GitHub project gets a button at the foot of the Workbench rail, below the branch button and the category buttons', async ({
+  test('G2: a GitHub project gets a button at the foot of the Workbench rail, below the branch button and the category buttons, and its first tip leaves every category icon clickable', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -146,6 +147,8 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
       const gap = order.indexOf('wb-rail-gap')
       expect(new Set(order.slice(0, gap))).toEqual(new Set(['wb-rb']))
       expect(order.slice(gap, gap + 3)).toEqual(['wb-rail-gap', 'wb-git', 'wb-gh'])
+      await expect(page.locator('.hint-card[data-hint="github"]')).toBeVisible({ timeout: 30_000 })
+      await expectEveryRailIconClickableUnderTheTip(page)
       await snap(page, 'G2-github-button')
     } finally {
       await a.close().catch(() => {})

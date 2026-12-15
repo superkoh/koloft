@@ -3,7 +3,7 @@ import {
   firedHints,
   rowSelector,
   selectorOf,
-  wbTabSelector,
+  WEB_PAGES_RAIL_ICON,
   type HintSnapshot
 } from '../../src/renderer/src/hints'
 import { HINT_IDS, hintOn, tipNumber } from '../../src/core/hints'
@@ -105,12 +105,12 @@ describe('firedHints — workbench', () => {
 })
 
 describe('firedHints — agent-web', () => {
-  const opened = (nonce: number, ownerTabId = 't1') => ({ ownerTabId, tabId: 'wb-9', nonce })
+  const opened = (nonce: number, ownerTabId = 't1') => ({ ownerTabId, nonce })
 
-  it('fires for a page the shim opened in the session on screen', () => {
+  it('fires for a page the shim opened in the session on screen, pointing at the Web pages icon', () => {
     const prev = snap({ activeTabId: 't1' })
     const next = snap({ activeTabId: 't1', agentOpen: opened(1) })
-    expect(firedHints(prev, next)).toEqual([{ id: 'agent-web', selector: wbTabSelector('wb-9') }])
+    expect(firedHints(prev, next)).toEqual([{ id: 'agent-web', selector: WEB_PAGES_RAIL_ICON }])
   })
 
   it('stays quiet when the page landed in a session that is not on screen', () => {
@@ -162,9 +162,9 @@ describe('selectorOf — a card whose target is hidden points at the button that
   })
 
   it('a Workbench card ignores the sidebar', () => {
-    const fire = { id: 'agent-web' as const, selector: wbTabSelector('wb-9') }
+    const fire = { id: 'agent-web' as const, selector: WEB_PAGES_RAIL_ICON }
     expect(selectorOf(fire, false, true)).toBe('.aux-ico.wb-toggle')
-    expect(selectorOf(fire, true, true)).toBe(wbTabSelector('wb-9'))
+    expect(selectorOf(fire, true, true)).toBe(WEB_PAGES_RAIL_ICON)
   })
 })
 

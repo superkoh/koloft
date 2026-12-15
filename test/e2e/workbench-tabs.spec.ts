@@ -74,12 +74,6 @@ async function agentOpen(page: Page, target: string): Promise<void> {
   await runIn(page, centerTerm(page), `/open ${target}`)
 }
 
-async function putAwayTheFirstAgentPageTipThatCoversTheRail(page: Page): Promise<void> {
-  const tip = page.locator('.hint-card[data-hint="agent-web"]')
-  await tip.getByRole('button', { name: 'Got it' }).click()
-  await expect(tip).toHaveCount(0)
-}
-
 const leaveTimeToCollapseBeforeOpenLands = 'sleep 3; '
 const WAITING_TO_IDLE_MS = 1000
 const MENU_COMMAND_SETTLE_MS = 1500
@@ -118,8 +112,6 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await startSessionIn(page, 'ws-a')
     await agentOpen(page, 'http://127.0.0.1:1/alpha')
     await expect(wbActiveTab(page)).toHaveText(/alpha/)
-    expect(await focusOwner(page)).toBe('tui')
-    await putAwayTheFirstAgentPageTipThatCoversTheRail(page)
     expect(await focusOwner(page)).toBe('tui')
 
     await filesHalf(page, 'Changes').click()
@@ -216,7 +208,6 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await startSessionIn(page, 'ws-a')
     await agentOpen(page, 'http://127.0.0.1:1/alpha')
     await expect(wbActiveTab(page)).toHaveText(/alpha/)
-    await putAwayTheFirstAgentPageTipThatCoversTheRail(page)
 
     await filesHalf(page, 'Changes').click()
     await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
