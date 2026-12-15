@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, quitAndClose, triggerRestart } from './helpers/app'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import { fakeCodexLog } from './helpers/codex'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
@@ -474,7 +474,7 @@ test.describe('The two other ways a setup tab takes a key without the AI seeing 
 })
 
 test.describe('Every kind of session tab is told which connectors its workspace has (probe P1)', () => {
-  test('on this Mac, a Codex session in a workspace with an assigned connector is told its name and command and one in a workspace without is not; an Antigravity session there is told too', async ({
+  test('on this Mac, an Antigravity and a Codex session in a workspace with an assigned connector are told its name and command, and a Codex session in a workspace without is not', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -488,18 +488,6 @@ test.describe('Every kind of session tab is told which connectors its workspace 
     try {
       await waitBooted(page)
       await assignTestAccount(page, env.workspaces.a)
-
-      const told = (ws: string): string[] =>
-        codexInstructions(
-          fakeCodexLog<LogLine>(env, 'fake-codex-server-calls.jsonl'),
-          fs.realpathSync(ws)
-        )
-      for (const ws of [env.workspaces.a, env.workspaces.b]) {
-        await newSessionInWith(page, path.basename(ws), 'Codex')
-        await expect.poll(() => told(ws).length, { timeout: 60_000 }).toBeGreaterThan(0)
-      }
-      for (const text of told(env.workspaces.a)) expect(text).toContain(ASSIGNED_LINE)
-      for (const text of told(env.workspaces.b)) expect(text).not.toContain(ASSIGNED_LINE)
 
       const starts = (): string[] =>
         agyStarts(fakeCodexLog<LogLine>(env, 'fake-agy-injected.jsonl'))
@@ -519,6 +507,18 @@ test.describe('Every kind of session tab is told which connectors its workspace 
         )
         .toBeGreaterThan(0)
       expect(starts()[0]).toContain(ASSIGNED_LINE)
+
+      const told = (ws: string): string[] =>
+        codexInstructions(
+          fakeCodexLog<LogLine>(env, 'fake-codex-server-calls.jsonl'),
+          fs.realpathSync(ws)
+        )
+      for (const ws of [env.workspaces.a, env.workspaces.b]) {
+        await newSessionInWith(page, path.basename(ws), 'Codex')
+        await expect.poll(() => told(ws).length, { timeout: 60_000 }).toBeGreaterThan(0)
+      }
+      for (const text of told(env.workspaces.a)) expect(text).toContain(ASSIGNED_LINE)
+      for (const text of told(env.workspaces.b)) expect(text).not.toContain(ASSIGNED_LINE)
     } finally {
       await quitAndClose(app)
     }
@@ -576,6 +576,53 @@ test.describe('Every kind of session tab is told which connectors its workspace 
       const agy = agyStarts(machineCodexLog<LogLine>(env, 'fake-agy-injected.jsonl'))
       expect(agy).toHaveLength(1)
       expect(agy[0]).toContain(ASSIGNED_LINE)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+test.describe('A setup tab across Restart Session', () => {
+  test('after Restart Session the setup tab keeps its banner, and connector-setup still answers in the restarted tab', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_TEST_CONNECTOR = '1'
+    seedSettings(env, { hintsOff: true, pluginsOn: { butler: false } })
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      const firstTabId = await startSetupTab(page)
+      let previous = -1
+      await expect
+        .poll(
+          () => {
+            const size = collectTranscriptText(env.home).length
+            const settled = size > 0 && size === previous
+            previous = size
+            return settled
+          },
+          { timeout: STEP_TIMEOUT_MS, intervals: [400] }
+        )
+        .toBe(true)
+
+      await triggerRestart(app)
+      let restartedTabId = ''
+      await expect
+        .poll(
+          async () => {
+            const list = await page.evaluate(() => window.api.connectors.listSetupSessions())
+            restartedTabId = list[0]?.tabId ?? ''
+            return restartedTabId && restartedTabId !== firstTabId
+          },
+          { timeout: STEP_TIMEOUT_MS }
+        )
+        .toBe(true)
+      await expect(page.locator('.connector-setup-bar')).toContainText('Connect Test Service')
+
+      await runKoloftInTab(page, restartedTabId, 'connector-setup status')
+      await expect
+        .poll(() => unwrappedTerminalText(page, restartedTabId), { timeout: STEP_TIMEOUT_MS })
+        .toContain('Setup status: in progress')
     } finally {
       await quitAndClose(app)
     }

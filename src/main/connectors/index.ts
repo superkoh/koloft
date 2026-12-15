@@ -31,7 +31,7 @@ export {
 } from './connectorInbox'
 export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
 export {
-  DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS,
+  LONGEST_OAUTH_CALLBACK_WAIT_MS,
   OAUTH_EXCHANGE_TIMED_OUT,
   OAUTH_EXCHANGE_TIMEOUT_MS,
   startOAuthCallbackCapture,
@@ -39,7 +39,11 @@ export {
   type OAuthCaptureRun,
   type StartOAuthCaptureInput
 } from './oauthCallbackCapture'
-export { ConnectorSetupHost, type ConnectorSetupHostDeps } from './connectorSetupHost'
+export {
+  CONNECTOR_VERIFY_TIMEOUT_MS,
+  ConnectorSetupHost,
+  type ConnectorSetupHostDeps
+} from './connectorSetupHost'
 export {
   pickSetupBackend,
   type PickSetupBackendInput,

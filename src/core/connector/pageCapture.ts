@@ -24,9 +24,14 @@ export async function captureSecretFromPage<R>(
   const page = pages.find((p) => urlPattern.test(p.url()))
   if (!page) return { status: 'no-page' }
   const raw = await page.run(script).catch(() => '')
-  await page.reload().catch(() => undefined)
-  if (typeof raw !== 'string' || !raw.trim()) return { status: 'no-secret' }
-  return { status: 'captured', result: await save(raw) }
+  const reloaded = page.reload().catch(() => undefined)
+  if (typeof raw !== 'string' || !raw.trim()) {
+    await reloaded
+    return { status: 'no-secret' }
+  }
+  const result = await save(raw)
+  await reloaded
+  return { status: 'captured', result }
 }
 
 export type PageReloadOutcome = 'attached' | 'no-page' | 'reloaded'

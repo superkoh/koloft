@@ -867,7 +867,10 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  openTabsFile.write(openTabsNow(live, sleepers, active))
+  const restorableSleepers = [...sleepers].filter(
+    ([tabId]) => !connectorSetupHost?.isSetupTab(tabId)
+  )
+  openTabsFile.write(openTabsNow(live, restorableSleepers, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -2854,7 +2857,7 @@ app.whenReady().then(() => {
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     connectorWriteAsks?.forget(e.id)
-    connectorSetupHost?.tabEnded(e.id, restarting || asleep)
+    connectorSetupHost?.agentEnded(e.id)
     tabLifecycle.emit('exit', exit)
     if (!restarting) {
       earlierTabIds.delete(e.id)

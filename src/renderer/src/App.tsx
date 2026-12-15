@@ -145,7 +145,6 @@ import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
 import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
-import { ConnectorPasteAskHost } from './components/ConnectorSecretModal'
 import type { ConnectorSetupMeta } from '@core/connector'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
@@ -2134,7 +2133,6 @@ export default function App(): JSX.Element {
           <CloseSessionDialog />
           <FullCloseDialog />
           <SettingsModal />
-          <ConnectorPasteAskHost />
           <UpdateModal />
           <PartsAt place="dialog" />
           {welcomeOpen && (

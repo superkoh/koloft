@@ -1,13 +1,15 @@
 import crypto from 'crypto'
 import http from 'http'
 import {
+  CONNECTOR_WRITE_ASK_WAIT_MS,
   connectorErrorLine,
   type ConnectorOAuthCaptureSpec,
   type ConnectorSecretSubmitResult
 } from '@core/connector'
 
-export const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 10 * 60_000
 export const OAUTH_EXCHANGE_TIMEOUT_MS = 60_000
+export const LONGEST_OAUTH_CALLBACK_WAIT_MS =
+  CONNECTOR_WRITE_ASK_WAIT_MS - OAUTH_EXCHANGE_TIMEOUT_MS
 export const OAUTH_EXCHANGE_TIMED_OUT = 'Timed out finishing the authorization.'
 
 const HTML_HEADERS = {
@@ -87,7 +89,10 @@ export async function startOAuthCallbackCapture(
 ): Promise<OAuthCaptureRun> {
   const callbackPath = normalizeCallbackPath(input.spec.callbackPath)
   const state = crypto.randomBytes(24).toString('hex')
-  const timeoutMs = input.timeoutMs ?? input.spec.timeoutMs ?? DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS
+  const timeoutMs = Math.min(
+    input.timeoutMs ?? input.spec.timeoutMs ?? LONGEST_OAUTH_CALLBACK_WAIT_MS,
+    LONGEST_OAUTH_CALLBACK_WAIT_MS
+  )
 
   let settled = false
   let handlingCallback = false

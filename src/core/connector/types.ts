@@ -99,7 +99,7 @@ export interface ConnectorSetupMeta {
 
 export interface ConnectorPasteAskView {
   id: string
-  tabId?: string
+  tabId: string
   connectorId: string
   connectorName: string
   mode: ConnectorSetupMode

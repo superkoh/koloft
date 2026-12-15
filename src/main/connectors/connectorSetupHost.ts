@@ -37,6 +37,7 @@ import { startOAuthCallbackCapture, type OAuthCaptureRun } from './oauthCallback
 import type { PickSetupBackendResult } from './pickSetupBackend'
 
 const CALLER_CHECK_MS = 2_000
+export const CONNECTOR_VERIFY_TIMEOUT_MS = 30_000
 const SETUP_USAGE =
   'koloft: usage: koloft connector-setup status | capture | reload | oauth | ask-paste | done'
 
@@ -68,9 +69,8 @@ export interface ConnectorSetupHostDeps {
 interface PendingPasteAsk {
   view: ConnectorPasteAskView
   submitting: boolean
-  waitMs: number
   resolve: (outcome: { saved: true; label: string } | { saved: false; reason: string }) => void
-  timer?: ReturnType<typeof setTimeout>
+  timer: ReturnType<typeof setTimeout>
   poll?: ReturnType<typeof setInterval>
 }
 
@@ -107,13 +107,6 @@ export class ConnectorSetupHost {
     this.deps.onPasteAsksChanged(this.listPasteAsks())
   }
 
-  private armPasteTimer(askId: string, pending: PendingPasteAsk): void {
-    if (pending.timer) clearTimeout(pending.timer)
-    pending.timer = setTimeout(() => {
-      this.finishPasteAsk(askId, { saved: false, reason: 'timed out waiting for credential' })
-    }, pending.waitMs)
-  }
-
   private finishPasteAsk(
     askId: string,
     outcome: { saved: true; label: string } | { saved: false; reason: string }
@@ -144,15 +137,14 @@ export class ConnectorSetupHost {
     if (hadSession) this.emitSetupSessions()
   }
 
-  tabEnded(tabId: string, tabGoesOn: boolean): void {
-    if (tabGoesOn) this.stopWaitingIn(tabId, 'Setup session restarted.')
-    else this.forgetTab(tabId)
+  agentEnded(tabId: string): void {
+    this.stopWaitingIn(tabId, 'Setup session ended.')
   }
 
   tabMoved(oldTabId: string, newTabId: string): void {
     const session = this.sessions.get(oldTabId)
     if (!session || oldTabId === newTabId) return
-    this.stopWaitingIn(oldTabId, 'Setup session restarted.')
+    this.stopWaitingIn(oldTabId, 'Setup session ended.')
     this.sessions.delete(oldTabId)
     this.sessions.set(newTabId, { ...session, tabId: newTabId })
     this.emitSetupSessions()
@@ -285,10 +277,19 @@ export class ConnectorSetupHost {
     }
 
     let verified
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), CONNECTOR_VERIFY_TIMEOUT_MS)
+    })
     try {
-      verified = await def.setup.verifyIdentity(rawSecret)
+      verified = await Promise.race([def.setup.verifyIdentity(rawSecret), timedOut])
     } catch {
       return { ok: false, error: `Could not verify this ${def.name} credential.` }
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!verified) {
+      return { ok: false, error: `Timed out checking this ${def.name} credential. Try again.` }
     }
     if (!verified.ok) {
       return { ok: false, error: connectorErrorLine(verified.error) }
@@ -387,10 +388,6 @@ export class ConnectorSetupHost {
       return { ok: false, error: 'Already verifying a credential. Wait a moment and try again.' }
     }
     pending.submitting = true
-    if (pending.timer) {
-      clearTimeout(pending.timer)
-      pending.timer = undefined
-    }
     try {
       const result = await this.completeSecretCapture({
         connectorId: pending.view.connectorId,
@@ -406,9 +403,6 @@ export class ConnectorSetupHost {
       return result
     } finally {
       pending.submitting = false
-      if (this.pasteAsks.has(askId)) {
-        this.armPasteTimer(askId, pending)
-      }
     }
   }
 
@@ -613,15 +607,12 @@ export class ConnectorSetupHost {
             }
           }, CALLER_CHECK_MS)
         : undefined
-      const pending: PendingPasteAsk = {
-        view,
-        submitting: false,
-        waitMs,
-        resolve,
-        poll
-      }
-      this.pasteAsks.set(askId, pending)
-      this.armPasteTimer(askId, pending)
+      const timer = setTimeout(
+        () =>
+          this.finishPasteAsk(askId, { saved: false, reason: 'timed out waiting for credential' }),
+        waitMs
+      )
+      this.pasteAsks.set(askId, { view, submitting: false, resolve, timer, poll })
       this.emitPasteAsks()
     })
     if (!outcome.saved) {

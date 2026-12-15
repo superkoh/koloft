@@ -9,6 +9,7 @@ import {
   type JSX
 } from 'react'
 import { createPortal } from 'react-dom'
+import { create } from 'zustand'
 import {
   CONNECTOR_SECRET_MAX_BYTES,
   CONNECTOR_SECRET_TOO_LARGE,
@@ -16,7 +17,9 @@ import {
   type ConnectorPasteAskView,
   type ConnectorSecretSubmitResult
 } from '@core/connector'
+import { focusOnceNoDialogIsOpen } from '../dialogOpen'
 import { IconClose } from '../icons'
+import type { OverTerminal, OwnerAsks } from '../slots'
 
 export interface ConnectorSecretModalProps {
   title: string
@@ -26,6 +29,7 @@ export interface ConnectorSecretModalProps {
   submitLabel: string
   onSubmit(rawSecret: string): Promise<ConnectorSecretSubmitResult>
   onCancel(): void
+  overTerminalShown?: boolean
 }
 
 export function ConnectorSecretModal({
@@ -35,8 +39,10 @@ export function ConnectorSecretModal({
   acceptJsonFile,
   submitLabel,
   onSubmit,
-  onCancel
+  onCancel,
+  overTerminalShown
 }: ConnectorSecretModalProps): JSX.Element {
+  const overTerminal = overTerminalShown !== undefined
   const [pasted, setPasted] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [fileContent, setFileContent] = useState<string | null>(null)
@@ -49,12 +55,18 @@ export function ConnectorSecretModal({
   const onCancelRef = useRef(onCancel)
   onCancelRef.current = onCancel
 
+  // PLATFORM§25
   useLayoutEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    const input = inputRef.current
+    if (busy || !input || overTerminalShown === false) return undefined
+    if (overTerminal) return focusOnceNoDialogIsOpen(input)
+    input.focus()
+    return undefined
+  }, [busy, overTerminal, overTerminalShown])
 
   // PLATFORM§25
   useLayoutEffect(() => {
+    if (overTerminal) return undefined
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       e.preventDefault()
@@ -63,7 +75,7 @@ export function ConnectorSecretModal({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [busy])
+  }, [busy, overTerminal])
 
   const loadFile = async (file: File | undefined): Promise<void> => {
     if (!file) return
@@ -135,12 +147,23 @@ export function ConnectorSecretModal({
 
   const modal = (
     <div
-      className="modal-backdrop"
+      className={overTerminal ? 'modal-backdrop in-session' : 'modal-backdrop'}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onCancel()
+        if (!overTerminal && e.target === e.currentTarget && !busy) onCancel()
       }}
     >
-      <div className="modal secret-modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        className="modal secret-modal"
+        role="dialog"
+        aria-modal={overTerminal ? undefined : true}
+        aria-label={title}
+        onKeyDown={(e) => {
+          if (!overTerminal || e.key !== 'Escape') return
+          e.preventDefault()
+          e.stopPropagation()
+          if (!busy) onCancel()
+        }}
+      >
         <div className="modal-header">
           <span>{title}</span>
           {!busy && (
@@ -232,41 +255,65 @@ export function ConnectorSecretModal({
     </div>
   )
 
-  return createPortal(modal, document.body)
+  return overTerminal ? modal : createPortal(modal, document.body)
 }
 
-export function ConnectorPasteAskHost(): JSX.Element | null {
-  const [asks, setAsks] = useState<ConnectorPasteAskView[]>([])
+const NO_PASTE_ASKS: readonly ConnectorPasteAskView[] = []
+const NO_HELD_GUESTS: readonly number[] = []
 
+const usePasteAsks = create<{ asks: readonly ConnectorPasteAskView[] }>(() => ({
+  asks: NO_PASTE_ASKS
+}))
+
+function useWatchPasteAsks(on: boolean): void {
   useEffect(() => {
-    let alive = true
-    let gotUpdate = false
-    const off = window.api.connectors.onPasteAsks((next) => {
-      gotUpdate = true
-      if (alive) setAsks(next)
+    if (!on) return undefined
+    const set = (asks: readonly ConnectorPasteAskView[]): void => usePasteAsks.setState({ asks })
+    let listedTooLate = false
+    const off = window.api.connectors.onPasteAsks((asks) => {
+      listedTooLate = true
+      set(asks)
     })
-    void window.api.connectors.listPasteAsks().then((next) => {
-      if (alive && !gotUpdate) setAsks(next)
-    })
+    window.api.connectors
+      .listPasteAsks()
+      .then((asks) => listedTooLate || set(asks))
+      .catch(() => undefined)
     return () => {
-      alive = false
+      listedTooLate = true
       off()
+      set(NO_PASTE_ASKS)
     }
-  }, [])
+  }, [on])
+}
 
-  const current = asks[0]
-  if (!current) return null
+const useAskedPasteTabs = (on: boolean): readonly ConnectorPasteAskView[] =>
+  usePasteAsks((s) => (on ? s.asks : NO_PASTE_ASKS))
 
-  return (
-    <ConnectorSecretModal
-      key={current.id}
-      title={current.title}
-      hint={current.hint}
-      placeholder={current.placeholder}
-      acceptJsonFile={current.acceptJsonFile}
-      submitLabel={current.submitLabel}
-      onSubmit={(rawSecret) => window.api.connectors.submitPasteAsk(current.id, rawSecret)}
-      onCancel={() => window.api.connectors.cancelPasteAsk(current.id)}
-    />
-  )
+function usePasteOverTerminal(on: boolean): (tabId: string) => OverTerminal | undefined {
+  const asks = useAskedPasteTabs(on)
+  return (tabId) => {
+    const ask = asks.find((a) => a.tabId === tabId)
+    if (!ask) return undefined
+    return (shown) => (
+      <ConnectorSecretModal
+        key={ask.id}
+        title={ask.title}
+        hint={ask.hint}
+        placeholder={ask.placeholder}
+        acceptJsonFile={ask.acceptJsonFile}
+        submitLabel={ask.submitLabel}
+        onSubmit={(rawSecret) => window.api.connectors.submitPasteAsk(ask.id, rawSecret)}
+        onCancel={() => window.api.connectors.cancelPasteAsk(ask.id)}
+        overTerminalShown={shown}
+      />
+    )
+  }
+}
+
+export const CONNECTOR_PASTE_OWNER_ASKS: OwnerAsks = {
+  useWatch: useWatchPasteAsks,
+  useAsked: useAskedPasteTabs,
+  useOverTerminal: usePasteOverTerminal,
+  usePageAsk: () => undefined,
+  useHeldGuests: () => NO_HELD_GUESTS
 }
