@@ -250,6 +250,27 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   return fs.realpathSync(wt)
 }
 
+export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
+  const wt = gitWorktreeAdd(repo, name)
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.email=e2e@koloft.test',
+      '-c',
+      'user.name=koloft-e2e',
+      'commit',
+      '--allow-empty',
+      '-q',
+      '-m',
+      'work left on the branch'
+    ],
+    { cwd: wt }
+  )
+  execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
+  return execFileSync('git', ['rev-parse', `worktree-${name}`], { cwd: repo, encoding: 'utf8' })
+}
+
 // CC§2
 export function encodeCwd(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-')
