@@ -33,6 +33,8 @@ const READY_FILE = path.join(KIT, 'ready')
 const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
+const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
+const LEASE_FILE = 'copy'
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
@@ -117,14 +119,14 @@ function stopIfAsked(stop) {
   if (stop.asked) throw new Error(`stopped by ${stop.asked}`)
 }
 
-async function withLock(stop, work) {
+async function withLock(stop, work, file = LOCK_FILE, doing = `setting up ${VM_NAME}`) {
   fs.mkdirSync(SHARED, { recursive: true, mode: 0o700 })
   let told = false
-  while (!tryLock(LOCK_FILE, { kind: VM_NAME })) {
+  while (!tryLock(file, { kind: VM_NAME })) {
     stopIfAsked(stop)
     if (!told)
       console.log(
-        `e2e: waiting for another e2e run (pid ${lockHolder(LOCK_FILE)?.pid ?? '?'}) to finish setting up ${VM_NAME}`
+        `e2e: waiting for another e2e run (pid ${lockHolder(file)?.pid ?? '?'}) to finish ${doing}`
       )
     told = true
     await sleep(1000)
@@ -132,8 +134,12 @@ async function withLock(stop, work) {
   try {
     return await work()
   } finally {
-    unlock(LOCK_FILE)
+    unlock(file)
   }
+}
+
+function withCopiesLock(stop, work) {
+  return withLock(stop, work, COPIES_LOCK_FILE, `making room in ${VM_NAME}`)
 }
 
 async function closingSettled(stop) {
@@ -259,33 +265,61 @@ function rsync(from, to) {
   )
 }
 
-export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
-  const usedBy = (copy) =>
-    new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(inUse)
-  return listed
+const unusedIn = (inUse) => (copy) =>
+  !new RegExp(`${copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(inUse)
+
+const copiesIn = (folder, listed) =>
+  listed
     .split('\n')
     .filter(Boolean)
     .map((name) => path.join(folder, name))
-    .filter((copy) => !existsHere(copy) && !usedBy(copy))
+
+export function copiesOfGoneWorktrees({ folder, listed, inUse, existsHere }) {
+  return copiesIn(folder, listed)
+    .filter(unusedIn(inUse))
+    .filter((copy) => !existsHere(copy))
+}
+
+export function idleCopies({ folder, oldestFirst, inUse, leased }) {
+  return copiesIn(folder, oldestFirst).filter(unusedIn([inUse, ...leased].join('\n')))
+}
+
+function leasedCopies() {
+  const runs = path.join(SHARED, 'runs')
+  if (!fs.existsSync(runs)) return []
+  return fs
+    .readdirSync(runs)
+    .map((runId) => lockHolder(path.join(runs, runId, LEASE_FILE))?.copy)
+    .filter(Boolean)
+}
+
+function copiesFolder(cwd) {
+  const { mainRoot } = worktreeOf(cwd)
+  return mainRoot ? path.join(mainRoot, WORKTREES) : null
+}
+
+function processesInVm(ip, whatIsLeft) {
+  const r = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
+    maxBuffer: PROCESS_LIST_MAX_BYTES
+  })
+  if (r.status === 0 && r.stdout.trim()) return r.stdout
+  console.log(
+    `e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${r.error?.message ?? `exit ${r.status}`})`
+  )
+  return null
 }
 
 function removeCopiesOfGoneWorktrees(ip, cwd) {
-  const { mainRoot } = worktreeOf(cwd)
-  if (!mainRoot) return
-  const folder = path.join(mainRoot, WORKTREES)
+  const folder = copiesFolder(cwd)
+  if (!folder) return
   const listed = ssh(ip, KIT, `ls -1 ${quote(folder)}`)
   if (listed.status !== 0) return
   const goneAndUnused = (inUse) =>
     copiesOfGoneWorktrees({ folder, listed: listed.stdout, inUse, existsHere: fs.existsSync })
   if (goneAndUnused('').length === 0) return
-  const inUse = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
-    maxBuffer: PROCESS_LIST_MAX_BYTES
-  })
-  if (inUse.status !== 0 || !inUse.stdout.trim())
-    return console.log(
-      `e2e: left old copies in ${VM_NAME}: could not tell which are in use (${inUse.error?.message ?? `exit ${inUse.status}`})`
-    )
-  const gone = goneAndUnused(inUse.stdout)
+  const inUse = processesInVm(ip, 'old copies')
+  if (!inUse) return
+  const gone = goneAndUnused(inUse)
   if (gone.length === 0) return
   const removed = ssh(ip, KIT, `sudo rm -rf ${gone.map(quote).join(' ')}`)
   console.log(
@@ -293,6 +327,43 @@ function removeCopiesOfGoneWorktrees(ip, cwd) {
       ? `e2e: removed from ${VM_NAME} the copies of worktrees gone from this Mac: ${gone.join(', ')}`
       : `e2e: could not remove old copies from ${VM_NAME}: ${removed.stderr.trim()}`
   )
+}
+
+async function makeRoomFromIdleCopies(stop, ip, cwd) {
+  const short = (room) => room && room.freeGib < room.neededGib
+  let room = roomForTheCopy(ip, cwd)
+  const folder = copiesFolder(cwd)
+  if (!folder || !short(room)) return room
+  const removed = []
+  const failed = new Set()
+  const removeOldestIdle = () => {
+    room = roomForTheCopy(ip, cwd)
+    if (!short(room)) return false
+    const listed = ssh(ip, KIT, `ls -1tr ${quote(folder)}`)
+    if (listed.status !== 0) return false
+    const inUse = processesInVm(ip, 'idle copies')
+    if (!inUse) return false
+    const oldest = idleCopies({
+      folder,
+      oldestFirst: listed.stdout,
+      inUse,
+      leased: leasedCopies()
+    }).find((copy) => !failed.has(copy))
+    if (!oldest) return false
+    const r = ssh(ip, KIT, `sudo rm -rf ${quote(oldest)}`)
+    if (r.status === 0) removed.push(oldest)
+    else {
+      failed.add(oldest)
+      console.log(`e2e: could not remove ${oldest} from ${VM_NAME}: ${r.stderr.trim()}`)
+    }
+    return true
+  }
+  while (await withCopiesLock(stop, removeOldestIdle));
+  if (removed.length > 0)
+    console.log(
+      `e2e: made room in ${VM_NAME} by removing idle copies of other worktrees, oldest first: ${removed.join(', ')}`
+    )
+  return room
 }
 
 function roomForTheCopy(ip, cwd) {
@@ -311,10 +382,10 @@ function roomForTheCopy(ip, cwd) {
 }
 
 // PLATFORM§85
-function copyIntoVm(ip, cwd) {
+async function copyIntoVm(stop, ip, cwd) {
   ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
   removeCopiesOfGoneWorktrees(ip, cwd)
-  const room = roomForTheCopy(ip, cwd)
+  const room = await makeRoomFromIdleCopies(stop, ip, cwd)
   if (room && room.freeGib < room.neededGib)
     throw new Error(
       `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
@@ -324,12 +395,34 @@ function copyIntoVm(ip, cwd) {
 }
 
 // PLATFORM§85
-export function runInVm({ ip, cwd, output, playwrightArgs, tests, env, withReport, stdio }) {
-  copyIntoVm(ip, cwd)
+export async function runInVm({
+  stop,
+  ip,
+  cwd,
+  output,
+  playwrightArgs,
+  tests,
+  env,
+  withReport,
+  stdio
+}) {
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   const runDir = path.join(SHARED, 'runs', runId)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
-  fs.mkdirSync(runDir, { recursive: true })
+  const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
+  await withCopiesLock(stop, () => {
+    fs.mkdirSync(runDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(runDir, LEASE_FILE),
+      JSON.stringify({ pid: process.pid, since: new Date().toISOString(), copy: cwd })
+    )
+  })
+  try {
+    await copyIntoVm(stop, ip, cwd)
+  } catch (error) {
+    forget()
+    throw error
+  }
   fs.writeFileSync(path.join(runDir, 'list.txt'), tests.join('\n') + '\n')
   const guestEnv = {
     ...env,
@@ -343,6 +436,7 @@ export function runInVm({ ip, cwd, output, playwrightArgs, tests, env, withRepor
     path.join(runDir, 'run.sh'),
     `#!/bin/zsh
 cd ${quote(cwd)} || exit 1
+touch .
 export TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)
 ${exports}
 exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quote).join(' ')}
@@ -361,6 +455,6 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
       fs.mkdirSync(output, { recursive: true })
       rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
     },
-    forget: () => fs.rmSync(runDir, { recursive: true, force: true })
+    forget
   }
 }

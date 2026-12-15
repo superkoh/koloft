@@ -6,7 +6,7 @@
     <title>The Workbench — Koloft</title>
     <meta
       name="description"
-      content="Each Koloft session tab gets a Workbench beside it. A column of icons splits it into Changes (the files the session changed), Files (a file browser), Web pages and Terminal (a shell). Each folder also gets one plain-text note."
+      content="Each Koloft session tab gets a Workbench beside it. A column of icons splits it into Web pages, Changes (the files the session changed), Files (a file browser) and Terminal (a shell). Each folder also gets one plain-text note."
     />
     <meta name="theme-color" content="#0c0b0a" />
     <link rel="canonical" href="__SITE_URL__/workbench/" />
@@ -18,7 +18,7 @@
     <meta property="og:title" content="The Workbench — Koloft" />
     <meta
       property="og:description"
-      content="Each Koloft session tab gets a Workbench beside it. A column of icons splits it into Changes (the files the session changed), Files (a file browser), Web pages and Terminal (a shell). Each folder also gets one plain-text note."
+      content="Each Koloft session tab gets a Workbench beside it. A column of icons splits it into Web pages, Changes (the files the session changed), Files (a file browser) and Terminal (a shell). Each folder also gets one plain-text note."
     />
     <meta property="og:url" content="__SITE_URL__/workbench/" />
     <meta property="og:image" content="__SITE_URL__/og.png" />
@@ -32,7 +32,7 @@
     <meta name="twitter:title" content="The Workbench — Koloft" />
     <meta
       name="twitter:description"
-      content="Each Koloft session tab gets a Workbench beside it. A column of icons splits it into Changes (the files the session changed), Files (a file browser), Web pages and Terminal (a shell). Each folder also gets one plain-text note."
+      content="Each Koloft session tab gets a Workbench beside it. A column of icons splits it into Web pages, Changes (the files the session changed), Files (a file browser) and Terminal (a shell). Each folder also gets one plain-text note."
     />
     <meta name="twitter:image" content="__SITE_URL__/og.png" />
     <link rel="stylesheet" href="../style.css" />
@@ -103,16 +103,16 @@
         </p>
         <ul class="dash">
           <li>
-            <code>Changes</code> <kbd>⌘1</kbd>: the files this session changed. The icon carries how
+            <code>Web pages</code> <kbd>⌘1</kbd>: web tabs. With none open, clicking the icon opens
+            a new one.
+          </li>
+          <li>
+            <code>Changes</code> <kbd>⌘2</kbd>: the files this session changed. The icon carries how
             many.
           </li>
           <li>
-            <code>Files</code> <kbd>⌘2</kbd>: <code>Browse</code>, a tree of the folder, then a tab
+            <code>Files</code> <kbd>⌘3</kbd>: <code>Browse</code>, a tree of the folder, then a tab
             for each file you opened.
-          </li>
-          <li>
-            <code>Web pages</code> <kbd>⌘3</kbd>: web tabs. With none open, clicking the icon opens
-            a new one.
           </li>
           <li>
             <code>Terminal</code> <kbd>⌘4</kbd>: shells. With none open, clicking the icon starts
@@ -127,7 +127,7 @@
           <a href="#github">GitHub button</a>.
         </p>
         <p>
-          <kbd>⌘1</kbd> to <kbd>⌘4</kbd> (View ▸ Changes, Files, Web Pages, Terminal) show that part
+          <kbd>⌘1</kbd> to <kbd>⌘4</kbd> (View ▸ Web Pages, Changes, Files, Terminal) show that part
           from the agent's terminal, and from inside a web page too. They open the Workbench first
           if it is shut, and put your typing cursor in it. With your cursor in the Workbench:
         </p>
@@ -222,7 +222,7 @@
                 height="1292"
               />
               <img
-                src="../img/b-changes.webp"
+                src="../img/b-changes2.webp"
                 width="1322"
                 height="830"
                 loading="lazy"
@@ -256,7 +256,7 @@
                 height="870"
               />
               <img
-                src="../img/c-browse.webp"
+                src="../img/c-browse2.webp"
                 width="1322"
                 height="830"
                 loading="lazy"
@@ -368,7 +368,7 @@
                 height="960"
               />
               <img
-                src="../img/d-web-tab.webp"
+                src="../img/d-web-tab2.webp"
                 width="1322"
                 height="830"
                 loading="lazy"
@@ -458,7 +458,7 @@
                 height="500"
               />
               <img
-                src="../img/e-terminal-tab-short.webp"
+                src="../img/e-terminal-tab-short2.webp"
                 width="1322"
                 height="461"
                 loading="lazy"
@@ -543,9 +543,9 @@
           Each folder in the sessions list has a Workbench too, one that belongs to no session.
           Click the folder's own row: the folder's start page shows (the one with buttons to start a
           new session), and the Workbench button on the right (or
-          <kbd>⇧⌘B</kbd>) opens that folder's Workbench. Its icon column has Changes, Files of the
-          folder and Web pages, and no Terminal. It stays closed until you open it, and its tabs
-          come back when Koloft starts again.
+          <kbd>⇧⌘B</kbd>) opens that folder's Workbench. Its icon column has Web pages, Changes and
+          Files of the folder, and no Terminal. It stays closed until you open it, and its tabs come
+          back when Koloft starts again.
         </p>
         <p>
           In a GitHub project, a click on the open issues or open pull requests count (on the

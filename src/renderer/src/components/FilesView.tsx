@@ -33,6 +33,7 @@ import { CHANGES_MSG, type ChangeTotals } from './changesModel'
 import type { CommentTarget } from './CommentBox'
 import { BrowseView } from './BrowseView'
 import { clampSideWidth, readSideWidth, storeSideWidth } from './filesSide'
+import { FILES_TAB_ID } from './workbenchTabs'
 import {
   DEFAULT_FILTERS,
   GIT_LETTER,
@@ -49,8 +50,6 @@ import {
 } from './filesModel'
 import '../fileTree.css'
 
-export const READING_TAB_ID = 'files:reading'
-
 export interface FilesController {
   tabId: string | null
   view: FilesTab
@@ -62,6 +61,7 @@ export interface FilesController {
   setMenu: (m: FilesMenu | null) => void
   searchOpen: boolean
   toggleSearch: () => void
+  openSearch: () => void
   searchFocusNonce: number
   anchor: { rel: string; nonce: number } | null
   scrollToFile: (rel: string) => void
@@ -188,6 +188,12 @@ export function useFilesController(
     setSearchFocusNonce((n) => n + 1)
   }, [])
 
+  const openSearch = useCallback((): void => {
+    setMenu(null)
+    setSearchOpen(true)
+    setSearchFocusNonce((n) => n + 1)
+  }, [])
+
   const toggleBookmark = useCallback(
     (path: string): void => {
       if (!root) return
@@ -227,6 +233,7 @@ export function useFilesController(
       setMenu,
       searchOpen,
       toggleSearch,
+      openSearch,
       searchFocusNonce,
       anchor,
       scrollToFile,
@@ -256,6 +263,7 @@ export function useFilesController(
       menu,
       searchOpen,
       toggleSearch,
+      openSearch,
       searchFocusNonce,
       anchor,
       scrollToFile,
@@ -785,7 +793,7 @@ function ReadingArea({
       </div>
       <div className="wb-host fv-read-host">
         <ArtifactPane
-          tabId={READING_TAB_ID}
+          tabId={FILES_TAB_ID}
           path={file.src}
           view={c.readingView}
           wsRoot={root}

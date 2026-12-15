@@ -86,6 +86,7 @@ describe('routeJob: what Koloft Assist is told', () => {
         "settings-welcome | Settings ▸ Welcome | 欢迎, 入门, getting started",
         "settings-sessions | Settings ▸ Sessions | 会话设置",
         "settings-accounts | Settings ▸ Accounts | 账号, 账户, token",
+        "settings-connectors | Settings ▸ Connectors | 连接器, connector, git, github, gmail, slack",
         "settings-usage | Settings ▸ Usage | 用量, 花费, 费用, cost, spend",
         "settings-appearance | Settings ▸ Appearance | 外观, 字号, 字体, 主题, 深色, font",
         "settings-shortcuts | Settings ▸ Shortcuts | 快捷键, keyboard, hotkey",
