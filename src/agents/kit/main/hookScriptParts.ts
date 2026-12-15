@@ -175,7 +175,8 @@ export function messageArms(indent: string, bodies: ArmBodies): string {
   return arms.map((arm) => `${indent}${arm.patterns.join('|')})${arm.body}`).join('\n')
 }
 
-export const CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII = `'s/^([^!-~]|\\\\[nrtfb]|\\\\u[0-9a-fA-F]{4})+//'`
+export const NOT_VISIBLE_ASCII_ERE = '([^!-~]|\\\\[nrtfb]|\\\\u[0-9a-fA-F]{4})'
+export const CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII = `'s/^${NOT_VISIBLE_ASCII_ERE}+//'`
 
 // CC§19
 export const QUOTE_PROMPT_FN = `prompt_body() {

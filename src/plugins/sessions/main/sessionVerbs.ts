@@ -1024,6 +1024,8 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
+const NOT_VISIBLE_ASCII_IN_FRONT = /^[^!-~]+/
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
@@ -1033,7 +1035,11 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
   ]
   const words = turns
     .flatMap((t) => t.said)
-    .filter((l) => l.who === 'owner' && !notTheOwners.some((o) => l.text.startsWith(o)))
+    .filter(
+      (l) =>
+        l.who === 'owner' &&
+        !notTheOwners.some((o) => l.text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '').startsWith(o))
+    )
     .map((l) => d.ownersWords(l.text).trim())
     .findLast(Boolean)
   return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
