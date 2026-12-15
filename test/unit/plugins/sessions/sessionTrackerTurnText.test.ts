@@ -733,6 +733,46 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     expect(ended).toEqual([{ said: ['say hi'], reply: 'Hi.' }])
   })
 
+  // CC§2
+  it('a line typed into a turn the owner stopped with Esc before any reply joins that turn, and its Stop ends that turn with its reply, not the next typed line’s turn, when that line’s prompt hook comes right after the Stop and the reply and that line land in the same read', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended = turnsEnded(tracker)
+    tracker.track('tabEscNoReply', cwd)
+    const sid = '31520000-0013-4000-8222-222222222222'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabEscNoReply', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabEscNoReply' && x.title === 'earlier question')
+    const append = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+    const holds = (line: string): boolean | undefined =>
+      tracker.turnsOf(sid, 5)?.some((t) => t.said.some((l) => l.text === line))
+
+    tracker.receive('tabEscNoReply', { type: 'prompt' })
+    append(
+      human('Run the migration', 30),
+      said(bash, 31),
+      human('[Request interrupted by user]', 32)
+    )
+    await expect.poll(() => holds('Run the migration')).toBe(true)
+
+    tracker.receive('tabEscNoReply', { type: 'prompt' })
+    append(human('skip it, just list the tables', 40))
+    await expect.poll(() => holds('skip it, just list the tables')).toBe(true)
+
+    tracker.receive('tabEscNoReply', { type: 'stop' })
+    tracker.receive('tabEscNoReply', { type: 'prompt' })
+    append(said(text('users, orders'), 41), human('thanks', 50))
+
+    await expect
+      .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended.map((e) => e.reply)).toEqual(['users, orders'])
+    expect(ended[0].said).toContain('skip it, just list the tables')
+    expect(ended[0].said).not.toContain('thanks')
+  })
+
   it('once the tab’s session is swapped for a new transcript, as after /clear, a Stop ends no turn of the old transcript, and the new transcript’s turn ends at its own Stop', async () => {
     const cwd = makeWorkspace({})
     const tracker = newTracker()
