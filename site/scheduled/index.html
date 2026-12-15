@@ -498,6 +498,16 @@
           When a run is missed or skipped more than once in a row, the line says how many times,
           such as "Missed 3 times — Koloft was closed or asleep".
         </p>
+        <p id="inbox">
+          A run that could not start, or was missed, also puts a card in your
+          <a href="../sessions/#inbox">Inbox</a>. <code>Scheduled task “…” could not start</code> is
+          marked High and says why. <code>Missed scheduled task “…”</code> has a
+          <code>Run in a new session</code> button, which starts a new session with the job's task.
+          More of the same are added to the card that is already there. Once a run of the job
+          starts, or you turn the job off, delete it or remove its folder, the card moves to
+          <code>Done</code>. A run you start with <code>Run now</code> puts up no card. This works
+          for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
+        </p>
         <p>
           Sometimes a Close it run's turn is over, but it cannot close: for example, closing it
           would lose a change or a commit, or a session it started has stopped but is still open.

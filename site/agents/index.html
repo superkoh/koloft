@@ -165,11 +165,10 @@
           you are away from the Mac, or talking to that session from Discord, a card comes to
           Discord too (see <a href="../discord/#secrets">passwords and codes on Discord</a>), and
           the first answer wins. The other one closes. Whether or not a card goes to Discord, as
-          soon as it asks, the session's row gets a <a href="../sessions/#red-dots">red dot</a> and
-          a card goes to the <a href="../sessions/#inbox">Inbox</a>, as for any question. With no
-          Discord set up, Discord turned off, or when the card does not reach Discord, the box and
-          the bar still work. Koloft does this the same way for every agent, on this Mac and in a
-          <a href="../remote/">remote folder</a>.
+          soon as it asks, the session's row gets a <a href="../sessions/#red-dots">red dot</a>, as
+          for any question. With no Discord set up, Discord turned off, or when the card does not
+          reach Discord, the box and the bar still work. Koloft does this the same way for every
+          agent, on this Mac and in a <a href="../remote/">remote folder</a>.
         </p>
 
         <h3>Scheduled jobs</h3>
@@ -339,26 +338,28 @@
         </p>
         <h3 id="inbox">Inbox cards</h3>
         <p>
-          Koloft already puts a card in your <a href="../sessions/#inbox">Inbox</a> when a session
-          asks you something or stops unexpectedly. A session can also put up a card of its own,
-          when you need buttons that do something for you, such as merging a pull request it made.
+          A session can put up a card in your <a href="../sessions/#inbox">Inbox</a> for something
+          that needs you outside that session, such as a pull request it made that is ready to
+          merge. It is told not to do this for its own questions, OKs or stops: those stay on its
+          row.
         </p>
         <ul class="dash">
           <li>
-            <code>koloft inbox add &lt;key&gt; -- '&lt;card JSON&gt;'</code> — put up a card: a
-            title, a level (<code>high</code>, <code>normal</code> or <code>low</code>), what to
-            show, buttons and links. A button can send a message back to the session, or start a new
-            session
+            <code>koloft inbox post &lt;key&gt; -- '&lt;card JSON&gt;'</code> (or <code>add</code>)
+            — put up a card, or change the open card with that key: a title, a level
+            (<code>high</code>, <code>normal</code> or <code>low</code>), what to show, buttons and
+            links. Each button starts a new session with a task the agent wrote, and can pass on
+            what you picked or typed on the card
           </li>
           <li>
-            <code>koloft inbox update</code>, <code>move</code>, <code>delete</code> and
-            <code>list</code> — change a card, move it to <code>needs-you</code>,
-            <code>in-progress</code> or <code>closed</code>, remove it, or list its own cards
+            <code>koloft inbox close &lt;key&gt;</code>, <code>delete</code> and <code>list</code> —
+            move a card to <code>Done</code>, remove one put up by mistake, or list the cards
           </li>
         </ul>
         <p>
-          When you press a button, the session gets a message that starts
-          <code class="nowrap">(From Inbox:</code>, and is told whether to move the card itself.
+          Sessions in the same folder, in any of its worktrees, share one set of keys, and a card
+          stays after the session that put it up closes. Once a card is done or dismissed, posting
+          the same key again changes nothing.
         </p>
 
         <h3 id="gh">GitHub</h3>
@@ -391,26 +392,26 @@
           <code>Let agents use Koloft</code> switch. Click a row's › to open that plugin's own page,
           where its settings are (Discord's, for one).
         </p>
-        <figure class="shot" style="--ar: 1322 / 687; --ar-phone: 790 / 1000">
+        <figure class="shot" style="--ar: 1322 / 687; --ar-phone: 790 / 985">
           <div class="frame">
             <picture>
               <source
                 media="(max-width: 760px)"
-                srcset="../img/i-settings-plugins-phone.webp"
+                srcset="../img/i-settings-plugins-phone2.webp"
                 width="790"
-                height="1000"
+                height="985"
               />
               <img
-                src="../img/i-settings-plugins.webp"
+                src="../img/i-settings-plugins2.webp"
                 width="1322"
                 height="687"
                 loading="lazy"
-                alt="Koloft's Settings, Plugins page: the switch Let agents use Koloft, on, at the top. Under it, Always on: Sessions core, Workbench and Browser control, each with a › to open its own page."
+                alt="Koloft's Settings, Plugins page: the switch Let agents use Koloft, on, at the top. Under it, Always on: Inbox, Sessions core and Workbench, each with a › to open its own page."
               />
             </picture>
           </div>
           <figcaption>
-            Settings ▸ Plugins: "Let agents use Koloft" on top, then every part of Koloft
+            Settings ▸ Plugins: "Let agents use Koloft" on top, then the parts of Koloft
           </figcaption>
         </figure>
         <ul class="dash">
@@ -419,8 +420,14 @@
             Scheduled tasks
           </li>
           <li>
-            <code>Optional</code>, each with a switch: GitHub, Discord, Todo, Passwords and sign-in,
-            and Docs writing
+            <code>Optional</code>, each with a switch: Discord, Todo, Passwords and sign-in, and
+            Docs writing
+          </li>
+          <li>
+            GitHub's switch is in Settings ▸ Connectors, under
+            <code>Code hosting (Git &amp; GitHub)</code>, next to your
+            <a href="../accounts/#git-accounts">git accounts</a>. With it off, git push and pull in
+            a terminal keep working
           </li>
           <li>
             Turn a plugin off and its <code>koloft</code> command, if it has one, is refused in
