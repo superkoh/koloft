@@ -4,6 +4,8 @@ import type { Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
   agyApiCalls,
+  agySessionCalls,
+  installAgentFor,
   installAgy,
   installCodex,
   seedSettings,
@@ -13,6 +15,7 @@ import {
 import { codexCalls, startCodex } from './helpers/codex'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
+  agyConversationOnceFirstTurnEnded,
   centerTerm,
   gitInit,
   killSession,
@@ -33,9 +36,11 @@ import {
   REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
+  installCodexOnFakeRemote,
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
+  machineHome,
   machineAgyApiCalls,
   machineAgyCalls
 } from './helpers/remote'
@@ -45,6 +50,7 @@ import { SHOW_PLAN_AGAIN } from '../../src/plugins/sessions/shared/nudgeWords'
 
 const MESSAGE_DELIVERED_MS = 90_000
 const EXIT_CASE_MS = 240_000
+const EXIT_SEEN_MS = 60_000
 
 const fileText = (file: string): string =>
   fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
@@ -88,6 +94,52 @@ const KINDS: ExitMenuKind[] = [
     },
     launches: codexCalls,
     heard: (env) => fileText(path.join(env.home, 'fake-codex-wire.jsonl'))
+  },
+  {
+    name: 'local Antigravity',
+    backend: 'agy',
+    remote: false,
+    install: (env) => installAgentFor(env, 'Antigravity', env.workspaces.a),
+    start: async (page) => {
+      await newSessionInWith(page, 'ws-a', 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'first words')
+      await agyConversationOnceFirstTurnEnded(page)
+      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
+    },
+    launches: agySessionCalls,
+    heard: (env) => JSON.stringify(agyApiCalls(env)) + JSON.stringify(agySessionCalls(env))
+  },
+  {
+    name: 'remote Claude Code',
+    backend: 'claude',
+    remote: true,
+    install: () => {},
+    start: async (page) => {
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/st-waiting|st-idle/, {
+        timeout: 60_000
+      })
+    },
+    launches: readCalls,
+    heard: (env) =>
+      fileText(path.join(machineHome(env), 'fake-claude-peer.jsonl')) +
+      JSON.stringify(readCalls(env))
+  },
+  {
+    name: 'remote Codex',
+    backend: 'codex',
+    remote: true,
+    install: installCodexOnFakeRemote,
+    start: async (page) => {
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
+      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/st-waiting/, {
+        timeout: 60_000
+      })
+      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
+    },
+    launches: codexCalls,
+    heard: (env) => fileText(path.join(machineHome(env), 'fake-codex-wire.jsonl'))
   },
   {
     name: 'remote Antigravity',
@@ -134,11 +186,11 @@ test.describe('unexpected-exit sidebar context menu', () => {
         const row = wsRows(page, ws).first()
         killSession(kind.launches(env)[0].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
-          timeout: 30_000
+          timeout: EXIT_SEEN_MS
         })
         await expect
           .poll(async () => (await pendingAttention(page)).some((e) => e.kind === 'exited'), {
-            timeout: 30_000
+            timeout: EXIT_SEEN_MS
           })
           .toBe(true)
         await expect
@@ -162,11 +214,11 @@ test.describe('unexpected-exit sidebar context menu', () => {
 
         killSession(kind.launches(env)[1].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
-          timeout: 30_000
+          timeout: EXIT_SEEN_MS
         })
         await expect
           .poll(async () => (await pendingAttention(page)).some((e) => e.kind === 'exited'), {
-            timeout: 30_000
+            timeout: EXIT_SEEN_MS
           })
           .toBe(true)
         await expect

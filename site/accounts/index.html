@@ -335,7 +335,7 @@
                 height="1078"
               />
               <img
-                src="../img/w-settings-usage2.webp"
+                src="../img/w-settings-usage3.webp"
                 width="1322"
                 height="808"
                 loading="lazy"
@@ -602,8 +602,9 @@
             (in your language) asks you about them one at a time, in Koloft or on
             <a href="../discord/">Discord</a>. The one exception: sessions whose work is done come
             up together, as one question: close them all, ask one by one, or leave them for now.
-            This is the Todo plugin. It is on until you turn off Todo or GitHub in
-            <a href="../agents/#plugins">Settings ▸ Plugins</a>
+            This is the Todo plugin. It is on until you turn off Todo in
+            <a href="../agents/#plugins">Settings ▸ Plugins</a>, or GitHub in
+            <a href="#git-accounts">Settings ▸ Connectors</a>
           </li>
           <li>
             hear a session's reply: when it hands work to a session, or answers its question, Koloft
@@ -670,11 +671,12 @@
 
         <h2 id="git-accounts">Git accounts</h2>
         <p>
-          A session that pushes needs a git login too. Settings ▸ Accounts ▸ Git accounts lets you
-          add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
+          A session that pushes needs a git login too. Git accounts, in Settings ▸ Connectors, let
+          you add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
           Forgejo / Codeberg, or any other git server, and
-          <mark class="hl">pick one per repository</mark>. Every Claude Code and Codex session in a
-          folder with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
+          <mark class="hl">pick one per repository</mark>. The <code>Open Connectors</code> button
+          in Settings ▸ Accounts takes you there. Every Claude Code and Codex session in a folder
+          with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
           <code>gh</code> (GitHub's command-line tool) runs as it too. Koloft never touches your own
           git and gh setup: a folder with no pick, and every session in it, keeps using it.
         </p>
@@ -757,7 +759,7 @@
         <h3 id="machine-accounts">On another machine</h3>
         <p>
           A <a href="../remote/">remote folder</a>'s machine keeps git accounts of its own. Once a
-          remote folder is in the list, Settings ▸ Accounts ▸ Git accounts gets a
+          remote folder is in the list, Git accounts in Settings ▸ Connectors gets a
           <code>Machine</code> row: <code>This Mac</code>, and each machine. Pick a machine and the
           list, <code>Add account</code>, <code>Make default</code> and <code>Remove</code> are that
           machine's. Your Mac's accounts never go to a machine, and a machine's never come to the
