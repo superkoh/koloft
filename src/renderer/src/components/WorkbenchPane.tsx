@@ -1010,15 +1010,15 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       newMenuOpen ||
       partMenuOpen ||
       !!files.menu ||
-      (browseOnScreen && files.outlineOpen) ||
-      (!!activeTab && !!outlineOpen[activeTab.id])
+      (browseOnScreen && files.outlineOpen && files.readingCaps.hasOutline) ||
+      (!!activeTab && !!outlineOpen[activeTab.id] && activeCaps.hasOutline)
     if (anyMenu) {
       setMenuOpen(false)
       setDlOpen(false)
       setNewMenuOpen(false)
       closePartMenus()
       files.setMenu(null)
-      files.setOutlineOpen(false)
+      if (browseOnScreen) files.setOutlineOpen(false)
       if (activeTab) setOutlineOpen((prev) => ({ ...prev, [activeTab.id]: false }))
       rootRef.current?.focus()
       return
@@ -1043,6 +1043,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     files,
     activeTab,
     outlineOpen,
+    activeCaps.hasOutline,
     onEscapeFellThrough
   ])
 
@@ -1177,7 +1178,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     if (resetOwner.current === ownerTab) return
     resetOwner.current = ownerTab
     cancelPrompts()
-    setZoom(null)
   }, [ownerTab, cancelPrompts])
 
   useEffect(() => {
@@ -1323,6 +1323,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   useEffect(() => {
     closeFind()
   }, [activeTab?.id, ownerTab])
+  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab])
 
   useWatchlessRefresh(watchDead && visible, session, WATCHLESS_REFRESH_THROTTLE_MS, reread)
 
@@ -1350,7 +1351,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           url: decision.target,
           source: 'user',
           sourceTabId: pinnedShown,
-          sourcePath: path
+          sourcePath: pinnedShown === CHANGES_TAB_ID ? path : undefined
         },
         (r) => applyLive(r.tabId, decision.target)
       )
@@ -1624,6 +1625,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                         const from = activeTab?.sourcePath
                         if (backlink === CHANGES_TAB_ID && from) {
                           files.scrollToFile(relOf(from, treeRoot))
+                        } else if (backlink === FILES_TAB_ID && from) {
+                          files.openInReadingArea(from)
                         }
                       }}
                     >
