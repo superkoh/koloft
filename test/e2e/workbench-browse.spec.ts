@@ -1140,6 +1140,30 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect(readingTitle(page)).toHaveText(/guide\.md$/)
     await expect(outlineButton(page)).toHaveClass(/\bon\b/)
   })
+
+  test('WB-R21: an image zoomed in Browse’s reading area is put away once another file is opened there from the Browse tree', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.binary)
+    await browseRow(page, fx.paths.binary).click()
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+    await readingBody(page).locator('.img-wrap img').dispatchEvent('click')
+    const zoomed = page.locator('.wb-panel .wb-zoom')
+    await expect(zoomed).toBeVisible({ timeout: 20_000 })
+
+    await browseRow(page, fx.paths.readme).click()
+    await expect(readingTitle(page)).toHaveText('README.koloft.md', { timeout: 25_000 })
+    await expect(readingBody(page)).toContainText('Baseline for the Files phase', {
+      timeout: 25_000
+    })
+    await expect(zoomed).toHaveCount(0)
+  })
 })
 
 function viewButton(page: Page, label: 'Rendered' | 'Diff'): Locator {

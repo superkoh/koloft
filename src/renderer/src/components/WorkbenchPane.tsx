@@ -62,7 +62,7 @@ import {
 } from '../editRegistry'
 import { historyKey, loadHistory, remember, saveHistory } from '../browserHistory'
 import { workspaceOfTab } from '../sessionRows'
-import { useStore } from '../store'
+import { useActiveOpenFile, useStore } from '../store'
 import {
   CHANGES_TAB_ID,
   FILES_TAB_ID,
@@ -240,6 +240,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const pinnedShown = isPinnedTab(activeTab?.id) ? set.activeId : pinnedTabLastShown(set)
   const filesView = pinnedShown === CHANGES_TAB_ID ? 'changes' : 'browse'
   const files = useFilesController(ownerTab, treeRoot, filesView)
+  const readingSrc = useActiveOpenFile()?.src
   const refreshFiles = files.refresh
   const closeFilesMenu = files.setMenu
   const { git, numstat, base, head, rootMissing, watchDead, firstReadFailed, reread } =
@@ -1323,7 +1324,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   useEffect(() => {
     closeFind()
   }, [activeTab?.id, ownerTab])
-  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab])
+  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab, readingSrc])
 
   useWatchlessRefresh(watchDead && visible, session, WATCHLESS_REFRESH_THROTTLE_MS, reread)
 
