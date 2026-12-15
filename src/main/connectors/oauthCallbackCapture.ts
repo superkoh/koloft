@@ -183,6 +183,7 @@ export async function startOAuthCallbackCapture(
           sendHtml(res, 410, 'Cancelled', 'Setup was cancelled before completion.', callbackPath)
           return
         }
+        clearTimeout(timer)
         if (!exchanged.ok) {
           const error = connectorErrorLine(exchanged.error)
           sendHtml(res, 400, 'Connection failed', error, callbackPath)

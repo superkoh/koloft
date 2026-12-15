@@ -83,6 +83,7 @@ export class ConnectorSetupHost {
   private readonly sessions = new Map<string, ConnectorSetupMeta>()
   private readonly pasteAsks = new Map<string, PendingPasteAsk>()
   private readonly activeOAuth = new Map<string, Set<OAuthCaptureRun>>()
+  private readonly starting = new Map<string, Promise<ConnectorSetupStartResult>>()
   private readonly newId: () => string
 
   constructor(private readonly deps: ConnectorSetupHostDeps) {
@@ -176,7 +177,20 @@ export class ConnectorSetupHost {
     this.activeOAuth.clear()
   }
 
-  async startSetup(input: {
+  startSetup(input: {
+    connectorId: string
+    mode: ConnectorSetupMode
+    targetAccountId?: string
+  }): Promise<ConnectorSetupStartResult> {
+    const key = [input.connectorId, input.mode, input.targetAccountId ?? ''].join('\n')
+    const inFlight = this.starting.get(key)
+    if (inFlight) return inFlight
+    const started = this.startSetupOnce(input).finally(() => this.starting.delete(key))
+    this.starting.set(key, started)
+    return started
+  }
+
+  private async startSetupOnce(input: {
     connectorId: string
     mode: ConnectorSetupMode
     targetAccountId?: string
@@ -618,6 +632,11 @@ export class ConnectorSetupHost {
   ): Promise<AgentReply> {
     if (caller.stillWaiting && !caller.stillWaiting()) {
       return refused('koloft: caller stopped waiting')
+    }
+    for (const [earlierId, earlier] of [...this.pasteAsks]) {
+      if (earlier.view.tabId === tabId) {
+        this.finishPasteAsk(earlierId, { saved: false, reason: 'replaced by a newer paste box' })
+      }
     }
     const askId = this.newId()
     const view = this.buildPasteAskView(askId, tabId, session, def)
