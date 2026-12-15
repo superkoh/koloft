@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
-import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
@@ -226,7 +225,6 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
-    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, assist: { backend: 'claude' } })
@@ -412,7 +410,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const history = page.getByRole('dialog', { name: 'Restore session · ws-a', exact: true })
       await history.getByRole('button').filter({ hasText: 'first topic' }).click()
       await expect.poll(() => sessionCalls(env).length).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${old.id}`
       ])
@@ -931,7 +929,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(mask).toBeVisible({ timeout: 20_000 })
       await expect(mask).not.toContainText('Claude')
       await expect.poll(() => sessionCalls(env).length).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -971,7 +969,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       page = await app.firstWindow()
       await waitBooted(page)
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1045,7 +1043,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
 
       await ordinary.click()
       await expect.poll(() => sessionCalls(env).length).toBe(3)
-      expect(sessionCalls(env)[2].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[2].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1087,7 +1085,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       page = await app.firstWindow()
       await waitBooted(page)
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1118,7 +1116,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await chooseBackend(page, 'Antigravity')
       await expect.poll(() => sessionCalls(env).length).toBe(1)
       const [call] = sessionCalls(env)
-      expect(call.argv.slice(2)).toEqual(['--dangerously-skip-permissions'])
+      expect(call.argv.slice(1)).toEqual(['--dangerously-skip-permissions'])
       expect(fs.realpathSync(call.cwd)).not.toBe(fs.realpathSync(env.workspaces.a))
       expect(path.basename(call.cwd)).toBe('agy-tree')
       await runIn(page, centerTerm(page), 'work in the tree')
@@ -1216,7 +1214,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await agyRows(page).click()
       await expect.poll(() => sessionCalls(env).length).toBe(2)
       expect(sessionCalls(env)[1].cwd).toBe(first.cwd)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1319,7 +1317,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       )
 
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(1)
-      expect(sessionCalls(env)[0].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[0].argv.slice(1)).toEqual([
         '--model',
         'gemini-4-neon',
         '--effort',
@@ -1394,7 +1392,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const enable = page.getByRole('switch', { name: 'Enable Antigravity', exact: true })
       await expect(enable).toBeChecked()
       await expect(page.locator('.set-row', { has: enable }).locator('.set-lab')).toContainText(
-        '1.4.0 · found'
+        '1.5.10 · found'
       )
 
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()

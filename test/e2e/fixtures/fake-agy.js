@@ -233,7 +233,7 @@ const sentinel = (name) => path.join(home, name)
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const VERSION = fs.existsSync(sentinel('fake-agy-version'))
   ? fs.readFileSync(sentinel('fake-agy-version'), 'utf8').trim()
-  : '1.4.0'
+  : '1.5.10'
 const versionAtLeast = (wanted) => {
   const [a, b] = [VERSION, wanted].map((v) => v.split('.').map(Number))
   const differs = a.findIndex((n, i) => n !== b[i])
