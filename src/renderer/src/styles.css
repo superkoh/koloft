@@ -1155,6 +1155,103 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
   font-size: 10.5px;
   opacity: 0.65;
 }
+.write-ask-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-height: calc(100% - 24px);
+  width: 100%;
+  overflow-y: auto;
+  padding: 12px;
+}
+.modal.write-ask-card {
+  width: min(540px, 100%);
+  flex-shrink: 0;
+}
+.write-ask-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.write-ask-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--bg-3);
+  color: var(--fg-dim);
+}
+.write-ask-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  font-size: 12px;
+}
+.write-ask-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.write-ask-k {
+  flex: 0 0 80px;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+}
+.write-ask-v {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.write-ask-attachments {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.write-ask-attach {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r);
+  background: var(--bg-3);
+  color: var(--fg-dim);
+  overflow-wrap: anywhere;
+}
+.write-ask-body-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.write-ask-body {
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.write-ask-toggle {
+  align-self: flex-start;
+}
 .wt-list {
   padding: 4px;
   max-height: 244px;

@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import {
   ACCOUNT_NAME_RE,
+  connectorKeychainService,
   gitKeychainService,
   keychainNamespace,
   keychainService,
@@ -144,6 +145,28 @@ export function gitTokenWrite(host: string, login: string, token: string): Promi
 
 export function gitTokenDelete(host: string, login: string): Promise<boolean> {
   return deleteSecret(gitKeychainService(app.getName(), host), login)
+}
+
+export function connectorSecretRead(
+  connectorId: string,
+  accountId: string
+): Promise<string | null> {
+  if (!connectorId || !accountId) return Promise.resolve(null)
+  return readSecret(connectorKeychainService(app.getName(), connectorId), accountId)
+}
+
+export function connectorSecretWrite(
+  connectorId: string,
+  accountId: string,
+  payloadJson: string
+): Promise<boolean> {
+  if (!connectorId || !accountId) return Promise.resolve(false)
+  return writeSecret(connectorKeychainService(app.getName(), connectorId), accountId, payloadJson)
+}
+
+export function connectorSecretDelete(connectorId: string, accountId: string): Promise<boolean> {
+  if (!connectorId || !accountId) return Promise.resolve(false)
+  return deleteSecret(connectorKeychainService(app.getName(), connectorId), accountId)
 }
 
 export function listAccounts(): AccountMeta[] {

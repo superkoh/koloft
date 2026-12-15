@@ -186,13 +186,33 @@ describe('app menu: New Tab, the ⌘T of the category on screen', () => {
     buildMenu()
     expect(enabled('browser-new-tab')).toBe(false)
 
-    setWorkbenchAvailable(true, true, true)
+    setWorkbenchAvailable(true, true, true, true)
     expect(enabled('browser-new-tab')).toBe(true)
 
-    setWorkbenchAvailable(true, true, false)
+    setWorkbenchAvailable(true, true, false, true)
     expect(enabled('browser-new-tab')).toBe(false)
     expect(enabled('toggle-focus-mode')).toBe(true)
     expect(enabled('new-terminal-tab')).toBe(true)
+  })
+})
+
+describe('app menu: Close Workbench Tab, closing the panel’s front tab of any kind', () => {
+  it('sits in View, sending browser-close-tab, with no key of its own', () => {
+    const view = topLevel(buildMenu(), 'View').submenu!
+    expect(view.find((i) => i.id === 'browser-close-tab')!.accelerator).toBeUndefined()
+  })
+
+  it('ships greyed and follows its own flag, so a pinned tab on screen greys it while New Tab stays on', () => {
+    const enabled = (id: string): boolean | undefined => mocks.state.live.get(id)?.enabled
+    buildMenu()
+    expect(enabled('browser-close-tab')).toBe(false)
+
+    setWorkbenchAvailable(true, true, true, true)
+    expect(enabled('browser-close-tab')).toBe(true)
+
+    setWorkbenchAvailable(true, true, true, false)
+    expect(enabled('browser-close-tab')).toBe(false)
+    expect(enabled('browser-new-tab')).toBe(true)
   })
 })
 
@@ -233,15 +253,15 @@ describe('app menu: New Terminal Tab', () => {
     const enabled = (id: string): boolean | undefined => mocks.state.live.get(id)?.enabled
 
     buildMenu()
-    setWorkbenchAvailable(true, true, true)
+    setWorkbenchAvailable(true, true, true, true)
     expect(enabled('toggle-focus-mode')).toBe(true)
     expect(enabled('new-terminal-tab')).toBe(true)
 
-    setWorkbenchAvailable(true, false, true)
+    setWorkbenchAvailable(true, false, true, true)
     expect(enabled('toggle-focus-mode')).toBe(true)
     expect(enabled('new-terminal-tab')).toBe(false)
 
-    setWorkbenchAvailable(false, false, false)
+    setWorkbenchAvailable(false, false, false, false)
     expect(enabled('toggle-focus-mode')).toBe(false)
     expect(enabled('new-terminal-tab')).toBe(false)
   })
@@ -500,13 +520,13 @@ describe('app menu: ⌘W belongs to Close Session… alone', () => {
 
 describe('app menu: the Workbench categories on ⌘1 to ⌘4', () => {
   const categories = [
-    ['show-changes', 'Changes', 'CmdOrCtrl+1'],
-    ['show-files', 'Files', 'CmdOrCtrl+2'],
-    ['show-web', 'Web Pages', 'CmdOrCtrl+3'],
+    ['show-web', 'Web Pages', 'CmdOrCtrl+1'],
+    ['show-changes', 'Changes', 'CmdOrCtrl+2'],
+    ['show-files', 'Files', 'CmdOrCtrl+3'],
     ['show-terminal', 'Terminal', 'CmdOrCtrl+4']
   ]
 
-  it('exposes one View item per category, each on its own digit, and forwards its id when clicked', () => {
+  it('exposes one View item per category, in the rail’s order, each on its own digit, and forwards its id when clicked', () => {
     const seen: string[] = []
     const view = topLevel(
       buildMenu(
@@ -522,28 +542,33 @@ describe('app menu: the Workbench categories on ⌘1 to ⌘4', () => {
       item!.click!()
     }
     expect(seen).toEqual(categories.map(([id]) => id))
+    const ids = new Set(categories.map(([id]) => id))
+    expect(view.filter((i) => i.id && ids.has(i.id)).map((i) => i.id)).toEqual(
+      categories.map(([id]) => id)
+    )
   })
 
   it('greys out Terminal with New Terminal Tab, for a tab that can run no shell', () => {
     buildMenu()
     expect(mocks.state.live.get('show-terminal')?.enabled).toBe(false)
-    setWorkbenchAvailable(true, true, true)
+    setWorkbenchAvailable(true, true, true, true)
     expect(mocks.state.live.get('show-terminal')?.enabled).toBe(true)
-    setWorkbenchAvailable(true, false, true)
+    setWorkbenchAvailable(true, false, true, true)
     expect(mocks.state.live.get('show-terminal')?.enabled).toBe(false)
   })
 })
 
-describe('app menu: only the six gated items ever grey out', () => {
-  it('keeps Toggle Workbench and Search Files enabled, so a greyed item never reads as a build with no Workbench; only Focus Mode, New Tab, New Terminal Tab, Terminal, Save and Find grey out', () => {
+describe('app menu: only the seven gated items ever grey out', () => {
+  it('keeps Toggle Workbench and Search Files enabled, so a greyed item never reads as a build with no Workbench; only Focus Mode, New Tab, Close Workbench Tab, New Terminal Tab, Terminal, Save and Find grey out', () => {
     buildMenu()
-    setWorkbenchAvailable(false, false, false)
+    setWorkbenchAvailable(false, false, false, false)
     setFindAvailable(false)
     const greyed = [...mocks.state.live]
       .filter(([, item]) => !item.enabled)
       .map(([id]) => id)
       .sort()
     expect(greyed).toEqual([
+      'browser-close-tab',
       'browser-new-tab',
       'find-in-page',
       'new-terminal-tab',

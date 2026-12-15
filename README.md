@@ -74,6 +74,8 @@ shell.
   `Settings ▸ Plugins ▸ Discord`.
 - **Workbench panel** — one per session. A column of icons on its left picks one of
   four parts (⌘1 to ⌘4), and each part has its own tabs:
+  - **Web pages**: a real in-app browser (logins, downloads, popups, Chrome extensions)
+    so an agent's `open <url>` never has to leave the app.
   - **Changes**: the files this session touched with an inline diff (⌥⌘↓ and ⌥⌘↑ step
     through them).
   - **Files**: **Browse**, a tree of the workspace, and the files you opened as tabs:
@@ -82,8 +84,6 @@ shell.
     shows in Browse too, as `Scratchpad`: Claude's scratchpad, the pictures a Codex
     session made, or an Antigravity session's own files (its plans, task lists and
     `scratch` folder).
-  - **Web pages**: a real in-app browser (logins, downloads, popups, Chrome extensions)
-    so an agent's `open <url>` never has to leave the app.
   - **Terminal**: shells in the session's directory (`View ▸ New Terminal Tab`, ⌃`).
 
   Each hunk in Changes has `✎ comment` in its header, which puts that hunk and your note

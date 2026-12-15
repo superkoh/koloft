@@ -93,7 +93,7 @@ slot, of UI parts in one place, of listeners to one moment, and of Assist jobs.
 | `workbench` | Workbench | yes | — |
 | `browser-control` | Browser control | yes | `workbench` |
 | `butler` | Butler | yes | `sessions` |
-| `scheduled-tasks` | Scheduled tasks | yes | `sessions` |
+| `scheduled-tasks` | Scheduled tasks | yes | `sessions`, `inbox` |
 | `github` | GitHub | no | `sessions` |
 | `discord` | Discord | no | `butler` |
 | `todo` | Todo | no | `sessions`, `butler`, `github` |
@@ -190,6 +190,7 @@ the types a plugin registers with.
 | `src/core/typeKeys.ts` | `typeKeys`, `pressesAKey`, `clicksTheMouse` and their helpers: what Koloft types into a session's terminal |
 | `src/core/transcriptPlaces.ts` | `TranscriptPlaces`: where a session's transcript is, on this Mac or on its machine |
 | `src/core/agent/` | what is the same for every agent: the agent ids and the two defaults from the list of agents (`registry.ts`), the manifest type (`manifest.ts`), the session interface `SessionBackend` with its registry `SessionBackends` (`sessionBackends.ts`), and a session's run state, `SessionRuntime` and `envMs` (`sessionRuntime.ts`) |
+| `src/core/connector/` | pure connector types (`ConnectorDefinition`, `ConnectorAccountMeta`, `ConnectorStoreFile`, `WriteConfirmationPreview`), `CONNECTOR_WRITE_ASK_WAIT_MS`, workspace/butler account routing helpers and `wrapUntrustedOutput` |
 | `src/core/scheduleLabel.ts` | `scheduleLabel` and `wakeupItem`: the label of a timer or scheduled task a session is waiting on |
 | `src/core/privateFile.ts` | `PrivateRecordFile`: a JSON record file only the owner can read |
 | `src/core/unknownValue.ts` | `record` and `nonEmptyString`: read a value of unknown shape as an object or as a string that is not empty |
@@ -279,11 +280,12 @@ what reads the field today.
 
 | Field | Type | Meaning | Read by |
 |---|---|---|---|
+| `kind` | `'connector'` | marks an external-service connector plugin so its switch belongs in the Connectors settings page rather than Plugins | `ConnectorRegistry`, `PluginsPane`, `ConnectorsPane` |
 | `offUntilSetUp` | a setting key | an optional plugin that starts off while this setting still holds its default; the owner's choice wins once made ([Switches](#switches)) | `pluginStates` |
 | `text` | list of `TextBlock` | text the plugin adds to agents' prompts ([Text blocks](#text-blocks)) | `composePrompt`, `fillSlots` |
 | `slotsEachAgentFills` | list of slot names | the slots the plugin leaves in its text for each agent to fill with its own words ([Text blocks](#text-blocks)) | `fillSlots` |
 | `slotsAnyAgentAddsTo` | list of slot names | the slots the plugin leaves in text every agent reads, for any agent to add words about itself to ([Text blocks](#text-blocks)) | `fillSlots` |
-| `commands` | list of `{ verb }` | each `koloft <verb>` command the plugin owns ([Commands](#commands)) | `Commands` |
+| `commands` | list of `{ verb, waitsForOwner? }` | each `koloft <verb>` command the plugin owns; setting `waitsForOwner: true` gives local and remote agent shims an 11-minute wait window so commands that ask the owner do not time out ([Commands](#commands)) | `Commands`, `agentShim`, `ConnectorRegistry` |
 | `channels` | list of strings | the IPC channels the plugin's code uses, written `Object.values(CHANNELS)` ([IPC channels](#ipc-channels)) | the unit test `test/unit/ipcChannels.test.ts` only |
 | `moments` | `{ announces?, listens? }`, each a list of moment names | the session moments the plugin announces and those it hears ([Moments](#moments)) | `Moments` |
 | `settings` | `{ page?: { label, words }, keys }` | the setting keys it owns, and its settings page if it has one ([Settings](#settings)) | `registerSettings`, `settingsPages` |
@@ -562,8 +564,10 @@ These are the slots, values, facts and agent flags in use today:
 
 ### Commands
 
-A plugin lists each `koloft <verb>` command it owns in `commands`, as `{ verb }`. No two
-plugins list the same verb (`test/unit/commands.test.ts`).
+A plugin lists each `koloft <verb>` command it owns in `commands`, as `{ verb }` (or
+`{ verb, waitsForOwner: true }` when the command may wait on the owner, which gives local and
+remote agent shims an 11-minute wait window). No two plugins list the same verb
+(`test/unit/commands.test.ts`).
 
 The code that answers a command is not in the manifest. It registers itself with the one
 `Commands` object in `src/core/commands.ts`, which the app makes at launch from the list of

@@ -44,6 +44,7 @@ import {
   type Destination,
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
+import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
@@ -1952,5 +1953,47 @@ describe('DiscordRelay: a turn waiting on a model at capacity', () => {
     away = false
     relay.modelBusy(TAB)
     expect(posts.map((p) => p.text)).toEqual([`⚠ ${MODEL_AT_CAPACITY}.`])
+  })
+})
+
+describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
+  it('posts a buttonless card and ignores the bot message in both live onMessage and restart catchUp without interfering with later owner messages', async () => {
+    const botCardMessage: DiscordMessage = {
+      id: '9001',
+      channelId: CHANNEL,
+      authorId: 'bot-900',
+      bot: true,
+      content: '**Inbox · High** · Scheduled tasks',
+      attachments: []
+    }
+    const ownerLater: DiscordMessage = message('9002', OWNER, 'handle this')
+    const { relay, posts, sent, last } = setup({ lastMessageId: '9000' }, [botCardMessage])
+
+    await relay.card(
+      CHANNEL,
+      inboxHighCard(
+        {
+          sourceName: 'Scheduled tasks',
+          title: 'Scheduled task “Nightly report” could not start',
+          where: { workspace: 'koloft' }
+        },
+        'Assist'
+      )
+    )
+    expect(posts).toHaveLength(1)
+    expect(posts[0].text).toContain('**Inbox · High** · Scheduled tasks')
+
+    relay.onMessage(botCardMessage)
+    await relay.catchUp()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent).toEqual([])
+    expect(posts).toHaveLength(1)
+    expect(last).toEqual(['9001'])
+
+    const withOwner = setup({ lastMessageId: '9000' }, [botCardMessage, ownerLater])
+    await withOwner.relay.catchUp()
+    expect(withOwner.posts).toEqual([{ text: OFFLINE_REPLY, replyTo: '9002' }])
+    expect(withOwner.last).toEqual(['9002'])
+    expect(withOwner.sent).toEqual([])
   })
 })
