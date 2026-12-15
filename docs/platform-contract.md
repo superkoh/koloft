@@ -484,6 +484,18 @@ promise nobody handled to the same log, with no toast.
   `dom-ready`, and `about:blank`'s own `did-stop-loading` lands about 3 ms before it
   (another measurement: +394 ms, with the real load still going). A CDP client handed
   the page at that stop gets it about 170 ms before the real page commits.
+- **The boot `about:blank` can stay in the guest's history.** In 6 of 60 fresh guests
+  mounted on one URL, the real page committed as a second entry: `history.length` 2,
+  `canGoBack()` true from the first `did-navigate` on, and `goBack()` showed the blank
+  boot page; in the other 54 it was 1. A first URL that fails (a refused port) does the
+  same: in 8 of 40 the error page left `canGoBack()` true. An error page fires
+  `did-fail-load`, not `did-navigate`, and `getURL()` is then the failed URL.
+  `clearHistory()` keeps only the entry shown when it lands, so called at the first
+  `did-navigate` or `did-fail-load` while `getURL()` still names that event's URL, it
+  drops the boot entry alone: after it, 0 of 40 loading and 0 of 20 failing guests kept
+  it. Measured 2026-12-15, Electron 43.9.1, in the e2e suite's hidden window in the test
+  VM, with a probe spec (the first web tab of a fresh app, its URL typed at once or after
+  3 s), then removed; BB-M08 is the case that shows it.
 - **`loadURL()` rejects when a navigation is aborted** (a redirect away, a Stop, a URL
   that becomes a download). Real load failures come through `did-fail-load`.
 - **`src` stays at the boot `about:blank` after `loadURL`**; only `getURL()` tells the
