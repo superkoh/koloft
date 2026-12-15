@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ConnectorsSnapshot } from '@core/connector'
 import { PLUGINS } from '@plugins/list'
 import { APP_PANES, PANES_BEFORE_PLUGIN_PAGES, settingsPaneName } from '@shared/settingsPanes'
@@ -8,7 +8,11 @@ import { PALETTE_FEATURES } from '@shared/paletteFeatures'
 import { SettingsGo } from '../../src/renderer/src/components/settings/settingsNav'
 import { PluginsPane } from '../../src/renderer/src/components/settings/PluginsPane'
 import { ConnectorsPane } from '../../src/renderer/src/components/settings/ConnectorsPane'
-import { WorkspaceConnectorsRows } from '../../src/renderer/src/components/WorkspaceConnectorsPicker'
+import { SettingsModal } from '../../src/renderer/src/components/settings/SettingsModal'
+import {
+  WorkspaceConnectorsDialog,
+  WorkspaceConnectorsRows
+} from '../../src/renderer/src/components/WorkspaceConnectorsPicker'
 import { useStore } from '../../src/renderer/src/store'
 
 vi.mock('../../src/renderer/src/components/settings/GitAccountsSection', () => ({
@@ -111,6 +115,9 @@ function installMockApi(
 
 beforeEach(() => {
   useStore.setState({
+    settingsOpen: false,
+    settingsPane: null,
+    settingsNavSeq: 0,
     settings: {
       ...useStore.getState().settings,
       pluginsOn: {}
@@ -157,22 +164,22 @@ describe('PluginsPane filters out kind: connector plugins', () => {
 })
 
 describe('ConnectorsPane', () => {
-  it('renders code hosting section, unbridged connector switch with git safety note, and generic registered connectors with statuses, default, and removal confirmation', async () => {
+  it('renders code hosting section, unbridged connector switch with git safety note, and generic registered connectors with statuses, default, and removal confirmation + retry', async () => {
     const api = installMockApi()
     render(<ConnectorsPane />)
 
     expect(screen.getByText('Code hosting (Git & GitHub)')).toBeTruthy()
     expect(screen.getByText('GitAccountsSection')).toBeTruthy()
+
+    await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
     expect(
       screen.getByText(
         /Terminal git push\/pull and other Git platforms keep working when this is off/
       )
     ).toBeTruthy()
-
     const githubSwitch = screen.getByRole('switch', { name: 'GitHub' })
     expect((githubSwitch as HTMLInputElement).checked).toBe(true)
 
-    await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
     expect(api.check).toHaveBeenCalledTimes(1)
     expect(screen.getByText('DEFAULT')).toBeTruthy()
     expect(screen.getByText('OFFLINE')).toBeTruthy()
@@ -182,10 +189,13 @@ describe('ConnectorsPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make default' }))
     expect(api.makeDefault).toHaveBeenCalledWith('mail-svc', 'm2')
 
+    api.remove.mockResolvedValueOnce({ ok: false, problem: 'Keychain locked' })
     fireEvent.click(screen.getByRole('button', { name: 'Remove work@acme.test' }))
-    expect(screen.getByText(/1 workspace currently use it/)).toBeTruthy()
+    expect(screen.getByText(/1 workspace currently uses it/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(api.remove).toHaveBeenCalledWith('m1'))
+    await waitFor(() => expect(screen.getByText('Keychain locked')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(api.remove).toHaveBeenCalledTimes(2))
   })
 })
 
@@ -206,8 +216,8 @@ describe('AccountsPane transition link', () => {
   })
 })
 
-describe('WorkspaceConnectorsRows', () => {
-  it('renders nothing when no generic connector has accounts, and writes bindings live when picked', async () => {
+describe('WorkspaceConnectorsRows & WorkspaceConnectorsDialog', () => {
+  it('renders nothing when no generic connector has accounts, writes bindings live, and rolls back on failed setBinding', async () => {
     installMockApi({ services: [], bindings: {} }, {})
     const { container, unmount } = render(<WorkspaceConnectorsRows wsPath="/tmp/ws-a" />)
     await waitFor(() => expect(container.textContent).toBe(''))
@@ -222,5 +232,44 @@ describe('WorkspaceConnectorsRows', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'None' }))
     expect(api.setBinding).toHaveBeenCalledWith('/tmp/ws-a', 'mail-svc', null)
+
+    api.setBinding.mockResolvedValueOnce(false)
+    api.getWorkspaceBindings.mockResolvedValueOnce({ 'mail-svc': 'm1' })
+    fireEvent.click(screen.getByRole('button', { name: 'personal@acme.test (expired)' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'work@acme.test' }).getAttribute('aria-pressed')
+      ).toBe('true')
+    )
+  })
+
+  it('WorkspaceConnectorsDialog shows empty state when no accounts exist and closes on Escape', async () => {
+    installMockApi({ services: [], bindings: {} }, {})
+    const onClose = vi.fn()
+    render(<WorkspaceConnectorsDialog wsPath="/tmp/ws-a" onClose={onClose} />)
+    await waitFor(() =>
+      expect(screen.getByText('No connector accounts are connected yet.')).toBeTruthy()
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SettingsModal pane navigation state', () => {
+  it('re-applies openSettingsPane when returning to the same pane and preserves current pane on setSettingsOpen(true)', async () => {
+    installMockApi()
+    render(<SettingsModal />)
+
+    act(() => useStore.getState().openSettingsPane('connectors'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Connectors' })).toBeTruthy())
+
+    act(() => useStore.getState().setSettingsOpen(true))
+    expect(screen.getByRole('heading', { name: 'Connectors' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Accounts' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Accounts' })).toBeTruthy())
+
+    act(() => useStore.getState().openSettingsPane('connectors'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Connectors' })).toBeTruthy())
   })
 })

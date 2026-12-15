@@ -322,7 +322,7 @@ import {
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
-import { switchesThatAct } from '@core/switches'
+import { pluginStateOf, switchesThatAct } from '@core/switches'
 import { cronPickFor, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
@@ -2683,6 +2683,7 @@ app.whenReady().then(() => {
     if (!passwordsOn()) secretAsks?.declineAll()
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
+    connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
@@ -3220,11 +3221,11 @@ app.whenReady().then(() => {
     registry: connectorRegistry,
     accounts: connectorAccounts,
     secrets: connectorSecrets,
-    firstCheckAfterMs: cronTestMs(
+    firstCheckAfterMs: nonNegativeTestMs(
       'KOLOFT_CONNECTOR_FIRST_CHECK_MS',
       CONNECTOR_FIRST_CHECK_AFTER_MS
     ),
-    sameAccountGapMs: cronTestMs(
+    sameAccountGapMs: nonNegativeTestMs(
       'KOLOFT_CONNECTOR_CHECK_GAP_MS',
       CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS
     ),
@@ -4817,6 +4818,13 @@ const CRON_CLOSE_RECHECK_MS = 60_000
 function cronTestMs(name: string, dflt: number): number {
   return (BACKGROUND_TEST && Number(process.env[name])) || dflt
 }
+function nonNegativeTestMs(name: string, dflt: number): number {
+  if (!BACKGROUND_TEST) return dflt
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return dflt
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : dflt
+}
 function cronBindDeadlineMs(): number {
   return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', CRON_BIND_DEADLINE_MS)
 }
@@ -5018,29 +5026,6 @@ function registerIpc(): void {
   ipcMain.on(CH.writeAsks.dismiss, (_e, id: unknown) => {
     if (typeof id === 'string') connectorWriteAsks?.dismiss(id)
   })
-  ipcMain.handle(
-    CH.connectors.list,
-    () => connectorInbox?.snapshot() ?? { services: [], bindings: {} }
-  )
-  ipcMain.handle(CH.connectors.makeDefault, (_e, connectorId: unknown, accountId: unknown) =>
-    isText(connectorId) && isText(accountId)
-      ? (connectorInbox?.makeDefault(connectorId, accountId) ?? false)
-      : false
-  )
-  ipcMain.handle(CH.connectors.remove, (_e, accountId: unknown) =>
-    isText(accountId) && connectorInbox ? connectorInbox.removeAccount(accountId) : { ok: false }
-  )
-  ipcMain.handle(CH.connectors.check, () => connectorChecks?.checkAll())
-  ipcMain.handle(
-    CH.connectors.setBinding,
-    (_e, workspace: unknown, connectorId: unknown, accountId: unknown) =>
-      isText(workspace) && isText(connectorId) && (accountId === null || isText(accountId))
-        ? (connectorInbox?.setBinding(workspace, connectorId, accountId) ?? false)
-        : false
-  )
-  ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
-    isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
-  )
 
   ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
     rendererReady = true
@@ -5205,6 +5190,29 @@ function registerIpc(): void {
     if (lists.some((l) => l.status === 'rejected')) throw new Error('history unread')
   })
   const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+  ipcMain.handle(
+    CH.connectors.list,
+    () => connectorInbox?.snapshot() ?? { services: [], bindings: {} }
+  )
+  ipcMain.handle(CH.connectors.makeDefault, (_e, connectorId: unknown, accountId: unknown) =>
+    isText(connectorId) && isText(accountId)
+      ? (connectorInbox?.makeDefault(connectorId, accountId) ?? false)
+      : false
+  )
+  ipcMain.handle(CH.connectors.remove, (_e, accountId: unknown) =>
+    isText(accountId) && connectorInbox ? connectorInbox.removeAccount(accountId) : { ok: false }
+  )
+  ipcMain.handle(CH.connectors.check, () => connectorChecks?.checkAll({ force: true }))
+  ipcMain.handle(
+    CH.connectors.setBinding,
+    (_e, workspace: unknown, connectorId: unknown, accountId: unknown) =>
+      isText(workspace) && isText(connectorId) && (accountId === null || isText(accountId))
+        ? (connectorInbox?.setBinding(workspace, connectorId, accountId) ?? false)
+        : false
+  )
+  ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
+    isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
+  )
   const isGitPlatform = (v: unknown): v is GitPlatform => GIT_PLATFORMS.includes(v as GitPlatform)
   ipcMain.handle(CH.gitAccounts.list, () => gitAccounts?.views() ?? [])
   const machineOf = (v: unknown): string | undefined => (isText(v) ? v : undefined)

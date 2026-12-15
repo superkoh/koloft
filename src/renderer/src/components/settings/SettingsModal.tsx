@@ -104,7 +104,7 @@ function paneToOpen(asked: string | null): string {
 
 export function SettingsModal(): JSX.Element | null {
   const open = useStore((s) => s.settingsOpen)
-  const settingsPane = useStore((s) => s.settingsPane)
+  const settingsNavSeq = useStore((s) => s.settingsNavSeq)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const loginLive = useStore((s) => {
     const phase = s.accountLogin?.progress?.phase
@@ -122,8 +122,8 @@ export function SettingsModal(): JSX.Element | null {
 
   useEffect(() => {
     if (!open) return
-    setPane(paneToOpen(settingsPane))
-  }, [open, settingsPane])
+    setPane(paneToOpen(useStore.getState().settingsPane))
+  }, [open, settingsNavSeq])
 
   useEffect(() => {
     if (!open) return

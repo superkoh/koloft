@@ -1,8 +1,17 @@
-import { Fragment, useEffect, useLayoutEffect, useState, type JSX } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX
+} from 'react'
 import type { ConnectorServiceView, ConnectorsSnapshot } from '@core/connector'
 import { basename } from '@shared/preview'
 import { IconClose } from '../icons'
 import { useStore } from '../store'
+import '../cronJobs.css'
 
 export function useHasConnectorAccounts(): boolean {
   const [hasAccounts, setHasAccounts] = useState(false)
@@ -11,11 +20,17 @@ export function useHasConnectorAccounts(): boolean {
     const api = window.api?.connectors
     if (!api) return
     let alive = true
+    let gotUpdate = false
     const apply = (snapshot: ConnectorsSnapshot): void => {
       if (alive) setHasAccounts(snapshot.services.some((s) => s.accounts.length > 0))
     }
-    const off = api.onUpdate(apply)
-    void api.list().then(apply)
+    const off = api.onUpdate((snapshot) => {
+      gotUpdate = true
+      apply(snapshot)
+    })
+    void api.list().then((snapshot) => {
+      if (!gotUpdate) apply(snapshot)
+    })
     return () => {
       alive = false
       off()
@@ -25,31 +40,57 @@ export function useHasConnectorAccounts(): boolean {
   return hasAccounts
 }
 
-export function WorkspaceConnectorsRows({ wsPath }: { wsPath: string }): JSX.Element | null {
+export function WorkspaceConnectorsRows({
+  wsPath,
+  showEmpty
+}: {
+  wsPath: string
+  showEmpty?: boolean
+}): JSX.Element | null {
   const [services, setServices] = useState<ConnectorServiceView[]>([])
   const [bindings, setBindings] = useState<Record<string, string>>({})
+  const [loaded, setLoaded] = useState(false)
+  const reqSeq = useRef(0)
+
+  const refreshBindings = useCallback((): void => {
+    const api = window.api?.connectors
+    if (!api) return
+    const seq = ++reqSeq.current
+    void api.workspaceBindings(wsPath).then((next) => {
+      if (seq === reqSeq.current) setBindings(next)
+    })
+  }, [wsPath])
 
   useEffect(() => {
     const api = window.api?.connectors
     if (!api) return
     let alive = true
-    const refresh = (snapshot?: ConnectorsSnapshot): void => {
-      if (snapshot && alive) {
-        setServices(snapshot.services.filter((s) => s.accounts.length > 0))
-      }
-      void api.workspaceBindings(wsPath).then((next) => {
-        if (alive) setBindings(next)
-      })
+    let gotUpdate = false
+    const applySnapshot = (snapshot: ConnectorsSnapshot): void => {
+      if (!alive) return
+      setServices(snapshot.services.filter((s) => s.accounts.length > 0))
+      setLoaded(true)
+      refreshBindings()
     }
-    const off = api.onUpdate((snapshot) => refresh(snapshot))
-    void api.list().then((snapshot) => refresh(snapshot))
+    const off = api.onUpdate((snapshot) => {
+      gotUpdate = true
+      applySnapshot(snapshot)
+    })
+    void api.list().then((snapshot) => {
+      if (!gotUpdate) applySnapshot(snapshot)
+    })
     return () => {
       alive = false
+      reqSeq.current += 1
       off()
     }
-  }, [wsPath])
+  }, [wsPath, refreshBindings])
 
-  if (services.length === 0) return null
+  if (services.length === 0) {
+    return showEmpty && loaded ? (
+      <p className="field-hint">No connector accounts are connected yet.</p>
+    ) : null
+  }
 
   const pick = (connectorId: string, accountId: string | null): void => {
     setBindings((cur) => {
@@ -58,7 +99,12 @@ export function WorkspaceConnectorsRows({ wsPath }: { wsPath: string }): JSX.Ele
       else next[connectorId] = accountId
       return next
     })
-    void window.api.connectors.setBinding(wsPath, connectorId, accountId)
+    void window.api.connectors.setBinding(wsPath, connectorId, accountId).then(
+      (ok) => {
+        if (!ok) refreshBindings()
+      },
+      () => refreshBindings()
+    )
   }
 
   return (
@@ -138,7 +184,7 @@ export function WorkspaceConnectorsDialog({
         </div>
         <div className="modal-body">
           <div className="fgrid">
-            <WorkspaceConnectorsRows wsPath={wsPath} />
+            <WorkspaceConnectorsRows wsPath={wsPath} showEmpty />
           </div>
         </div>
         <div className="modal-foot">

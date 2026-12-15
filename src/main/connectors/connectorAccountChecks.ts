@@ -17,11 +17,13 @@ export interface ConnectorAccountChecksDeps {
   accounts: ConnectorAccountStore
   secrets: ConnectorSecretStore
   isPluginOn?: (connectorId: string) => boolean
+  isRemoving?: (accountId: string) => boolean
   now?: () => number
   firstCheckAfterMs?: number
   checkEveryMs?: number
   sameAccountGapMs?: number
   onExpired?: (account: ConnectorAccountMeta) => void
+  onStillExpired?: (account: ConnectorAccountMeta) => void
   onBeforeReconnected?: (account: ConnectorAccountMeta) => void
   onReconnected?: (account: ConnectorAccountMeta, previousAuthEpoch: number) => void
   onChanged?: () => void
@@ -69,13 +71,14 @@ export class ConnectorAccountChecks {
     }
   }
 
-  async checkAll(): Promise<void> {
+  async checkAll(opts?: { force?: boolean }): Promise<void> {
     const accounts = this.deps.accounts.listAccounts()
-    await Promise.all(accounts.map((a) => this.checkOne(a.id)))
+    await Promise.all(accounts.map((a) => this.checkOne(a.id, opts)))
     this.deps.onSweepDone?.()
   }
 
   checkOne(accountId: string, opts?: { force?: boolean }): Promise<void> {
+    if (this.deps.isRemoving?.(accountId)) return Promise.resolve()
     const pending = this.running.get(accountId)
     if (pending) {
       if (!opts?.force) return pending
@@ -116,7 +119,14 @@ export class ConnectorAccountChecks {
     const health = await this.probe(def, account)
     if (health === 'unknown') return
     const latest = this.deps.accounts.getAccount(account.id)
-    if (!latest || latest.authEpoch !== startedEpoch) return
+    if (
+      !latest ||
+      latest.authEpoch !== startedEpoch ||
+      !this.isPluginOn(account.connectorId) ||
+      this.deps.isRemoving?.(account.id)
+    ) {
+      return
+    }
     if (health === 'offline') {
       const changed = !latest.offline
       this.deps.accounts.setOffline(account.id, true)
@@ -131,8 +141,9 @@ export class ConnectorAccountChecks {
         const updated = this.deps.accounts.setStatus(account.id, 'expired')
         if (updated) this.deps.onExpired?.(updated)
         this.deps.onChanged?.()
-      } else if (wasOffline) {
-        this.deps.onChanged?.()
+      } else {
+        this.deps.onStillExpired?.(latest)
+        if (wasOffline) this.deps.onChanged?.()
       }
       return
     }

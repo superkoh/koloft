@@ -5,7 +5,7 @@ import type {
   ConnectorsSnapshot
 } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
-import type { InboxCardInput } from '@shared/inbox'
+import type { InboxCardInput, InboxState } from '@shared/inbox'
 import type { ConnectorAccountChecksDeps } from './connectorAccountChecks'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
@@ -19,6 +19,8 @@ export const CONNECTORS_INBOX_SOURCE = {
 export interface ConnectorInboxHandle {
   post(input: InboxCardInput): unknown
   withdraw(key: string, reason?: string): boolean
+  remove(key: string): boolean
+  list(filter?: { state?: InboxState }): Array<{ key: string; state: InboxState }>
   markSynced(): void
 }
 
@@ -45,6 +47,8 @@ export interface ConnectorInboxBridgeDeps {
 
 export class ConnectorInboxBridge {
   private readonly handle: ConnectorInboxHandle
+  private readonly removingIds = new Set<string>()
+  private readonly turnedOffConnectors = new Set<string>()
 
   constructor(private readonly deps: ConnectorInboxBridgeDeps) {
     this.handle = deps.inbox.register(CONNECTORS_INBOX_SOURCE)
@@ -52,6 +56,10 @@ export class ConnectorInboxBridge {
 
   private emitChanged(): void {
     this.deps.onChanged?.(this.snapshot())
+  }
+
+  isRemoving(accountId: string): boolean {
+    return this.removingIds.has(accountId)
   }
 
   notifyExpired(account: ConnectorAccountMeta): void {
@@ -71,6 +79,12 @@ export class ConnectorInboxBridge {
     })
   }
 
+  reconcileStillExpired(account: ConnectorAccountMeta): void {
+    const key = connectorExpiredCardKey(account.connectorId, account.id, account.authEpoch)
+    const open = this.handle.list({ state: 'needs-you' }).some((card) => card.key === key)
+    if (!open) this.notifyExpired(account)
+  }
+
   withdrawExpiredCard(account: ConnectorAccountMeta, reason: string): boolean {
     return this.handle.withdraw(
       connectorExpiredCardKey(account.connectorId, account.id, account.authEpoch),
@@ -80,6 +94,33 @@ export class ConnectorInboxBridge {
 
   notifySweepDone(): void {
     this.handle.markSynced()
+  }
+
+  syncPluginSwitches(
+    isPluginOn: (connectorId: string) => boolean,
+    checks?: { checkOne(accountId: string, opts?: { force?: boolean }): Promise<void> }
+  ): void {
+    for (const card of this.handle.list({ state: 'needs-you' })) {
+      const connectorId = card.key.split(':', 1)[0]
+      if (connectorId && !isPluginOn(connectorId)) {
+        this.handle.remove(card.key)
+      }
+    }
+    const reopened: string[] = []
+    for (const def of this.deps.registry.list()) {
+      if (!isPluginOn(def.id)) {
+        this.turnedOffConnectors.add(def.id)
+      } else if (this.turnedOffConnectors.delete(def.id)) {
+        reopened.push(def.id)
+      }
+    }
+    if (checks && reopened.length > 0) {
+      for (const connectorId of reopened) {
+        for (const account of this.deps.accounts.listAccounts(connectorId)) {
+          void checks.checkOne(account.id, { force: true })
+        }
+      }
+    }
   }
 
   reconnectAccount(
@@ -97,25 +138,32 @@ export class ConnectorInboxBridge {
   async removeAccount(accountId: string): Promise<{ ok: boolean; problem?: string }> {
     const existing = this.deps.accounts.getAccount(accountId)
     if (!existing) return { ok: true }
-    const def = this.deps.registry.get(existing.connectorId)
-    if (def?.requiresSecret !== false) {
-      const deleted = await this.deps.secrets
-        .deleteSecret(existing.connectorId, existing.id)
-        .catch(() => false)
-      if (!deleted) {
-        return {
-          ok: false,
-          problem:
-            'Koloft could not remove its Keychain credential, so the account is kept. Remove again to retry.'
+    if (this.removingIds.has(accountId))
+      return { ok: false, problem: 'Removal already in progress.' }
+    this.removingIds.add(accountId)
+    try {
+      const def = this.deps.registry.get(existing.connectorId)
+      if (def?.requiresSecret !== false) {
+        const deleted = await this.deps.secrets
+          .deleteSecret(existing.connectorId, existing.id)
+          .catch(() => false)
+        if (!deleted) {
+          return {
+            ok: false,
+            problem:
+              'Koloft could not remove its Keychain credential, so the account is kept. Remove again to retry.'
+          }
         }
       }
+      const { removed } = this.deps.accounts.removeAccount(accountId)
+      if (removed) {
+        this.withdrawExpiredCard(removed, 'Account removed')
+        this.emitChanged()
+      }
+      return { ok: true }
+    } finally {
+      this.removingIds.delete(accountId)
     }
-    const { removed } = this.deps.accounts.removeAccount(accountId)
-    if (removed) {
-      this.withdrawExpiredCard(removed, 'Account removed')
-      this.emitChanged()
-    }
-    return { ok: true }
   }
 
   makeDefault(connectorId: string, accountId: string): boolean {
@@ -181,10 +229,17 @@ export class ConnectorInboxBridge {
 
   checkCallbacks(): Pick<
     ConnectorAccountChecksDeps,
-    'onExpired' | 'onBeforeReconnected' | 'onSweepDone' | 'onChanged'
+    | 'isRemoving'
+    | 'onExpired'
+    | 'onStillExpired'
+    | 'onBeforeReconnected'
+    | 'onSweepDone'
+    | 'onChanged'
   > {
     return {
+      isRemoving: (accountId) => this.isRemoving(accountId),
       onExpired: (account) => this.notifyExpired(account),
+      onStillExpired: (account) => this.reconcileStillExpired(account),
       onBeforeReconnected: (account) => {
         this.withdrawExpiredCard(account, 'Reconnected')
       },

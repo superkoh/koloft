@@ -8,11 +8,10 @@ import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
 import { basename } from '@shared/preview'
 import { IconClose } from '../../icons'
-import { setPluginOn, useDoes, usePluginStates } from '../../pluginSwitches'
+import { useDoes, usePluginStates } from '../../pluginSwitches'
 import { useEscConsumer } from './escScope'
 import { GitAccountsSection } from './GitAccountsSection'
 import { NeedsLine, PluginSwitch } from './PluginsPane'
-import { Switch } from './Switch'
 import '../../accounts.css'
 
 const EMPTY_SNAPSHOT: ConnectorsSnapshot = { services: [], bindings: {} }
@@ -56,29 +55,18 @@ function CodeHostingPluginSwitch({ plugin }: { plugin: PluginManifest }): JSX.El
 function ServiceSwitchRow({ service }: { service: ConnectorServiceView }): JSX.Element {
   const states = usePluginStates()
   const manifest = PLUGINS.find((p) => p.id === service.id)
-  const state = states[service.id] ?? { on: true }
-  const need = state.offBecause
+  const state = manifest ? states[manifest.id] : undefined
   return (
     <div className="set-row">
       <div className="set-lab">
         <b>{service.name}</b>
         {service.does && <small>{service.does}</small>}
-        {manifest && <NeedsLine plugin={manifest} state={state} />}
+        {manifest && state && <NeedsLine plugin={manifest} state={state} />}
       </div>
-      {service.mandatory ? (
+      {service.mandatory || !manifest || !state ? (
         <span className="acct-note">Always on</span>
       ) : (
-        <Switch
-          checked={state.on}
-          disabled={!!need}
-          ariaLabel={service.name}
-          title={
-            need
-              ? `Turn on ${need.name} before turning ${service.name} on`
-              : `Turn ${service.name} ${state.on ? 'off' : 'on'}`
-          }
-          onChange={(on) => setPluginOn(service.id, on)}
-        />
+        <PluginSwitch plugin={manifest} state={state} ariaLabel={service.name} />
       )}
     </div>
   )
@@ -162,8 +150,9 @@ function ConnectorAccountRow({
               <span className="acct-login-state bad">{removal.problem}</span>
             ) : account.usedBy.length > 0 ? (
               <>
-                Remove <b>{account.label}</b>? {workspacesLabel(account.usedBy.length)} currently
-                use it ({workspaceNames}) and will be unassigned.
+                Remove <b>{account.label}</b>? {workspacesLabel(account.usedBy.length)} currently{' '}
+                {account.usedBy.length === 1 ? 'uses' : 'use'} it ({workspaceNames}) and will be
+                unassigned.
               </>
             ) : (
               <>
@@ -185,15 +174,29 @@ function ConnectorAccountRow({
 
 export function ConnectorsPane(): JSX.Element {
   const [snapshot, setSnapshot] = useState<ConnectorsSnapshot>(EMPTY_SNAPSHOT)
+  const [loaded, setLoaded] = useState(false)
   const [removal, setRemoval] = useState<RemovalState | null>(null)
 
   useEffect(() => {
     let alive = true
+    let gotUpdate = false
     const apply = (next: ConnectorsSnapshot): void => {
-      if (alive) setSnapshot(next)
+      if (!alive) return
+      setSnapshot(next)
+      setLoaded(true)
+      setRemoval((cur) => {
+        if (!cur || cur.busy) return cur
+        const stillPresent = next.services.some((s) => s.accounts.some((a) => a.id === cur.id))
+        return stillPresent ? cur : null
+      })
     }
-    const off = window.api.connectors.onUpdate(apply)
-    void window.api.connectors.list().then(apply)
+    const off = window.api.connectors.onUpdate((next) => {
+      gotUpdate = true
+      apply(next)
+    })
+    void window.api.connectors.list().then((next) => {
+      if (!gotUpdate) apply(next)
+    })
     void window.api.connectors.check()
     return () => {
       alive = false
@@ -201,7 +204,11 @@ export function ConnectorsPane(): JSX.Element {
     }
   }, [])
 
-  const removing = removal !== null
+  const activeRemoval =
+    removal && snapshot.services.some((s) => s.accounts.some((a) => a.id === removal.id))
+      ? removal
+      : null
+  const removing = activeRemoval !== null
   useEscConsumer(
     removing,
     useCallback(() => setRemoval(unlessBusy), [])
@@ -228,9 +235,9 @@ export function ConnectorsPane(): JSX.Element {
   }
 
   const registeredIds = new Set(snapshot.services.map((s) => s.id))
-  const unbridgedConnectorPlugins = PLUGINS.filter(
-    (p) => p.kind === 'connector' && !registeredIds.has(p.id)
-  )
+  const unbridgedConnectorPlugins = loaded
+    ? PLUGINS.filter((p) => p.kind === 'connector' && !registeredIds.has(p.id))
+    : []
 
   return (
     <>
@@ -261,7 +268,7 @@ export function ConnectorsPane(): JSX.Element {
                   <ConnectorAccountRow
                     key={account.id}
                     account={account}
-                    removal={removal?.id === account.id ? removal : null}
+                    removal={activeRemoval?.id === account.id ? activeRemoval : null}
                     onAskRemove={() => setRemoval((cur) => unlessBusy(cur) ?? { id: account.id })}
                     onCancelRemove={() => setRemoval(null)}
                     onRemove={() => void remove(account.id)}

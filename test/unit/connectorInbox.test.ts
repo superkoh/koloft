@@ -269,4 +269,106 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
     expect(bridge.workspaceBindings(wsDir)).toEqual({})
     expect(bridge.snapshot().services[0].accounts[0].usedBy).toEqual([])
   })
+
+  it('reconciles pre-existing expired accounts, removes active cards without writing tombstones when a connector plugin turns off and re-posts when turned back on, and suppresses in-flight probes during account removal or plugin disable', async () => {
+    let clock = 10_000
+    let pluginOn = true
+    let health: ConnectorHealthResult = 'expired'
+    const inbox = new Inbox({
+      now: () => clock,
+      startSession: async () => ({ ok: false, why: 'unused' }),
+      notifyHighCard: () => {},
+      changed: () => {}
+    })
+    const plugins = [makeManifest('mail-svc', 'Mail Service', 'mail')]
+    const registry = new ConnectorRegistry(plugins)
+
+    let releaseProbe: ((r: ConnectorHealthResult) => void) | null = null
+    let holdProbe = false
+    registry.register(
+      makeDef('mail-svc', 'Mail Service', 'mail', () => {
+        if (!holdProbe) return Promise.resolve(health)
+        return new Promise<ConnectorHealthResult>((resolve) => {
+          releaseProbe = resolve
+        })
+      })
+    )
+
+    const storeFile = path.join(tmpDir, 'connectors.json')
+    const accounts = new ConnectorAccountStore({ file: () => storeFile, now: () => clock })
+    accounts.addAccount({
+      id: 'a1',
+      connectorId: 'mail-svc',
+      identityKey: 'work@acme.test',
+      label: 'work@acme.test',
+      status: 'expired'
+    })
+
+    let releaseDelete: ((ok: boolean) => void) | null = null
+    const secrets = new ConnectorSecretStore({
+      read: async () => JSON.stringify({ token: 'tok' }),
+      write: async () => true,
+      remove: () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve
+        })
+    })
+
+    const bridge = new ConnectorInboxBridge({
+      inbox,
+      registry,
+      accounts,
+      secrets,
+      plugins
+    })
+    const checks = new ConnectorAccountChecks({
+      registry,
+      accounts,
+      secrets,
+      isPluginOn: () => pluginOn,
+      now: () => clock,
+      sameAccountGapMs: 0,
+      ...bridge.checkCallbacks()
+    })
+
+    await checks.checkAll()
+    const key = connectorExpiredCardKey('mail-svc', 'a1', 1)
+    expect(inbox.all().find((c) => c.key === key)?.state).toBe('needs-you')
+
+    pluginOn = false
+    bridge.syncPluginSwitches(() => pluginOn, checks)
+    expect(inbox.all().find((c) => c.key === key)).toBeUndefined()
+    expect(inbox.settledRecords()).toEqual([])
+
+    pluginOn = true
+    bridge.syncPluginSwitches(() => pluginOn, checks)
+    await vi.waitFor(() => expect(inbox.all().find((c) => c.key === key)?.state).toBe('needs-you'))
+
+    const card = inbox.all().find((c) => c.key === key)!
+    inbox.dismiss(card.id)
+    const firstSeen = inbox.settledRecords().find((r) => r.key === key)!.lastSeenAt
+    clock += 100_000
+    await checks.checkAll()
+    expect(inbox.all().find((c) => c.key === key)?.state).toBe('closed')
+    expect(inbox.settledRecords().find((r) => r.key === key)!.lastSeenAt).toBe(clock)
+    expect(clock).toBeGreaterThan(firstSeen)
+
+    accounts.addAccount({
+      id: 'a2',
+      connectorId: 'mail-svc',
+      identityKey: 'other@acme.test',
+      label: 'other@acme.test',
+      status: 'ok'
+    })
+    holdProbe = true
+    const inFlight = checks.checkOne('a2', { force: true })
+    await vi.waitFor(() => expect(releaseProbe).not.toBeNull())
+    const removing = bridge.removeAccount('a2')
+    await vi.waitFor(() => expect(releaseDelete).not.toBeNull())
+    releaseProbe!('expired')
+    await inFlight
+    expect(inbox.all().find((c) => c.key === 'mail-svc:a2:1')).toBeUndefined()
+    releaseDelete!(true)
+    expect(await removing).toEqual({ ok: true })
+  })
 })
