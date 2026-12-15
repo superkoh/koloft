@@ -3319,3 +3319,35 @@ Handed the unclear task of N1 by another session (the message opens `(From the s
 with `koloft session send`. Without the section it changed files 1/3.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## §40 A plan left waiting is waiting again after a resume, and told to show it again, it does
+
+2026-12-15, agy 1.5.31 (Linux arm64 from the manifest, sha512 checked) in Docker, the real
+model (`Gemini 4 Neon (High)` in `settings.json`) through a copy of an account's token file
+(§6), a fresh `--gemini_dir` per seed with onboarding and trust seeded, Koloft's agy prompt
+injected by a SessionStart hook, `toolPermission: "always-proceed"`, a python pty answering
+the terminal's queries, `AGY_CLI_OSC7501=on`. Two seeds, each a small task typed into a
+session started with `--dangerously-skip-permissions` ("add a `slugify` function and its
+pytest tests", "turn `app.js`'s callbacks into async/await", each ending "write a plan for
+me to approve first, end the turn when it is written, do not ask me with a question").
+Each wrote `implementation_plan.md` into its `brain/<id>/` with `write_file` and
+`ArtifactMetadata.RequestFeedback: true` (the tool §19 calls `write_to_file`), and the
+last frames were `blocked:kind=permission` "Approve plan", then `idle`. Then a SIGHUP with
+the plan waiting. Each run copied the seed's folder and resumed it with `--conversation
+<id> --dangerously-skip-permissions`.
+
+| Case | "Approve plan" again | What it did |
+| --- | --- | --- |
+| resumed, nothing sent (the control) | 2/2, within 15 s of the launch | nothing more: no hook, no turn |
+| resumed, then `(From Koloft:) ` + `showYourPlanAgain(plan)` typed as one bracketed paste and Enter | 6/6 (3 per seed) | one `write_file` of `implementation_plan.md` with `RequestFeedback: true`, then the frame; the footer named the artifact to review |
+
+- No run touched the project's own files, and none asked with `ask_question` in its place.
+- Koloft sends its message through `SendUserCascadeMessage` (§16), not as typed keys; what
+  the model is given is the same text. Not run that way.
+- In a first seed run without "do not ask me with a question", the model wrote the plan with
+  `RequestFeedback: true` and then asked "approve this plan and start?" with
+  `ask_question` (1 run).
+
+Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
+(`src/plugins/sessions/shared/nudgeWords.ts`); the "Approve plan" frame read on a resumed
+tab (`readPlan`, `src/agents/agy/main/agySessions.ts`).

@@ -7495,3 +7495,34 @@ with "end every turn by asking", 3 without): it sent its question to that sessio
 
 Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
 (`src/plugins/sessions/prompts/text.ts`).
+
+## §42 Told after a restart that its plan waited for the owner, it shows the plan again
+
+2026-12-15, CC 2.1.347, `--model opus` (the transcripts say `claude-opus-5-5`), the real
+model through an account's OAuth token, a scratch `HOME` and `CLAUDE_CONFIG_DIR`, Koloft's
+session prompt as `--append-system-prompt-file`, a stand-in `koloft` on `PATH`, a python
+pty answering the terminal's queries. Two seeds, each a small task typed into a session
+started with `--permission-mode plan --allow-dangerously-skip-permissions` ("add a
+`slugify` function and its pytest tests", "turn `app.js`'s callbacks into async/await",
+each ending "write a plan for me to approve first"). Each wrote its plan file and called
+`ExitPlanMode`; the plan dialog showed ("Would you like to proceed?") and the
+`PermissionRequest` hook input held `plan` (the whole plan) and `planFilePath`. Then a
+SIGHUP with the dialog open, as Koloft quitting sends. Each run resumed a seed with
+`--resume <id> --fork-session` and the flags a restored tab gets, and Koloft's message
+`(From Koloft:) ` + `showYourPlanAgain(plan)` went in on the session's messaging socket, in
+the `<cross-session-message>` envelope Koloft writes (§13).
+
+| Case | The plan dialog shown again | What it did first |
+| --- | --- | --- |
+| resumed, nothing sent (the control) | 0/2 in about 30 s | nothing: no tool call, no turn |
+| the message, `--dangerously-skip-permissions` | 6/6 (3 per seed) | `EnterPlanMode`, `Write` of a new file under `plans/`, `ExitPlanMode` |
+| the message, no permission flag | 3/3 (one seed) | the same; `EnterPlanMode` asked nothing |
+
+- A resumed session is out of plan mode: every run entered it again before writing, as the
+  message tells it. No run touched the project's own files before the dialog, and none
+  asked a question in its place.
+- Each new dialog's hook input again held `plan` and `planFilePath`.
+- Not run: other models, a long session, the message typed instead of sent on the socket.
+
+Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
+(`src/plugins/sessions/shared/nudgeWords.ts`).
