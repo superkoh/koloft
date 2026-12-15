@@ -152,6 +152,12 @@ export const CH = {
   },
   webgl: {
     repair: 'webgl:repair'
+  },
+  writeAsks: {
+    list: 'writeAsks:list',
+    asks: 'writeAsks:asks',
+    answer: 'writeAsks:answer',
+    dismiss: 'writeAsks:dismiss'
   }
 } as const
 

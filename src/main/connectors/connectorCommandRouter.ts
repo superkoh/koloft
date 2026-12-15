@@ -211,6 +211,9 @@ export class ConnectorCommandRouter {
               return { ok: false, text: missingSecretMessage(def.name, latestAccount.label) }
             }
           }
+          if (caller.stillWaiting && !caller.stillWaiting()) {
+            return { ok: false, text: WRITE_DECLINED_REFUSAL }
+          }
           return def.run(rest, {
             account: latestAccount,
             secret: latestSecret,

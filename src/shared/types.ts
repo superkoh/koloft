@@ -3,6 +3,7 @@ import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
+import type { WriteAskView } from '@core/connector'
 import type { CronEffort } from './efforts'
 import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
@@ -1354,6 +1355,12 @@ export interface CoreApi {
   }
   palette: {
     savePicture(dataUrl: string): Promise<string | null>
+  }
+  writeAsks: {
+    list(): Promise<WriteAskView[]>
+    onAsks(cb: (asks: WriteAskView[]) => void): () => void
+    answer(id: string, allowed: boolean): void
+    dismiss(id: string): void
   }
 }
 

@@ -17,6 +17,7 @@ import {
   InstructionCards,
   type InstructionCardDeps
 } from './instructionCards'
+import { WRITE_ASK_ID_PREFIX, WriteCards, type WriteCardDeps } from './writeCards'
 import { Interactions, SLASH_COMMANDS, type InteractionDeps } from './interactions'
 import { DiscordLink, discordApiUrl, privately, type DiscordLinkDeps } from './link'
 import { OldThreads, type OldThreadDeps } from './oldThreads'
@@ -121,6 +122,7 @@ export const start: PluginStart<
     buildAskButtons: BuildLater<ButtonDeps, AskButtons>
     buildSecretCards: BuildLater<Omit<SecretCardDeps, 'cardWanted'>, SecretCards>
     buildInstructionCards: BuildLater<Omit<InstructionCardDeps, 'cardWanted'>, InstructionCards>
+    buildWriteCards: BuildLater<Omit<WriteCardDeps, 'cardWanted'>, WriteCards>
     buildInteractions: BuildLater<Omit<InteractionDeps, 'run' | 'press'>, Interactions>
     buildDiscordRelay: BuildLater<
       Omit<RelayDeps, 'destinationOf' | 'channels' | 'lobbyLink'>,
@@ -151,6 +153,7 @@ export const start: PluginStart<
   let buttons: AskButtons | null = null
   let secretCards: SecretCards | null = null
   let instructionCards: InstructionCards | null = null
+  let writeCards: WriteCards | null = null
   let interactions: Interactions | null = null
   let discordRunning = false
   let discordEnding: Promise<unknown> = Promise.resolve()
@@ -205,7 +208,8 @@ export const start: PluginStart<
     discordEnding = Promise.all([
       buttons?.endAll(DISCORD_TURNED_OFF),
       secretCards?.endAll(DISCORD_TURNED_OFF),
-      instructionCards?.endAll(DISCORD_TURNED_OFF)
+      instructionCards?.endAll(DISCORD_TURNED_OFF),
+      writeCards?.endAll(DISCORD_TURNED_OFF)
     ])
       .then(() => link.quiet(CARDS_IN_FLIGHT_LAND_WITHIN_MS))
       .finally(() => {
@@ -493,6 +497,8 @@ export const start: PluginStart<
           void relay?.catchUp()
           void oldThreads?.archiveOnce()
           registerSlashCommands()
+          instructionCards?.checkHeld()
+          writeCards?.checkHeld()
         }
       })
       discordLink = link
@@ -525,6 +531,11 @@ export const start: PluginStart<
         ...deps,
         cardWanted: (tabId) => discordConnected && discordOn() && !!relay?.reaches(tabId)
       })),
+    buildWriteCards: (deps) =>
+      (writeCards = new WriteCards({
+        ...deps,
+        cardWanted: (tabId) => discordConnected && discordOn() && !!relay?.reaches(tabId)
+      })),
     buildInteractions: (deps) =>
       (interactions = new Interactions({
         ...deps,
@@ -538,7 +549,9 @@ export const start: PluginStart<
             ? secretCards?.press(i)
             : i.customId?.startsWith(INSTRUCTIONS_ID_PREFIX)
               ? instructionCards?.press(i)
-              : buttons?.press(i)
+              : i.customId?.startsWith(WRITE_ASK_ID_PREFIX)
+                ? writeCards?.press(i)
+                : buttons?.press(i)
       })),
     buildDiscordRelay: (deps) =>
       (relay = new DiscordRelay({

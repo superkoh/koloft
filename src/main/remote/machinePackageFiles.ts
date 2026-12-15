@@ -15,7 +15,7 @@ import { AGENT_PLUGIN_DIR, DOCS_PLUGIN_DIR } from './launch'
 import { BROWSER_BIN_DIR, SESSION_BIN_DIR, STATUS_LINE_DIR, UTIL_BIN_DIR } from './paths'
 import { MACHINE_PLAYWRIGHT_CLI } from './playwrightCli'
 import { machineGhWrapperScript } from '../gitCredentialScripts'
-import { REMOTE_AGENT_SHIM } from '../agentShim'
+import { buildRemoteAgentShim } from '../agentShim'
 import { REMOTE_OPEN_SHIM } from '../openShimScript'
 import { bundlePath, DEFAULT_THEME } from '../statusline'
 import { agentPluginFiles, docsPluginFiles } from '../agentPlugin'
@@ -29,7 +29,7 @@ export function machinePackageFiles(
     'util.sh': UTIL_SH,
     [UTIL_BASH_LOGIN_FILE]: UTIL_BASH_LOGIN,
     [UTIL_SH_LOGIN_FILE]: UTIL_SH_LOGIN,
-    [`${SESSION_BIN_DIR}koloft`]: REMOTE_AGENT_SHIM,
+    [`${SESSION_BIN_DIR}koloft`]: buildRemoteAgentShim(),
     [`${SESSION_BIN_DIR}open`]: REMOTE_OPEN_SHIM,
     [`${SESSION_BIN_DIR}gh`]: machineGhWrapperScript(),
     [`${UTIL_BIN_DIR}gh`]: machineGhWrapperScript(),

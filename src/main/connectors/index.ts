@@ -21,3 +21,12 @@ export {
   type ExternalWriteOutcome,
   type ExternalWriteRequest
 } from './connectorCommandRouter'
+export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
+export {
+  TEST_CONNECTOR_ID,
+  TEST_CONNECTOR_MANIFEST,
+  TEST_CONNECTOR_VERB,
+  createTestConnectorDefinition,
+  runtimePluginsWithTestConnector,
+  testConnectorEnabled
+} from './testConnector'
