@@ -1084,7 +1084,7 @@ export class ClaudeBackend implements SessionBackend {
     const to = report[TO_SESSION_FIELD]
     if (report.event !== SENT_TO_A_SESSION_EVENT || typeof to !== 'string' || !report.sessionId)
       return
-    const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
+    const target = this.d.tracker.list().find((s) => s.sessionId === to)
     if (!target) return
     this.d.messaged(target.tabId, report.sessionId)
     this.d.sentItself(target.tabId, report.sessionId)

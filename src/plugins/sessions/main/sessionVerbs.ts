@@ -1363,8 +1363,14 @@ export function sessionVerb(
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
     const starter = openStarterOf(tabId)
     replyHandedToItsStarter.delete(tabId)
-    if (reported && startersOfTab(tabId).some((id) => repliesOwed.owesSession(tabId, id)))
+    const starters = reported ? startersOfTab(tabId) : []
+    const reportedTo = d
+      .allSessions()
+      .find((s) => starters.includes(s.sessionId) && repliesOwed.owesSession(tabId, s.sessionId))
+    if (reportedTo) {
       repliesOwed.forgetSession(tabId)
+      if (!reportedTo.alive) replyHandedToItsStarter.set(tabId, reportedTo.tabId)
+    }
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
     const starterBody = lastReply ?? turn.reply
     const starterFailedReply =
