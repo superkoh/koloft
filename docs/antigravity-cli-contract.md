@@ -1062,8 +1062,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the command ran its full 660 s, and at 660 s agy sent the model a new request whose
   last part was a `<SYSTEM_MESSAGE>` "[Message] … sender=<conv>/task-2 …" (as §13's
   `schedule` firings do). `-p` stayed up the whole time, printing "root agent idle;
-  waiting for 1 background task(s) to finish". Not probed: the TUI, and a task longer
-  than 11 minutes.
+  waiting for 1 background task(s) to finish". The TUI, and a task of 15 minutes: §40.
 - **Subagents, `/teamwork` and `swarm` (measured 2026-11-18, agy 1.5.11 on macOS, a real
   `/teamwork` TUI run and a `-p --input-format stream-json` `swarm` run against a fake
   Gemini server):**
@@ -3319,3 +3318,26 @@ Handed the unclear task of N1 by another session (the message opens `(From the s
 with `koloft session send`. Without the section it changed files 1/3.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## §40 A command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+
+2026-12-15, agy 1.5.31 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the TUI in tmux 160×50, `--dangerously-skip-permissions -i "<prompt>"`, the
+API-key route against a fake Gemini server whose model called `run_command
+{CommandLine: "sh slowcmd.sh <N> <log>", WaitMsBeforeAsync: 10000}`, a script that writes
+a line to `<log>` every 15 s and prints `done-marker-<N>` only at the end. One run each
+for N = 660 and N = 900.
+
+- At 10 s the model got the background-task answer of §13 and ended its turn; the TUI sat
+  idle at its prompt.
+- The command ran its whole N seconds; no signal reached it.
+- At its end agy sent the model a new request on its own (at 664 and 905 s), whose last
+  part was a `<SYSTEM_MESSAGE>` from `<conv>/task-2`: "finished with result: Duration:
+  11m4s" (15m5s), "Command exited with code 0.", "Command output: done-marker-660", and
+  the task log's path.
+
+macOS: not probed, as agy is not run on a working Mac and no macOS VM run was made; agy
+handles `run_command` in its own code on both, so the same is inferred, not checked.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(at most 11 minutes).

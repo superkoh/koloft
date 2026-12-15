@@ -6889,8 +6889,8 @@ Messages API whose model ran one Bash call with no `timeout`:
 - The command ran on; at 150 s, when it ended, Claude Code sent the model a new request
   (a `task-notification`, §27) and `claude -p` exited 0 after 150 s.
 
-Not probed: the interactive TUI (only `-p` ran); a `timeout` the model sets above 120 s
-(the tool's description says the most is 600000 ms); whether the env name
+The interactive TUI, a `timeout` of 600000 ms and a command that runs past 10 minutes
+were measured later on 2.1.347: §42. Not probed: whether the env name
 `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`, new in 2.1.336's `strings` (§1), changes when a
 background Bash call is stopped.
 
@@ -7495,3 +7495,32 @@ with "end every turn by asking", 3 without): it sent its question to that sessio
 
 Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
 (`src/plugins/sessions/prompts/text.ts`).
+
+## §42 A Bash command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+
+2026-12-15, CC 2.1.347: the interactive TUI, on macOS in a python pty (160×50) and on
+Linux arm64 in Docker inside tmux (the build from `npm pack
+@anthropic-ai/claude-code-linux-arm64@2.1.347`), a throwaway `HOME`, `--permission-mode
+bypassPermissions`, and a fake Messages API whose model made one Bash call: `sh
+slowcmd.sh <N> <log>`, a script that writes a line to `<log>` every 15 s and prints
+`done-marker-<N>` only at the end. One run per row.
+
+| Bash call | N | First tool result | The command | The model woken |
+| --- | --- | --- | --- | --- |
+| no `timeout` (macOS) | 660 | at 120 s: "did not complete within its 120s timeout and was moved to the background" | ran all 660 s | at 667 s |
+| no `timeout` (Linux) | 660 | the same, at 120 s | ran all 660 s | at 664 s |
+| no `timeout` (macOS) | 900 | the same, at 120 s | ran all 900 s | at 909 s |
+| `timeout: 600000` (macOS) | 660 | at 601 s: "did not complete within its 600s timeout and was moved to the background" | ran all 660 s | at 667 s |
+| `run_in_background: true` (macOS) | 900 | at once: "Command running in background with ID: …" | ran all 900 s | at 909 s |
+
+- No row's command was stopped: the log went on every 15 s up to its last line, and no
+  signal reached it. The tool result no longer says "If it is still running after 10m in
+  the background, it will be stopped" (§28's 2.1.328 text): it says "You will be notified
+  when it completes. It is running now: do not start a second copy while it runs."
+- When the command ended, CC sent the model a new request on its own, the TUI idle until
+  then: a `task-notification` (§27) with `<status>completed</status>`, "(exit code 0)"
+  and the `<output-file>` path. The output is not in the request: the file held
+  `done-marker-<N>` and `[exited with code 0]`, for the model to read.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(at most 11 minutes): the answer reaches a Claude Code agent whatever `timeout` it gave.

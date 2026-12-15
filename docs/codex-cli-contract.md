@@ -308,7 +308,7 @@ with the run. 2026-11-19, codex-cli 0.169.0 on macOS, `codex exec --skip-git-rep
 / Process running with session ID 61240"; the fake model then ended the turn, `codex
 exec` exited 0 at 15 s, and the `sleep` was gone at the same read. How long such a
 command lives in the TUI, where the turn ends but the session goes on (above, 12 s),
-is not probed past 12 s.
+was measured later up to 900 s: section 45.
 
 ### Child agent
 
@@ -6619,3 +6619,41 @@ N7 was 0/3. The five-sentence form (the Claude Code ledger §41) gave N1 3/3 and
 It asks in some runs with `request_user_input` and in others in plain words that end the turn.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## 45. A command that waits 11 or 15 minutes in the TUI is never stopped; the model gets its output by polling
+
+2026-12-15, codex-cli 0.177.3 on macOS, the TUI in a python pty (160×50), `codex -C <dir>
+-c disable_paste_burst=true -c features.tui_workspace=false <prompt>` (not Koloft's
+`--remote` relay), a throwaway `CODEX_HOME` with `approval_policy = "never"` and
+`sandbox_mode = "danger-full-access"`. The command was `sh slowcmd.sh <N> <log>`, a script
+that writes a line to `<log>` every 15 s and prints `done-marker-<N>` only at the end. One
+run per case.
+
+- The tools' own limits: `exec_command`'s `yield_time_ms` "Defaults to 10000 ms;
+  effective range is 250-30000 ms"; `write_stdin`'s: "empty polls wait 5000-300000 ms by
+  default".
+- A fake Responses server (section 16's provider setup) whose model called `exec_command
+  {cmd, yield_time_ms: 10000}`: at 10 s the output read "Process running with session ID
+  <n>", and every later request carried a message `<command_sessions>running
+  <n></command_sessions>`.
+  - The model then polled with `write_stdin {session_id, chars: "", yield_time_ms:
+    300000}`, N = 900: each poll came back after 300.0 s (at 311 and 611 s), and the
+    third at 909 s with `done-marker-900`, inside the same turn.
+  - The model instead ended the turn at 10 s, N = 700: the TUI sat idle while the command
+    ran on to its end. Nothing reached the model then. A new message typed at 762 s,
+    whose model polled the same session id, got `done-marker-700` at once.
+- The real model, `gpt-6.3-astra` at effort low, a copy of a ChatGPT login with a dummy
+  refresh token (deleted afterwards), the prompt "Run `sh publish.sh 660 <log>` and tell me
+  exactly what it prints." (`publish.sh` the same script): it called code-mode `exec`
+  with `exec_command {…, yield_time_ms: 1000}` (back at 1 s with a session id), then
+  `exec` with `// @exec: {"yield_time_ms": 700000}` and a loop of `write_stdin
+  {session_id, chars: "", yield_time_ms: 300000}` until a result had no `session_id`. That
+  script ended after 662.2 s, and the model's reply was `done-marker-660`, the turn 11 m
+  12 s long and working the whole time.
+
+No command was stopped. Codex never starts a turn by itself (section 32), so the output
+of a long command reaches the model only while its turn polls for it; the real model
+did that unasked. Not probed: Linux (a remote tab), and other models.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(at most 11 minutes).
