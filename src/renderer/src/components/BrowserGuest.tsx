@@ -65,7 +65,6 @@ export function BrowserGuest({
   const target = useRef(url)
   target.current = url
   const loadOwedAtDomReady = useRef(false)
-  const bootEntryMayBeInHistory = useRef(true)
 
   useEffect(() => {
     const el = ref.current
@@ -98,15 +97,17 @@ export function BrowserGuest({
       if (url === BOOTSTRAP_SRC && target.current && target.current !== BOOTSTRAP_SRC) return
       cb.current.onNavigate(url)
     }
+    let bootEntryMayBeInHistory = true
+    const dropBootEntry = (firstPage: string): void => {
+      if (!bootEntryMayBeInHistory || !firstPage || firstPage === BOOTSTRAP_SRC) return
+      bootEntryMayBeInHistory = false
+      // PLATFORM§8
+      try {
+        if (el.getURL() === firstPage) el.clearHistory()
+      } catch {}
+    }
     const onFullNav = (e: Event): void => {
-      const url = (e as Event & { url: string }).url
-      if (bootEntryMayBeInHistory.current && url !== BOOTSTRAP_SRC) {
-        bootEntryMayBeInHistory.current = false
-        // PLATFORM§8
-        try {
-          el.clearHistory()
-        } catch {}
-      }
+      dropBootEntry((e as Event & { url: string }).url)
       onNav(e)
     }
     const onInPageNav = (e: Event): void => {
@@ -121,6 +122,7 @@ export function BrowserGuest({
         isMainFrame: boolean
       }
       if (!f.isMainFrame || f.errorCode === NET_ERR_ABORTED) return
+      dropBootEntry(f.validatedURL)
       cb.current.onFail({
         code: f.errorCode,
         description: f.errorDescription,
