@@ -6890,7 +6890,7 @@ Messages API whose model ran one Bash call with no `timeout`:
   (a `task-notification`, §27) and `claude -p` exited 0 after 150 s.
 
 The interactive TUI, a `timeout` of 600000 ms and a command that runs past 10 minutes
-were measured later on 2.1.347: §42. Not probed: whether the env name
+were measured later on 2.1.347: §43. Not probed: whether the env name
 `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`, new in 2.1.336's `strings` (§1), changes when a
 background Bash call is stopped.
 
@@ -7496,7 +7496,7 @@ with "end every turn by asking", 3 without): it sent its question to that sessio
 Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
 (`src/plugins/sessions/prompts/text.ts`).
 
-## §42 A Bash command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+## §43 A Bash command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
 
 2026-12-15, CC 2.1.347: the interactive TUI, on macOS in a python pty (160×50) and on
 Linux arm64 in Docker inside tmux (the build from `npm pack

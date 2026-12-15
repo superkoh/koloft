@@ -308,7 +308,7 @@ with the run. 2026-11-19, codex-cli 0.169.0 on macOS, `codex exec --skip-git-rep
 / Process running with session ID 61240"; the fake model then ended the turn, `codex
 exec` exited 0 at 15 s, and the `sleep` was gone at the same read. How long such a
 command lives in the TUI, where the turn ends but the session goes on (above, 12 s),
-was measured later up to 900 s: section 45.
+was measured later up to 900 s: section 46.
 
 ### Child agent
 
@@ -6620,7 +6620,7 @@ It asks in some runs with `request_user_input` and in others in plain words that
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
 
-## 45. A command that waits 11 or 15 minutes in the TUI is never stopped; the model gets its output by polling
+## 46. A command that waits 11 or 15 minutes in the TUI is never stopped; the model gets its output by polling
 
 2026-12-15, codex-cli 0.177.3 on macOS, the TUI in a python pty (160×50), `codex -C <dir>
 -c disable_paste_burst=true -c features.tui_workspace=false <prompt>` (not Koloft's
@@ -6663,4 +6663,4 @@ did that in 4 of 4 runs, the first without having read how long the command take
 probed: Linux (a remote tab), and other models.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
-(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §42).
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).

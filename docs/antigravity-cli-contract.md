@@ -1062,7 +1062,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the command ran its full 660 s, and at 660 s agy sent the model a new request whose
   last part was a `<SYSTEM_MESSAGE>` "[Message] … sender=<conv>/task-2 …" (as §13's
   `schedule` firings do). `-p` stayed up the whole time, printing "root agent idle;
-  waiting for 1 background task(s) to finish". The TUI, and a task of 15 minutes: §40.
+  waiting for 1 background task(s) to finish". The TUI, and a task of 15 minutes: §41.
 - **Subagents, `/teamwork` and `swarm` (measured 2026-11-18, agy 1.5.11 on macOS, a real
   `/teamwork` TUI run and a `-p --input-format stream-json` `swarm` run against a fake
   Gemini server):**
@@ -3319,7 +3319,7 @@ with `koloft session send`. Without the section it changed files 1/3.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
 
-## §40 A command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+## §41 A command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
 
 2026-12-15, agy 1.5.31 Linux arm64 (from the manifest, sha512 checked), Docker with no
 network, the TUI in tmux 160×50, `--dangerously-skip-permissions -i "<prompt>"`, the
@@ -3340,4 +3340,4 @@ macOS: not probed, as agy is not run on a working Mac and no macOS VM run was ma
 handles `run_command` in its own code on both, so the same is inferred, not checked.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
-(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §42).
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
