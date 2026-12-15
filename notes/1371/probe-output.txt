@@ -1,0 +1,18 @@
+Probe: test/e2e/probe-1371-remote-close-ssh-down.spec.ts, run 2026-12-15 on main 1585bc4af
+(npm run test:e2e in the test VM, fake ssh lab). Each case: start a remote tab, break ssh
+(breakConnection), ⌘W, wait for the "It is still running there." toast, read the remote
+workspace's rows every second for 30 s, then heal ssh (healConnection) and read 30 s more.
+"changes" lists only the samples where the rows differ from the one before.
+aliveWhileDown / aliveAfterHeal: the agent is still running on the machine
+(Claude: its process and tmux session; Codex: its app-server; Antigravity: its tmux session).
+
+Running 3 tests using 1 worker
+
+PROBE1371 {"kind":"claude","aliveWhileDown":true,"aliveAfterHeal":true,"changes":[{"t":0,"phase":"ssh down","rows":[{"cls":"ws-tab st-waiting","text":"Fake session: project notes main"}]},{"t":1,"phase":"ssh down","rows":[{"cls":"ws-tab st-idle","text":"Fake session: project notes main"}]}],"last":{"t":59,"phase":"ssh back","rows":[{"cls":"ws-tab st-idle","text":"Fake session: project notes main"}]}}
+  ✓  1 … › Claude Code, remote (1.1m)
+PROBE1371 {"kind":"codex","aliveWhileDown":true,"aliveAfterHeal":true,"changes":[{"t":0,"phase":"ssh down","rows":[{"cls":"ws-tab st-idle","text":"Codex fixture session main"}]},{"t":1,"phase":"ssh down","rows":[{"cls":"ws-tab cold","text":"Codex fixture session main"}]}],"last":{"t":59,"phase":"ssh back","rows":[{"cls":"ws-tab cold","text":"Codex fixture session main"}]}}
+  ✓  2 … › Codex, remote (1.1m)
+PROBE1371 {"kind":"agy","aliveWhileDown":true,"aliveAfterHeal":true,"changes":[{"t":0,"phase":"ssh down","rows":[{"cls":"ws-tab st-idle","text":"keep remote main"}]}],"last":{"t":59,"phase":"ssh back","rows":[{"cls":"ws-tab st-idle","text":"keep remote main"}]}}
+  ✓  3 … › Antigravity, remote (1.1m)
+
+  3 passed (3.3m)
