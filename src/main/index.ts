@@ -699,6 +699,7 @@ runtimeDeps.heldTabs = () => {
   for (const s of allSessions())
     if (
       discordBinding?.channelOfTab(s.tabId) ||
+      connectorSetupHost?.isSetupTab(s.tabId) ||
       roomOfTab(s.tabId) ||
       workspaceMgr?.isResident(s.sessionId) ||
       cronRunner?.holdsOpenRunThatClosesItself(s.tabId) ||
@@ -867,10 +868,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  const restorableSleepers = [...sleepers].filter(
-    ([tabId]) => !connectorSetupHost?.isSetupTab(tabId)
-  )
-  openTabsFile.write(openTabsNow(live, restorableSleepers, active))
+  openTabsFile.write(openTabsNow(live, sleepers, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
