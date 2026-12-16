@@ -306,6 +306,13 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   - Antigravity: `Sign in with Google` runs the agent's own sign-in in a terminal tab,
     and each account keeps it in its own folder. A pasted Gemini API key is the same
     backup as Codex's.
+
+  With the mode off, sessions run a bare `claude` or `codex` on whatever login the
+  machine already has.
+- **Connectors** — outside services Koloft works with. Under "Code hosting (Git &
+  GitHub)":
+  - the GitHub switch: off stops the agents' GitHub commands and the pull request views
+    in the sidebar and the Workbench; git push and pull in a terminal keep working;
   - Git accounts: add one for GitHub or GitHub Enterprise (a one-time code and the
     server's sign-in page in your own browser, or a pasted token), GitLab.com, Bitbucket
     or Gitea / Forgejo / Codeberg (sign in on the site), your own GitLab or Azure DevOps
@@ -313,9 +320,6 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     without checking). Tokens live in the Keychain. Pick one per repository in its git
     panel's `Account` part; a folder with no pick keeps the machine's own git and gh
     setup.
-
-  With the mode off, sessions run a bare `claude` or `codex` on whatever login the
-  machine already has.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
