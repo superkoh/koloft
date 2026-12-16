@@ -19,8 +19,8 @@ export interface OwnersSettings {
 export function agentsWithTheirCatalogs(owners: OwnersSettings): AgentsMain {
   const catalogs: Record<AgentId, AgentCatalog> = {
     claude: claudeCatalog,
-    codex: codexCatalog(() => owners.codexConfig, noModelList),
-    agy: agyCatalog(() => owners.ownersGemini, isGitCheckoutAsync, noOneShotTarget)
+    codex: codexCatalog(() => owners.codexConfig, noModelList, noModelList),
+    agy: agyCatalog(() => owners.ownersGemini, isGitCheckoutAsync, noOneShotTarget, noOneShotTarget)
   }
   const agents = new AgentsMain()
   for (const [id, catalog] of Object.entries(catalogs) as [AgentId, AgentCatalog][])

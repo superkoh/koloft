@@ -4,41 +4,36 @@ import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shar
 import { basename } from '@shared/preview'
 import { BACKEND_LABEL, SESSION_BACKENDS, inWords, kindsOf } from '@shared/sessionBackend'
 import { INSTRUCTION_FILES, ofEachAgent } from '@core/agent/registry'
-import { isValidModelName } from '@shared/cronNames'
-import { effortsOfAPick, ownPickOf, tiersOf } from '@shared/sessionPicks'
-import { ownPickModels } from '@shared/sessionDefaults'
+import { ownPickOf } from '@shared/sessionPicks'
+import { pickedModelLabel } from '@shared/modelNames'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@core/ownerInstructions'
-import {
-  WORKSPACE_TEXT_MAX_BYTES,
-  roomForInstructionsBeside,
-  workspaceTextBytes
-} from '@plugins/sessions/shared/workspaceInstructions'
-import { modelValue } from '../modelPick'
+import { WORKSPACE_TEXT_MAX_BYTES } from '@plugins/sessions/shared/workspaceInstructions'
 import { useStore } from '../store'
-import { ModelAndThinking, OTHER_MODEL, effortLabel, useFieldFocus } from './ModelAndThinking'
+import { useModelChoices } from '../useModelChoices'
+import {
+  ModelAndThinking,
+  KOLOFT_DEFAULT_MODEL,
+  effortLabel,
+  useFieldFocus
+} from './ModelAndThinking'
 import { InstructionsChangeLines } from './InstructionsChange'
 import { WorkspaceConnectorsRows } from './WorkspaceConnectorsPicker'
 import '../cronJobs.css'
 
 interface PickFields {
   model: string
-  modelOther: string
   effort: CronEffort | ''
 }
 
-const NOT_SET: PickFields = { model: '', modelOther: '', effort: '' }
+const NOT_SET: PickFields = { model: '', effort: '' }
 
 const INTRO =
   'A session you start in this workspace yourself — the + button, ⌘N, ⌘P — starts on this model and thinking. Pick an agent to set its own.'
-const RULES_HINT =
-  "How an agent in this workspace picks the model and thinking for a session it starts with koloft session new. Left empty, agents sort the task as very simple, normal or very hard and use Koloft's own pick for each."
-const RULES_PLACEHOLDER = `Left empty, an agent sorts the task and uses Koloft's own pick:\n${SESSION_BACKENDS.map(tiersOf).join('\n')}`
 const FOLLOWED_HINT =
   "Sessions started in this workspace get the instructions for every workspace first, then this workspace's own. You write them in Settings ▸ Sessions."
 const LEFT_OUT_HINT =
   'Sessions started in this workspace, or in another copy of the same repository, do not get the instructions for every workspace.'
-const BAD_MODEL = 'A model name is letters, digits, dots, colons, dashes or underscores.'
 // CC§26 CODEX§17 AGY§32
 const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILES, 'or')} says otherwise, an agent may follow that file instead.`
 
@@ -46,21 +41,23 @@ const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILE
 const whenItCounts = (butler: string): string =>
   `Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. ${butler} does not get it.`
 
-const modelHint = (label: string): string => `Default = the model ${label} itself starts on.`
-const effortHint = (label: string): string =>
-  `How hard ${label} thinks before it answers. Same as usual = what ${label} itself uses.`
-
-function fieldsOf(backend: BackendId, pick: OwnPick | undefined): PickFields {
-  const model = pick?.model
-  const named = ownPickModels(backend).some((m) => m.id === model)
-  return {
-    model: !model ? '' : named ? model : OTHER_MODEL,
-    modelOther: model && !named ? model : '',
-    effort: pick?.effort ?? ''
-  }
+const modelHint = (backend: BackendId, koloft: OwnPick | undefined): string =>
+  koloft?.model
+    ? `Default = ${KOLOFT_DEFAULT_MODEL} (now ${pickedModelLabel(backend, koloft.model)}).`
+    : `Default = ${KOLOFT_DEFAULT_MODEL}, not set: the model ${BACKEND_LABEL[backend]} itself starts on.`
+const effortHint = (backend: BackendId, koloft: OwnPick | undefined): string => {
+  const label = BACKEND_LABEL[backend]
+  return `How hard ${label} thinks before it answers. Same as usual = ${
+    koloft?.effort
+      ? `${KOLOFT_DEFAULT_MODEL} (now ${effortLabel(koloft.effort)})`
+      : `${KOLOFT_DEFAULT_MODEL}, not set: what ${label} itself uses`
+  }.`
 }
 
-const modelOf = (f: PickFields): string | undefined => modelValue(f) || undefined
+const fieldsOf = (pick: OwnPick | undefined): PickFields => ({
+  model: pick?.model ?? '',
+  effort: pick?.effort ?? ''
+})
 
 export function SessionDefaultsDialog({
   wsPath,
@@ -70,18 +67,16 @@ export function SessionDefaultsDialog({
   onClose: () => void
 }): JSX.Element {
   const enabled = useStore((s) => s.settings.sessionMethods.enabled)
+  const koloftPicks = useStore((s) => s.settings.koloftPicks)
   const backends = SESSION_BACKENDS.filter((b) => enabled[b])
-  const [familyEfforts, setFamilyEfforts] = useState<Partial<
-    Record<BackendId, Record<string, CronEffort[]>>
-  > | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
   const [picks, setPicks] = useState<Record<BackendId, PickFields>>(() =>
     ofEachAgent(() => NOT_SET)
   )
-  const [rules, setRules] = useState('')
   const [instructions, setInstructions] = useState('')
   const [leavesOut, setLeavesOut] = useState(false)
-  const [saved, setSaved] = useState({ rules: '', instructions: '' })
+  const [savedInstructions, setSavedInstructions] = useState('')
   const [changed, setChanged] = useState<{ before: string; after: string } | null>(null)
   const changedView = useRef<HTMLDivElement>(null)
   useEffect(() => changedView.current?.scrollIntoView({ block: 'nearest' }), [changed])
@@ -95,13 +90,12 @@ export function SessionDefaultsDialog({
       (r) => {
         if (!live) return
         if (!r.ok) return setError(r.error)
-        setPicks(ofEachAgent((b) => fieldsOf(b, r.defaults.picks[b])))
+        setPicks(ofEachAgent((b) => fieldsOf(r.defaults.picks[b])))
         const text = textInUse(r.defaults.instructions)
-        setRules(r.defaults.rules ?? '')
         setInstructions(text)
         setLeavesOut(!!r.defaults.leavesOutEveryWorkspace)
-        setSaved({ rules: r.defaults.rules ?? '', instructions: text })
-        setFamilyEfforts(r.familyEfforts)
+        setSavedInstructions(text)
+        setLoaded(true)
       },
       (e: unknown) => live && setError(String(e))
     )
@@ -121,48 +115,40 @@ export function SessionDefaultsDialog({
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const effortsOf = (b: BackendId, m: string | undefined): readonly CronEffort[] =>
-    effortsOfAPick(familyEfforts, b, m)
-  const pickOf = (b: BackendId): OwnPick | undefined => {
-    const m = modelOf(picks[b])
-    const e = picks[b].effort
-    const typed = picks[b].model === OTHER_MODEL
-    return ownPickOf(m, e && (typed || effortsOf(b, m).includes(e)) ? e : undefined)
-  }
+  const choices = useModelChoices(shown)
+  const pickOf = (b: BackendId): OwnPick | undefined =>
+    ownPickOf(picks[b].model || undefined, picks[b].effort || undefined)
   const picked = backends.map((b) => ({ b, pick: pickOf(b) }))
 
   const fields = picks[shown]
-  const label = BACKEND_LABEL[shown]
   const patch = (p: Partial<PickFields>): void =>
     setPicks((all) => ({ ...all, [shown]: { ...all[shown], ...p } }))
+  const pickModel = (model: string): void => {
+    const effort = fields.effort
+    patch({ model, effort: effort && choices.effortsOf(model).includes(effort) ? effort : '' })
+  }
 
-  const badModel = backends.find((b) => {
-    const f = picks[b]
-    return f.model === OTHER_MODEL && !isValidModelName(f.modelOther.trim())
-  })
-
-  const left =
-    WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules.trim(), cleanInstructions(instructions))
-  const tooLong =
-    instructionsBytes(cleanInstructions(instructions)) >
-    roomForInstructionsBeside(rules.trim(), saved)
+  const left = WORKSPACE_TEXT_MAX_BYTES - instructionsBytes(cleanInstructions(instructions))
 
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {
       if (!pick) return []
-      const name = ownPickModels(b).find((m) => m.id === pick.model)?.label ?? pick.model
       return [
-        [BACKEND_LABEL[b], name, pick.effort && effortLabel(pick.effort)]
+        [
+          BACKEND_LABEL[b],
+          pick.model && pickedModelLabel(b, pick.model),
+          pick.effort && effortLabel(pick.effort)
+        ]
           .filter(Boolean)
           .join(' · ')
       ]
     })
     const unset = picked.filter(({ pick }) => !pick).map(({ b }) => b)
-    if (!set.length) return 'Set now: nothing. Every agent starts as it does today.'
+    if (!set.length) return `Set now: nothing. Every agent starts on its ${KOLOFT_DEFAULT_MODEL}.`
     const rest =
       unset.length === 0
         ? ''
-        : ` ${kindsOf(unset, 'and')} ${unset.length === 1 ? 'starts as it does' : 'start as they do'} today.`
+        : ` ${kindsOf(unset, 'and')} ${unset.length === 1 ? 'starts on its' : 'start on their'} ${KOLOFT_DEFAULT_MODEL}.`
     return `Set now: ${set.join('; ')}.${rest}`
   }
 
@@ -174,9 +160,8 @@ export function SessionDefaultsDialog({
           return pick ? [[b, pick]] : []
         })
       ),
-      ...(rules.trim() && { rules: rules.trim() }),
       instructions,
-      instructionsOpened: saved.instructions,
+      instructionsOpened: savedInstructions,
       ...(leavesOut && { leavesOutEveryWorkspace: true })
     }
     setChanged(null)
@@ -185,8 +170,8 @@ export function SessionDefaultsDialog({
     setError(r.error ?? 'Koloft could not save these.')
     const { inUse } = r
     if (inUse === undefined) return
-    setChanged({ before: saved.instructions, after: inUse })
-    setSaved((s) => ({ ...s, instructions: inUse }))
+    setChanged({ before: savedInstructions, after: inUse })
+    setSavedInstructions(inUse)
   }
 
   return (
@@ -205,7 +190,7 @@ export function SessionDefaultsDialog({
         </div>
         <div className="modal-body">
           {error && !changed && <p className="field-hint bad">{error}</p>}
-          {familyEfforts && (
+          {loaded && (
             <div className="fgrid">
               <span className="flabel">When you start one</span>
               <div className="fcol">
@@ -227,39 +212,17 @@ export function SessionDefaultsDialog({
               </div>
 
               <ModelAndThinking
-                models={ownPickModels(shown)}
+                choices={choices}
                 model={fields.model}
-                modelOther={fields.modelOther}
                 unsetModel="Default"
-                onModel={(m) => patch({ model: m })}
-                onModelOther={(modelOther) => patch({ modelOther })}
-                otherInput={{ className: inputCls('modelOther'), ...focusProps('modelOther') }}
-                modelHint={modelHint(label)}
-                modelError={badModel === shown ? BAD_MODEL : undefined}
-                efforts={effortsOf(shown, modelOf(fields))}
-                effort={pickOf(shown)?.effort ?? ''}
+                onModel={pickModel}
+                modelHint={modelHint(shown, koloftPicks[shown])}
+                efforts={choices.effortsOf(fields.model || undefined)}
+                effort={fields.effort}
                 unsetEffort="Same as usual"
                 onEffort={(e) => patch({ effort: e })}
-                effortHint={effortHint(label)}
+                effortHint={effortHint(shown, koloftPicks[shown])}
               />
-
-              <span className="flabel">When an agent starts one</span>
-              <div className="fcol">
-                <div className={inputCls('rules')}>
-                  <textarea
-                    className="cb-field task"
-                    aria-label="How agents pick"
-                    rows={6}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder={RULES_PLACEHOLDER}
-                    value={rules}
-                    onChange={(e) => setRules(e.target.value)}
-                    {...focusProps('rules')}
-                  />
-                </div>
-                <p className="field-hint">{RULES_HINT}</p>
-              </div>
 
               <span className="flabel">Instructions for every workspace</span>
               <div className="fcol">
@@ -316,7 +279,7 @@ export function SessionDefaultsDialog({
           </button>
           <button
             className="btn-primary"
-            disabled={!familyEfforts || !!badModel || tooLong}
+            disabled={!loaded || left < 0}
             onClick={() => void save()}
           >
             Save

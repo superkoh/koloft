@@ -293,7 +293,6 @@ async function bench(scene: Scene): Promise<Bench> {
         { id: 'codex', available: true },
         { id: 'agy', available: true }
       ],
-      projectRules: async () => undefined,
       pickFacts: async () => ({
         standInForTheStrongestModel: null,
         listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]

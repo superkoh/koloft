@@ -199,7 +199,6 @@ export interface ClaudeBackendDeps {
   error(message: string): void
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
-  projectRules?(workspace: string): Promise<string | undefined>
   workspaceInstructions?(workspace: string): Promise<string[]>
   showsDialogsClosing(tabId: string): boolean
 }
@@ -1508,7 +1507,6 @@ export class ClaudeBackend implements SessionBackend {
     const launch: ClaudeLaunch = {
       ...spec,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
-      projectRules: await this.d.projectRules?.(spec.root),
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
     }
     const plan = onMachine
