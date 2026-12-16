@@ -1,10 +1,5 @@
-interface StarterTab {
-  sessionId: string
-  tabId: string
-}
-
 interface Reports {
-  starter: StarterTab
+  starter: string
   sent: number
   taken: number
 }
@@ -12,42 +7,35 @@ interface Reports {
 export class ReportsToStarters {
   private byHelperTab = new Map<string, Reports>()
 
-  sent(helperTab: string, starter: StarterTab): void {
+  sent(helperTab: string, starter: string): void {
     this.of(helperTab, starter).sent++
   }
 
-  taken(helperTab: string, starter: StarterTab, helperIsMidTurn: boolean): void {
+  taken(helperTab: string, starter: string, helperIsMidTurn: boolean): void {
     const r = this.byHelperTab.get(helperTab)
-    const awaited = r?.starter.sessionId === starter.sessionId && r.taken < r.sent
+    const awaited = r?.starter === starter && r.taken < r.sent
     if (awaited || helperIsMidTurn) this.of(helperTab, starter).taken++
   }
 
-  tabOfAStarterThatTookThemAll(helperTab: string, starterSessionId: string): string | undefined {
+  starterTookThemAll(helperTab: string, starter: string): boolean {
     const r = this.byHelperTab.get(helperTab)
-    return r?.starter.sessionId === starterSessionId && r.taken >= r.sent
-      ? r.starter.tabId
-      : undefined
+    return r?.starter === starter && r.taken >= r.sent
   }
 
   moved(oldTab: string, newTab: string): void {
-    const at = (tab: string): string => (tab === oldTab ? newTab : tab)
-    for (const [helperTab, r] of [...this.byHelperTab]) {
-      this.byHelperTab.delete(helperTab)
-      this.byHelperTab.set(at(helperTab), {
-        ...r,
-        starter: { ...r.starter, tabId: at(r.starter.tabId) }
-      })
-    }
+    const r = this.byHelperTab.get(oldTab)
+    if (!r) return
+    this.byHelperTab.delete(oldTab)
+    this.byHelperTab.set(newTab, r)
   }
 
   forget(helperTab: string): void {
     this.byHelperTab.delete(helperTab)
   }
 
-  private of(helperTab: string, starter: StarterTab): Reports {
+  private of(helperTab: string, starter: string): Reports {
     const r = this.byHelperTab.get(helperTab)
-    const kept = r?.starter.sessionId === starter.sessionId ? r : { starter, sent: 0, taken: 0 }
-    kept.starter = starter
+    const kept = r?.starter === starter ? r : { starter, sent: 0, taken: 0 }
     this.byHelperTab.set(helperTab, kept)
     return kept
   }

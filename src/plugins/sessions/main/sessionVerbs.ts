@@ -389,7 +389,6 @@ export interface SessionVerbDeps extends Pick<
   workspaceOf(tabId: string): string | undefined
   allSessions(): SessionInfo[]
   tabOpen(tabId: string): boolean
-  tabAsleep(tabId: string): boolean
   pinnedWorkspaces(): PinnedWorkspace[]
   peerNames(): PeerNameOf
   turnedOff(backend: BackendId): string | null
@@ -1095,7 +1094,6 @@ export function sessionVerb(
   }
   const noteMessagedBy = (tab: string, from: string): void => {
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
-    replyHandedToItsStarter.delete(tab)
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
   const tookAMessage = (tab: string, from: string): void => {
@@ -1106,7 +1104,7 @@ export function sessionVerb(
     if (sender && receiver && d.startedSessions.startersOf(sender).includes(receiver.sessionId))
       reportsToStarters.taken(
         sender.tabId,
-        { sessionId: receiver.sessionId, tabId: tab },
+        receiver.sessionId,
         sender.status === 'working' || sender.status === 'approval'
       )
   }
@@ -1137,7 +1135,7 @@ export function sessionVerb(
     const sender = d.allSessions().find((s) => s.alive && s.sessionId === fromSessionId)
     const starter = sender && openStarterOf(sender.tabId)
     if (sender && starter?.tabId === toTab) {
-      reportsToStarters.sent(sender.tabId, starter)
+      reportsToStarters.sent(sender.tabId, starter.sessionId)
       starterTurns.reportedToItsStarter(sender.tabId)
       reportedToStarter(sender.tabId)
     }
@@ -1375,15 +1373,11 @@ export function sessionVerb(
       ? starters.find((id) => repliesOwed.owesSession(tabId, id))
       : undefined
     const reportReached =
-      owedStarter &&
-      (owedStarter === starter?.sessionId
-        ? starter.tabId
-        : reportsToStarters.tabOfAStarterThatTookThemAll(tabId, owedStarter))
+      owedStarter !== undefined &&
+      (owedStarter === starter?.sessionId ||
+        reportsToStarters.starterTookThemAll(tabId, owedStarter))
     if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
-    if (reportReached) {
-      repliesOwed.forgetSession(tabId)
-      replyHandedToItsStarter.set(tabId, reportReached)
-    }
+    if (reportReached) repliesOwed.forgetSession(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
     const starterBody = lastReply ?? turn.reply
     const starterFailedReply =
@@ -1418,13 +1412,8 @@ export function sessionVerb(
     )
   }
 
-  const itsReplyWentToAnAsleepStarter = (tabId: string): boolean => {
-    const starterTab = replyHandedToItsStarter.get(tabId)
-    return starterTab !== undefined && d.tabAsleep(starterTab)
-  }
   const turnIsItsStarters = (tabId: string): boolean =>
-    starterTurns.isForItsStarter(tabId) &&
-    (!!openStarterOf(tabId) || itsReplyWentToAnAsleepStarter(tabId))
+    starterTurns.isForItsStarter(tabId) && !!openStarterOf(tabId)
 
   const deliverOrReport = (
     from: Pick<AgentCaller, 'tabId' | 'session'>,
