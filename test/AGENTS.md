@@ -410,8 +410,8 @@ first of these that can do it; only a step none of them can do goes to the owner
    a 0600 file in the sandbox's home, is never printed, and goes with `stop`. Local
    Claude tabs run there; local Codex tabs only when `start`'s `codex` says `lent:` (a
    Codex login is lent only while sharing it cannot sign the installed Koloft out,
-   CODEX§15); a remote Claude tab with `--remote`; no remote Codex tab: `start` puts no
-   Codex on the lab machine, though it reaches OpenAI (CODEX§16; E-SSH-24, E-SSH-25).
+   CODEX§15); a remote Claude tab with `--remote`; a remote Codex tab there is not
+   probed yet (the lab machine reaches OpenAI, CODEX§16; E-SSH-24, E-SSH-25).
    `--discord` puts it on the real Discord as the dev
    build's test bot, so the owner's only step is a press on the phone. Drive it with
    `npm run handtest -- drive <home> <script.ts>`: the script, kept in your scratch folder,
