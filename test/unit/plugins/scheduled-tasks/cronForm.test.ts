@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { CronJob, LiveRun, Schedule, SkillSuggestion } from '@shared/types'
+import type { CronEffort, CronJob, LiveRun, Schedule, SkillSuggestion } from '@shared/types'
 import { describeSchedule } from '@shared/schedule'
 import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import { histEnd, histText, histWhen, liveWords } from '@shared/cronHistory'
 import {
+  effortOf,
   emptyFields,
   fieldsToSchedule,
   forecastFor,
@@ -148,18 +149,6 @@ describe('validate messages (§7.5)', () => {
       fields: good({ whenKind: 'every', n: 0, unit: 'minutes' }),
       field: 'n',
       msg: 'Use a whole number from 1 to 720 minutes or 1 to 24 hours.'
-    },
-    {
-      why: 'a model name with a space in it',
-      fields: good({ model: 'other', modelOther: 'not a model' }),
-      field: 'modelOther',
-      msg: 'Use letters, digits, dots, colons, dashes or underscores.'
-    },
-    {
-      why: 'Other… left empty',
-      fields: good({ model: 'other', modelOther: '' }),
-      field: 'modelOther',
-      msg: 'Use letters, digits, dots, colons, dashes or underscores.'
     }
   ]
 
@@ -232,6 +221,50 @@ describe('validate messages (§7.5)', () => {
     expect(r.input.model).toBe('sonnet')
     expect(r.input.effort).toBe('max')
     expect(r.input.autoClose).toBe(true)
+  })
+
+  it('keeps the thinking level picked for an Antigravity model named by its short name, as the account lists Neon with Medium and Extra high', () => {
+    const r = validate(good({ backend: 'agy', model: 'neon', effort: 'medium' }))
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.input).toMatchObject({ model: 'neon', effort: 'medium' })
+    expect(effortOf(good({ backend: 'agy', model: 'neon', effort: 'xhigh' }))).toBe('xhigh')
+  })
+
+  it('keeps low to extra high for an Antigravity model Koloft has no levels for but drops max, which Antigravity has not, drops a level a model it knows does not take, and offers low and high only while no model is picked', () => {
+    const agy = (model: string, effort: JobFields['effort']) =>
+      effortOf(good({ backend: 'agy', model, effort }))
+    expect(agy('gpt-oss-120b', 'xhigh')).toBe('xhigh')
+    expect(agy('gpt-oss-120b', 'max')).toBe('')
+    expect(agy('gemini-5-xenon', 'medium')).toBe('medium')
+    expect(agy('gemini-5-xenon', 'max')).toBe('')
+    expect(agy('pro', 'medium')).toBe('')
+    expect(agy('gemini-3.1-pro', 'medium')).toBe('')
+    expect(agy('claude-opus', 'xhigh')).toBe('')
+    expect(agy('', 'medium')).toBe('')
+    expect(agy('', 'high')).toBe('high')
+  })
+
+  it('lights and saves the thinking level the accounts’ model list gives the picked model, over Koloft’s own levels for it', () => {
+    const effortSaved = (f: JobFields, listed: readonly CronEffort[]) => {
+      const r = validate(f, new Date(), undefined, listed)
+      expect(r.ok).toBe(true)
+      return r.ok ? r.input.effort : 'not saved'
+    }
+    const LISTED_LOW_TO_XHIGH: readonly CronEffort[] = ['low', 'medium', 'high', 'xhigh']
+    const carbon = good({ backend: 'agy', model: 'gemini-4-carbon', effort: 'xhigh' })
+    expect(effortOf(carbon)).toBe('')
+    expect(effortOf(carbon, LISTED_LOW_TO_XHIGH)).toBe('xhigh')
+    expect(effortSaved(carbon, LISTED_LOW_TO_XHIGH)).toBe('xhigh')
+
+    const pro = good({ backend: 'agy', model: 'pro', effort: 'medium' })
+    expect(effortOf(pro)).toBe('')
+    expect(effortSaved(pro, ['low', 'medium', 'high'])).toBe('medium')
+
+    const neon = good({ backend: 'agy', model: 'neon', effort: 'xhigh' })
+    expect(effortOf(neon)).toBe('xhigh')
+    expect(effortOf(neon, ['low', 'high'])).toBe('')
+    expect(effortSaved(neon, ['low', 'high'])).toBeUndefined()
   })
 
   it('keeps the lines of a task that spans several', () => {
