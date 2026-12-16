@@ -22,6 +22,7 @@ import {
   installAgy,
   installCodex,
   ownersGemini,
+  readsTheModelList,
   seedClaudeTrust,
   seedSettings,
   trustInAgy,
@@ -2267,7 +2268,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     trustInAgy(env, env.workspaces.a)
   }
   const agyTabLaunches = (env: E2EEnv): { pid: number; argv: string[] }[] =>
-    agyCalls(env).filter((c) => !c.argv.includes('-p') && !c.argv.includes('--version'))
+    agyCalls(env).filter(
+      (c) => !c.argv.includes('-p') && !c.argv.includes('--version') && !readsTheModelList(c)
+    )
   type AgentLaunch = { pid: number; argv: string[] }
   const STORED_AGENTS: {
     agent: NonNullable<JobSpec['agent']>
