@@ -3,13 +3,13 @@ import { CRON_EFFORTS, isCronEffort, type BackendId, type CronEffort, type OwnPi
 import { BACKEND_LABEL, SESSION_BACKENDS } from './sessionBackend'
 import { namedModel } from './cronModels'
 import { isValidModelName } from './cronNames'
-import type { ListedModel } from './modelNames'
+import { shortModelName, type ListedModel } from './modelNames'
 import { isRecord } from './workbenchState'
 
 export type { ListedModel }
 
 const familyNamesOf = (backend: BackendId): string[] =>
-  agentManifest(backend).namedModels.map((m) => m.id.split('-').pop()!)
+  agentManifest(backend).namedModels.map((m) => shortModelName(backend, m.id))
 
 const namesAModelOf = (backend: BackendId, model: string): boolean =>
   !!namedModel(backend, model) || familyNamesOf(backend).includes(model)

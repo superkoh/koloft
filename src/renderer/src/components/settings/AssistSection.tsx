@@ -1,7 +1,13 @@
+import { effortLabel } from '@shared/efforts'
 import { useState, type JSX } from 'react'
 import { plugin as butler } from '@plugins/butler/plugin'
 import { butlerDoes } from '@plugins/butler/shared/names'
-import { butlerBackend, butlerPickOn, withButlerPick } from '@shared/assistPicks'
+import {
+  butlerBackend,
+  butlerBackendOnItsOwn,
+  butlerOwnPick,
+  withButlerPick
+} from '@shared/assistPicks'
 import { pickedModelLabel } from '@shared/modelNames'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { PLUGINS_PANE_NAME } from '@shared/settingsPanes'
@@ -12,7 +18,6 @@ import { useOwnerReach } from '../../pluginUi'
 import { useStore } from '../../store'
 import type { AssistSetupState } from '../../useAssistSetup'
 import {
-  effortLabel,
   KOLOFT_DEFAULT_MODEL,
   ModelAndThinking,
   modelNoAccountHas,
@@ -71,15 +76,14 @@ export function ButlerAssistRow({
   does: string
   setup: AssistSetupState
 }): JSX.Element {
-  const pick = useStore((s) => s.settings.assist.butler)
   const backend = useStore((s) => butlerBackend(assistInputs(s)))
-  const onItsOwn = useStore((s) => butlerBackend({ ...assistInputs(s), assist: {} }))
+  const own = useStore((s) => butlerOwnPick(assistInputs(s)))
+  const onItsOwn = useStore((s) => butlerBackendOnItsOwn(assistInputs(s)))
   const koloftPicks = useStore((s) => s.settings.koloftPicks)
   const update = useSettingsUpdate()
   const choice = useAgentChoice(setup)
   const [open, setOpen] = useState(false)
   const choices = useModelChoices(backend)
-  const own = pick?.backend === backend ? pick : undefined
 
   const save = (next: Omit<AssistPick, 'backend'>, on = backend): void => {
     const nothingOfItsOwn = on === onItsOwn && !next.model && !next.effort
@@ -156,7 +160,7 @@ export function ButlerAssistRow({
 
 export function AssistSection(): JSX.Element {
   const name = useStore((s) => s.settings.butler.name)
-  const own = useStore((s) => butlerPickOn(butlerBackend(assistInputs(s)), s.settings))
+  const own = useStore((s) => butlerOwnPick(assistInputs(s)))
   const ownerReach = useOwnerReach()
   const go = useSettingsGo()
   const summary = butlerSummary(own)

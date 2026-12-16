@@ -92,7 +92,6 @@ export const claudeOneShot: AgentOneShot = {
   argv: (job, launch) => CLAUDE_ONE_SHOT(job.system, launch),
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
-  // CC§9
   stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 

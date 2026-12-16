@@ -8,6 +8,7 @@ import {
   withoutItsEffort,
   type ListedModel
 } from './modelNames'
+import { effortsFor } from './cronModels'
 import { listsModels, ownPickOf } from './sessionPicks'
 import type { BackendId, CronEffort, ModelOnAccounts, OwnPick } from './types'
 
@@ -45,13 +46,11 @@ function onTheList(
 const newer = (a: ListedModel, b: ListedModel): ListedModel => (isNewer(b.id, a.id) ? b : a)
 
 // AGY§21
-function effortItNames(
-  wanted: string,
-  found: readonly { model: ListedModel }[]
-): CronEffort | undefined {
-  const base = withoutItsEffort(wanted)
-  if (base === wanted || found.some(({ model }) => model.id === wanted)) return undefined
-  return wanted.slice(base.length + 1) as CronEffort
+export function withTheEffortItsModelNames(pick: OwnPick | undefined): OwnPick | undefined {
+  const model = pick?.model
+  if (!model || pick.effort) return pick
+  const base = withoutItsEffort(model)
+  return base === model ? pick : { ...pick, effort: model.slice(base.length + 1) as CronEffort }
 }
 
 export function checkModel(
@@ -60,11 +59,17 @@ export function checkModel(
   lists: readonly ListOfAnAccount[],
   namedAsIs = false
 ): ModelCheck {
-  const asIs = (model: string | undefined, onAccounts: ModelOnAccounts = {}): ModelCheck => ({
-    ok: true,
-    pick: ownPickOf(model, asked.effort) ?? {},
-    onAccounts
-  })
+  asked = withTheEffortItsModelNames(asked) ?? asked
+  const labelOf = (model: string): string =>
+    modelLabel(pickedModelName(backend, withoutItsEffort(model)))
+  const asIs = (model: string | undefined, onAccounts: ModelOnAccounts = {}): ModelCheck =>
+    model && asked.effort && !effortsFor(backend, model).includes(asked.effort)
+      ? {
+          ok: false,
+          why: 'no account takes the effort',
+          label: labelOf(model)
+        }
+      : { ok: true, pick: ownPickOf(model, asked.effort) ?? {}, onAccounts }
   const wanted = asked.model
   if (!wanted) return asIs(undefined)
   if (!listsModels(backend)) return asIs(namedAsIs ? wanted : pickedModelName(backend, wanted))
@@ -75,19 +80,22 @@ export function checkModel(
     model: listed?.length ? (onTheList(backend, wanted, listed, exactOnly) ?? null) : undefined
   }))
   const has = found.flatMap(({ account, model }) => (model ? [{ account, model }] : []))
-  const label = modelLabel(pickedModelName(backend, withoutItsEffort(wanted)))
-  if (has.length) {
-    const effort = asked.effort ?? effortItNames(wanted, has)
-    const takes = effort ? has.filter(({ model }) => model.efforts.includes(effort)) : has
-    if (!takes.length) return { ok: false, why: 'no account takes the effort', label }
+  const unread = found.filter(({ model }) => model === undefined)
+  const label = labelOf(wanted)
+  const effort = asked.effort
+  const takes = effort ? has.filter(({ model }) => model.efforts.includes(effort)) : has
+  if (takes.length)
     return {
       ok: true,
       pick: ownPickOf(takes.map((h) => h.model).reduce(newer).id, effort) ?? {},
       onAccounts: Object.fromEntries(takes.map(({ account, model }) => [account, model.id]))
     }
-  }
-  const unread = found.filter(({ model }) => model === undefined)
-  if (!unread.length) return { ok: false, why: 'no account has it', label }
+  if (!unread.length)
+    return {
+      ok: false,
+      why: has.length ? 'no account takes the effort' : 'no account has it',
+      label
+    }
   if (!namesOneVersion(wanted)) return { ok: false, why: 'lists not read', label }
   return asIs(wanted, Object.fromEntries(unread.map(({ account }) => [account, wanted])))
 }

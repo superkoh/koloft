@@ -42,7 +42,6 @@ export const agyOneShot: AgentOneShot = {
   argv: (job, launch) => AGY_ONE_SHOT(withSystemFirst(job), launch),
   stdin: () => '',
   answerFrom: agyResponse,
-  // AGY§21
   stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 

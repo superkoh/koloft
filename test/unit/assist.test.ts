@@ -382,7 +382,7 @@ describe('Koloft Assist', () => {
   })
 
   describe('a Codex one-shot that is late', () => {
-    const LIMIT_MS = 1000
+    const LIMIT_MS = 1500
 
     function codexThatAnswersOnTry(answers: string[]): { bin: string; tries: () => number } {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-late-'))
@@ -443,18 +443,43 @@ describe('Koloft Assist', () => {
       expect(codex.tries()).toBe(1)
     })
 
-    // CODEX§15
-    it('gets no second try when an agent before it already used part of the job’s time', async () => {
-      const ROOMY_LIMIT_MS = 2500
-      const codex = codexThatAnswersOnTry([
-        'exec sleep 30',
-        `echo '${codexAnswers('From the second try')}'`
-      ])
-      const claudeChecksSlowly: AssistDeps['modelFor'] = () =>
-        new Promise((done) => setTimeout(() => done(null), 2200))
-      const reply = await (await lateAssist(codex.bin, ROOMY_LIMIT_MS, claudeChecksSlowly))(JOB)
-      expect(reply).toBeNull()
-      expect(codex.tries()).toBe(1)
-    }, 10_000)
+    describe('after an agent before it used part of the job’s time', () => {
+      const ROOMY_LIMIT_MS = 3000
+      const JOB_ENDS_BY_MS = 2 * ROOMY_LIMIT_MS
+      const SLACK_MS = 1000
+      const claudeChecksFor =
+        (ms: number): AssistDeps['modelFor'] =>
+        () =>
+          new Promise((done) => setTimeout(() => done(null), ms))
+
+      async function timedLateRun(
+        claudeMs: number
+      ): Promise<{ reply: string | null; tries: number; tookMs: number }> {
+        const codex = codexThatAnswersOnTry([
+          'exec sleep 30',
+          `echo '${codexAnswers('From the second try')}'`
+        ])
+        const assist = await lateAssist(codex.bin, ROOMY_LIMIT_MS, claudeChecksFor(claudeMs))
+        const started = Date.now()
+        const reply = await assist(JOB)
+        return { reply, tries: codex.tries(), tookMs: Date.now() - started }
+      }
+
+      // CODEX§15
+      it('still gets its second try while more than one run’s time limit is left, and ends by the job’s deadline', async () => {
+        const run = await timedLateRun(0.3 * ROOMY_LIMIT_MS)
+        expect(run.reply?.trim()).toBe('From the second try')
+        expect(run.tries).toBe(2)
+        expect(run.tookMs).toBeLessThan(JOB_ENDS_BY_MS + SLACK_MS)
+      }, 15_000)
+
+      // CODEX§15
+      it('gets no second try once less than one run’s time limit is left, and still ends by the job’s deadline', async () => {
+        const run = await timedLateRun(1.15 * ROOMY_LIMIT_MS)
+        expect(run.reply).toBeNull()
+        expect(run.tries).toBe(1)
+        expect(run.tookMs).toBeLessThan(JOB_ENDS_BY_MS + SLACK_MS)
+      }, 15_000)
+    })
   })
 })

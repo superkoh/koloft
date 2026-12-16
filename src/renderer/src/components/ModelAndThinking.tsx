@@ -5,8 +5,6 @@ import { effortLabel } from '@shared/efforts'
 import { modelLabel, pickedModelLabel, pickedModelName, withoutItsEffort } from '@shared/modelNames'
 import type { PickerModels } from '../useModelChoices'
 
-export { effortLabel }
-
 export const ownModelHint = (label: string): string =>
   `Default = the model ${label} itself starts on.`
 export const ownEffortHint = (label: string): string =>

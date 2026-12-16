@@ -1,5 +1,4 @@
 import {
-  isCronEffort,
   type AccountMeta,
   type AssistPick,
   type AssistSetting,
@@ -7,7 +6,7 @@ import {
   type SessionMethods
 } from './types'
 import { ACCOUNT_KINDS_OF, usableAccounts } from './accountUsage'
-import { isValidModelName } from './cronNames'
+import { cleanOwnPick } from './sessionPicks'
 import { backendIdOf, SESSION_BACKENDS } from './sessionBackend'
 import { isRecord } from './workbenchState'
 
@@ -47,10 +46,13 @@ function sortedByAccountAge(s: Pick<AssistInputs, 'accounts' | 'sessionMethods'>
   )
 }
 
+export const butlerBackendOnItsOwn = (s: Omit<AssistInputs, 'assist'>): BackendId =>
+  backendsByAccountAge(s)[0] ?? s.sessionMethods.defaultBackend
+
 export function butlerBackend(s: AssistInputs): BackendId {
   const own = s.assist.butler?.backend
   if (own) return s.sessionMethods.enabled[own] ? own : s.sessionMethods.defaultBackend
-  return backendsByAccountAge(s)[0] ?? s.sessionMethods.defaultBackend
+  return butlerBackendOnItsOwn(s)
 }
 
 export function butlerBackends(s: AssistInputs): BackendId[] {
@@ -65,6 +67,9 @@ export function butlerPickOn(
   return own?.backend === backend ? own : undefined
 }
 
+export const butlerOwnPick = (s: AssistInputs): AssistPick | undefined =>
+  butlerPickOn(butlerBackend(s), s)
+
 export function withButlerPick(pick: AssistPick | undefined): AssistSetting {
   const butler = cleanPick(pick)
   return butler ? { butler } : {}
@@ -73,11 +78,7 @@ export function withButlerPick(pick: AssistPick | undefined): AssistSetting {
 function cleanPick(raw: unknown): AssistPick | undefined {
   if (!isRecord(raw)) return undefined
   const on = backendIdOf(raw.backend)
-  if (!on) return undefined
-  const pick: AssistPick = { backend: on }
-  if (typeof raw.model === 'string' && isValidModelName(raw.model)) pick.model = raw.model
-  if (isCronEffort(raw.effort)) pick.effort = raw.effort
-  return pick
+  return on ? { backend: on, ...cleanOwnPick(raw) } : undefined
 }
 
 export function sanitizeAssist(raw: unknown): AssistSetting {

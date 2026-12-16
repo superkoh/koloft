@@ -17,7 +17,6 @@ import {
   type AccountKindId,
   type AgentId
 } from './registry'
-import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
 

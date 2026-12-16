@@ -17,7 +17,8 @@ import {
   type WorktreeInfo
 } from '@shared/types'
 import { agentGuide } from '@shared/agentGuide'
-import { anotherAgentsModel } from '@shared/sessionPicks'
+import type { ModelFound } from '@shared/modelCheck'
+import { anotherAgentsModel, ownPickOf } from '@shared/sessionPicks'
 import {
   placedRows,
   resolveWorkspace,
@@ -117,8 +118,7 @@ export interface NewSessionArgs {
 export type PickedFrom =
   { at: 'workspace'; workspace: string } | { at: 'butler' } | { at: 'koloft' }
 
-export type SessionPick =
-  { ok: true; pick: OwnPick; onAccounts: ModelOnAccounts } | { ok: false; why: string }
+export type SessionPick = ModelFound | { ok: false; why: string }
 
 type PickedArgs = NewSessionArgs & { modelOnAccounts?: ModelOnAccounts }
 
@@ -495,13 +495,7 @@ async function pickedArgs(
   from: PickedFrom
 ): Promise<Parsed<PickedArgs>> {
   if (d.turnedOff(backend)) return { ok: true, value: args }
-  const notItsModel = anotherAgentsModel(backend, args.model)
-  if (notItsModel) return fail(notItsModel)
-  const named: OwnPick = {
-    ...(args.model && { model: args.model }),
-    ...(args.effort && { effort: args.effort })
-  }
-  const picked = await d.pickFor(backend, named, from)
+  const picked = await d.pickFor(backend, ownPickOf(args.model, args.effort) ?? {}, from)
   if (!picked.ok) return fail(picked.why)
   return {
     ok: true,

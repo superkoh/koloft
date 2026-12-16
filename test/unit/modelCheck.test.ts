@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { checkModel, type ListOfAnAccount } from '../../src/shared/modelCheck'
+import {
+  checkModel,
+  withTheEffortItsModelNames,
+  type ListOfAnAccount
+} from '../../src/shared/modelCheck'
+import { pickByLayers } from '../../src/shared/sessionDefaults'
+import { effortsFor } from '../../src/shared/cronModels'
+import { CRON_EFFORTS } from '../../src/shared/efforts'
 import type { ListedModel } from '../../src/shared/modelNames'
-import type { CronEffort } from '../../src/shared/types'
+import type { CronEffort, OwnPick } from '../../src/shared/types'
 
 const LMH: CronEffort[] = ['low', 'medium', 'high']
 
@@ -137,6 +144,16 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
         })
     })
 
+    it('keeps the level its id names over a default level a later layer sets', () => {
+      const layers: OwnPick[] = [{ model: 'gemini-4-neon-high' }, { effort: 'low' }]
+      const asked = pickByLayers(layers.map(withTheEffortItsModelNames)) ?? {}
+      expect(checkModel('agy', asked, [on('google', model('gemini-4-neon'))], true)).toEqual({
+        ok: true,
+        pick: { model: 'gemini-4-neon', effort: 'high' },
+        onAccounts: { google: 'gemini-4-neon' }
+      })
+    })
+
     it('starts nothing when no account’s model takes that level', () => {
       expect(
         checkModel('agy', { model: 'gemini-4-hydrogen-xhigh' }, [
@@ -264,6 +281,49 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
       expect(
         checkModel('codex', { model: 'gpt-5.5' }, [on('a', model('gpt-6-luna')), unread('b')])
       ).toEqual({ ok: true, pick: { model: 'gpt-5.5' }, onAccounts: { b: 'gpt-5.5' } })
+    })
+
+    // AGY§21
+    it('starts nothing at a thinking level the agent’s own table says the named model does not take, though no read list says so', () => {
+      const notTaken = CRON_EFFORTS.find(
+        (e) => !effortsFor('agy', 'gemini-4-hydrogen').includes(e)
+      )!
+      const taken = effortsFor('agy', 'gemini-4-hydrogen')[0]
+      expect(notTaken).toBeDefined()
+      for (const lists of [[unread('google')], []])
+        expect(
+          checkModel('agy', { model: 'gemini-4-hydrogen', effort: notTaken }, lists, true),
+          JSON.stringify(lists)
+        ).toEqual({ ok: false, why: 'no account takes the effort', label: 'Hydrogen' })
+      expect(
+        checkModel('agy', { model: 'gemini-4-hydrogen', effort: taken }, [unread('google')], true)
+      ).toEqual({
+        ok: true,
+        pick: { model: 'gemini-4-hydrogen', effort: taken },
+        onAccounts: { google: 'gemini-4-hydrogen' }
+      })
+    })
+
+    it('starts a full id on the unread accounts alone when the accounts that list it do not take the thinking level asked', () => {
+      expect(
+        checkModel('codex', { model: 'gpt-6.1-sol', effort: 'xhigh' }, [
+          on('a', model('gpt-6.1-sol', ['low', 'high'])),
+          unread('b')
+        ])
+      ).toEqual({
+        ok: true,
+        pick: { model: 'gpt-6.1-sol', effort: 'xhigh' },
+        onAccounts: { b: 'gpt-6.1-sol' }
+      })
+    })
+
+    it('refuses a short name as lists not read, not as no account taking the level, when the accounts that list it do not take that level', () => {
+      expect(
+        checkModel('codex', { model: 'sol', effort: 'xhigh' }, [
+          on('a', model('gpt-6.1-sol', ['low', 'high'])),
+          unread('b')
+        ])
+      ).toEqual({ ok: false, why: 'lists not read', label: 'Sol' })
     })
   })
 })

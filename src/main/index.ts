@@ -49,8 +49,13 @@ import {
   turnedOffLine,
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
-import { listsModels, ownPickOf, type ListedModel } from '@shared/sessionPicks'
-import { checkModel, type ModelCheck, type ModelFound } from '@shared/modelCheck'
+import { listsModels, ownPickOf } from '@shared/sessionPicks'
+import {
+  checkModel,
+  withTheEffortItsModelNames,
+  type ModelCheck,
+  type ModelFound
+} from '@shared/modelCheck'
 import type { LaunchNotice, ModelSetting } from '@shared/pickAgain'
 import type { ModelAndEffort } from '@core/assistModels'
 import { effortLabel } from '@shared/efforts'
@@ -320,7 +325,7 @@ import {
 } from '@plugins/butler/api'
 import { pluginStateOf, switchesThatAct } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
-import type { AssistRowId, ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
+import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
 import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
@@ -1901,8 +1906,7 @@ const modelsOfTheAccounts = accountModels({
 async function modelCheckOn(
   backend: BackendId,
   asked: OwnPick,
-  lastReadWillDo = false,
-  namedAsIs = false
+  { lastReadWillDo = false, namedAsIs = false } = {}
 ): Promise<ModelCheck> {
   const lists =
     asked.model && listsModels(backend)
@@ -1924,46 +1928,38 @@ function cannotStart(
   backend: BackendId,
   check: Extract<ModelCheck, { ok: false }>,
   layers: readonly PickLayer[],
-  asked: OwnPick,
-  saidOf: string
+  asked: OwnPick
 ): LaunchNotice {
   const agent = BACKEND_LABEL[backend]
-  const said = (line: string): string =>
-    saidOf ? `${saidOf}: ${line.charAt(0).toLowerCase()}${line.slice(1)}` : line
   const gaveModel = layers.find((l) => l.pick?.model) ?? layers[0]!
   if (check.why === 'lists not read')
     return {
-      text: said(
-        `Couldn’t read the ${agent} accounts’ model lists, so Koloft can’t tell which ${check.label} to run`
-      ),
+      text: `Couldn’t read the ${agent} accounts’ model lists, so Koloft can’t tell which ${check.label} to run`,
       opens: { at: 'accounts' }
     }
   if (check.why === 'no account takes the effort') {
     const gaveEffort = layers.find((l) => l.pick?.effort) ?? gaveModel
     return {
-      text: said(
-        `No ${agent} account runs ${check.label} at ${effortLabel(asked.effort!)} thinking (model ${gaveModel.saidAs}; thinking ${gaveEffort.saidAs})`
-      ),
+      text: `No ${agent} account runs ${check.label} at ${effortLabel(asked.effort!)} thinking (model ${gaveModel.saidAs}; thinking ${gaveEffort.saidAs})`,
       opens: gaveEffort.from
     }
   }
   return {
-    text: said(`No ${agent} account has ${check.label} (${gaveModel.saidAs})`),
+    text: `No ${agent} account has ${check.label} (${gaveModel.saidAs})`,
     opens: gaveModel.from
   }
 }
 
 async function modelToLaunch(
   backend: BackendId,
-  layers: readonly PickLayer[],
-  saidOf = '',
-  lastReadWillDo = false
+  asIfSet: readonly PickLayer[]
 ): Promise<ModelToLaunch> {
+  const layers = asIfSet.map((l) => ({ ...l, pick: withTheEffortItsModelNames(l.pick) }))
   const asked = pickByLayers(layers.map((l) => l.pick)) ?? {}
   const namedAsIs = layers.find((l) => l.pick?.model)?.named === true
-  const checked = await modelCheckOn(backend, asked, lastReadWillDo, namedAsIs)
+  const checked = await modelCheckOn(backend, asked, { namedAsIs })
   if (checked.ok) return checked
-  return { ok: false, notice: cannotStart(backend, checked, layers, asked, saidOf) }
+  return { ok: false, notice: cannotStart(backend, checked, layers, asked) }
 }
 
 const koloftLayer = (backend: BackendId): PickLayer => ({
@@ -2012,7 +2008,7 @@ async function smallJobModel(
   backend: BackendId,
   table: ModelAndEffort
 ): Promise<ModelFound | null> {
-  const checked = await modelCheckOn(backend, table, true)
+  const checked = await modelCheckOn(backend, table, { lastReadWillDo: true })
   return checked.ok ? checked : null
 }
 

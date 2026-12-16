@@ -137,8 +137,7 @@ export function koloftAssist(deps: AssistDeps): Assist {
         )
       const leftMs = deadline - Date.now()
       const late =
-        agentManifest(backend).flags.aOneShotRunSometimesAnswersLate &&
-        leftMs >= ASSIST_ANSWERS_WITHIN_MS - WORTH_ANOTHER_RUN_MS
+        agentManifest(backend).flags.aOneShotRunSometimesAnswersLate && leftMs > ASSIST_TIMEOUT_MS
       const out = await (
         late
           ? withASecondTryWhenLate(run, job.signal, leftMs)

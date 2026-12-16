@@ -25,7 +25,7 @@ const PASTED_TOKEN = SESSION_BACKENDS.flatMap((agent) =>
 )[0]
 
 // CC§9 CODEX§15
-export const ASSIST_COST_LINE =
+const ASSIST_COST_LINE =
   'Each Assist job costs a little of that account’s plan or API balance: about a cent or less.'
 
 export const NO_AGENT_ON_THIS_MAC = `Koloft runs ${productList(SESSION_BACKENDS, 'or')}, and this Mac has none of them yet. Pick one to install: a terminal opens and runs its official installer. Nothing else to set up first.`

@@ -1,3 +1,4 @@
+import { effortLabel } from '@shared/efforts'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { IconClose } from '../icons'
 import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shared/types'
@@ -11,12 +12,7 @@ import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@cor
 import { WORKSPACE_TEXT_MAX_BYTES } from '@plugins/sessions/shared/workspaceInstructions'
 import { useStore } from '../store'
 import { useModelChoices } from '../useModelChoices'
-import {
-  ModelAndThinking,
-  KOLOFT_DEFAULT_MODEL,
-  effortLabel,
-  useFieldFocus
-} from './ModelAndThinking'
+import { ModelAndThinking, KOLOFT_DEFAULT_MODEL, useFieldFocus } from './ModelAndThinking'
 import { InstructionsChangeLines } from './InstructionsChange'
 import { WorkspaceConnectorsRows } from './WorkspaceConnectorsPicker'
 import '../cronJobs.css'
