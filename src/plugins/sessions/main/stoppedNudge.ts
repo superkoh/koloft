@@ -47,7 +47,8 @@ function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   if (s.closesItselfWhenDone) return 'closes-itself-when-done'
   if (s.replyWentElsewhere) return 'its-reply-went-to-another-session'
   if (s.replyWentToItsOpenStarter) return 'its-reply-went-to-its-open-starter'
-  if (!s.openStarter && s.ownerTurnedWhatIsNextAsksOff) return 'owner-turned-what-is-next-asks-off'
+  if (!s.openStarter && !s.notClosedBecause && s.ownerTurnedWhatIsNextAsksOff)
+    return 'owner-turned-what-is-next-asks-off'
   return null
 }
 

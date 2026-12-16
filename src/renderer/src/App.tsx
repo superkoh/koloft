@@ -1704,7 +1704,7 @@ export default function App(): JSX.Element {
             }}
             title={
               asksWhatIsNext
-                ? 'Sessions ask you what’s next after each turn — click to stop'
+                ? 'Sessions ask you what’s next after each turn — click to stop (open sessions stop fully once restarted)'
                 : 'Have sessions ask you what’s next after each turn'
             }
             aria-label="Sessions ask what’s next"
