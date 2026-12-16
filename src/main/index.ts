@@ -548,6 +548,7 @@ const backendHooks: PluginStartDeps['sessions']['backendHooks'] = {}
 backendHooks.isKoloftsOwnSession = (id) => !!butler?.isButlerSession(id)
 backendHooks.endsItsTurnsQuietly = (sessionId) =>
   startedSessions.parentOfRow(sessionId) !== undefined || !!cronRunner?.ranTheSession(sessionId)
+backendHooks.ownerWantsWhatIsNextAsked = () => loadSettings().sessionsAskWhatIsNext
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
 function showAskOnItsRow(tabId: string): void {
@@ -620,7 +621,8 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
       closesItselfWhenDone: !notClosedBecause && !!cronRunner?.holdsOpenRunThatClosesItself(tabId),
       notClosedBecause,
       ...whereItsReplyWent(tabId),
-      openStarter: sessionCommand.openStarterOf(tabId)
+      openStarter: sessionCommand.openStarterOf(tabId),
+      ownerTurnedWhatIsNextAsksOff: !loadSettings().sessionsAskWhatIsNext
     }
   },
   note: (tabId, what) => {

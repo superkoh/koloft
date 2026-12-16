@@ -27,6 +27,7 @@ import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import {
   IconAddProject,
+  IconAskWhatIsNext,
   IconChevronRight,
   IconKeepAwake,
   IconNotifications,
@@ -320,6 +321,7 @@ export default function App(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const keepAwake = useStore((s) => s.settings.keepAwake)
+  const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
   const centrePage = useStore((s) => s.centrePage)
@@ -1693,6 +1695,23 @@ export default function App(): JSX.Element {
         </div>
         <div className="side-me">
           <TopbarUsage />
+          <button
+            className={'tb-ico' + (asksWhatIsNext ? ' on' : '')}
+            onClick={() => {
+              const on = !asksWhatIsNext
+              setSettings({ ...useStore.getState().settings, sessionsAskWhatIsNext: on })
+              void window.api.settings.set({ sessionsAskWhatIsNext: on })
+            }}
+            title={
+              asksWhatIsNext
+                ? 'Sessions ask you what’s next after each turn — click to stop'
+                : 'Have sessions ask you what’s next after each turn'
+            }
+            aria-label="Sessions ask what’s next"
+            aria-pressed={asksWhatIsNext}
+          >
+            <IconAskWhatIsNext size={20} />
+          </button>
           <button
             className={'tb-ico' + (keepAwake ? ' on' : '')}
             onClick={() => {
