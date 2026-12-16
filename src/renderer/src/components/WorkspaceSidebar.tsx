@@ -40,7 +40,7 @@ import type {
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
-import { launchAndAddTab, NoticeShown, removeWorkspaceForGood, useStore, type Tab } from '../store'
+import { launchAndAddTab, removeWorkspaceForGood, useStore, type Tab } from '../store'
 import {
   askedBeforeItStopped,
   failedTurnLine,
@@ -123,9 +123,7 @@ function handEndedSessionToNew(
   const firstPrompt = `Pick up the work of the session “${title}”${sessionId ? ` (${sessionId})` : ''}, which stopped unexpectedly.`
   void launchAndAddTab({ kind: backend, cwd: wsPath, name, firstPrompt })
     .then(() => window.api.attention.clear(ended.id))
-    .catch((e: unknown) => {
-      if (!(e instanceof NoticeShown)) useStore.getState().showToast(launchErrorMessage(e))
-    })
+    .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
 }
 
 const ENDED_ROW_TIP = 'Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it'

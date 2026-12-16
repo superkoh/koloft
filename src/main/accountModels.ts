@@ -2,8 +2,12 @@ import type { AccountMeta, BackendId } from '@shared/types'
 import { ACCOUNT_KINDS_OF, usableAccounts } from '@shared/accountUsage'
 import { modelsOfEveryAccount, type ListedModel, type ModelChoices } from '@shared/modelNames'
 import type { ListOfAnAccount } from '@shared/modelCheck'
+import { within } from '@core/within'
 
 const A_LIST_READ_SERVES_FOR_MS = 60_000
+
+// AGY§21
+const A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS = 5000
 
 export interface AccountModelsDeps {
   accounts(): readonly Pick<AccountMeta, 'name' | 'kind' | 'enabled' | 'status'>[]
@@ -13,18 +17,8 @@ export interface AccountModelsDeps {
 
 export interface AccountModels {
   choices(backend: BackendId, waitForTheAccounts: boolean): Promise<ModelChoices>
-  ofEachAccount(
-    backend: BackendId,
-    waitMs: number,
-    lastReadWillDo: boolean
-  ): Promise<ListOfAnAccount[]>
+  ofEachAccount(backend: BackendId, lastReadWillDo: boolean): Promise<ListOfAnAccount[]>
 }
-
-const upTo = <T>(promise: Promise<T>, ms: number): Promise<T | undefined> =>
-  Promise.race([
-    promise,
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms).unref?.())
-  ])
 
 export function accountModels(deps: AccountModelsDeps): AccountModels {
   const reads = new Map<string, { at: number; listed: Promise<ListedModel[] | undefined> }>()
@@ -46,6 +40,13 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
     return listed
   }
 
+  const readWithin = (backend: BackendId, account: string): Promise<ListedModel[] | undefined> =>
+    within(
+      read(backend, account),
+      A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
+      'the model list'
+    ).catch(() => undefined)
+
   return {
     async choices(backend, waitForTheAccounts) {
       const names = usableNames(backend)
@@ -58,14 +59,20 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
       const seen = names.map((name) => lastRead.get(keyOf(backend, name)))
       return seen.some(Boolean) ? modelsOfEveryAccount(backend, seen) : { notListed: 'reading' }
     },
-    ofEachAccount: (backend, waitMs, lastReadWillDo) =>
-      Promise.all(
-        usableNames(backend).map(async (account) => {
-          const last = lastRead.get(keyOf(backend, account))
-          const fresh =
-            lastReadWillDo && last ? undefined : await upTo(read(backend, account), waitMs)
-          return { account, listed: fresh?.length ? fresh : last }
+    ofEachAccount(backend, lastReadWillDo) {
+      const names = usableNames(backend)
+      const last = names.map((account) => lastRead.get(keyOf(backend, account)))
+      const goByTheLastRead = lastReadWillDo && last.some(Boolean)
+      return Promise.all(
+        names.map(async (account, i) => {
+          if (goByTheLastRead) {
+            if (!last[i]) void read(backend, account)
+            return { account, listed: last[i] }
+          }
+          const fresh = await readWithin(backend, account)
+          return { account, listed: fresh?.length ? fresh : last[i] }
         })
       )
+    }
   }
 }

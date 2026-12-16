@@ -1282,6 +1282,7 @@ export const useStore = create<AppState>((set, get) => ({
     })
   },
   showToast: (msg, reveal) => {
+    if (msg === get().notice?.text) return
     if (toastTimer) clearTimeout(toastTimer)
     toastTimer = setTimeout(() => {
       toastTimer = null

@@ -58,7 +58,6 @@ import {
   consumeRestartExit,
   keptTabsToClose,
   launchAndAddTab,
-  NoticeShown,
   launchToStartAgain,
   conversationTabFor,
   tabForSession,
@@ -455,9 +454,7 @@ export default function App(): JSX.Element {
       newSessionLocked.current = true
       void options()
         .then((opts) => startSession(opts, backend))
-        .catch((e) => {
-          if (!(e instanceof NoticeShown)) showToast(launchErrorMessage(e))
-        })
+        .catch((e) => showToast(launchErrorMessage(e)))
         .finally(() => {
           newSessionLocked.current = false
         })
@@ -2139,13 +2136,14 @@ export default function App(): JSX.Element {
                 >
                   {openerLabel(notice.opens)}
                 </button>
-                <button
-                  className="x"
+                <span
+                  className="modal-close"
+                  role="button"
                   aria-label="Close"
                   onClick={() => useStore.getState().dismissNotice()}
                 >
                   <IconClose size={14} />
-                </button>
+                </span>
               </div>
             )
           )}

@@ -50,7 +50,7 @@ import {
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
 import { listsModels, ownPickOf, type ListedModel } from '@shared/sessionPicks'
-import { checkModel, type ModelCheck } from '@shared/modelCheck'
+import { checkModel, type ModelCheck, type ModelFound } from '@shared/modelCheck'
 import type { LaunchNotice, ModelSetting } from '@shared/pickAgain'
 import { ASSIST_JOBS } from '@core/assistJobs'
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
@@ -327,7 +327,6 @@ import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { AssistRowId, ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
-import { within } from '@core/within'
 import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
@@ -1915,9 +1914,6 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   return listed
 }
 
-// AGY§21
-const A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS = 5000
-
 const modelsOfTheAccounts = accountModels({
   accounts: listAccounts,
   read: (backend, account) => agentsMain.listedModelsOf(backend, account),
@@ -1931,11 +1927,7 @@ async function modelCheckOn(
 ): Promise<ModelCheck> {
   const lists =
     asked.model && listsModels(backend)
-      ? await modelsOfTheAccounts.ofEachAccount(
-          backend,
-          A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
-          lastReadWillDo
-        )
+      ? await modelsOfTheAccounts.ofEachAccount(backend, lastReadWillDo)
       : []
   return checkModel(backend, asked, lists)
 }
@@ -1946,8 +1938,7 @@ interface PickLayer {
   saidAs: string
 }
 
-type ModelToLaunch =
-  { ok: true; pick: OwnPick; onAccounts: ModelOnAccounts } | { ok: false; notice: LaunchNotice }
+type ModelToLaunch = ModelFound | { ok: false; notice: LaunchNotice }
 
 function cannotStart(
   backend: BackendId,
@@ -2029,7 +2020,7 @@ async function assistJobModel(
   row: AssistRowId,
   backend: BackendId,
   launch: AssistLaunch
-): Promise<Extract<ModelToLaunch, { ok: true }> | null> {
+): Promise<ModelFound | null> {
   const job = ASSIST_JOBS.find((j) => j.id === row)?.name ?? row
   const result = await modelToLaunch(
     backend,
@@ -2071,6 +2062,13 @@ async function withAccountsOfItsModel<T extends CreateTabOptions>(opts: T): Prom
   return checked.ok ? { ...opts, modelOnAccounts: checked.onAccounts } : opts
 }
 
+async function ownersLaunch(
+  opts: CreateTabOptions
+): Promise<CreateTabOptions | { notice: LaunchNotice }> {
+  const own = await withOwnDefaults(opts)
+  return 'notice' in own ? own : withAccountsOfItsModel(own)
+}
+
 const butlerFolderNow = (): string => conductorFolder(app.getPath('userData'))
 const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 
@@ -2093,7 +2091,7 @@ const sessionDeps: SessionVerbDeps = {
     return launchQuietTab(options, title, { launch: options })
   },
   launchForTheOwner: async (options) => {
-    const own = await withOwnDefaults(options)
+    const own = await ownersLaunch(options)
     if ('notice' in own) {
       showLaunchNotice(own.notice)
       throw new Error(own.notice.text)
@@ -4864,15 +4862,17 @@ function butlerTarget(ref: string): Target | undefined {
 
 async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
   try {
-    const launch = await modelToLaunch(req.backend, [
-      {
-        pick: ownPickOf(req.model, req.effort),
-        from: { at: 'task', workspace: req.cwd, jobId: req.jobId },
-        saidAs: 'set in: this task'
-      },
-      await workspaceLayer(req.cwd, req.backend),
-      koloftLayer(req.backend)
-    ])
+    const task: PickLayer = {
+      pick: ownPickOf(req.model, req.effort),
+      from: { at: 'task', workspace: req.cwd, jobId: req.jobId },
+      saidAs: 'set in: this task'
+    }
+    const launch = await modelToLaunch(
+      req.backend,
+      req.model && req.effort
+        ? [task]
+        : [task, await workspaceLayer(req.cwd, req.backend), koloftLayer(req.backend)]
+    )
     if (!launch.ok) return { ok: false, refused: launch.notice }
     const options: CreateTabOptions & { kind: BackendId } = {
       kind: req.backend,
@@ -4998,11 +4998,9 @@ function registerIpc(): void {
     CH.terminal.create,
     async (_e, opts: CreateTabOptions): Promise<TabCreateAnswer> => {
       if (opts.kind !== 'shell') {
-        const own = await withOwnDefaults(opts)
+        const own = await ownersLaunch(opts)
         if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
-        return sessionBackends.create(
-          await withPastedPicturesOnItsMachine(await withAccountsOfItsModel(own))
-        )
+        return sessionBackends.create(await withPastedPicturesOnItsMachine(own))
       }
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
       const launch = hosts.of(requested).shell(requested)

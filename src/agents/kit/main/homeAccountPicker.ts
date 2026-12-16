@@ -24,14 +24,12 @@ export type QuotaThatCounts = (quota: QuotaBucket[]) => QuotaBucket[]
 
 const everyBucket: QuotaThatCounts = (quota) => quota
 
-export type AccountsThatCount = (name: string) => boolean
+type AccountsThatCount = (name: string) => boolean
 
-export const everyAccount: AccountsThatCount = () => true
+const everyAccount: AccountsThatCount = () => true
 
 export const accountsWithItsModel = (onAccounts: ModelOnAccounts | undefined): AccountsThatCount =>
-  onAccounts && Object.keys(onAccounts).length
-    ? (name) => Object.hasOwn(onAccounts, name)
-    : everyAccount
+  onAccounts ? (name) => Object.hasOwn(onAccounts, name) : everyAccount
 
 export const modelOnTheAccount = (
   model: string | undefined,

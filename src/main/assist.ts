@@ -4,6 +4,7 @@ import type { AssistRowId, BackendId, ModelOnAccounts } from '@shared/types'
 import { assistBackendsFor, assistLaunchOn, type AssistLaunch } from '@shared/assistPicks'
 import { EVERY_ACCOUNT_TAKES, type Assist, type ModelAndEffort } from '@core/assistModels'
 import { takenEffort } from '@shared/cronModels'
+import type { ModelFound } from '@shared/modelCheck'
 import { envMs } from '@core/agent/sessionRuntime'
 import { agentManifest } from '@core/agent/registry'
 import type { AgentOneShot, OneShotTarget } from '@core/agent/agentsMain'
@@ -12,15 +13,10 @@ import { oneShotsEnded, untilKoloftQuits } from './oneShotsAtQuit'
 const ASSIST_TIMEOUT_MS = envMs('KOLOFT_ASSIST_TIMEOUT_MS', 15_000)
 export const ASSIST_ANSWERS_WITHIN_MS = 2 * ASSIST_TIMEOUT_MS
 
-export interface ModelOfAJob {
-  pick: ModelAndEffort
-  onAccounts: ModelOnAccounts
-}
-
 export interface AssistDeps {
   picks(): Parameters<typeof assistBackendsFor>[1]
   enabled(backend: BackendId): boolean
-  modelFor(row: AssistRowId, backend: BackendId, launch: AssistLaunch): Promise<ModelOfAJob | null>
+  modelFor(row: AssistRowId, backend: BackendId, launch: AssistLaunch): Promise<ModelFound | null>
   target(
     backend: BackendId,
     model: string | undefined,

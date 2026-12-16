@@ -19,9 +19,13 @@ export interface ListOfAnAccount {
 
 export type WhyItCannotStart = 'no account has it' | 'lists not read'
 
-export type ModelCheck =
-  | { ok: true; pick: OwnPick; onAccounts: ModelOnAccounts }
-  | { ok: false; why: WhyItCannotStart; label: string }
+export interface ModelFound {
+  ok: true
+  pick: OwnPick
+  onAccounts: ModelOnAccounts
+}
+
+export type ModelCheck = ModelFound | { ok: false; why: WhyItCannotStart; label: string }
 
 function onTheList(
   backend: BackendId,

@@ -484,22 +484,10 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.toast.notice .mini,
-.toast.notice .x {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
 .toast.notice .mini {
+  flex: 0 0 auto;
   margin-left: 4px;
-}
-.toast.notice .x {
-  display: flex;
-  padding: 0 2px;
-  border: 0;
-  background: none;
-  color: inherit;
-  opacity: 0.55;
-  cursor: pointer;
+  white-space: nowrap;
 }
 .dock-left {
   flex: 1;
