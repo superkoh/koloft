@@ -68,6 +68,7 @@ export const COMPONENT_INTERACTION = 3
 export const FORM_SUBMIT_INTERACTION = 5
 const REPLY_TO_INTERACTION = 4
 const ONLY_THE_SENDER_SEES_IT = 64
+const NO_PUSH = 1 << 12
 const THREAD_FOLDS_AFTER_A_DAY_MINUTES = 1440
 const THREAD_NAME_LIMIT = 100
 
@@ -442,6 +443,15 @@ export class DiscordLink {
       content,
       allowed_mentions: NO_MENTIONS,
       ...(replyTo ? { message_reference: { message_id: replyTo, fail_if_not_exists: false } } : {})
+    })
+  }
+
+  // PLATFORM§39
+  postWithoutPush(channelId: string, content: string): Promise<unknown> {
+    return this.postMessage(channelId, {
+      content,
+      allowed_mentions: NO_MENTIONS,
+      flags: NO_PUSH
     })
   }
 

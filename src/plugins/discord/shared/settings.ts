@@ -99,7 +99,8 @@ function cleanRooms(raw: unknown): SessionRoom[] {
         keys,
         name: r.name,
         ...(isDiscordId(r.lastMessageId) ? { lastMessageId: r.lastMessageId } : {}),
-        ...(r.putDown === true ? { putDown: true as const } : {})
+        ...(r.putDown === true ? { putDown: true as const } : {}),
+        ...(r.closed === true ? { closed: true as const } : {})
       }
     ]
   })
