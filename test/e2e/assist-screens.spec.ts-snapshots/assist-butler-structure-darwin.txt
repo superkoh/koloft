@@ -3,7 +3,7 @@ div.set-grp
   "Butler"
 
 div.set-row
-  {display: flex; align-items: center; border-width: - - 1px -; border-style: none none solid none; border-color: - - rgba(255, 255, 255, 0.1) -; padding: 12px 0px 12px 0px; gap: 18px}
+  {display: flex; align-items: center; padding: 12px 0px 12px 0px; gap: 18px}
   div.set-lab
     {display: block; min-width: 0px; flex-grow: 1; flex-basis: 0%}
     b

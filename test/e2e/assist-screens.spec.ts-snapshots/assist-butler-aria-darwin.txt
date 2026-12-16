@@ -1,6 +1,6 @@
 - text: Butler
 
 - text: Alfred Your butler, whom you talk to from the top of the sidebar. Set on Plugins ▸ Butler.
-- button "Alfred: Claude":
+- 'button "Alfred: Claude"':
   - text: Claude
   - img
