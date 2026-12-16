@@ -285,6 +285,41 @@ describe('session backend boundary', () => {
     expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true, true])
   })
 
+  it('while the owner has turned off sessions asking what’s next, a session of any agent the owner starts or resumes is not told to end its turns asking, and once it is back on the next one is', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const started = { ok: true as const, id: 'tab', cwd: '/repo' }
+    const create = vi.fn(async (_: CreateTabOptions) => started)
+    const resume = vi.fn(async (_: SessionResumeRequest) => started)
+    for (const backend of SESSION_BACKENDS)
+      registry.register({ ...stubBackend(backend), create, resume })
+    let ownerWants = false
+    registry.ownerWantsWhatIsNextAsked = () => ownerWants
+    const startsAndResumesEach = async (): Promise<void> => {
+      for (const backend of SESSION_BACKENDS) {
+        const owners = sessionKey({ backendId: backend, sourceId: 'local', nativeSessionId: 'o' })
+        await registry.create({ kind: backend, cwd: '/repo' })
+        await registry.create({ kind: backend, cwd: '/repo', resumeSessionId: owners })
+        await registry.resume({ sessionId: owners, cwd: '/repo' })
+      }
+    }
+    const told = (quiet: boolean) => ({
+      create: Array(2 * SESSION_BACKENDS.length).fill(quiet),
+      resume: Array(SESSION_BACKENDS.length).fill(quiet)
+    })
+    const quietTurnEndsHandedOver = () => ({
+      create: create.mock.calls.map(([o]) => o.quietTurnEnds),
+      resume: resume.mock.calls.map(([r]) => r.quietTurnEnds)
+    })
+    await startsAndResumesEach()
+    expect(quietTurnEndsHandedOver()).toEqual(told(true))
+
+    create.mockClear()
+    resume.mockClear()
+    ownerWants = true
+    await startsAndResumesEach()
+    expect(quietTurnEndsHandedOver()).toEqual(told(false))
+  })
+
   it('asks whether a panel is open only of the agent that lists a session in that tab, with the screen it was handed, and cannot say for a tab whose session is not listed yet', async () => {
     const registry = new SessionBackends(lifecycle())
     const asked: string[] = []

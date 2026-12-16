@@ -376,6 +376,7 @@ export interface AppSettings {
   notesHeight: number
   notesFolded: boolean
   keepAwake: boolean
+  sessionsAskWhatIsNext: boolean
   worldClocks: string[]
   onboardingSeen: boolean
   assist: AssistSetting
@@ -487,6 +488,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   notesHeight: 260,
   notesFolded: false,
   keepAwake: true,
+  sessionsAskWhatIsNext: true,
   worldClocks: [],
   onboardingSeen: false,
   assist: {},
