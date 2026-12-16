@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Welcome screen 1 and switched-off agents</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f6f3ee;
+        --muted: #a7a29b;
+        --line: rgba(255, 255, 255, 0.12);
+        --pick: #ec9670;
+      }
+      body {
+        margin: 0;
+        padding: 28px 24px 60px;
+        background: #121214;
+        color: var(--ink);
+        font:
+          15px/1.55 -apple-system,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 6px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 38px 0 6px;
+      }
+      p,
+      li {
+        color: var(--muted);
+        max-width: 980px;
+      }
+      b,
+      code {
+        color: var(--ink);
+      }
+      code {
+        font:
+          13px 'SF Mono',
+          Menlo,
+          monospace;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px;
+        margin-top: 14px;
+      }
+      .opt {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px;
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .opt.rec {
+        border-color: var(--pick);
+      }
+      .opt h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .opt h3 small {
+        color: var(--pick);
+        font-weight: 500;
+        margin-left: 6px;
+      }
+      .shot {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 1440 / 900;
+        overflow: hidden;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+      }
+      .shot iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 1440px;
+        height: 900px;
+        border: 0;
+        transform-origin: 0 0;
+      }
+      .shot .open {
+        position: absolute;
+        inset: 0;
+      }
+      .opt ul {
+        margin: 10px 0 0;
+        padding-left: 18px;
+        font-size: 13.5px;
+      }
+      table {
+        border-collapse: collapse;
+        margin-top: 10px;
+        font-size: 14px;
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 6px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      td {
+        color: var(--muted);
+      }
+      @media (max-width: 1100px) {
+        .row {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Welcome screen 1, when an agent is switched off in Settings ▸ Sessions</h1>
+    <p>
+      Issue #1326. Screen 1 of the welcome lists every agent Koloft can run. Today it does not look
+      at the switches in <b>Settings ▸ Sessions</b>: a switched-off agent still gets a card that
+      says <b>Ready</b>, or <b>Not on this Mac</b> with an <b>Install</b> button, and it is counted
+      in the chip. Screens 3 and 4 already leave switched-off agents out (#1327).
+    </p>
+    <p>
+      Who sees this: every agent starts switched on, and the welcome opens by itself only the first
+      time Koloft opens with an empty sidebar. So in practice a person meets a switched-off agent on
+      screen 1 only after <b>Settings ▸ Welcome ▸ Show welcome again</b>.
+    </p>
+    <p>
+      Each frame below is screen 1 drawn with the app's own compiled CSS and the DOM the e2e
+      structure snapshots record, in a 1440 × 900 window. Only the switched-off cards, the chip, the
+      title and the line under it change between options. Click a frame to open it full size.
+    </p>
+
+    <h2>Case 1 · Antigravity switched off, and not on this Mac</h2>
+    <p>Claude Code and Codex are on and installed.</p>
+    <div class="row">
+      <div class="opt">
+        <h3>A · Leave it as it is</h3>
+        <div class="shot"><iframe src="frame.html?v=today&amp;s=1" title="A, case 1"></iframe></div>
+        <ul>
+          <li>
+            Antigravity says <b>Not on this Mac</b> with <b>Install</b>; the chip says 2 of 3.
+          </li>
+          <li>
+            Install opens an install tab for an agent Koloft will not start until the person turns
+            it back on.
+          </li>
+        </ul>
+      </div>
+      <div class="opt rec">
+        <h3>B · Show it as switched off <small>recommended</small></h3>
+        <div class="shot">
+          <iframe src="frame.html?v=off&amp;s=1&amp;fit=1" title="B, case 1"></iframe>
+        </div>
+        <ul>
+          <li>
+            The card stays, dimmed, and says <b>Turned off</b> / <b>in Settings ▸ Sessions</b>. No
+            Install button.
+          </li>
+          <li>The chip counts only agents that are on: 2 of 2.</li>
+          <li>The title and the line under it still name all three agents Koloft can run.</li>
+        </ul>
+      </div>
+      <div class="opt">
+        <h3>C · Leave it off screen 1</h3>
+        <div class="shot">
+          <iframe src="frame.html?v=gone&amp;s=1&amp;fit=1" title="C, case 1"></iframe>
+        </div>
+        <ul>
+          <li>Only the cards of agents that are on. The chip says 2 of 2.</li>
+          <li>
+            The title and the line under it follow: "Two agents." / "Koloft runs Claude Code and
+            Codex."
+          </li>
+          <li>The screen no longer shows that Antigravity exists at all.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Case 2 · Only Claude Code left on</h2>
+    <p>
+      Codex is switched off but installed (it still has a session on this Mac). Antigravity is
+      switched off and not on this Mac. At least one agent always stays on: Settings will not let
+      the last switch go off, so the chip never reads 0 of 0.
+    </p>
+    <div class="row">
+      <div class="opt">
+        <h3>A · Leave it as it is</h3>
+        <div class="shot"><iframe src="frame.html?v=today&amp;s=2" title="A, case 2"></iframe></div>
+        <ul>
+          <li>
+            Codex lights up as <b>Ready</b>, with its glow, although no new session will start on
+            it.
+          </li>
+          <li>The chip says 2 of 3, counting Codex.</li>
+        </ul>
+      </div>
+      <div class="opt rec">
+        <h3>B · Show it as switched off <small>recommended</small></h3>
+        <div class="shot">
+          <iframe src="frame.html?v=off&amp;s=2&amp;fit=1" title="B, case 2"></iframe>
+        </div>
+        <ul>
+          <li>
+            Switched off wins over installed: Codex gets the same dimmed <b>Turned off</b> card, and
+            its glow stays dim.
+          </li>
+          <li>
+            The chip says 1 of 1. It does not say how many agents are off; the cards show that.
+          </li>
+        </ul>
+      </div>
+      <div class="opt">
+        <h3>C · Leave it off screen 1</h3>
+        <div class="shot">
+          <iframe src="frame.html?v=gone&amp;s=2&amp;fit=1" title="C, case 2"></iframe>
+        </div>
+        <ul>
+          <li>
+            One card. The title needs a new word: "One agent." (today's code only has "Two" and
+            "Three").
+          </li>
+          <li>The screen meant to show what Koloft can do shows a single agent.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Notes</h2>
+    <ul>
+      <li>
+        In frames B and C the row of cards is centred. Today's frames (A) show the cards left of
+        centre, because the grid still has four columns for three agents; that is its own fix,
+        #3627, whichever option is picked.
+      </li>
+      <li>
+        "Turned off … in Settings ▸ Sessions" uses the words Koloft already uses for a switched-off
+        agent ("Codex is turned off in Settings ▸ Sessions").
+      </li>
+      <li>Nothing else on screen 1 changes: Continue, Skip setup and the progress bar stay.</li>
+    </ul>
+
+    <h2>Each kind of session tab</h2>
+    <p>
+      The switches are one app-wide setting, and screen 1 only checks what is installed on this Mac.
+      So every kind of tab gets the same screen 1.
+    </p>
+    <table>
+      <tr>
+        <th>Agent</th>
+        <th>This Mac</th>
+        <th>Over SSH</th>
+      </tr>
+      <tr>
+        <td><b>Claude Code</b></td>
+        <td>Same as the frames: the option picked applies when its switch is off.</td>
+        <td>Same. Screen 1 never looks at a remote machine; the switch covers remote tabs too.</td>
+      </tr>
+      <tr>
+        <td><b>Codex</b></td>
+        <td>Same.</td>
+        <td>Same.</td>
+      </tr>
+      <tr>
+        <td><b>Antigravity</b></td>
+        <td>Same.</td>
+        <td>Same.</td>
+      </tr>
+    </table>
+
+    <script>
+      const fit = () => {
+        for (const f of document.querySelectorAll('.shot iframe'))
+          f.style.transform = `scale(${f.parentElement.clientWidth / 1440})`
+      }
+      for (const f of document.querySelectorAll('.shot iframe')) {
+        const a = document.createElement('a')
+        a.href = f.getAttribute('src')
+        a.target = '_blank'
+        a.className = 'open'
+        a.setAttribute('aria-label', 'Open ' + f.title + ' full size')
+        f.parentElement.append(a)
+      }
+      addEventListener('resize', fit)
+      fit()
+    </script>
+  </body>
+</html>
