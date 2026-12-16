@@ -461,6 +461,16 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   `/clear` on both builds; the message showed on screen after `startup` on both and after
   `/clear` only on 2.1.347. Koloft's start hook prints only a conductor's
   `additionalContext` (`claudeHooks.ts`, read from the code, not run). Not run: linux-arm64.
+- **2.1.348 fires the same hooks in the same order as 2.1.347; only `UserPromptSubmit`
+  gains `attachments`.** 2026-12-16, CC 2.1.348 beside 2.1.347, darwin-arm64, the TUI in a
+  python pty with `pyte`, a throwaway `HOME`, a stand-in Messages API, `--permission-mode
+  default`, a logging hook on 18 events, one run each. One session: two turns, a Bash box
+  answered `1`, a second box closed with Esc, `!sleep 8` stopped with Esc, a pasted PNG
+  path, `/rename`, two turns, `/clear`, one turn, `/exit`. Both builds logged the same 26
+  events in the same order with the same keys, except that the picture turn's
+  `UserPromptSubmit` on 2.1.348 also carries `attachments`, after `prompt` (§17). After
+  `/rename`, `UserPromptSubmit` and the `clear` `SessionStart` carry `session_title` on
+  both. A `!` command fires a `Stop` on both. Not run: linux-arm64.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
@@ -760,6 +770,14 @@ Unless a bullet below says more, it is inferred, not checked.
   each 403 run (a JSON or an HTML body, API key or `CLAUDE_CODE_OAUTH_TOKEN`) and no
   `apiError` for a 401; `error` stays `authentication_failed`. Koloft reads
   `isApiErrorMessage` and the text, not `apiError` (`grep`).
+- **The same record types, keys and counts on 2.1.348.** 2026-12-16, beside 2.1.347,
+  darwin-arm64, the session of the §1 bullet for 2.1.348, one run each. On both, `/rename`
+  wrote `custom-title`, `agent-name`, then the old `ai-title` once more, and `/clear`
+  carried `custom-title` and `agent-name` into the new session; Koloft takes `customTitle`
+  over `aiTitle` (`sessionAggregate.ts`). Only one title request came per session, so the
+  2.1.348 changelog's "rename … reverting to the old name" was not reproduced. A pasted
+  picture is copied on 2.1.348 to `<slug>/<session id>/tool-results/image-<sha256>.png`
+  (§17); 2.1.347 writes no such copy.
 - **Streaming repeats the usage record.** The same assistant usage object is written
   several times — 3 times in real transcripts, with the same `message.id` and
   `requestId`. Some records carry neither id and each must count; records with model
@@ -1093,6 +1111,14 @@ synthetic `"No response requested."` reply of a resume.
   to another account…", `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` and `tengu_serene_hammock`
   are in 2.1.346 and 2.1.347 alike, one each; the changelog says it is rolling out to
   VS Code and background sessions. Not probed.
+- **A stopped background command stayed stopped after `--continue` on 2.1.347 and
+  2.1.348.** 2026-12-16, darwin-arm64, the TUI with bypass permissions in a python pty, a
+  throwaway `HOME`, a stand-in Messages API whose model ran `sleep 734x` with
+  `run_in_background` and then `TaskStop` on it, `/exit`, then `--continue`, one run each:
+  `ps` showed the command gone after the stop and after the resume, and the resumed
+  session's `Stop` carried `background_tasks: []`. So the case the 2.1.348 changelog fixes
+  ("restarting a background command … that you had stopped") was not reproduced; a stop
+  from `/tasks` and a killed app were not tried.
 - **`--resume <id> -w <name>` compose**: CC creates (or enters) the named worktree and
   resumes there with full history (E4); an existing name is entered and used as-is.
 - **Resume with a binding, worktree present** → CC re-enters it; **worktree missing** →
@@ -1950,8 +1976,9 @@ above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
 never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
-another machine removes its owner text once read and its project prompt once claude
-ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
+another machine removes its owner text once read and leaves its settings file there;
+`removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a
+day after its last use; `tabFilesItsLaterProcessesRead` in
 `src/agents/claude/agent.ts`, which the week-old sweep run when a tab is sent
 (`src/main/remote/launch.ts`) reads to keep that settings file.
 
@@ -3609,6 +3636,13 @@ other bullets of §9 were not re-measured on this build.
   passes no flag (`claudeArgs.ts`), so a tab can start in auto mode and could meet the
   2.1.347 changelog's prompt to allow an action auto mode blocked (`ctrl+x y` / `ctrl+x o`);
   `ctrl+x y` is in 2.1.346 too (`strings`); the prompt was not probed.
+- **`--help` reads the same on 2.1.348, except `--allow-account-switch`'s wording.**
+  2026-12-16, darwin-arm64, beside 2.1.347, a throwaway `HOME`: the 58 `--help` pages a
+  crawl of the `Commands:` lists reached are byte-identical except the root page, where
+  "let your claude.ai account continue" became "let your current sign-in continue". None
+  of Koloft's own `-p` lines resumes a session (`claudeCatalog.ts`, `code-review.mjs`, the
+  remote warm-up; read from the code), so the 2.1.348 changelog's stop before a plan's
+  chat goes on under a Console API key does not reach them.
 
 Koloft dependents: the scheduled-jobs runner's launch line and the shim's new-session
 branch (`src/agents/claude/main/claudeShim.ts`), `src/agents/claude/main/claudeArgs.ts`, the skill folders in `src/agents/claude/agent.ts`,
@@ -3912,6 +3946,12 @@ sessions plus a tmux probe, 2026-09-23, CC 2.1.281 (bullets below).
     of the §1 bullet for 2.1.347, one run each: `<pid>.json` held the same 19 keys on both
     and the `<pid>.<64 hex>.key` file held `peerToken`, `pidDomain` and `procStart`; only
     `idle` was caught (the copy meant to catch `busy` came after the turn ended).
+  - **The same keys on 2.1.348.** 2026-12-16, darwin-arm64, beside 2.1.347, the session
+    of the §1 bullet for 2.1.348, the folder copied 1.2 s into a turn, at idle and after
+    `/rename`, one run each: `<pid>.json` held the same 19 keys on both, `status` `busy`
+    then `idle`; after `/rename` it held a 20th key, `formerNames`, with `name` the new
+    name and `nameSource: "user"`, on both. The `<pid>.<64 hex>.key` file held
+    `peerToken`, `pidDomain` and `procStart`.
 
 Koloft dependents: `src/agents/claude/main/claudeSessionRegistry.ts`, read before resuming a
 session; `restoreOpenTabs` in `src/main/index.ts`, which starts the Keep running
@@ -4577,6 +4617,20 @@ Unless a bullet names a version or a measurement, it is inferred, not checked.
   The changelog's fix for Enter at startup accepting the fullscreen offer was not probed: a
   fresh `HOME` with no `tui` started fullscreen with no offer on 2.1.346, and Koloft hands a
   first prompt as `-- <prompt>` in argv (`claudeShim.ts`), not as typed text and Enter.
+- **2.1.348 writes the same terminal control sequences as 2.1.347; Shift+Left and Ctrl+]
+  are new keys in fullscreen.** 2026-12-16, darwin-arm64, the probe of the bullet above,
+  one run each. `"tui": "default"` (the §1 session for 2.1.348): the same 60 sequences
+  other than colour and cursor moves, in the same order. `"tui": "fullscreen"`: the same
+  set on both, among them `ESC[?1049h` and mouse modes 1000/1002/1003/1006. In fullscreen,
+  `ESC[1;2D` at an empty prompt did nothing on 2.1.347; on 2.1.348 it showed `↑/↓ to move
+  · shift+← to select · backspace to cancel · ctrl+] to open links`, and a second press
+  started a selection (`ctrl+c to copy · backspace to cancel`). `0x1d` showed nothing on
+  either build (no link under the cursor). SGR motion reports (`ESC[<35;61;29M`), sent
+  whole or split 8 ms apart at any point after the `ESC[`, during a turn or after typed
+  text, added no text and stopped no turn on either build, so the changelog's "typing
+  text like `35;61;29M`" was not reproduced. A report split right after its bare `ESC`,
+  with 80 ms before the rest, acted as an Esc key and stopped the turn on both. Koloft's
+  named keys (`NAMED_KEYS` in `typeKeys.ts`) send neither new key. Not run: linux-arm64.
 
 ## §13 Handing a session extra skills, context and a command allow rule; messaging between sessions
 
@@ -5015,6 +5069,18 @@ sessions.
   its very end, and the hook's text sat whole in the first user message, not in `system`.
   `-p` only; the interactive TUI was checked with 7 KB (above). Koloft hands the
   butler's role through the hook and the owner's own instructions for it inline.
+- **Since 2.1.348 lines typed during a `!` command or `/compact` go as one turn.**
+  2026-12-16, CC 2.1.348 beside 2.1.347, darwin-arm64, the TUI in a python pty with
+  `pyte`, a throwaway `HOME`, a stand-in Messages API whose compaction answer waited 8 s,
+  one run each. Two lines typed 0.6 s apart while `!sleep 8` ran, and two while `/compact`
+  ran: 2.1.347 ran each line as its own turn (`UserPromptSubmit`, `Stop`,
+  `UserPromptSubmit`, `Stop`, two requests); 2.1.348 ran one turn (two `UserPromptSubmit`,
+  one `Stop`, one request whose last user message held both lines). Each line is still
+  its own `user` record with `origin.kind: "human"` and its own `promptId` on both. A
+  bracketed paste with a note typed after it, sent while a turn ran, behaved the same on
+  both builds (queued, its `UserPromptSubmit` at once, sent whole, §18). Koloft's hook
+  script sets `.typed` on each prompt and clears it at `Stop` (`claudeHooks.ts`, read
+  from the code, not run in a tab).
 
 ## §14 The PermissionRequest hook: answering a dialog from outside
 
@@ -6129,6 +6195,10 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   `node:22-bookworm-slim`) printed the same for `--version`, exit 0, `claude -p hello`
   against a stand-in API exited 0, and an HTML 403 printed `API Error: 403 Forbidden`,
   exit 1.
+  Rechecked 2026-12-16 on CC 2.1.348: darwin-arm64 (beside 2.1.347, a throwaway `HOME`)
+  printed `2.1.348 (Claude Code)` for `--version` and `-v`, exit 0, stderr empty;
+  linux-arm64 (Docker `--network none`, user `node`, `node:22-bookworm-slim`) printed the
+  same for `--version`.
 
 ## §17 The UserPromptSubmit hook adds text beside every prompt
 
@@ -6176,6 +6246,18 @@ unset), its prompt both typed and given as the launch argument.
   prompt), on both. So the case the 2.1.346 changelog fixes ("built-in commands such as
   `/plan` and `/goal` running twice when a new message interrupts a `UserPromptSubmit`
   hook") was not reproduced these two ways.
+- **Since 2.1.348 the hook's input lists the pictures and documents sent with the
+  prompt.** 2026-12-16, beside 2.1.347, darwin-arm64, the session of the §1 bullet for
+  2.1.348 (a bracketed paste of an absolute PNG path, shown as `[Image #1]`) and one
+  `-p --input-format stream-json` run whose message held an image block and a PDF block.
+  2.1.348 adds, after `prompt`, `"attachments": [{"type": "image", "media_type":
+  "image/png", "file_path": "<HOME>/.claude/projects/<slug>/<session id>/tool-results/
+  image-<sha256>.png"}, {"type": "document", "media_type": "application/pdf"}]`: a path
+  for each picture, none for a document. `prompt` still reads `[Image #1] …`. The PNG copy
+  is new in 2.1.348 and was still on disk after the session ended; 2.1.347 sends no
+  `attachments` and writes no copy. Koloft's hook script (`writeClaudeHookScript`), fed
+  the captured input of each build, and the 2.1.348 input with `attachments` taken out or
+  put first, quoted the same prompt and wrote the same status line each time.
 
 ## §18 A bracketed paste lands in the input box unsent
 
@@ -6629,6 +6711,20 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   A closed-port run took about 3 minutes of retries. The changelog's "blank line, instead
   of the error" showed on `-p /compact` in a new session: 2.1.340 printed `\n` (`result:
   ""`), 2.1.341 `Error: No messages to compact`, both exit 0 and `is_error: false`.
+- **2.1.348 sends `/code-review high` the same request as 2.1.347, and `-p` keeps every
+  severity.** 2026-12-16, darwin-arm64, the script's argv (`/code-review high
+  origin/main...HEAD`, `--model claude-opus-5-5 --output-format json --allowedTools
+  'Bash(git:*)' Read Grep Glob Agent`), a scratch `HOME` with an `apiKeyHelper` key, a
+  scratch repo, a stand-in Messages API answering one `important`, one `nit` and one
+  `pre_existing` finding in a fenced JSON array, with and without `--include-nits
+  --include-pre-existing`, one run each. The request body was byte-identical across
+  builds and flags apart from `cc_version` (effort `high`, `high effort → 4 inline angles
+  (bugs + conventions)`). `result` held all three findings, exit 0, `is_error: false`,
+  `local_command: "code_review"`, on both. The 2.1.348 changelog's "look for missed bugs
+  and hide minor findings" text ("nits and bugs that predate the change are left out
+  unless you pass --include-nits or --include-pre-existing") and the parsing of both flags
+  are in 2.1.347's binary too (`rg -a`); what turns the hiding on was not found and did
+  not show with an API key.
 
 Koloft dependents: `scripts/code-review.mjs` and ADR-0040.
 
@@ -6893,6 +6989,16 @@ Not probed: the interactive TUI (only `-p` ran); a `timeout` the model sets abov
 (the tool's description says the most is 600000 ms); whether the env name
 `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`, new in 2.1.336's `strings` (§1), changes when a
 background Bash call is stopped.
+
+Rechecked 2026-12-16 on CC 2.1.347 and 2.1.348 darwin-arm64, the same `-p` setup with the
+fake Messages API answering through `ANTHROPIC_BASE_URL` and an `apiKeyHelper` key, one
+run each: the tool result "Command did not complete within its 120s timeout and was moved
+to the background" came at 120 s, the `task-notification` request at 150 s, and `claude
+-p` exited 0 after about 150 s, on both. One reply holding an `Agent` call and a Bash
+`sleep 15 && git commit …`: the agent went to the background ("Async agent launched
+successfully") and the commit stayed in the foreground with its own output, on both, so
+the 2.1.348 changelog's "slow commit or push being moved to the background when a
+subagent reported back" was not reproduced.
 
 Koloft dependents: the 9 minutes Koloft waits for the owner's answer to `koloft
 instructions add` / `set` (`OWNER_TYPES_A_SECRET_WITHIN_MS`) still reach a Claude Code
@@ -7412,6 +7518,12 @@ after a scroll). In the default `tui` it sends neither `?2031h` nor `?1004h` aga
 So a terminal that starts empty after a window reload draws CC's full screen on the main
 screen, takes a multi-line paste unbracketed, and reports neither focus nor a
 colour-scheme change.
+
+Rechecked 2026-12-16 on CC 2.1.347 and 2.1.348 darwin-arm64, a python pty with `pyte`, a
+throwaway `HOME`, a stand-in Messages API, one turn, then a one-row shrink and the size
+put back, one run each: in `tui: "fullscreen"` CC sent `?1000h ?1002h ?1003h ?1006h`
+again (twice) and none of `?1049h`, `?2031h`, `?1004h`; in the default `tui` it sent no
+mode again. The same on both builds.
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), kept per tab by
 `TerminalOutput` (`src/main/flowControl.ts`), which hands a new view the modes it would

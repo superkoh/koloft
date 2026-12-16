@@ -82,7 +82,6 @@ import {
 const TAB = 'pty-t1'
 const RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const PINNED = './remote-launch-text'
-const RULES = 'Docs: sonnet, low.'
 const ACCOUNT: MachineAccount = {
   env: { ANT_ACCOUNT: 'work', CLAUDE_CODE_OAUTH_TOKEN: 'token-of-the-koloft-account' },
   banner: 'koloft: account work'
@@ -127,11 +126,7 @@ const ranOverSsh = (ran: string[]): string =>
 const pin = (text: string, name: string): Promise<void> =>
   expect(sameOnEveryRun(text, world)).toMatchFileSnapshot(`${PINNED}/${name}.txt`)
 
-const tabFiles = (): string =>
-  filesUnder(tabPackageDir(world.userData, TAB), {
-    name: /\.prompt\.md$/,
-    where: 'prompt-text/session/claude-project-prompt-file.txt'
-  })
+const tabFiles = (): string => filesUnder(tabPackageDir(world.userData, TAB))
 
 const typedIntoTheTab = (tab: TabStarted): string =>
   [
@@ -274,9 +269,9 @@ describe('what Koloft sends to another machine for a tab of each agent and types
   describe('Claude Code over SSH', () => {
     it('a new session', async () => pin(await claudeOverSsh({}), 'claude-over-ssh/new-session'))
 
-    it('a new session with everything a launch can carry, in a project with its own rules', async () =>
+    it('a new session with everything a launch can carry', async () =>
       pin(
-        await claudeOverSsh(EVERYTHING_A_LAUNCH_CARRIES, {}, { projectRules: RULES }),
+        await claudeOverSsh(EVERYTHING_A_LAUNCH_CARRIES),
         'claude-over-ssh/new-session-with-everything'
       ))
 
@@ -317,12 +312,9 @@ describe('what Koloft sends to another machine for a tab of each agent and types
     it('a new session', async () =>
       pin(await claudeOnThisMac({}), 'claude-on-this-mac/new-session'))
 
-    it('a new session with everything a launch can carry, in a project with its own rules', async () =>
+    it('a new session with everything a launch can carry', async () =>
       pin(
-        await claudeOnThisMac(
-          { ...EVERYTHING_A_LAUNCH_CARRIES, worktree: undefined },
-          { projectRules: RULES }
-        ),
+        await claudeOnThisMac({ ...EVERYTHING_A_LAUNCH_CARRIES, worktree: undefined }),
         'claude-on-this-mac/new-session-with-everything'
       ))
   })

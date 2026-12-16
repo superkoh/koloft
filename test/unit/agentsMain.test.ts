@@ -27,6 +27,7 @@ const catalogOf = (id: AgentId): AgentCatalog => ({
   mcpServersOn: async (folders) =>
     folders.map((onlyIn) => ({ name: `${id}'s`, backend: id, onlyIn })),
   listedModels: async () => [{ id: `${id}'s model`, efforts: [] }],
+  listedModelsOf: async (account) => [{ id: `${id}'s model on ${account}`, efforts: [] }],
   oneShot: EVERY_AGENTS_ONE_SHOT[id]
 })
 
@@ -101,7 +102,7 @@ const agentsWithAccounts = (ids: readonly AgentId[], asked: string[] = []): Agen
 }
 
 describe('the agents registered with their main-process side', () => {
-  it('asks the agent that was named, and no other, for its one-shot target, its one-shot command and its model list', async () => {
+  it('asks the agent that was named, and no other, for its one-shot target, its one-shot command and its model list, also the list of one account it names', async () => {
     const agents = new AgentsMain()
     for (const id of AGENT_IDS)
       agents.register({
@@ -117,6 +118,9 @@ describe('the agents registered with their main-process side', () => {
       expect((await agents.oneShotTarget(id, undefined))?.binary).toBe(`the ${id} program`)
       expect(agents.oneShot(id)).toBe(EVERY_AGENTS_ONE_SHOT[id])
       expect(await agents.listedModels(id)).toEqual([{ id: `${id}'s model`, efforts: [] }])
+      expect(await agents.listedModelsOf(id, 'work')).toEqual([
+        { id: `${id}'s model on work`, efforts: [] }
+      ])
     }
   })
 
@@ -133,6 +137,7 @@ describe('the agents registered with their main-process side', () => {
 
     expect(await agents.oneShotTarget(AGENT_IDS[1], undefined)).toBeNull()
     expect(await agents.listedModels(AGENT_IDS[1])).toBeUndefined()
+    expect(await agents.listedModelsOf(AGENT_IDS[1], 'work')).toBeUndefined()
     expect(agents.oneShot(AGENT_IDS[1])).toBeUndefined()
     expect(agents.moreSkillFoldersEveryAccountReadsOnThisMac(AGENT_IDS[0])).toEqual([
       `/${AGENT_IDS[0]}/skills`

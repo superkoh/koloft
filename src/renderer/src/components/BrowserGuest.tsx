@@ -10,6 +10,7 @@ export type GuestElement = HTMLElement & {
   goForward(): void
   canGoBack(): boolean
   canGoForward(): boolean
+  clearHistory(): void
   isLoading(): boolean
   getZoomFactor(): number
   setZoomFactor(factor: number): void
@@ -96,6 +97,21 @@ export function BrowserGuest({
       if (url === BOOTSTRAP_SRC && target.current && target.current !== BOOTSTRAP_SRC) return
       cb.current.onNavigate(url)
     }
+    let bootEntryMayBeInHistory = true
+    const dropBootEntry = (firstPage: string): void => {
+      if (!bootEntryMayBeInHistory || !firstPage || firstPage === BOOTSTRAP_SRC) return
+      // PLATFORM§8
+      try {
+        const shown = el.getURL()
+        if (shown === BOOTSTRAP_SRC) return
+        bootEntryMayBeInHistory = false
+        if (shown === firstPage) el.clearHistory()
+      } catch {}
+    }
+    const onFullNav = (e: Event): void => {
+      dropBootEntry((e as Event & { url: string }).url)
+      onNav(e)
+    }
     const onInPageNav = (e: Event): void => {
       if ((e as Event & { isMainFrame: boolean }).isMainFrame) onNav(e)
     }
@@ -108,6 +124,7 @@ export function BrowserGuest({
         isMainFrame: boolean
       }
       if (!f.isMainFrame || f.errorCode === NET_ERR_ABORTED) return
+      dropBootEntry(f.validatedURL)
       cb.current.onFail({
         code: f.errorCode,
         description: f.errorDescription,
@@ -121,7 +138,7 @@ export function BrowserGuest({
     el.addEventListener('dom-ready', onDomReady)
     el.addEventListener('did-start-loading', onStart)
     el.addEventListener('did-stop-loading', onStop)
-    el.addEventListener('did-navigate', onNav)
+    el.addEventListener('did-navigate', onFullNav)
     el.addEventListener('did-navigate-in-page', onInPageNav)
     el.addEventListener('page-title-updated', onTitleEv)
     el.addEventListener('did-fail-load', onFailEv)
@@ -133,7 +150,7 @@ export function BrowserGuest({
       el.removeEventListener('dom-ready', onDomReady)
       el.removeEventListener('did-start-loading', onStart)
       el.removeEventListener('did-stop-loading', onStop)
-      el.removeEventListener('did-navigate', onNav)
+      el.removeEventListener('did-navigate', onFullNav)
       el.removeEventListener('did-navigate-in-page', onInPageNav)
       el.removeEventListener('page-title-updated', onTitleEv)
       el.removeEventListener('did-fail-load', onFailEv)

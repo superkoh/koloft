@@ -464,9 +464,10 @@
             notification for one leaves Notification Center once you have looked at the session.
           </li>
           <li>
-            Only red dots are counted: by the number on the Dock icon, by a folded folder, and by a
-            folded row with sessions under it. Turn off Dock badge in Settings ▸ Notifications and
-            the number goes, but the dots stay.
+            Rings are not counted. Red dots are: by the number on the Dock icon, by a folded folder,
+            and by a folded row with sessions under it. The Dock number also counts High cards that
+            need you in the <a href="#inbox">Inbox</a>. Turn off Dock badge in Settings ▸
+            Notifications and the number goes, but the dots stay.
           </li>
           <li>
             While any session is asking you, a <mark class="hl">bell</mark> with the count sits next
@@ -505,8 +506,7 @@
           </li>
           <li>
             It usually opens that box, and you see what any question brings: the box in its tab, a
-            <a href="#red-dots">red dot</a> and <code>Asks: …</code> on its row, the bell, and a
-            question card in the <a href="#inbox">Inbox</a>.
+            <a href="#red-dots">red dot</a> and <code>Asks: …</code> on its row, and the bell.
           </li>
           <li>
             A model may answer the note with words only. Then its row gets a ring again (none if you
@@ -574,57 +574,42 @@
 
         <h2 id="inbox">The Inbox</h2>
         <p>
-          Red dots tell you who is asking. The <mark class="hl">Inbox</mark> lets you answer without
-          opening each tab. It is the first row at the top of the sidebar, above your butler. Its
-          line says what waits: <code>Nothing needs you</code>, <code>2 need you · 1 high</code>, or
+          The <mark class="hl">Inbox</mark> holds what needs you outside your open sessions. It is
+          the first row at the top of the sidebar, above your butler. Its line says what waits:
+          <code>Nothing needs you</code>, <code>2 need you · 1 high</code>, or
           <code>2 low, no rush</code>. A number shows how many cards need you; Low cards are not
           counted. When a new card that needs you comes in (not a Low one), the row's edge turns
           once. Click the row and the Inbox fills the middle of the window.
         </p>
-        <p>Koloft puts a card there when a session waits on you:</p>
+        <p>
+          A session's own questions, OKs and unexpected stops do not go there: they stay on its row
+          in the sidebar (see <a href="#red-dots">red dots</a>). Cards come from:
+        </p>
         <div class="typed-table stacked">
           <table>
             <thead>
               <tr>
-                <th>when a session</th>
+                <th>from</th>
                 <th>its card</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>asks you a question</td>
+                <td>an agent</td>
                 <td>
-                  <code>“…” asks a question</code> (or <code>“…” asks 2 questions</code>), marked
-                  High. Pick an option, or type your own words when the question lets you. One
-                  question is sent as you pick; for several, or one where you may pick more than
-                  one, press <code>Send answers</code>.
+                  A card a session put up with <code>koloft inbox</code> (see
+                  <a href="../agents/#inbox">the koloft command</a>), such as "Pull request 812 is
+                  ready to merge" with a button that starts a session to merge it. It stays after
+                  the session that put it up closes.
                 </td>
               </tr>
               <tr>
-                <td>wants your OK</td>
+                <td>a scheduled job</td>
                 <td>
-                  <code>“…” wants to run a command</code>, with the command, and
-                  <code>Allow</code> or <code>Deny</code>. Other asks get the same two buttons:
-                  <code>“…” wants to edit a file</code> or <code>“…” wants to read a file</code>,
-                  with the file (a Claude Code card also shows the rest of the request, when there
-                  is more); <code>“…” wants to use a tool</code>, with the tool's name and its
-                  input; or <code>“…” asks for your approval</code>, with what the agent said, if
-                  anything. For a plan: <code>“…” asks you to approve a plan</code>, with
-                  <code>Approve</code> or <code>Reject</code>. All of these are marked High. When
-                  Codex asks to run a tool from an MCP server (a box of tools an agent can call),
-                  the card usually asks a question instead, with Codex's own choices, such as
-                  <code>Allow</code> and <code>Cancel</code>.
-                </td>
-              </tr>
-              <tr>
-                <td>stops unexpectedly</td>
-                <td>
-                  <code>“…” stopped unexpectedly</code>. <code>Start it again</code> (the
-                  recommended one) picks up where it left off. <code>Hand to a new session</code>
-                  starts a new session of the same agent on its work, with the note you type.
-                  <code>Close it for good</code> asks you to confirm; the session then starts once
-                  more only to wrap up, and closes its tab, and its worktree and branch if it has
-                  them.
+                  <code>Scheduled task “…” could not start</code>, marked High, with why, or
+                  <code>Missed scheduled task “…”</code>, with
+                  <code>Run in a new session</code> (see
+                  <a href="../scheduled/#inbox">scheduled jobs</a>).
                 </td>
               </tr>
             </tbody>
@@ -632,86 +617,41 @@
         </div>
         <ul class="dash">
           <li>
-            When Koloft cannot read what a session asks, or the session asks for a password, a code
-            or a sign-in, its card says
-            <code>“…” is waiting for you in its tab</code>, and <code>Open session</code> takes you
-            there. Every card Koloft puts there has that link.
+            A card says where it came from and when, and has a <code>Dismiss</code> button, which
+            moves it to <code>Done</code> and does nothing else. A High or Low card says so; a
+            Normal one shows no level.
           </li>
           <li>
-            After you press a button or pick an answer that sends, you have 5 seconds to press
-            <code>Undo</code>. Then Koloft sends it. Koloft's own cards move to <code>Done</code>. A
-            <code>Close it for good</code> card waits in <code>In progress</code> while the session
-            wraps up. A card an agent made moves where that agent said. If a session did not take
-            your answer to a question or an OK, the card stays and says
-            <code
-              >Koloft sent your answer, but the session still waits for it. Open the session and
-              answer it there.</code
-            >
+            Every button the card's maker put on it starts a new session, with a task the maker
+            wrote. While it starts, the card says <code>Starting session…</code>. Then the card
+            moves to <code>Done</code>, with a link to that session. A button that names no agent
+            starts your default agent from Settings, or another agent you can use when the default
+            one cannot start.
           </li>
           <li>
-            Answer in the tab instead, or from Discord, and the card closes by itself as
-            <code>Handled in its tab</code>.
-          </li>
-          <li>A card that waits on you stays after you quit and reopen Koloft.</li>
-          <li>
-            If you quit Koloft while a session on your Mac asks, restart a session's tab
-            (<kbd>⇧⌘R</kbd>) while it asks, on your Mac or on a remote folder, or a session on your
-            Mac goes to <a href="#sleep">sleep</a> while asking a question, the question leaves its
-            tab. But the card keeps its buttons: the options with a box for your own words, or
-            <code>Allow</code> and <code>Deny</code>. It says
-            <code
-              >Its session stopped after asking, so its tab no longer shows this. Your answer
-              reaches it as a message.</code
-            >
-            Answer there, and Koloft sends your answer, waking the session first if it
-            <a href="#sleep">sleeps</a>. Or open the session: after a quit or a sleep, Koloft hands
-            it the question it was asking, and it asks again in its tab. After <kbd>⇧⌘R</kbd>, a
-            question the session asked on its own is not asked again.
+            If the session cannot start, the card stays, says <code>Failed</code> and why, and keeps
+            what you typed on it. <code>Try again ›</code> shows when another try can help.
           </li>
           <li>
-            A plan left waiting like that gets a card that says
-            <code
-              >Its session stopped after asking, so its tab no longer shows the plan. “Show it
-              again” asks it for the plan once more.</code
-            >
-            and has <code>Show it again</code> in place of <code>Approve</code>, next to
-            <code>Reject</code>. Once the session's tab is running again, Koloft presses
-            <code>Show it again</code> for you (you have 5 seconds to <code>Undo</code>).
-          </li>
-          <li>
-            On a <a href="../remote/">remote folder</a>, Claude and Antigravity keep running while
-            Koloft is closed and still show their question, so once the tab is back, the card
-            answers it there as before, and nothing is asked again. If the agent there died while
-            Koloft was closed, Koloft starts it again, and once you open the session it is handed
-            its question and asks again. A remote Codex session stops with Koloft: once its tab is
-            back, its card answers it with a message, as on your Mac, and once you open it, it asks
-            again.
-          </li>
-          <li>
-            A finished turn gets no card. When a session ends its turn asking you what comes next
-            (see <a href="#what-next">above</a>), its question is a card like any other. Questions
-            from your butler and its helpers get cards too.
-          </li>
-          <li>
-            The page has three tabs: <code>Needs you</code>, <code>In progress</code> and
-            <code>Done</code>. <code>Done</code> keeps the last 7 days. Sort by
-            <code>Priority</code>, <code>Newest</code> or <code>Oldest</code>, and filter by
-            <code>Source</code>, <code>Workspace</code> or <code>Machine</code>. A card's
-            <code>⋯</code> menu sets it High, Normal or Low, moves it to the top, or dismisses it.
+            The page has two tabs: <code>Needs you</code> and <code>Done</code>. <code>Done</code>
+            keeps the last 7 days and says how each card ended, such as
+            <code>you dismissed it</code>. Sort <code>Needs you</code> by <code>Priority</code>,
+            <code>Newest</code> or <code>Oldest</code>, and filter by <code>Source</code>, or by
+            where a card came from, such as its <code>Workspace</code> or <code>Machine</code>.
             <kbd>↑</kbd> and <kbd>↓</kbd> move between cards; <kbd>1</kbd>, <kbd>2</kbd> and
             <kbd>3</kbd> pick an option or press a button.
           </li>
+          <li>A card stays after you quit and reopen Koloft.</li>
           <li>
-            An agent can put up a card of its own, with buttons that send your answer back to it,
-            like "Pull request 812 is ready to merge" (see
-            <a href="../agents/#inbox">the koloft command</a>).
+            When a High card comes in while the Koloft window is not in front, your Mac shows a
+            notification. Click it and the Inbox opens on that card. While you are away, and your
+            butler has a <a href="../discord/">Discord</a> channel, that High card goes there as
+            well, as a card with no buttons.
           </li>
         </ul>
         <p>
-          The Inbox works for Claude, Codex and Antigravity, on your Mac and on a
-          <a href="../remote/">remote folder</a>, the same way except for what happens after Koloft
-          is closed or a session sleeps (above; for a sleeping session in a remote folder, the card
-          may stay as it was).
+          The Inbox works the same for Claude, Codex and Antigravity, on your Mac and on a
+          <a href="../remote/">remote folder</a>. A card about a remote folder says which machine.
         </p>
 
         <h2 id="keep-running">Keep running</h2>

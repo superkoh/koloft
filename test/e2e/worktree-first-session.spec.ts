@@ -19,6 +19,7 @@ import {
   waitBooted,
   waitForCalls,
   wsGroup,
+  worktreeBranchLeftWithACommit,
   wsRows,
   type AgentName
 } from './helpers/p1'
@@ -254,6 +255,57 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         await expect(parentRow).toHaveAttribute('data-tab-id', parentTab)
         await expect.poll(() => fs.existsSync(tree), { timeout: 30_000 }).toBe(false)
         await expectBranchGone(ws, 'worktree-kid')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+    // CC§3
+    test(`when branch worktree-kid was left behind with a commit on it after its folder was removed, a ${backend} session's koloft session new -w kid opens the child in worktree kid-2 on branch worktree-kid-2 and leaves that branch and its commit as they were`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      const ws = env.workspaces.a
+      gitInit(ws)
+      const work = worktreeBranchLeftWithACommit(ws, 'kid')
+      installAgentFor(env, BACKEND_LABEL[backend] as AgentName, ws)
+      agent.asksTrustOutsideTheWorkspace(env)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const parentRow = wsRows(page, 'ws-a').first()
+        await agent.startIn(page, env)
+        await expect(parentRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const parentTab = (await parentRow.getAttribute('data-tab-id'))!
+
+        expect(
+          await koloftInSession(
+            page,
+            parentTab,
+            `session new ${picksFor(backend)} -w kid --name kid -- hello`
+          )
+        ).toBe('0')
+        const kidRow = wsGroup(page, 'ws-a').locator(
+          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        )
+        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+        const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === kidTab
+        )
+        const kidTree = path.join(ws, '.claude', 'worktrees', 'kid-2')
+        expect(kid?.backendId).toBe(backend)
+        expect(same(kid!.cwd, kidTree)).toBe(true)
+        expect(agent.launchedIn(env, kidTree)).toBe(true)
+        expect(
+          execFileSync('git', ['-C', kidTree, 'branch', '--show-current'], { encoding: 'utf8' })
+        ).toBe('worktree-kid-2\n')
+        expect(fs.existsSync(path.join(ws, '.claude', 'worktrees', 'kid'))).toBe(false)
+        expect(
+          execFileSync('git', ['-C', ws, 'rev-parse', 'worktree-kid'], { encoding: 'utf8' })
+        ).toBe(work)
       } finally {
         await quitAndClose(app)
       }

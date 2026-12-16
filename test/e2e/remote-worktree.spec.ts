@@ -31,6 +31,7 @@ import {
   startSessionIn,
   terminalText,
   waitForCalls,
+  worktreeBranchLeftWithACommit,
   wsGroup,
   wsMenuTexts,
   wsRows
@@ -349,6 +350,53 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
         expect(sshCommands(env).some((c) => c.includes("'worktree' 'remove'"))).toBe(true)
         await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
         await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CC§3
+  for (const backend of SESSION_BACKENDS)
+    test(`when branch worktree-kid was left behind on the machine with a commit on it after its folder was removed, a remote ${backend} session's koloft session new -w kid opens the child in worktree kid-2 there on branch worktree-kid-2 and leaves that branch and its commit as they were`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installFakeRemote(env)
+      installOnTheMachine(env, backend)
+      gitInit(remoteDir(env))
+      const work = worktreeBranchLeftWithACommit(remoteDir(env), 'kid')
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const parentTab = await startRemoteTab(page, env, backend)
+        expect(
+          await koloftInSession(
+            page,
+            parentTab,
+            `session new ${picksFor(backend)} -w kid --name kid -- hello`
+          )
+        ).toBe('0')
+        const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
+          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        )
+        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+        const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === kidTab
+        )
+        expect(kid?.backendId).toBe(backend)
+        expect(kid?.cwd).toMatch(/\/\.claude\/worktrees\/kid-2$/)
+        const worktrees = path.join(remoteDir(env), '.claude', 'worktrees')
+        expect(
+          execFileSync('git', ['-C', path.join(worktrees, 'kid-2'), 'branch', '--show-current'], {
+            encoding: 'utf8'
+          })
+        ).toBe('worktree-kid-2\n')
+        expect(fs.existsSync(path.join(worktrees, 'kid'))).toBe(false)
+        expect(
+          execFileSync('git', ['-C', remoteDir(env), 'rev-parse', 'worktree-kid'], {
+            encoding: 'utf8'
+          })
+        ).toBe(work)
       } finally {
         await quitAndClose(app)
       }

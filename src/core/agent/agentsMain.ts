@@ -39,6 +39,7 @@ export interface AgentCatalog {
   moreSkillFoldersEveryAccountReadsOnThisMac(): readonly string[]
   mcpServersOn(folders: readonly string[]): Promise<McpServer[]>
   listedModels(): Promise<ListedModel[] | undefined>
+  listedModelsOf(account: string): Promise<ListedModel[] | undefined>
   oneShot: AgentOneShot
 }
 
@@ -183,6 +184,10 @@ export class AgentsMain {
 
   async listedModels(id: AgentId): Promise<ListedModel[] | undefined> {
     return this.built.get(id)?.catalog.listedModels()
+  }
+
+  async listedModelsOf(id: AgentId, account: string): Promise<ListedModel[] | undefined> {
+    return this.built.get(id)?.catalog.listedModelsOf(account)
   }
 
   moreSkillFoldersEveryAccountReadsOnThisMac(id: AgentId): readonly string[] {

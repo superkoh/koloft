@@ -3,11 +3,10 @@ import {
   assistBackendsFor,
   assistEfforts,
   assistLaunchOn,
-  assistModels,
   assistRunsOn,
   withAssistPick
 } from '../../src/shared/assistPicks'
-import type { AssistSetting, BackendId } from '../../src/shared/types'
+import { CRON_EFFORTS, type AssistSetting } from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { meta } from './helpers/accounts'
 
@@ -110,22 +109,15 @@ describe('the model and thinking a job runs with', () => {
     })
   })
 
-  it('offer a small job every level but Max, and the butler all of them', () => {
-    expect(assistEfforts('title', 'claude', 'haiku')).toEqual(['low', 'medium', 'high', 'xhigh'])
-    expect(assistEfforts('butler', 'claude', undefined)).toContain('max')
+  it('keep the thinking level picked for an Antigravity model named by its short name, which the account lists with that level', () => {
+    const s = on({ rows: { title: { backend: 'agy', model: 'neon', effort: 'medium' } } })
+    expect(assistLaunchOn('title', 'agy', s)).toMatchObject({ model: 'neon', effort: 'medium' })
   })
 
-  it('offer each tool’s own named models and no other tool’s, with Haiku ahead of them for a small job on Claude', () => {
-    const offered = (row: string, backend: BackendId): string[] =>
-      assistModels(row, backend).map((m) => m.id)
-    expect(offered('butler', 'claude')).toEqual(['fable', 'opus', 'sonnet'])
-    expect(offered('title', 'claude')).toEqual(['haiku', 'fable', 'opus', 'sonnet'])
-    expect(offered('title', 'codex')).toEqual(['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-luna'])
-    expect(offered('title', 'agy')).toEqual([
-      'gemini-4-carbon',
-      'gemini-4-neon',
-      'gemini-4-hydrogen'
-    ])
+  it('offer a small job every level the model takes but Max, and the butler all of them', () => {
+    expect(assistEfforts('title', CRON_EFFORTS)).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(assistEfforts('butler', CRON_EFFORTS)).toEqual(CRON_EFFORTS)
+    expect(assistEfforts('title', ['low', 'high'])).toEqual(['low', 'high'])
   })
 })
 

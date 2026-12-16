@@ -17,7 +17,7 @@ import {
 import { namedModel } from '@shared/cronModels'
 import { familyModelOf, resolvePick, tiersOf, type PickFacts } from '@shared/sessionPicks'
 import { agentGuide } from '@shared/agentGuide'
-import { PICK_FOR_THE_TASK, withProjectRules } from '../prompts/text'
+import { PICK_FOR_THE_TASK } from '../prompts/text'
 import {
   placedRows,
   resolveWorkspace,
@@ -95,10 +95,7 @@ import { keysFor } from '@core/typeKeys'
 import type { StartedSessions } from './startedSessions'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 
-export const helpVerb =
-  (rulesOfTab: (tabId: string) => Promise<string | undefined>): AgentVerb =>
-  async (_args, caller) =>
-    answered(agentGuide(await rulesOfTab(caller.tabId)))
+export const helpVerb: AgentVerb = async () => answered(agentGuide())
 
 export interface HelperTask {
   prompt: string
@@ -398,7 +395,6 @@ export interface SessionVerbDeps extends Pick<
   noUsableAccount(backend: BackendId): string | null
   installedBackends(): Promise<BackendAvailability[]>
   pickFacts(backend: BackendId): Promise<PickFacts>
-  projectRules(workspace: string): Promise<string | undefined>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
@@ -480,19 +476,14 @@ const aSessionOf = (backend: BackendId): string => {
   return `${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} session`
 }
 
-function modelAndEffortRefusal(
-  backend: BackendId,
-  args: NewSessionArgs
-): ((rules: string | undefined) => string) | null {
+function modelAndEffortRefusal(backend: BackendId, args: NewSessionArgs): string | null {
   if (!args.model || !args.effort)
-    return (rules) =>
-      `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${withProjectRules(rules, `${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`)}`
+    return `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`
   const owner = SESSION_BACKENDS.find(
     (b) => b !== backend && (namedModel(b, args.model) || familyModelOf(b, args.model))
   )
   return owner
-    ? (rules) =>
-        `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${withProjectRules(rules, `${tiersOf(backend)}.`)}`
+    ? `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${tiersOf(backend)}.`
     : null
 }
 
@@ -1605,9 +1596,7 @@ export function sessionVerb(
       const unpicked = modelAndEffortRefusal(backend, parsed.value)
       if (unpicked || !model || !effort)
         return refused(
-          unpicked
-            ? unpicked(await d.projectRules(workspace))
-            : 'koloft session new: --model or --effort is missing.',
+          unpicked ?? 'koloft session new: --model or --effort is missing.',
           EXIT_USAGE
         )
       const resolved = d.turnedOff(backend)
@@ -1924,7 +1913,6 @@ export interface WorkspaceVerbDeps {
 }
 
 export interface SessionCommandsDeps {
-  rulesOfTab(tabId: string): Promise<string | undefined>
   session: AgentVerb
   workspace: WorkspaceVerbDeps
   instructions: InstructionsVerbDeps
@@ -1933,7 +1921,7 @@ export interface SessionCommandsDeps {
 
 export function registerSessionCommands(commands: Commands, d: SessionCommandsDeps): void {
   commands.register({
-    help: helpVerb(d.rulesOfTab),
+    help: helpVerb,
     session: d.session,
     workspace: workspaceVerb(d.workspace),
     instructions: instructionsVerb(d.instructions),
