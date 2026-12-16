@@ -1342,6 +1342,42 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       }
     })
 
+  // CC§37 AGY§36
+  for (const backend of SESSION_BACKENDS.filter(
+    (b) => agentManifest(b).flags.endsEachTurnAskingWhenTold
+  ))
+    test(`a ${backend} session started after the owner turned off sessions asking what’s next, with the switch beside Keep Mac awake, is not told to end its turns asking`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      const prompts = (): string[] =>
+        backend === 'claude'
+          ? readCalls(env).map(({ argv }) =>
+              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+            )
+          : sessionPromptsHandedOut(env.home)[backend]
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+        await button.click()
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+        await expect
+          .poll(() =>
+            page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext))
+          )
+          .toBe(false)
+        await startAgentTab(page, env, backend)
+        await expect.poll(() => prompts().length, { timeout: 30_000 }).toBe(1)
+        expect(prompts()[0]).toContain('HELPERS')
+        expect(prompts()[0]).not.toContain(ENDING_A_TURN)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
   // CODEX§17
   test('a Codex session gets the koloft skill through its app-server, from a folder outside the Codex home it shares with the owner’s own codex', async ({
     env

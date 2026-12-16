@@ -22,6 +22,7 @@ import {
   installAgy,
   installCodex,
   ownersGemini,
+  readsTheModelList,
   seedClaudeTrust,
   seedSettings,
   trustInAgy,
@@ -2267,7 +2268,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     trustInAgy(env, env.workspaces.a)
   }
   const agyTabLaunches = (env: E2EEnv): { pid: number; argv: string[] }[] =>
-    agyCalls(env).filter((c) => !c.argv.includes('-p') && !c.argv.includes('--version'))
+    agyCalls(env).filter(
+      (c) => !c.argv.includes('-p') && !c.argv.includes('--version') && !readsTheModelList(c)
+    )
   type AgentLaunch = { pid: number; argv: string[] }
   const STORED_AGENTS: {
     agent: NonNullable<JobSpec['agent']>
@@ -2800,6 +2803,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     gitInit(env.workspaces.a)
     seedSettings(env, {
       skipPermissions: true,
+      koloftPicks: {},
       accounts: [
         { name: 'alpha', kind: 'oauth', enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
       ]
@@ -2933,7 +2937,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     pickModel: (dlg: Locator) => Promise<void>
     launched: (env: E2EEnv) => { argv: string[]; cwd: string } | undefined
     flags: string[]
-    says?: string
     onTheMachine?: { read: (env: E2EEnv) => unknown; is: unknown }
     named: string
   }[] = [
@@ -2949,7 +2952,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           `[projects.${JSON.stringify(fs.realpathSync(remoteDir(env)))}]\ntrust_level = "trusted"\n`
         )
       },
-      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^GPT-6-Luna$/ }).click(),
+      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Luna$/ }).click(),
       launched: (env) => {
         const start = codexCalls(env).find((c) => c.method === 'thread/start')
         return start && { argv: start.argv, cwd: start.effectiveCwd }
@@ -2978,10 +2981,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installAgy(env)
         installRemoteAgy(env)
       },
-      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Gemini 4 Carbon$/ }).click(),
+      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Neon$/ }).click(),
       launched: (env) => machineAgyCalls(env)[0],
       flags: ['--model', 'gemini-4-neon', '--dangerously-skip-permissions'],
-      says: 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.',
       // AGY§8 AGY§16 AGY§21 AGY§29 AGY§31
       onTheMachine: {
         read: (env) => [
@@ -2994,7 +2996,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         is: ['Remote report']
       },
       named:
-        'its /task typed in once agy is ready rather than given with -i, its Carbon on Neon as the account has no Carbon, the job’s name on its row and sent to agy on the machine as its title'
+        'its /task typed in once agy is ready rather than given with -i, its Neon picked from the models this Mac’s account lists, the job’s name on its row and sent to agy on the machine as its title'
     }
   ]
   for (const {
@@ -3004,7 +3006,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     pickModel,
     launched,
     flags,
-    says,
     onTheMachine,
     named
   } of REMOTE_FIELDS_AGENTS) {
@@ -3033,7 +3034,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await dlg.locator('.modal-foot .btn-primary').click()
         await expect(dlg.locator('.fgrid')).toHaveCount(0)
         await clickRunNow(page, 'Remote report')
-        if (says) await expect(page.locator('.toast-msg', { hasText: says })).toBeVisible()
 
         await expect.poll(() => launched(env), { timeout: 120_000 }).toBeTruthy()
         const { argv, cwd } = launched(env)!

@@ -51,7 +51,6 @@ import { barePath } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { projectPrompt, projectPromptFile } from '../../src/main/agentPlugin'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
@@ -162,8 +161,6 @@ async function claudeTab(
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
       agentPlugin: () => (withPlugin ? '/koloft/agent-plugin' : undefined),
-      projectPromptFile: (folder: string, rules: string) =>
-        projectPromptFile('claude', folder, rules),
       docsPlugin: () => '/koloft/docs-plugin',
       assistOf: () => assist,
       pastedPicturesDir: () => path.join(userData, 'palette-pictures')
@@ -172,7 +169,6 @@ async function claudeTab(
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: false }),
       agentTools: () => true,
-      projectPrompt: (rules: string) => projectPrompt('claude', rules),
       docsWritingOn,
       pickAccount: async () => ({ env: {}, banner: '' }),
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
@@ -307,7 +303,7 @@ type Landing = { handed: string[]; dropped?: string[] } | { takesNothing: string
 
 type LaunchFeature = Exclude<
   keyof ClaudeLaunch,
-  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'projectRules' | 'workspaceParts'
+  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts'
 >
 
 const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {

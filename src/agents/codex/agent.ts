@@ -88,6 +88,8 @@ export const agent = {
     { id: 'gpt-6-luna', label: 'GPT-6-Luna' }
   ],
   // CODEX§14
+  brandWordStartingItsModelIds: 'gpt',
+  // CODEX§14
   picksByTaskTier: {
     'very simple': { model: 'luna', effort: 'low' },
     normal: { model: 'sol', effort: 'high' },

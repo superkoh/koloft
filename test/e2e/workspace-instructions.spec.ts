@@ -36,8 +36,7 @@ import {
 } from './helpers/remote'
 import {
   EVERY_WORKSPACE_TEXT_MAX_BYTES,
-  WORKSPACE_TEXT_MAX_BYTES,
-  workspaceTextBytes
+  WORKSPACE_TEXT_MAX_BYTES
 } from '../../src/plugins/sessions/shared/workspaceInstructions'
 import { instructionsBytes } from '../../src/core/ownerInstructions'
 
@@ -86,8 +85,8 @@ async function leaveOutEveryWorkspace(page: Page, wsName: string): Promise<void>
   await expect(dlg).toHaveCount(0)
 }
 
-const left = (rules: string, text: string): string =>
-  `${(WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules, text)).toLocaleString('en-US')} left`
+const left = (text: string): string =>
+  `${(WORKSPACE_TEXT_MAX_BYTES - instructionsBytes(text)).toLocaleString('en-US')} left`
 
 async function openDefaults(page: Page, wsName: string) {
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
@@ -180,7 +179,7 @@ function installAll(env: E2EEnv): void {
 }
 
 test.describe("A workspace's Instructions: written by the owner in Session defaults, placed last in the prompt of every session started in that workspace, on each agent, and in no other workspace's", () => {
-  test('the field counts what is left together with the rules, refuses too much, says when it counts and that the project file may win, and keeps each change with the rules; Claude Code gets the text as an inline appended prompt after Koloft’s prompt file, in ws-a only', async ({
+  test('the field counts what is left of the instructions alone, refuses too much, says when it counts and that the project file may win, and keeps each change; Claude Code gets the text as an inline appended prompt after Koloft’s prompt file, in ws-a only', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -193,17 +192,14 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
       const field = dlg.getByRole('textbox', { name: 'Instructions' })
       const hints = field.locator('xpath=../..').locator('.field-hint')
       await expect(hints.first()).toHaveText(
-        `${left('', '')}. Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. Alfred does not get it.`
+        `${left('')}. Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. Alfred does not get it.`
       )
       await expect(hints.nth(1)).toHaveText(
         "Where the project's own CLAUDE.md, CLAUDE.local.md, AGENTS.md or GEMINI.md says otherwise, an agent may follow that file instead."
       )
-      const rules = 'Docs: sonnet, low.'
-      await dlg.getByRole('textbox', { name: 'How agents pick' }).fill(rules)
       await field.fill(SHORT)
-      await expect(hints.first()).toContainText(left(rules, SHORT))
-      const tooMuch = 'a'.repeat(WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules, '') + 12)
-      await field.fill(tooMuch)
+      await expect(hints.first()).toContainText(left(SHORT))
+      await field.fill('a'.repeat(WORKSPACE_TEXT_MAX_BYTES + 12))
       await expect(hints.first()).toHaveClass(/\bbad\b/)
       await expect(hints.first()).toContainText('12 over the limit.')
       await expect(dlg.locator('.btn-primary', { hasText: 'Save' })).toBeDisabled()
@@ -219,11 +215,10 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
       const saved = Object.values(
         settingsOnDisk(env).sessionDefaults as Record<
           string,
-          { rules?: string; instructions?: { text: string; by: string }[] }
+          { instructions?: { text: string; by: string }[] }
         >
       )
       expect(saved).toHaveLength(1)
-      expect(saved[0].rules).toBe(rules)
       expect(saved[0].instructions?.map((v) => [v.text, v.by])).toEqual([
         [SHORT, 'owner'],
         ['Be brief.', 'owner'],
@@ -237,10 +232,10 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
     }
   })
 
-  test('beside rules saved over the limit before it existed, the owner can still clear the text, but Save stays off for a longer one', async ({
+  test('in a workspace an older Koloft saved rules for picking a model in, Claude Code reads only Koloft’s shared prompt file, the owner may save text as long as the whole limit, and the rules are gone from the settings once it is saved', async ({
     env
   }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(180_000)
     installAll(env)
     const first = await launchApp(env)
     try {
@@ -260,16 +255,23 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      expect(
+        flagAfter((await claudeIn(env, page, 'ws-a')).argv, '--append-system-prompt-file')
+      ).toMatch(/\/agent-plugin\/koloft-prompt\.md$/)
       const dlg = await openDefaults(page, 'ws-a')
       const field = dlg.getByRole('textbox', { name: 'Instructions' })
       const save = dlg.locator('.btn-primary', { hasText: 'Save' })
-      await field.fill('Be brief, always.')
-      await expect(save).toBeDisabled()
-      await field.fill('')
+      await field.fill(TEXT)
+      await expect(field.locator('xpath=../..').locator('.field-hint').first()).toContainText(
+        left(TEXT)
+      )
       await expect(save).toBeEnabled()
       await save.click()
       await expect(dlg).toHaveCount(0)
-      expect(versionsOnDisk(env).map((v) => v.text)).toEqual(['Be brief.', ''])
+      expect(versionsOnDisk(env).map((v) => v.text)).toEqual(['Be brief.', TEXT])
+      expect(
+        (settingsOnDisk(env).sessionDefaults as Record<string, Record<string, unknown>>)[key]
+      ).not.toHaveProperty('rules')
     } finally {
       await quitAndClose(app)
     }
