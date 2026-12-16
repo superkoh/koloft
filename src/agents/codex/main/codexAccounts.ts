@@ -1,10 +1,16 @@
 import fs from 'fs'
 import path from 'path'
 import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/accountUsage'
-import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
+import type {
+  AccountView,
+  WindowLimits,
+  LimitWindow,
+  ModelOnAccounts,
+  SignInCommand
+} from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
-import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import { HomeAccountPicker, accountsWithItsModel } from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
 import {
@@ -191,7 +197,8 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   // CODEX§15
   function pickCodexHome(
-    resumeSessionId?: string
+    resumeSessionId?: string,
+    onAccounts?: ModelOnAccounts
   ): { account: string; home: string; banner: string; notice?: string } | undefined {
     const codexSessions = deps.codexSessions()
     const sessionAccounts = deps.sessionAccounts()
@@ -199,7 +206,9 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const picked = codexPicker.pick(
       views,
       sessionAccounts?.of('codex', resumeSessionId),
-      codexSessions?.launchedSessions()
+      codexSessions?.launchedSessions(),
+      undefined,
+      accountsWithItsModel(onAccounts)
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>

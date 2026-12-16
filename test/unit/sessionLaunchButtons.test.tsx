@@ -17,7 +17,7 @@ vi.mock('../../src/renderer/src/components/SessionBackendIcon', () => ({
 const { lagReactTasks, stopLaggingReactTasks, expectReactTasksLagged } =
   await import('./helpers/reactTaskLag')
 const { render, cleanup, fireEvent, screen, waitFor, act } = await import('@testing-library/react')
-const { useStore } = await import('../../src/renderer/src/store')
+const { useStore, NoticeShown } = await import('../../src/renderer/src/store')
 const { SessionLaunchButtons, useSessionLaunch } =
   await import('../../src/renderer/src/components/SessionLaunchButtons')
 const { WorkspacePicker } = await import('../../src/renderer/src/components/WorkspacePicker')
@@ -99,6 +99,40 @@ describe('SessionLaunchButtons while a session starts', () => {
       expect(start.querySelector('[data-backend]')?.getAttribute('data-backend')).toBe(picked)
     }
   )
+})
+
+describe('a new-session dialog whose start is refused for its model', () => {
+  function Refused({ thrown, closed }: { thrown: Error; closed: () => void }) {
+    const launch = useSessionLaunch(
+      'local',
+      async () => {
+        throw thrown
+      },
+      closed
+    )
+    return (
+      <>
+        <button onClick={() => void launch.launch({ cwd: '/repo' }, 'codex')}>Create</button>
+        <p role="status">{launch.error}</p>
+      </>
+    )
+  }
+
+  it('closes, leaving the notice to say why, and shows no error of its own', async () => {
+    const closed = vi.fn()
+    render(<Refused thrown={new NoticeShown('No Codex account has Sol')} closed={closed} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce())
+    expect(screen.getByRole('status').textContent).toBe('')
+  })
+
+  it('stays open with the error when the start fails any other way', async () => {
+    const closed = vi.fn()
+    render(<Refused thrown={new Error('Codex is not installed')} closed={closed} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe(''))
+    expect(closed).not.toHaveBeenCalled()
+  })
 })
 
 const behind: WorkspaceRows = {

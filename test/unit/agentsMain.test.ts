@@ -20,7 +20,12 @@ import { accountsThatAreNeverAsked } from './helpers/agentAccounts'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 import { PARTS_THE_TEST_DOES_NOT_USE } from './helpers/agentMainParts'
 
-const targetOf = (binary: string): OneShotTarget => ({ binary, env: {}, done: () => {} })
+const targetOf = (binary: string): OneShotTarget => ({
+  binary,
+  env: {},
+  model: undefined,
+  done: () => {}
+})
 
 const catalogOf = (id: AgentId): AgentCatalog => ({
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [`/${id}/skills`],
@@ -115,7 +120,7 @@ describe('the agents registered with their main-process side', () => {
       })
 
     for (const id of AGENT_IDS) {
-      expect((await agents.oneShotTarget(id, undefined))?.binary).toBe(`the ${id} program`)
+      expect((await agents.oneShotTarget(id, undefined, {}))?.binary).toBe(`the ${id} program`)
       expect(agents.oneShot(id)).toBe(EVERY_AGENTS_ONE_SHOT[id])
       expect(await agents.listedModels(id)).toEqual([{ id: `${id}'s model`, efforts: [] }])
       expect(await agents.listedModelsOf(id, 'work')).toEqual([
@@ -135,7 +140,7 @@ describe('the agents registered with their main-process side', () => {
       ...PARTS_THE_TEST_DOES_NOT_USE
     })
 
-    expect(await agents.oneShotTarget(AGENT_IDS[1], undefined)).toBeNull()
+    expect(await agents.oneShotTarget(AGENT_IDS[1], undefined, {})).toBeNull()
     expect(await agents.listedModels(AGENT_IDS[1])).toBeUndefined()
     expect(await agents.listedModelsOf(AGENT_IDS[1], 'work')).toBeUndefined()
     expect(agents.oneShot(AGENT_IDS[1])).toBeUndefined()

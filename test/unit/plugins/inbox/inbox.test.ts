@@ -338,6 +338,41 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(h.highNotices[1].key).toBe('n1')
   })
 
+  it('takes a Pick again link to the setting that named a model, for each layer, and refuses one that does not say which setting', () => {
+    const settings = [
+      { at: 'task', workspace: '/ws/a', jobId: 'j1' },
+      { at: 'workspace', workspace: '/ws/a', backend: 'codex' },
+      { at: 'koloft', backend: 'agy' },
+      { at: 'assist', row: 'title' }
+    ] as const
+    for (const setting of settings) {
+      const link = { label: 'Pick again', to: { type: 'model-setting', setting } } as const
+      expect(
+        checkCardBody({ key: 'k', title: 'Could not start', level: 'high', links: [link] }, [])
+          .links
+      ).toEqual([link])
+    }
+    for (const setting of [
+      undefined,
+      { at: 'task', workspace: '/ws/a' },
+      { at: 'workspace', workspace: '/ws/a', backend: 'retired-agent' },
+      { at: 'koloft' },
+      { at: 'assist' },
+      { at: 'elsewhere', backend: 'codex' }
+    ])
+      expect(() =>
+        checkCardBody(
+          {
+            key: 'k',
+            title: 'Could not start',
+            level: 'high',
+            links: [{ label: 'Pick again', to: { type: 'model-setting', setting } as never }]
+          },
+          []
+        )
+      ).toThrow(InboxError)
+  })
+
   it('validates card links and actions strictly: allows settings links, rejects non-http browser URLs, danger buttons, and session actions', () => {
     const warn: string[] = []
     const ok = checkCardBody(

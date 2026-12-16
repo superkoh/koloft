@@ -638,6 +638,7 @@ async function stage(kind: Kind): Promise<Stage> {
       ],
       pickFacts: async () => ({ standInForTheStrongestModel: null }),
       launch: async () => null,
+      launchForTheOwner: async () => null,
       handOverLaunch: () => {
         throw new Error('no session is started in this bench')
       },

@@ -1867,12 +1867,11 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§21
-  test('an Assist job set to Gemini 4 Carbon runs agy -p on Neon when the account has no Carbon, and says so once', async ({
+  test('an Assist job set to Gemini 4 Carbon, which no account has, runs no agy -p on Carbon, and a notice that stays says so once per app run', async ({
     env
   }) => {
     const PROMPT = 'Fix the flaky login test'
-    const NOTE =
-      'Koloft Assist: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
+    const NOTE = 'Route what you type in ⌘P: no Antigravity account has Carbon (set in: Assist)'
     installAgy(env)
     seedSettings(env, {
       hintsOff: true,
@@ -1889,11 +1888,10 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      const note = page.locator('.toast-msg', { hasText: NOTE })
-      const ranOn = (model: string): string[][] =>
-        agyCalls(env)
-          .filter((c) => c.argv[1] === '-p' && c.argv.includes(model))
-          .map((c) => c.argv.slice(5))
+      const notice = page.locator('.toast.notice')
+      const note = notice.locator('.toast-msg', { hasText: NOTE })
+      const runsOnCarbon = (): AgyCall[] =>
+        agyCalls(env).filter((c) => c.argv[1] === '-p' && c.argv.includes('gemini-4-carbon'))
       const ask = async (): Promise<void> => {
         await sendShortcut(app, 'shortcut:command-palette')
         const askBox = page.locator('.modal.palette').getByRole('textbox', { name: 'Ask or jump' })
@@ -1904,9 +1902,9 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await ask()
       await expect(note).toBeVisible({ timeout: 40_000 })
       await expect.poll(() => readAllCalls(env).length, { timeout: 40_000 }).toBe(1)
-      expect(ranOn('gemini-4-neon')).toEqual([['--model', 'gemini-4-neon', '--effort', 'medium']])
-      expect(ranOn('gemini-4-carbon')).toEqual([])
-      await expect(note).toHaveCount(0)
+      expect(runsOnCarbon()).toEqual([])
+      await notice.getByRole('button', { name: 'Close' }).click()
+      await expect(notice).toHaveCount(0)
 
       await ask()
       let saidAgain = false
@@ -1919,7 +1917,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
           { timeout: 40_000 }
         )
         .toBe(2)
-      expect(ranOn('gemini-4-neon')).toHaveLength(2)
+      expect(runsOnCarbon()).toEqual([])
       expect(saidAgain).toBe(false)
     } finally {
       await quitAndClose(app)

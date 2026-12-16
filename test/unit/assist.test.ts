@@ -7,6 +7,7 @@ import { agyTokenFile, oneShotAgyHome } from '../../src/agents/agy/main/agyAccou
 import type { AssistSetting, BackendId } from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
+import { everyAccountHasTheRowsModel } from './helpers/assistModels'
 
 function recordingBinary(name: string, reply: string): { bin: string; log: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-'))
@@ -55,13 +56,13 @@ function assistWith(
     picks: picksOf(assist),
     enabled: (backend) => !off.includes(backend),
     ...REAL_ONE_SHOTS,
-    target: async (backend) => {
+    modelFor: everyAccountHasTheRowsModel,
+    target: async (backend, model) => {
       const binary = bins[backend]
       if (!binary) return null
       const env = backend === 'codex' ? { CODEX_HOME: '/homes/work' } : {}
-      return { binary, env, done: nothingToCleanUp }
-    },
-    onThisAccount: async (_backend, asked) => asked
+      return { binary, env, model, done: nothingToCleanUp }
+    }
   })
 }
 
@@ -87,12 +88,13 @@ describe('Koloft Assist', () => {
       picks: picksOf({ backend: 'agy' }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async (backend) => {
+      modelFor: everyAccountHasTheRowsModel,
+      target: async (backend, model) => {
         if (backend === 'agy') throw new Error('ENOSPC: no space left on device, mkdtemp')
-        if (backend === 'claude') return { binary: claude.bin, env: {}, done: nothingToCleanUp }
+        if (backend === 'claude')
+          return { binary: claude.bin, env: {}, model, done: nothingToCleanUp }
         return null
-      },
-      onThisAccount: async (_backend, asked) => asked
+      }
     })(JOB)
     expect(reply?.trim()).toBe('From Claude')
   })
@@ -104,14 +106,16 @@ describe('Koloft Assist', () => {
       picks: picksOf({ backend: 'agy' }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async (backend) => {
+      modelFor: everyAccountHasTheRowsModel,
+      target: async (backend, model) => {
         if (backend === 'agy') {
           cancel.abort()
           throw new Error('ENOSPC: no space left on device, mkdtemp')
         }
-        return backend === 'claude' ? { binary: claude.bin, env: {}, done: nothingToCleanUp } : null
-      },
-      onThisAccount: async (_backend, asked) => asked
+        return backend === 'claude'
+          ? { binary: claude.bin, env: {}, model, done: nothingToCleanUp }
+          : null
+      }
     })({ ...JOB, signal: cancel.signal })
     expect(reply).toBeNull()
     expect(read(claude.log + '.argv')).toBeNull()
@@ -181,40 +185,111 @@ describe('Koloft Assist', () => {
   })
 
   // AGY§23
-  it('asks for the account to run on with the model the job will run, so an account with room for that model only is still found', async () => {
-    const claude = recordingBinary('claude', 'NEWS')
-    const asked: [BackendId, string | undefined][] = []
+  it('checks the row’s own model on the accounts, then asks for an account to run on with the model found and the accounts that list it, so only an account that has it is picked', async () => {
+    const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))
+    const onAccounts = { work: 'gemini-4.1-neon' }
+    const checked: unknown[] = []
+    const asked: unknown[] = []
     await koloftAssist({
-      picks: picksOf({ rows: { route: { backend: 'claude', model: 'opus', effort: 'high' } } }),
+      picks: picksOf({ rows: { route: { backend: 'agy', model: 'neon', effort: 'high' } } }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async (backend, model) => {
-        asked.push([backend, model])
-        return backend === 'claude' ? { binary: claude.bin, env: {}, done: nothingToCleanUp } : null
+      modelFor: async (row, backend, launch) => {
+        checked.push([row, backend, launch.model, launch.effort])
+        return { ok: true, pick: { model: 'gemini-4.1-neon', effort: 'high' }, onAccounts }
       },
-      onThisAccount: async (_backend, picked) => picked
+      target: async (backend, model, on) => {
+        asked.push([backend, model, on])
+        return backend === 'agy'
+          ? { binary: agy.bin, env: {}, model, done: nothingToCleanUp }
+          : null
+      }
     })({ ...JOB, row: 'route' })
-    expect(asked[0]).toEqual(['claude', 'opus'])
+    expect(checked[0]).toEqual(['route', 'agy', 'neon', 'high'])
+    expect(asked[0]).toEqual(['agy', 'gemini-4.1-neon', onAccounts])
   })
 
   // AGY§21
-  it('runs a job on the model its account has in place of the picked one, without the thinking level that model does not take', async () => {
+  it('runs a job on the picked account’s own id of the model, at the thinking level the check kept', async () => {
     const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))
     const reply = await koloftAssist({
       picks: picksOf({
         backend: 'agy',
-        rows: { route: { backend: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } }
+        rows: { route: { backend: 'agy', model: 'neon', effort: 'xhigh' } }
       }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async () => ({ binary: agy.bin, env: {}, done: nothingToCleanUp }),
-      onThisAccount: async () => ({ model: 'gemini-4-argon' })
+      modelFor: async () => ({
+        ok: true,
+        pick: { model: 'gemini-4.1-neon' },
+        onAccounts: { work: 'gemini-4-neon', home: 'gemini-4.1-neon' }
+      }),
+      target: async () => ({
+        binary: agy.bin,
+        env: {},
+        model: 'gemini-4-neon',
+        done: nothingToCleanUp
+      })
     })({ ...JOB, row: 'route' })
     expect(reply).toBe('NEWS')
     const argv = read(agy.log + '.argv')!
       .trim()
       .split('\n')
-    expect(argv.slice(argv.indexOf('json') + 1)).toEqual(['--model', 'gemini-4-argon'])
+    expect(argv.slice(argv.indexOf('json') + 1)).toEqual(['--model', 'gemini-4-neon'])
+  })
+
+  it('calls no AI when no account of its tool has the job’s model, so the job goes its way without AI', async () => {
+    const agy = recordingBinary('agy', JSON.stringify({ status: 'SUCCESS', response: 'NEWS' }))
+    const targets: BackendId[] = []
+    const reply = await koloftAssist({
+      picks: picksOf({ backend: 'agy', rows: { route: { backend: 'agy', model: 'neon' } } }),
+      enabled: (backend) => backend === 'agy',
+      ...REAL_ONE_SHOTS,
+      modelFor: async () => null,
+      target: async (backend, model) => {
+        targets.push(backend)
+        return { binary: agy.bin, env: {}, model, done: nothingToCleanUp }
+      }
+    })({ ...JOB, row: 'route' })
+    expect(reply).toBeNull()
+    expect(targets).toEqual([])
+    expect(read(agy.log + '.argv')).toBeNull()
+  })
+
+  it('counts the wait for the account’s models toward the job’s time limit', async () => {
+    const LIMIT_MS = 1000
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-wait-'))
+    const bin = path.join(dir, 'claude')
+    fs.writeFileSync(
+      bin,
+      `#!/bin/sh\ncat > /dev/null\nsleep ${(0.6 * LIMIT_MS) / 1000}\necho ok\n`,
+      { mode: 0o755 }
+    )
+    vi.resetModules()
+    process.env.KOLOFT_ASSIST_TIMEOUT_MS = String(LIMIT_MS)
+    try {
+      const { koloftAssist: fresh } = await import('../../src/main/assist')
+      const answerAfterWaiting = (waitMs: number): Promise<string | null> =>
+        fresh({
+          picks: picksOf({ backend: 'claude' }),
+          enabled: () => true,
+          ...REAL_ONE_SHOTS,
+          modelFor: (row, backend, launch) =>
+            new Promise((done) =>
+              setTimeout(() => done(everyAccountHasTheRowsModel(row, backend, launch)), waitMs)
+            ),
+          target: async (_backend, model) => ({
+            binary: bin,
+            env: {},
+            model,
+            done: nothingToCleanUp
+          })
+        })(JOB)
+      expect((await answerAfterWaiting(0))?.trim()).toBe('ok')
+      expect(await answerAfterWaiting(0.7 * LIMIT_MS)).toBeNull()
+    } finally {
+      delete process.env.KOLOFT_ASSIST_TIMEOUT_MS
+    }
   })
 
   it('removes the throwaway folder, and the copy of the sign-in token in it, of a job cancelled while its target was being made', async () => {
@@ -229,48 +304,23 @@ describe('Koloft Assist', () => {
       picks: picksOf({ backend: 'agy' }),
       enabled: () => true,
       ...REAL_ONE_SHOTS,
-      target: async () => {
+      modelFor: everyAccountHasTheRowsModel,
+      target: async (_backend, model) => {
         const shot = oneShotAgyHome(home, path.join(root, 'agy-one-shots'), false)
         shotDir = shot.dir
         cancel.abort()
-        return { binary: agy.bin, env: {}, args: [`--gemini_dir=${shot.dir}`], done: shot.done }
-      },
-      onThisAccount: async (_backend, asked) => asked
+        return {
+          binary: agy.bin,
+          env: {},
+          args: [`--gemini_dir=${shot.dir}`],
+          model,
+          done: shot.done
+        }
+      }
     })({ ...JOB, signal: cancel.signal })
     expect(reply).toBeNull()
     expect(read(agy.log + '.argv')).toBeNull()
     await vi.waitFor(() => expect(fs.existsSync(shotDir)).toBe(false))
-  })
-
-  it('counts the wait for the account’s models toward the job’s time limit', async () => {
-    const LIMIT_MS = 1000
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-wait-'))
-    const bin = path.join(dir, 'claude')
-    fs.writeFileSync(
-      bin,
-      `#!/bin/sh\ncat > /dev/null\nsleep ${(0.6 * LIMIT_MS) / 1000}\necho ok\n`,
-      {
-        mode: 0o755
-      }
-    )
-    vi.resetModules()
-    process.env.KOLOFT_ASSIST_TIMEOUT_MS = String(LIMIT_MS)
-    try {
-      const { koloftAssist: fresh } = await import('../../src/main/assist')
-      const answerAfterWaiting = (waitMs: number): Promise<string | null> =>
-        fresh({
-          picks: picksOf({ backend: 'claude' }),
-          enabled: () => true,
-          ...REAL_ONE_SHOTS,
-          target: async () => ({ binary: bin, env: {}, done: nothingToCleanUp }),
-          onThisAccount: (_backend, asked) =>
-            new Promise((done) => setTimeout(() => done(asked), waitMs))
-        })(JOB)
-      expect((await answerAfterWaiting(0))?.trim()).toBe('ok')
-      expect(await answerAfterWaiting(0.7 * LIMIT_MS)).toBeNull()
-    } finally {
-      delete process.env.KOLOFT_ASSIST_TIMEOUT_MS
-    }
   })
 
   describe('a model the account does not take', () => {
@@ -470,8 +520,13 @@ describe('Koloft Assist', () => {
           }),
           enabled: () => true,
           ...REAL_ONE_SHOTS,
-          target: async () => ({ binary: codex, env: {}, done: nothingToCleanUp }),
-          onThisAccount: async (_backend, asked) => asked
+          modelFor: everyAccountHasTheRowsModel,
+          target: async (_backend, model) => ({
+            binary: codex,
+            env: {},
+            model,
+            done: nothingToCleanUp
+          })
         })
       } finally {
         delete process.env.KOLOFT_ASSIST_TIMEOUT_MS

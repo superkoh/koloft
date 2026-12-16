@@ -1,7 +1,7 @@
 import { useState, type JSX } from 'react'
 import { CRON_EFFORTS, type BackendId, type CronEffort, type OwnPick } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import { modelLabel, pickedModelLabel, pickedModelName } from '@shared/modelNames'
+import { modelLabel, pickedModelLabel, pickedModelName, withoutItsEffort } from '@shared/modelNames'
 import type { PickerModels } from '../useModelChoices'
 
 const EFFORT_LABEL: Record<CronEffort, string> = {
@@ -46,10 +46,23 @@ export function useFieldFocus(): {
   }
 }
 
+export function modelNoAccountHas(
+  choices: PickerModels,
+  model: string | undefined,
+  unsetModelRuns?: string
+): string | undefined {
+  const runs = model || unsetModelRuns
+  const short = runs && pickedModelName(choices.backend, withoutItsEffort(runs))
+  return short && choices.everyAccountListed && !choices.models.some((m) => m.id === short)
+    ? short
+    : undefined
+}
+
 export function ModelAndThinking(p: {
   choices: PickerModels
   model: string
   unsetModel: string
+  unsetModelRuns?: string
   onModel(model: string): void
   modelHint?: string
   efforts: readonly CronEffort[]
@@ -58,8 +71,18 @@ export function ModelAndThinking(p: {
   onEffort(effort: CronEffort | ''): void
   effortHint: string
 }): JSX.Element {
-  const picked = p.model && pickedModelName(p.choices.backend, p.model)
+  const backend = p.choices.backend
+  const picked = p.model && pickedModelName(backend, p.model)
   const offered = p.choices.models.map((m) => ({ value: m.id, label: m.label }))
+  const gone = modelNoAccountHas(p.choices, p.model, p.unsetModelRuns)
+  const goneChip = gone && (picked || '')
+  const goneLine =
+    gone &&
+    `No ${BACKEND_LABEL[backend]} account has ${modelLabel(gone)}${
+      picked
+        ? `. Pick another, or ${p.unsetModel}.`
+        : ', Koloft’s default for this. Pick one it has.'
+    }`
   const modelChips = [
     { value: '', label: p.unsetModel },
     ...offered,
@@ -82,13 +105,16 @@ export function ModelAndThinking(p: {
           {modelChips.map((c) => (
             <button
               key={c.value}
-              className={'chip' + (picked === c.value ? ' on' : '')}
+              className={
+                'chip' + (picked === c.value ? ' on' : '') + (goneChip === c.value ? ' gone' : '')
+              }
               onClick={() => p.onModel(c.value)}
             >
               {c.label}
             </button>
           ))}
         </div>
+        {goneLine && <p className="field-hint bad">{goneLine}</p>}
         {p.choices.note && <p className="field-hint">{p.choices.note}</p>}
         {p.modelHint && <p className="field-hint">{p.modelHint}</p>}
       </div>

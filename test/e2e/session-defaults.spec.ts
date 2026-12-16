@@ -465,7 +465,7 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
     }
   })
 
-  test("on a remote workspace with no session defaults each of the three agents starts on this Mac's Koloft default — Antigravity's Carbon on Neon, as the account has no Carbon", async ({
+  test("on a remote workspace with no session defaults, Claude and Codex start on this Mac's Koloft default; Antigravity's Carbon, which no account has, opens no session and a notice that stays says so, its Pick again opening that default", async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -489,19 +489,27 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
       expect(flagAfter(claude.argv, '--model')).toBe('sonnet')
       expect(flagAfter(claude.argv, '--effort')).toBe('low')
 
-      for (const [i, agent] of OTHER_AGENTS_ON_THE_MACHINE.entries()) {
-        await newSessionInWith(page, REMOTE_WS_NAME, agent.label)
-        await agent.bound?.(page)
-        await expect(rows).toHaveCount(i + 2, { timeout: 60_000 })
-        await expect(rows.and(page.locator('.st-pending'))).toHaveCount(0, { timeout: 60_000 })
-      }
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
+      await expect(rows).toHaveCount(2, { timeout: 60_000 })
+      await expect(rows.and(page.locator('.st-pending'))).toHaveCount(0, { timeout: 60_000 })
       await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(1)
       const codex = codexCalls(env)[0].argv
       expect(flagAfter(codex, '-m')).toBe('gpt-6.1-sol')
       expect(codex).toContain('model_reasoning_effort="low"')
-      await expect.poll(() => machineAgyCalls(env).length, { timeout: 60_000 }).toBe(1)
-      expect(flagAfter(machineAgyCalls(env)[0].argv, '--model')).toBe('gemini-4-neon')
-      expect(flagAfter(machineAgyCalls(env)[0].argv, '--effort')).toBe('high')
+
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      const notice = page.locator('.toast.notice')
+      await expect(
+        notice.locator('.toast-msg', {
+          hasText: 'No Antigravity account has Carbon (set in: Koloft settings)'
+        })
+      ).toBeVisible({ timeout: 60_000 })
+      await expect(rows).toHaveCount(2)
+      expect(machineAgyCalls(env).filter((c) => c.argv.includes('--model'))).toEqual([])
+      await notice.getByRole('button', { name: 'Pick again' }).click()
+      await expect(notice).toHaveCount(0)
+      await expect(koloftDefault(page, 'Antigravity')).toHaveAttribute('aria-expanded', 'true')
+      await expect(koloftDefault(page, 'Antigravity')).toHaveClass(/\bdanger\b/)
     } finally {
       await quitAndClose(app)
     }
