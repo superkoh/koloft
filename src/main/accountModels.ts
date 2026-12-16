@@ -66,7 +66,7 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
       return Promise.all(
         names.map(async (account, i) => {
           if (goByTheLastRead) {
-            if (!last[i]) void read(backend, account)
+            void read(backend, account)
             return { account, listed: last[i] }
           }
           const fresh = await readWithin(backend, account)

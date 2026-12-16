@@ -75,6 +75,6 @@ export function checkModel(
   const unread = found.filter(({ model }) => model === undefined)
   const label = modelLabel(pickedModelName(backend, withoutItsEffort(named)))
   if (!unread.length) return { ok: false, why: 'no account has it', label }
-  if (!namesOneVersion(backend, named)) return { ok: false, why: 'lists not read', label }
+  if (!namesOneVersion(named)) return { ok: false, why: 'lists not read', label }
   return asIs(named, Object.fromEntries(unread.map(({ account }) => [account, named])))
 }

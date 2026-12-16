@@ -609,7 +609,9 @@ export class CronRunner {
           res.refused?.opens,
           epoch
         )
-        return { ok: false, reason: 'failed' }
+        return res.refused
+          ? { ok: false, reason: 'model', why: res.refused.text }
+          : { ok: false, reason: 'failed' }
       }
       const run: LiveRun = {
         jobId: job.id,

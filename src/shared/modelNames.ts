@@ -22,8 +22,7 @@ export type ModelChoices =
 export const shortModelName = (backend: BackendId, id: string): string =>
   withoutBrandOrVersion(id, agentManifest(backend).brandWordStartingItsModelIds)
 
-export const namesOneVersion = (backend: BackendId, id: string): boolean =>
-  shortModelName(backend, id) !== id
+export const namesOneVersion = (id: string): boolean => versionOf(id).length > 0
 
 export const withoutItsEffort = (id: string): string => {
   const cut = id.lastIndexOf('-')

@@ -1028,6 +1028,7 @@ export const useStore = create<AppState>((set, get) => ({
       void window.api.terminal
         .create(launch)
         .then((res) => {
+          if (!res.ok && res.code === 'model') return get().showNotice(res.notice)
           if (!res.ok) return get().showToast(RELAUNCH_REFUSED_NOTICE)
           if (!get().tabs.some((x) => x.id === oldId)) return window.api.terminal.kill(res.id)
           swapTo(res, { sessionId: undefined })
