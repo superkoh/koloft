@@ -128,8 +128,11 @@
     </p>
     <p>
       Who sees this: every agent starts switched on, and the welcome opens by itself only the first
-      time Koloft opens with an empty sidebar. So in practice a person meets a switched-off agent on
-      screen 1 only after <b>Settings ▸ Welcome ▸ Show welcome again</b>.
+      time Koloft opens with an empty sidebar. So a person meets a switched-off agent on screen 1
+      almost only after <b>Settings ▸ Welcome ▸ Show welcome again</b>. The other way: while the
+      welcome steps aside for an install or sign-in tab, the Settings button in the title bar still
+      works, and a switch turned off there shows on screen 1 at once (the welcome reads the switches
+      live).
     </p>
     <p>
       Each frame below is screen 1 drawn with the app's own compiled CSS and the DOM the e2e
@@ -165,6 +168,15 @@
           </li>
           <li>The chip counts only agents that are on: 2 of 2.</li>
           <li>The title and the line under it still name all three agents Koloft can run.</li>
+          <li>
+            While Koloft is still checking what is installed, the switched-off card already says
+            Turned off (the switches are known at once); the others say "Looking…" as today.
+          </li>
+          <li>
+            Cost: the card points to Settings ▸ Sessions but gives no way there. While the welcome
+            is open, the Settings shortcut does nothing; the person finishes or skips the welcome
+            first.
+          </li>
         </ul>
       </div>
       <div class="opt">
@@ -179,6 +191,14 @@
             Codex."
           </li>
           <li>The screen no longer shows that Antigravity exists at all.</li>
+          <li>
+            The background glows go with the cards, and they are placed by position: with the middle
+            agent off, the glows after it move.
+          </li>
+          <li>
+            Screen 2 still lists and counts the sessions of a switched-off agent, so an agent
+            missing from screen 1 can show up again on screen 2.
+          </li>
         </ul>
       </div>
     </div>
@@ -240,9 +260,14 @@
       </li>
       <li>
         "Turned off … in Settings ▸ Sessions" uses the words Koloft already uses for a switched-off
-        agent ("Codex is turned off in Settings ▸ Sessions").
+        agent ("Codex is turned off in Settings ▸ Sessions"). At the card's 11 px the app's mono
+        font draws the ▸ small, so it can look like a dot in the frames.
       </li>
       <li>Nothing else on screen 1 changes: Continue, Skip setup and the progress bar stay.</li>
+      <li>
+        Screen 2 (the sessions found on this Mac) lists every agent's sessions under all three
+        options; only screens 3 and 4 leave switched-off agents out.
+      </li>
     </ul>
 
     <h2>Each kind of session tab</h2>
