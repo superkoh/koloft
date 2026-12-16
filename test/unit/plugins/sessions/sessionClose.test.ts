@@ -64,8 +64,8 @@ beforeEach(() => {
   fs.writeFileSync(path.join(tree, 'node_modules', 'dep.js'), 'ignored')
 })
 
-afterEach(() => {
-  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+afterEach(async () => {
+  await fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe('closing a session that runs in its own worktree', () => {
