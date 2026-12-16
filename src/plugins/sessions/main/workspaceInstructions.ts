@@ -62,6 +62,7 @@ export const workspaceBlock = (
 ): InstructionsBlock => ({
   name: `the instructions of workspace ${basename(workspace)}`,
   read: async () => textInUse((await defaults.read(workspace)).instructions),
+  leavesOutEveryWorkspace: async () => !!(await defaults.read(workspace)).leavesOutEveryWorkspace,
   check: async (text) => {
     const saved = await defaults.read(workspace)
     versionsWith(saved, text, '', now())

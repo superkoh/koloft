@@ -22,7 +22,10 @@ import type { InstructionAsk, OwnersAnswer } from './instructionAsks'
 export interface InstructionsBlock extends InstructionsStore {
   name: string
   forEveryWorkspace?: true
+  leavesOutEveryWorkspace?(): Promise<boolean>
 }
+
+const LEAVES_OUT_EVERY_WORKSPACE = 'This workspace leaves out the instructions for every workspace.'
 
 export interface InstructionsVerbDeps {
   askTheOwner(
@@ -119,8 +122,9 @@ export function instructionsVerb(d: InstructionsVerbDeps): AgentVerb {
     if (!target.ok) return target.reply
     const { block } = target
     if (!p.edit) {
-      const text = await block.read()
-      return answered(text || `${capitalized(block.name)} are empty.`)
+      const text = (await block.read()) || `${capitalized(block.name)} are empty.`
+      const leavesOut = await block.leavesOutEveryWorkspace?.()
+      return answered(leavesOut ? `${text}\n${LEAVES_OUT_EVERY_WORKSPACE}` : text)
     }
     if (p.edit === ADD_A_LINE && !cleanInstructions(p.words))
       return refused(WORDS_AFTER_DASHES(p.edit), EXIT_USAGE)
