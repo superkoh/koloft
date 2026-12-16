@@ -836,22 +836,6 @@ describe('the butler', () => {
     }
   )
 
-  // AGY§21
-  it('says which model it runs on in place of the picked one: under its own name, or in the same line as why it starts a new conversation', async () => {
-    const modelNote = 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
-    choice = { backend: 'agy', model: 'gemini-4-neon', modelNote }
-    await opened(make())
-    expect(toasts).toEqual([`Alfred: ${modelNote}`])
-
-    toasts = []
-    session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
-    transcripts.add(CLAUDE_KEY)
-    await opened(make())
-    expect(toasts).toEqual([
-      `Alfred now runs on Antigravity, so it starts a new conversation. ${modelNote}`
-    ])
-  })
-
   // CC§3 CODEX§11
   it('given a model and thinking, it resumes its conversation with them and remembers them; set back to the tool’s own, it starts a new conversation and says so, since the old one would keep what it was given', async () => {
     session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
@@ -879,6 +863,19 @@ describe('the butler', () => {
     c.onPtyExit('tab-1')
     choice = { error: 'Alfred cannot start: no.' }
     expect(await c.open()).toEqual({ ok: false, error: 'Alfred cannot start: no.' })
+  })
+
+  it('when it cannot run, it does not resume its last conversation either, and adds no toast of its own to the reason it gives back', async () => {
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    choice = { error: 'No Codex account has Sol (set in: Alfred)' }
+    expect(await make().open('[Discord] hi')).toEqual({
+      ok: false,
+      error: 'No Codex account has Sol (set in: Alfred)'
+    })
+    expect(started).toEqual([])
+    expect(resumed).toEqual([])
+    expect(toasts).toEqual([])
   })
 
   it('refuses to open while its conversation runs in another process, and says so when its tab never comes', async () => {

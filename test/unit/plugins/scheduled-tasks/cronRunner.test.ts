@@ -23,6 +23,7 @@ import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { Inbox } from '../../../../src/plugins/inbox/main/inbox'
 import type { HighCardNotice } from '../../../../src/plugins/inbox/api'
+import type { LaunchNotice } from '../../../../src/shared/pickAgain'
 import type {
   BackendId,
   CronJob,
@@ -84,6 +85,7 @@ function makeHarness(
   tidied: Map<string, TidyResult>
   tidyRun: ReturnType<typeof vi.fn>
   toasts: string[]
+  notices: LaunchNotice[]
   launches: LaunchRequest[]
   states: CronState[]
   killedTabs: string[]
@@ -126,6 +128,7 @@ function makeHarness(
       tidied.get(name) ?? { removed: false, kept: [] }
   )
   const toasts: string[] = []
+  const notices: LaunchNotice[] = []
   const launches: LaunchRequest[] = []
   const states: CronState[] = []
   const killedTabs: string[] = []
@@ -178,6 +181,9 @@ function makeHarness(
     toast: (t: string) => {
       toasts.push(t)
     },
+    notice: (n: LaunchNotice) => {
+      notices.push(n)
+    },
     notify,
     inbox,
     push: (s: CronState) => {
@@ -216,6 +222,7 @@ function makeHarness(
     tidied,
     tidyRun,
     toasts,
+    notices,
     launches,
     states,
     killedTabs,
@@ -446,7 +453,7 @@ describe('CronRunner — reasons a run does not start', () => {
     expect(h.save).toHaveBeenCalled()
   })
 
-  it('passes the account check’s own reason to the history, the toast and the caller, and never launches', async () => {
+  it('passes the account check’s own reason to the history, a notice that opens the account settings, and the caller, and never launches', async () => {
     const h = makeHarness([makeJob()])
     h.flags.account = false
     expect(await h.runner.runNow('j1')).toEqual({
@@ -461,7 +468,13 @@ describe('CronRunner — reasons a run does not start', () => {
       note: ACCOUNT_CHECK_REASON,
       manual: true
     })
-    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`])
+    expect(h.notices).toEqual([
+      {
+        text: `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+        opens: { at: 'accounts' }
+      }
+    ])
+    expect(h.toasts).toEqual([])
   })
 
   it('refuses a job whose agent is turned off in Settings ▸ Sessions, a job saved with no agent counting as Claude, and says so in the history, the toast and the reply', async () => {
@@ -3339,5 +3352,110 @@ describe('CronRunner — Inbox cards', () => {
         c.name
       ).toHaveLength(0)
     }
+  })
+})
+
+describe('CronRunner — a run whose model no account can run', () => {
+  const EVERY_TEN_MINUTES = { schedule: { kind: 'every', n: 10, unit: 'minutes' } } as const
+
+  const refusedBy = (refused: LaunchNotice) => vi.fn((): LaunchResult => ({ ok: false, refused }))
+
+  const LAYERS: LaunchNotice[] = [
+    {
+      text: 'No Codex account has Sol (set in: this task)',
+      opens: { at: 'task', workspace: '/ws/a', jobId: 'j1' }
+    },
+    {
+      text: 'No Codex account has Sol (set in: workspace a)',
+      opens: { at: 'workspace', workspace: '/ws/a', backend: 'codex' }
+    },
+    {
+      text: 'No Codex account has Sol (set in: Koloft settings)',
+      opens: { at: 'koloft', backend: 'codex' }
+    }
+  ]
+
+  it.each(LAYERS)(
+    'writes the real reason in place of "exited before it started", in its history and on its card, with a Pick again link to the layer that set the model ($opens.at)',
+    async (refused) => {
+      const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+        bootTime: T0 + 6 * MIN,
+        launch: refusedBy(refused)
+      })
+      h.runner.start()
+      await h.tick(T0 + 10 * MIN)
+
+      expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: refused.text })
+      const cards = h.inbox.all()
+      expect(cards).toHaveLength(1)
+      expect(cards[0]).toMatchObject({
+        title: 'Scheduled task “Nightly report” could not start',
+        level: 'high',
+        actions: []
+      })
+      expect(cards[0].blocks).toEqual([{ type: 'text', text: refused.text }])
+      expect(cards[0].links).toEqual([
+        { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
+      ])
+      expect(JSON.stringify(cards[0])).not.toContain('exited before it started')
+    }
+  )
+
+  it('links the card to the account settings when the accounts’ model lists could not be read', async () => {
+    const refused: LaunchNotice = {
+      text: 'Couldn’t read the Codex accounts’ model lists, so Koloft can’t tell which Sol to run',
+      opens: { at: 'accounts' }
+    }
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+
+    expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: refused.text })
+    expect(h.inbox.all()[0].links).toEqual([
+      { label: 'Open account settings', to: { type: 'settings', pane: 'accounts' } }
+    ])
+  })
+
+  it('merges failures in a row into one card that keeps its reason and its Pick again link', async () => {
+    const refused = LAYERS[0]
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+
+    const open = h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open).toHaveLength(1)
+    expect(open[0].key).toBe(`failed:j1:${T0 + 10 * MIN}`)
+    expect(open[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${refused.text}.` }
+    ])
+    expect(open[0].links).toEqual([
+      { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
+    ])
+    expect(h.highNotices).toHaveLength(1)
+  })
+
+  it('shows a run started by hand as a notice that opens the setting, not as a toast, and posts no card', async () => {
+    const refused = LAYERS[1]
+    const h = makeHarness([makeJob({ backend: 'codex' })], { launch: refusedBy(refused) })
+
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'failed' })
+    expect(h.jobs[0].history[0]).toEqual({
+      dueAt: T0,
+      state: 'failed',
+      note: refused.text,
+      manual: true
+    })
+    expect(h.notices).toEqual([
+      { text: expect.stringContaining(refused.text), opens: refused.opens }
+    ])
+    expect(h.toasts.filter((t) => t.includes(refused.text))).toEqual([])
+    expect(h.inbox.all()).toHaveLength(0)
   })
 })

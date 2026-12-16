@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendId } from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
+import { everyAccountHasTheRowsModel } from './helpers/assistModels'
 
 const GONE_WITHIN_MS = 3_000
 const BACKENDS = Object.keys(EVERY_AGENTS_ONE_SHOT) as BackendId[]
@@ -92,11 +93,11 @@ function assistOn(backend: BackendId, binary: string, targets: BackendId[] = [])
     }),
     enabled: () => true,
     oneShot: (b) => EVERY_AGENTS_ONE_SHOT[b],
-    target: async (b) => {
+    modelFor: everyAccountHasTheRowsModel,
+    target: async (b, model) => {
       targets.push(b)
-      return b === backend ? { binary, env: {}, done: () => {} } : null
-    },
-    onThisAccount: async (_b, asked) => asked
+      return b === backend ? { binary, env: {}, model, done: () => {} } : null
+    }
   })
 }
 

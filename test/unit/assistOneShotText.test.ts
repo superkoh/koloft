@@ -9,6 +9,7 @@ import type { ModelAndEffort } from '../../src/core/assistModels'
 import { AGENT_IDS, type AgentId } from '../../src/core/agent/registry'
 import type { AssistRowId } from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
+import { ownPickOf } from '../../src/shared/sessionPicks'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 
 const PINNED = './assist-one-shot-text'
@@ -123,7 +124,7 @@ async function assistOn(
   id: AgentId,
   row: AssistRowId,
   fake: Fake,
-  onThisAccount: (asked: ModelAndEffort) => ModelAndEffort = (asked) => asked
+  onTheAccounts: (asked: ModelAndEffort) => ModelAndEffort = (asked) => asked
 ): Promise<string> {
   const answer = await koloftAssist({
     picks: () => ({
@@ -133,16 +134,20 @@ async function assistOn(
     }),
     enabled: () => true,
     oneShot: (backend) => EVERY_AGENTS_ONE_SHOT[backend],
-    target: async (backend) =>
+    modelFor: async (_row, _backend, launch) => {
+      const found = onTheAccounts(launch)
+      return { ok: true, pick: ownPickOf(found.model, found.effort) ?? {}, onAccounts: {} }
+    },
+    target: async (backend, model) =>
       backend === id
         ? {
             binary: fake.bin,
             env: envOf(id),
             ...(extraArgsOf(id).length && { args: extraArgsOf(id) }),
+            model,
             done: () => {}
           }
-        : null,
-    onThisAccount: async (_backend, asked) => onThisAccount(asked)
+        : null
   })({ row, system: SYSTEM, prompt: PROMPT })
   return shown(fake.runs(), answer)
 }
