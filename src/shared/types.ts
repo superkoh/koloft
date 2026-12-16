@@ -386,6 +386,7 @@ export interface AppSettings {
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
   sessionDefaults: Record<string, SessionDefaults>
+  koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
 }
 
@@ -407,11 +408,13 @@ export type SessionDefaultsDraft = Omit<SessionDefaults, 'instructions'> & {
   instructionsOpened: string
 }
 
+export type FamilyEfforts = Partial<Record<BackendId, Record<string, CronEffort[]>>>
+
 export type SessionDefaultsRead =
   | {
       ok: true
       defaults: SessionDefaults
-      familyEfforts: Partial<Record<BackendId, Record<string, CronEffort[]>>>
+      familyEfforts: FamilyEfforts
     }
   | { ok: false; error: string }
 
@@ -501,6 +504,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitSuggestionsDismissed: [],
   gitMachines: {},
   sessionDefaults: {},
+  koloftPicks: {},
   everyWorkspaceInstructions: []
 }
 

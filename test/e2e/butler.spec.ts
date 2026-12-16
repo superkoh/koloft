@@ -51,7 +51,7 @@ import {
   picksFor
 } from './helpers/p1'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { closeSettings, openSettings } from './helpers/extensions'
+import { closeSettings, openPluginPage, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
   killFakeRemote,
@@ -650,6 +650,30 @@ test.describe('The butler: one global session at the top of the sessions list, k
       const { argv } = agySessionCalls(env)[0]
       expect(argv[argv.indexOf('--model') + 1]).toBe('gemini-4-neon')
       expect(argv[argv.indexOf('--effort') + 1]).toBe('high')
+    } finally {
+      await close()
+    }
+  })
+
+  test('the butler takes what Settings ▸ Assist sets for it first and the rest from Settings ▸ Sessions ▸ Default model, as its row in Settings ▸ Assist says', async ({
+    env
+  }) => {
+    const { page, close } = await launched(env, {
+      koloftPicks: { claude: { model: 'sonnet', effort: 'low' } },
+      assist: { backend: 'claude', rows: { butler: { backend: 'claude', effort: 'medium' } } }
+    })
+    try {
+      const pane = await openPluginPage(page, 'Butler')
+      await pane.getByRole('button', { name: /^Alfred: / }).click()
+      const hint = pane.locator('.set-row.child .fgrid .field-hint', { hasText: /^Default: / })
+      await expect(hint).toContainText('Settings ▸ Sessions ▸ Default model')
+      await expect(hint).toContainText('Sonnet · Low')
+      await closeSettings(page)
+
+      await openButler(page)
+      const { argv } = (await waitForAllCalls(env, 1))[0]
+      expect(argv[argv.indexOf('--model') + 1]).toBe('sonnet')
+      expect(argv[argv.indexOf('--effort') + 1]).toBe('medium')
     } finally {
       await close()
     }

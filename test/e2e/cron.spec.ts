@@ -2800,6 +2800,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     gitInit(env.workspaces.a)
     seedSettings(env, {
       skipPermissions: true,
+      koloftPicks: {},
       accounts: [
         { name: 'alpha', kind: 'oauth', enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
       ]

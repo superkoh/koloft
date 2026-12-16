@@ -11,14 +11,20 @@ import { isValidModelName } from '@shared/cronNames'
 import { agentManifest } from '@core/agent/registry'
 import { BACKEND_LABEL, SESSION_BACKENDS, kindsOf, whenAny } from '@shared/sessionBackend'
 import { PLUGINS_PANE_NAME } from '@shared/settingsPanes'
-import type { AssistPick, AssistRowId, BackendId } from '@shared/types'
+import type { AssistPick, AssistRowId, BackendId, OwnPick } from '@shared/types'
 import { IconChevronDown, IconChevronRight, IconChevronUp } from '../../icons'
 import { assistInputs } from '../../assistInputs'
 import { useOwnerReach } from '../../pluginUi'
 import { useStore } from '../../store'
 import { useAssistSetup, type AssistSetupState } from '../../useAssistSetup'
 import { ASSIST_COST_LINE } from '../AssistSetup'
-import { effortLabel, ModelAndThinking, OTHER_MODEL } from '../ModelAndThinking'
+import {
+  effortLabel,
+  KOLOFT_DEFAULT_MODEL,
+  ModelAndThinking,
+  OTHER_MODEL,
+  pickWords
+} from '../ModelAndThinking'
 import { AgentSelect } from '../SessionLaunchButtons'
 import { pluginPane, useSettingsGo } from './settingsNav'
 import { useSettingsUpdate } from './useSettingsUpdate'
@@ -67,6 +73,12 @@ function whatDefaultIs(row: AssistRowId, backend: BackendId): string {
   return parts.join(', ') + (model ? '' : `, on ${own} model`)
 }
 
+function butlerDefaultIs(backend: BackendId, koloft: OwnPick | undefined): string {
+  return koloft
+    ? `${KOLOFT_DEFAULT_MODEL} (now ${pickWords(backend, koloft)})`
+    : `${KOLOFT_DEFAULT_MODEL}, not set: ${whatDefaultIs('butler', backend)}`
+}
+
 function assistSummary(row: AssistRowId, pick: AssistPick | undefined): string {
   if (!pick) return 'Default'
   return [
@@ -91,6 +103,7 @@ export function AssistRow({
 }): JSX.Element {
   const assist = useStore((s) => s.settings.assist)
   const runsOn = useStore((s) => assistRunsOn(assistInputs(s)))
+  const koloftPicks = useStore((s) => s.settings.koloftPicks)
   const update = useSettingsUpdate()
   const choice = useAgentChoice(setup)
   const [open, setOpen] = useState(false)
@@ -180,7 +193,11 @@ export function AssistRow({
                   if (e.key === 'Enter') commitTypedModel()
                 }
               }}
-              modelHint={`Default: ${whatDefaultIs(row, backend)}.`}
+              modelHint={`Default: ${
+                row === 'butler'
+                  ? butlerDefaultIs(backend, koloftPicks[backend])
+                  : whatDefaultIs(row, backend)
+              }.`}
               modelError={typedModelError}
               efforts={efforts}
               effort={pick?.effort ?? ''}

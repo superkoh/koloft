@@ -305,7 +305,8 @@ import type {
   WindowCommand,
   Settings,
   HostId,
-  WorkspaceAddResult
+  WorkspaceAddResult,
+  FamilyEfforts
 } from '@shared/types'
 import { copyWorktreeIncludes } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
@@ -322,7 +323,7 @@ import {
   pluginsChangedNews
 } from '@plugins/butler/api'
 import { pluginStateOf, switchesThatAct } from '@core/switches'
-import { cronPickFor, takesOwnDefaults } from '@shared/sessionDefaults'
+import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
@@ -1792,8 +1793,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
   const notOnPreferred = 'error' in choice ? choice.inFull : choice.because
   if (notOnPreferred) logWhyButlerIsNotOn(preferred, inputs, notOnPreferred)
   if ('error' in choice) return choice
-  const asked = assistLaunchOn('butler', choice.backend, settings)
-  const { pick, note } = await ownPick(choice.backend, asked, modelsAssistGoesBy)
+  const asked = pickByLayers([
+    assistLaunchOn('butler', choice.backend, settings),
+    settings.koloftPicks[choice.backend]
+  ])
+  const { pick, note } = await ownPick(choice.backend, asked ?? {}, modelsAssistGoesBy)
   const { model, effort } = pick
   return {
     ...choice,
@@ -1914,6 +1918,23 @@ const FAMILY_EFFORTS_FROM_THE_ACCOUNTS = SESSION_BACKENDS.filter(
 // AGY§21
 const ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS = 5000
 
+async function familyEffortsOfTheAccounts(): Promise<FamilyEfforts> {
+  const enabled = loadSettings().sessionMethods.enabled
+  const lists = await Promise.all(
+    FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend) =>
+      enabled[backend]
+        ? listedModelsWithin(backend, THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)
+        : undefined
+    )
+  )
+  return Object.fromEntries(
+    FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend, i) => [
+      backend,
+      familyEfforts(backend, lists[i])
+    ])
+  )
+}
+
 const listedModelsWithin = (backend: BackendId, ms: number): Promise<ListedModel[] | undefined> =>
   within(listedModels(backend), ms, 'the model list').catch(() => undefined)
 
@@ -1973,7 +1994,10 @@ async function assistJobPick(backend: BackendId, asked: OwnPick): Promise<OwnPic
 async function withOwnDefaults(opts: CreateTabOptions): Promise<CreateTabOptions> {
   const backend = backendIdOf(opts.kind)
   if (!backend || typeof opts.cwd !== 'string' || !takesOwnDefaults(opts)) return opts
-  const asked = (await defaultsOfProjects.of(opts.cwd))?.picks[backend]
+  const asked = pickByLayers([
+    (await defaultsOfProjects.of(opts.cwd))?.picks[backend],
+    loadSettings().koloftPicks[backend]
+  ])
   if (!asked) return opts
   const { pick, note } = await ownPick(backend, asked)
   if (note) sendToRenderer(CH.toast.show, note)
@@ -4761,11 +4785,13 @@ function butlerTarget(ref: string): Target | undefined {
 
 async function cronPick(req: LaunchRequest): Promise<OwnPickResolved> {
   const job = { model: req.model, effort: req.effort }
-  const filled =
-    job.model && job.effort
-      ? undefined
-      : cronPickFor(req.backend, job, await defaultsOfProjects.of(req.cwd))
-  return ownPick(req.backend, filled ?? job)
+  if (job.model && job.effort) return ownPick(req.backend, job)
+  const asked = pickByLayers([
+    job,
+    (await defaultsOfProjects.of(req.cwd))?.picks[req.backend],
+    loadSettings().koloftPicks[req.backend]
+  ])
+  return ownPick(req.backend, asked ?? {})
 }
 
 async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
@@ -5506,27 +5532,13 @@ const startedPlugins: PluginsStarted = startPlugins(
           rememberOpenTabs()
         },
         readDefaults: async (workspacePath) => {
-          const enabled = loadSettings().sessionMethods.enabled
-          const [defaults, lists] = await Promise.all([
+          const [defaults, efforts] = await Promise.all([
             defaultsOfProjects.read(workspacePath),
-            Promise.all(
-              FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend) =>
-                enabled[backend]
-                  ? listedModelsWithin(backend, THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)
-                  : undefined
-              )
-            )
+            familyEffortsOfTheAccounts()
           ])
-          return {
-            defaults,
-            familyEfforts: Object.fromEntries(
-              FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend, i) => [
-                backend,
-                familyEfforts(backend, lists[i])
-              ])
-            )
-          }
+          return { defaults, familyEfforts: efforts }
         },
+        familyEfforts: familyEffortsOfTheAccounts,
         writeDefaults: (workspacePath, raw) =>
           defaultsOfProjects.write(workspacePath, (saved) =>
             savedFromTheDialog(saved, raw, Date.now())

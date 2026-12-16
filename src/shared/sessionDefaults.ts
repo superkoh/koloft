@@ -1,5 +1,6 @@
-import type { BackendId, OwnPick, SessionDefaults } from './types'
+import type { BackendId, OwnPick, SessionDefaults, Settings } from './types'
 import { SESSION_BACKENDS } from './sessionBackend'
+import { agentManifest } from '@core/agent/registry'
 import { NAMED_MODELS, type NamedModel } from './cronModels'
 import { cleanOwnPick, familyNamesOf, listsModels, ownPickOf } from './sessionPicks'
 import { isRecord } from './workbenchState'
@@ -16,13 +17,7 @@ export function ownPickModels(backend: BackendId): NamedModel[] {
 
 export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
   if (!isRecord(raw)) return undefined
-  const picksIn = isRecord(raw.picks) ? raw.picks : {}
-  const picks = Object.fromEntries(
-    SESSION_BACKENDS.flatMap((b) => {
-      const pick = cleanOwnPick(picksIn[b])
-      return pick ? [[b, pick]] : []
-    })
-  )
+  const picks = cleanPicks(raw.picks)
   const instructions = cleanVersions(raw.instructions)
   const leavesOut = raw.leavesOutEveryWorkspace === true
   if (Object.keys(picks).length === 0 && !instructions.length && !leavesOut) return undefined
@@ -32,6 +27,23 @@ export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
     ...(leavesOut && { leavesOutEveryWorkspace: true as const })
   }
 }
+
+export function cleanPicks(raw: unknown): Partial<Record<BackendId, OwnPick>> {
+  if (!isRecord(raw)) return {}
+  return Object.fromEntries(
+    SESSION_BACKENDS.flatMap((b) => {
+      const pick = cleanOwnPick(raw[b])
+      return pick ? [[b, pick]] : []
+    })
+  )
+}
+
+export const KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH: Settings['koloftPicks'] = Object.fromEntries(
+  SESSION_BACKENDS.flatMap((b) => {
+    const pick = agentManifest(b).pickEveryAccountRunsBelowItsCostlierOwnDefault
+    return pick ? [[b, pick]] : []
+  })
+)
 
 export function sanitizeSessionDefaults(raw: unknown): Record<string, SessionDefaults> {
   if (!isRecord(raw)) return {}
@@ -49,12 +61,5 @@ export const takesOwnDefaults = (launch: {
   resumeSessionId?: string
 }): boolean => !launch.resumeSessionId && !launch.model && !launch.effort
 
-export function cronPickFor(
-  backend: BackendId,
-  job: OwnPick,
-  defaults: SessionDefaults | undefined
-): OwnPick | undefined {
-  const own = defaults?.picks[backend]
-  const fills = (!job.model && own?.model) || (!job.effort && own?.effort)
-  return fills ? ownPickOf(job.model ?? own?.model, job.effort ?? own?.effort) : undefined
-}
+export const pickByLayers = (layers: readonly (OwnPick | undefined)[]): OwnPick | undefined =>
+  ownPickOf(layers.find((l) => l?.model)?.model, layers.find((l) => l?.effort)?.effort)

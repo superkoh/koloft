@@ -1,6 +1,8 @@
 import { useState, type InputHTMLAttributes, type JSX } from 'react'
 import type { NamedModel } from '@shared/cronModels'
-import { CRON_EFFORTS, type CronEffort } from '@shared/types'
+import { CRON_EFFORTS, type BackendId, type CronEffort, type OwnPick } from '@shared/types'
+import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { ownPickModels } from '@shared/sessionDefaults'
 
 export const OTHER_MODEL = 'other'
 
@@ -14,6 +16,25 @@ const EFFORT_LABEL: Record<CronEffort, string> = {
 
 export function effortLabel(effort: CronEffort): string {
   return EFFORT_LABEL[effort]
+}
+
+export const ownModelHint = (label: string): string =>
+  `Default = the model ${label} itself starts on.`
+export const ownEffortHint = (label: string): string =>
+  `How hard ${label} thinks before it answers. Same as usual = what ${label} itself uses.`
+
+export const KOLOFT_DEFAULT_MODEL = 'Settings ▸ Sessions ▸ Default model'
+
+export const modelWords = (backend: BackendId, model: string): string =>
+  ownPickModels(backend).find((m) => m.id === model)?.label ?? model
+
+export function pickWords(backend: BackendId, pick: OwnPick | undefined): string {
+  return [
+    pick?.model ? modelWords(backend, pick.model) : `${BACKEND_LABEL[backend]}'s own`,
+    pick?.effort && effortLabel(pick.effort)
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 export function useFieldFocus(): {
