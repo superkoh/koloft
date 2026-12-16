@@ -147,27 +147,56 @@
             right-click the folder ▸ <code>Session defaults…</code>. Folders of the same GitHub
             repository share one setting. Pick an agent (when more than one is on), then a model and
             a thinking level. Leave the model on <code>Default</code>, or the thinking on
-            <code>Same as usual</code>, and that part starts the way the agent always does. This
-            counts for a session you start yourself (the + button, <kbd>⌘N</kbd>, <kbd>⌘P</kbd>),
+            <code>Same as usual</code>, and that part comes from
+            <a href="#default-model">Settings ▸ Sessions ▸ Default model</a>; when that is not set
+            either, it starts the way the agent always does. This counts for a session you start
+            yourself (the + button, <kbd>⌘N</kbd>, or <kbd>⌘P</kbd> when it starts the session in
+            this folder, but not a helper of your butler that <kbd>⌘P</kbd> hands your words to),
             and for a <a href="../scheduled/">scheduled job</a>, for each part it leaves on
             <code>Default</code> or <code>Same as usual</code>. A resume, a restart and a session an
             agent starts do not take it. If the model does not take that thinking level, the session
-            starts without it. For Codex and Antigravity, your account may not have a model you
-            picked from the list. Then the session starts on the next model down (or on the agent's
-            own model), at the highest thinking level that model takes up to the one you picked (or
-            with none), and a short note says so, such as
-            <code>This account has no carbon model, so it runs on gemini-4-neon.</code> An
-            Antigravity session set to Carbon or Neon also starts on another model when Koloft
-            cannot read which models the account has. A model name that is not in the list is not
-            checked, except three older Antigravity models (<code>gemini-4-argon</code>,
-            <code>gemini-3.8-flash</code> and <code>gemini-3.1-pro</code>, or a short name for one,
-            such as <code>flash</code>): when the account no longer has one, the session runs on the
-            newest Hydrogen model the account has (today <code>gemini-4-hydrogen</code>), and when
-            Koloft cannot read which models the account has, on <code>gemini-4-hydrogen</code>. A
-            short note says so. The same box has a place for rules: how this folder's agents pick
-            the model and thinking of a session they start (see <a href="../agents/">agents</a>).
-            Left empty, they use Koloft's own pick. Every agent gets this, on your Mac and in a
+            starts without it. Every agent gets this, on your Mac and in a
             <a href="../remote/">remote folder</a>.
+          </li>
+          <li id="model-list">
+            Which models you can pick: for Claude, <code>Opus</code>, <code>Sonnet</code>,
+            <code>Haiku</code> and <code>Fable</code>. For Codex and Antigravity, the models your
+            accounts of that agent have, counting only the ones that are on and signed in, each by a
+            short name with no version, such as <code>Sol</code> or <code>Hydrogen</code>. You
+            cannot type a name of your own. A session starts on the newest version of the name you
+            picked, and the thinking levels shown are the ones that model takes. A model you saved
+            before that no account lists stays as one more choice. When Koloft cannot read any list,
+            you see only <code>Default</code> and what you saved, with a grey line that says why,
+            such as
+            <code>No Codex account is on and signed in — Settings ▸ Accounts.</code>
+          </li>
+          <li>
+            For Codex and Antigravity, Koloft checks the model you picked against the model lists of
+            those same accounts. When none of them has it and it is one of the models Koloft knows
+            (Codex's Sol, Astra and Luna; Antigravity's Carbon, Neon and Hydrogen), the session
+            starts on the next model down (or on the agent's own model), at the highest thinking
+            level that model takes up to the one you picked (or with none), and a short note says
+            so, such as
+            <code>This account has no carbon model, so it runs on gemini-4-neon.</code> Any other
+            model that none of them has, except the older Antigravity models below, is passed to the
+            agent as it is, with no note. An Antigravity session set to Carbon or Neon also starts
+            on another model when Koloft cannot read any of those lists. A saved older Antigravity
+            model (<code>gemini-4-argon</code>, <code>gemini-3.8-flash</code> or
+            <code>gemini-3.1-pro</code>) that none of your accounts has any more runs on the newest
+            Hydrogen model they have (today <code>gemini-4-hydrogen</code>), and when Koloft cannot
+            read their lists, on <code>gemini-4-hydrogen</code>. A short note says so.
+          </li>
+          <li id="default-model">
+            Settings ▸ Sessions ▸ Default model has one row for each agent that is on. A session
+            starts on it unless its folder's <code>Session defaults…</code>, a scheduled job or you
+            name another; the model and the thinking are each looked up on their own. Each row's
+            button shows the pick, such as <code>Opus · High</code>, or
+            <code>Claude's own</code> when nothing is set; click it for the same model and thinking
+            choices. It counts for the + button, <kbd>⌘N</kbd>, a session <kbd>⌘P</kbd> starts in a
+            folder, scheduled jobs and <a href="../accounts/#assist">your butler</a> left on
+            <code>Default</code>, on your Mac and in a remote folder, but not for a resume, a
+            restart, a helper of your butler that <kbd>⌘P</kbd> hands your words to, or a session an
+            agent starts.
           </li>
           <li id="instructions">
             Last in the <code>Session defaults…</code> box is <code>Instructions</code>: write what
@@ -179,8 +208,8 @@
             <a href="../accounts/#butler-instructions">its own</a>. A session you resume may keep
             the text it started with. Where the project's own <code>CLAUDE.md</code>,
             <code>CLAUDE.local.md</code>, <code>AGENTS.md</code> or <code>GEMINI.md</code> says
-            otherwise, an agent may follow that file instead. The rules and the instructions share
-            one limit of 10,000 bytes; the box shows how much is left.
+            otherwise, an agent may follow that file instead. The instructions can be up to 10,000
+            bytes long; the box shows how much is left.
           </li>
           <li id="every-workspace">
             For a rule every project should follow, open Settings ▸ Sessions, find
@@ -498,6 +527,19 @@
             start, or while a session they started or a background command they ran is still
             working. Codex sessions are not told this. Nor are a session another session started, a
             <a href="../scheduled/">scheduled</a> run, and your butler.
+          </li>
+          <li id="what-next-switch">
+            To turn this off, click the button with a question bubble at the bottom of the sidebar,
+            just left of Keep Mac awake. It is on, and lit, until you click it; its tip says
+            <code
+              >Sessions ask you what’s next after each turn — click to stop (open sessions stop
+              fully once restarted)</code
+            >. While it is off, Koloft no longer sends the note that tells a session to ask you
+            what’s next, and a session that starts or resumes is not told to ask. A session that was
+            already open keeps what it was told until it restarts, so it may still ask. Two notes
+            still go out: a session another session started is still told to report back to it, and
+            a scheduled run that cannot close is still told to ask you what holds it open. This
+            works the same for every agent, on your Mac and in a remote folder.
           </li>
           <li>
             When a turn ends and the session asks nothing, Koloft sends it a short note five seconds
