@@ -830,16 +830,19 @@ function Hunks({
   onToggleExpand: (path: string) => void
   onComment: (prompt: HunkPrompt) => void
 }): JSX.Element {
-  const keyed = useRef<{ blocks: KeyedBlock[]; next: number }>({ blocks: [], next: 0 })
-  const blockKeys = useMemo(() => {
-    const k = keyed.current
-    k.blocks = keepBlockKeys(
-      k.blocks,
+  const shownKeys = useRef<{ blocks: KeyedBlock[]; next: number }>({ blocks: [], next: 0 })
+  const keyed = useMemo(() => {
+    let next = shownKeys.current.next
+    const blocks = keepBlockKeys(
+      shownKeys.current.blocks,
       hunks.map((h) => h.header),
-      () => k.next++
+      () => next++
     )
-    return k.blocks.map((b) => b.key)
+    return { blocks, next }
   }, [hunks])
+  useLayoutEffect(() => {
+    shownKeys.current = keyed
+  }, [keyed])
   const [commentedHunk, setCommentedHunk] = useState<string | null>(null)
   const commenting = hunks.findIndex((h) => h.text === commentedHunk)
   const [note, setNote] = useState('')
@@ -850,7 +853,7 @@ function Hunks({
   return (
     <>
       {hunks.map((h, i) => (
-        <Fragment key={blockKeys[i]}>
+        <Fragment key={keyed.blocks[i].key}>
           <div className="cv-hunk">
             <span className="cv-hunk-hd">{h.header}</span>
             {i === 0 && (
