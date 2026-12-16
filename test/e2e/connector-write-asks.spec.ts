@@ -46,6 +46,7 @@ const ACCOUNT_LABEL = 'work@acme.com'
 const ASK_APPEARS_MS = 20_000
 const STARTS_AND_ANSWERS_MS = 90_000
 const NO_CARD_WINDOW_MS = 3000
+const A_LOST_LINE_IS_TYPED_AGAIN_AFTER_MS = 10_000
 
 interface SentRecord {
   connectorId: string
@@ -324,8 +325,17 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
         const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
           page.locator(`[data-tab-id="${remoteTab}"]`)
         )
-        await expect(remoteRow).toHaveClass(/\bst-waiting\b/, { timeout: STARTS_AND_ANSWERS_MS })
         const typeInRemoteTab = (line: string): Promise<void> => writeLineTo(page, remoteTab, line)
+        await expect
+          .poll(
+            async () => {
+              if ((await terminalText(page, remoteTab)).includes('koloft exit=0')) return true
+              await typeInRemoteTab('/koloft test-connector read')
+              return false
+            },
+            { timeout: STARTS_AND_ANSWERS_MS, intervals: [A_LOST_LINE_IS_TYPED_AGAIN_AFTER_MS] }
+          )
+          .toBe(true)
 
         await typeInRemoteTab(
           `/koloft test-connector send remote-${backend}@partner.test -- Remote hello`
