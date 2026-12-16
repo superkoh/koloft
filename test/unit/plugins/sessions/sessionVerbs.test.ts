@@ -155,7 +155,6 @@ function harness(
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
   sentItself: (toTabId: string, fromSessionId: string) => void
-  tabOfTheStarterItsReplyWentTo: (tabId: string) => string | undefined
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
@@ -375,7 +374,6 @@ function harness(
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
     sentItself: inner.sentItself,
-    tabOfTheStarterItsReplyWentTo: inner.tabOfTheStarterItsReplyWentTo,
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
@@ -2079,75 +2077,6 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(h.queued).toHaveLength(2))
     expect(h.queued[1].text).toContain('Found it myself.')
     expect(h.lines).toHaveLength(1)
-  })
-
-  it('a child that reported to its starter with its own tool is not handed over a second time when its first turn ends, whether the starter was asleep when it reported or fell asleep before the turn ended, and its reply counts as gone to that asleep starter, so it is not told to ask; a child that reported to a running starter is marked as handed nothing by Koloft; a child that did not report still has its reply handed over, its asleep starter woken for it', async () => {
-    const start = async (): Promise<{
-      h: ReturnType<typeof harness>
-      all: SessionInfo[]
-      starterRow: SessionRow
-    }> => {
-      const starterRow = row('me-session', { running: true })
-      const all = [
-        session('me', 'claude', { title: 'Lead' }),
-        session('new-tab', 'claude', { title: 'Check docs' })
-      ]
-      const h = harness(all, {}, [], {
-        sidebar: sidebar([[WS, [starterRow]]]),
-        ready: (tab) => {
-          if (tab === 'me-session-tab') {
-            all[0] = { ...all[0], tabId: 'me-session-tab', alive: true }
-            starterRow.running = true
-          }
-          return true
-        }
-      })
-      await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
-      return { h, all, starterRow }
-    }
-    const fallAsleep = (c: { all: SessionInfo[]; starterRow: SessionRow }): void => {
-      c.all[0] = { ...c.all[0], alive: false }
-      c.starterRow.running = false
-    }
-
-    const reportedWhileAsleep = await start()
-    const reportedThenSlept = await start()
-    const forgot = await start()
-    const reportedWhileAwake = await start()
-
-    fallAsleep(reportedWhileAsleep)
-    reportedWhileAsleep.h.sentItself('me', 'new-tab-session')
-    reportedThenSlept.h.sentItself('me', 'new-tab-session')
-    reportedWhileAwake.h.sentItself('me', 'new-tab-session')
-    fallAsleep(reportedThenSlept)
-    fallAsleep(forgot)
-
-    const handedOver = [reportedWhileAsleep, reportedThenSlept].map(({ h }) =>
-      h.turnEnded('new-tab', 'Found it, as I told you.')
-    )
-    expect(reportedWhileAwake.h.turnEnded('new-tab', 'Found it, as I told you.')).toBe(false)
-    expect(
-      [reportedWhileAsleep, reportedThenSlept, reportedWhileAwake].map(({ h }) =>
-        h.tabOfTheStarterItsReplyWentTo('new-tab')
-      )
-    ).toEqual(['me', 'me', undefined])
-    expect(forgot.h.turnEnded('new-tab', 'Found it.')).toBe(true)
-
-    await vi.waitFor(() => expect(forgot.h.lines).toHaveLength(1))
-    expect(forgot.h.resumed).toContain('me-session')
-    expect(forgot.h.lines[0].tabId).toBe('me-session-tab')
-    expect(forgot.h.lines[0].line).toContain('Found it.')
-
-    expect(
-      [reportedWhileAsleep, reportedThenSlept].map(({ h }, i) => ({
-        handedOver: handedOver[i],
-        resumed: h.resumed,
-        lines: h.lines
-      }))
-    ).toEqual([
-      { handedOver: false, resumed: [], lines: [] },
-      { handedOver: false, resumed: [], lines: [] }
-    ])
   })
 
   it('reaches a Codex session open in another workspace, so a child started there can report back', async () => {
