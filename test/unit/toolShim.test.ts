@@ -30,8 +30,7 @@ const A_CODEX_TAB: ToolShimAsk = {
   cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.codex,
   userZdotdir: undefined,
   open: () => {},
-  agent: undefined,
-  rules: undefined
+  agent: undefined
 }
 
 beforeEach(() => {

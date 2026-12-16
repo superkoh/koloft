@@ -108,7 +108,6 @@ export interface KoloftStoredSessions {
   pty: PtyManager
   runtime: SessionRuntime
   projectInfo(p: string): ProjectInfo
-  projectRules(workspace: string): Promise<string | undefined>
   workspaceInstructions(workspace: string): Promise<string[]>
   remoteDirExists(dir: string): Promise<boolean>
   remoteTreeIo(cwd: string): TreeIo
@@ -124,7 +123,7 @@ export interface KoloftStoredSessions {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
+  koloftPrompt(backend: BackendId, quietTurnEnds?: boolean): string
   hookRegDir: string
 }
 
@@ -160,7 +159,6 @@ export interface ToolShimAsk {
   userZdotdir: string | undefined
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
-  rules: string | undefined
 }
 
 export interface ToolShim {
@@ -199,13 +197,6 @@ export interface KoloftSessions {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
-  projectPrompt(agent: BackendId, rules: string, quietTurnEnds?: boolean): string
-  projectPromptFile(
-    agent: BackendId,
-    folder: string,
-    rules: string,
-    quietTurnEnds?: boolean
-  ): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined

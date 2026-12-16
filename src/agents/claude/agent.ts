@@ -76,15 +76,18 @@ export const agent = {
   modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
   strongestModelFamily: 'fable',
   namedModels: [
-    { id: 'fable', label: 'Fable' },
     { id: 'opus', label: 'Opus' },
-    { id: 'sonnet', label: 'Sonnet' }
+    { id: 'sonnet', label: 'Sonnet' },
+    { id: 'haiku', label: 'Haiku' },
+    { id: 'fable', label: 'Fable' }
   ],
+  brandWordStartingItsModelIds: 'claude',
   picksByTaskTier: {
     'very simple': { model: 'sonnet', effort: 'low' },
     normal: { model: 'opus', effort: 'high' },
     'very hard': { model: 'opus', effort: 'max' }
   },
+  pickEveryAccountRunsBelowItsCostlierOwnDefault: { model: 'opus', effort: 'high' },
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES },

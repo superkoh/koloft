@@ -88,6 +88,36 @@
 --model fable --effort max · no allowance left · unread → --model opus --effort max · says: No Claude account has fable allowance left, so it runs on --model opus --effort max.
 --model fable --effort max · no allowance left · lists every named model → --model opus --effort max · says: No Claude account has fable allowance left, so it runs on --model opus --effort max.
 --model fable --effort max · no allowance left · lacks the strongest model → --model opus --effort max · says: No Claude account has fable allowance left, so it runs on --model opus --effort max.
+--model haiku --effort low · allowance left · unread → --model haiku --effort low
+--model haiku --effort low · allowance left · lists every named model → --model haiku --effort low
+--model haiku --effort low · allowance left · lacks the strongest model → --model haiku --effort low
+--model haiku --effort low · no allowance left · unread → --model haiku --effort low
+--model haiku --effort low · no allowance left · lists every named model → --model haiku --effort low
+--model haiku --effort low · no allowance left · lacks the strongest model → --model haiku --effort low
+--model haiku --effort medium · allowance left · unread → --model haiku --effort medium
+--model haiku --effort medium · allowance left · lists every named model → --model haiku --effort medium
+--model haiku --effort medium · allowance left · lacks the strongest model → --model haiku --effort medium
+--model haiku --effort medium · no allowance left · unread → --model haiku --effort medium
+--model haiku --effort medium · no allowance left · lists every named model → --model haiku --effort medium
+--model haiku --effort medium · no allowance left · lacks the strongest model → --model haiku --effort medium
+--model haiku --effort high · allowance left · unread → --model haiku --effort high
+--model haiku --effort high · allowance left · lists every named model → --model haiku --effort high
+--model haiku --effort high · allowance left · lacks the strongest model → --model haiku --effort high
+--model haiku --effort high · no allowance left · unread → --model haiku --effort high
+--model haiku --effort high · no allowance left · lists every named model → --model haiku --effort high
+--model haiku --effort high · no allowance left · lacks the strongest model → --model haiku --effort high
+--model haiku --effort xhigh · allowance left · unread → --model haiku --effort xhigh
+--model haiku --effort xhigh · allowance left · lists every named model → --model haiku --effort xhigh
+--model haiku --effort xhigh · allowance left · lacks the strongest model → --model haiku --effort xhigh
+--model haiku --effort xhigh · no allowance left · unread → --model haiku --effort xhigh
+--model haiku --effort xhigh · no allowance left · lists every named model → --model haiku --effort xhigh
+--model haiku --effort xhigh · no allowance left · lacks the strongest model → --model haiku --effort xhigh
+--model haiku --effort max · allowance left · unread → --model haiku --effort max
+--model haiku --effort max · allowance left · lists every named model → --model haiku --effort max
+--model haiku --effort max · allowance left · lacks the strongest model → --model haiku --effort max
+--model haiku --effort max · no allowance left · unread → --model haiku --effort max
+--model haiku --effort max · no allowance left · lists every named model → --model haiku --effort max
+--model haiku --effort max · no allowance left · lacks the strongest model → --model haiku --effort max
 --model claude-fable-5 --effort low · allowance left · unread → --model claude-fable-5 --effort low
 --model claude-fable-5 --effort low · allowance left · lists every named model → --model claude-fable-5 --effort low
 --model claude-fable-5 --effort low · allowance left · lacks the strongest model → --model claude-fable-5 --effort low

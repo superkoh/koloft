@@ -45,11 +45,10 @@ const AMBIENT_ENV_THAT_WOULD_BYPASS_THE_ACCOUNT_OR_THE_JOB_MODEL = [
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_MODEL'
 ]
-const OTHER_MODEL_CHIP_NOT_THE_OTHER_SESSIONS_CHIP = /^Other…$/
-
 const JOB = 'Smoke'
 const TASK = 'Say exactly: koloft-smoke-ok'
-const CHEAPEST_MODEL = 'claude-haiku-4-5-20251001'
+const CHEAPEST_MODEL_CHIP = /^Haiku$/
+const A_HAIKU_MODEL = /^claude-haiku-/
 
 function useRealClaudeBehindTheShim(env: E2EEnv): void {
   const spot = path.join(env.fakeBin, 'claude')
@@ -180,8 +179,7 @@ async function createSmokeJob(page: Page): Promise<void> {
   await dlg.locator('[aria-label="What to run"]').fill(TASK)
   await dlg.locator('.chip', { hasText: 'Every day' }).click()
   await dlg.locator('input[aria-label="at"]').fill('21:00')
-  await dlg.locator('.chip', { hasText: OTHER_MODEL_CHIP_NOT_THE_OTHER_SESSIONS_CHIP }).click()
-  await dlg.locator('input[aria-label="Model name"]').fill(CHEAPEST_MODEL)
+  await dlg.locator('.chip', { hasText: CHEAPEST_MODEL_CHIP }).click()
   await dlg.locator('.chip', { hasText: 'Never ask' }).click()
   await dlg.locator('.modal-foot .btn-primary').click()
   await expect(dlg.locator('.fgrid')).toHaveCount(0)
@@ -248,7 +246,7 @@ test.describe('Scheduled jobs on the REAL claude: the one opt-in case proving th
               .map((r) => r.message?.model),
           { timeout: 30_000 }
         )
-        .toContain(CHEAPEST_MODEL)
+        .toContainEqual(expect.stringMatching(A_HAIKU_MODEL))
     } catch (e) {
       const ids = await termIds(page).catch(() => [] as string[])
       const screens: string[] = []

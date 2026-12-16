@@ -38,7 +38,7 @@ export const start: StartAgent = (koloft) => {
         const env = { ...sessions.defaultEnv, CODEX_HOME: picked.home }
         return { binary, env, done: leavesNothingToCleanUp }
       },
-      catalog: codexCatalog(sharedConfig, accounts.listedModels),
+      catalog: codexCatalog(sharedConfig, accounts.listedModels, accounts.listedModelsOf),
       tools: codexTools,
       machinePackage: codexMachinePackage,
       heartbeat: codexThreadNamesHeartbeat,

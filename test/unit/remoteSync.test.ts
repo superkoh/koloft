@@ -7,6 +7,7 @@ import { launchMode, RemoteSync, type RemoteTarget } from '../../src/main/remote
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
 import { claudeRecordsFolder } from '../../src/agents/claude/main/claudeMirror'
+import { encodeCwd } from '../../src/shared/cwdKey'
 
 let runs: string[]
 let rsyncs: string[]
@@ -372,14 +373,32 @@ it('pulls the slug of the path the machine resolved, not the one that was pinned
   expect(rsyncFlags[2]).toContain('--include=/-mnt-disk2-api*/')
 })
 
+function copiedByRealRsync(flags: string[], filesOnTheMachine: string[]): string[] {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mirror-'))
+  try {
+    const src = path.join(root, 'src')
+    for (const f of filesOnTheMachine) {
+      fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true })
+      fs.writeFileSync(path.join(src, f), 'x')
+    }
+    const dst = path.join(root, 'dst')
+    const r = spawnSync('rsync', ['-a', ...flags, `${src}/`, `${dst}/`], { encoding: 'utf8' })
+    expect(r.stderr).toBe('')
+    return fs
+      .readdirSync(dst, { recursive: true, encoding: 'utf8' })
+      .filter((f) => fs.statSync(path.join(dst, f)).isFile())
+      .sort()
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
 // CC§2 PLATFORM§34
 it("mirrors the workspace's transcripts, their title files and each session's own folder (subagent transcripts), and nothing of other projects", async () => {
   sync.start()
   await tick(1)
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-mirror-'))
-  try {
-    const src = path.join(root, 'src')
-    for (const f of [
+  expect(
+    copiedByRealRsync(rsyncFlags[0], [
       '-home-koh-api/s1.jsonl',
       '-home-koh-api/s1.title',
       '-home-koh-api/notes.txt',
@@ -387,28 +406,56 @@ it("mirrors the workspace's transcripts, their title files and each session's ow
       '-home-koh-api--wt/s2.jsonl',
       '-srv-www/s3.jsonl',
       '-srv-www/s3/subagents/agent-b.jsonl'
-    ]) {
-      fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true })
-      fs.writeFileSync(path.join(src, f), 'x')
-    }
-    const dst = path.join(root, 'dst')
-    const r = spawnSync('rsync', ['-a', ...rsyncFlags[0], `${src}/`, `${dst}/`], {
-      encoding: 'utf8'
-    })
-    expect(r.stderr).toBe('')
-    const mirrored = fs
-      .readdirSync(dst, { recursive: true, encoding: 'utf8' })
-      .filter((f) => fs.statSync(path.join(dst, f)).isFile())
-      .sort()
-    expect(mirrored).toEqual([
-      '-home-koh-api--wt/s2.jsonl',
-      '-home-koh-api/s1.jsonl',
-      '-home-koh-api/s1.title',
-      '-home-koh-api/s1/subagents/agent-a.jsonl'
     ])
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true })
-  }
+  ).toEqual([
+    '-home-koh-api--wt/s2.jsonl',
+    '-home-koh-api/s1.jsonl',
+    '-home-koh-api/s1.title',
+    '-home-koh-api/s1/subagents/agent-a.jsonl'
+  ])
+})
+
+const CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS = 200
+const folderClaudeCodeWritesFor = (cwd: string, suffixItAdds: string): string =>
+  `${encodeCwd(cwd).slice(0, CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS)}-${suffixItAdds}`
+const LONG_WORKSPACE = `/home/koh/${'a-very-long-folder-name-'.repeat(9)}api`
+const OTHER_LONG_PROJECT = `/home/koh/${'another-long-folder-name-'.repeat(9)}web`
+
+// CC§2 PLATFORM§34
+it('mirrors the transcripts of a workspace whose Claude Code folder name was cut to its first 200 characters plus a suffix, and of its worktrees, beside a short workspace, and nothing of other projects', async () => {
+  expect(encodeCwd(LONG_WORKSPACE).length).toBeGreaterThan(
+    CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS
+  )
+  target = { ...target, paths: ['/home/koh/api', LONG_WORKSPACE] }
+  sync.start()
+  await tick(1)
+  const long = folderClaudeCodeWritesFor(LONG_WORKSPACE, 'ezjn6r')
+  const longWorktree = folderClaudeCodeWritesFor(
+    `${LONG_WORKSPACE}/.claude/worktrees/fix`,
+    '1r7vc7'
+  )
+  const otherLong = folderClaudeCodeWritesFor(OTHER_LONG_PROJECT, 'q8w2zx')
+  expect(
+    copiedByRealRsync(rsyncFlags[0], [
+      `${long}/s1.jsonl`,
+      `${long}/s1.title`,
+      `${long}/s1/subagents/agent-a.jsonl`,
+      `${longWorktree}/s2.jsonl`,
+      '-home-koh-api/s3.jsonl',
+      '-home-koh-api--claude-worktrees-wt/s4.jsonl',
+      '-srv-www/s5.jsonl',
+      `${otherLong}/s6.jsonl`
+    ])
+  ).toEqual(
+    [
+      `${long}/s1.jsonl`,
+      `${long}/s1.title`,
+      `${long}/s1/subagents/agent-a.jsonl`,
+      `${longWorktree}/s2.jsonl`,
+      '-home-koh-api/s3.jsonl',
+      '-home-koh-api--claude-worktrees-wt/s4.jsonl'
+    ].sort()
+  )
 })
 
 it('asks about every folder pinned on the machine, and again at once after a poke', async () => {

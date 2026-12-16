@@ -11,7 +11,10 @@ export const KEY_K = 40
 export const KEY_V = 9
 export const KEY_RETURN = 36
 export const KEY_SPACE = 49
-const NIHAO_KEYCODES = [45, 34, 4, 0, 31]
+export const KEY_DELETE = 51
+export const KEY_ESCAPE = 53
+export const KEY_N = 45
+const NIHAO_KEYCODES = [KEY_N, 34, 4, 0, 31]
 export const PINYIN_SIMPLIFIED = 'com.apple.inputmethod.SCIM.ITABC'
 export const ABC_LAYOUT = 'com.apple.keylayout.ABC'
 
