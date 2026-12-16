@@ -20,7 +20,10 @@ export interface RoomSubject {
 }
 
 export interface RoomDeps {
-  link: Pick<DiscordLink, 'card' | 'startThread' | 'addToThread' | 'archiveThread' | 'post'>
+  link: Pick<
+    DiscordLink,
+    'card' | 'startThread' | 'addToThread' | 'archiveThread' | 'post' | 'postWithoutPush'
+  >
   on(): boolean
   owner(): string | undefined
   lobby(): DiscordChannel | undefined
@@ -171,11 +174,11 @@ export class Rooms {
 
   // PLATFORM§39
   async closed(tabId: string): Promise<void> {
-    const threadId = this.carried(tabId)
+    const threadId = this.ofTab(tabId)?.threadId
     this.forget(tabId)
     if (!threadId) return
     this.change(threadId, { putDown: true })
-    await this.say(threadId, CLOSED_IN_ROOM)
+    await this.d.link.postWithoutPush(threadId, CLOSED_IN_ROOM).catch(() => undefined)
     await this.d.link.archiveThread(threadId).catch(() => undefined)
   }
 
