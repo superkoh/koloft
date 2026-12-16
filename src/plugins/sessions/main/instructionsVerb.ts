@@ -25,7 +25,8 @@ export interface InstructionsBlock extends InstructionsStore {
   leavesOutEveryWorkspace?(): Promise<boolean>
 }
 
-const LEAVES_OUT_EVERY_WORKSPACE = 'This workspace leaves out the instructions for every workspace.'
+const LEAVES_OUT_EVERY_WORKSPACE =
+  "(Koloft's note, not part of the instructions: this workspace leaves out the instructions for every workspace.)"
 
 export interface InstructionsVerbDeps {
   askTheOwner(
