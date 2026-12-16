@@ -181,6 +181,25 @@ describe('the models a session start goes by', () => {
     expect(o.asked).toEqual(['codex work', 'codex work'])
   })
 
+  it('keep the lists last read well when a later read fails, so a saved short name still becomes a full model id', async () => {
+    const o = owner([meta({ name: 'google', kind: 'agy-home' })], {
+      google: [listed('gemini-4-neon', 'low', 'high'), listed('claude-opus-5-5', 'low')]
+    })
+    await o.models.ofEveryAccount('agy')
+    o.lists.google = 'fails'
+    o.later(HOUR_MS)
+    expect(await o.models.ofEveryAccount('agy')).toBeUndefined()
+    expect(o.asked).toEqual(['agy google', 'agy google'])
+    const lastRead = o.models.lastReadOfEveryAccount('agy')
+    expect(resolveOwnPick('agy', { model: 'neon', effort: 'high' }, lastRead).pick).toEqual({
+      model: 'gemini-4-neon',
+      effort: 'high'
+    })
+    expect(resolveOwnPick('agy', { model: 'claude-opus' }, lastRead).pick.model).toBe(
+      'claude-opus-5-5'
+    )
+  })
+
   it('are nothing while no account is on and signed in', async () => {
     const o = owner([meta({ name: 'off', kind: 'codex-home', enabled: false })], {})
     expect(await o.models.ofEveryAccount('codex')).toBeUndefined()

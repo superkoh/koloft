@@ -1762,7 +1762,11 @@ const agentsMain = new AgentsMain()
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
-  target: (backend, model) => agentsMain.oneShotTarget(backend, model),
+  target: async (backend, model) =>
+    agentsMain.oneShotTarget(
+      backend,
+      (await ownPick(backend, { model }, modelsAssistGoesBy)).pick.model
+    ),
   oneShot: (backend) => agentsMain.oneShot(backend),
   onThisAccount: assistJobPick
 })
@@ -1921,7 +1925,7 @@ const modelsOfEveryAccount = (backend: BackendId): Promise<ListedModel[] | undef
     modelsOfTheAccounts.ofEveryAccount(backend),
     A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
     'the model lists'
-  ).catch(() => undefined)
+  ).catch(() => modelsOfTheAccounts.lastReadOfEveryAccount(backend))
 
 async function modelsAssistGoesBy(backend: BackendId): Promise<ListedModel[] | undefined> {
   const reading = modelsOfEveryAccount(backend)

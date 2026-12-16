@@ -150,6 +150,7 @@ export function CronJobsDialog({
   const [hot, setHot] = useState(0)
   const { inputCls, focusProps } = useFieldFocus()
   const modelChoices = useModelChoices(fields.backend)
+  const efforts = modelChoices.effortsOf(fields.model || undefined)
   const nameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -247,7 +248,7 @@ export function CronJobsDialog({
   }
 
   const editing = form?.mode === 'edit' ? jobs.find((j) => j.id === form.id) : undefined
-  const result = validate(fields, new Date(), editing?.schedule)
+  const result = validate(fields, new Date(), editing?.schedule, efforts)
   const errors = result.ok ? {} : result.errors
   const err = (k: keyof JobFields): string | undefined => (touched ? errors[k] : undefined)
 
@@ -622,8 +623,8 @@ export function CronJobsDialog({
         unsetModel="Default"
         onModel={(model) => patch({ model })}
         modelHint={MODEL_HINT}
-        efforts={modelChoices.effortsOf(fields.model || undefined)}
-        effort={effortOf(fields)}
+        efforts={efforts}
+        effort={effortOf(fields, efforts)}
         unsetEffort="Same as usual"
         onEffort={(effort) => patch({ effort })}
         effortHint={effortHint(label)}

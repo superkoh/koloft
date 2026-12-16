@@ -1,10 +1,10 @@
-import { CRON_EFFORTS, type CronEffort } from '@shared/efforts'
+import type { CronEffort } from '@shared/efforts'
 import { withoutBrandOrVersion } from '@shared/modelIdWords'
 
 const LOW_MEDIUM_HIGH: readonly CronEffort[] = ['low', 'medium', 'high']
 const LOW_TO_XHIGH: readonly CronEffort[] = [...LOW_MEDIUM_HIGH, 'xhigh']
 const AGY_EFFORTS_EVERY_MODEL_TAKES: readonly CronEffort[] = ['low', 'high']
-const EFFORTS_OF_A_MODEL_KOLOFT_HAS_NOT_RUN: readonly CronEffort[] = CRON_EFFORTS
+const EFFORTS_OF_A_MODEL_KOLOFT_HAS_NOT_RUN: readonly CronEffort[] = LOW_TO_XHIGH
 const AGY_EFFORTS_OF: ReadonlyMap<string, readonly CronEffort[]> = new Map([
   ['gemini-4-carbon', LOW_MEDIUM_HIGH],
   ['gemini-4-neon', LOW_TO_XHIGH],

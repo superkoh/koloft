@@ -12,7 +12,7 @@ import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { CRON_SAVE_MESSAGES as M } from '@shared/cronMessages'
 import { hasWordChar, NEW_JOB_PERMISSION } from '@shared/cronNames'
 import { nextDue } from '@shared/cronHistory'
-import { takenEffort } from '@shared/cronModels'
+import { effortsFor } from '@shared/cronModels'
 import { localDayKey } from '@shared/usageFormat'
 import {
   describeWhen,
@@ -89,15 +89,23 @@ export function scheduleToFields(
   return { whenKind: s.kind, at, date, days, n: s.n, unit: s.unit }
 }
 
-export function effortOf(f: JobFields): JobFields['effort'] {
-  return takenEffort(f.backend, f.model || undefined, f.effort || undefined) ?? ''
+export function effortOf(
+  f: JobFields,
+  taken: readonly CronEffort[] = effortsFor(f.backend, f.model || undefined)
+): JobFields['effort'] {
+  return f.effort && taken.includes(f.effort) ? f.effort : ''
 }
 
 export type ValidateResult =
   | { ok: true; input: Omit<CronSaveInput, 'workspacePath' | 'id'> }
   | { ok: false; errors: Partial<Record<keyof JobFields, string>> }
 
-export function validate(f: JobFields, now = new Date(), saved?: Schedule): ValidateResult {
+export function validate(
+  f: JobFields,
+  now = new Date(),
+  saved?: Schedule,
+  efforts?: readonly CronEffort[]
+): ValidateResult {
   const errors: Partial<Record<keyof JobFields, string>> = {}
 
   const name = f.name.trim()
@@ -142,7 +150,7 @@ export function validate(f: JobFields, now = new Date(), saved?: Schedule): Vali
     enabled: true
   }
   if (f.model) input.model = f.model
-  const effort = effortOf(f)
+  const effort = effortOf(f, efforts)
   if (effort) input.effort = effort
   if (f.autoClose) input.autoClose = true
   return { ok: true, input }

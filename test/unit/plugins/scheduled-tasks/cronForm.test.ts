@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CronJob, LiveRun, Schedule, SkillSuggestion } from '@shared/types'
+import type { CronEffort, CronJob, LiveRun, Schedule, SkillSuggestion } from '@shared/types'
 import { describeSchedule } from '@shared/schedule'
 import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import { histEnd, histText, histWhen, liveWords } from '@shared/cronHistory'
@@ -231,16 +231,40 @@ describe('validate messages (§7.5)', () => {
     expect(effortOf(good({ backend: 'agy', model: 'neon', effort: 'xhigh' }))).toBe('xhigh')
   })
 
-  it('keeps any thinking level for an Antigravity model Koloft has no levels for, drops one a model it knows does not take, and offers low and high only while no model is picked', () => {
+  it('keeps low to extra high for an Antigravity model Koloft has no levels for but drops max, which Antigravity has not, drops a level a model it knows does not take, and offers low and high only while no model is picked', () => {
     const agy = (model: string, effort: JobFields['effort']) =>
       effortOf(good({ backend: 'agy', model, effort }))
-    expect(agy('gpt-oss-120b', 'max')).toBe('max')
+    expect(agy('gpt-oss-120b', 'xhigh')).toBe('xhigh')
+    expect(agy('gpt-oss-120b', 'max')).toBe('')
     expect(agy('gemini-5-xenon', 'medium')).toBe('medium')
+    expect(agy('gemini-5-xenon', 'max')).toBe('')
     expect(agy('pro', 'medium')).toBe('')
     expect(agy('gemini-3.1-pro', 'medium')).toBe('')
     expect(agy('claude-opus', 'xhigh')).toBe('')
     expect(agy('', 'medium')).toBe('')
     expect(agy('', 'high')).toBe('high')
+  })
+
+  it('lights and saves the thinking level the accounts’ model list gives the picked model, over Koloft’s own levels for it', () => {
+    const effortSaved = (f: JobFields, listed: readonly CronEffort[]) => {
+      const r = validate(f, new Date(), undefined, listed)
+      expect(r.ok).toBe(true)
+      return r.ok ? r.input.effort : 'not saved'
+    }
+    const LISTED_LOW_TO_XHIGH: readonly CronEffort[] = ['low', 'medium', 'high', 'xhigh']
+    const carbon = good({ backend: 'agy', model: 'gemini-4-carbon', effort: 'xhigh' })
+    expect(effortOf(carbon)).toBe('')
+    expect(effortOf(carbon, LISTED_LOW_TO_XHIGH)).toBe('xhigh')
+    expect(effortSaved(carbon, LISTED_LOW_TO_XHIGH)).toBe('xhigh')
+
+    const pro = good({ backend: 'agy', model: 'pro', effort: 'medium' })
+    expect(effortOf(pro)).toBe('')
+    expect(effortSaved(pro, ['low', 'medium', 'high'])).toBe('medium')
+
+    const neon = good({ backend: 'agy', model: 'neon', effort: 'xhigh' })
+    expect(effortOf(neon)).toBe('xhigh')
+    expect(effortOf(neon, ['low', 'high'])).toBe('')
+    expect(effortSaved(neon, ['low', 'high'])).toBeUndefined()
   })
 
   it('keeps the lines of a task that spans several', () => {

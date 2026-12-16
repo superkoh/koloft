@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type {
   BackendId,
+  CronEffort,
   CronJob,
   CronSaveInput,
   SessionDefaultsDraft
@@ -15,7 +16,12 @@ const LISTED: Partial<Record<BackendId, ModelChoices>> = {
       { id: 'luna', label: 'Luna', efforts: ['low', 'high'] }
     ]
   },
-  agy: { models: [{ id: 'neon', label: 'Neon', efforts: ['low', 'high'] }] }
+  agy: {
+    models: [
+      { id: 'neon', label: 'Neon', efforts: ['low', 'high'] },
+      { id: 'carbon', label: 'Carbon', efforts: ['low', 'medium', 'high', 'xhigh'] }
+    ]
+  }
 }
 
 const SAVED_PICKS = {
@@ -24,7 +30,7 @@ const SAVED_PICKS = {
   agy: { model: 'gemini-4-neon-high', effort: 'high' as const }
 }
 
-const job = (id: string, backend: BackendId, model: string, effort?: 'high'): CronJob => ({
+const job = (id: string, backend: BackendId, model: string, effort?: CronEffort): CronJob => ({
   id,
   workspacePath: '/ws/app',
   name: `Job ${id}`,
@@ -42,7 +48,8 @@ const job = (id: string, backend: BackendId, model: string, effort?: 'high'): Cr
 const JOBS = [
   job('1', 'claude', 'glm-4.6'),
   job('2', 'codex', 'gpt-6.1-sol', 'high'),
-  job('3', 'agy', 'gemini-4-neon-high', 'high')
+  job('3', 'agy', 'gemini-4-neon-high', 'high'),
+  job('4', 'agy', 'gemini-4-carbon', 'xhigh')
 ]
 
 const written: SessionDefaultsDraft[] = []
@@ -143,9 +150,34 @@ describe('a saved model the owner does not touch stays exactly as it was saved',
       render(<CronJobsDialog wsPath="/ws/app" onClose={() => {}} />)
       fireEvent.click(await screen.findByRole('button', { name: `Edit ${saved.name}` }))
       if (saved.backend === 'codex') await waitFor(() => expect(lit()).toContain('Sol'))
+      await waitFor(() => expect(screen.queryByText(/^Reading the models/)).toBeNull())
       fireEvent.click(screen.getByRole('button', { name: 'Save job' }))
       await waitFor(() => expect(savedJobs).toHaveLength(1))
       expect(savedJobs[0]).toMatchObject({ id: saved.id, model: saved.model })
       expect(savedJobs[0].effort).toBe(saved.effort)
     })
+})
+
+describe('a scheduled job’s Thinking chips, the lit one and what Save stores all follow the accounts’ model list', () => {
+  it('lights and keeps Extra high on an Antigravity model the account lists with it, though Koloft’s own levels for that model stop at High', async () => {
+    render(<CronJobsDialog wsPath="/ws/app" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Job 4' }))
+    await waitFor(() => expect(lit()).toEqual(expect.arrayContaining(['Carbon', 'Extra high'])))
+    fireEvent.click(screen.getByRole('button', { name: 'Save job' }))
+    await waitFor(() => expect(savedJobs).toHaveLength(1))
+    expect(savedJobs[0]).toMatchObject({ id: '4', model: 'gemini-4-carbon', effort: 'xhigh' })
+  })
+
+  it('lights and saves a level clicked from the listed ones', async () => {
+    render(<CronJobsDialog wsPath="/ws/app" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Job 4' }))
+    await waitFor(() => expect(lit()).toContain('Carbon'))
+    fireEvent.click(chip('Medium'))
+    expect(lit()).toContain('Medium')
+    fireEvent.click(chip('Extra high'))
+    expect(lit()).toContain('Extra high')
+    fireEvent.click(screen.getByRole('button', { name: 'Save job' }))
+    await waitFor(() => expect(savedJobs).toHaveLength(1))
+    expect(savedJobs[0].effort).toBe('xhigh')
+  })
 })
