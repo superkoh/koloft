@@ -11,6 +11,7 @@ import {
 import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
+import { PLACEHOLDER_TITLES } from '../../../../src/shared/types'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
@@ -211,6 +212,131 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     machine.titles[A] = 'Remote first turn title'
     await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Remote first turn title'), {
       timeout: 3000
+    })
+  })
+
+  describe('a title that reaches the machine late (AGY§8)', () => {
+    const PAST_THE_QUICK_READS_MS = 20_000
+    const A_SLOW_READ_COMES_WITHIN_MS = 60_000
+    const QUICK_READS_COME_EVERY_MS = 1000
+    const LONG_AFTER_MS = 10 * 60_000
+
+    async function remoteTabWorkingWithFakeTimers(): Promise<string> {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      fs.writeFileSync(
+        path.join(mirror, `${id}.agy.jsonl`),
+        JSON.stringify({ conversation_id: A, agent_state: 'working' }) + '\n'
+      )
+      sessions.mirrorPulled('devbox')
+      expect(sessions.list()[0]?.nativeSessionId).toBe(A)
+      return id
+    }
+
+    const titleOnTheMachineOnceSshIsBack = (title: string): { sshBack: () => void } => {
+      let sshDown = true
+      Object.defineProperty(machine.titles, A, {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          if (sshDown) throw new Error('ssh: connect to host devbox port 22: Connection timed out')
+          return title
+        }
+      })
+      return { sshBack: () => (sshDown = false) }
+    }
+
+    it('a remote tab still showing the default name keeps reading the title from the machine at a slow pace after the quick reads find none, takes a title that shows up late, even after reads that failed while SSH was down, and reads no more once named', async () => {
+      try {
+        await remoteTabWorkingWithFakeTimers()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        const afterTheQuickReads = machine.titleReads
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        const slowReads = machine.titleReads - afterTheQuickReads
+        expect(slowReads).toBeGreaterThanOrEqual(1)
+        expect(slowReads).toBeLessThan(A_SLOW_READ_COMES_WITHIN_MS / QUICK_READS_COME_EVERY_MS / 10)
+
+        const ssh = titleOnTheMachineOnceSshIsBack('Late title')
+        const beforeSshFailed = machine.titleReads
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        expect(machine.titleReads).toBeGreaterThan(beforeSshFailed)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        ssh.sshBack()
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        expect(sessions.list()[0].title).toBe('Late title')
+
+        const whenNamed = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+        expect(machine.titleReads).toBe(whenNamed)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a remote tab that ends while it still shows the default name reads its title from the machine no more', async () => {
+      try {
+        const id = await remoteTabWorkingWithFakeTimers()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        await sessions.stop(id)
+        const whenEnded = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+        expect(machine.titleReads).toBe(whenEnded)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("a remote tab that gets a name another way while it waits for the machine's title, from the first prompt the machine lists, reads the title from the machine no more", async () => {
+      try {
+        await remoteTabWorkingWithFakeTimers()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        machine.rows = [
+          {
+            conversation_id: A,
+            title: '',
+            preview: 'Tidy the readme',
+            workspace_uris: JSON.stringify(['file:///home/me/proj']),
+            last_modified_time: '2026-10-16 08:00:00+00:00',
+            step_count: 2,
+            born: 1_700_000_000_000
+          }
+        ]
+        await expect(sessions.relistMachine('devbox')).resolves.toBe(true)
+        expect(sessions.list()[0].title).not.toBe(PLACEHOLDER_TITLES.agy)
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        const whenNamed = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+        expect(machine.titleReads).toBe(whenNamed)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a local tab stops reading the title once the quick reads find none, as before', async () => {
+      const id = await boundTab()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const secondsPass = async (ms: number): Promise<void> => {
+        for (let passed = 0; passed < ms; passed += QUICK_READS_COME_EVERY_MS) {
+          await vi.advanceTimersByTimeAsync(QUICK_READS_COME_EVERY_MS)
+          await new Promise((resolve) => setImmediate(resolve))
+        }
+      }
+      try {
+        say(id, state('working'))
+        await secondsPass(PAST_THE_QUICK_READS_MS)
+        writeSummaries(gemini, [
+          {
+            conversation_id: A,
+            title: 'Late title',
+            workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+          }
+        ])
+        await secondsPass(A_SLOW_READ_COMES_WITHIN_MS * 2)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
