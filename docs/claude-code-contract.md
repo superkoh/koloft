@@ -1369,8 +1369,9 @@ scheduled run, `koloft session new -w` and a name Koloft picked at launch
 
 **A resumed conversation keeps the model it last ran on.** 2026-11-11, CC 2.1.322,
 `claude -p --output-format json` through Koloft's shim, where a fresh `-p` with no
-`--model` ran `claude-fable-5-2` (most likely a `model` in the settings that run read:
-with none, 2.1.322 itself starts on `claude-sonnet-5-5`, §31; inferred, not checked),
+`--model` ran `claude-fable-5-2` (why is not known: re-run on 2026-12-16 with no
+`model` in any settings, 2.1.322 started on `claude-sonnet-5-5`, §31, which says only
+how it starts now),
 `modelUsage` read after each run: started `--model sonnet`; `--resume <id>` with no `--model` ran Sonnet again;
 `--resume <id> --model haiku` ran Haiku, in the same session id; the next bare
 `--resume <id>` ran Haiku again. So a model given on a resume takes effect and stays,
@@ -7176,7 +7177,8 @@ warned at one launch that it had no Fable allowance left. A second account was n
   `claude -p --output-format json` with no `--model` ran only `claude-sonnet-5-5`
   (`modelUsage`) on 2.1.348 and on 2.1.341. 2.1.322 from `npm pack`, interactive on a
   fresh config dir, also started on `claude-sonnet-5-5` (`SessionStart`, the banner, the
-  same `/model` menu), so this did not change between those builds. That CC takes the
+  same `/model` menu), so today the start does not depend on the build; whether it was
+  the same a month earlier is not known (§3 recorded a Fable start then). That CC takes the
   account for an API one because the injected token cannot read the plan is inferred from
   the banner, not checked. Whether `/model` asks a server for its rows was not probed with
   a stand-in API.
