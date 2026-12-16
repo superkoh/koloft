@@ -82,6 +82,8 @@ export const agent = {
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }
   ],
   // AGY§21
+  brandWordStartingItsModelIds: 'gemini',
+  // AGY§21
   modelsSomeAccountsNoLongerList: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'],
   // AGY§21
   picksByTaskTier: {

@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+import { accountModels } from '../../src/main/accountModels'
+import type { ListedModel } from '../../src/shared/modelNames'
+import type { AccountMeta, BackendId, CronEffort } from '../../src/shared/types'
+import { meta } from './helpers/accounts'
+
+const listed = (id: string, ...efforts: CronEffort[]): ListedModel => ({ id, efforts })
+
+function owner(
+  accounts: AccountMeta[],
+  lists: Record<string, ListedModel[] | undefined | 'fails'>
+) {
+  const asked: string[] = []
+  const models = accountModels({
+    accounts: () => accounts,
+    read: async (backend: BackendId, account: string) => {
+      asked.push(`${backend} ${account}`)
+      const list = lists[account]
+      if (list === 'fails') throw new Error('app-server gone')
+      return list
+    },
+    now: () => 0
+  })
+  return { models, asked, lists, accounts }
+}
+
+const labels = (choices: Awaited<ReturnType<ReturnType<typeof accountModels>['choices']>>) =>
+  'models' in choices ? choices.models.map((m) => m.label).sort() : choices
+
+describe('the models a picker offers for an agent that lists them', () => {
+  it('are every model of the Codex accounts that are on and signed in, together, by short name; an account switched off, needing sign-in, or of another agent is never asked', async () => {
+    const o = owner(
+      [
+        meta({ name: 'work', kind: 'codex-home' }),
+        meta({ name: 'home', kind: 'codex-home' }),
+        meta({ name: 'off', kind: 'codex-home', enabled: false }),
+        meta({ name: 'expired', kind: 'codex-home', status: 'expired' }),
+        meta({ name: 'claude', kind: 'oauth' })
+      ],
+      {
+        work: [listed('gpt-6.1-sol', 'low', 'high'), listed('gpt-6-luna', 'low')],
+        home: [listed('gpt-6.3-sol', 'medium', 'xhigh'), listed('gpt-6-astra', 'high')],
+        off: [listed('gpt-9-terra', 'low')],
+        expired: [listed('gpt-9-nova', 'low')]
+      }
+    )
+    expect(labels(await o.models.choices('codex', true))).toEqual(['Astra', 'Luna', 'Sol'])
+    expect(o.asked.sort()).toEqual(['codex home', 'codex work'])
+  })
+
+  it('name an Antigravity account’s Gemini models and the other makers’ models it can run without a version', async () => {
+    const o = owner([meta({ name: 'google', kind: 'agy-home' })], {
+      google: [
+        listed('gemini-4-neon', 'low'),
+        listed('gemini-4-hydrogen', 'low'),
+        listed('claude-opus-5-5', 'low'),
+        listed('claude-sonnet-5-5', 'low')
+      ]
+    })
+    expect(labels(await o.models.choices('agy', true))).toEqual([
+      'Claude Opus',
+      'Claude Sonnet',
+      'Hydrogen',
+      'Neon'
+    ])
+  })
+
+  it('say there is no account when none of the agent’s accounts is on and signed in, and read nothing', async () => {
+    const o = owner(
+      [
+        meta({ name: 'off', kind: 'agy-home', enabled: false }),
+        meta({ name: 'expired', kind: 'agy-home', status: 'expired' })
+      ],
+      {}
+    )
+    expect(await o.models.choices('agy', true)).toEqual({ notListed: 'no account' })
+    expect(await o.models.choices('agy', false)).toEqual({ notListed: 'no account' })
+    expect(o.asked).toEqual([])
+  })
+
+  it('say they could not be read when every account’s read fails or lists nothing', async () => {
+    const o = owner(
+      [meta({ name: 'broken', kind: 'codex-home' }), meta({ name: 'empty', kind: 'codex-home' })],
+      { broken: 'fails', empty: [] }
+    )
+    expect(await o.models.choices('codex', true)).toEqual({ notListed: 'not read' })
+  })
+
+  it('are still being read when the picker opens before any list was read, and are the last list read at once after that', async () => {
+    const o = owner([meta({ name: 'work', kind: 'codex-home' })], {
+      work: [listed('gpt-6.1-sol', 'low')]
+    })
+    expect(await o.models.choices('codex', false)).toEqual({ notListed: 'reading' })
+    await o.models.choices('codex', true)
+    expect(labels(await o.models.choices('codex', false))).toEqual(['Sol'])
+  })
+
+  it('leave out the models of an account switched off after its list was read', async () => {
+    const o = owner(
+      [meta({ name: 'work', kind: 'codex-home' }), meta({ name: 'home', kind: 'codex-home' })],
+      { work: [listed('gpt-6.1-sol', 'low')], home: [listed('gpt-6-astra', 'low')] }
+    )
+    await o.models.choices('codex', true)
+    o.accounts[1] = meta({ name: 'home', kind: 'codex-home', enabled: false })
+    expect(labels(await o.models.choices('codex', false))).toEqual(['Sol'])
+    expect(labels(await o.models.choices('codex', true))).toEqual(['Sol'])
+  })
+
+  it('read an account again at once after a read that failed, and show what the new read found', async () => {
+    const o = owner([meta({ name: 'work', kind: 'codex-home' })], { work: 'fails' })
+    expect(await o.models.choices('codex', true)).toEqual({ notListed: 'not read' })
+    o.lists.work = [listed('gpt-6.1-sol', 'low')]
+    expect(labels(await o.models.choices('codex', true))).toEqual(['Sol'])
+    expect(o.asked).toEqual(['codex work', 'codex work'])
+  })
+})

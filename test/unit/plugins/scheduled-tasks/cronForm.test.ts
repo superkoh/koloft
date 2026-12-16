@@ -4,6 +4,7 @@ import { describeSchedule } from '@shared/schedule'
 import { SESSION_BACKENDS } from '@shared/sessionBackend'
 import { histEnd, histText, histWhen, liveWords } from '@shared/cronHistory'
 import {
+  effortOf,
   emptyFields,
   fieldsToSchedule,
   forecastFor,
@@ -148,18 +149,6 @@ describe('validate messages (§7.5)', () => {
       fields: good({ whenKind: 'every', n: 0, unit: 'minutes' }),
       field: 'n',
       msg: 'Use a whole number from 1 to 720 minutes or 1 to 24 hours.'
-    },
-    {
-      why: 'a model name with a space in it',
-      fields: good({ model: 'other', modelOther: 'not a model' }),
-      field: 'modelOther',
-      msg: 'Use letters, digits, dots, colons, dashes or underscores.'
-    },
-    {
-      why: 'Other… left empty',
-      fields: good({ model: 'other', modelOther: '' }),
-      field: 'modelOther',
-      msg: 'Use letters, digits, dots, colons, dashes or underscores.'
     }
   ]
 
@@ -232,6 +221,14 @@ describe('validate messages (§7.5)', () => {
     expect(r.input.model).toBe('sonnet')
     expect(r.input.effort).toBe('max')
     expect(r.input.autoClose).toBe(true)
+  })
+
+  it('keeps the thinking level picked for an Antigravity model named by its short name, as the account lists Neon with Medium and Extra high', () => {
+    const r = validate(good({ backend: 'agy', model: 'neon', effort: 'medium' }))
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.input).toMatchObject({ model: 'neon', effort: 'medium' })
+    expect(effortOf(good({ backend: 'agy', model: 'neon', effort: 'xhigh' }))).toBe('xhigh')
   })
 
   it('keeps the lines of a task that spans several', () => {

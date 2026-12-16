@@ -4,21 +4,20 @@ import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
 import { plugin as butler } from '@plugins/butler/plugin'
 import { butlerDoes } from '@plugins/butler/shared/names'
-import { assistEfforts, assistModels, assistRunsOn, withAssistPick } from '@shared/assistPicks'
-import { CRON_SAVE_MESSAGES } from '@shared/cronMessages'
-import { takenEffort } from '@shared/cronModels'
-import { isValidModelName } from '@shared/cronNames'
+import { assistEfforts, assistRunsOn, withAssistPick } from '@shared/assistPicks'
+import { modelLabel, shortModelName } from '@shared/modelNames'
 import { agentManifest } from '@core/agent/registry'
 import { BACKEND_LABEL, SESSION_BACKENDS, kindsOf, whenAny } from '@shared/sessionBackend'
 import { PLUGINS_PANE_NAME } from '@shared/settingsPanes'
-import type { AssistPick, AssistRowId, BackendId } from '@shared/types'
+import type { AssistPick, AssistRowId, BackendId, CronEffort } from '@shared/types'
 import { IconChevronDown, IconChevronRight, IconChevronUp } from '../../icons'
 import { assistInputs } from '../../assistInputs'
 import { useOwnerReach } from '../../pluginUi'
 import { useStore } from '../../store'
 import { useAssistSetup, type AssistSetupState } from '../../useAssistSetup'
 import { ASSIST_COST_LINE } from '../AssistSetup'
-import { effortLabel, ModelAndThinking, OTHER_MODEL } from '../ModelAndThinking'
+import { effortLabel, ModelAndThinking } from '../ModelAndThinking'
+import { useModelChoices } from '../../useModelChoices'
 import { AgentSelect } from '../SessionLaunchButtons'
 import { pluginPane, useSettingsGo } from './settingsNav'
 import { useSettingsUpdate } from './useSettingsUpdate'
@@ -52,14 +51,13 @@ function useAgentChoice(setup: AssistSetupState): {
   }
 }
 
-function modelLabel(row: AssistRowId, backend: BackendId, model: string): string {
-  return assistModels(row, backend).find((m) => m.id === model)?.label ?? model
-}
+const labelOf = (backend: BackendId, model: string): string =>
+  modelLabel(shortModelName(backend, model))
 
 function whatDefaultIs(row: AssistRowId, backend: BackendId): string {
   const { model, effort } = assistJobDefaults(row, backend)
   const parts = [
-    model && modelLabel(row, backend, model),
+    model && labelOf(backend, model),
     effort && `${effortLabel(effort)} thinking`
   ].filter(Boolean)
   const own = `${BACKEND_LABEL[backend]}’s own`
@@ -71,7 +69,7 @@ function assistSummary(row: AssistRowId, pick: AssistPick | undefined): string {
   if (!pick) return 'Default'
   return [
     BACKEND_LABEL[pick.backend],
-    pick.model && modelLabel(row, pick.backend, pick.model),
+    pick.model && labelOf(pick.backend, pick.model),
     pick.effort && effortLabel(pick.effort)
   ]
     .filter(Boolean)
@@ -94,13 +92,12 @@ export function AssistRow({
   const update = useSettingsUpdate()
   const choice = useAgentChoice(setup)
   const [open, setOpen] = useState(false)
-  const [otherDraft, setOtherDraft] = useState<string | null>(null)
 
   const pick = assist.rows?.[row]
   const backend = pick?.backend ?? runsOn
-  const named = pick?.model && assistModels(row, backend).some((m) => m.id === pick.model)
-  const typedModel = otherDraft ?? (pick?.model && !named ? pick.model : null)
-  const efforts = assistEfforts(row, backend, pick?.model ?? assistJobDefaults(row, backend).model)
+  const choices = useModelChoices(backend)
+  const effortsOn = (model: string | undefined): readonly CronEffort[] =>
+    assistEfforts(row, choices.effortsOf(model ?? assistJobDefaults(row, backend).model))
 
   const save = (next: Omit<AssistPick, 'backend'>, on = backend): void => {
     const nothingOfItsOwn = on === runsOn && !next.model && !next.effort
@@ -109,20 +106,10 @@ export function AssistRow({
     })
   }
   const withModel = (model: string | undefined): void => {
-    const kept = takenEffort(backend, model ?? assistJobDefaults(row, backend).model, pick?.effort)
+    const effort = pick?.effort
+    const kept = effort && effortsOn(model).includes(effort) ? effort : undefined
     save({ ...(model && { model }), ...(kept && { effort: kept }) })
   }
-  const typedModelError =
-    typedModel?.trim() && !isValidModelName(typedModel.trim())
-      ? CRON_SAVE_MESSAGES.model
-      : undefined
-  const commitTypedModel = (): void => {
-    if (otherDraft === null || typedModelError) return
-    withModel(otherDraft.trim() || undefined)
-    setOtherDraft(null)
-  }
-  const modelShown =
-    otherDraft !== null && !typedModelError ? otherDraft.trim() || undefined : pick?.model
 
   const summary = assistSummary(row, pick)
   const Chevron = open ? IconChevronUp : IconChevronDown
@@ -156,37 +143,22 @@ export function AssistRow({
                   choice={choice}
                   onPick={(b) => {
                     if (b === backend) return
-                    setOtherDraft(null)
                     save({}, b)
                   }}
                 />
               </div>
             </div>
             <ModelAndThinking
-              models={assistModels(row, backend)}
-              model={typedModel !== null ? OTHER_MODEL : (pick?.model ?? '')}
-              modelOther={typedModel ?? ''}
+              choices={choices}
+              model={pick?.model ?? ''}
               unsetModel="Default"
-              onModel={(model) => {
-                if (model === OTHER_MODEL) return setOtherDraft(typedModel ?? '')
-                setOtherDraft(null)
-                withModel(model || undefined)
-              }}
-              onModelOther={setOtherDraft}
-              otherInput={{
-                className: 'cb-input',
-                onBlur: commitTypedModel,
-                onKeyDown: (e) => {
-                  if (e.key === 'Enter') commitTypedModel()
-                }
-              }}
+              onModel={(model) => withModel(model || undefined)}
               modelHint={`Default: ${whatDefaultIs(row, backend)}.`}
-              modelError={typedModelError}
-              efforts={efforts}
+              efforts={effortsOn(pick?.model)}
               effort={pick?.effort ?? ''}
               unsetEffort="Default"
               onEffort={(effort) =>
-                save({ ...(modelShown && { model: modelShown }), ...(effort && { effort }) })
+                save({ ...(pick?.model && { model: pick.model }), ...(effort && { effort }) })
               }
               effortHint={
                 row === 'butler'

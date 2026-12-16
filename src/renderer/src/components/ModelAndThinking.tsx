@@ -1,8 +1,7 @@
-import { useState, type InputHTMLAttributes, type JSX } from 'react'
-import type { NamedModel } from '@shared/cronModels'
+import { useState, type JSX } from 'react'
 import { CRON_EFFORTS, type CronEffort } from '@shared/types'
-
-export const OTHER_MODEL = 'other'
+import { modelLabel, shortModelName } from '@shared/modelNames'
+import type { PickerModels } from '../useModelChoices'
 
 const EFFORT_LABEL: Record<CronEffort, string> = {
   low: 'Low',
@@ -31,25 +30,25 @@ export function useFieldFocus(): {
 }
 
 export function ModelAndThinking(p: {
-  models: readonly NamedModel[]
+  choices: PickerModels
   model: string
-  modelOther: string
   unsetModel: string
   onModel(model: string): void
-  onModelOther(text: string): void
-  otherInput: { className: string } & InputHTMLAttributes<HTMLInputElement>
   modelHint?: string
-  modelError?: string
   efforts: readonly CronEffort[]
   effort: CronEffort | ''
   unsetEffort: string
   onEffort(effort: CronEffort | ''): void
   effortHint: string
 }): JSX.Element {
+  const picked = p.model && shortModelName(p.choices.backend, p.model)
+  const offered = p.choices.models.map((m) => ({ value: m.id, label: m.label }))
   const modelChips = [
     { value: '', label: p.unsetModel },
-    ...p.models.map((m) => ({ value: m.id, label: m.label })),
-    { value: OTHER_MODEL, label: 'Other…' }
+    ...offered,
+    ...(picked && !offered.some((c) => c.value === picked)
+      ? [{ value: picked, label: modelLabel(picked) }]
+      : [])
   ]
   const effortChips: { value: CronEffort | ''; label: string }[] = [
     { value: '', label: p.unsetEffort },
@@ -58,7 +57,6 @@ export function ModelAndThinking(p: {
       label: EFFORT_LABEL[e]
     }))
   ]
-  const { className: otherClass, ...otherProps } = p.otherInput
   return (
     <>
       <span className="flabel">Model</span>
@@ -66,29 +64,16 @@ export function ModelAndThinking(p: {
         <div className="chips">
           {modelChips.map((c) => (
             <button
-              key={c.label}
-              className={'chip' + (p.model === c.value ? ' on' : '')}
+              key={c.value}
+              className={'chip' + (picked === c.value ? ' on' : '')}
               onClick={() => p.onModel(c.value)}
             >
               {c.label}
             </button>
           ))}
         </div>
-        {p.model === OTHER_MODEL && (
-          <div className={otherClass}>
-            <input
-              className="cb-field"
-              aria-label="Model name"
-              spellCheck={false}
-              autoComplete="off"
-              value={p.modelOther}
-              onChange={(e) => p.onModelOther(e.target.value)}
-              {...otherProps}
-            />
-          </div>
-        )}
+        {p.choices.note && <p className="field-hint">{p.choices.note}</p>}
         {p.modelHint && <p className="field-hint">{p.modelHint}</p>}
-        {p.modelError && <p className="field-hint bad">{p.modelError}</p>}
       </div>
 
       <span className="flabel">Thinking</span>

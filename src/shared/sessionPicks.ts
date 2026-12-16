@@ -4,6 +4,7 @@ import { CRON_EFFORTS, isCronEffort, type BackendId, type CronEffort, type OwnPi
 import { BACKEND_LABEL } from './sessionBackend'
 import { NAMED_MODELS, effortsFor, namedModel, takenEffort } from './cronModels'
 import { isValidModelName } from './cronNames'
+import { newestNamed, shortModelName, type ListedModel } from './modelNames'
 import { isRecord } from './workbenchState'
 
 export const TIER_PICKS: Record<BackendId, Record<TaskTier, Pick>> = ofEachAgent(
@@ -33,10 +34,7 @@ export const tierPicksOf = (backend: BackendId): string =>
 export const tiersOf = (backend: BackendId): string =>
   `${BACKEND_LABEL[backend]}: ${tierPicksOf(backend)}`
 
-export interface ListedModel {
-  id: string
-  efforts: CronEffort[]
-}
+export type { ListedModel }
 
 export interface PickFacts {
   standInForTheStrongestModel: Pick | null
@@ -53,32 +51,12 @@ const namedAsListed = (backend: BackendId, onEveryAccountOnly: boolean): ListedM
 
 const lastKnown = (backend: BackendId): ListedModel[] => namedAsListed(backend, true)
 
-function versionOf(id: string): number[] {
-  return (id.match(/\d+(?:\.\d+)*/)?.[0] ?? '0').split('.').map(Number)
-}
-
-function newer(a: string, b: string): boolean {
-  const [x, y] = [versionOf(a), versionOf(b)]
-  for (let i = 0; i < Math.max(x.length, y.length); i++)
-    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
-  return false
-}
-
-export function newestOf(family: string, listed: ListedModel[]): ListedModel | undefined {
-  return listed
-    .filter((m) => m.id.endsWith(`-${family}`))
-    .reduce<ListedModel | undefined>(
-      (best, m) => (!best || newer(m.id, best.id) ? m : best),
-      undefined
-    )
-}
-
 function runsOn(
   backend: BackendId,
   wanted: string,
   listed: ListedModel[]
 ): { model?: ListedModel; fellBack: boolean } {
-  const found = listed.find((m) => m.id === wanted) ?? newestOf(wanted, listed)
+  const found = listed.find((m) => m.id === wanted) ?? newestNamed(backend, wanted, listed)
   if (found) return { model: found, fellBack: false }
   const stand = TIER_PICKS[backend].normal.model
   const instead =
@@ -137,38 +115,6 @@ export function cleanOwnPick(raw: unknown): OwnPick | undefined {
   )
 }
 
-export function familyEfforts(
-  backend: BackendId,
-  listed: ListedModel[] | undefined
-): Record<string, CronEffort[]> {
-  const list = listed?.length ? listed : namedAsListed(backend, false)
-  return Object.fromEntries(
-    familyNamesOf(backend).flatMap((family) => {
-      const model = runsOn(backend, family, list).model
-      return model ? [[family, model.efforts]] : []
-    })
-  )
-}
-
-export function effortsOfAPick(
-  byFamily: Partial<Record<BackendId, Record<string, CronEffort[]>>> | null,
-  backend: BackendId,
-  model: string | undefined
-): readonly CronEffort[] {
-  const ofBackend = byFamily?.[backend]
-  return (
-    (model && ofBackend && Object.hasOwn(ofBackend, model) && ofBackend[model]) ||
-    effortsFor(backend, model)
-  )
-}
-
-export function aFamilyNameTakesOtherEffortsThanItsModel(backend: BackendId): boolean {
-  const byModel = familyEfforts(backend, undefined)
-  return familyNamesOf(backend).some(
-    (family) => !!byModel[family] && effortsFor(backend, family).join() !== byModel[family].join()
-  )
-}
-
 export interface OwnPickResolved {
   pick: OwnPick
   note?: string
@@ -183,9 +129,6 @@ const familyItEndsIn = (backend: BackendId, id: string): string | undefined =>
 const familyOfANamedModel = (backend: BackendId, id: string): string | undefined =>
   namedModel(backend, id) ? familyItEndsIn(backend, id) : undefined
 
-const familyOfAModelSomeAccountsLack = (backend: BackendId, id: string): string | undefined =>
-  namedModel(backend, id)?.notOnEveryAccount ? familyItEndsIn(backend, id) : undefined
-
 function runsOnAsked(
   backend: BackendId,
   named: string,
@@ -198,11 +141,15 @@ function runsOnAsked(
 }
 
 export const needsTheAccountsModels = (backend: BackendId, model: string | undefined): boolean =>
-  !!model &&
-  listsModels(backend) &&
-  (familyModelOf(backend, model) ||
-    onceOnEveryAccount(backend, model) ||
-    !!familyOfAModelSomeAccountsLack(backend, model))
+  !!model && listsModels(backend)
+
+const aNameKoloftStandsInFor = (backend: BackendId, short: string): boolean =>
+  familyModelOf(backend, short) || onceOnEveryAccount(backend, short)
+
+const namedShortOr = (backend: BackendId, model: string): string => {
+  const short = shortModelName(backend, model)
+  return namedModel(backend, short) ? short : model
+}
 
 export function resolveOwnPick(
   backend: BackendId,
@@ -210,11 +157,16 @@ export function resolveOwnPick(
   listed: ListedModel[] | undefined
 ): OwnPickResolved {
   const named = asked.model
-  if (!named || !needsTheAccountsModels(backend, named))
-    return { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
+  if (!named || !needsTheAccountsModels(backend, named)) {
+    const model = named && namedShortOr(backend, named)
+    return { pick: ownPickOf(model, takenEffort(backend, model, asked.effort)) ?? {} }
+  }
   const read = !!listed?.length
   const models = read ? listed! : lastKnown(backend)
-  const { model, fellBack } = runsOnAsked(backend, named, models, familyOfAModelSomeAccountsLack)
+  const short = shortModelName(backend, named)
+  if (!newestNamed(backend, short, models) && !aNameKoloftStandsInFor(backend, short))
+    return { pick: ownPickOf(named, takenEffort(backend, named, asked.effort)) ?? {} }
+  const { model, fellBack } = runsOn(backend, short, models)
   if (!model) {
     const pick = ownPickOf(undefined, takenEffort(backend, undefined, asked.effort)) ?? {}
     return { pick, note: runsInstead(read, named, `${BACKEND_LABEL[backend]}'s own model`) }

@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CronEffort, SessionDefaults } from '../../src/shared/types'
-import { cronPickFor, ownPickModels, takesOwnDefaults } from '../../src/shared/sessionDefaults'
-import {
-  aFamilyNameTakesOtherEffortsThanItsModel,
-  effortsOfAPick,
-  familyEfforts,
-  needsTheAccountsModels,
-  resolveOwnPick,
-  resolvePick
-} from '../../src/shared/sessionPicks'
-import { ofEachAgent } from '../../src/core/agent/registry'
+import { cronPickFor, takesOwnDefaults } from '../../src/shared/sessionDefaults'
+import { resolveOwnPick, resolvePick } from '../../src/shared/sessionPicks'
 import {
   A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS,
   projectDefaults,
@@ -136,6 +128,9 @@ describe('the model and thinking a session the owner starts runs on', () => {
     expect(resolveOwnPick('codex', { model: 'gpt-7-nova' }, [])).toEqual({
       pick: { model: 'gpt-7-nova' }
     })
+    expect(
+      resolveOwnPick('codex', { model: 'gpt-7-nova' }, [{ id: 'gpt-6.1-sol', efforts: LMH }])
+    ).toEqual({ pick: { model: 'gpt-7-nova' } })
   })
 
   describe('a scheduled job’s or Assist’s Carbon or Neon button, which names the model in full', () => {
@@ -172,11 +167,29 @@ describe('the model and thinking a session the owner starts runs on', () => {
       })
     })
 
-    it('says so too when the account only has a newer model of that family', () => {
+    it('runs a name saved with its version on the newest model of that short name the account lists, without a word, so a new version is taken up by itself', () => {
       const newer = { id: 'gemini-4.1-carbon', efforts: LMH }
       expect(resolveOwnPick('agy', { model: 'gemini-4-carbon', effort: 'low' }, [newer])).toEqual({
-        pick: { model: 'gemini-4.1-carbon', effort: 'low' },
-        note: 'This account has no gemini-4-carbon model, so it runs on gemini-4.1-carbon.'
+        pick: { model: 'gemini-4.1-carbon', effort: 'low' }
+      })
+      const sols = [
+        { id: 'gpt-6.1-sol', efforts: LMH },
+        { id: 'gpt-6.3-sol', efforts: LMH }
+      ]
+      expect(resolveOwnPick('codex', { model: 'gpt-6.1-sol', effort: 'high' }, sols)).toEqual({
+        pick: { model: 'gpt-6.3-sol', effort: 'high' }
+      })
+    })
+
+    it('starts Antigravity’s Claude Opus button on the newest claude-opus model the account lists', () => {
+      const listed = [
+        { id: 'claude-opus-5-5', efforts: LMH },
+        { id: 'claude-opus-6', efforts: LMH },
+        { id: 'claude-sonnet-6', efforts: LMH },
+        HYDROGEN
+      ]
+      expect(resolveOwnPick('agy', { model: 'claude-opus', effort: 'medium' }, listed)).toEqual({
+        pick: { model: 'claude-opus-6', effort: 'medium' }
       })
     })
 
@@ -197,47 +210,12 @@ describe('the model and thinking a session the owner starts runs on', () => {
       })
     })
 
-    it('leaves a button every account has, and so needs no list, as it is', () => {
-      expect(needsTheAccountsModels('agy', 'gemini-4-carbon')).toBe(true)
-      expect(needsTheAccountsModels('agy', 'gemini-4-hydrogen')).toBe(false)
-      expect(needsTheAccountsModels('codex', 'gpt-6-astra')).toBe(false)
-      expect(resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, [NEON])).toEqual(
-        {
-          pick: { model: 'gemini-4-hydrogen', effort: 'high' }
-        }
-      )
-    })
-  })
-
-  it('offers each Antigravity family the thinking levels of the model it would run on', () => {
-    expect(familyEfforts('agy', [{ id: 'gemini-4-hydrogen', efforts: LMH }])).toEqual({
-      hydrogen: LMH,
-      neon: LMH,
-      carbon: LMH
-    })
-  })
-
-  it('offers each Antigravity family its own thinking levels while the account’s models cannot be read', () => {
-    expect(familyEfforts('agy', undefined)).toEqual({
-      hydrogen: [...LMH, 'xhigh'],
-      neon: [...LMH, 'xhigh'],
-      carbon: LMH
-    })
-  })
-
-  it('a typed model named like a property every object has, such as constructor, gets the agent’s own thinking levels, not that property', () => {
-    const byFamily = { agy: familyEfforts('agy', undefined) }
-    for (const typed of ['constructor', 'toString', '__proto__']) {
-      expect(effortsOfAPick(byFamily, 'agy', typed)).toEqual(['low', 'high'])
-    }
-    expect(effortsOfAPick(byFamily, 'agy', 'carbon')).toEqual(LMH)
-  })
-
-  it('reads an agent’s family thinking levels from its accounts only when a family name takes other levels than the model it runs on — today Antigravity alone', () => {
-    expect(ofEachAgent(aFamilyNameTakesOtherEffortsThanItsModel)).toEqual({
-      claude: false,
-      codex: false,
-      agy: true
+    it('starts a model every account has as it is, also while the account’s models cannot be read', () => {
+      expect(
+        resolveOwnPick('agy', { model: 'gemini-4-hydrogen', effort: 'high' }, undefined)
+      ).toEqual({
+        pick: { model: 'gemini-4-hydrogen', effort: 'high' }
+      })
     })
   })
 })

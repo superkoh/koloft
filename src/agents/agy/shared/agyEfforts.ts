@@ -11,12 +11,22 @@ const AGY_EFFORTS_OF: ReadonlyMap<string, readonly CronEffort[]> = new Map([
   ['gemini-3.8-flash', LOW_MEDIUM_HIGH],
   ['gemini-3.7-flash', LOW_MEDIUM_HIGH],
   ['gemini-3.6-flash', LOW_MEDIUM_HIGH],
-  ['gemini-3.1-pro', AGY_EFFORTS_EVERY_MODEL_TAKES]
+  ['gemini-3.1-pro', AGY_EFFORTS_EVERY_MODEL_TAKES],
+  ['claude-opus-5-5', LOW_MEDIUM_HIGH],
+  ['claude-sonnet-5-5', LOW_MEDIUM_HIGH]
 ])
+
+const nameWithoutBrandOrVersion = (id: string): string =>
+  id
+    .split('-')
+    .filter((word, i) => !/^\d+(\.\d+)*$/.test(word) && !(i === 0 && word === 'gemini'))
+    .join('-')
 
 // AGY§21
 export function agyEffortsAModelTakes(model: string | undefined): readonly CronEffort[] {
-  const named = model && LOW_TO_XHIGH.find((e) => model.endsWith(`-${e}`))
+  if (!model) return AGY_EFFORTS_EVERY_MODEL_TAKES
+  const named = LOW_TO_XHIGH.find((e) => model.endsWith(`-${e}`))
   if (named) return [named]
-  return (model && AGY_EFFORTS_OF.get(model)) || AGY_EFFORTS_EVERY_MODEL_TAKES
+  const byShortName = [...AGY_EFFORTS_OF].find(([id]) => nameWithoutBrandOrVersion(id) === model)
+  return AGY_EFFORTS_OF.get(model) ?? byShortName?.[1] ?? AGY_EFFORTS_EVERY_MODEL_TAKES
 }

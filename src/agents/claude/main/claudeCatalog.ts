@@ -101,6 +101,8 @@ export const claudeCatalog: AgentCatalog = {
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
   // CC§31
   listedModels: async () => undefined,
+  // CC§31
+  listedModelsOf: async () => undefined,
   oneShot: claudeOneShot,
   // CC§22
   mcpServersOn: async (folders) => {

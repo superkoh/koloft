@@ -31,7 +31,6 @@ import {
   oncePassed,
   whenLine
 } from '@shared/cronHistory'
-import { effortsFor, NAMED_MODELS, namedModel } from '@shared/cronModels'
 import {
   effortOf,
   emptyFields,
@@ -39,12 +38,12 @@ import {
   scheduleToFields,
   suggest,
   validate,
-  toModelFields,
+  toModelField,
   type JobFields,
   type WhenKind
 } from './cronForm'
 import { setCron, useCron } from './state'
-import { modelValue } from '@renderer/modelPick'
+import { useModelChoices } from '@renderer/useModelChoices'
 import { isComposing } from '@renderer/keys'
 import { useStore } from '@renderer/store'
 import { mixesBackends } from '@renderer/sessionRows'
@@ -151,6 +150,7 @@ export function CronJobsDialog({
   const [trusted, setTrusted] = useState<boolean | null>(null)
   const [hot, setHot] = useState(0)
   const { inputCls, focusProps } = useFieldFocus()
+  const modelChoices = useModelChoices(fields.backend)
   const nameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -222,7 +222,7 @@ export function CronJobsDialog({
       ...scheduleToFields(job.schedule),
       name: job.name,
       task: job.task,
-      ...toModelFields(f.backend, own.model),
+      model: toModelField(f.backend, own.model),
       effort: own.effort ?? '',
       permission: job.permission,
       autoClose: job.autoClose === true
@@ -435,14 +435,7 @@ export function CronJobsDialog({
                 <button
                   key={b}
                   className={'chip' + (fields.backend === b ? ' on' : '')}
-                  onClick={() =>
-                    patch({
-                      backend: b,
-                      ...(fields.model === 'other' || namedModel(b, fields.model)
-                        ? {}
-                        : { model: '' })
-                    })
-                  }
+                  onClick={() => patch({ backend: b, ...(b !== fields.backend && { model: '' }) })}
                 >
                   {BACKEND_LABEL[b]}
                 </button>
@@ -625,16 +618,12 @@ export function CronJobsDialog({
       </div>
 
       <ModelAndThinking
-        models={NAMED_MODELS[fields.backend]}
+        choices={modelChoices}
         model={fields.model}
-        modelOther={fields.modelOther}
         unsetModel="Default"
         onModel={(model) => patch({ model })}
-        onModelOther={(modelOther) => patch({ modelOther })}
-        otherInput={{ className: inputCls('modelOther'), ...focusProps('modelOther') }}
         modelHint={MODEL_HINT}
-        modelError={err('modelOther')}
-        efforts={effortsFor(fields.backend, modelValue(fields))}
+        efforts={modelChoices.effortsOf(fields.model || undefined)}
         effort={effortOf(fields)}
         unsetEffort="Same as usual"
         onEffort={(effort) => patch({ effort })}
