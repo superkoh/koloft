@@ -117,7 +117,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   machineOfTab(tabId: string): string | undefined
   machinesWithTabs(): string[]
   sessionsRunningOnTheMachine(workspace: string): string[]
-  endOnTheMachine(host: string, key: string): void
+  endOnTheMachine(host: string, key: string): Promise<boolean>
   goneFromTheMachine(host: string, key: string): boolean
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined>
   stopBackground(tabId: string, itemId: string): Promise<string | null>
@@ -486,8 +486,8 @@ export class SessionBackends {
     return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
   }
 
-  endOnTheMachine(host: string, key: string): void {
-    this.ownerOfSession(key)?.endOnTheMachine(host, key)
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
+    return (await this.ownerOfSession(key)?.endOnTheMachine(host, key)) ?? false
   }
 
   async waitGoneFromTheMachine(

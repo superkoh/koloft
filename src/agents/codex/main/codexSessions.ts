@@ -651,7 +651,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return []
   }
 
-  endOnTheMachine(): void {}
+  async endOnTheMachine(): Promise<boolean> {
+    return false
+  }
 
   goneFromTheMachine(): boolean {
     return true

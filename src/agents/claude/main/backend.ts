@@ -534,8 +534,8 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.store()?.sessionsRunningOnTheMachine(workspace) ?? []
   }
 
-  endOnTheMachine(host: string, sessionId: string): void {
-    this.endRemoteTmux(host, tmuxSessionName(sessionId))
+  endOnTheMachine(host: string, sessionId: string): Promise<boolean> {
+    return this.endRemoteTmux(host, tmuxSessionName(sessionId))
   }
 
   goneFromTheMachine(host: string, sessionId: string): boolean {
@@ -707,7 +707,7 @@ export class ClaudeBackend implements SessionBackend {
     const remote = this.d.tracker.remoteOf(tabId)
     if (sessionId && !remote) this.rememberClosedClaude(sessionId)
     if (remote) {
-      this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
+      void this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
       fs.rmSync(tabPackageDir(this.d.userData(), tabId), { recursive: true, force: true })
     }
     this.d.pty.kill(tabId)
@@ -743,15 +743,16 @@ export class ClaudeBackend implements SessionBackend {
     this.closedClaudes.set(sessionId, { pids, until: now + OLD_CLAUDE_GOES_WITHIN_MS })
   }
 
-  endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
+  endRemoteTmux(machine: string, tmuxName: string, tabId?: string): Promise<boolean> {
     const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
     const title = id ? this.d.store()?.findRow(id)?.title : undefined
-    void this.d.hosts
+    return this.d.hosts
       .machine(machine)
       .tmux.end(tmuxName, tabId)
       .then((problem) => {
         if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
+        return !!problem
       })
   }
 
