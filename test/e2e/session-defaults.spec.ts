@@ -80,8 +80,13 @@ async function setDefaults(page: Page, wsName: string, picks = OWN_PICKS): Promi
     if (pick.model) await dlg.locator('.chip', { hasText: exact(pick.model) }).click()
     if (pick.thinking) await dlg.locator('.chip', { hasText: exact(pick.thinking) }).click()
   }
+  const unset = OWN_PICKS.map((p) => p.agent).filter((a) => !picks.some((p) => p.agent === a))
+  const unsetLine =
+    unset.length === 0
+      ? ''
+      : ` ${unset.join(' and ')} ${unset.length === 1 ? 'starts as it does' : 'start as they do'} today.`
   await expect(dlg.locator('.field-hint').first()).toHaveText(
-    `Set now: ${picks.map((p) => [p.agent, p.model, p.thinking].join(' · ')).join('; ')}.`
+    `Set now: ${picks.map((p) => [p.agent, p.model, p.thinking].join(' · ')).join('; ')}.${unsetLine}`
   )
   await dlg.getByRole('textbox', { name: 'How agents pick' }).fill(RULES)
   await dlg.locator('.btn-primary', { hasText: 'Save' }).click()
