@@ -220,6 +220,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     const A_SLOW_READ_COMES_WITHIN_MS = 60_000
     const QUICK_READS_COME_EVERY_MS = 1000
     const LONG_AFTER_MS = 10 * 60_000
+    const SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST = 20
+    const SLOW_READS_LAST_ABOUT_MS = 10 * 60_000
+    const LONGER_THAN_THE_SLOW_READS_LAST_MS = 30 * 60_000
 
     async function remoteTabWorkingWithFakeTimers(): Promise<string> {
       const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
@@ -233,20 +236,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       return id
     }
 
-    const titleOnTheMachineOnceSshIsBack = (title: string): { sshBack: () => void } => {
-      let sshDown = true
-      Object.defineProperty(machine.titles, A, {
-        configurable: true,
-        enumerable: true,
-        get: () => {
-          if (sshDown) throw new Error('ssh: connect to host devbox port 22: Connection timed out')
-          return title
-        }
-      })
-      return { sshBack: () => (sshDown = false) }
-    }
-
-    it('a remote tab still showing the default name keeps reading the title from the machine at a slow pace after the quick reads find none, takes a title that shows up late, even after reads that failed while SSH was down, and reads no more once named', async () => {
+    it('a remote tab still showing the default name keeps reading the title from the machine at a slow pace after the quick reads find none, runs nothing on the machine while it is out of reach, however long, and takes the title the machine has once it is back, then reads no more', async () => {
       try {
         await remoteTabWorkingWithFakeTimers()
         await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
@@ -257,18 +247,59 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
         expect(slowReads).toBeGreaterThanOrEqual(1)
         expect(slowReads).toBeLessThan(A_SLOW_READ_COMES_WITHIN_MS / QUICK_READS_COME_EVERY_MS / 10)
 
-        const ssh = titleOnTheMachineOnceSshIsBack('Late title')
-        const beforeSshFailed = machine.titleReads
+        machine.connected = false
+        const whenTheLinkWentDown = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+        machine.titles[A] = 'Late title'
         await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
-        expect(machine.titleReads).toBeGreaterThan(beforeSshFailed)
+        expect(machine.titleReads).toBe(whenTheLinkWentDown)
         expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
-        ssh.sshBack()
+        machine.connected = true
         await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
         expect(sessions.list()[0].title).toBe('Late title')
 
         const whenNamed = machine.titleReads
         await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
         expect(machine.titleReads).toBe(whenNamed)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a remote tab the reachable machine never names reads its title at most 20 times at the slow pace after the quick reads, then no more until its next turn ends, which starts the quick then the slow reads over for about 10 minutes, also when that turn ends while the slow reads still run', async () => {
+      try {
+        const id = await remoteTabWorkingWithFakeTimers()
+        const turnEnds = (): void => {
+          fs.appendFileSync(
+            path.join(mirror, `${id}.agy.jsonl`),
+            [
+              { event: 'PreInvocation', input: { conversationId: A } },
+              { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+            ]
+              .map((line) => JSON.stringify(line) + '\n')
+              .join('')
+          )
+          sessions.mirrorPulled('devbox')
+        }
+        const readsWithin = async (ms: number): Promise<number> => {
+          const before = machine.titleReads
+          await vi.advanceTimersByTimeAsync(ms)
+          return machine.titleReads - before
+        }
+        await vi.advanceTimersByTimeAsync(SLOW_READS_LAST_ABOUT_MS / 2)
+        turnEnds()
+        await vi.advanceTimersByTimeAsync(SLOW_READS_LAST_ABOUT_MS * 0.8)
+        expect(await readsWithin(SLOW_READS_LAST_ABOUT_MS * 0.2)).toBeGreaterThanOrEqual(1)
+        await vi.advanceTimersByTimeAsync(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+        expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)).toBe(0)
+
+        turnEnds()
+        expect(await readsWithin(PAST_THE_QUICK_READS_MS)).toBeGreaterThan(1)
+        const slowReads = await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+        expect(slowReads).toBeGreaterThanOrEqual(1)
+        expect(slowReads).toBeLessThanOrEqual(SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST)
+        expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)).toBe(0)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
       } finally {
         vi.useRealTimers()
       }
