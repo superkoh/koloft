@@ -14,6 +14,12 @@ import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from './json
 import { openDropHandler } from '@core/openDrop'
 import { removeOpenShim, writeOpenShim } from './openShimScript'
 
+const openAgentShimDirs = new Set<string>()
+
+export function rewriteSudoShimsOfOpenToolShims(writeSudoShims: WriteSudoShims): void {
+  for (const dir of openAgentShimDirs) writeSudoShims(dir)
+}
+
 // CODEX§12
 export function startToolShim(
   deps: ToolShimFolders,
@@ -52,9 +58,11 @@ export function startToolShim(
       return opens(name)
     }
     const drops = watchAndSweepJsonDrops(shim.requestDir, handlerFor, undefined, isOpenDrop)
+    if (agent) openAgentShimDirs.add(shim.shimDir)
     return {
       shim,
       release: () => {
+        openAgentShimDirs.delete(shim.shimDir)
         drops?.close()
         removeOpenShim(shim)
       }

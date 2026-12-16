@@ -10,6 +10,9 @@ import type { ToolShim, ToolShimAsk, ToolShimFolders } from '../../src/main/agen
 import { writeWholeBeforeVisible } from '../../src/main/jsonDrops'
 import { SHORT_TMP_DIR, ownedByThisRun } from '../../src/main/leftovers'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import { rewriteSudoShimsOfOpenToolShims } from '../../src/main/toolShim'
+import { knowPluginStates } from '../../src/core/switches'
+import { ASKPASS_NAME, writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 
 const SWEEPS_BEFORE_GIVING_UP_MS = 3000
 const ANOTHER_SWEEP_HAS_RUN_MS = 1500
@@ -135,4 +138,57 @@ describe('startToolShim', () => {
     },
     SWEEPS_BEFORE_GIVING_UP_MS + ANOTHER_SWEEP_HAS_RUN_MS + SETUP_UNDER_LOAD_MS
   )
+})
+
+describe('Passwords and sign-in flipped while an agent tab is open', () => {
+  const sudoFilesIn = (dir: string): string[] =>
+    fs
+      .readdirSync(dir)
+      .filter((n) => n === 'sudo' || n === ASKPASS_NAME)
+      .sort()
+
+  afterEach(() => {
+    knowPluginStates({})
+  })
+
+  it.each(['codex', 'agy'] as const)(
+    'an open %s tab’s tool folder loses Koloft’s sudo and its password helper when the switch goes off, and gets them back when it goes on',
+    (backend) => {
+      started = startToolShim(foldersWith(path.join(base, 'open')), {
+        ...A_CODEX_TAB,
+        backend,
+        cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend],
+        agent: vi.fn()
+      })
+      const { shimDir } = started.shim
+      expect(sudoFilesIn(shimDir)).toEqual([ASKPASS_NAME, 'sudo'].sort())
+      knowPluginStates({ passwords: { on: false } })
+      rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
+      expect(sudoFilesIn(shimDir)).toEqual([])
+      knowPluginStates({})
+      rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
+      expect(sudoFilesIn(shimDir)).toEqual([ASKPASS_NAME, 'sudo'].sort())
+    }
+  )
+
+  it('a tab that has ended is no longer touched when the switch flips', () => {
+    const ended = startToolShim(foldersWith(path.join(base, 'open')), {
+      ...A_CODEX_TAB,
+      agent: vi.fn()
+    })
+    const { shimDir } = ended.shim
+    ended.release()
+    const writeSudoShims = vi.fn()
+    rewriteSudoShimsOfOpenToolShims(writeSudoShims)
+    expect(writeSudoShims).not.toHaveBeenCalledWith(shimDir)
+  })
+
+  it('a tool folder started with no agent to answer koloft requests never gets sudo when the switch flips', () => {
+    started = startToolShim(foldersWith(path.join(base, 'open')), A_CODEX_TAB)
+    const { shimDir } = started.shim
+    const writeSudoShims = vi.fn()
+    rewriteSudoShimsOfOpenToolShims(writeSudoShims)
+    expect(writeSudoShims).not.toHaveBeenCalledWith(shimDir)
+    expect(sudoFilesIn(shimDir)).toEqual([])
+  })
 })

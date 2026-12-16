@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import type { Locator, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
@@ -164,6 +164,19 @@ async function startAgentTab(page: Page, env: E2EEnv, backend: BackendId): Promi
   await runIn(page, centerTerm(page), 'warm up')
   await agyConversationOnceFirstTurnEnded(page)
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+}
+
+async function toolFolderOfTheOneTab(
+  app: ElectronApplication,
+  backend: BackendId
+): Promise<string> {
+  const userData = await app.evaluate(({ app: a }) => a.getPath('userData'))
+  if (backend === 'claude') return path.join(userData, 'shim')
+  const root = path.join(userData, `${backend}-open`)
+  const mainPid = await app.evaluate(() => process.pid)
+  const folders = fs.readdirSync(root).filter((n) => n.startsWith(`${mainPid}-`))
+  expect(folders).toHaveLength(1)
+  return path.join(root, folders[0])
 }
 
 function agentProcessOf(env: E2EEnv, backend: BackendId): number {
@@ -1481,6 +1494,35 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         expect(skills.length).toBeGreaterThan(0)
         for (const skill of skills) expect(skill).not.toContain('get a password, code or sign-in')
         expect(filesNamedUnder(env.home, 'koloft-askpass')).toEqual([])
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`turning Passwords and sign-in off in Settings ▸ Plugins while a ${backend} session is open takes Koloft's sudo and its password helper out of that session's own tool folder, and turning it on puts them back`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        const folder = await toolFolderOfTheOneTab(app, backend)
+        const sudoFiles = (): string[] =>
+          fs
+            .readdirSync(folder)
+            .filter((n) => n === 'sudo' || n === 'koloft-askpass')
+            .sort()
+        expect(sudoFiles()).toEqual(['koloft-askpass', 'sudo'])
+
+        await switchPlugin(page, 'Passwords and sign-in', false)
+        await expect.poll(sudoFiles).toEqual([])
+
+        await switchPlugin(page, 'Passwords and sign-in', true)
+        await expect.poll(sudoFiles).toEqual(['koloft-askpass', 'sudo'])
       } finally {
         await quitAndClose(app)
       }
