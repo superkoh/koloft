@@ -1596,7 +1596,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
   })
 
   for (const backend of SESSION_BACKENDS)
-    test(`with GitHub turned off in Settings ▸ Plugins, a new ${backend} session's koloft help and koloft skill say nothing of koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
+    test(`with GitHub turned off in Settings ▸ Connectors, a new ${backend} session's koloft help and koloft skill say nothing of koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
       env
     }) => {
       test.setTimeout(180_000)
@@ -1611,9 +1611,9 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         expect(await koloftInSession(page, 'gh auth status')).not.toBe('0')
         expect(await koloftInSession(page, 'todo')).not.toBe('0')
         const said = await shownTermText(page, CENTER)
-        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Plugins.')
+        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Connectors.')
         expect(said).toContain(
-          'koloft: Todo is off because GitHub is turned off in Settings ▸ Plugins.'
+          'koloft: Todo is off because GitHub is turned off in Settings ▸ Connectors.'
         )
         expect(await koloftInSession(page, 'help')).toBe('0')
         const help = await shownTermText(page, CENTER)
