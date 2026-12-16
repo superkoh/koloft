@@ -9,7 +9,8 @@ import {
   type BackendSessionInfo,
   type BackgroundItem,
   type CreateTabOptions,
-  type LaunchPermission
+  type LaunchPermission,
+  type ModelOnAccounts
 } from '@shared/types'
 import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
@@ -192,7 +193,12 @@ export interface AgySessionDeps extends StoredSessionDeps {
   ownersGemini(): string
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
   docsWritingOn(): boolean
-  pickHome(resumeSessionId?: string, onlyAsking?: boolean, model?: string): AgyHomePick | undefined
+  pickHome(
+    resumeSessionId?: string,
+    onlyAsking?: boolean,
+    model?: string,
+    onAccounts?: ModelOnAccounts
+  ): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
@@ -989,7 +995,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
-    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model)
+    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model, opts.modelOnAccounts)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
     return {

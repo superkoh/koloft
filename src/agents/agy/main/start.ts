@@ -1,5 +1,7 @@
 import path from 'path'
 import type { OneShotTarget } from '@core/agent/agentsMain'
+import type { ModelOnAccounts } from '@shared/types'
+import { accountsWithItsModel, modelOnTheAccount } from '@agents/kit/main/homeAccountPicker'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
 import {
@@ -34,18 +36,24 @@ export const start: StartAgent = (koloft) => {
   const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary } = accounts
 
   // AGY§6 AGY§20
-  async function oneShotTarget(model: string | undefined): Promise<OneShotTarget | null> {
+  async function oneShotTarget(
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null> {
     const picked = agyPicker.pick(
       koloft.homeAccounts.accountViews(),
       undefined,
       [],
-      quotaAModelDrawsOn(model)
+      quotaAModelDrawsOn(model),
+      accountsWithItsModel(onAccounts)
     )
-    return picked ? oneShotTargetOn(picked.name) : null
+    return picked
+      ? oneShotTargetOn(picked.name, modelOnTheAccount(model, onAccounts, picked.name))
+      : null
   }
 
   // AGY§6 AGY§20
-  async function oneShotTargetOn(account: string): Promise<OneShotTarget | null> {
+  async function oneShotTargetOn(account: string, model?: string): Promise<OneShotTarget | null> {
     const binary = await agyBinary()
     if (!binary) return null
     const apiKey = await agyApiKeyOf(account)
@@ -55,6 +63,7 @@ export const start: StartAgent = (koloft) => {
       binary,
       env: { ...sessions?.defaultEnv, ...agyAccountEnv(apiKey) },
       args: [`--gemini_dir=${shot.dir}`],
+      model,
       done: shot.done
     }
   }

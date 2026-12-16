@@ -484,6 +484,23 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.toast.notice .mini,
+.toast.notice .x {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.toast.notice .mini {
+  margin-left: 4px;
+}
+.toast.notice .x {
+  display: flex;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.55;
+  cursor: pointer;
+}
 .dock-left {
   flex: 1;
   display: flex;
@@ -1913,6 +1930,10 @@ input.switch:focus-visible {
   background: var(--accent-soft);
   border-color: var(--accent-line);
   color: var(--fg);
+}
+.chip.gone {
+  border-color: var(--red);
+  color: var(--red);
 }
 .chip.day {
   width: 38px;

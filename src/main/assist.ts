@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import os from 'node:os'
-import type { BackendId } from '@shared/types'
-import { assistBackendsFor, assistLaunchOn } from '@shared/assistPicks'
+import type { AssistRowId, BackendId, ModelOnAccounts } from '@shared/types'
+import { assistBackendsFor, assistLaunchOn, type AssistLaunch } from '@shared/assistPicks'
 import { EVERY_ACCOUNT_TAKES, type Assist, type ModelAndEffort } from '@core/assistModels'
 import { takenEffort } from '@shared/cronModels'
 import { envMs } from '@core/agent/sessionRuntime'
@@ -12,12 +12,21 @@ import { oneShotsEnded, untilKoloftQuits } from './oneShotsAtQuit'
 const ASSIST_TIMEOUT_MS = envMs('KOLOFT_ASSIST_TIMEOUT_MS', 15_000)
 export const ASSIST_ANSWERS_WITHIN_MS = 2 * ASSIST_TIMEOUT_MS
 
+export interface ModelOfAJob {
+  pick: ModelAndEffort
+  onAccounts: ModelOnAccounts
+}
+
 export interface AssistDeps {
   picks(): Parameters<typeof assistBackendsFor>[1]
   enabled(backend: BackendId): boolean
-  target(backend: BackendId, model: string | undefined): Promise<OneShotTarget | null>
+  modelFor(row: AssistRowId, backend: BackendId, launch: AssistLaunch): Promise<ModelOfAJob | null>
+  target(
+    backend: BackendId,
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null>
   oneShot(backend: BackendId): AgentOneShot | undefined
-  onThisAccount(backend: BackendId, asked: ModelAndEffort): Promise<ModelAndEffort>
 }
 
 type OneRun = (signal: AbortSignal | undefined, timeoutMs: number) => Promise<string | null>
@@ -112,10 +121,14 @@ export function koloftAssist(deps: AssistDeps): Assist {
       if (!shot) continue
       if (oneShotsEnded()) return null
       const launch = assistLaunchOn(job.row, backend, picks)
-      const target = await deps.target(backend, launch.model).catch((err: unknown) => {
-        console.error('[koloft] Assist could not make its one-shot target:', backend, err)
-        return null
-      })
+      const runs = await deps.modelFor(job.row, backend, launch)
+      if (!runs) return null
+      const target = await deps
+        .target(backend, runs.pick.model, runs.onAccounts)
+        .catch((err: unknown) => {
+          console.error('[koloft] Assist could not make its one-shot target:', backend, err)
+          return null
+        })
       if (job.signal?.aborted) {
         target?.done()
         return null
@@ -139,9 +152,11 @@ export function koloftAssist(deps: AssistDeps): Assist {
             shot,
             said
           )
+      const theAccountHas: ModelAndEffort = {
+        ...(target.model && { model: target.model }),
+        ...(runs.pick.effort && { effort: runs.pick.effort })
+      }
       const answered = async (): Promise<string | null> => {
-        const theAccountHas = await deps.onThisAccount(backend, launch)
-        if (job.signal?.aborted) return null
         const first = await (late
           ? withASecondTryWhenLate(runWith(theAccountHas), job.signal)
           : runWith(theAccountHas)(job.signal, Math.max(1, ASSIST_TIMEOUT_MS - spentMs())))

@@ -7,7 +7,8 @@ import type {
   BackendSessionInfo,
   BackendSessionRow,
   CreateTabOptions,
-  LaunchPermission
+  LaunchPermission,
+  ModelOnAccounts
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -348,7 +349,10 @@ function shellWritesFrom(file: string, pulled: () => Promise<void>): () => Promi
 
 export interface CodexSessionDeps extends StoredSessionDeps {
   machine?: CodexMachineDeps
-  pickHome(resumeSessionId?: string): { account: string; home: string; notice?: string } | undefined
+  pickHome(
+    resumeSessionId?: string,
+    onAccounts?: ModelOnAccounts
+  ): { account: string; home: string; notice?: string } | undefined
   homeOf(sessionId: string): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   replyLanguageScript(): string
@@ -975,7 +979,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   protected prepare(opts: CreateTabOptions): CodexLaunch {
     // CODEX§15 CODEX§18 ADR-0030
-    const picked = this.deps.pickHome(opts.resumeSessionId)
+    const picked = this.deps.pickHome(opts.resumeSessionId, opts.modelOnAccounts)
     if (!picked) throw new Error(this.deps.noAccountMessage('codex'))
     if (picked.notice) this.deps.error(picked.notice)
     return { picked, binary: this.binary!, processEnv: this.processEnv }

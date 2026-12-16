@@ -61,9 +61,11 @@ const fieldsOf = (pick: OwnPick | undefined): PickFields => ({
 
 export function SessionDefaultsDialog({
   wsPath,
+  backend,
   onClose
 }: {
   wsPath: string
+  backend?: BackendId
   onClose: () => void
 }): JSX.Element {
   const enabled = useStore((s) => s.settings.sessionMethods.enabled)
@@ -81,7 +83,9 @@ export function SessionDefaultsDialog({
   const changedView = useRef<HTMLDivElement>(null)
   useEffect(() => changedView.current?.scrollIntoView({ block: 'nearest' }), [changed])
   const butler = useStore((s) => s.settings.butler.name)
-  const [shown, setShown] = useState<BackendId>(backends[0] ?? AGENT_PICKED_ON_FIRST_OPEN)
+  const [shown, setShown] = useState<BackendId>(
+    backend ?? backends[0] ?? AGENT_PICKED_ON_FIRST_OPEN
+  )
   const { inputCls, focusProps } = useFieldFocus()
 
   useEffect(() => {

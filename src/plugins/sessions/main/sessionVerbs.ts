@@ -396,6 +396,7 @@ export interface SessionVerbDeps extends Pick<
   installedBackends(): Promise<BackendAvailability[]>
   pickFacts(backend: BackendId): Promise<PickFacts>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
+  launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
   closable(): ClosableSession[]
@@ -1847,7 +1848,7 @@ export function sessionVerb(
           ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
-        .launch({
+        .launchForTheOwner({
           kind: backend,
           cwd: place.cwd,
           name: held?.name,

@@ -2,9 +2,9 @@ import { TASK_TIERS, type ModelPick as Pick, type TaskTier } from '@core/agent/m
 import { agentManifest, ofEachAgent } from '@core/agent/registry'
 import { CRON_EFFORTS, isCronEffort, type BackendId, type CronEffort, type OwnPick } from './types'
 import { BACKEND_LABEL } from './sessionBackend'
-import { NAMED_MODELS, effortsFor, namedModel, takenEffort } from './cronModels'
+import { NAMED_MODELS, effortsFor, namedModel } from './cronModels'
 import { isValidModelName } from './cronNames'
-import { newestNamed, pickedModelName, shortModelName, type ListedModel } from './modelNames'
+import { newestNamed, withoutItsEffort, type ListedModel } from './modelNames'
 import { isRecord } from './workbenchState'
 
 export const TIER_PICKS: Record<BackendId, Record<TaskTier, Pick>> = ofEachAgent(
@@ -66,11 +66,6 @@ function runsOn(
   return { model: instead ? runsOn(backend, instead, listed).model : undefined, fellBack: true }
 }
 
-const withoutItsEffort = (id: string): string => {
-  const cut = id.lastIndexOf('-')
-  return isCronEffort(id.slice(cut + 1)) ? id.slice(0, cut) : id
-}
-
 const onceOnEveryAccount = (backend: BackendId, model: string): boolean =>
   (agentManifest(backend).modelsSomeAccountsNoLongerList ?? []).some(
     (id) => id === withoutItsEffort(model) || id.endsWith(`-${model}`)
@@ -113,11 +108,6 @@ export function cleanOwnPick(raw: unknown): OwnPick | undefined {
   )
 }
 
-export interface OwnPickResolved {
-  pick: OwnPick
-  note?: string
-}
-
 export const listsModels = (backend: BackendId): boolean =>
   agentManifest(backend).flags.listsTheModelsAnAccountCanRun
 
@@ -137,38 +127,6 @@ function runsOnAsked(
     : (familyOfANamedModel(backend, named) ?? named)
   const ran = runsOn(backend, wanted, models)
   return { model: ran.model, fellBack: ran.fellBack || wanted !== named }
-}
-
-const aNameKoloftStandsInFor = (backend: BackendId, short: string): boolean =>
-  familyModelOf(backend, short) || onceOnEveryAccount(backend, short)
-
-export function resolveOwnPick(
-  backend: BackendId,
-  asked: OwnPick,
-  listed: ListedModel[] | undefined
-): OwnPickResolved {
-  const asIs = (model: string | undefined): OwnPickResolved => ({
-    pick: ownPickOf(model, takenEffort(backend, model, asked.effort)) ?? {}
-  })
-  const named = asked.model
-  if (!named) return asIs(undefined)
-  if (!listsModels(backend)) return asIs(pickedModelName(backend, named))
-  const read = !!listed?.length
-  const models = read ? listed! : lastKnown(backend)
-  const short = [named, withoutItsEffort(named)]
-    .map((name) => shortModelName(backend, name))
-    .find((name) => newestNamed(backend, name, models) || aNameKoloftStandsInFor(backend, name))
-  if (!short) return asIs(named)
-  const { model, fellBack } = runsOn(backend, short, models)
-  if (!model)
-    return {
-      ...asIs(undefined),
-      note: runsInstead(read, named, `${BACKEND_LABEL[backend]}'s own model`)
-    }
-  const effort = effortOn(model, asked.effort, fellBack)
-  const pick = ownPickOf(model.id, effort) ?? {}
-  if (!fellBack) return { pick }
-  return { pick, note: runsInstead(read, named, onModelAt(model.id, effort, asked.effort)) }
 }
 
 export type ResolvedPick = { ok: true; pick: Pick; note?: string } | { ok: false; error: string }

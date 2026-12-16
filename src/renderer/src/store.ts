@@ -33,8 +33,11 @@ import {
   type Settings,
   type ReleaseNotes,
   type UpdateCheckResult,
-  type WorkspaceRows
+  type WorkspaceRows,
+  type BackendId
 } from '@shared/types'
+import type { LaunchNotice, ModelSetting, SettingToOpen } from '@shared/pickAgain'
+import { assistRowPane } from './components/settings/settingsNav'
 import { basename } from '@shared/preview'
 import { resolveOnHost } from '@shared/remoteKey'
 import { routeFor } from '@shared/browserRoute'
@@ -159,6 +162,9 @@ interface AppState {
   claimedWorkspaces: WorkspaceRows[]
   toast: string | null
   toastReveal: string | null
+  notice: LaunchNotice | null
+  pickAgain: ModelSetting | null
+  sessionDefaultsOf: { wsPath: string; backend?: BackendId } | null
   workbenchOpen: Record<string, boolean>
   workbench: Record<string, WorkbenchTabSet>
   workbenchFetched: Record<string, true>
@@ -249,6 +255,11 @@ interface AppState {
   setWorkspaceRows: (rows: WorkspaceRows[]) => void
   showToast: (msg: string, reveal?: string) => void
   dismissToast: () => void
+  showNotice: (notice: LaunchNotice) => void
+  dismissNotice: () => void
+  openModelSetting: (opens: SettingToOpen) => void
+  pickedAgain: () => void
+  setSessionDefaultsOf: (of: AppState['sessionDefaultsOf']) => void
   setResumeDialog: (d: ResumeDialogState | null) => void
   setResumeLaunch: (l: AppState['resumeLaunch']) => void
   setCloseConfirm: (c: AppState['closeConfirm']) => void
@@ -782,6 +793,9 @@ export const useStore = create<AppState>((set, get) => ({
   claimedWorkspaces: [],
   toast: null,
   toastReveal: null,
+  notice: null,
+  pickAgain: null,
+  sessionDefaultsOf: null,
   workbenchOpen: {},
   workbench: {},
   workbenchFetched: {},
@@ -1280,6 +1294,19 @@ export const useStore = create<AppState>((set, get) => ({
     toastTimer = null
     set({ toast: null, toastReveal: null })
   },
+  showNotice: (notice) => set({ notice }),
+  dismissNotice: () => set({ notice: null }),
+  openModelSetting: (opens) => {
+    set({ notice: null })
+    if (opens.at === 'accounts') return get().openSettingsPane('accounts')
+    set({ pickAgain: opens })
+    if (opens.at === 'koloft') get().openSettingsPane('sessions')
+    else if (opens.at === 'assist') get().openSettingsPane(assistRowPane(opens.row))
+    else if (opens.at === 'workspace')
+      set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
+  },
+  pickedAgain: () => set({ pickAgain: null }),
+  setSessionDefaultsOf: (sessionDefaultsOf) => set({ sessionDefaultsOf }),
   setResumeDialog: (resumeDialog) => set({ resumeDialog }),
   setResumeLaunch: (resumeLaunch) => set({ resumeLaunch }),
   setCloseConfirm: (closeConfirm) => set({ closeConfirm }),
@@ -1594,10 +1621,16 @@ export function consumeRestartExit(ptyId: string): boolean {
 
 const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
 
+export class NoticeShown extends Error {}
+
 export async function launchAndAddTab(
   launch: CreateTabOptions & { kind: SessionBackend }
 ): Promise<void> {
   const res = await window.api.terminal.create(launch)
+  if (!res.ok && res.code === 'model') {
+    useStore.getState().showNotice(res.notice)
+    throw new NoticeShown(res.notice.text)
+  }
   if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
   useStore.getState().addTab({
     id: res.id,

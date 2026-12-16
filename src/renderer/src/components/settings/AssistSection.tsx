@@ -16,7 +16,14 @@ import { useOwnerReach } from '../../pluginUi'
 import { useStore } from '../../store'
 import { useAssistSetup, type AssistSetupState } from '../../useAssistSetup'
 import { ASSIST_COST_LINE } from '../AssistSetup'
-import { effortLabel, KOLOFT_DEFAULT_MODEL, ModelAndThinking, pickWords } from '../ModelAndThinking'
+import {
+  effortLabel,
+  KOLOFT_DEFAULT_MODEL,
+  ModelAndThinking,
+  modelNoAccountHas,
+  pickWords
+} from '../ModelAndThinking'
+import { usePickAgain } from '../../usePickAgain'
 import { useModelChoices } from '../../useModelChoices'
 import { AgentSelect } from '../SessionLaunchButtons'
 import { pluginPane, useSettingsGo } from './settingsNav'
@@ -117,16 +124,22 @@ export function AssistRow({
 
   const summary = assistSummary(row, pick)
   const Chevron = open ? IconChevronUp : IconChevronDown
+  const rowRef = usePickAgain(
+    (asked) => asked.at === 'assist' && asked.row === row,
+    () => setOpen(true)
+  )
+  const tableModel = row === 'butler' ? undefined : assistJobDefaults(row, backend).model
+  const gone = !!modelNoAccountHas(choices, pick?.model, tableModel)
 
   return (
     <>
-      <div className="set-row">
+      <div className="set-row" ref={rowRef}>
         <div className="set-lab">
           <b>{title}</b>
           <small>{does}</small>
         </div>
         <button
-          className="mini"
+          className={gone ? 'mini danger' : 'mini'}
           aria-expanded={open}
           aria-label={`${title}: ${summary}`}
           onClick={() => setOpen(!open)}
@@ -156,6 +169,7 @@ export function AssistRow({
               choices={choices}
               model={pick?.model ?? ''}
               unsetModel="Default"
+              unsetModelRuns={tableModel}
               onModel={(model) => withModel(model || undefined)}
               modelHint={`Default: ${
                 row === 'butler'

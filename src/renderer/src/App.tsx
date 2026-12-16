@@ -28,6 +28,7 @@ import { useShallow } from 'zustand/react/shallow'
 import {
   IconAddProject,
   IconChevronRight,
+  IconClose,
   IconKeepAwake,
   IconNotifications,
   IconOpenedPage,
@@ -48,6 +49,7 @@ import type {
   WorkspaceRows
 } from '@shared/types'
 import { SIDEBAR_MIN, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
+import { openerLabel } from '@shared/pickAgain'
 import {
   useStore,
   openInterceptedFile,
@@ -55,6 +57,7 @@ import {
   consumeRestartExit,
   keptTabsToClose,
   launchAndAddTab,
+  NoticeShown,
   launchToStartAgain,
   conversationTabFor,
   tabForSession,
@@ -306,6 +309,8 @@ export default function App(): JSX.Element {
   const workspaceRows = useStore((s) => s.workspaceRows)
   const toast = useStore((s) => s.toast)
   const toastReveal = useStore((s) => s.toastReveal)
+  const notice = useStore((s) => s.notice)
+  const defaultsOf = useStore((s) => s.sessionDefaultsOf)
   const overlay = useStore((s) => s.overlay)
   const showOverlay = useStore((s) => s.showOverlay)
   const closeOverlay = useStore((s) => s.closeOverlay)
@@ -349,7 +354,6 @@ export default function App(): JSX.Element {
   } | null>(null)
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
-  const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
   const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
@@ -449,7 +453,9 @@ export default function App(): JSX.Element {
       newSessionLocked.current = true
       void options()
         .then((opts) => startSession(opts, backend))
-        .catch((e) => showToast(launchErrorMessage(e)))
+        .catch((e) => {
+          if (!(e instanceof NoticeShown)) showToast(launchErrorMessage(e))
+        })
         .finally(() => {
           newSessionLocked.current = false
         })
@@ -999,6 +1005,7 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => window.api.toast.onShow((text) => useStore.getState().showToast(text)), [])
+  useEffect(() => window.api.toast.onNotice((notice) => useStore.getState().showNotice(notice)), [])
 
   useEffect(() => {
     return window.api.tabs.onKilledByMain((tabId) => {
@@ -1651,7 +1658,7 @@ export default function App(): JSX.Element {
             launchable={launchable}
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
-            onSessionDefaults={setDefaultsWs}
+            onSessionDefaults={(wsPath) => useStore.getState().setSessionDefaultsOf({ wsPath })}
             onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
@@ -2061,11 +2068,12 @@ export default function App(): JSX.Element {
               onClose={() => setRemoteDialog(false)}
             />
           )}
-          {defaultsWs && (
+          {defaultsOf && (
             <SessionDefaultsDialog
-              key={defaultsWs}
-              wsPath={defaultsWs}
-              onClose={() => setDefaultsWs(null)}
+              key={defaultsOf.wsPath}
+              wsPath={defaultsOf.wsPath}
+              backend={defaultsOf.backend}
+              onClose={() => useStore.getState().setSessionDefaultsOf(null)}
             />
           )}
           {connectorsWs && (
@@ -2089,7 +2097,7 @@ export default function App(): JSX.Element {
             />
           )}
           <UnsavedDialog />
-          {toast && (
+          {toast ? (
             <div
               className={'toast' + (toastReveal ? ' link' : '')}
               onClick={() => {
@@ -2100,6 +2108,27 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          ) : (
+            notice && (
+              <div className="toast notice" role="alert">
+                <span className="toast-msg" title={notice.text}>
+                  {notice.text}
+                </span>
+                <button
+                  className="mini"
+                  onClick={() => useStore.getState().openModelSetting(notice.opens)}
+                >
+                  {openerLabel(notice.opens)}
+                </button>
+                <button
+                  className="x"
+                  aria-label="Close"
+                  onClick={() => useStore.getState().dismissNotice()}
+                >
+                  <IconClose size={14} />
+                </button>
+              </div>
+            )
           )}
           {windowDialog && (
             <BrowserModal

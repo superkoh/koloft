@@ -1,5 +1,5 @@
 import { homeRoom, usableAccounts, type HomeRoom } from '@shared/accountUsage'
-import type { AccountView, QuotaBucket, SignInFolderKind } from '@shared/types'
+import type { AccountView, ModelOnAccounts, QuotaBucket, SignInFolderKind } from '@shared/types'
 import {
   SCORE_PER_LIVE_SESSION,
   liveSessionsPerAccount,
@@ -24,6 +24,22 @@ export type QuotaThatCounts = (quota: QuotaBucket[]) => QuotaBucket[]
 
 const everyBucket: QuotaThatCounts = (quota) => quota
 
+export type AccountsThatCount = (name: string) => boolean
+
+export const everyAccount: AccountsThatCount = () => true
+
+export const accountsWithItsModel = (onAccounts: ModelOnAccounts | undefined): AccountsThatCount =>
+  onAccounts && Object.keys(onAccounts).length
+    ? (name) => Object.hasOwn(onAccounts, name)
+    : everyAccount
+
+export const modelOnTheAccount = (
+  model: string | undefined,
+  onAccounts: ModelOnAccounts | undefined,
+  account: string
+): string | undefined =>
+  onAccounts && Object.hasOwn(onAccounts, account) ? onAccounts[account] : model
+
 export class HomeAccountPicker {
   private turn = 0
 
@@ -36,9 +52,12 @@ export class HomeAccountPicker {
     accounts: AccountView[],
     resumedOn?: string,
     launched: LaunchedSession[] = [],
-    quotaThatCounts: QuotaThatCounts = everyBucket
+    quotaThatCounts: QuotaThatCounts = everyBucket,
+    accountsThatCount: AccountsThatCount = everyAccount
   ): AccountView | undefined {
-    const usable = withSavedHomeUsage(usableAccounts(accounts, [this.kind]), this.savedUsageOf).map(
+    const signedIn = usableAccounts(accounts, [this.kind])
+    const counted = signedIn.filter((a) => accountsThatCount(a.name))
+    const usable = withSavedHomeUsage(counted.length ? counted : signedIn, this.savedUsageOf).map(
       (a) => (a.quota ? { ...a, quota: quotaThatCounts(a.quota) } : a)
     )
     if (usable.length === 0) return undefined
@@ -75,9 +94,13 @@ export class HomeAccountPicker {
     return soonest(rooms, ({ room }) => room?.backAt || Infinity).a
   }
 
-  peek(accounts: AccountView[], quotaThatCounts?: QuotaThatCounts): AccountView | undefined {
+  peek(
+    accounts: AccountView[],
+    quotaThatCounts?: QuotaThatCounts,
+    accountsThatCount?: AccountsThatCount
+  ): AccountView | undefined {
     const turn = this.turn
-    const picked = this.pick(accounts, undefined, [], quotaThatCounts)
+    const picked = this.pick(accounts, undefined, [], quotaThatCounts, accountsThatCount)
     this.turn = turn
     return picked
   }

@@ -111,10 +111,12 @@ function histDot(h: HistoryLine): string {
 export function CronJobsDialog({
   wsPath,
   initialJobId,
+  editAtOnce,
   onClose
 }: {
   wsPath: string
   initialJobId?: string
+  editAtOnce?: boolean
   onClose: () => void
 }): JSX.Element {
   const cron = useCron()
@@ -232,6 +234,14 @@ export function CronJobsDialog({
     setAutoCloseBeforeAfter(null)
     setForm({ mode: 'edit', id: job.id })
   }
+
+  const editStillAsked = useRef(editAtOnce)
+  useEffect(() => {
+    const job = editStillAsked.current && jobs.find((j) => j.id === initialJobId)
+    if (!job) return
+    editStillAsked.current = false
+    edit(job)
+  }, [cron.jobs])
 
   const newJob = (): void => {
     setFields(emptyFields(defaultBackend))
