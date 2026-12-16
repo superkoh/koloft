@@ -150,8 +150,9 @@
             <code>Same as usual</code>, and that part comes from
             <a href="#default-model">Settings ▸ Sessions ▸ Default model</a>; when that is not set
             either, it starts the way the agent always does. This counts for a session you start
-            yourself (the + button, <kbd>⌘N</kbd>, <kbd>⌘P</kbd>), and for a
-            <a href="../scheduled/">scheduled job</a>, for each part it leaves on
+            yourself (the + button, <kbd>⌘N</kbd>, or <kbd>⌘P</kbd> when it starts the session in
+            this folder, but not a helper of your butler that <kbd>⌘P</kbd> hands your words to),
+            and for a <a href="../scheduled/">scheduled job</a>, for each part it leaves on
             <code>Default</code> or <code>Same as usual</code>. A resume, a restart and a session an
             agent starts do not take it. If the model does not take that thinking level, the session
             starts without it. Every agent gets this, on your Mac and in a
@@ -171,11 +172,13 @@
           </li>
           <li>
             For Codex and Antigravity, Koloft checks the model you picked against the models of all
-            your accounts of that agent that are on and signed in. When none of them has it, the
-            session starts on the next model down (or on the agent's own model), at the highest
-            thinking level that model takes up to the one you picked (or with none), and a short
-            note says so, such as
-            <code>This account has no carbon model, so it runs on gemini-4-neon.</code> An
+            your accounts of that agent that are on and signed in. When none of them has it and it
+            is one of the models Koloft knows (Codex's Sol, Astra and Luna; Antigravity's Carbon,
+            Neon and Hydrogen), the session starts on the next model down (or on the agent's own
+            model), at the highest thinking level that model takes up to the one you picked (or with
+            none), and a short note says so, such as
+            <code>This account has no carbon model, so it runs on gemini-4-neon.</code> Any other
+            model that none of them has is passed to the agent as it is, with no note. An
             Antigravity session set to Carbon or Neon also starts on another model when Koloft
             cannot read which models your accounts have. A saved older Antigravity model
             (<code>gemini-4-argon</code>, <code>gemini-3.8-flash</code> or
