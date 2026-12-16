@@ -1109,6 +1109,69 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '4/6', line: userIsOn })
   })
 
+  test('with ⌘F on a match in a file’s second diff block, a new block appearing above it in the same file, that block going away again, and an edit in the top context of the match’s own block keep the same match current', async ({
+    app,
+    page,
+    env
+  }) => {
+    const fx = setupChangeFixture(env.workspaces.a)
+    const rel = 'src/find-hold.ts'
+    const file = path.join(fx.root, rel)
+    const plain = (n: number): string => `export const hold_${n} = ${n}`
+    const found = (n: number): string => `export const hold_${n} = 'keepme ${n}'`
+    const body = (edits: Record<number, string>): string =>
+      Array.from({ length: 120 }, (_, i) => edits[i + 1] ?? plain(i + 1)).join('\n') + '\n'
+    fs.writeFileSync(file, body({}))
+    fx.commitAll('find-hold baseline')
+    const twoBlocks = {
+      50: found(50),
+      52: found(52),
+      88: found(88),
+      90: found(90),
+      92: found(92)
+    }
+    fs.writeFileSync(file, body(twoBlocks))
+
+    await openChanges(page)
+    await waitStream(page, 1)
+    const block = blockOf(page, rel)
+    const hunkHeads = block.locator('.cv-hunk-hd')
+    await expect(hunkHeads).toHaveCount(2)
+    await expect(hunkHeads.nth(1)).toHaveText(/^@@ -85,/)
+
+    await block.locator(CV.diffRow).first().click()
+    await sendShortcut(app, 'shortcut:find')
+    const bar = page.locator('.find-bar')
+    await expect(bar.locator('.find-input')).toBeFocused()
+    await page.keyboard.type('keepme')
+    await expect(bar.locator('.find-count')).toHaveText('1/5')
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Enter')
+
+    const current = async (): Promise<{ count: string; line: string | null }> => ({
+      count: (await bar.locator('.find-count').textContent()) ?? '',
+      line: await page.evaluate(() => {
+        const r = [...(CSS.highlights.get('find-active') ?? [])][0] as Range | undefined
+        return r?.startContainer.parentElement?.closest('.idiff-code')?.textContent ?? null
+      })
+    })
+    const userIsOn = found(90)
+    await expect.poll(current).toEqual({ count: '4/5', line: userIsOn })
+
+    fs.writeFileSync(file, body({ ...twoBlocks, 10: `export const hold_10 = 'moved'` }))
+    await expect(hunkHeads).toHaveCount(3, { timeout: 30_000 })
+    await expect(hunkHeads.nth(0)).toHaveText(/^@@ -7,/)
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '4/5', line: userIsOn })
+
+    fs.writeFileSync(file, body(twoBlocks))
+    await expect(hunkHeads).toHaveCount(2, { timeout: 30_000 })
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '4/5', line: userIsOn })
+
+    fs.writeFileSync(file, body({ ...twoBlocks, 86: found(86) }))
+    await expect(hunkHeads.nth(1)).toHaveText(/^@@ -83,/, { timeout: 30_000 })
+    await expect(hunkHeads).toHaveCount(2)
+    await expect.poll(current, { timeout: 30_000 }).toEqual({ count: '5/6', line: userIsOn })
+  })
+
   test('scrolling through more changed rows than the stream keeps drawn forgets the earliest blocks, and a forgotten block keeps the height it was drawn at, so scrolling back does not move the stream', async ({
     page,
     env
