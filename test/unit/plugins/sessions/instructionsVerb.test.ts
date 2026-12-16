@@ -171,6 +171,33 @@ describe('koloft instructions asks the owner before anything changes', () => {
     expect(w.asked).toEqual([])
   })
 
+  it("reading a workspace's instructions adds one line, after the text or after saying they are empty, when the workspace leaves out the instructions for every workspace, and none when it follows them", async () => {
+    const w = world()
+    const LEAVES_OUT = /^[^\n]*leaves out the instructions for every workspace[^\n]*$/
+    const linesOf = async (tabId: string, args: string[]): Promise<string[]> =>
+      (await w.run(tabId, args)).text.split('\n')
+
+    expect(await linesOf('tab-a', [])).toEqual(['Answer in Chinese.'])
+    expect(await linesOf(BUTLER_TAB, ['--workspace', 'ws-b'])).toEqual([
+      'The instructions of workspace ws-b are empty.'
+    ])
+
+    w.defaults.set(WS_A, { ...w.defaults.get(WS_A)!, leavesOutEveryWorkspace: true })
+    w.defaults.set(WS_B, { picks: {}, leavesOutEveryWorkspace: true })
+    for (const said of [
+      await linesOf('tab-a', []),
+      await linesOf(BUTLER_TAB, ['--workspace', 'ws-a'])
+    ]) {
+      expect(said).toHaveLength(2)
+      expect(said[0]).toBe('Answer in Chinese.')
+      expect(said[1]).toMatch(LEAVES_OUT)
+    }
+    const empty = await linesOf(BUTLER_TAB, ['--workspace', 'ws-b'])
+    expect(empty).toHaveLength(2)
+    expect(empty[0]).toBe('The instructions of workspace ws-b are empty.')
+    expect(empty[1]).toMatch(LEAVES_OUT)
+  })
+
   it("the butler proposes changes to its own instructions and to any workspace's, each asked in its own tab", async () => {
     const w = world()
     await w.run(BUTLER_TAB, ['add', '--', 'Ask me before any merge.'])
