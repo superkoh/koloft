@@ -2,6 +2,7 @@ import path from 'path'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
 import { relistWhenSessionNamesChange } from '@agents/kit/main/sessionNamesOnTheMachine'
+import { modelOnTheAccount } from '@agents/kit/main/homeAccountPicker'
 import { codexMachineInstance, codexMachinePackage } from './codexMachine'
 import { codexThreadNamesHeartbeat } from './codexMirror'
 import { codexConfigFile } from './codexTrust'
@@ -30,13 +31,18 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: 'codex',
-      oneShotTarget: async () => {
-        const picked = pickCodexHome()
+      oneShotTarget: async (model, onAccounts) => {
+        const picked = pickCodexHome(undefined, onAccounts)
         if (!picked || !sessions || !(await sessions.availability()).available) return null
         const binary = sessions.cliBinary
         if (!binary) return null
         const env = { ...sessions.defaultEnv, CODEX_HOME: picked.home }
-        return { binary, env, done: leavesNothingToCleanUp }
+        return {
+          binary,
+          env,
+          model: modelOnTheAccount(model, onAccounts, picked.account),
+          done: leavesNothingToCleanUp
+        }
       },
       catalog: codexCatalog(sharedConfig, accounts.listedModels, accounts.listedModelsOf),
       tools: codexTools,

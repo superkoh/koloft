@@ -19,19 +19,33 @@ const asked: string[] = []
   }
 }
 
-const offered = (...labels: string[]): ModelChoices => ({
-  models: labels.map((label) => ({
-    id: label.toLowerCase().replace(' ', '-'),
-    label,
-    efforts: ['low', 'high']
-  }))
-})
+const listedBy =
+  (everyAccountListed: boolean) =>
+  (...labels: string[]): ModelChoices => ({
+    models: labels.map((label) => ({
+      id: label.toLowerCase().replace(' ', '-'),
+      label,
+      efforts: ['low', 'high']
+    })),
+    everyAccountListed
+  })
+
+const offered = listedBy(true)
+const offeredBySomeAccounts = listedBy(false)
 
 async function freshPicker() {
   vi.resetModules()
   const { ModelAndThinking } = await import('../../src/renderer/src/components/ModelAndThinking')
   const { useModelChoices } = await import('../../src/renderer/src/useModelChoices')
-  return function Picker({ backend, saved }: { backend: BackendId; saved: string }): JSX.Element {
+  return function Picker({
+    backend,
+    saved,
+    unsetModelRuns
+  }: {
+    backend: BackendId
+    saved: string
+    unsetModelRuns?: string
+  }): JSX.Element {
     const [model, setModel] = useState(saved)
     const choices = useModelChoices(backend)
     return (
@@ -40,6 +54,7 @@ async function freshPicker() {
           choices={choices}
           model={model}
           unsetModel="Default"
+          unsetModelRuns={unsetModelRuns}
           onModel={setModel}
           efforts={choices.effortsOf(model || undefined)}
           effort=""
@@ -57,7 +72,13 @@ const buttons = (): string[] =>
   [...modelRow().querySelectorAll('button')].map((b) => b.textContent ?? '')
 const lit = (): string[] =>
   [...modelRow().querySelectorAll('button.on')].map((b) => b.textContent ?? '')
+const gone = (): string[] =>
+  [...modelRow().querySelectorAll('button.gone')].map((b) => b.textContent ?? '')
 const hints = (): Element[] => [...document.querySelectorAll('.field-hint')]
+const redLines = (): string[] =>
+  hints()
+    .filter((h) => h.classList.contains('bad'))
+    .map((h) => h.textContent ?? '')
 
 async function settle(): Promise<void> {
   await act(async () => {
@@ -92,17 +113,92 @@ describe('the model buttons of every picker — workspace defaults, a scheduled 
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
-  it('show a saved model no account lists as one more lit button under its short name, not red, until another is picked', async () => {
+  it('show a saved model that no account lists, once every account’s list was read, as one more lit button under its short name, in red with a red line naming it, until another is picked', async () => {
     answer = async () => offered('Neon', 'Hydrogen')
     const Picker = await freshPicker()
     render(<Picker backend="agy" saved="gemini-4-argon" />)
     await settle()
     expect(buttons()).toEqual(['Default', 'Neon', 'Hydrogen', 'Argon'])
     expect(lit()).toEqual(['Argon'])
-    expect(document.querySelector('.bad')).toBeNull()
+    expect(gone()).toEqual(['Argon'])
+    expect(redLines()).toEqual([expect.stringMatching(/^No Antigravity account has Argon\b/)])
     fireEvent.click(screen.getByRole('button', { name: 'Neon' }))
     expect(buttons()).toEqual(['Default', 'Neon', 'Hydrogen'])
     expect(lit()).toEqual(['Neon'])
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('show a saved model named with its thinking level without red when the lists have that model', async () => {
+    answer = async () => offered('Neon', 'Hydrogen')
+    const Picker = await freshPicker()
+    render(<Picker backend="agy" saved="gemini-4-neon-high" />)
+    await settle()
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('name a saved model with its thinking level, that no account lists, by its family alone in the red line', async () => {
+    answer = async () => offered('Neon', 'Hydrogen')
+    const Picker = await freshPicker()
+    render(<Picker backend="agy" saved="gemini-4-argon-low" />)
+    await settle()
+    expect(redLines()).toEqual([expect.stringMatching(/^No Antigravity account has Argon\./)])
+  })
+
+  it('show a saved model no list has without red while some account’s list could not be read, as that account may have it', async () => {
+    answer = async () => offeredBySomeAccounts('Neon', 'Hydrogen')
+    const Picker = await freshPicker()
+    render(<Picker backend="agy" saved="gemini-4-argon" />)
+    await settle()
+    expect(lit()).toEqual(['Argon'])
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('stop showing a saved model red once a list read again has it', async () => {
+    answer = async () => offered('Neon', 'Hydrogen')
+    const Picker = await freshPicker()
+    const first = render(<Picker backend="agy" saved="gemini-4-argon" />)
+    await settle()
+    expect(redLines()).toHaveLength(1)
+    first.unmount()
+    answer = async () => offered('Neon', 'Hydrogen', 'Argon')
+    render(<Picker backend="agy" saved="gemini-4-argon" />)
+    await settle()
+    expect(lit()).toEqual(['Argon'])
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('show Default red, with a red line, when the field is left on Default and the model Koloft runs for it is on no account’s list', async () => {
+    answer = async () => offered('Sol', 'Astra')
+    const Picker = await freshPicker()
+    render(<Picker backend="codex" saved="" unsetModelRuns="gpt-6-luna" />)
+    await settle()
+    expect(lit()).toEqual(['Default'])
+    expect(gone()).toEqual(['Default'])
+    expect(redLines()).toEqual([expect.stringMatching(/^No Codex account has Luna\b/)])
+    fireEvent.click(screen.getByRole('button', { name: 'Sol' }))
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('show Default without red when the model Koloft runs for it is on an account’s list', async () => {
+    answer = async () => offered('Sol', 'Luna')
+    const Picker = await freshPicker()
+    render(<Picker backend="codex" saved="" unsetModelRuns="gpt-6-luna" />)
+    await settle()
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('never show a Claude model red, as Claude lists no models', async () => {
+    const Picker = await freshPicker()
+    render(<Picker backend="claude" saved="mistral" />)
+    await settle()
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
   })
 
   it('offer Antigravity’s other makers’ models under their short names', async () => {

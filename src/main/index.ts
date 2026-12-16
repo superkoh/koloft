@@ -49,14 +49,17 @@ import {
   turnedOffLine,
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
-import {
-  resolveOwnPick,
-  listsModels,
-  type ListedModel,
-  type OwnPickResolved
-} from '@shared/sessionPicks'
+import { listsModels, ownPickOf, type ListedModel } from '@shared/sessionPicks'
+import { checkModel, type ModelCheck, type ModelFound } from '@shared/modelCheck'
+import type { LaunchNotice, ModelSetting } from '@shared/pickAgain'
+import { ASSIST_JOBS } from '@core/assistJobs'
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
-import { assistBackendsFor, assistLaunchOn, assistRowBackend } from '@shared/assistPicks'
+import {
+  assistBackendsFor,
+  assistLaunchOn,
+  assistRowBackend,
+  type AssistLaunch
+} from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
 import {
   flushPendingNudges,
@@ -214,7 +217,7 @@ import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
-import { extOf } from '@shared/preview'
+import { basename, extOf } from '@shared/preview'
 import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
@@ -321,10 +324,9 @@ import {
 } from '@plugins/butler/api'
 import { pluginStateOf, switchesThatAct } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
-import type { OwnPick } from '@shared/types'
+import type { AssistRowId, ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
-import { within } from '@core/within'
 import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
@@ -1761,13 +1763,9 @@ const agentsMain = new AgentsMain()
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
-  target: async (backend, model) =>
-    agentsMain.oneShotTarget(
-      backend,
-      (await ownPick(backend, { model }, modelsAssistGoesBy)).pick.model
-    ),
-  oneShot: (backend) => agentsMain.oneShot(backend),
-  onThisAccount: assistJobPick
+  modelFor: (row, backend, launch) => assistJobModel(row, backend, launch),
+  target: (backend, model, onAccounts) => agentsMain.oneShotTarget(backend, model, onAccounts),
+  oneShot: (backend) => agentsMain.oneShot(backend)
 })
 const assistRuns = new Map<number, AbortController>()
 
@@ -1796,18 +1794,21 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
   const notOnPreferred = 'error' in choice ? choice.inFull : choice.because
   if (notOnPreferred) logWhyButlerIsNotOn(preferred, inputs, notOnPreferred)
   if ('error' in choice) return choice
-  const asked = pickByLayers([
-    assistLaunchOn('butler', choice.backend, settings),
-    settings.koloftPicks[choice.backend]
+  const own = assistLaunchOn('butler', choice.backend, settings)
+  const launch = await modelToLaunch(choice.backend, [
+    {
+      pick: ownPickOf(own.model, own.effort),
+      from: { at: 'assist', row: 'butler' },
+      saidAs: `set in: ${butlerNameNow()}`
+    },
+    koloftLayer(choice.backend)
   ])
-  const { pick, note } = await ownPick(choice.backend, asked ?? {}, modelsAssistGoesBy)
-  const { model, effort } = pick
-  return {
-    ...choice,
-    ...(model && { model }),
-    ...(effort && { effort }),
-    ...(note && { modelNote: note })
+  if (!launch.ok) {
+    showLaunchNotice(launch.notice)
+    return { error: launch.notice.text }
   }
+  const { model, effort } = launch.pick
+  return { ...choice, ...(model && { model }), ...(effort && { effort }) }
 }
 
 function logWhyButlerIsNotOn(
@@ -1913,25 +1914,78 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   return listed
 }
 
-// AGY§21
-const A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS = 5000
-
 const modelsOfTheAccounts = accountModels({
   accounts: listAccounts,
   read: (backend, account) => agentsMain.listedModelsOf(backend, account),
   now: Date.now
 })
 
-const modelsOfEveryAccount = (backend: BackendId): Promise<ListedModel[] | undefined> =>
-  within(
-    modelsOfTheAccounts.ofEveryAccount(backend),
-    A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
-    'the model lists'
-  ).catch(() => modelsOfTheAccounts.lastReadOfEveryAccount(backend))
+async function modelCheckOn(
+  backend: BackendId,
+  asked: OwnPick,
+  lastReadWillDo = false
+): Promise<ModelCheck> {
+  const lists =
+    asked.model && listsModels(backend)
+      ? await modelsOfTheAccounts.ofEachAccount(backend, lastReadWillDo)
+      : []
+  return checkModel(backend, asked, lists)
+}
 
-async function modelsAssistGoesBy(backend: BackendId): Promise<ListedModel[] | undefined> {
-  const reading = modelsOfEveryAccount(backend)
-  return modelsOfTheAccounts.lastReadOfEveryAccount(backend) ?? reading
+interface PickLayer {
+  pick: OwnPick | undefined
+  from: ModelSetting
+  saidAs: string
+}
+
+type ModelToLaunch = ModelFound | { ok: false; notice: LaunchNotice }
+
+function cannotStart(
+  backend: BackendId,
+  check: Extract<ModelCheck, { ok: false }>,
+  layer: PickLayer,
+  saidOf: string
+): LaunchNotice {
+  const agent = BACKEND_LABEL[backend]
+  const said = (line: string): string =>
+    saidOf ? `${saidOf}: ${line.charAt(0).toLowerCase()}${line.slice(1)}` : line
+  return check.why === 'lists not read'
+    ? {
+        text: said(
+          `Couldn’t read the ${agent} accounts’ model lists, so Koloft can’t tell which ${check.label} to run`
+        ),
+        opens: { at: 'accounts' }
+      }
+    : { text: said(`No ${agent} account has ${check.label} (${layer.saidAs})`), opens: layer.from }
+}
+
+async function modelToLaunch(
+  backend: BackendId,
+  layers: readonly PickLayer[],
+  saidOf = '',
+  lastReadWillDo = false
+): Promise<ModelToLaunch> {
+  const asked = pickByLayers(layers.map((l) => l.pick)) ?? {}
+  const checked = await modelCheckOn(backend, asked, lastReadWillDo)
+  if (checked.ok) return checked
+  const gave = layers.find((l) => l.pick?.model) ?? layers[0]!
+  return { ok: false, notice: cannotStart(backend, checked, gave, saidOf) }
+}
+
+const koloftLayer = (backend: BackendId): PickLayer => ({
+  pick: loadSettings().koloftPicks[backend],
+  from: { at: 'koloft', backend },
+  saidAs: 'set in: Koloft settings'
+})
+
+const workspaceLayer = async (workspace: string, backend: BackendId): Promise<PickLayer> => ({
+  pick: (await defaultsOfProjects.of(workspace))?.picks[backend],
+  from: { at: 'workspace', workspace, backend },
+  saidAs: `set in: workspace ${basename(workspace)}`
+})
+
+function showLaunchNotice(notice: LaunchNotice): void {
+  sendToRenderer(CH.toast.notice, notice)
 }
 
 const defaultsOfProjects = projectDefaults({
@@ -1960,37 +2014,59 @@ const saveEveryWorkspaceVersions = (everyWorkspaceInstructions: InstructionsVers
   commitSettings({ everyWorkspaceInstructions })
 }
 
-async function ownPick(
+const assistNoticesShown = new Set<string>()
+
+async function assistJobModel(
+  row: AssistRowId,
   backend: BackendId,
-  asked: OwnPick,
-  models: (backend: BackendId) => Promise<ListedModel[] | undefined> = modelsOfEveryAccount
-): Promise<OwnPickResolved> {
-  const listed = asked.model && listsModels(backend) ? await models(backend) : undefined
-  return resolveOwnPick(backend, asked, listed)
-}
-
-const assistNotesSaid = new Set<string>()
-
-async function assistJobPick(backend: BackendId, asked: OwnPick): Promise<OwnPick> {
-  const { pick, note } = await ownPick(backend, asked, modelsAssistGoesBy)
-  if (note && !assistNotesSaid.has(note)) {
-    assistNotesSaid.add(note)
-    sendToRenderer(CH.toast.show, `Koloft Assist: ${note}`)
+  launch: AssistLaunch
+): Promise<ModelFound | null> {
+  const job = ASSIST_JOBS.find((j) => j.id === row)?.name ?? row
+  const result = await modelToLaunch(
+    backend,
+    [
+      {
+        pick: ownPickOf(launch.model, launch.effort),
+        from: { at: 'assist', row },
+        saidAs: launch.modelFromTheTable ? 'Koloft’s default for it' : 'set in: Assist'
+      }
+    ],
+    job,
+    true
+  )
+  if (result.ok) return result
+  if (!assistNoticesShown.has(result.notice.text)) {
+    assistNoticesShown.add(result.notice.text)
+    showLaunchNotice(result.notice)
   }
-  return pick
+  return null
 }
 
-async function withOwnDefaults(opts: CreateTabOptions): Promise<CreateTabOptions> {
+async function withOwnDefaults(
+  opts: CreateTabOptions
+): Promise<CreateTabOptions | { notice: LaunchNotice }> {
   const backend = backendIdOf(opts.kind)
   if (!backend || typeof opts.cwd !== 'string' || !takesOwnDefaults(opts)) return opts
-  const asked = pickByLayers([
-    (await defaultsOfProjects.of(opts.cwd))?.picks[backend],
-    loadSettings().koloftPicks[backend]
-  ])
-  if (!asked) return opts
-  const { pick, note } = await ownPick(backend, asked)
-  if (note) sendToRenderer(CH.toast.show, note)
-  return { ...opts, ...pick }
+  const layers = [await workspaceLayer(opts.cwd, backend), koloftLayer(backend)]
+  if (!pickByLayers(layers.map((l) => l.pick))) return opts
+  const launch = await modelToLaunch(backend, layers)
+  return launch.ok
+    ? { ...opts, ...launch.pick, modelOnAccounts: launch.onAccounts }
+    : { notice: launch.notice }
+}
+
+async function withAccountsOfItsModel<T extends CreateTabOptions>(opts: T): Promise<T> {
+  const backend = backendIdOf(opts.kind)
+  if (!backend || !opts.model || opts.modelOnAccounts || opts.resumeSessionId) return opts
+  const checked = await modelCheckOn(backend, { model: opts.model, effort: opts.effort })
+  return checked.ok ? { ...opts, modelOnAccounts: checked.onAccounts } : opts
+}
+
+async function ownersLaunch(
+  opts: CreateTabOptions
+): Promise<CreateTabOptions | { notice: LaunchNotice }> {
+  const own = await withOwnDefaults(opts)
+  return 'notice' in own ? own : withAccountsOfItsModel(own)
 }
 
 const butlerFolderNow = (): string => conductorFolder(app.getPath('userData'))
@@ -2013,6 +2089,15 @@ const sessionDeps: SessionVerbDeps = {
   launch: async (options) => {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
+  },
+  launchForTheOwner: async (options) => {
+    const own = await ownersLaunch(options)
+    if ('notice' in own) {
+      showLaunchNotice(own.notice)
+      throw new Error(own.notice.text)
+    }
+    const title = options.name ?? BACKEND_LABEL[options.kind]
+    return launchQuietTab({ ...own, kind: options.kind }, title, { launch: options })
   },
   handOverLaunch: (backend, handOver, task) =>
     sessionBackends.handOverLaunch(backend, handOver, task),
@@ -3532,6 +3617,7 @@ app.whenReady().then(() => {
     },
     failedTurn: (tabId) => runtime.failedTurn(tabId),
     toast: (text) => sendToRenderer(CH.toast.show, text),
+    notice: showLaunchNotice,
     notify: notifyPlain,
     inbox: inboxService,
     killed: (tabId) => sendToRenderer(CH.tab.killedByMain, tabId),
@@ -4423,7 +4509,9 @@ async function launchQuietTab(
   title: string,
   more: Pick<SpawnedTab, 'jobId' | 'launch'> = {}
 ): Promise<string | null> {
-  const r = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  const r = await sessionBackends.create(
+    await withPastedPicturesOnItsMachine(await withAccountsOfItsModel(options))
+  )
   if (!r.ok) return null
   const spawned: SpawnedTab = {
     id: r.id,
@@ -4772,32 +4860,33 @@ function butlerTarget(ref: string): Target | undefined {
   }
 }
 
-async function cronPick(req: LaunchRequest): Promise<OwnPickResolved> {
-  const job = { model: req.model, effort: req.effort }
-  if (job.model && job.effort) return ownPick(req.backend, job)
-  const asked = pickByLayers([
-    job,
-    (await defaultsOfProjects.of(req.cwd))?.picks[req.backend],
-    loadSettings().koloftPicks[req.backend]
-  ])
-  return ownPick(req.backend, asked ?? {})
-}
-
 async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
   try {
-    const { pick, note } = await cronPick(req)
+    const task: PickLayer = {
+      pick: ownPickOf(req.model, req.effort),
+      from: { at: 'task', workspace: req.cwd, jobId: req.jobId },
+      saidAs: 'set in: this task'
+    }
+    const launch = await modelToLaunch(
+      req.backend,
+      req.model && req.effort
+        ? [task]
+        : [task, await workspaceLayer(req.cwd, req.backend), koloftLayer(req.backend)]
+    )
+    if (!launch.ok) return { ok: false, refused: launch.notice }
     const options: CreateTabOptions & { kind: BackendId } = {
       kind: req.backend,
       cwd: req.cwd,
       worktree: req.worktree,
-      ...pick,
+      ...launch.pick,
+      modelOnAccounts: launch.onAccounts,
       permission: req.permission,
       firstPrompt: req.firstPrompt,
       name: req.name,
       scheduled: true
     }
     const tabId = await launchQuietTab(options, req.name, { jobId: req.jobId })
-    return tabId ? { ok: true, tabId, ...(note && { note }) } : { ok: false }
+    return tabId ? { ok: true, tabId } : { ok: false }
   } catch (err) {
     console.error('[koloft] a scheduled run could not be launched:', err)
     return { ok: false }
@@ -4907,11 +4996,12 @@ function shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs: TabInventoryReply['tabs
 function registerIpc(): void {
   ipcMain.handle(
     CH.terminal.create,
-    async (_e, opts: CreateTabOptions): Promise<CreateTabResult> => {
-      if (opts.kind !== 'shell')
-        return sessionBackends.create(
-          await withPastedPicturesOnItsMachine(await withOwnDefaults(opts))
-        )
+    async (_e, opts: CreateTabOptions): Promise<TabCreateAnswer> => {
+      if (opts.kind !== 'shell') {
+        const own = await ownersLaunch(opts)
+        if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
+        return sessionBackends.create(await withPastedPicturesOnItsMachine(own))
+      }
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
       const launch = hosts.of(requested).shell(requested)
       const handle = ptyMgr.create({

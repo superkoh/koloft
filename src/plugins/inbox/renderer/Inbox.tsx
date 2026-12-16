@@ -113,6 +113,7 @@ async function openSessionRef(ref: string): Promise<void> {
 function openLink(l: InboxLink): void {
   if (l.to.type === 'browser') window.api.browser.openExternal(l.to.url)
   else if (l.to.type === 'settings') useStore.getState().openSettingsPane(l.to.pane)
+  else if (l.to.type === 'model-setting') useStore.getState().openModelSetting(l.to.setting)
   else void openSessionRef(l.to.session)
 }
 

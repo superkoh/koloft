@@ -2,13 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BackendId, OwnPick, Settings } from '../../src/shared/types'
 import type { ModelChoices } from '../../src/shared/modelNames'
+import type { JSX } from 'react'
 
 const LISTED: Partial<Record<BackendId, ModelChoices>> = {
   codex: {
     models: [
       { id: 'sol', label: 'Sol', efforts: ['low', 'high'] },
       { id: 'luna', label: 'Luna', efforts: ['low', 'medium', 'high', 'xhigh'] }
-    ]
+    ],
+    everyAccountListed: true
   },
   agy: { notListed: 'not read' }
 }
@@ -40,13 +42,26 @@ function api(path: string): unknown {
 }
 ;(window as unknown as { api: unknown }).api = api('')
 
-const { render, cleanup, fireEvent, screen, waitFor } = await import('@testing-library/react')
+const { render, cleanup, fireEvent, screen, waitFor, act } = await import('@testing-library/react')
 const { useStore } = await import('../../src/renderer/src/store')
 const { DEFAULT_SETTINGS } = await import('../../src/shared/settingsOps')
 const { DefaultModelSection } =
   await import('../../src/renderer/src/components/settings/DefaultModelSection')
 const { SessionDefaultsDialog } =
   await import('../../src/renderer/src/components/SessionDefaultsDialog')
+const { AssistRow } = await import('../../src/renderer/src/components/settings/AssistSection')
+const { useAssistSetup } = await import('../../src/renderer/src/useAssistSetup')
+
+function TitleJobRow(): JSX.Element {
+  return (
+    <AssistRow
+      row="title"
+      title="Name a new session"
+      does="A short title."
+      setup={useAssistSetup()}
+    />
+  )
+}
 
 const SAVED: Partial<Record<BackendId, OwnPick>> = {
   claude: { model: 'opus', effort: 'high' },
@@ -137,6 +152,109 @@ describe('Settings ▸ Sessions ▸ Default model uses the same picker as a work
     expect(models()).toEqual(['Default', 'Argon'])
     expect(litModel()).toEqual(['Argon'])
     expect(document.querySelector('.set-row.child .bad')).toBeNull()
+  })
+})
+
+describe('a saved model no account lists, and Pick again from the notice about it', () => {
+  const scrolledTo: Element[] = []
+  const readWorkspace = ANSWERS['.sessionDefaults.read']
+  beforeEach(() => {
+    scrolledTo.length = 0
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolledTo.push(this)
+    }
+    useStore.setState({ pickAgain: null })
+  })
+  afterEach(() => {
+    ANSWERS['.sessionDefaults.read'] = readWorkspace
+  })
+
+  it('marks that agent’s Default model row red before it is opened, and no other row', async () => {
+    useStore.setState((s) => ({
+      settings: { ...s.settings, koloftPicks: { ...SAVED, codex: { model: 'gpt-6-astra' } } }
+    }))
+    render(<DefaultModelSection />)
+    await waitFor(() => expect(rowButton('Codex').classList.contains('danger')).toBe(true))
+    expect(rowButton('Claude').classList.contains('danger')).toBe(false)
+    expect(rowButton('Antigravity').classList.contains('danger')).toBe(false)
+  })
+
+  it('does not mark a row red whose saved model the accounts list', async () => {
+    render(<DefaultModelSection />)
+    fireEvent.click(rowButton('Codex'))
+    await waitFor(() => expect(models()).toEqual(['Default', 'Sol', 'Luna']))
+    expect(rowButton('Codex').classList.contains('danger')).toBe(false)
+  })
+
+  it('opens the agent’s row in Settings ▸ Sessions and scrolls to it when the model was set there', async () => {
+    useStore.setState((s) => ({
+      settings: { ...s.settings, koloftPicks: { ...SAVED, codex: { model: 'gpt-6-astra' } } }
+    }))
+    render(<DefaultModelSection />)
+    act(() => useStore.getState().openModelSetting({ at: 'koloft', backend: 'codex' }))
+    await waitFor(() => expect(rowButton('Codex').getAttribute('aria-expanded')).toBe('true'))
+    expect(rowButton('Claude').getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => expect(scrolledTo).toContain(rowButton('Codex').closest('.set-row')))
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll('.set-row.child .bad')].map((l) => l.textContent)
+      ).toEqual([expect.stringMatching(/^No Codex account has Astra\b/)])
+    )
+    expect(useStore.getState().pickAgain).toBeNull()
+  })
+
+  it('opens the workspace’s Session defaults on the agent named, its model field red, when the model was set there', async () => {
+    ANSWERS['.sessionDefaults.read'] = async () => ({
+      ok: true,
+      defaults: { picks: { codex: { model: 'gpt-6-astra' } } }
+    })
+    render(<SessionDefaultsDialog wsPath="/ws/app" backend="codex" onClose={() => {}} />)
+    await waitFor(() =>
+      expect([...document.querySelectorAll('.field-hint.bad')].map((l) => l.textContent)).toEqual([
+        expect.stringMatching(/^No Codex account has Astra\b/)
+      ])
+    )
+  })
+})
+
+describe('an Assist small job’s row', () => {
+  const listedCodex = LISTED.codex
+  const titleRow = (): HTMLElement => screen.getByRole('button', { name: /^Name a new session: / })
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => {}
+    useStore.setState((s) => ({
+      pickAgain: null,
+      settings: { ...s.settings, assist: { rows: { title: { backend: 'codex' } } } }
+    }))
+  })
+  afterEach(() => {
+    LISTED.codex = listedCodex
+  })
+
+  it('is red, left on Default, while the model Koloft runs the job on is on no Codex account’s list', async () => {
+    LISTED.codex = {
+      models: [
+        { id: 'sol', label: 'Sol', efforts: ['low', 'high'] },
+        { id: 'astra', label: 'Astra', efforts: ['low', 'high'] }
+      ],
+      everyAccountListed: true
+    }
+    render(<TitleJobRow />)
+    await waitFor(() => expect(titleRow().classList.contains('danger')).toBe(true))
+  })
+
+  it('is not red, left on Default, while an account lists the model Koloft runs the job on', async () => {
+    render(<TitleJobRow />)
+    fireEvent.click(titleRow())
+    await waitFor(() => expect(models()).toEqual(['Default', 'Sol', 'Luna']))
+    expect(titleRow().classList.contains('danger')).toBe(false)
+  })
+
+  it('opens when Pick again names it', async () => {
+    render(<TitleJobRow />)
+    act(() => useStore.getState().openModelSetting({ at: 'assist', row: 'title' }))
+    await waitFor(() => expect(titleRow().getAttribute('aria-expanded')).toBe('true'))
+    expect(useStore.getState().pickAgain).toBeNull()
   })
 })
 

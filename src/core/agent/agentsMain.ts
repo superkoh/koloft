@@ -2,6 +2,7 @@
 import type {
   AccountAddResult,
   McpServer,
+  ModelOnAccounts,
   SignInNews,
   SignInProgress,
   SignInStart
@@ -24,6 +25,7 @@ export interface OneShotTarget {
   binary: string
   env: NodeJS.ProcessEnv
   args?: string[]
+  model: string | undefined
   done(): void
 }
 
@@ -112,7 +114,10 @@ type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
 
 export interface AgentMain {
   id: AgentId
-  oneShotTarget(model: string | undefined): Promise<OneShotTarget | null>
+  oneShotTarget(
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null>
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
@@ -174,8 +179,12 @@ export class AgentsMain {
     return why
   }
 
-  async oneShotTarget(id: AgentId, model: string | undefined): Promise<OneShotTarget | null> {
-    return (await this.built.get(id)?.oneShotTarget(model)) ?? null
+  async oneShotTarget(
+    id: AgentId,
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null> {
+    return (await this.built.get(id)?.oneShotTarget(model, onAccounts)) ?? null
   }
 
   oneShot(id: AgentId): AgentOneShot | undefined {

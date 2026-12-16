@@ -7,6 +7,7 @@ import {
   type AccountKind,
   type AccountView,
   type CronEffort,
+  type ModelOnAccounts,
   type QuotaBucket,
   type SignInCommand
 } from '@shared/types'
@@ -19,7 +20,11 @@ import {
   launchLine,
   windowLabel
 } from '@shared/accountUsage'
-import { HomeAccountPicker, type QuotaThatCounts } from '../../kit/main/homeAccountPicker'
+import {
+  HomeAccountPicker,
+  accountsWithItsModel,
+  type QuotaThatCounts
+} from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
 import {
@@ -612,19 +617,22 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
   function pickAgyHome(
     resumeSessionId?: string,
     onlyAsking?: boolean,
-    model?: string
+    model?: string,
+    onAccounts?: ModelOnAccounts
   ): AgyHomePick | undefined {
     const agySessions = deps.agySessions()
     const sessionAccounts = deps.sessionAccounts()
     const views = accountViews()
     const counts = quotaAModelDrawsOn(model)
+    const withIt = accountsWithItsModel(onAccounts)
     const picked = onlyAsking
-      ? agyPicker.peek(views, counts)
+      ? agyPicker.peek(views, counts, withIt)
       : agyPicker.pick(
           views,
           sessionAccounts?.of('agy', resumeSessionId),
           agySessions?.launchedSessions(),
-          counts
+          counts,
+          withIt
         )
     const stale = (a: AccountView): boolean =>
       Date.now() - (agyProbedAt.get(a.name) ?? 0) >

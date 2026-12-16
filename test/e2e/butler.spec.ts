@@ -629,7 +629,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
   })
 
   // AGY§21
-  test('an Antigravity butler set to Gemini 4 Carbon starts on Neon when the account has no Carbon, and says so under its name', async ({
+  test('an Antigravity butler set to Gemini 4 Carbon, which no account has, does not start; a notice that stays says so under its name, and Pick again opens its row', async ({
     env
   }) => {
     installAgy(env)
@@ -641,15 +641,19 @@ test.describe('The butler: one global session at the top of the sessions list, k
     })
     try {
       await butlerRow(page).click()
+      const notice = page.locator('.toast.notice')
       await expect(
-        page.locator('.toast-msg', {
-          hasText: 'Alfred: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
+        notice.locator('.toast-msg', {
+          hasText: 'No Antigravity account has Carbon (set in: Alfred)'
         })
       ).toBeVisible({ timeout: 60_000 })
-      await expect.poll(() => agySessionCalls(env).length, { timeout: 60_000 }).toBe(1)
-      const { argv } = agySessionCalls(env)[0]
-      expect(argv[argv.indexOf('--model') + 1]).toBe('gemini-4-neon')
-      expect(argv[argv.indexOf('--effort') + 1]).toBe('high')
+      expect(agySessionCalls(env)).toEqual([])
+      await notice.getByRole('button', { name: 'Pick again' }).click()
+      await expect(notice).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Alfred: / })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      )
     } finally {
       await close()
     }

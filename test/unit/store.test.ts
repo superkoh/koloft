@@ -9,8 +9,11 @@ import {
   openInterceptedFile,
   markRestoreLaunch,
   consumeRestoreExit,
-  removeWorkspaceForGood
+  removeWorkspaceForGood,
+  launchAndAddTab,
+  NoticeShown
 } from '../../src/renderer/src/store'
+import type { LaunchNotice, SettingToOpen } from '@shared/pickAgain'
 import {
   allEditTabs,
   beginEdit,
@@ -752,6 +755,94 @@ describe('store: every toast auto-dismisses now that the download list holds the
     expect(useStore.getState().toastReveal).toBe('/d/a.zip')
     vi.advanceTimersByTime(2500)
     expect(useStore.getState().toast).toBeNull()
+  })
+})
+
+describe('store: a start refused for its model shows a notice that stays, with a way back to the setting that named the model', () => {
+  const NOTICE: LaunchNotice = {
+    text: 'No Codex account has Sol (set in: workspace app)',
+    opens: { at: 'workspace', workspace: '/w/app', backend: 'codex' }
+  }
+  beforeEach(() => {
+    useStore.setState({
+      notice: null,
+      pickAgain: null,
+      sessionDefaultsOf: null,
+      toast: null,
+      toastReveal: null,
+      settingsOpen: false
+    })
+  })
+  afterEach(() => {
+    useStore.getState().dismissToast()
+    vi.useRealTimers()
+  })
+
+  it('opens no tab, shows the notice, and lets the dialog that asked know the notice says why', async () => {
+    ;(globalThis as { window?: unknown }).window = {
+      api: { terminal: { create: async () => ({ ok: false, code: 'model', notice: NOTICE }) } }
+    }
+    await expect(launchAndAddTab({ kind: 'codex', cwd: '/w/app' })).rejects.toBeInstanceOf(
+      NoticeShown
+    )
+    expect(useStore.getState().tabs).toEqual([])
+    expect(useStore.getState().notice).toEqual(NOTICE)
+  })
+
+  it('stays up until it is closed', () => {
+    vi.useFakeTimers()
+    useStore.getState().showNotice(NOTICE)
+    vi.advanceTimersByTime(10 * 60_000)
+    expect(useStore.getState().notice).toEqual(NOTICE)
+    useStore.getState().dismissNotice()
+    expect(useStore.getState().notice).toBeNull()
+  })
+
+  it('is never said twice: a toast with the notice’s own words is dropped, another toast still shows', () => {
+    useStore.getState().showNotice(NOTICE)
+    useStore.getState().showToast(NOTICE.text)
+    expect(useStore.getState().toast).toBeNull()
+    useStore.getState().showToast('Folder is gone')
+    expect(useStore.getState().toast).toBe('Folder is gone')
+  })
+
+  it('Pick again closes the notice and opens the layer that set the model', () => {
+    const pickAgain = (opens: SettingToOpen) => {
+      useStore.setState({ notice: { text: 'x', opens }, pickAgain: null, sessionDefaultsOf: null })
+      useStore.getState().openModelSetting(opens)
+      const s = useStore.getState()
+      expect(s.notice).toBeNull()
+      return s
+    }
+
+    expect(pickAgain(NOTICE.opens).sessionDefaultsOf).toEqual({
+      wsPath: '/w/app',
+      backend: 'codex'
+    })
+
+    const koloft = pickAgain({ at: 'koloft', backend: 'agy' })
+    expect(koloft).toMatchObject({ settingsOpen: true, settingsPane: 'sessions' })
+    expect(koloft.pickAgain).toEqual({ at: 'koloft', backend: 'agy' })
+
+    const butler = pickAgain({ at: 'assist', row: 'butler' })
+    expect(butler).toMatchObject({ settingsOpen: true, settingsPane: 'plugin:butler' })
+    expect(butler.pickAgain).toEqual({ at: 'assist', row: 'butler' })
+
+    expect(pickAgain({ at: 'assist', row: 'title' })).toMatchObject({
+      settingsOpen: true,
+      settingsPane: 'plugin:sessions',
+      pickAgain: { at: 'assist', row: 'title' }
+    })
+    expect(pickAgain({ at: 'assist', row: 'route' }).settingsPane).toBe('plugin:butler')
+    expect(pickAgain({ at: 'assist', row: 'docs' }).settingsPane).toBe('plugin:workbench')
+
+    const task = { at: 'task', workspace: '/w/app', jobId: 'j1' } as const
+    expect(pickAgain(task).pickAgain).toEqual(task)
+
+    expect(pickAgain({ at: 'accounts' })).toMatchObject({
+      settingsOpen: true,
+      settingsPane: 'accounts'
+    })
   })
 })
 

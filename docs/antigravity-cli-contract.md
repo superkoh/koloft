@@ -2153,9 +2153,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   still did that day, is inferred, not checked: Carbon was not open to every account
   (above). Argon has since left the list (the 1.5.21 entry below).
 - **How long `agy models` takes** (2026-11-20, agy 1.5.13 on macOS, the same copied-token
-  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So an
-  Assist job set to Neon or Carbon goes by the list Koloft last read, and only while none
-  has come back since Koloft started does it wait for one: at most 5 s of the 15 s it has.
+  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So
+  Koloft reads every account's list at once and waits at most 5 s before a launch, and an
+  Assist job goes by the lists Koloft last read, waiting only for an account it has not
+  read since it started.
 - `/model`, Down, Esc leaves the model unchanged.
 
 - **`-p` on a real Google account, by model and effort** (2026-11-11, agy 1.5.6 on

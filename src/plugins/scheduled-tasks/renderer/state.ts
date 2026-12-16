@@ -1,16 +1,26 @@
 import { create } from 'zustand'
 import type { WorkspaceRemovalLoss } from '@renderer/slots'
 import type { CronState } from '@shared/types'
+import { useStore } from '@renderer/store'
 
 interface JobsDialog {
   wsPath: string | null
   jobId?: string
+  editing?: boolean
 }
 
 export const useJobsDialog = create<JobsDialog>(() => ({ wsPath: null }))
 
-export const openScheduledJobs = (wsPath: string, jobId?: string): void =>
-  useJobsDialog.setState({ wsPath, jobId })
+export const openScheduledJobs = (wsPath: string, jobId?: string, editing?: boolean): void =>
+  useJobsDialog.setState({ wsPath, jobId, editing })
+
+function editTheJobAskedAgain(): () => void {
+  return useStore.subscribe(({ pickAgain }) => {
+    if (pickAgain?.at !== 'task') return
+    useStore.getState().pickedAgain()
+    openScheduledJobs(pickAgain.workspace, pickAgain.jobId, true)
+  })
+}
 
 export const closeScheduledJobs = (): void => useJobsDialog.setState({ wsPath: null })
 
@@ -42,9 +52,11 @@ export function feedCron(adopted: Promise<void>): () => void {
       })
       .catch(() => {})
   )
+  const offPickAgain = editTheJobAskedAgain()
   return () => {
     offState()
     offRunStarted()
+    offPickAgain()
   }
 }
 

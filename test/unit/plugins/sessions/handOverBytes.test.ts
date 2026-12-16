@@ -301,6 +301,9 @@ async function bench(scene: Scene): Promise<Bench> {
         const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
         return made.ok ? made.id : null
       },
+      launchForTheOwner: async () => {
+        throw new Error('no session is started for the owner in this bench')
+      },
       handOverLaunch: (backend, handOver, task) => agents[backend].handOverLaunch(handOver, task),
       assist: async () => null,
       startedSessions: started,

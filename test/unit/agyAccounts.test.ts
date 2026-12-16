@@ -724,6 +724,22 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     await roundEnds()
   })
 
+  it('starts a session whose model only some accounts list on one of those, even when its quota is used up', async () => {
+    const back = Math.floor(Date.now() / 1000) + 3600
+    const quota = (used: number) => [
+      { id: 'gemini-5h', label: 'Gemini', used, minutes: 300, resetsAt: back }
+    ]
+    const { pickAgyHome } = launcher(
+      agyAccount('roomy', { quota: quota(0.1) }),
+      agyAccount('full', { quota: quota(1) })
+    )
+    expect(pickAgyHome(undefined, false, 'gemini-4-neon', { full: 'gemini-4-neon' })?.account).toBe(
+      'full'
+    )
+    expect(pickAgyHome(undefined, false, 'gemini-4-neon', {})?.account).toBe('roomy')
+    await roundEnds()
+  })
+
   it('starting a session reads again 30 seconds after a read that failed, not only 5 minutes after it, and leaves an account whose last read did not fail', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const { pickAgyHome, reads } = launcher(

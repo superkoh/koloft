@@ -790,6 +790,15 @@ describe('CodexSessions', () => {
     await closing
   })
 
+  it('a launch whose model only some accounts list asks the picker among those accounts, and runs the picked account’s own id of the model', async () => {
+    const modelOnAccounts = { work: 'gpt-6.1-sol', home: 'gpt-6.3-sol' }
+    vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
+    await sessions.launch({ kind: 'codex', cwd: repo, model: 'gpt-6.3-sol', modelOnAccounts })
+    expect(vi.mocked(deps.pickHome)).toHaveBeenCalledWith(undefined, modelOnAccounts)
+    const argv = vi.mocked(deps.pty.create).mock.calls[0][0].argv!
+    expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-6.1-sol')
+  })
+
   it('a Codex tab says which account it was launched on, and none once it is gone', async () => {
     vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
     const { id } = await sessions.launch({ kind: 'codex', cwd: repo })

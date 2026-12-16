@@ -5,7 +5,14 @@ import { ownPickOf } from '@shared/sessionPicks'
 import { IconChevronDown, IconChevronUp } from '../../icons'
 import { useStore } from '../../store'
 import { useModelChoices } from '../../useModelChoices'
-import { ModelAndThinking, ownEffortHint, ownModelHint, pickWords } from '../ModelAndThinking'
+import { usePickAgain } from '../../usePickAgain'
+import {
+  ModelAndThinking,
+  modelNoAccountHas,
+  ownEffortHint,
+  ownModelHint,
+  pickWords
+} from '../ModelAndThinking'
 import { useSettingsUpdate } from './useSettingsUpdate'
 import '../../cronJobs.css'
 
@@ -30,16 +37,21 @@ function DefaultModelRow({ backend }: { backend: BackendId }): JSX.Element {
   }
   const summary = pickWords(backend, pick)
   const Chevron = open ? IconChevronUp : IconChevronDown
+  const row = usePickAgain(
+    (asked) => asked.at === 'koloft' && asked.backend === backend,
+    () => setOpen(true)
+  )
+  const gone = !!modelNoAccountHas(choices, pick?.model)
 
   return (
     <>
-      <div className="set-row">
+      <div className="set-row" ref={row}>
         <div className="set-lab">
           <b>{label}</b>
           <small>{ROW_NOTE}</small>
         </div>
         <button
-          className="mini"
+          className={gone ? 'mini danger' : 'mini'}
           aria-expanded={open}
           aria-label={`${label} default model: ${summary}`}
           onClick={() => setOpen(!open)}

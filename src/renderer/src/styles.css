@@ -484,6 +484,11 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.toast.notice .mini {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  white-space: nowrap;
+}
 .dock-left {
   flex: 1;
   display: flex;
@@ -1913,6 +1918,10 @@ input.switch:focus-visible {
   background: var(--accent-soft);
   border-color: var(--accent-line);
   color: var(--fg);
+}
+.chip.gone {
+  border-color: var(--red);
+  color: var(--red);
 }
 .chip.day {
   width: 38px;

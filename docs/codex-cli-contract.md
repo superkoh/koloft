@@ -2691,6 +2691,13 @@ stdio, `initialize` then `model/list {}`): eight models, `gpt-6.1-sol` (`isDefau
 `gpt-<version>-<family>`, so Koloft turns a family name (`luna`, `sol`, `astra`) into
 the id with the highest version in this list.
 
+**A cold `model/list` answers in about a quarter of a second.** 2026-12-16, codex-cli
+0.177.3 on macOS, `codex app-server` on stdio in a throwaway `CODEX_HOME` and `HOME`
+with no login, timed from the spawn to the `model/list {}` answer: 214 ms for one alone,
+272–286 ms each for four at once, 12 models each. A signed-in home (which asks the
+server): not probed yet. Koloft reads every account's list at once before a launch and
+waits at most 5 s.
+
 **On 2026-12-12 the default model was `gpt-6.3-astra`, with a new effort `persistent`**
 (the 0.177.1 recheck of 2026-12-11 read `gpt-6.2-sol`, §7). codex-cli 0.177.1 and
 0.177.3, `codex app-server --stdio` in a throwaway `CODEX_HOME` and `HOME`, `initialize`,
@@ -2730,8 +2737,10 @@ retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex
 `[notice.model_migrations] "gpt-5.6-sol" = "gpt-6.2-sol"`; the next start in that home
 asked nothing. Homes with `gpt-6.2-sol`, `gpt-5.5` or no model showed none. The words
 come from the server (no line of either binary holds "retires on"). Koloft does not
-answer it. Koloft passes `-m gpt-5.6-sol` only when a task or a saved pick names it (a
-full id the account does not list is launched unchecked, issue #3187); whether a launch
+answer it. Koloft passes `-m gpt-5.6-sol` only when a task or a saved pick names it and
+an account lists it (Koloft reads each account's `model/list` before the launch and does
+not start a model no account lists; one whose list it could not read still gets a full
+id); whether a launch
 with a first prompt waits behind the question, as behind the "Meet GPT-6 Sol" notice
 (§17), is inferred, not checked.
 

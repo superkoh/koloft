@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { AgentExit, LeftTab } from '@core/moment'
 import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
-import type { InboxCardInput } from '@shared/inbox'
+import type { InboxCardInput, InboxLink } from '@shared/inbox'
+import { openerLabel, type LaunchNotice, type SettingToOpen } from '@shared/pickAgain'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
 import { CRON_SAVE_MESSAGES } from '@shared/cronMessages'
 import { takenEffort } from '@shared/cronModels'
@@ -117,7 +118,7 @@ export async function worktreeNameFor(
   return withSuffix(base, `-${randomBytes(2).toString('hex')}`)
 }
 
-export type LaunchResult = { ok: true; tabId: string; note?: string } | { ok: false }
+export type LaunchResult = { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice }
 
 interface KeptTab {
   jobId: string
@@ -186,6 +187,7 @@ export interface RunnerDeps {
   turnUnderWay(tabId: string): boolean
   failedTurn?(tabId: string): string | undefined
   toast(text: string): void
+  notice(notice: LaunchNotice): void
   notify(title: string, body: string): void
   inbox: InboxService
   push(state: CronState): void
@@ -336,6 +338,16 @@ function runFolder(root: string, name: string): string {
 function formatHHMM(ts: number): string {
   const d = new Date(ts)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function linkTo(opens: SettingToOpen): InboxLink {
+  return {
+    label: openerLabel(opens),
+    to:
+      opens.at === 'accounts'
+        ? { type: 'settings', pane: 'accounts' }
+        : { type: 'model-setting', setting: opens }
+  }
 }
 
 function jobWhere(workspacePath: string): Record<string, string> {
@@ -539,23 +551,23 @@ export class CronRunner {
 
       if (!(await this.d.dirExists(job.workspacePath))) {
         if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
-        this.fail(job, dueAt, manual, 'the folder is missing', false, epoch)
+        this.fail(job, dueAt, manual, 'the folder is missing', undefined, epoch)
         return { ok: false, reason: 'folder-missing' }
       }
 
       const backend = cronBackend(job)
       if (!backend) {
-        this.fail(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, false, epoch)
+        this.fail(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, undefined, epoch)
         return { ok: false, reason: 'turned-off', why: AGENT_NO_LONGER_SUPPORTED_NOTE }
       }
       const turnedOff = this.d.turnedOff(backend)
       if (turnedOff) {
-        this.fail(job, dueAt, manual, turnedOff, false, epoch)
+        this.fail(job, dueAt, manual, turnedOff, undefined, epoch)
         return { ok: false, reason: 'turned-off', why: turnedOff }
       }
       const noAccount = this.d.noUsableAccount(backend)
       if (noAccount) {
-        this.fail(job, dueAt, manual, noAccount, true, epoch)
+        this.fail(job, dueAt, manual, noAccount, { at: 'accounts' }, epoch)
         return { ok: false, reason: 'no-account', why: noAccount }
       }
 
@@ -593,11 +605,13 @@ export class CronRunner {
           job,
           dueAt,
           manual,
-          `${BACKEND_LABEL[backend]} exited before it started`,
-          false,
+          res.refused?.text ?? `${BACKEND_LABEL[backend]} exited before it started`,
+          res.refused?.opens,
           epoch
         )
-        return { ok: false, reason: 'failed' }
+        return res.refused
+          ? { ok: false, reason: 'model', why: res.refused.text }
+          : { ok: false, reason: 'failed' }
       }
       const run: LiveRun = {
         jobId: job.id,
@@ -610,7 +624,7 @@ export class CronRunner {
       }
       this.live.set(res.tabId, run)
       this.runEpoch.set(res.tabId, epoch)
-      this.launched(job, run, res.note)
+      this.launched(job, run)
       this.refreshFolders()
       this.push()
       return { ok: true }
@@ -683,13 +697,15 @@ export class CronRunner {
     dueAt: number,
     manual: boolean,
     note: string,
-    noAccount = false,
+    opens?: SettingToOpen,
     epoch = this.epochOf(job.id)
   ): void {
     this.restartWait(job.id)
     this.writeHistory(job, { dueAt, state: 'failed', note, ...(manual ? MANUAL : {}) })
-    this.d.toast(`⏰ ${job.name} could not start: ${note}`)
-    if (!manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, noAccount)
+    const text = `⏰ ${job.name} could not start: ${note}`
+    if (manual && opens) this.d.notice({ text, opens })
+    else this.d.toast(text)
+    if (!manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, opens)
   }
 
   private postJobCard(
@@ -717,7 +733,7 @@ export class CronRunner {
     this.inboxHandle.post(buildCard(key, firstDueAt, count))
   }
 
-  private postFailedCard(job: CronJob, dueAt: number, note: string, noAccount: boolean): void {
+  private postFailedCard(job: CronJob, dueAt: number, note: string, opens?: SettingToOpen): void {
     this.postJobCard(job, 'failed', dueAt, 1, (key, _firstDueAt, count) => ({
       key,
       title: `Scheduled task “${job.name}” could not start`,
@@ -731,9 +747,7 @@ export class CronRunner {
         }
       ],
       actions: [],
-      links: noAccount
-        ? [{ label: 'Open account settings', to: { type: 'settings', pane: 'accounts' } }]
-        : []
+      links: opens ? [linkTo(opens)] : []
     }))
   }
 
@@ -812,8 +826,8 @@ export class CronRunner {
     this.timers.delete(tabId)
   }
 
-  private launched(job: CronJob, run: LiveRun, note?: string): void {
-    this.d.toast(`⏰ ${job.name} started${note ? `. ${note}` : ''}`)
+  private launched(job: CronJob, run: LiveRun): void {
+    this.d.toast(`⏰ ${job.name} started`)
     this.armTimer(run.tabId, this.d.bindDeadlineMs, () => this.onDeadline(run.tabId))
   }
 
@@ -837,8 +851,7 @@ export class CronRunner {
         : `${label} did not start — Koloft cannot see that ${label} trusts this folder; start one session here first`
       this.writeHistory(job, { ...lineOf(run), state: 'failed', note })
       this.d.toast(`⏰ ${job.name} could not start: ${label} did not start`)
-      if (!run.manual && this.isCurrentRun(job, epoch))
-        this.postFailedCard(job, run.dueAt, note, false)
+      if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
     })
   }
 
@@ -1306,8 +1319,7 @@ export class CronRunner {
       const note = `${BACKEND_LABEL[backend]} exited before it started`
       this.writeHistory(job, { ...line, state: 'failed', note })
       this.d.toast(`⏰ ${job.name} could not start: ${note}`)
-      if (!run.manual && this.isCurrentRun(job, epoch))
-        this.postFailedCard(job, run.dueAt, note, false)
+      if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
     } else if (exit?.unexpected) {
       const how = endedRowNote(exit)
       this.writeHistory(

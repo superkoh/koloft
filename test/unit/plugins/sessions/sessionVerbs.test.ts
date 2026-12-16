@@ -126,6 +126,7 @@ interface Conducting {
   answeringDiscord?: string[]
   asksANudgesQuestion?: string[]
   unreachable?: string[]
+  ownersModelSettingRefuses?: string
 }
 
 function harness(
@@ -158,6 +159,7 @@ function harness(
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
+  launchedForTheOwner: Launch[]
   queued: { tabId: string; text: string; clientId?: string }[]
   closed: string[]
   closeFails: ((text: string) => void)[]
@@ -185,6 +187,7 @@ function harness(
   const tells: ((said: string) => void)[] = []
   const undelivered: { callerTab: string; name: string; why: string }[] = []
   const launched: Launch[] = []
+  const launchedForTheOwner: Launch[] = []
   const queued: { tabId: string; text: string; clientId?: string }[] = []
   const closed: string[] = []
   const closeFails: ((text: string) => void)[] = []
@@ -244,6 +247,13 @@ function harness(
         },
       launch: async (spec) => {
         launched.push(spec)
+        openTabs.add('new-tab')
+        return 'new-tab'
+      },
+      launchForTheOwner: async (spec) => {
+        if (conducting.ownersModelSettingRefuses)
+          throw new Error(conducting.ownersModelSettingRefuses)
+        launchedForTheOwner.push(spec)
         openTabs.add('new-tab')
         return 'new-tab'
       },
@@ -377,6 +387,7 @@ function harness(
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
+    launchedForTheOwner,
     queued,
     closed,
     closeFails,
@@ -3669,7 +3680,8 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res1 = await hDefault.startFromInbox({ workspace: WS, task: 'Check PR' }, 'bypass')
     expect(res1).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Codex' })
-    expect(hDefault.launched[0]).toMatchObject({
+    expect(hDefault.launched).toEqual([])
+    expect(hDefault.launchedForTheOwner[0]).toMatchObject({
       kind: 'codex',
       cwd: WS,
       permission: 'bypass',
@@ -3687,7 +3699,7 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res2 = await hFallback.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res2).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
-    expect(hFallback.launched[0].kind).toBe('claude')
+    expect(hFallback.launchedForTheOwner[0].kind).toBe('claude')
 
     const hNoAcct = harness([], {}, [], {
       noUsableAccount: ['claude', 'codex'],
@@ -3698,7 +3710,7 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res3 = await hNoAcct.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res3).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Antigravity' })
-    expect(hNoAcct.launched[0].kind).toBe('agy')
+    expect(hNoAcct.launchedForTheOwner[0].kind).toBe('agy')
 
     const hNotInstalled = harness([], {}, [], {
       notInstalled: ['codex'],
@@ -3709,7 +3721,7 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res4 = await hNotInstalled.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res4).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
-    expect(hNotInstalled.launched[0].kind).toBe('claude')
+    expect(hNotInstalled.launchedForTheOwner[0].kind).toBe('claude')
   })
 
   it('validates pinned workspace, worktree under pinned workspace (local and remote), path normalization, and explicit backend availability', async () => {
@@ -3756,21 +3768,38 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     expect(
       await h.startFromInbox({ workspace: `${WS}/`, task: 'Trailing slash' }, 'default')
     ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
-    expect(h.launched[0]).toMatchObject({ cwd: WS, trustFolder: true })
+    expect(h.launchedForTheOwner[0]).toMatchObject({ cwd: WS, trustFolder: true })
 
     const localWt = `${WS}/.claude/worktrees/pr-42`
     expect(
       await h.startFromInbox({ workspace: localWt, name: 'PR 42', task: 'Review' }, 'default')
     ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'PR 42' })
-    expect(h.launched[1]).toMatchObject({ cwd: localWt, trustFolder: false })
+    expect(h.launchedForTheOwner[1]).toMatchObject({ cwd: localWt, trustFolder: false })
 
     const remoteWt = 'ssh://devbox/home/me/app/.claude/worktrees/pr-9/'
     expect(
       await h.startFromInbox({ workspace: remoteWt, task: 'Remote' }, 'default')
     ).toMatchObject({ ok: true, sessionRef: 'new-tab' })
-    expect(h.launched[2]).toMatchObject({
+    expect(h.launchedForTheOwner[2]).toMatchObject({
       cwd: 'ssh://devbox/home/me/app/.claude/worktrees/pr-9',
       trustFolder: false
     })
+  })
+
+  it('opens no session when the owner’s saved model for it is on no account, and answers the card with that reason', async () => {
+    const why = 'No Codex account has Sol (set in: workspace a)'
+    const h = harness([], {}, [], {
+      ownersModelSettingRefuses: why,
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    expect(await h.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')).toEqual({
+      ok: false,
+      why
+    })
+    expect(h.launched).toEqual([])
+    expect(h.launchedForTheOwner).toEqual([])
   })
 })
