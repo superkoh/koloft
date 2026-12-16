@@ -5,7 +5,7 @@ import { PLUGINS } from '@plugins/list'
 import { plugin as butler } from '@plugins/butler/plugin'
 import { butlerDoes } from '@plugins/butler/shared/names'
 import { assistEfforts, assistRunsOn, withAssistPick } from '@shared/assistPicks'
-import { modelLabel, shortModelName } from '@shared/modelNames'
+import { pickedModelLabel } from '@shared/modelNames'
 import { agentManifest } from '@core/agent/registry'
 import { BACKEND_LABEL, SESSION_BACKENDS, kindsOf, whenAny } from '@shared/sessionBackend'
 import { PLUGINS_PANE_NAME } from '@shared/settingsPanes'
@@ -51,13 +51,10 @@ function useAgentChoice(setup: AssistSetupState): {
   }
 }
 
-const labelOf = (backend: BackendId, model: string): string =>
-  modelLabel(shortModelName(backend, model))
-
 function whatDefaultIs(row: AssistRowId, backend: BackendId): string {
   const { model, effort } = assistJobDefaults(row, backend)
   const parts = [
-    model && labelOf(backend, model),
+    model && pickedModelLabel(backend, model),
     effort && `${effortLabel(effort)} thinking`
   ].filter(Boolean)
   const own = `${BACKEND_LABEL[backend]}’s own`
@@ -69,7 +66,7 @@ function assistSummary(row: AssistRowId, pick: AssistPick | undefined): string {
   if (!pick) return 'Default'
   return [
     BACKEND_LABEL[pick.backend],
-    pick.model && labelOf(pick.backend, pick.model),
+    pick.model && pickedModelLabel(pick.backend, pick.model),
     pick.effort && effortLabel(pick.effort)
   ]
     .filter(Boolean)

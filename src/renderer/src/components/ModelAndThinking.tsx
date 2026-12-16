@@ -1,6 +1,6 @@
 import { useState, type JSX } from 'react'
 import { CRON_EFFORTS, type CronEffort } from '@shared/types'
-import { modelLabel, shortModelName } from '@shared/modelNames'
+import { modelLabel, pickedModelName } from '@shared/modelNames'
 import type { PickerModels } from '../useModelChoices'
 
 const EFFORT_LABEL: Record<CronEffort, string> = {
@@ -41,7 +41,7 @@ export function ModelAndThinking(p: {
   onEffort(effort: CronEffort | ''): void
   effortHint: string
 }): JSX.Element {
-  const picked = p.model && shortModelName(p.choices.backend, p.model)
+  const picked = p.model && pickedModelName(p.choices.backend, p.model)
   const offered = p.choices.models.map((m) => ({ value: m.id, label: m.label }))
   const modelChips = [
     { value: '', label: p.unsetModel },

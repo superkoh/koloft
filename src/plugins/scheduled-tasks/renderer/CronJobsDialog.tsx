@@ -38,7 +38,6 @@ import {
   scheduleToFields,
   suggest,
   validate,
-  toModelField,
   type JobFields,
   type WhenKind
 } from './cronForm'
@@ -222,7 +221,7 @@ export function CronJobsDialog({
       ...scheduleToFields(job.schedule),
       name: job.name,
       task: job.task,
-      model: toModelField(f.backend, own.model),
+      model: own.model ?? '',
       effort: own.effort ?? '',
       permission: job.permission,
       autoClose: job.autoClose === true

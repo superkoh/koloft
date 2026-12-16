@@ -1,5 +1,6 @@
 import { agentManifest } from '@core/agent/registry'
-import { CRON_EFFORTS, isCronEffort, type CronEffort } from './efforts'
+import { CRON_EFFORTS, type CronEffort } from './efforts'
+import { isVersionWord, withoutBrandOrVersion } from './modelIdWords'
 import type { BackendId } from './types'
 
 export interface ListedModel {
@@ -17,15 +18,19 @@ export type WhyNoModelsListed = 'no account' | 'not read' | 'reading'
 
 export type ModelChoices = { models: OfferedModel[] } | { notListed: WhyNoModelsListed }
 
-const isVersion = (word: string): boolean => /^\d+(\.\d+)*$/.test(word)
+export const shortModelName = (backend: BackendId, id: string): string =>
+  withoutBrandOrVersion(id, agentManifest(backend).brandWordStartingItsModelIds)
 
-export function shortModelName(backend: BackendId, id: string): string {
-  const words = id.split('-')
-  const withoutEffort = words.length > 1 && isCronEffort(words.at(-1)) ? words.slice(0, -1) : words
-  const brand = agentManifest(backend).brandWordStartingItsModelIds
-  const kept = withoutEffort.filter((word, i) => !isVersion(word) && !(i === 0 && word === brand))
-  return kept.length ? kept.join('-') : id
+export function pickedModelName(backend: BackendId, id: string): string {
+  const short = shortModelName(backend, id)
+  const agent = agentManifest(backend)
+  const known =
+    agent.flags.listsTheModelsAnAccountCanRun || agent.namedModels.some((m) => m.id === short)
+  return known ? short : id
 }
+
+export const pickedModelLabel = (backend: BackendId, id: string): string =>
+  modelLabel(pickedModelName(backend, id))
 
 export function modelLabel(short: string): string {
   if (/\d/.test(short)) return short
@@ -38,10 +43,10 @@ export function modelLabel(short: string): string {
 const versionOf = (id: string): number[] =>
   id
     .split('-')
-    .filter(isVersion)
+    .filter(isVersionWord)
     .flatMap((word) => word.split('.').map(Number))
 
-export function newer(a: string, b: string): boolean {
+function newer(a: string, b: string): boolean {
   const [x, y] = [versionOf(a), versionOf(b)]
   for (let i = 0; i < Math.max(x.length, y.length); i++)
     if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)

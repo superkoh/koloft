@@ -52,7 +52,6 @@ import {
 import {
   resolveOwnPick,
   listsModels,
-  needsTheAccountsModels,
   type ListedModel,
   type OwnPickResolved
 } from '@shared/sessionPicks'
@@ -1903,19 +1902,13 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   const listed = agentsMain.listedModels(backend).catch(() => undefined)
   modelLists.set(backend, { at: Date.now(), listed })
   void listed.then((models) => {
-    if (models?.length) modelsLastRead.set(backend, models)
-    else if (modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
+    if (!models?.length && modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
   })
   return listed
 }
 
 // AGY§21
-const ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS = 5000
-
-const listedModelsWithin = (backend: BackendId, ms: number): Promise<ListedModel[] | undefined> =>
-  within(listedModels(backend), ms, 'the model list').catch(() => undefined)
-
-const modelsLastRead = new Map<BackendId, ListedModel[]>()
+const A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS = 5000
 
 const modelsOfTheAccounts = accountModels({
   accounts: listAccounts,
@@ -1923,9 +1916,16 @@ const modelsOfTheAccounts = accountModels({
   now: Date.now
 })
 
+const modelsOfEveryAccount = (backend: BackendId): Promise<ListedModel[] | undefined> =>
+  within(
+    modelsOfTheAccounts.ofEveryAccount(backend),
+    A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
+    'the model lists'
+  ).catch(() => undefined)
+
 async function modelsAssistGoesBy(backend: BackendId): Promise<ListedModel[] | undefined> {
-  const reading = listedModelsWithin(backend, ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
-  return modelsLastRead.get(backend) ?? reading
+  const reading = modelsOfEveryAccount(backend)
+  return modelsOfTheAccounts.lastReadOfEveryAccount(backend) ?? reading
 }
 
 const defaultsOfProjects = projectDefaults({
@@ -1961,9 +1961,9 @@ const saveEveryWorkspaceVersions = (everyWorkspaceInstructions: InstructionsVers
 async function ownPick(
   backend: BackendId,
   asked: OwnPick,
-  models: (backend: BackendId) => Promise<ListedModel[] | undefined> = listedModels
+  models: (backend: BackendId) => Promise<ListedModel[] | undefined> = modelsOfEveryAccount
 ): Promise<OwnPickResolved> {
-  const listed = needsTheAccountsModels(backend, asked.model) ? await models(backend) : undefined
+  const listed = asked.model && listsModels(backend) ? await models(backend) : undefined
   return resolveOwnPick(backend, asked, listed)
 }
 

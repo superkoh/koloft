@@ -5,7 +5,7 @@ import {
   AGY_SCRATCH_FOLDER,
   AGY_UPLOADS_FOLDER
 } from './shared/agyBrain'
-import { agyEffortsAModelTakes } from './shared/agyEfforts'
+import { AGY_MODEL_IDS_START_WITH, agyEffortsAModelTakes } from './shared/agyEfforts'
 import { AGY_INSTALLER_URL } from './shared/agyInstaller'
 import { agyInputBoxDraft, agyRefusedTheCommandLeftInItsBox } from './shared/inputBox'
 import { geminiPricing } from './shared/agyPrices'
@@ -81,8 +81,7 @@ export const agent = {
     { id: 'gemini-4-neon', label: 'Gemini 4 Neon', notOnEveryAccount: true },
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }
   ],
-  // AGY§21
-  brandWordStartingItsModelIds: 'gemini',
+  brandWordStartingItsModelIds: AGY_MODEL_IDS_START_WITH,
   // AGY§21
   modelsSomeAccountsNoLongerList: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'],
   // AGY§21

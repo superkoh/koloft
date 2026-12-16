@@ -5,7 +5,7 @@ import { basename } from '@shared/preview'
 import { BACKEND_LABEL, SESSION_BACKENDS, inWords, kindsOf } from '@shared/sessionBackend'
 import { INSTRUCTION_FILES, ofEachAgent } from '@core/agent/registry'
 import { ownPickOf, tiersOf } from '@shared/sessionPicks'
-import { modelLabel, shortModelName } from '@shared/modelNames'
+import { pickedModelLabel } from '@shared/modelNames'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@core/ownerInstructions'
 import {
@@ -47,12 +47,10 @@ const modelHint = (label: string): string => `Default = the model ${label} itsel
 const effortHint = (label: string): string =>
   `How hard ${label} thinks before it answers. Same as usual = what ${label} itself uses.`
 
-function fieldsOf(backend: BackendId, pick: OwnPick | undefined): PickFields {
-  return {
-    model: pick?.model ? shortModelName(backend, pick.model) : '',
-    effort: pick?.effort ?? ''
-  }
-}
+const fieldsOf = (pick: OwnPick | undefined): PickFields => ({
+  model: pick?.model ?? '',
+  effort: pick?.effort ?? ''
+})
 
 export function SessionDefaultsDialog({
   wsPath,
@@ -85,7 +83,7 @@ export function SessionDefaultsDialog({
       (r) => {
         if (!live) return
         if (!r.ok) return setError(r.error)
-        setPicks(ofEachAgent((b) => fieldsOf(b, r.defaults.picks[b])))
+        setPicks(ofEachAgent((b) => fieldsOf(r.defaults.picks[b])))
         const text = textInUse(r.defaults.instructions)
         setRules(r.defaults.rules ?? '')
         setInstructions(text)
@@ -134,7 +132,7 @@ export function SessionDefaultsDialog({
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {
       if (!pick) return []
-      const name = pick.model && modelLabel(pick.model)
+      const name = pick.model && pickedModelLabel(b, pick.model)
       return [
         [BACKEND_LABEL[b], name, pick.effort && effortLabel(pick.effort)]
           .filter(Boolean)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { accountModels } from '../../src/main/accountModels'
 import type { ListedModel } from '../../src/shared/modelNames'
+import { resolveOwnPick } from '../../src/shared/sessionPicks'
 import type { AccountMeta, BackendId, CronEffort } from '../../src/shared/types'
 import { meta } from './helpers/accounts'
 
@@ -11,6 +12,7 @@ function owner(
   lists: Record<string, ListedModel[] | undefined | 'fails'>
 ) {
   const asked: string[] = []
+  let now = 0
   const models = accountModels({
     accounts: () => accounts,
     read: async (backend: BackendId, account: string) => {
@@ -19,10 +21,17 @@ function owner(
       if (list === 'fails') throw new Error('app-server gone')
       return list
     },
-    now: () => 0
+    now: () => now
   })
-  return { models, asked, lists, accounts }
+  const later = (ms: number): void => {
+    now += ms
+  }
+  return { models, asked, lists, accounts, later }
 }
+
+const SECOND_MS = 1000
+const MINUTE_MS = 60 * SECOND_MS
+const HOUR_MS = 60 * MINUTE_MS
 
 const labels = (choices: Awaited<ReturnType<ReturnType<typeof accountModels>['choices']>>) =>
   'models' in choices ? choices.models.map((m) => m.label).sort() : choices
@@ -112,5 +121,69 @@ describe('the models a picker offers for an agent that lists them', () => {
     o.lists.work = [listed('gpt-6.1-sol', 'low')]
     expect(labels(await o.models.choices('codex', true))).toEqual(['Sol'])
     expect(o.asked).toEqual(['codex work', 'codex work'])
+  })
+
+  it('are read once for pickers opened within a minute, and read again in the background by a picker opened over a minute after', async () => {
+    const o = owner([meta({ name: 'work', kind: 'codex-home' })], {
+      work: [listed('gpt-6.1-sol', 'low')]
+    })
+    await o.models.choices('codex', true)
+    o.later(30 * SECOND_MS)
+    await o.models.choices('codex', true)
+    expect(o.asked).toEqual(['codex work'])
+    o.lists.work = [listed('gpt-6.1-sol', 'low'), listed('gpt-6-luna', 'low')]
+    o.later(MINUTE_MS)
+    expect(labels(await o.models.choices('codex', false))).toEqual(['Sol'])
+    expect(labels(await o.models.choices('codex', true))).toEqual(['Luna', 'Sol'])
+    expect(o.asked).toEqual(['codex work', 'codex work'])
+  })
+
+  it('give Codex’s codex-max and codex models a button each', async () => {
+    const o = owner([meta({ name: 'work', kind: 'codex-home' })], {
+      work: [listed('gpt-5.1-codex-max', 'low'), listed('gpt-5.3-codex', 'low')]
+    })
+    expect(labels(await o.models.choices('codex', true))).toEqual(['Codex', 'Codex Max'])
+  })
+})
+
+describe('the models a session start goes by', () => {
+  it('are every model of every account on and signed in, so a short name only one of them lists starts on that account’s newest model of it', async () => {
+    const o = owner(
+      [
+        meta({ name: 'a', kind: 'agy-home' }),
+        meta({ name: 'b', kind: 'agy-home' }),
+        meta({ name: 'off', kind: 'agy-home', enabled: false })
+      ],
+      {
+        a: [listed('gemini-4-neon', 'low'), listed('claude-opus-5-5', 'low', 'high')],
+        b: [listed('gemini-4-neon', 'low'), listed('gemini-4-hydrogen', 'low')],
+        off: [listed('claude-opus-9', 'low')]
+      }
+    )
+    const listedOnAll = await o.models.ofEveryAccount('agy')
+    expect(o.asked.sort()).toEqual(['agy a', 'agy b'])
+    expect(resolveOwnPick('agy', { model: 'claude-opus', effort: 'high' }, listedOnAll)).toEqual({
+      pick: { model: 'claude-opus-5-5', effort: 'high' }
+    })
+    expect(o.models.lastReadOfEveryAccount('agy')?.map((m) => m.id)).toContain('claude-opus-5-5')
+  })
+
+  it('are the lists read within the last hour, a picker’s read included, and read again after that', async () => {
+    const o = owner([meta({ name: 'work', kind: 'codex-home' })], {
+      work: [listed('gpt-6.1-sol', 'low')]
+    })
+    await o.models.choices('codex', true)
+    o.later(30 * MINUTE_MS)
+    await o.models.ofEveryAccount('codex')
+    expect(o.asked).toEqual(['codex work'])
+    o.later(HOUR_MS)
+    await o.models.ofEveryAccount('codex')
+    expect(o.asked).toEqual(['codex work', 'codex work'])
+  })
+
+  it('are nothing while no account is on and signed in', async () => {
+    const o = owner([meta({ name: 'off', kind: 'codex-home', enabled: false })], {})
+    expect(await o.models.ofEveryAccount('codex')).toBeUndefined()
+    expect(o.models.lastReadOfEveryAccount('codex')).toBeUndefined()
   })
 })

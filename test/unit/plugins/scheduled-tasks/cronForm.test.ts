@@ -231,6 +231,18 @@ describe('validate messages (§7.5)', () => {
     expect(effortOf(good({ backend: 'agy', model: 'neon', effort: 'xhigh' }))).toBe('xhigh')
   })
 
+  it('keeps any thinking level for an Antigravity model Koloft has no levels for, drops one a model it knows does not take, and offers low and high only while no model is picked', () => {
+    const agy = (model: string, effort: JobFields['effort']) =>
+      effortOf(good({ backend: 'agy', model, effort }))
+    expect(agy('gpt-oss-120b', 'max')).toBe('max')
+    expect(agy('gemini-5-xenon', 'medium')).toBe('medium')
+    expect(agy('pro', 'medium')).toBe('')
+    expect(agy('gemini-3.1-pro', 'medium')).toBe('')
+    expect(agy('claude-opus', 'xhigh')).toBe('')
+    expect(agy('', 'medium')).toBe('')
+    expect(agy('', 'high')).toBe('high')
+  })
+
   it('keeps the lines of a task that spans several', () => {
     const r = validate(good({ task: 'first line\nsecond line' }))
     expect(r.ok).toBe(true)

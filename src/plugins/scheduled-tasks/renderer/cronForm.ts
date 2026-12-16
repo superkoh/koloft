@@ -13,7 +13,6 @@ import { CRON_SAVE_MESSAGES as M } from '@shared/cronMessages'
 import { hasWordChar, NEW_JOB_PERMISSION } from '@shared/cronNames'
 import { nextDue } from '@shared/cronHistory'
 import { takenEffort } from '@shared/cronModels'
-import { shortModelName } from '@shared/modelNames'
 import { localDayKey } from '@shared/usageFormat'
 import {
   describeWhen,
@@ -92,10 +91,6 @@ export function scheduleToFields(
 
 export function effortOf(f: JobFields): JobFields['effort'] {
   return takenEffort(f.backend, f.model || undefined, f.effort || undefined) ?? ''
-}
-
-export function toModelField(backend: BackendId, model: string | undefined): string {
-  return model ? shortModelName(backend, model) : ''
 }
 
 export type ValidateResult =
