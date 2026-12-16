@@ -300,7 +300,12 @@ interface AgyRun extends StoredRun {
   log: LineTail
   title?: AgyTitleState
   givenTitle?: string
-  titleChase?: { id: string; readsLeft: number; timer?: ReturnType<typeof setTimeout> }
+  titleChase?: {
+    id: string
+    readsLeft: number
+    slowReadsLeft: number
+    timer?: ReturnType<typeof setTimeout>
+  }
   workingTitleChasedFor?: string
   leftForTheResumePicker?: boolean
   readingAsk?: Promise<void>
@@ -397,6 +402,8 @@ const CONTEXT_SUMMARY = 'context_summary'
 // AGY§8
 const LISTED_TITLE_AFTER_PROMPT_MS = 1000
 const LISTED_TITLE_REREADS_AFTER_A_TURN = 10
+const A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AGAIN_EVERY_MS = 30_000
+const A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_TURN = 20
 // AGY§16
 const A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS = 30_000
 const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
@@ -3185,6 +3192,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (existing) {
       if (delayFirst) return
       existing.readsLeft = LISTED_TITLE_REREADS_AFTER_A_TURN
+      existing.slowReadsLeft =
+        A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_TURN
       if (!existing.timer) return
       clearTimeout(existing.timer)
       existing.timer = undefined
@@ -3193,7 +3202,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     const chase: NonNullable<AgyRun['titleChase']> = {
       id,
-      readsLeft: LISTED_TITLE_REREADS_AFTER_A_TURN
+      readsLeft: LISTED_TITLE_REREADS_AFTER_A_TURN,
+      slowReadsLeft: A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_TURN
     }
     run.titleChase = chase
     if (delayFirst) this.takeListedTitleSoon(run, id, chase)
@@ -3213,9 +3223,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (run.titleChase !== chase) return
     chase.timer = undefined
     const given = run.givenTitle
-    const listed = run.remote
-      ? this.readRemoteTitle(run.remote.host, id)
-      : readAgyConversationTitle(this.gemini, id)
+    const machineOutOfReach = !!run.remote && !this.deps.remote.connected(run.remote.host)
+    const listed = !run.remote
+      ? readAgyConversationTitle(this.gemini, id)
+      : machineOutOfReach
+        ? Promise.resolve(undefined)
+        : this.readRemoteTitle(run.remote.host, id)
     const name = await listed.catch(() => undefined)
     if (run.titleChase !== chase) return
     const current =
@@ -3224,6 +3237,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       !run.stopping &&
       run.info?.nativeSessionId === id
     if (current && !name && chase.readsLeft-- > 0) return this.takeListedTitleSoon(run, id, chase)
+    if (
+      current &&
+      !name &&
+      run.remote &&
+      run.info?.title === PLACEHOLDER_TITLES.agy &&
+      (machineOutOfReach || chase.slowReadsLeft-- > 0)
+    )
+      return this.takeListedTitleSoon(
+        run,
+        id,
+        chase,
+        A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AGAIN_EVERY_MS
+      )
     this.stopTitleChase(run)
     if (!current || !name || !run.info) return
     if (!given) {
@@ -3276,13 +3302,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private takeListedTitleSoon(
     run: AgyRun,
     id: string,
-    chase: NonNullable<AgyRun['titleChase']>
+    chase: NonNullable<AgyRun['titleChase']>,
+    afterMs = LISTED_TITLE_AFTER_PROMPT_MS
   ): void {
     if (run.titleChase !== chase) return
-    const timer = setTimeout(
-      () => void this.takeListedTitle(run, id, chase),
-      LISTED_TITLE_AFTER_PROMPT_MS
-    )
+    const timer = setTimeout(() => void this.takeListedTitle(run, id, chase), afterMs)
     timer.unref?.()
     chase.timer = timer
   }

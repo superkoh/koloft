@@ -42,6 +42,7 @@ import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/main/codexMinimu
 import { portOffset } from '@shared/worktreeName'
 import { keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
+import { PLACEHOLDER_TITLES } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { passOf } from '../../../../src/main/tabPass'
 import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
@@ -535,6 +536,53 @@ describe('CodexSessions', () => {
     expect(
       Object.fromEntries(startedAgain.rows(remoteRepo).map((r) => [r.nativeSessionId, r.title]))
     ).toEqual({ [A]: 'Fix the login', [B]: 'Renamed meanwhile' })
+  })
+
+  it("a machine's first heartbeat answer after Koloft starts lists that machine when a session remembered there still has the default name, so it takes the name the machine has for it", async () => {
+    deps.machine = fakeMachine()
+    const remoteRepo = keyedOn('box', '/srv/repo')!
+    sessions.store.upsertMember({
+      id: A,
+      key: codexSessionKey(A, 'box'),
+      workspacePath: remoteRepo,
+      cwd: remoteRepo,
+      title: PLACEHOLDER_TITLES.codex,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    mocks.request.mockImplementation(async (_method, params) => ({
+      data: params.archived ? [] : [{ id: A, cwd: '/srv/repo', name: 'Fix the login' }]
+    }))
+    await expect(sessions.relistMachine('box', true)).resolves.toBe(true)
+    expect(sessions.rows(remoteRepo).map((r) => r.title)).toEqual(['Fix the login'])
+  })
+
+  it("a machine's first heartbeat answer after Koloft starts does not list that machine when every session remembered there has its name, though one on another machine or on this Mac still has the default name", async () => {
+    let homeChecks = 0
+    deps.machine = fakeMachine({
+      run: (command) => {
+        if (command === HAS_CODEX_HOME_CMD) homeChecks++
+        return { code: 0 }
+      }
+    })
+    const remember = (id: string, machine: string | undefined, title: string): void => {
+      const workspace = machine ? keyedOn(machine, '/srv/repo')! : repo
+      sessions.store.upsertMember({
+        id,
+        key: codexSessionKey(id, machine),
+        workspacePath: workspace,
+        cwd: workspace,
+        title,
+        createdAt: 1,
+        updatedAt: 1
+      })
+    }
+    remember(A, 'box', 'Fix the login')
+    remember(B, 'other-box', PLACEHOLDER_TITLES.codex)
+    remember(randomUUID(), undefined, PLACEHOLDER_TITLES.codex)
+    await expect(sessions.relistMachine('box', true)).resolves.toBe(true)
+    expect(homeChecks).toBe(0)
+    expect(mocks.request).not.toHaveBeenCalled()
   })
 
   // CODEX§16
