@@ -17,13 +17,7 @@ export function ownPickModels(backend: BackendId): NamedModel[] {
 
 export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
   if (!isRecord(raw)) return undefined
-  const picksIn = isRecord(raw.picks) ? raw.picks : {}
-  const picks = Object.fromEntries(
-    SESSION_BACKENDS.flatMap((b) => {
-      const pick = cleanOwnPick(picksIn[b])
-      return pick ? [[b, pick]] : []
-    })
-  )
+  const picks = cleanPicks(raw.picks)
   const rules = typeof raw.rules === 'string' ? raw.rules.trim() : ''
   const instructions = cleanVersions(raw.instructions)
   const leavesOut = raw.leavesOutEveryWorkspace === true
@@ -37,7 +31,7 @@ export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
   }
 }
 
-export function sanitizeKoloftPicks(raw: unknown): Settings['koloftPicks'] {
+export function cleanPicks(raw: unknown): Partial<Record<BackendId, OwnPick>> {
   if (!isRecord(raw)) return {}
   return Object.fromEntries(
     SESSION_BACKENDS.flatMap((b) => {
@@ -50,7 +44,7 @@ export function sanitizeKoloftPicks(raw: unknown): Settings['koloftPicks'] {
 export const KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH: Settings['koloftPicks'] = Object.fromEntries(
   SESSION_BACKENDS.flatMap((b) => {
     const pick = agentManifest(b).pickEveryAccountRunsBelowItsCostlierOwnDefault
-    return pick ? [[b, { ...pick }]] : []
+    return pick ? [[b, pick]] : []
   })
 )
 

@@ -10,7 +10,7 @@ import { assistOnMethodsThatAreOn, sanitizeAssist } from './assistPicks'
 import { backendIdOf, normalizeSessionMethods } from './sessionBackend'
 import {
   KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH,
-  sanitizeKoloftPicks,
+  cleanPicks,
   sanitizeSessionDefaults
 } from './sessionDefaults'
 import { stringsIn, textsIn } from './workbenchState'
@@ -93,7 +93,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
   merged.koloftPicks =
     'koloftPicks' in doc || Object.keys(doc).length === 0
-      ? sanitizeKoloftPicks(doc.koloftPicks)
+      ? cleanPicks(doc.koloftPicks)
       : KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)
   merged.workbenchWidth = sanitizeWorkbenchWidth(

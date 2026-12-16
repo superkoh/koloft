@@ -4807,6 +4807,7 @@ function butlerTarget(ref: string): Target | undefined {
 
 async function cronPick(req: LaunchRequest): Promise<OwnPickResolved> {
   const job = { model: req.model, effort: req.effort }
+  if (job.model && job.effort) return ownPick(req.backend, job)
   const asked = pickByLayers([
     job,
     (await defaultsOfProjects.of(req.cwd))?.picks[req.backend],
