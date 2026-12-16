@@ -1699,13 +1699,15 @@ throwaway `HOME` and `CODEX_HOME` per run with the copied ChatGPT login or a sta
 Responses server, the folder trusted; one run per cell, four real turns): measured the
 same on both builds: sections 8, 14, 18, 23, 25, 36, 37 and 42 (see each). Changed:
 section 21 (a new TUI chat has no goal tools and `/goal` now means persistent mode) and
-section 34 (after 120 s without a server the TUI shows a "Try again / Exit" menu). Issue #3333 still reproduces in a real TUI turn
-(the question came as an `agentMessage` with `delivery: "async"` and `questions`, then a
-`sleep`; no `item/tool/requestUserInput`, and OSC 7501 never said `blocked`), and #3334
-too (`- koloft: (file: …)` with a skill under `CODEX_HOME/skills` on both builds;
+section 34 (after 120 s without a server the TUI shows a "Try again / Exit" menu).
+Issue #3333 still reproduces in a real TUI turn (the question came as an `agentMessage`
+with `delivery: "async"` and `questions`, then a `sleep`; no
+`item/tool/requestUserInput`, and OSC 7501 never said `blocked`), and #3334 too (`-
+koloft: (file: …)` on both builds). With the skill under `CODEX_HOME/skills`, not given
+by `skills/extraRoots/set` as in the 0.177.1 entry of §17,
 `-c features.omit_skill_descriptions=false` on the app-server alone did not bring the
-description back on either build, and on both the app-server and the TUI line it did on
-0.178.0). Remote (§16): in a node:22-bookworm-slim arm64 container both builds,
+description back on either build; on both the app-server and the TUI line it did on
+0.178.0 (that case was not run on 0.177.4). Remote (§16): in a node:22-bookworm-slim arm64 container both builds,
 installed by npm, printed their version, answered `initialize` and `thread/start` the same
 over `--stdio` signed out, and failed `codex sandbox -- echo` with the same bubblewrap
 namespace error, so the sandbox helper changes (openai/codex#66675, #66943) were not
@@ -3970,6 +3972,8 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   - The `koloft` skill given by `skills/extraRoots/set` read `- koloft: (file:
     r1/koloft/SKILL.md)` on both builds for `gpt-6.3-astra`, `gpt-6.2-sol` and `gpt-5`,
     and in a real `gpt-6.3-astra` turn on each build (issue #3334 still reproduces).
+    With the skill under `CODEX_HOME/skills` instead, the key on the app-server alone
+    did not bring the description back; on the TUI line too it did (§7, 0.178.0).
   - A trusted folder with an `AGENTS.md`, `-c developer_instructions=…`, and trusted
     SessionStart and UserPromptSubmit hooks that each printed an `additionalContext`. In
     the first request, 0.177.4 put developer instructions, AGENTS.md, the SessionStart
@@ -4276,7 +4280,12 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
   either build. The second connection then got only the rest as a delta and the same
   `turn/completed` (same keys, 581 bytes). The `userMessage` carried the `clientId` on
   both, so the relay still finds which prompts arrived (§16). The `ThreadItem` variants
-  above are unchanged on 0.178.0 (`ItemCompletedNotification.json` identical).
+  above are unchanged on 0.178.0 (`ItemCompletedNotification.json` identical). A
+  reconnect resumes a thread Koloft already watches, and Koloft reads only the
+  `clientId` from it. Binding by a resume to a running thread it was not watching, Koloft
+  reads the reply's turns as history and closes the running one: from 0.178.0 the reply
+  so far would stand as that turn's reply, and the rest come as a turn of its own, as
+  the whole reply already did on 0.177.4 (read from the code, not seen in a tab).
   `turn/steer` (openai/codex#67261) moved neither build's `thread/list` order or
   `updatedAt`; that list is not sorted by `updatedAt` on either build.
 
