@@ -375,14 +375,15 @@ describe('koloft cron: changing tasks', () => {
     expect((await c.run('show', 'Nightly', 'tests')).text).toMatch(/^2\. Nightly tests\nId: j2/)
   })
 
-  it('run refused for want of an account answers with the reason the account check gave', async () => {
+  it.each([
+    ['for want of an account', 'no-account', 'the reason the account check gave'],
+    ['because no account has its model', 'model', 'No Codex account has Luna (set in: this task)']
+  ] as const)('run refused %s answers with the real reason', async (_case, reason, why) => {
     const c = cron([job()])
-    const why = 'the reason the account check gave'
-    vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: false, reason: 'no-account', why })
-    expect(await c.run('run', '1')).toMatchObject({
-      exit: 1,
-      text: `koloft cron: nightly did not start: ${why}`
-    })
+    vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: false, reason, why })
+    const reply = await c.run('run', '1')
+    expect(reply).toMatchObject({ exit: 1, text: `koloft cron: nightly did not start: ${why}` })
+    expect(reply.text).not.toContain('exited before it started')
   })
 
   it('a bad command line exits with the usage code', async () => {

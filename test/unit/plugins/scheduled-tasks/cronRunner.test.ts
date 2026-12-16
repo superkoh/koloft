@@ -3441,11 +3441,11 @@ describe('CronRunner — a run whose model no account can run', () => {
     expect(h.highNotices).toHaveLength(1)
   })
 
-  it('shows a run started by hand as a notice that opens the setting, not as a toast, and posts no card', async () => {
+  it('shows a run started by hand as a notice that opens the setting, not as a toast, posts no card, and gives the caller the real reason', async () => {
     const refused = LAYERS[1]
     const h = makeHarness([makeJob({ backend: 'codex' })], { launch: refusedBy(refused) })
 
-    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'failed' })
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
     expect(h.jobs[0].history[0]).toEqual({
       dueAt: T0,
       state: 'failed',

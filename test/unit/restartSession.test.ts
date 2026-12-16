@@ -974,6 +974,52 @@ describe('restartActiveSession: a kept tab whose agent died with no conversation
     expect(tab.sessionId).toBeUndefined()
   })
 
+  it('shows the notice with its way back to the setting, not a plain refusal toast, when no account has the model its launch now runs on', async () => {
+    const notice = {
+      text: 'No Codex account has Sol (set in: Koloft settings)',
+      opens: { at: 'koloft' as const, backend: 'codex' as const }
+    }
+    const api = (globalThis as unknown as { window: { api: { terminal: object } } }).window.api
+    api.terminal = {
+      ...api.terminal,
+      create: () => Promise.resolve({ ok: false, code: 'model', notice })
+    }
+    useStore.setState({ notice: null })
+    const launch = { kind: 'codex' as const, cwd: '/w' }
+    const s = useStore.getState()
+    s.addTab({ id: 'kept3', kind: 'codex', title: 'Codex', cwd: '/w', alive: true, launch })
+    useStore.setState({
+      tabs: useStore.getState().tabs.map((t) => ({
+        ...t,
+        alive: false,
+        ended: {
+          note: 'exited (code 1)',
+          wsPath: '/w',
+          row: {
+            id: 'kept3',
+            title: 'Codex',
+            worktree: 'main',
+            cwd: '/w',
+            running: false,
+            invalidCwd: false,
+            mtime: 0,
+            backendId: 'codex' as const,
+            host: 'local' as const
+          }
+        }
+      }))
+    })
+    transcriptOnDisk = false
+
+    s.restartActiveSession()
+    await settle()
+    await settle()
+
+    expect(useStore.getState().notice).toEqual(notice)
+    expect(useStore.getState().toast).toBeNull()
+    expect(useStore.getState().tabs.map((t) => t.id)).toEqual(['kept3'])
+  })
+
   it('is not closed as live elsewhere while ⇧⌘R resumes it, even when the new pty binds the session before the resume answers', async () => {
     const row = {
       id: 'sid-KEPT',

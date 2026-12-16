@@ -193,5 +193,16 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
         onAccounts: { a: 'gpt-6.1-sol' }
       })
     })
+
+    it('starts a full id with no family word, which names one version, as it is', () => {
+      expect(checkModel('codex', { model: 'gpt-5.5', effort: 'high' }, [unread('a')])).toEqual({
+        ok: true,
+        pick: { model: 'gpt-5.5', effort: 'high' },
+        onAccounts: { a: 'gpt-5.5' }
+      })
+      expect(
+        checkModel('codex', { model: 'gpt-5.5' }, [on('a', model('gpt-6-luna')), unread('b')])
+      ).toEqual({ ok: true, pick: { model: 'gpt-5.5' }, onAccounts: { b: 'gpt-5.5' } })
+    })
   })
 })

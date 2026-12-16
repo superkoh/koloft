@@ -252,7 +252,35 @@ describe('the model list of each account a start checks its model against', () =
       { account: 'work', listed: good },
       { account: 'home', listed: undefined }
     ])
-    expect(o.asked).toEqual(['codex home'])
+    expect(o.asked).toContain('codex home')
+  })
+
+  it('is, for an Assist job, read again in the background for every account, at most once a minute, so a later job goes by a list that changed', async () => {
+    const before = [listed('gpt-6.1-sol', 'low')]
+    const after = [listed('gpt-6.3-sol', 'low'), listed('gpt-6-luna', 'low')]
+    const homeList = [listed('gpt-6.1-sol', 'low')]
+    const o = owner(
+      [meta({ name: 'work', kind: 'codex-home' }), meta({ name: 'home', kind: 'codex-home' })],
+      { work: before, home: homeList }
+    )
+    await o.models.ofEachAccount('codex', false)
+    o.lists.work = after
+    o.lists.home = 'hangs'
+    o.later(MINUTE_MS)
+    o.asked.length = 0
+
+    expect(await o.models.ofEachAccount('codex', true)).toEqual([
+      { account: 'work', listed: before },
+      { account: 'home', listed: homeList }
+    ])
+    expect(o.asked.sort()).toEqual(['codex home', 'codex work'])
+
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await o.models.ofEachAccount('codex', true)).toEqual([
+      { account: 'work', listed: after },
+      { account: 'home', listed: homeList }
+    ])
+    expect(o.asked.sort()).toEqual(['codex home', 'codex work'])
   })
 
   it('is waited for, even for an Assist job, while no account has a list yet', async () => {
