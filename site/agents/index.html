@@ -203,16 +203,16 @@
             starts Claude, and so on), or the kind <code class="nowrap">--backend</code> picks, on
             the model and effort the agent picks for the task with
             <code class="nowrap">--model</code> and <code class="nowrap">--effort</code> (by
-            Koloft's own pick for a very simple, normal or very hard task, unless your
-            <a href="../sessions/#instructions">instructions</a> or the project's name another; a
-            task the agent is unsure about counts as normal, and Koloft's own pick never names the
-            agent's strongest model, such as Claude's <code>fable</code>); in its own git worktree
-            with <code class="nowrap">-w</code>; a worktree name already in use gets
-            <code class="nowrap">-2</code> after it. Before your butler (see below) starts one in a
-            project's folder, it reads that folder's instructions, and the ones for every workspace
-            unless the folder leaves them out, and starts it on the model or effort they name. When
-            it starts one in a folder git tracks and leaves out <code class="nowrap">-w</code>,
-            Koloft still makes a worktree (see
+            Koloft's own pick for a very simple, normal or very hard task, unless you (in a message
+            or in your <a href="../sessions/#instructions">instructions</a>) or the project's
+            instructions name another; a task the agent is unsure about counts as normal, and
+            Koloft's own pick never names the agent's strongest model, such as Claude's
+            <code>fable</code>); in its own git worktree with <code class="nowrap">-w</code>; a
+            worktree name already in use gets <code class="nowrap">-2</code> after it. Before your
+            butler (see below) starts one in a project's folder, it is told to read that folder's
+            instructions, and the ones for every workspace unless the folder leaves them out, and to
+            start it on the model or effort they name. When it starts one in a folder git tracks and
+            leaves out <code class="nowrap">-w</code>, Koloft still makes a worktree (see
             <a href="../sessions/#worktrees">worktree sessions</a> for how it is named). The new
             session's row hangs under the session that started it (see
             <a href="../sessions/#session-tree">sessions an agent starts</a>). A session it starts

@@ -170,18 +170,18 @@
             <code>No Codex account is on and signed in — Settings ▸ Accounts.</code>
           </li>
           <li>
-            For Codex and Antigravity, the account a session runs on may not have the model you
-            picked. Then the session starts on the next model down (or on the agent's own model), at
-            the highest thinking level that model takes up to the one you picked (or with none), and
-            a short note says so, such as
+            For Codex and Antigravity, Koloft checks the model you picked against the models of all
+            your accounts of that agent that are on and signed in. When none of them has it, the
+            session starts on the next model down (or on the agent's own model), at the highest
+            thinking level that model takes up to the one you picked (or with none), and a short
+            note says so, such as
             <code>This account has no carbon model, so it runs on gemini-4-neon.</code> An
             Antigravity session set to Carbon or Neon also starts on another model when Koloft
-            cannot read which models the account has. A saved older Antigravity model
+            cannot read which models your accounts have. A saved older Antigravity model
             (<code>gemini-4-argon</code>, <code>gemini-3.8-flash</code> or
-            <code>gemini-3.1-pro</code>) that the account no longer has runs on the newest Hydrogen
-            model the account has (today <code>gemini-4-hydrogen</code>), and when Koloft cannot
-            read which models the account has, on <code>gemini-4-hydrogen</code>. A short note says
-            so.
+            <code>gemini-3.1-pro</code>) that none of your accounts has any more runs on the newest
+            Hydrogen model they have (today <code>gemini-4-hydrogen</code>), and when Koloft cannot
+            read their lists, on <code>gemini-4-hydrogen</code>. A short note says so.
           </li>
           <li id="default-model">
             Settings ▸ Sessions ▸ <code>Default model</code> has one row for each agent that is on.
@@ -189,9 +189,11 @@
             job or you name another; the model and the thinking are each looked up on their own.
             Each row's button shows the pick, such as <code>Opus · High</code>, or
             <code>Claude's own</code> when nothing is set; click it for the same model and thinking
-            chips. It counts for the + button, <kbd>⌘N</kbd>, <kbd>⌘P</kbd>, scheduled jobs and
-            <a href="../accounts/#assist">your butler</a> left on <code>Default</code>, on your Mac
-            and in a remote folder, but not for a resume, a restart or a session an agent starts.
+            chips. It counts for the + button, <kbd>⌘N</kbd>, a session <kbd>⌘P</kbd> starts in a
+            folder, scheduled jobs and <a href="../accounts/#assist">your butler</a> left on
+            <code>Default</code>, on your Mac and in a remote folder, but not for a resume, a
+            restart, a helper of your butler that <kbd>⌘P</kbd> hands your words to, or a session an
+            agent starts.
           </li>
           <li id="instructions">
             Last in the <code>Session defaults…</code> box is <code>Instructions</code>: write what
@@ -529,11 +531,12 @@
             <code
               >Sessions ask you what’s next after each turn — click to stop (open sessions stop
               fully once restarted)</code
-            >. While it is off, Koloft sends none of the notes below, and a session that starts or
-            resumes is not told to ask. A session that was already open keeps what it was told until
-            it restarts, so it may still ask. A session another session started still reports back
-            to it, and a scheduled run that cannot close is still told to ask you what holds it
-            open. This works the same for every agent, on your Mac and in a remote folder.
+            >. While it is off, Koloft no longer sends the note that tells a session to ask you
+            what’s next, and a session that starts or resumes is not told to ask. A session that was
+            already open keeps what it was told until it restarts, so it may still ask. Two notes
+            still go out: a session another session started is still told to report back to it, and
+            a scheduled run that cannot close is still told to ask you what holds it open. This
+            works the same for every agent, on your Mac and in a remote folder.
           </li>
           <li>
             When a turn ends and the session asks nothing, Koloft sends it a short note five seconds
