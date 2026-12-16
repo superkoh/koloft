@@ -7,6 +7,7 @@ import { seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import { startIn } from './helpers/instructions'
 import {
   centerTerm,
+  newSessionInWith,
   runIn,
   startSessionIn,
   terminalText,
@@ -18,6 +19,7 @@ import {
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   addRemoteWorkspace,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   launchWithRemote,
   machineHome,
@@ -102,6 +104,28 @@ const writeDialogs = (page: Page): Locator =>
 
 const tabIdOf = async (page: Page, wsName: string): Promise<string> =>
   (await wsRows(page, wsName).first().getAttribute('data-tab-id'))!
+
+const writeLineTo = (page: Page, tabId: string, line: string): Promise<void> =>
+  page.evaluate(([t, l]) => window.api.terminal.write(t, l + '\r'), [tabId, line])
+
+async function startRemoteAgyBesideALocalOne(page: Page): Promise<string> {
+  const remoteTabIds = (): Promise<string[]> =>
+    wsRows(page, REMOTE_WS_NAME).evaluateAll((rows) =>
+      rows.map((r) => r.getAttribute('data-tab-id') ?? '')
+    )
+  const known = await remoteTabIds()
+  await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+  let tab = ''
+  await expect
+    .poll(async () => (tab = (await remoteTabIds()).find((id) => !known.includes(id)) ?? ''))
+    .not.toBe('')
+  await expect
+    .poll(() => terminalText(page, tab), { timeout: STARTS_AND_ANSWERS_MS })
+    .toContain('Antigravity CLI')
+  await writeLineTo(page, tab, 'first words')
+  await itsFirstTurnHasEndedOnItsRow(page, tab)
+  return tab
+}
 
 function waitingRemoteShim(env: E2EEnv, marker: string): { pid: number; file: string } {
   const dir = path.join(machineHome(env), '.koloft', 'hook-sessions')
@@ -264,10 +288,10 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
     }
   })
 
-  test('works across Codex and Antigravity locally and over remote SSH, cancelling automatically when a remote caller disconnects', async ({
+  test('works across Codex and Antigravity locally, and for Claude Code, Codex and Antigravity over remote SSH, each cancelling automatically when its remote caller disconnects', async ({
     env
   }) => {
-    test.setTimeout(360_000)
+    test.setTimeout(480_000)
     seedSettings(env, { hintsOff: true, skipPermissions: true })
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
     trustInAgy(env, env.workspaces.a)
@@ -292,44 +316,53 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       }
 
       await addRemoteWorkspace(page, env)
-      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
-      const remoteTab = await tabIdOf(page, REMOTE_WS_NAME)
-      const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
-        page.locator(`[data-tab-id="${remoteTab}"]`)
-      )
-      await runIn(
-        page,
-        centerTerm(page),
-        '/koloft test-connector send remote@partner.test -- Remote hello'
-      )
-      const remoteDlg = writeDialogs(page).first()
-      await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
-      await expect(remoteRow).toHaveClass(/\bst-approval\b/)
-      await remoteDlg.getByRole('button', { name: 'Allow' }).click()
-      await expect(writeDialogs(page)).toHaveCount(0)
-      await expect
-        .poll(() => sentRecords(logFile).some((r) => r.target === 'remote@partner.test'))
-        .toBe(true)
+      for (const backend of ['claude', 'codex', 'agy'] as const) {
+        const remoteTab =
+          backend === 'agy'
+            ? await startRemoteAgyBesideALocalOne(page)
+            : await startIn(page, REMOTE_WS_NAME, backend)
+        const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
+          page.locator(`[data-tab-id="${remoteTab}"]`)
+        )
+        await expect(remoteRow).toHaveClass(/\bst-waiting\b/, { timeout: STARTS_AND_ANSWERS_MS })
+        const typeInRemoteTab = (line: string): Promise<void> => writeLineTo(page, remoteTab, line)
 
-      const countBeforeDisconnect = sentRecords(logFile).length
-      const callerChecksBefore = sshCommands(env, 'end').filter((c) =>
-        c.includes('ps -o args=')
-      ).length
-      await runIn(
-        page,
-        centerTerm(page),
-        '/koloft test-connector send dropped@partner.test -- Never send this'
-      )
-      await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
-      const shim = waitingRemoteShim(env, 'dropped@partner.test')
-      await expect
-        .poll(() => sshCommands(env, 'end').filter((c) => c.includes('ps -o args=')).length)
-        .toBeGreaterThan(callerChecksBefore)
+        await typeInRemoteTab(
+          `/koloft test-connector send remote-${backend}@partner.test -- Remote hello`
+        )
+        const remoteDlg = writeDialogs(page).first()
+        await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+        await expect(remoteRow).toHaveClass(/\bst-approval\b/)
+        await remoteDlg.getByRole('button', { name: 'Allow' }).click()
+        await expect(writeDialogs(page)).toHaveCount(0)
+        await expect
+          .poll(() =>
+            sentRecords(logFile).some((r) => r.target === `remote-${backend}@partner.test`)
+          )
+          .toBe(true)
+        await expect
+          .poll(() => terminalText(page, remoteTab))
+          .toContain(`Sent to remote-${backend}@partner.test`)
 
-      stopRemoteShim(env, shim.pid, 'SIGTERM')
-      await expect(writeDialogs(page)).toHaveCount(0, { timeout: ASK_APPEARS_MS })
-      await expect(remoteRow).not.toHaveClass(/\bst-approval\b/)
-      expect(sentRecords(logFile).length).toBe(countBeforeDisconnect)
+        const countBeforeDisconnect = sentRecords(logFile).length
+        const callerChecksBefore = sshCommands(env, 'end').filter((c) =>
+          c.includes('ps -o args=')
+        ).length
+        await typeInRemoteTab(
+          `/koloft test-connector send dropped-${backend}@partner.test -- Never send this`
+        )
+        await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+        await expect(remoteRow).toHaveClass(/\bst-approval\b/)
+        const shim = waitingRemoteShim(env, `dropped-${backend}@partner.test`)
+        await expect
+          .poll(() => sshCommands(env, 'end').filter((c) => c.includes('ps -o args=')).length)
+          .toBeGreaterThan(callerChecksBefore)
+
+        stopRemoteShim(env, shim.pid, 'SIGTERM')
+        await expect(writeDialogs(page)).toHaveCount(0, { timeout: ASK_APPEARS_MS })
+        await expect(remoteRow).not.toHaveClass(/\bst-approval\b/)
+        expect(sentRecords(logFile).length).toBe(countBeforeDisconnect)
+      }
     } finally {
       await quitAndClose(app)
     }
