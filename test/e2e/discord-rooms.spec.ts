@@ -19,7 +19,6 @@ import {
   waitBooted,
   waitConductorStarted,
   waitRemoteFakeClaudeStartupTurnsEnded,
-  picksFor,
   type AgentName
 } from './helpers/p1'
 import {
@@ -132,10 +131,7 @@ async function talkedToInItsRoom(
   workspace: string,
   onTheMachine?: (session: SessionInfo, messageId: string) => Promise<void>
 ): Promise<void> {
-  fake.say(
-    OWNER,
-    `/koloft session new ${picksFor(backend)} --workspace ${workspace} --backend ${backend} -- warm up`
-  )
+  fake.say(OWNER, `/koloft session new --workspace ${workspace} --backend ${backend} -- warm up`)
   const room = await theRoom(fake)
   expect(room.auto_archive_duration).toBe(ONE_DAY_MINUTES)
   await expect
@@ -552,7 +548,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         .poll(() => fake.threadMembers)
         .toContainEqual({ threadId: room.id, userId: OWNER.id })
 
-      fake.say(OWNER, `/koloft session new ${picksFor('claude')} --name Tidy -- sort it`)
+      fake.say(OWNER, '/koloft session new --name Tidy -- sort it')
       await expect
         .poll(
           async () =>
@@ -576,7 +572,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     env
   }) => {
     await withTheButler(env, async (page, fake) => {
-      fake.say(OWNER, `/koloft session new ${picksFor('claude')} --workspace ws-a -- warm up`)
+      fake.say(OWNER, '/koloft session new --workspace ws-a -- warm up')
       const room = await theRoom(fake)
       await sessionOf(page, 'claude')
       fake.say(OWNER, 'only for the butler')

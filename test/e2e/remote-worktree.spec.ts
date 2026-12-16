@@ -26,7 +26,6 @@ import {
   gitWorktreeAdd,
   INCLUDED_ENV,
   openWorktreeSession,
-  picksFor,
   resumedId,
   startSessionIn,
   terminalText,
@@ -294,11 +293,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
       try {
         const parentTab = await startRemoteTab(page, env, backend)
         expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new ${picksFor(backend)} -w kid --name kid -- hello`
-          )
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
           `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
@@ -369,11 +364,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
       try {
         const parentTab = await startRemoteTab(page, env, backend)
         expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new ${picksFor(backend)} -w kid --name kid -- hello`
-          )
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
           `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`

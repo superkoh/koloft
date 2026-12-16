@@ -9,20 +9,20 @@ div.modal.assist-modal [role="dialog" aria-label="Koloft Assist"]
       {display: flex; width: 100%; flex-direction: column; align-items: center; gap: 10px}
       div.quiet
         {display: block; color: rgb(144, 139, 132); font-size: 12.5px; line-height: 1.6}
-        "Every session in Koloft runs on an account you add here, never on the login this Mac already has. Add one, then pick the one that does Koloft’s small jobs, like naming a new session. That is ."
+        "Every session in Koloft runs on an account you add here, never on the login this Mac already has. Add one; Koloft also uses it for small jobs, like naming a new session. That is ."
         b
           {display: inline; color: rgb(189, 185, 178); font-weight: 650}
           "Koloft Assist"
       div.ob-choices
         {display: flex; width: 100%; gap: 8px}
-        button.choice.on
-          {display: flex; color: rgb(189, 185, 178); background-color: rgba(236, 150, 112, 0.18); flex-direction: column; flex-grow: 1; flex-basis: 0%; font-size: 13.3333px; text-align: left; border-width: 1px; border-style: solid; border-color: rgb(236, 150, 112); border-radius: 7px; padding: 10px 12px 10px 12px; gap: 4px}
+        button.choice
+          {display: flex; color: rgb(189, 185, 178); background-color: rgb(22, 22, 24); flex-direction: column; flex-grow: 1; flex-basis: 0%; font-size: 13.3333px; text-align: left; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.1); border-radius: 7px; padding: 10px 12px 10px 12px; gap: 4px}
           span.choice-t
             {display: block; color: rgb(243, 241, 238); font-size: 12.5px; font-weight: 650}
             "Claude"
           span.choice-d
             {display: block; color: rgb(144, 139, 132); font-size: 11.5px; line-height: 1.5}
-            "Signed in. Assist runs on it."
+            "Signed in."
         button.choice
           {display: flex; color: rgb(189, 185, 178); background-color: rgb(22, 22, 24); flex-direction: column; flex-grow: 1; flex-basis: 0%; font-size: 13.3333px; text-align: left; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.1); border-radius: 7px; padding: 10px 12px 10px 12px; gap: 4px}
           span.choice-t
@@ -41,7 +41,7 @@ div.modal.assist-modal [role="dialog" aria-label="Koloft Assist"]
             "No account yet. Click to sign in."
       div.quiet
         {display: block; color: rgb(144, 139, 132); font-size: 12.5px; line-height: 1.6}
-        "Each Assist job costs a little of that account’s plan or API balance: about a cent or less. Choose what each job runs on in Settings ▸ Assist. Have a Claude token? ."
+        "Each Assist job costs a little of that account’s plan or API balance: about a cent or less. Have a Claude token? ."
         button.ob-link
           {display: inline-block; color: rgb(236, 150, 112); text-align: center}
           "Paste it"

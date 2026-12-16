@@ -1,7 +1,7 @@
 import { useState, type JSX } from 'react'
 import { plugin as butler } from '@plugins/butler/plugin'
 import { butlerDoes } from '@plugins/butler/shared/names'
-import { butlerBackend, withButlerPick } from '@shared/assistPicks'
+import { butlerBackend, butlerPickOn, withButlerPick } from '@shared/assistPicks'
 import { pickedModelLabel } from '@shared/modelNames'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { PLUGINS_PANE_NAME } from '@shared/settingsPanes'
@@ -91,7 +91,7 @@ export function ButlerAssistRow({
     save({ ...(model && { model }), ...(kept && { effort: kept }) })
   }
 
-  const summary = butlerSummary(pick)
+  const summary = butlerSummary(own)
   const Chevron = open ? IconChevronUp : IconChevronDown
   const rowRef = usePickAgain(
     (asked) => asked.at === 'assist',
@@ -156,10 +156,10 @@ export function ButlerAssistRow({
 
 export function AssistSection(): JSX.Element {
   const name = useStore((s) => s.settings.butler.name)
-  const pick = useStore((s) => s.settings.assist.butler)
+  const own = useStore((s) => butlerPickOn(butlerBackend(assistInputs(s)), s.settings))
   const ownerReach = useOwnerReach()
   const go = useSettingsGo()
-  const summary = butlerSummary(pick)
+  const summary = butlerSummary(own)
 
   return (
     <>

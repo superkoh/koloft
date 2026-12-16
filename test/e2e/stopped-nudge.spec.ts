@@ -20,7 +20,6 @@ import {
   centerTerm,
   closeActiveTab,
   newSessionInWith,
-  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -750,7 +749,7 @@ test.describe(() => {
           await koloftInSession(
             page,
             starterTab,
-            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+            `session new --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
@@ -799,7 +798,7 @@ test.describe(() => {
           await koloftInSession(
             page,
             starterTab,
-            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+            `session new --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
@@ -852,7 +851,7 @@ test.describe(() => {
           await koloftInSession(
             page,
             starterTab,
-            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+            `session new --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
@@ -1708,13 +1707,9 @@ test.describe(() => {
         if (helperBindsLate)
           fs.writeFileSync(helperBindsLate, A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS)
 
-        expect(
-          await koloftInSession(
-            page,
-            tabId,
-            `session new ${picksFor('claude')} --backend claude -- help me`
-          )
-        ).toBe('0')
+        expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
+          '0'
+        )
         if (helperBindsLate) {
           await expect
             .poll(() => markAt(page, tabId), { timeout: 30_000 })
@@ -1770,13 +1765,9 @@ test.describe(() => {
         const report = `/run koloft session send ${starterSessionId} ${WHAT_A_HELPER_SENDS_BACK}`
         inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK, `/later ${report}`)
 
-        expect(
-          await koloftInSession(
-            page,
-            tabId,
-            `session new ${picksFor('claude')} --backend claude -- help me`
-          )
-        ).toBe('0')
+        expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
+          '0'
+        )
         const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!

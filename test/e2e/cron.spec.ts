@@ -44,7 +44,6 @@ import {
   menuItemTexts,
   openMenu,
   openWorktreeSession,
-  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -325,8 +324,10 @@ async function letTheRunGoOnOnceItIsBound(page: Page, env: E2EEnv, wsName: strin
   fs.writeFileSync(path.join(env.home, RUN_BOUND), '')
 }
 
-const START_A_KID =
-  'koloft session new --backend claude --model sonnet --effort low --name kid -- hello'
+const startAKidOn = (backend: BackendId): string =>
+  `koloft session new --backend ${backend} --name kid -- hello`
+
+const START_A_KID = startAKidOn('claude')
 
 async function createClosingJob(dlg: Locator, spec: JobSpec): Promise<void> {
   await dlg.locator('button.mini', { hasText: 'New job' }).click()
@@ -346,11 +347,7 @@ function kidsToStart(runBackend: BackendId): { backend: BackendId; titled: strin
 
 function startAKidOnlyInTheFirstRun(env: E2EEnv, backend: BackendId = 'claude'): string {
   const once = path.join(env.home, 'kid-started')
-  const startAKid =
-    backend === 'claude'
-      ? START_A_KID
-      : `koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
-  return `[ -f ${once} ] || { touch ${once}; ${onceTheRunIsBound(env, startAKid)}; }`
+  return `[ -f ${once} ] || { touch ${once}; ${onceTheRunIsBound(env, startAKidOn(backend))}; }`
 }
 
 const HELD_BY_THE_KID = 'done — 1 session it started is still open'

@@ -111,11 +111,7 @@ test.describe('The butler’s Instructions: written by the owner, placed last in
       await expect(butlerRow(page)).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const tabId = (await butlerRow(page).getAttribute('data-tab-id'))!
       await page.evaluate(
-        (id) =>
-          window.api.terminal.write(
-            id,
-            '/koloft session new --model sonnet --effort low -- look into the logs\r'
-          ),
+        (id) => window.api.terminal.write(id, '/koloft session new -- look into the logs\r'),
         tabId
       )
       const [, , helper] = await waitForAllCalls(env, 3, 60_000)

@@ -9,7 +9,7 @@ div.modal.assist-modal [role="dialog" aria-label="Koloft Assist"]
       {display: flex; width: 100%; flex-direction: column; align-items: center; gap: 10px}
       div.quiet
         {display: block; color: rgb(144, 139, 132); font-size: 12.5px; line-height: 1.6}
-        "Every session in Koloft runs on an account you add here, never on the login this Mac already has. Add one, then pick the one that does Koloft’s small jobs, like naming a new session. That is ."
+        "Every session in Koloft runs on an account you add here, never on the login this Mac already has. Add one; Koloft also uses it for small jobs, like naming a new session. That is ."
         b
           {display: inline; color: rgb(189, 185, 178); font-weight: 650}
           "Koloft Assist"
@@ -41,7 +41,7 @@ div.modal.assist-modal [role="dialog" aria-label="Koloft Assist"]
             "No account yet. Click to sign in."
       div.quiet
         {display: block; color: rgb(144, 139, 132); font-size: 12.5px; line-height: 1.6}
-        "Each Assist job costs a little of that account’s plan or API balance: about a cent or less. Choose what each job runs on in Settings ▸ Assist. Have a Claude token? ."
+        "Each Assist job costs a little of that account’s plan or API balance: about a cent or less. Have a Claude token? ."
         button.ob-link
           {display: inline-block; color: rgb(236, 150, 112); text-align: center}
           "Paste it"
