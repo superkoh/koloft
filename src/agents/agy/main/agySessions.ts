@@ -1048,7 +1048,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     ctx: StartContext,
     { binary, takesTokenFromEnv, pick, env }: AgyLaunch
   ): Promise<AgyRun> {
-    const { opts, cwd, workspace, resource, freshWorktree, rules } = ctx
+    const { opts, cwd, workspace, resource, freshWorktree } = ctx
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
     const firstLine = firstLineToType(opts, resumeId)
     const apiKey = await this.deps.apiKeyOf(pick.account)
@@ -1063,7 +1063,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
@@ -1114,8 +1114,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
         userZdotdir: undefined,
         open: (target) => this.deps.events(tabId, { type: 'open', target }),
-        agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
-        rules
+        agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
       }
     )
     const dir = tools.shim.shimDir
@@ -1206,7 +1205,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     { pick }: AgyLaunch,
     where: RemoteKey
   ): Promise<AgyRun> {
-    const { opts, cwd, workspace, resource, freshWorktree, rules } = ctx
+    const { opts, cwd, workspace, resource, freshWorktree } = ctx
     const { remote } = this.deps
     const machine = remote.machine(where.host)
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
@@ -1255,7 +1254,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
     const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, rules, ctx.opts.quietTurnEnds),
+      agentTools && this.deps.koloftPrompt(this.id, ctx.opts.quietTurnEnds),
       opts.role,
       ownerTextFor(ctx, false)
     ).join('\n\n')

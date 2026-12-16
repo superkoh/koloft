@@ -549,8 +549,7 @@ These are the slots, values, facts and agent flags in use today:
 | value | `lines-gained` | the butler's code; `butler-lines-gained` filled, or empty |
 | value | `lines` | the butler's code; the sentences its conversation does not have yet, from `fillsGained` over every slot the `butler` block names (today `owners-ai-itself-koloft`, `owners-ai-folder-koloft`, `owners-ai-koloft`) |
 | value | `the-question` | Sessions core; "it" or "this one" in `session-answered-by-keys` |
-| value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help`, the project's own rules first when it has some |
-| value | `project-rules` | the caller; the rules the owner wrote for the model and effort of sessions in a project |
+| value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help` |
 | value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest. Discord's `koloft discord setup` gives it too, once for each agent |
 | value | `session-name` | Sessions core's `koloft session new`; the name of the session it started |
 | value | `session-model-tiers` | Sessions core's `koloftPrompt`; the model and effort that agent uses for each kind of task |
