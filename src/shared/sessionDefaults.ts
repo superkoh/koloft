@@ -23,14 +23,11 @@ export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
       return pick ? [[b, pick]] : []
     })
   )
-  const rules = typeof raw.rules === 'string' ? raw.rules.trim() : ''
   const instructions = cleanVersions(raw.instructions)
   const leavesOut = raw.leavesOutEveryWorkspace === true
-  if (!rules && Object.keys(picks).length === 0 && !instructions.length && !leavesOut)
-    return undefined
+  if (Object.keys(picks).length === 0 && !instructions.length && !leavesOut) return undefined
   return {
     picks,
-    ...(rules && { rules }),
     ...(instructions.length && { instructions }),
     ...(leavesOut && { leavesOutEveryWorkspace: true as const })
   }

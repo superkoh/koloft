@@ -32,7 +32,6 @@ const PLAYWRIGHT_BIN = '/fixture/playwright-bin'
 const GIT_BIN = '/fixture/git-bin'
 const GH_WRAPPER = '/fixture/shim/gh'
 const USER_ZDOTDIR = '/fixture/users-zdotdir'
-const RULES = 'Docs: sonnet, low.'
 const TAB = 'tab-pinned'
 const ACCOUNT_TOKEN_IN_THE_FAKE_KEYCHAIN = 'secret-from-the-fake-keychain'
 const SHELL_GENERATED = new Set(['PWD', 'OLDPWD', 'SHLVL', '_'])
@@ -218,8 +217,7 @@ describe('the shim folder Koloft writes for each Codex or Antigravity tab on thi
         cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST[backend],
         userZdotdir: USER_ZDOTDIR,
         open: () => {},
-        agent: agentTools ? () => {} : undefined,
-        rules: RULES
+        agent: agentTools ? () => {} : undefined
       }
     )
     started.push(shim)
@@ -236,7 +234,7 @@ describe('the shim folder Koloft writes for each Codex or Antigravity tab on thi
 
   const GUIDE = {
     'koloft-guide.txt':
-      "Koloft's agent guide with the project rules: its text is pinned by agentGuide.test.ts"
+      "Koloft's agent guide: its text is pinned by promptText.test.ts as help/koloft-help"
   }
 
   it.each(['codex', 'agy'] as const)(
