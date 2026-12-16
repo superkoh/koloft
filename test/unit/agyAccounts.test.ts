@@ -875,10 +875,4 @@ describe('an Antigravity account', () => {
     accounts.cancelSignIn('agy-home', 'work')
     expect(touched).toEqual([])
   })
-
-  it('never has its strongest model swapped for a stand-in: Koloft sets no such rule for Antigravity', () => {
-    const touched: string[] = []
-    expect(accountsTouching(touched, signInFails()).standInForTheStrongestModel()).toBeNull()
-    expect(touched).toEqual([])
-  })
 })

@@ -828,14 +828,6 @@ describe('store: a start refused for its model shows a notice that stays, with a
     expect(butler).toMatchObject({ settingsOpen: true, settingsPane: 'plugin:butler' })
     expect(butler.pickAgain).toEqual({ at: 'assist', row: 'butler' })
 
-    expect(pickAgain({ at: 'assist', row: 'title' })).toMatchObject({
-      settingsOpen: true,
-      settingsPane: 'plugin:sessions',
-      pickAgain: { at: 'assist', row: 'title' }
-    })
-    expect(pickAgain({ at: 'assist', row: 'route' }).settingsPane).toBe('plugin:butler')
-    expect(pickAgain({ at: 'assist', row: 'docs' }).settingsPane).toBe('plugin:workbench')
-
     const task = { at: 'task', workspace: '/w/app', jobId: 'j1' } as const
     expect(pickAgain(task).pickAgain).toEqual(task)
 

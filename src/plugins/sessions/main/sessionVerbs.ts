@@ -1605,6 +1605,12 @@ export function sessionVerb(
       const place = newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
       if (!place.ok) return place.reply
       const { workspace, conductorTab, helper } = place
+      const notItsModel = anotherAgentsModel(backend, parsed.value.model)
+      if (notItsModel)
+        return refused(
+          `koloft session new: ${notItsModel}. Name one of ${BACKEND_LABEL[backend]}'s, or leave --model out.`,
+          EXIT_USAGE
+        )
       const picked = await pickedArgs(
         d,
         backend,

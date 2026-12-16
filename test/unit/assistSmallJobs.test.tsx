@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, cleanup } from '@testing-library/react'
-import { assistLaunchOn, sanitizeAssist } from '../../src/shared/assistPicks'
+import { ASSIST_JOBS, assistJobDefaults } from '../../src/core/assistJobs'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
-import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 
 function anyApi(): unknown {
   return new Proxy(function () {}, {
@@ -18,49 +17,38 @@ function anyApi(): unknown {
 ;(window as unknown as { api: unknown }).api = anyApi()
 
 const { AssistSection } = await import('../../src/renderer/src/components/settings/AssistSection')
-
-const SAVED_UNDER = ['title', 'handover', 'docs', 'route'] as const
+const { PluginPage } = await import('../../src/renderer/src/components/settings/PluginsPane')
 
 afterEach(cleanup)
 
-describe('Settings ▸ Assist small jobs', () => {
-  it('lists the same rows, in the same order, with the same words', () => {
+describe('Settings ▸ Assist', () => {
+  it('has no "Runs on" row and no small jobs to set, only the butler’s row', () => {
     const { container } = render(<AssistSection />)
-    const groups = [...container.querySelectorAll('.set-grp')]
-    const small = groups.find((g) => g.textContent === 'Small jobs')!
-    const rows: string[] = []
-    for (
-      let el = small.nextElementSibling;
-      el && !el.matches('.set-grp');
-      el = el.nextElementSibling
-    )
-      rows.push(
-        `${el.querySelector('.set-lab b')?.textContent} — ${el.querySelector('.set-lab small')?.textContent}`
-      )
-    expect(rows).toEqual([
-      'Name a new session — A short title for a session that an agent or your butler starts.',
-      'Translate a handover — The note a new session gets, in your language.',
-      'Pick the documents to show — Which files written in a turn are for you to read.',
-      'Route what you type in ⌘P — Finds the workspace, session or feature your words are for.'
+    expect([...container.querySelectorAll('.set-grp')].map((g) => g.textContent)).toEqual([
+      'Butler'
     ])
+    expect(container.querySelectorAll('.set-row')).toHaveLength(1)
+    expect(container.textContent).not.toContain('Runs on')
   })
 
-  it('keeps each job’s saved pick under the key it was saved under', () => {
-    const rows = Object.fromEntries(SAVED_UNDER.map((id) => [id, { backend: 'codex' }]))
-    expect(sanitizeAssist({ rows }).rows).toEqual(rows)
-  })
+  it.each(['sessions', 'workbench', 'butler'])(
+    'the %s plugin’s page has no small jobs to set',
+    (id) => {
+      const { container } = render(<PluginPage id={id} />)
+      expect(container.querySelector('.set-back')).not.toBeNull()
+      expect([...container.querySelectorAll('.set-grp')].map((g) => g.textContent)).not.toContain(
+        'Small jobs'
+      )
+    }
+  )
+})
 
-  it('drops the pick saved for the job that judged each turn, which is gone, and keeps the others', () => {
-    const kept = { title: { backend: 'codex' } }
-    expect(sanitizeAssist({ rows: { ...kept, turn: { backend: 'codex' } } }).rows).toEqual(kept)
-  })
-
-  it('runs each job, while it has no pick, with the model and thinking it ran with before', () => {
-    const inputs = { assist: {}, sessionMethods: DEFAULT_SETTINGS.sessionMethods, accounts: [] }
-    const table = SAVED_UNDER.map((id) => [
+describe('Assist small jobs', () => {
+  it('run on each agent’s own small model, the model and thinking they ran with before', () => {
+    const table = ASSIST_JOBS.map(({ id }) => [
       id,
       SESSION_BACKENDS.map((b) => {
-        const { model, effort } = assistLaunchOn(id, b, inputs)
+        const { model, effort } = assistJobDefaults(id, b)
         return `${b}: ${model ?? '-'} ${effort ?? '-'}`
       }).join(', ')
     ])

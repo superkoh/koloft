@@ -49,18 +49,11 @@ const { DefaultModelSection } =
   await import('../../src/renderer/src/components/settings/DefaultModelSection')
 const { SessionDefaultsDialog } =
   await import('../../src/renderer/src/components/SessionDefaultsDialog')
-const { AssistRow } = await import('../../src/renderer/src/components/settings/AssistSection')
+const { ButlerAssistRow } = await import('../../src/renderer/src/components/settings/AssistSection')
 const { useAssistSetup } = await import('../../src/renderer/src/useAssistSetup')
 
-function TitleJobRow(): JSX.Element {
-  return (
-    <AssistRow
-      row="title"
-      title="Name a new session"
-      does="A short title."
-      setup={useAssistSetup()}
-    />
-  )
+function ButlerRow(): JSX.Element {
+  return <ButlerAssistRow title="Alfred" does="Looks after things." setup={useAssistSetup()} />
 }
 
 const SAVED: Partial<Record<BackendId, OwnPick>> = {
@@ -217,47 +210,39 @@ describe('a saved model no account lists, and Pick again from the notice about i
   })
 })
 
-describe('an Assist small job’s row', () => {
-  const listedCodex = LISTED.codex
-  const titleRow = (): HTMLElement => screen.getByRole('button', { name: /^Name a new session: / })
+describe('the butler’s row', () => {
+  const butlerRow = (): HTMLElement => screen.getByRole('button', { name: /^Alfred: / })
+  const pickForTheButler = (butler: Settings['assist']['butler']): void =>
+    useStore.setState((s) => ({ pickAgain: null, settings: { ...s.settings, assist: { butler } } }))
   beforeEach(() => {
     Element.prototype.scrollIntoView = () => {}
-    useStore.setState((s) => ({
-      pickAgain: null,
-      settings: { ...s.settings, assist: { rows: { title: { backend: 'codex' } } } }
-    }))
-  })
-  afterEach(() => {
-    LISTED.codex = listedCodex
   })
 
-  it('is red, left on Default, while the model Koloft runs the job on is on no Codex account’s list', async () => {
-    LISTED.codex = {
-      models: [
-        { id: 'sol', label: 'Sol', efforts: ['low', 'high'] },
-        { id: 'astra', label: 'Astra', efforts: ['low', 'high'] }
-      ],
-      everyAccountListed: true
+  it('is red while the model picked for the butler is on no account’s list of its agent', async () => {
+    pickForTheButler({ backend: 'codex', model: 'gpt-6-astra' })
+    render(<ButlerRow />)
+    await waitFor(() => expect(butlerRow().classList.contains('danger')).toBe(true))
+  })
+
+  it('is not red while an account lists the butler’s model, nor while it is left on Default', async () => {
+    for (const butler of [{ backend: 'codex', model: 'sol' }, { backend: 'codex' }] as const) {
+      pickForTheButler(butler)
+      render(<ButlerRow />)
+      fireEvent.click(butlerRow())
+      await waitFor(() => expect(models()).toEqual(['Default', 'Sol', 'Luna']))
+      expect(butlerRow().classList.contains('danger')).toBe(false)
+      cleanup()
     }
-    render(<TitleJobRow />)
-    await waitFor(() => expect(titleRow().classList.contains('danger')).toBe(true))
-  })
-
-  it('is not red, left on Default, while an account lists the model Koloft runs the job on', async () => {
-    render(<TitleJobRow />)
-    fireEvent.click(titleRow())
-    await waitFor(() => expect(models()).toEqual(['Default', 'Sol', 'Luna']))
-    expect(titleRow().classList.contains('danger')).toBe(false)
   })
 
   it('opens when Pick again names it', async () => {
-    render(<TitleJobRow />)
-    act(() => useStore.getState().openModelSetting({ at: 'assist', row: 'title' }))
-    await waitFor(() => expect(titleRow().getAttribute('aria-expanded')).toBe('true'))
+    pickForTheButler({ backend: 'codex', model: 'gpt-6-astra' })
+    render(<ButlerRow />)
+    act(() => useStore.getState().openModelSetting({ at: 'assist', row: 'butler' }))
+    await waitFor(() => expect(butlerRow().getAttribute('aria-expanded')).toBe('true'))
     expect(useStore.getState().pickAgain).toBeNull()
   })
 })
-
 describe('a workspace’s Session defaults name Koloft’s default model by its short label', () => {
   it('Default = Settings ▸ Sessions ▸ Default model (now Sol) for a saved gpt-6.1-sol', async () => {
     render(<SessionDefaultsDialog wsPath="/ws/app" onClose={() => {}} />)

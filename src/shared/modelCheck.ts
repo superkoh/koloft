@@ -31,10 +31,10 @@ function onTheList(
   backend: BackendId,
   wanted: string,
   listed: readonly ListedModel[],
-  exactFirst: boolean
+  exactOnly: boolean
 ): ListedModel | undefined {
   const exact = listed.find((m) => m.id === wanted)
-  if (exactFirst && exact) return exact
+  if (exactOnly) return exact
   for (const name of new Set([wanted, withoutItsEffort(wanted)])) {
     const found = newestNamed(backend, shortModelName(backend, name), listed)
     if (found) return found
@@ -69,9 +69,10 @@ export function checkModel(
   if (!wanted) return asIs(undefined)
   if (!listsModels(backend)) return asIs(namedAsIs ? wanted : pickedModelName(backend, wanted))
   if (!lists.length) return asIs(wanted)
+  const exactOnly = namedAsIs && lists.some(({ listed }) => listed?.some((m) => m.id === wanted))
   const found = lists.map(({ account, listed }) => ({
     account,
-    model: listed?.length ? (onTheList(backend, wanted, listed, namedAsIs) ?? null) : undefined
+    model: listed?.length ? (onTheList(backend, wanted, listed, exactOnly) ?? null) : undefined
   }))
   const has = found.flatMap(({ account, model }) => (model ? [{ account, model }] : []))
   const label = modelLabel(pickedModelName(backend, withoutItsEffort(wanted)))

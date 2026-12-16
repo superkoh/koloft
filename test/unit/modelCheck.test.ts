@@ -22,10 +22,10 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
     })
   })
 
-  it('starts with no model named when none is asked', () => {
+  it('starts with no model named when none is asked, at the thinking asked, which the agent itself then judges', () => {
     expect(checkModel('agy', { effort: 'medium' }, [unread('work')])).toEqual({
       ok: true,
-      pick: {},
+      pick: { effort: 'medium' },
       onAccounts: {}
     })
   })
@@ -74,15 +74,75 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
     ).toMatchObject({ ok: true, pick: { model: 'gemini-4-argon', effort: 'low' } })
   })
 
-  it('drops a thinking level the model does not take and starts anyway', () => {
+  it('starts nothing at a thinking level the model of no account takes, never dropping it or taking another', () => {
     expect(
       checkModel('agy', { model: 'hydrogen', effort: 'medium' }, [
         on('google', model('gemini-4-hydrogen', ['low', 'high']))
       ])
-    ).toEqual({
-      ok: true,
-      pick: { model: 'gemini-4-hydrogen' },
-      onAccounts: { google: 'gemini-4-hydrogen' }
+    ).toEqual({ ok: false, why: 'no account takes the effort', label: 'Hydrogen' })
+  })
+
+  describe('a model named for this session', () => {
+    it('starts a full id an account lists as that very id, not the newest of its family', () => {
+      const lists = [on('work', model('gpt-6.1-sol'), model('gpt-6.3-sol'))]
+      expect(checkModel('codex', { model: 'gpt-6.1-sol' }, lists, true)).toEqual({
+        ok: true,
+        pick: { model: 'gpt-6.1-sol' },
+        onAccounts: { work: 'gpt-6.1-sol' }
+      })
+    })
+
+    it('starts a full id an account lists as that very id even when another account lists only a newer version of its family', () => {
+      const checked = checkModel(
+        'codex',
+        { model: 'gpt-6.1-sol' },
+        [on('work', model('gpt-6.1-sol')), on('home', model('gpt-6.3-sol'))],
+        true
+      )
+      expect(checked).toMatchObject({ ok: true, pick: { model: 'gpt-6.1-sol' } })
+      expect(checked.ok && checked.onAccounts).toEqual({ work: 'gpt-6.1-sol' })
+    })
+
+    it('still turns a family name into the newest version an account lists', () => {
+      const lists = [on('work', model('gpt-6.1-sol'), model('gpt-6.3-sol'))]
+      expect(checkModel('codex', { model: 'sol' }, lists, true)).toMatchObject({
+        ok: true,
+        pick: { model: 'gpt-6.3-sol' }
+      })
+    })
+
+    it('starts a full Claude id as it is, though Claude lists no models', () => {
+      expect(checkModel('claude', { model: 'claude-opus-5-5' }, [], true)).toMatchObject({
+        ok: true,
+        pick: { model: 'claude-opus-5-5' }
+      })
+    })
+  })
+
+  // AGY§21
+  describe('an Antigravity id that carries its thinking level', () => {
+    it('runs that model at that level', () => {
+      for (const namedAsIs of [false, true])
+        expect(
+          checkModel(
+            'agy',
+            { model: 'gemini-4-neon-high' },
+            [on('google', model('gemini-4-neon'))],
+            namedAsIs
+          )
+        ).toEqual({
+          ok: true,
+          pick: { model: 'gemini-4-neon', effort: 'high' },
+          onAccounts: { google: 'gemini-4-neon' }
+        })
+    })
+
+    it('starts nothing when no account’s model takes that level', () => {
+      expect(
+        checkModel('agy', { model: 'gemini-4-hydrogen-xhigh' }, [
+          on('google', model('gemini-4-hydrogen'))
+        ])
+      ).toEqual({ ok: false, why: 'no account takes the effort', label: 'Hydrogen' })
     })
   })
 
@@ -138,19 +198,20 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
       })
     })
 
-    it('keeps a thinking level only when every account’s model takes it', () => {
+    it('starts at the thinking level asked only on the accounts whose model takes it', () => {
       const lists = [
-        on('a', model('gpt-6.1-sol', ['low', 'high'])),
-        on('b', model('gpt-6.3-sol', ['low', 'medium', 'high', 'xhigh']))
+        on('a', model('gpt-6.3-sol', ['low', 'medium', 'high', 'xhigh'])),
+        on('b', model('gpt-6.1-sol', ['low', 'high']))
       ]
-      expect(checkModel('codex', { model: 'sol', effort: 'high' }, lists)).toMatchObject({
+      expect(checkModel('codex', { model: 'sol', effort: 'high' }, lists)).toEqual({
         ok: true,
-        pick: { model: 'gpt-6.3-sol', effort: 'high' }
+        pick: { model: 'gpt-6.3-sol', effort: 'high' },
+        onAccounts: { a: 'gpt-6.3-sol', b: 'gpt-6.1-sol' }
       })
       expect(checkModel('codex', { model: 'sol', effort: 'xhigh' }, lists)).toEqual({
         ok: true,
-        pick: { model: 'gpt-6.3-sol' },
-        onAccounts: { a: 'gpt-6.1-sol', b: 'gpt-6.3-sol' }
+        pick: { model: 'gpt-6.3-sol', effort: 'xhigh' },
+        onAccounts: { a: 'gpt-6.3-sol' }
       })
     })
 

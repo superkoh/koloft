@@ -8,7 +8,6 @@ import { ASSIST_JOBS } from '../../src/core/assistJobs'
 import type { ModelAndEffort } from '../../src/core/assistModels'
 import { AGENT_IDS, type AgentId } from '../../src/core/agent/registry'
 import type { AssistRowId } from '../../src/shared/types'
-import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { ownPickOf } from '../../src/shared/sessionPicks'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 
@@ -32,11 +31,6 @@ const SAMPLE_REPLY: Record<AgentId, string> = {
   agy: '{"status":"SUCCESS","response":"Fix Login Crash"}\n'
 }
 
-interface Refusal {
-  whenArgvHas: string
-  says: string
-}
-
 interface Fake {
   bin: string
   runs(): Record<string, unknown>[]
@@ -44,16 +38,12 @@ interface Fake {
 
 const splitOnNul = (text: string): string[] => text.split('\0').slice(0, -1)
 
-function fakeProgram(name: AgentId, reply: string, refusal?: Refusal): Fake {
+function fakeProgram(name: AgentId, reply: string): Fake {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-one-shot-text-'))
   const bin = path.join(dir, name)
   const runsDir = path.join(dir, 'runs')
   fs.mkdirSync(runsDir)
   fs.writeFileSync(path.join(dir, 'reply'), reply)
-  if (refusal) {
-    fs.writeFileSync(path.join(dir, 'refuse-when'), refusal.whenArgvHas)
-    fs.writeFileSync(path.join(dir, 'refusal'), refusal.says + '\n')
-  }
   fs.writeFileSync(
     bin,
     [
@@ -67,12 +57,6 @@ function fakeProgram(name: AgentId, reply: string, refusal?: Refusal): Fake {
       `cat > "$run/stdin"`,
       `pwd -P > "$run/cwd"`,
       `printf '%s\\0' ${ENV_KEYS.map((k) => `"$${k}"`).join(' ')} > "$run/env"`,
-      `if [ -f "$dir/refuse-when" ]; then`,
-      `  when=$(cat "$dir/refuse-when")`,
-      `  for arg in "$@"; do`,
-      `    if [ "$arg" = "$when" ]; then cat "$dir/refusal" >&2; exit 1; fi`,
-      `  done`,
-      `fi`,
       `cat "$dir/reply"`,
       ''
     ].join('\n'),
@@ -127,15 +111,10 @@ async function assistOn(
   onTheAccounts: (asked: ModelAndEffort) => ModelAndEffort = (asked) => asked
 ): Promise<string> {
   const answer = await koloftAssist({
-    picks: () => ({
-      assist: { backend: id },
-      sessionMethods: DEFAULT_SETTINGS.sessionMethods,
-      accounts: []
-    }),
     enabled: () => true,
     oneShot: (backend) => EVERY_AGENTS_ONE_SHOT[backend],
-    modelFor: async (_row, _backend, launch) => {
-      const found = onTheAccounts(launch)
+    modelFor: async (_backend, table) => {
+      const found = onTheAccounts(table)
       return { ok: true, pick: ownPickOf(found.model, found.effort) ?? {}, onAccounts: {} }
     },
     target: async (backend, model) =>
@@ -150,30 +129,6 @@ async function assistOn(
         : null
   })({ row, system: SYSTEM, prompt: PROMPT })
   return shown(fake.runs(), answer)
-}
-
-const REFUSALS: Record<AgentId, { row: AssistRowId; refusal: Refusal }> = {
-  claude: {
-    row: 'route',
-    refusal: {
-      whenArgvHas: 'sonnet',
-      says: "There's an issue with the selected model (sonnet). It may not exist or you may not have access to it."
-    }
-  },
-  codex: {
-    row: 'route',
-    refusal: {
-      whenArgvHas: 'gpt-6.1-sol',
-      says: "ERROR: The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account."
-    }
-  },
-  agy: {
-    row: 'title',
-    refusal: {
-      whenArgvHas: 'gemini-4-hydrogen',
-      says: 'error: invalid model selection (--model "gemini-4-hydrogen" --effort "low"): --effort is not supported for model "gemini-4-hydrogen"'
-    }
-  }
 }
 
 const LAUNCHES: Record<string, ModelAndEffort> = {
@@ -197,14 +152,6 @@ describe('the command line, input, folder and environment each agent runs an Ass
         const text = await assistOn(id, 'title', fakeProgram(id, SAMPLE_REPLY[id]), () => launch)
         await pin(text, `${id}/launch-${name}`)
       })
-
-    it(`${id}, the model from Koloft's table refused, then the run on the model every account takes`, async () => {
-      const { row, refusal } = REFUSALS[id]
-      await pin(
-        await assistOn(id, row, fakeProgram(id, SAMPLE_REPLY[id], refusal)),
-        `${id}/model-refused`
-      )
-    })
   }
 
   it('agy, an answer that did not succeed gives no answer', async () => {
