@@ -147,6 +147,33 @@ export function splitHunks(section: string): DiffHunk[] {
   return out
 }
 
+export interface KeyedBlock {
+  from: number
+  to: number
+  key: number
+}
+
+function oldFileLinesOf(hunkHeader: string): { from: number; to: number } {
+  const m = /^@@ -(\d+)(?:,(\d+))?/.exec(hunkHeader)
+  const from = Number(m?.[1] ?? 0)
+  return { from, to: from + Math.max(1, Number(m?.[2] ?? 1)) }
+}
+
+export function keepBlockKeys(
+  before: readonly KeyedBlock[],
+  hunkHeaders: readonly string[],
+  newKey: () => number
+): KeyedBlock[] {
+  const taken = new Set<number>()
+  return hunkHeaders.map((header) => {
+    const lines = oldFileLinesOf(header)
+    const same = before.find((b) => !taken.has(b.key) && b.from < lines.to && lines.from < b.to)
+    const key = same?.key ?? newKey()
+    taken.add(key)
+    return { ...lines, key }
+  })
+}
+
 function fenceFor(text: string): string {
   const longest = (text.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0)
   return '`'.repeat(Math.max(3, longest + 1))

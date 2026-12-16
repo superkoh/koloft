@@ -33,6 +33,7 @@ import {
   groupByDir,
   hunkPrompt,
   isBigDiff,
+  keepBlockKeys,
   mergeSections,
   nearViewport,
   passesFilters,
@@ -44,7 +45,8 @@ import {
   writtenPaths,
   type ChangeEntry,
   type DiffSection,
-  type HunkPrompt
+  type HunkPrompt,
+  type KeyedBlock
 } from './changesModel'
 import '../changesView.css'
 import '../fileTree.css'
@@ -811,10 +813,6 @@ const ChangeBlock = memo(function ChangeBlock({
   )
 })
 
-function oldFileStartOf(hunkHeader: string): string | undefined {
-  return /^@@ -(\d+)/.exec(hunkHeader)?.[1]
-}
-
 function Hunks({
   hunks,
   entry,
@@ -832,6 +830,16 @@ function Hunks({
   onToggleExpand: (path: string) => void
   onComment: (prompt: HunkPrompt) => void
 }): JSX.Element {
+  const keyed = useRef<{ blocks: KeyedBlock[]; next: number }>({ blocks: [], next: 0 })
+  const blockKeys = useMemo(() => {
+    const k = keyed.current
+    k.blocks = keepBlockKeys(
+      k.blocks,
+      hunks.map((h) => h.header),
+      () => k.next++
+    )
+    return k.blocks.map((b) => b.key)
+  }, [hunks])
   const [commentedHunk, setCommentedHunk] = useState<string | null>(null)
   const commenting = hunks.findIndex((h) => h.text === commentedHunk)
   const [note, setNote] = useState('')
@@ -842,7 +850,7 @@ function Hunks({
   return (
     <>
       {hunks.map((h, i) => (
-        <Fragment key={oldFileStartOf(h.header) ?? i}>
+        <Fragment key={blockKeys[i]}>
           <div className="cv-hunk">
             <span className="cv-hunk-hd">{h.header}</span>
             {i === 0 && (
