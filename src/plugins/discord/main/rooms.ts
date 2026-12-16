@@ -108,7 +108,7 @@ export class Rooms {
   ): Promise<string> {
     const known = (s.key && this.ofKey(s.key)) || (s.tabId && this.ofTab(s.tabId)) || undefined
     const threadId = known ? known.threadId : await this.make(s)
-    if (known?.putDown) this.change(threadId, { putDown: undefined })
+    if (known?.putDown) this.change(threadId, { putDown: undefined, closed: undefined })
     if (s.tabId && s.key) this.keyOfTab.set(s.tabId, s.key)
     // PLATFORM§39
     await show(threadId)
@@ -163,7 +163,8 @@ export class Rooms {
   }
 
   ownerSpoke(threadId: string): void {
-    if (this.ofThread(threadId)?.putDown) this.change(threadId, { putDown: undefined })
+    if (this.ofThread(threadId)?.putDown)
+      this.change(threadId, { putDown: undefined, closed: undefined })
   }
 
   seen(threadId: string, messageId: string): void {
@@ -174,10 +175,11 @@ export class Rooms {
 
   // PLATFORM§39
   async closed(tabId: string): Promise<void> {
-    const threadId = this.ofTab(tabId)?.threadId
+    const room = this.ofTab(tabId)
     this.forget(tabId)
-    if (!threadId) return
-    this.change(threadId, { putDown: true })
+    if (!room || room.closed) return
+    const { threadId } = room
+    this.change(threadId, { putDown: true, closed: true })
     await this.d.link.postWithoutPush(threadId, CLOSED_IN_ROOM).catch(() => undefined)
     await this.d.link.archiveThread(threadId).catch(() => undefined)
   }
