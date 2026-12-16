@@ -8,6 +8,7 @@ import type {
   ResumePlan,
   SessionDefaultsDraft,
   SessionDefaultsRead,
+  FamilyEfforts,
   SessionInfo,
   SessionResumeRequest,
   SessionResumeResult,
@@ -60,6 +61,7 @@ export interface SessionsBridge {
       defaults: SessionDefaultsDraft
     ): Promise<{ ok: boolean; error?: string; inUse?: string }>
     saveEveryWorkspace(text: string, opened: string): Promise<InstructionsSaveResult>
+    familyEfforts(): Promise<FamilyEfforts>
   }
   instructionAsks: {
     list(): Promise<InstructionAskView[]>
@@ -106,7 +108,8 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
   sessionDefaults: {
     read: (workspacePath) => ipc.invoke(CHANNELS.defaultsRead, workspacePath),
     write: (workspacePath, defaults) => ipc.invoke(CHANNELS.defaultsWrite, workspacePath, defaults),
-    saveEveryWorkspace: (text, opened) => ipc.invoke(CHANNELS.everyWorkspaceSave, text, opened)
+    saveEveryWorkspace: (text, opened) => ipc.invoke(CHANNELS.everyWorkspaceSave, text, opened),
+    familyEfforts: () => ipc.invoke(CHANNELS.familyEfforts)
   },
   instructionAsks: {
     list: () => ipc.invoke(CHANNELS.instructionAsksList),

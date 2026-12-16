@@ -16,7 +16,14 @@ import {
 } from '@plugins/sessions/shared/workspaceInstructions'
 import { modelValue } from '../modelPick'
 import { useStore } from '../store'
-import { ModelAndThinking, OTHER_MODEL, effortLabel, useFieldFocus } from './ModelAndThinking'
+import {
+  ModelAndThinking,
+  KOLOFT_DEFAULT_MODEL,
+  OTHER_MODEL,
+  effortLabel,
+  modelWords,
+  useFieldFocus
+} from './ModelAndThinking'
 import { InstructionsChangeLines } from './InstructionsChange'
 import { WorkspaceConnectorsRows } from './WorkspaceConnectorsPicker'
 import '../cronJobs.css'
@@ -46,9 +53,18 @@ const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILE
 const whenItCounts = (butler: string): string =>
   `Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. ${butler} does not get it.`
 
-const modelHint = (label: string): string => `Default = the model ${label} itself starts on.`
-const effortHint = (label: string): string =>
-  `How hard ${label} thinks before it answers. Same as usual = what ${label} itself uses.`
+const modelHint = (backend: BackendId, koloft: OwnPick | undefined): string =>
+  koloft?.model
+    ? `Default = ${KOLOFT_DEFAULT_MODEL} (now ${modelWords(backend, koloft.model)}).`
+    : `Default = ${KOLOFT_DEFAULT_MODEL}, not set: the model ${BACKEND_LABEL[backend]} itself starts on.`
+const effortHint = (backend: BackendId, koloft: OwnPick | undefined): string => {
+  const label = BACKEND_LABEL[backend]
+  return `How hard ${label} thinks before it answers. Same as usual = ${
+    koloft?.effort
+      ? `${KOLOFT_DEFAULT_MODEL} (now ${effortLabel(koloft.effort)})`
+      : `${KOLOFT_DEFAULT_MODEL}, not set: what ${label} itself uses`
+  }.`
+}
 
 function fieldsOf(backend: BackendId, pick: OwnPick | undefined): PickFields {
   const model = pick?.model
@@ -70,6 +86,7 @@ export function SessionDefaultsDialog({
   onClose: () => void
 }): JSX.Element {
   const enabled = useStore((s) => s.settings.sessionMethods.enabled)
+  const koloftPicks = useStore((s) => s.settings.koloftPicks)
   const backends = SESSION_BACKENDS.filter((b) => enabled[b])
   const [familyEfforts, setFamilyEfforts] = useState<Partial<
     Record<BackendId, Record<string, CronEffort[]>>
@@ -132,7 +149,6 @@ export function SessionDefaultsDialog({
   const picked = backends.map((b) => ({ b, pick: pickOf(b) }))
 
   const fields = picks[shown]
-  const label = BACKEND_LABEL[shown]
   const patch = (p: Partial<PickFields>): void =>
     setPicks((all) => ({ ...all, [shown]: { ...all[shown], ...p } }))
 
@@ -150,19 +166,22 @@ export function SessionDefaultsDialog({
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {
       if (!pick) return []
-      const name = ownPickModels(b).find((m) => m.id === pick.model)?.label ?? pick.model
       return [
-        [BACKEND_LABEL[b], name, pick.effort && effortLabel(pick.effort)]
+        [
+          BACKEND_LABEL[b],
+          pick.model && modelWords(b, pick.model),
+          pick.effort && effortLabel(pick.effort)
+        ]
           .filter(Boolean)
           .join(' · ')
       ]
     })
     const unset = picked.filter(({ pick }) => !pick).map(({ b }) => b)
-    if (!set.length) return 'Set now: nothing. Every agent starts as it does today.'
+    if (!set.length) return `Set now: nothing. Every agent starts on its ${KOLOFT_DEFAULT_MODEL}.`
     const rest =
       unset.length === 0
         ? ''
-        : ` ${kindsOf(unset, 'and')} ${unset.length === 1 ? 'starts as it does' : 'start as they do'} today.`
+        : ` ${kindsOf(unset, 'and')} ${unset.length === 1 ? 'starts on its' : 'start on their'} ${KOLOFT_DEFAULT_MODEL}.`
     return `Set now: ${set.join('; ')}.${rest}`
   }
 
@@ -234,13 +253,13 @@ export function SessionDefaultsDialog({
                 onModel={(m) => patch({ model: m })}
                 onModelOther={(modelOther) => patch({ modelOther })}
                 otherInput={{ className: inputCls('modelOther'), ...focusProps('modelOther') }}
-                modelHint={modelHint(label)}
+                modelHint={modelHint(shown, koloftPicks[shown])}
                 modelError={badModel === shown ? BAD_MODEL : undefined}
                 efforts={effortsOf(shown, modelOf(fields))}
                 effort={pickOf(shown)?.effort ?? ''}
                 unsetEffort="Same as usual"
                 onEffort={(e) => patch({ effort: e })}
-                effortHint={effortHint(label)}
+                effortHint={effortHint(shown, koloftPicks[shown])}
               />
 
               <span className="flabel">When an agent starts one</span>

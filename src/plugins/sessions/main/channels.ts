@@ -10,6 +10,7 @@ import type {
   ListeningPort,
   ResumePlan,
   SessionDefaultsRead,
+  FamilyEfforts,
   SessionInfo,
   SessionResumeRequest,
   SessionResumeResult,
@@ -57,6 +58,7 @@ export interface ChannelDeps {
     workspacePath: string
   ): Promise<Omit<Extract<SessionDefaultsRead, { ok: true }>, 'ok'>>
   writeDefaults(workspacePath: string, raw: unknown): Promise<void>
+  familyEfforts(): Promise<FamilyEfforts>
   saveEveryWorkspace(text: string, opened: string): InstructionsSaveResult
   instructionAsks(): Pick<InstructionAsks, 'views' | 'answer'>
   worktrees(workspacePath: string): Promise<WorktreeInfo[]>
@@ -162,6 +164,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
       return { ok: false, error: errorText(error) }
     }
   })
+  ipc.handle(CHANNELS.familyEfforts, () => deps.familyEfforts())
   ipc.handle(CHANNELS.defaultsWrite, (workspacePath: string, raw: unknown) =>
     deps.writeDefaults(workspacePath, raw).then(
       () => ({ ok: true }),

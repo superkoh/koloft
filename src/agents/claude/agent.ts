@@ -85,6 +85,7 @@ export const agent = {
     normal: { model: 'opus', effort: 'high' },
     'very hard': { model: 'opus', effort: 'max' }
   },
+  pickEveryAccountRunsBelowItsCostlierOwnDefault: { model: 'opus', effort: 'high' },
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES },

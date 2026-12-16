@@ -29,6 +29,7 @@ export const CHANNELS = {
   attentionChanged: 'attention:changed',
   defaultsRead: 'sessionDefaults:read',
   defaultsWrite: 'sessionDefaults:write',
+  familyEfforts: 'sessionDefaults:familyEfforts',
   everyWorkspaceSave: 'sessionDefaults:everyWorkspaceSave',
   instructionAsks: 'instructions:asks',
   instructionAsksList: 'instructions:list',
