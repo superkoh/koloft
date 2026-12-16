@@ -1103,7 +1103,12 @@ export function sessionVerb(
     const all = d.allSessions()
     const sender = all.find((s) => s.alive && s.sessionId === from)
     const receiver = all.find((s) => s.tabId === tab)
-    if (sender && receiver) reportsToStarters.taken(sender.tabId, receiver.sessionId)
+    if (sender && receiver && d.startedSessions.startersOf(sender).includes(receiver.sessionId))
+      reportsToStarters.taken(
+        sender.tabId,
+        { sessionId: receiver.sessionId, tabId: tab },
+        sender.status === 'working' || sender.status === 'approval'
+      )
   }
   const targetMatchesOwner = (target: Target, owner: string): boolean =>
     owner === target.key ||

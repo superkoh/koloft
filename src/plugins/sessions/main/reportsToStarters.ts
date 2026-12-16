@@ -13,21 +13,18 @@ export class ReportsToStarters {
   private byHelperTab = new Map<string, Reports>()
 
   sent(helperTab: string, starter: StarterTab): void {
-    const r = this.byHelperTab.get(helperTab)
-    const kept = r?.starter.sessionId === starter.sessionId ? r : { starter, sent: 0, taken: 0 }
-    kept.starter = starter
-    kept.sent++
-    this.byHelperTab.set(helperTab, kept)
+    this.of(helperTab, starter).sent++
   }
 
-  taken(helperTab: string, starterSessionId: string): void {
+  taken(helperTab: string, starter: StarterTab, helperIsMidTurn: boolean): void {
     const r = this.byHelperTab.get(helperTab)
-    if (r?.starter.sessionId === starterSessionId && r.taken < r.sent) r.taken++
+    const awaited = r?.starter.sessionId === starter.sessionId && r.taken < r.sent
+    if (awaited || helperIsMidTurn) this.of(helperTab, starter).taken++
   }
 
   tabOfAStarterThatTookThemAll(helperTab: string, starterSessionId: string): string | undefined {
     const r = this.byHelperTab.get(helperTab)
-    return r?.starter.sessionId === starterSessionId && r.taken === r.sent
+    return r?.starter.sessionId === starterSessionId && r.taken >= r.sent
       ? r.starter.tabId
       : undefined
   }
@@ -45,5 +42,13 @@ export class ReportsToStarters {
 
   forget(helperTab: string): void {
     this.byHelperTab.delete(helperTab)
+  }
+
+  private of(helperTab: string, starter: StarterTab): Reports {
+    const r = this.byHelperTab.get(helperTab)
+    const kept = r?.starter.sessionId === starter.sessionId ? r : { starter, sent: 0, taken: 0 }
+    kept.starter = starter
+    this.byHelperTab.set(helperTab, kept)
+    return kept
   }
 }
