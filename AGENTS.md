@@ -387,7 +387,7 @@ Working principles:
   - A path no tool printed is a guess (ADRs too): grep -rl 'word' src.
   - No gh api -o or --comments with --json; strings -o is offsets: use > file.
   - Read ends at 25,000 tokens (~50KB), not lines: wc -c, offset+limit.
-  - {0,N≤255}, chained for more: /usr/bin/grep -o -E, not grep (ugrep).
+  - Text around a match: rg -o '.{0,300}X', not grep (ugrep).
   - Findings go in your final message; the harness refuses report files.
   ```
 - Auth comes from Koloft's own multi-account balancer (Settings ▸ Accounts): the claude
