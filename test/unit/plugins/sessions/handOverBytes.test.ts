@@ -277,7 +277,6 @@ async function bench(scene: Scene): Promise<Bench> {
       workspaceOf: (tab) => open.find((s) => s.tabId === tab)?.cwd,
       allSessions: () => open,
       tabOpen: (tab) => open.some((s) => s.tabId === tab),
-      tabAsleep: () => false,
       pinnedWorkspaces: () => [
         { path: world.repo, missing: false },
         { path: ON_THE_MACHINE, missing: false }

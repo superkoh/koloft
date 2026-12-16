@@ -155,8 +155,6 @@ function harness(
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
   sentItself: (toTabId: string, fromSessionId: string) => void
-  tabOfTheStarterItsReplyWentTo: (tabId: string) => string | undefined
-  asleep: Set<string>
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
@@ -182,7 +180,6 @@ function harness(
   moveTab: (oldTabId: string, newTabId: string) => void
 } {
   const openTabs = new Set<string>()
-  const asleep = new Set<string>()
   const answers: { tabId: string; reply: string; byASession?: boolean }[] = []
   const commands: { callerTab: string; key: string; text: string }[] = []
   const tells: ((said: string) => void)[] = []
@@ -216,7 +213,6 @@ function harness(
       workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
       allSessions: () => sessions,
       tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
-      tabAsleep: (tabId) => asleep.has(tabId),
       pinnedWorkspaces: () => conducting.pinnedWorkspaces ?? PINNED,
       peerNames:
         () =>
@@ -378,8 +374,6 @@ function harness(
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
     sentItself: inner.sentItself,
-    tabOfTheStarterItsReplyWentTo: inner.tabOfTheStarterItsReplyWentTo,
-    asleep,
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
@@ -2087,7 +2081,8 @@ describe('koloft session send', () => {
 
   const aChildReportedItselfToItsRunningStarter = async (): Promise<{
     h: ReturnType<typeof harness>
-    starterStops: (how: 'asleep' | 'closed') => void
+    starterCloses: () => void
+    child: SessionInfo
   }> => {
     const starterRow = row('me-session', { running: true })
     const all = [
@@ -2108,42 +2103,40 @@ describe('koloft session send', () => {
     h.sentItself('me', 'new-tab-session')
     return {
       h,
-      starterStops: (how) => {
+      child: all[1],
+      starterCloses: () => {
         all.splice(
           all.findIndex((s) => s.tabId === 'me'),
           1
         )
         starterRow.running = false
-        if (how === 'asleep') h.asleep.add('me')
-        else h.closeTab('me')
+        h.closeTab('me')
       }
     }
   }
 
-  it('a child that reported to its starter with its own tool is not handed over a second time when its first turn ends after the starter, having taken every report it sent, fell asleep or was closed, nor is the starter woken for it; a starter that fell asleep or was closed before taking the report, or before taking the last of several, is still handed the reply, woken for it', async () => {
-    const tookThenAsleep = await aChildReportedItselfToItsRunningStarter()
+  it('a child that reported to its starter with its own tool is not handed over a second time when its first turn ends after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it', async () => {
     const tookThenClosed = await aChildReportedItselfToItsRunningStarter()
     const tookBothOfTwoThenClosed = await aChildReportedItselfToItsRunningStarter()
-    const asleepBeforeTaking = await aChildReportedItselfToItsRunningStarter()
     const closedBeforeTaking = await aChildReportedItselfToItsRunningStarter()
-    const tookOnlyTheFirstOfTwoThenAsleep = await aChildReportedItselfToItsRunningStarter()
-    for (const took of [tookThenAsleep, tookThenClosed, tookBothOfTwoThenClosed])
+    const tookOnlyTheFirstOfTwoThenClosed = await aChildReportedItselfToItsRunningStarter()
+    for (const took of [tookThenClosed, tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
       took.h.messaged('me', 'new-tab-session')
-    tookOnlyTheFirstOfTwoThenAsleep.h.messaged('me', 'new-tab-session')
-    for (const two of [tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenAsleep])
+    for (const two of [tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
       two.h.sentItself('me', 'new-tab-session')
     tookBothOfTwoThenClosed.h.messaged('me', 'new-tab-session')
-    tookThenAsleep.starterStops('asleep')
-    tookThenClosed.starterStops('closed')
-    tookBothOfTwoThenClosed.starterStops('closed')
-    asleepBeforeTaking.starterStops('asleep')
-    closedBeforeTaking.starterStops('closed')
-    tookOnlyTheFirstOfTwoThenAsleep.starterStops('asleep')
+    for (const c of [
+      tookThenClosed,
+      tookBothOfTwoThenClosed,
+      closedBeforeTaking,
+      tookOnlyTheFirstOfTwoThenClosed
+    ])
+      c.starterCloses()
 
-    const handedOver = [tookThenAsleep, tookThenClosed, tookBothOfTwoThenClosed].map(({ h }) =>
+    const handedOver = [tookThenClosed, tookBothOfTwoThenClosed].map(({ h }) =>
       h.turnEnded('new-tab', 'Found it, as I told you.')
     )
-    for (const lost of [asleepBeforeTaking, closedBeforeTaking, tookOnlyTheFirstOfTwoThenAsleep]) {
+    for (const lost of [closedBeforeTaking, tookOnlyTheFirstOfTwoThenClosed]) {
       expect(lost.h.turnEnded('new-tab', 'Found it.')).toBe(true)
       await vi.waitFor(() => expect(lost.h.lines).toHaveLength(1))
       expect(lost.h.resumed).toEqual(['me-session'])
@@ -2151,62 +2144,64 @@ describe('koloft session send', () => {
       expect(lost.h.lines[0].line).toContain('Found it.')
     }
     expect(
-      [tookThenAsleep, tookThenClosed, tookBothOfTwoThenClosed].map(({ h }, i) => ({
+      [tookThenClosed, tookBothOfTwoThenClosed].map(({ h }, i) => ({
         handedOver: handedOver[i],
         resumed: h.resumed,
         lines: h.lines
       }))
     ).toEqual([
       { handedOver: false, resumed: [], lines: [] },
-      { handedOver: false, resumed: [], lines: [] },
       { handedOver: false, resumed: [], lines: [] }
     ])
   })
 
-  it('what a starter took counts only for the reports of the child’s turn it took them in, sent before it took them: once a starter whose first report from the child stayed untaken till that turn ended owes the child a reply again and then falls asleep, a late take of the first report, or a take of the second that reaches Koloft before the second was sent, still has Koloft hand the reply over, waking the starter, while a starter that took the second after it was sent is not woken, the untaken first not counted against it', async () => {
-    const secondTurnEndsAfterTheStarterFellAsleep = async (
+  it('what a starter took counts only for the child’s turn it took it in: once a starter whose first report from the child stayed untaken till that turn ended owes the child a reply again and then is closed, a take of the first that reaches Koloft after that turn ended still has Koloft hand the second turn’s reply over, starting the starter again, while a starter that took the second report, whether its take reached Koloft after the report or before it while the child’s turn ran, is not started again, the untaken first not counted against it', async () => {
+    const secondTurnEndsAfterTheStarterClosed = async (
       inTheSecondTurn: (h: ReturnType<typeof harness>) => void,
       firstTakenLate = false
     ): Promise<ReturnType<typeof harness>> => {
-      const { h, starterStops } = await aChildReportedItselfToItsRunningStarter()
+      const { h, starterCloses, child } = await aChildReportedItselfToItsRunningStarter()
       expect(h.turnEnded('new-tab', 'First result.')).toBe(false)
       if (firstTakenLate) h.messaged('me', 'new-tab-session')
       h.sentItself('new-tab', 'me-session')
       h.messaged('new-tab', 'me-session')
+      child.status = 'working'
       expect((await h.verb(['answer', 'new-tab-session', 'yes'], from('me'))).exit).toBe(0)
       inTheSecondTurn(h)
-      starterStops('asleep')
+      starterCloses()
       return h
     }
-    const lateTakeOfTheFirst = await secondTurnEndsAfterTheStarterFellAsleep(
+    const lateTakeOfTheFirst = await secondTurnEndsAfterTheStarterClosed(
       (h) => h.sentItself('me', 'new-tab-session'),
       true
     )
-    const takeBeforeItsSend = await secondTurnEndsAfterTheStarterFellAsleep((h) => {
-      h.messaged('me', 'new-tab-session')
+    const tookTheSecond = await secondTurnEndsAfterTheStarterClosed((h) => {
       h.sentItself('me', 'new-tab-session')
+      h.messaged('me', 'new-tab-session')
     })
-    const tookTheSecond = await secondTurnEndsAfterTheStarterFellAsleep((h) => {
-      h.sentItself('me', 'new-tab-session')
+    const tookTheSecondBeforeItsSentLine = await secondTurnEndsAfterTheStarterClosed((h) => {
       h.messaged('me', 'new-tab-session')
+      h.sentItself('me', 'new-tab-session')
     })
 
-    const tookTheSecondHandedOver = tookTheSecond.turnEnded(
-      'new-tab',
-      'Second result, as I told you.'
+    const handedOver = [tookTheSecond, tookTheSecondBeforeItsSentLine].map((h) =>
+      h.turnEnded('new-tab', 'Second result, as I told you.')
     )
-    for (const lost of [lateTakeOfTheFirst, takeBeforeItsSend]) {
-      expect(lost.turnEnded('new-tab', 'Second result.')).toBe(true)
-      await vi.waitFor(() => expect(lost.lines).toHaveLength(1))
-      expect(lost.resumed).toEqual(['me-session'])
-      expect(lost.lines[0].tabId).toBe('me-session-tab')
-      expect(lost.lines[0].line).toContain('Second result.')
-    }
-    expect({
-      handedOver: tookTheSecondHandedOver,
-      resumed: tookTheSecond.resumed,
-      lines: tookTheSecond.lines
-    }).toEqual({ handedOver: false, resumed: [], lines: [] })
+    expect(lateTakeOfTheFirst.turnEnded('new-tab', 'Second result.')).toBe(true)
+    await vi.waitFor(() => expect(lateTakeOfTheFirst.lines).toHaveLength(1))
+    expect(lateTakeOfTheFirst.resumed).toEqual(['me-session'])
+    expect(lateTakeOfTheFirst.lines[0].tabId).toBe('me-session-tab')
+    expect(lateTakeOfTheFirst.lines[0].line).toContain('Second result.')
+    expect(
+      [tookTheSecond, tookTheSecondBeforeItsSentLine].map((h, i) => ({
+        handedOver: handedOver[i],
+        resumed: h.resumed,
+        lines: h.lines
+      }))
+    ).toEqual([
+      { handedOver: false, resumed: [], lines: [] },
+      { handedOver: false, resumed: [], lines: [] }
+    ])
   })
 
   it('a child that reported to one of its two starters while its reply is owed to the other is still handed over to the one it is owed to', async () => {
@@ -2230,27 +2225,6 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(h.lines).toHaveLength(1))
     expect(h.lines[0].tabId).toBe('me')
     expect(h.lines[0].line).toContain('Found it.')
-  })
-
-  it('a child whose report reached its starter before the starter fell asleep has its finished turn left to that starter rather than the owner, and its reply counts as gone to the tab the starter sleeps in, then to the tab it wakes in, until the child takes a message from any session, after which neither holds', async () => {
-    const reachedAnAsleepStarter = async (): Promise<ReturnType<typeof harness>> => {
-      const { h, starterStops } = await aChildReportedItselfToItsRunningStarter()
-      h.messaged('me', 'new-tab-session')
-      starterStops('asleep')
-      expect(h.turnEnded('new-tab', 'Found it, as I told you.')).toBe(false)
-      expect(h.turnIsItsStarters('new-tab')).toBe(true)
-      expect(h.tabOfTheStarterItsReplyWentTo('new-tab')).toBe('me')
-      return h
-    }
-    const woken = await reachedAnAsleepStarter()
-    woken.asleep.delete('me')
-    woken.moveTab('me', 'me-woken')
-    expect(woken.tabOfTheStarterItsReplyWentTo('new-tab')).toBe('me-woken')
-
-    const toldMore = await reachedAnAsleepStarter()
-    toldMore.messaged('new-tab', 'another-session')
-    expect(toldMore.tabOfTheStarterItsReplyWentTo('new-tab')).toBeUndefined()
-    expect(toldMore.turnIsItsStarters('new-tab')).toBe(false)
   })
 
   it('reaches a Codex session open in another workspace, so a child started there can report back', async () => {
