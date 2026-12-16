@@ -283,7 +283,16 @@ async function bench(scene: Scene): Promise<Bench> {
       ],
       peerNames: () => async () => null,
       turnedOff: () => null,
-      projectRules: async () => undefined,
+      sessionMethods: () => ({
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
+      }),
+      noUsableAccount: () => null,
+      installedBackends: async () => [
+        { id: 'claude', available: true },
+        { id: 'codex', available: true },
+        { id: 'agy', available: true }
+      ],
       pickFacts: async () => ({
         standInForTheStrongestModel: null,
         listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]

@@ -26,11 +26,13 @@ import {
   WORKBENCH,
   seedWorkbench,
   sessionWorkbenchOnDisk,
+  showCategory,
   waitPanelAttached,
   workbenchDefaultOnDisk,
   appRegion,
   workbenchIcon,
-  workbenchPanel
+  workbenchPanel,
+  filesHalf
 } from './helpers/workbench'
 
 async function toggleWorkbench(app: ElectronApplication, page: Page): Promise<void> {
@@ -88,6 +90,8 @@ async function relaunch(
   return { app: next, page }
 }
 
+const CHANGES_BAR = `${WORKBENCH.kindBar}.wb-changes-bar`
+const CHANGES_BAR_DRAG_AREA = `${CHANGES_BAR} .cv-gap`
 const T3_ISLAND_GAP_FROM_SIDEBAR_PX = 10
 const CLICK_FRAME_LAYOUT_BUDGET_MS = 60
 
@@ -120,7 +124,7 @@ test.describe('Workbench panel layout: T1 collapsed, T2 right column, T3 the TUI
     await expect(panelTerm(page)).toContainText('WBL01_ALIVE', { timeout: 25_000 })
   })
 
-  test('WB-L01b: the toggle keeps its spot, on the strip when open and on the ground when collapsed', async ({
+  test('WB-L01b: the toggle keeps its spot, on the panel’s top row when open — the Changes bar, or the strip — and on the ground when collapsed', async ({
     page
   }) => {
     test.setTimeout(120_000)
@@ -128,7 +132,17 @@ test.describe('Workbench panel layout: T1 collapsed, T2 right column, T3 the TUI
     if ((await layoutState(page)) !== 'T2') await workbenchIcon(page).click()
     await expect.poll(() => layoutState(page)).toBe('T2')
     await waitColumnRiseInOver(page)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
     const open = (await workbenchIcon(page).boundingBox())!
+    const bar = (await page.locator(CHANGES_BAR).boundingBox())!
+    const fullWidth = (await page.locator(WORKBENCH.fullWidth).boundingBox())!
+    expect(open.y).toBeGreaterThanOrEqual(bar.y)
+    expect(open.y + open.height).toBeLessThanOrEqual(bar.y + bar.height)
+    expect(open.x).toBeGreaterThan(fullWidth.x + fullWidth.width)
+    expect(open.x + open.width).toBeLessThan(bar.x + bar.width)
+
+    await showCategory(page, 'files')
+    expect(await workbenchIcon(page).boundingBox()).toEqual(open)
     const strip = (await page.locator(WORKBENCH.tabStrip).boundingBox())!
     const plus = (await page.locator(WORKBENCH.newTab).boundingBox())!
     expect(open.y).toBeGreaterThanOrEqual(strip.y)
@@ -145,14 +159,17 @@ test.describe('Workbench panel layout: T1 collapsed, T2 right column, T3 the TUI
   test('WB-L02: ⌘⏎ and ⤢ move between T2 and T3', async ({ app, page }) => {
     await startSessionIn(page, 'ws-a')
     await expect.poll(() => layoutState(page)).toBe('T2')
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
 
-    expect(await appRegion(page, WORKBENCH.dragHandle)).toBe('drag')
+    expect(await appRegion(page, CHANGES_BAR_DRAG_AREA)).toBe('drag')
 
     await toggleFull(app, page)
     await expect.poll(() => layoutState(page)).toBe('T3')
     const side = (await page.locator('.side').boundingBox())!
     const island = (await page.locator(WORKBENCH.column).boundingBox())!
     expect(island.x - (side.x + side.width)).toBeGreaterThanOrEqual(T3_ISLAND_GAP_FROM_SIDEBAR_PX)
+    expect(await appRegion(page, CHANGES_BAR_DRAG_AREA)).toBe('drag')
+    await showCategory(page, 'files')
     expect(await appRegion(page, WORKBENCH.dragHandle)).toBe('drag')
     await toggleFull(app, page)
     await expect.poll(() => layoutState(page)).toBe('T2')
@@ -198,14 +215,14 @@ test.describe('Workbench panel layout: T1 collapsed, T2 right column, T3 the TUI
 
     await toggleWorkbench(app, page)
     await expect(workbenchPanel(page)).toBeVisible()
+    expect(
+      await page
+        .locator(WORKBENCH.railButton)
+        .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.category))
+    ).toEqual(['web', 'changes', 'files'])
+    await filesHalf(page, 'Browse').click()
     await expect(page.locator(WORKBENCH.tab)).toHaveCount(1)
-    await page
-      .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`, { hasText: 'Browse' })
-      .click()
     await expect(page.locator(WORKBENCH.browseRows, { hasText: 'notes.xyz' })).toBeVisible()
-    await page.locator(WORKBENCH.newTab).click()
-    await expect(page.locator(WORKBENCH.newMenuItem)).toHaveText(['New web tab', 'Open file…'])
-    await page.keyboard.press('Escape')
 
     await expect
       .poll(() =>

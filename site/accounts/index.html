@@ -282,17 +282,22 @@
           pick a colour scheme, answer Google's Terms screen and type <code>/exit</code>. Each
           account keeps its sign-in in its own folder, never in the login Keychain; your Antigravity
           conversations, rules, plugins and MCP servers (boxes of tools an agent can call) are
-          shared by every account. Or <code>Paste Gemini API key</code>: the key goes into your
-          Keychain and is handed to <code>agy</code> when a session starts. Saving it opens
-          <code>agy</code> in a terminal tab once: pick a colour scheme, answer Google's Terms
-          screen, type <code>/exit</code>, and the account is ready. An account signed in with
-          Google shows how much of its <code>5h</code> and <code>7d</code> allowance is used, in
-          Settings and in the <code>Account usage</code> panel. New Antigravity sessions pick their
-          account the way Codex sessions do, and an API key account is the same
-          <a href="#api-keys">backup</a>. The session runs in agy's full-screen mode, which does not
-          flicker, unless your own agy settings file names another mode. Switching to the other
-          mode, inline, in agy's <code>/config</code> only removes that setting, so it lasts until
-          the next launch.
+          shared by every account. Every Antigravity tab, on your Mac or on another machine, also
+          sees the skills you keep in that machine's <code>~/.gemini/config/skills</code>. Or
+          <code>Paste Gemini API key</code>: the key goes into your Keychain and is handed to
+          <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a terminal tab
+          once: pick a colour scheme, answer Google's Terms screen, type <code>/exit</code>, and the
+          account is ready. An account signed in with Google shows how much of its
+          <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
+          <code>Account usage</code> panel. New Antigravity sessions pick their account the way
+          Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
+          GPT models, so Koloft looks only at the part the session's model uses (a session with no
+          model set, or with a short model name that has no dash, counts as Gemini). An account
+          whose Gemini part is used up can still start a session on a Claude model. An API key
+          account is the same <a href="#api-keys">backup</a>. The session runs in agy's full-screen
+          mode, which does not flicker, unless your own agy settings file names another mode.
+          Switching to the other mode, inline, in agy's <code>/config</code> only removes that
+          setting, so it lasts until the next launch.
         </p>
 
         <h2 id="api-keys">API keys</h2>
@@ -301,8 +306,14 @@
           account made from a pasted key wears an <code>API KEY</code> badge and the note
           <code>Metered — used only when every subscription is rate-limited</code>. A new session
           uses it only when that agent has no sign-in Koloft can use, or when Koloft has read every
-          sign-in and all are at their limit. A sign-in Koloft has not read yet still goes first. A
-          key gets no bar of its own at the bottom of the sidebar, but when a key takes over, one
+          sign-in and all are at their limit. A sign-in Koloft has not read yet still goes first.
+          When a Codex or Antigravity session moves to a key although you have a sign-in, a short
+          message pops up and says so, for example:
+          <code
+            >No Codex subscription account has room left for this run, so Codex runs on &lt;name&gt;
+            (API key, metered).</code
+          >
+          A key gets no bar of its own at the bottom of the sidebar, but when a key takes over, one
           more full bar can light up next to that agent's bars.
         </p>
 
@@ -324,7 +335,7 @@
                 height="1078"
               />
               <img
-                src="../img/w-settings-usage2.webp"
+                src="../img/w-settings-usage3.webp"
                 width="1322"
                 height="808"
                 loading="lazy"
@@ -552,14 +563,12 @@
             <a href="../sessions/#instructions-ask">same way a session does</a>.
           </li>
           <li>
-            When the session tab you are looking at goes away (you close it, or its agent quits
-            cleanly), Koloft shows your butler, opening it if it was not open, once the butler is
-            set up. A tab whose agent quits with an error can stay open (see
-            <a href="../sessions/#quit">sessions</a>). When you close it, Koloft shows your butler,
-            as long as that session had started. Closing the butler's own tab does not open it
-            again; Koloft shows the newest open tab. A new session whose agent quits cleanly before
-            the session ever started (you answer "No, exit" to Antigravity's trust question, say)
-            leaves you on its folder's page, or on the newest open tab.
+            When the session tab you are looking at closes, Koloft does not open your butler: it
+            selects the row of that session's folder (see
+            <a href="../sessions/#the-sidebar">the sidebar</a>). Closing the butler's own tab, or
+            one of its helpers', shows the newest open tab. A new session whose agent quits cleanly
+            before the session ever started (you answer "No, exit" to Antigravity's trust question,
+            say) leaves you on the newest open tab, or on its folder's page when none is open.
           </li>
           <li>
             Like any session it goes to sleep after a quiet half hour, unless it has a Discord
@@ -593,15 +602,14 @@
             (in your language) asks you about them one at a time, in Koloft or on
             <a href="../discord/">Discord</a>. The one exception: sessions whose work is done come
             up together, as one question: close them all, ask one by one, or leave them for now.
-            This is the Todo plugin. It is on until you turn off Todo or GitHub in
-            <a href="../agents/#plugins">Settings ▸ Plugins</a>
+            This is the Todo plugin. It is on until you turn off Todo in
+            <a href="../agents/#plugins">Settings ▸ Plugins</a>, or GitHub in
+            <a href="#git-accounts">Settings ▸ Connectors</a>
           </li>
           <li>
             hear a session's reply: when it hands work to a session, or answers its question, Koloft
-            passes that session's reply back to it the moment the turn ends. With a Discord channel
-            bound, while you are away it also hears when a session in your folders finishes, stops
-            on an error, waits for you or stops by surprise, and writes to you there only if you are
-            needed (see
+            passes that session's reply back to it the moment the turn ends. While you are away,
+            Koloft itself, not your butler, takes a session that needs you to Discord (see
             <a href="../discord/#your-sessions">your sessions on Discord</a>)
           </li>
           <li>read, message, resume and stop sessions, and run a slash command in them</li>
@@ -663,11 +671,12 @@
 
         <h2 id="git-accounts">Git accounts</h2>
         <p>
-          A session that pushes needs a git login too. Settings ▸ Accounts ▸ Git accounts lets you
-          add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
+          A session that pushes needs a git login too. Git accounts, in Settings ▸ Connectors, let
+          you add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
           Forgejo / Codeberg, or any other git server, and
-          <mark class="hl">pick one per repository</mark>. Every Claude Code and Codex session in a
-          folder with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
+          <mark class="hl">pick one per repository</mark>. The <code>Open Connectors</code> button
+          in Settings ▸ Accounts takes you there. Every Claude Code and Codex session in a folder
+          with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
           <code>gh</code> (GitHub's command-line tool) runs as it too. Koloft never touches your own
           git and gh setup: a folder with no pick, and every session in it, keeps using it.
         </p>
@@ -750,7 +759,7 @@
         <h3 id="machine-accounts">On another machine</h3>
         <p>
           A <a href="../remote/">remote folder</a>'s machine keeps git accounts of its own. Once a
-          remote folder is in the list, Settings ▸ Accounts ▸ Git accounts gets a
+          remote folder is in the list, Git accounts in Settings ▸ Connectors gets a
           <code>Machine</code> row: <code>This Mac</code>, and each machine. Pick a machine and the
           list, <code>Add account</code>, <code>Make default</code> and <code>Remove</code> are that
           machine's. Your Mac's accounts never go to a machine, and a machine's never come to the

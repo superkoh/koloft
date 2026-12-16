@@ -1,6 +1,8 @@
 import type { MadeLater, Turn } from '@core/moment'
 import type { BuildLater, PluginStart } from '@core/pluginStart'
+import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
 import * as appHelpers from './appHelpers'
+import { KOLOFT_INBOX_SOURCE } from './inboxVerb'
 import { AttentionTracker, type SavedMark } from './attention'
 import { pushes, registerChannels } from './channels'
 import { HandOver, type HandOverDeps } from './handOver'
@@ -29,6 +31,7 @@ type BackendHooks = Partial<
     SessionBackends,
     | 'isKoloftsOwnSession'
     | 'endsItsTurnsQuietly'
+    | 'ownerWantsWhatIsNextAsked'
     | 'turnOver'
     | 'askingOf'
     | 'verdictsOnFilesOf'
@@ -60,7 +63,7 @@ export interface SessionsStartDeps {
   attention: AttentionDeps
   session: SessionVerbDeps
   eachTurn: Omit<Parameters<typeof followEachTurn>[1], 'asks' | 'slash' | 'replies' | 'lastReplyOf'>
-  commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session'>
+  commands: Omit<Parameters<typeof registerSessionCommands>[1], 'session' | 'inbox'>
   eachState: Omit<Parameters<typeof followEachState>[1], 'asks' | 'slash' | 'nudge' | 'replies'>
   channels: Omit<ChannelDeps, 'instructionAsks' | 'backends'>
 }
@@ -86,6 +89,7 @@ export const start: PluginStart<
       buildInstructionAsks: BuildLater<InstructionAskDeps, InstructionAsks>
       buildHandOver: BuildLater<HandOverDeps, HandOver>
       buildWorkspaces: BuildLater<WorkspaceManagerDeps, WorkspaceManager>
+      connectInbox: (inbox: InboxService) => void
     }
 > = ({ commands, moments, ipc }, d) => {
   const runtime = Object.assign(new SessionRuntime(), d.runtime)
@@ -110,6 +114,7 @@ export const start: PluginStart<
   const attention = Object.assign(new AttentionTracker(onChange, lastRun), attentionHooks)
   let asks: SessionAsks | null = null
   let instructionAsks: InstructionAsks | null = null
+  let inboxHandle: InboxSourceHandle | null = null
   const asksBuilt: MadeLater<SessionAsks> = () => asks
   const instructionAsksBuilt: MadeLater<InstructionAsks> = () => instructionAsks
   const instructionAsksOrNone: ChannelDeps['instructionAsks'] = () =>
@@ -124,7 +129,16 @@ export const start: PluginStart<
     slash,
     asks: asksBuilt
   })
-  registerSessionCommands(commands, { ...d.commands, session: sessionCommand.verb })
+  registerSessionCommands(commands, {
+    ...d.commands,
+    session: sessionCommand.verb,
+    inbox: {
+      handle: () => inboxHandle,
+      workspaceOf: d.session.workspaceOf,
+      sidebar: d.session.sidebar,
+      allSessions: d.session.allSessions
+    }
+  })
   forgetAsksOfEndedTabs(moments, {
     slash,
     nudge,
@@ -169,6 +183,9 @@ export const start: PluginStart<
     buildAsks: (deps) => (asks = new SessionAsks(deps)),
     buildInstructionAsks: (deps) => (instructionAsks = new InstructionAsks(deps)),
     buildHandOver: (deps) => new HandOver(deps),
-    buildWorkspaces: (deps) => new WorkspaceManager(deps)
+    buildWorkspaces: (deps) => new WorkspaceManager(deps),
+    connectInbox: (inbox) => {
+      inboxHandle = inbox.register(KOLOFT_INBOX_SOURCE)
+    }
   }
 }

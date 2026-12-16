@@ -88,12 +88,12 @@ slot, of UI parts in one place, of listeners to one moment, and of Assist jobs.
 
 | Id | Name | Mandatory | Needs |
 |---|---|---|---|
-| `sessions` | Sessions core | yes | — |
+| `inbox` | Inbox | yes | — |
+| `sessions` | Sessions core | yes | `inbox` |
 | `workbench` | Workbench | yes | — |
 | `browser-control` | Browser control | yes | `workbench` |
 | `butler` | Butler | yes | `sessions` |
-| `inbox` | Inbox | yes | `sessions` |
-| `scheduled-tasks` | Scheduled tasks | yes | `sessions` |
+| `scheduled-tasks` | Scheduled tasks | yes | `sessions`, `inbox` |
 | `github` | GitHub | no | `sessions` |
 | `discord` | Discord | no | `butler` |
 | `todo` | Todo | no | `sessions`, `butler`, `github` |
@@ -105,11 +105,11 @@ hears are in [Moments](#moments).
 
 | Plugin | `commands` (`koloft …`) | `channels` | `settings` keys | `ui` entries | `assistJobs` |
 |---|---|---|---|---|---|
-| Sessions core | `help`, `session`, `workspace`, `instructions` | yes | — | — | `title`, `handover`, `turn` |
+| Inbox | — | yes | — | 2 | — |
+| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox` | yes | — | — | `title`, `handover`, `turn` |
 | Workbench | `open`, `diff`, `note` | yes | — | — | `docs` |
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
 | Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |
-| Inbox | `inbox` | yes | — | 2 | — |
 | Scheduled tasks | `cron` | yes | — | 2 | — |
 | GitHub | `gh` | yes | — | — | — |
 | Discord | `discord` | yes | `discord`, with a page | 2 | — |
@@ -190,6 +190,7 @@ the types a plugin registers with.
 | `src/core/typeKeys.ts` | `typeKeys`, `pressesAKey`, `clicksTheMouse` and their helpers: what Koloft types into a session's terminal |
 | `src/core/transcriptPlaces.ts` | `TranscriptPlaces`: where a session's transcript is, on this Mac or on its machine |
 | `src/core/agent/` | what is the same for every agent: the agent ids and the two defaults from the list of agents (`registry.ts`), the manifest type (`manifest.ts`), the session interface `SessionBackend` with its registry `SessionBackends` (`sessionBackends.ts`), and a session's run state, `SessionRuntime` and `envMs` (`sessionRuntime.ts`) |
+| `src/core/connector/` | pure connector types (`ConnectorDefinition`, `ConnectorAccountMeta`, `ConnectorStoreFile`, `WriteConfirmationPreview`), `CONNECTOR_WRITE_ASK_WAIT_MS`, workspace/butler account routing helpers and `wrapUntrustedOutput` |
 | `src/core/scheduleLabel.ts` | `scheduleLabel` and `wakeupItem`: the label of a timer or scheduled task a session is waiting on |
 | `src/core/privateFile.ts` | `PrivateRecordFile`: a JSON record file only the owner can read |
 | `src/core/unknownValue.ts` | `record` and `nonEmptyString`: read a value of unknown shape as an object or as a string that is not empty |
@@ -213,8 +214,8 @@ today.
 |---|---|---|
 | `plugin.ts` | the plugin's manifest | all |
 | `prompts/` | its text blocks for prompts | sessions, browser-control, butler, github, discord, todo |
-| `skill/` | its text blocks for `koloft help` and the `koloft` skill | all but butler and docs-writing |
-| `api.ts` | what other plugins may import | all but inbox and scheduled-tasks |
+| `skill/` | its text blocks for `koloft help` and the `koloft` skill | all but butler, inbox and docs-writing |
+| `api.ts` | what other plugins may import | all but scheduled-tasks |
 | `windowApi.ts` | what other plugins' window code may import: the part of its public surface with no main-process code and no text for agents. It may not import its own `main/` or `prompts/` | butler |
 | `main/` | code that runs in the main process; `start.ts` there is its start function | all but docs-writing |
 | `preload/` | `bridge.ts`, its part of `window.api` | all but todo and docs-writing |
@@ -279,11 +280,12 @@ what reads the field today.
 
 | Field | Type | Meaning | Read by |
 |---|---|---|---|
+| `kind` | `'connector'` | marks an external-service connector plugin so its switch belongs in the Connectors settings page rather than Plugins | `ConnectorRegistry`, `PluginsPane`, `ConnectorsPane` |
 | `offUntilSetUp` | a setting key | an optional plugin that starts off while this setting still holds its default; the owner's choice wins once made ([Switches](#switches)) | `pluginStates` |
 | `text` | list of `TextBlock` | text the plugin adds to agents' prompts ([Text blocks](#text-blocks)) | `composePrompt`, `fillSlots` |
 | `slotsEachAgentFills` | list of slot names | the slots the plugin leaves in its text for each agent to fill with its own words ([Text blocks](#text-blocks)) | `fillSlots` |
 | `slotsAnyAgentAddsTo` | list of slot names | the slots the plugin leaves in text every agent reads, for any agent to add words about itself to ([Text blocks](#text-blocks)) | `fillSlots` |
-| `commands` | list of `{ verb }` | each `koloft <verb>` command the plugin owns ([Commands](#commands)) | `Commands` |
+| `commands` | list of `{ verb, waitsForOwner? }` | each `koloft <verb>` command the plugin owns; setting `waitsForOwner: true` gives local and remote agent shims an 11-minute wait window so commands that ask the owner do not time out ([Commands](#commands)) | `Commands`, `agentShim`, `ConnectorRegistry` |
 | `channels` | list of strings | the IPC channels the plugin's code uses, written `Object.values(CHANNELS)` ([IPC channels](#ipc-channels)) | the unit test `test/unit/ipcChannels.test.ts` only |
 | `moments` | `{ announces?, listens? }`, each a list of moment names | the session moments the plugin announces and those it hears ([Moments](#moments)) | `Moments` |
 | `settings` | `{ page?: { label, words }, keys }` | the setting keys it owns, and its settings page if it has one ([Settings](#settings)) | `registerSettings`, `settingsPages` |
@@ -432,11 +434,10 @@ to a yes-or-no flag, in the order of the list: `agentsThatSay(flag)` in
 all when no agent answers so. A flag states the agent's own fact, with a measured basis in
 its contract ledger.
 
-These are two of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
+This is one of the Todo plugin's blocks, from its `prompts/text.ts` (the file also has a
 longer one about `koloft todo` itself, and exports the notice an old butler conversation gets,
-[Main-process parts](#main-process-parts)). The first
-adds a sentence to the part of the butler's prompt about the `koloft` command; the second
-ends a sentence of the butler's away digest:
+[Main-process parts](#main-process-parts)). It
+adds a sentence to the part of the butler's prompt about the `koloft` command:
 
 ```ts
 import type { TextBlock } from '@core/plugin'
@@ -445,8 +446,7 @@ const SORT_OUT_THE_TO_DOS =
   'When the owner asks you to sort out the to-dos, or what waits on them, run koloft todo and do what it prints.'
 
 export const TEXT: readonly TextBlock[] = [
-  { slot: 'owners-ai-koloft', text: ` ${SORT_OUT_THE_TO_DOS}` },
-  { slot: 'away-digest-more', text: '; koloft todo lists them all' }
+  { slot: 'owners-ai-koloft', text: ` ${SORT_OUT_THE_TO_DOS}` }
 ]
 ```
 
@@ -530,11 +530,10 @@ These are the slots, values, facts and agent flags in use today:
 | slot | `session-answered-by-keys` | Butler; half a sentence at the end of Sessions core's reply for a question Koloft cannot read, with the value `the-question`; left out where a session reads the reply (its `koloft session answer`, whose reply says how to press the keys itself) |
 | slot | `session-close-refused-for-the-owners-ai` | Butler; the end of Sessions core's `koloft session close` refusal for the butler |
 | slot | `handover-from-the-owners-ai` | Butler; the paragraph of Sessions core's handover note that a session the butler started reads first |
-| slot | `away-digest-more` | Todo; the end of the away digest's "And N more" sentence |
 | slot | `todo-method-phone` | Discord; the half-sentence about the phone in `koloft todo`'s method |
 | slot | `route-worktree-picks` | GitHub; the picks ⌘P's routing prompt offers for a new worktree session (an issue number) |
 | slot | `koloft-help` | Sessions core; the guide that `koloft help` prints, the `koloft` skill holds and the `koloft` command carries as a file, with one slot for each other section in its order |
-| slot | `koloft-help-…` | one for each section, rule or half-sentence of that guide; filled by Sessions core, Workbench, Browser control, Inbox, Scheduled tasks, GitHub, Discord and Passwords and sign-in (each plugin's `skill/text.ts` names its own) |
+| slot | `koloft-help-…` | one for each section, rule or half-sentence of that guide; filled by Sessions core, Workbench, Browser control, Scheduled tasks, GitHub, Discord and Passwords and sign-in (each plugin's `skill/text.ts` names its own) |
 | slot any agent adds to | `koloft-help-session-new-examples` | listed by Sessions core; an example line under `koloft session new` that uses the agent's own model names |
 | slot any agent adds to | `koloft-help-own-message-tool` | listed by Sessions core; a line of "How to talk to a session you started" for an agent whose sessions reach each other with a tool of its own |
 | slot any agent adds to | `koloft-help-send-but-own-message-tool` | listed by Sessions core; the half sentence under `koloft session send` for the same tool |
@@ -550,8 +549,7 @@ These are the slots, values, facts and agent flags in use today:
 | value | `lines-gained` | the butler's code; `butler-lines-gained` filled, or empty |
 | value | `lines` | the butler's code; the sentences its conversation does not have yet, from `fillsGained` over every slot the `butler` block names (today `owners-ai-itself-koloft`, `owners-ai-folder-koloft`, `owners-ai-koloft`) |
 | value | `the-question` | Sessions core; "it" or "this one" in `session-answered-by-keys` |
-| value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help`, the project's own rules first when it has some |
-| value | `project-rules` | the caller; the rules the owner wrote for the model and effort of sessions in a project |
+| value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help` |
 | value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest. Discord's `koloft discord setup` gives it too, once for each agent |
 | value | `session-name` | Sessions core's `koloft session new`; the name of the session it started |
 | value | `session-model-tiers` | Sessions core's `koloftPrompt`; the model and effort that agent uses for each kind of task |
@@ -565,8 +563,10 @@ These are the slots, values, facts and agent flags in use today:
 
 ### Commands
 
-A plugin lists each `koloft <verb>` command it owns in `commands`, as `{ verb }`. No two
-plugins list the same verb (`test/unit/commands.test.ts`).
+A plugin lists each `koloft <verb>` command it owns in `commands`, as `{ verb }` (or
+`{ verb, waitsForOwner: true }` when the command may wait on the owner, which gives local and
+remote agent shims an 11-minute wait window). No two plugins list the same verb
+(`test/unit/commands.test.ts`).
 
 The code that answers a command is not in the manifest. It registers itself with the one
 `Commands` object in `src/core/commands.ts`, which the app makes at launch from the list of
@@ -761,7 +761,6 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 
 | Slot | What a plugin puts in | Filled by |
 |---|---|---|
-| `landing-after-close` | where the window lands after the tab on screen closes; one value | Butler |
 | `workspace-claim` | `(workspace) => boolean`: a workspace the plugin shows in a row of its own. The window keeps it out of the sidebar list and puts it last when it looks through every workspace. The main process marks such a folder with `workspace.claim` (`{ by, shownAs }`), and the butler's fill checks `claim.by` against its own id | Butler |
 | `global-note` | a hook that says whether the tab on screen shows the global note instead of its workspace's | Butler |
 | `row-extras` | `{ row, useExtras(on) }`: menu items and a status line for another plugin's sidebar row, named by that row's `ui` id | Discord, for `butler-row` |
@@ -772,7 +771,7 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. Each hook gets `on` as its last argument ([Switches](#switches)). `useWatch` is called from one place in the app and starts and stops watching as `on` changes; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
 | `workspace-line` | `{ useWatch, Line }`: a line under a workspace's head, above its rows | Scheduled tasks |
 | `workspace-git-part` | `{ shows(ws), Mark, fit(heads), Section }`: a part beside a workspace's git mark and in its git panel. `shows` decides whether the mark opens a panel; `Mark` is drawn after the behind badge; `fit` runs in the sidebar's layout effect; `Section` is drawn in the panel, after the branch's freshness | GitHub (the issue and pull request counts) |
-| `workbench-part` | a hook `(ctx) => { button, layer, menuOpen, closeMenu }` the Workbench calls as it draws. `ctx` is `{ visible, treeRoot, session, onReturnFocus, reread, openWeb, closeOtherMenus, gitSteps, push }`; `push` is core's push of this checkout, which a part never runs itself. `button` goes in the Workbench's tab strip after core's branch button, `layer` is where the part's menu and dialogs draw | GitHub (its button, menu and dialogs) |
+| `workbench-part` | a hook `(ctx) => { button, layer, menuOpen, closeMenu }` the Workbench calls as it draws. `ctx` is `{ visible, treeRoot, session, onReturnFocus, reread, openWeb, closeOtherMenus, gitSteps, push }`; `push` is core's push of this checkout, which a part never runs itself. `button` goes at the foot of the Workbench's icon column after core's branch button, as an icon-sized button (28px square, its words in `title` and `aria-label`), `layer` is where the part's menu and dialogs draw | GitHub (its button, menu and dialogs) |
 | `part-hint` | `{ id, part, selector, words }`: the words of a tip shown beside a part on screen ([Tips](#tips)) | GitHub |
 | `worktree-items` | a hook `(wsPath, isGit) => { items, pickWhat, box }`: items the New Worktree Session dialog lists after its worktrees. The fill draws its own box and calls core's `row` for each item | GitHub (open issues and pull requests) |
 | `issue-launch` | `(wsPath, issue) => Promise<LaunchSeed or null>`: the first message, name and trust for a ⌘P session Assist routed to an issue number. With no fill, ⌘P starts `issue-<n>` with what was typed | GitHub |
@@ -894,17 +893,17 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `file-opened` | `FileOpened` | `koloft open` opened a file | Discord (a copy to the owner's phone) |
 | `session-starting` | `SessionStarting` | `koloft session new` is starting a session; a session the owner starts or resumes does not count. Listeners hand back text that goes before its handover | Butler (a helper's role) |
 | `session-started` | `SessionStarted` | `koloft session new` started a session | Discord (its own place in Discord) |
-| `tab-exited` | `TabEnded` | a tab's process ended; `sessionGoesOn` says the session comes back (asleep, restarting, or Koloft quitting) | Sessions core, Butler, Discord, Passwords and sign-in |
+| `tab-exited` | `TabEnded` | a tab's process ended; `sessionGoesOn` says the session comes back (asleep, restarting, or Koloft quitting) | Sessions core, Discord, Passwords and sign-in |
 | `tab-torn-down` | `TabEnded` | after core's own clean-up of an ended tab | Butler, Scheduled tasks |
 | `tab-forgotten` | a tab id | a sleeping tab was closed for good | Butler |
-| `turn-started` | a tab id | a prompt started a turn | Sessions core, Butler, Discord |
-| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so, and `error` holds why when it failed), `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word, and `endedAfterTheNextBegan` when the turn's lines finished only after the next turn had already begun | a turn ended | Sessions core, Workbench, Butler, Discord |
-| `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core, Inbox |
-| `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Sessions core, Butler, Inbox, Scheduled tasks, Discord |
+| `turn-started` | a tab id | a prompt started a turn | Sessions core, Discord |
+| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so, and `error` holds why when it failed), `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word, and `endedAfterTheNextBegan` when the turn's lines finished only after the next turn had already begun | a turn ended | Sessions core, Workbench, Discord |
+| `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core |
+| `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Inbox, Sessions core, Butler, Scheduled tasks, Discord |
 | `state-changed` | `StateChanged` | the run state of a tab changed | Sessions core, Scheduled tasks, Discord |
 | `tool-done` | `ToolDone` | a tool call finished | Sessions core, Discord |
 | `turn-over` | `TurnOver` | a turn is over for good, or starts again | Sessions core |
-| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), each turn that stopped on an error (kind `turn-failed`, with `error` saying why), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Butler, Inbox |
+| `attention-changed` | the attention marks: each session that asks the owner now (kind `approval`), that was asking when its process stopped (`wasAsking`, with the sentence it `asked`; `questionInFull`, every question with its options, when what it asked was a question, and `planInFull`, the plan text when what it asked was a plan approval, which Koloft hands back to it and has it ask again once the owner opens it, unless its own tab's restart stopped it or the session outlives Koloft and so still shows it; `questionOfANudge` when that question was the one Koloft's nudge had it ask, which Koloft has it ask again the same way), each turn that stopped on an error (kind `turn-failed`, with `error` saying why), and each finished turn or unexpected exit, `seen` once the owner has looked at it | the attention marks changed | Discord |
 | `tab-stopping` | `TabStopping` | a tab's process is being stopped, to close, restart or sleep | Browser control |
 | `dialog-closed` | a tab id | a Claude Code dialog closed on screen | Sessions core, Discord |
 
@@ -1005,8 +1004,8 @@ export const start: PluginStart<
 - `startPlugins(PLUGINS, PLUGIN_STARTS, core, deps)` calls each start once, in the order of the
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
-  calls. Sessions core's gives back `tookTheTurn`, which the butler's deps read
-  when a turn ends. It gives back two parts it builds first, as the app loads, because
+  calls. Sessions core's gives back `tookTheTurn`, which the app reads
+  to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because
   they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
   `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions
   set on the run state (`runtime`) and on the backends (`backendHooks`), which the start
@@ -1041,8 +1040,8 @@ export const start: PluginStart<
   Browser control's gives back the `CdpOps` it builds, `startRelay`, done once Electron is
   ready, and the CDP relay's functions the app calls (`setRelayEnabled`, `writeRelayEnv`,
   `relayEndpoint`, `sessionDrivingGuest`, …). Todo's gives back `TODO_NEWS`, which the app
-  hands the butler. The Inbox's gives back the `KoloftInbox` it builds, which the app tells
-  when a session asks, a session is deleted or a tab is rebound, and
+  hands the butler. The Inbox's gives back its `InboxService` (`service`), `rekeySessionLink`
+  for moving a tab's link before bind, and
   `flushInbox`, which the app calls as it quits. Scheduled tasks' gives back `buildRunner`,
   which builds its `CronRunner` once Electron is ready, and `stop`. Passwords and sign-in's
   gives back `buildAsks`, which builds its `SecretAsks` once Electron is ready, and its
@@ -1051,8 +1050,8 @@ export const start: PluginStart<
   switch changes; `writeAgentToolsSudoShims`, which it hands `startToolShim` for each
   agent tab's own tool-shim folder; and `sudoShimFilesForTheMachine`, the files it puts in
   the machine package, none while Passwords is off. The Butler's gives back
-  `buildButler` and `buildDigest`, which build its
-  `Butler` and `AwayDigest` once Electron is ready. Discord's gives back the `channels` it
+  `buildButler`, which builds its
+  `Butler` once Electron is ready. Discord's gives back the `channels` it
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
   which the app reads to hold a tab open, place a card and tell the attention marks a turn
   was taken on Discord, and one `BuildLater` for each of its parts built once Electron is
@@ -1085,8 +1084,8 @@ export const start: PluginStart<
   build a `HandOver` and a `WorkspaceManager` and
   only hand them back, as nothing in the start reads them; the app starts the
   `WorkspaceManager` itself, later in its ready code), Passwords and sign-in's `buildAsks` its `SecretAsks`, and the
-  Butler's `buildButler` and `buildDigest` its `Butler` and `AwayDigest`, and Discord's ten
-  its `DiscordBinding`, `DiscordLink`, `Rooms`, `OldThreads`, `ButlerTyping`, `AskButtons`,
+  Butler's `buildButler` its `Butler`, and Discord's eleven
+  its `DiscordBinding`, `DiscordLink`, `Rooms`, `AwayRooms`, `OldThreads`, `ButlerTyping`, `AskButtons`,
   `SecretCards`, `InstructionCards`, `Interactions` and `DiscordRelay`, each called on a
   line of its own among the parts of other plugins it needs or that need it; Workbench's `setUpBrowserPartition` and `setUpExtensions` and
   Browser control's `startRelay` are the same shape with nothing given back
@@ -1120,11 +1119,10 @@ function gets its deps through the start's `deps`, as Workbench's web-page parts
 Browser control's `CdpOps`, Sessions core's `SessionRuntime`, `SessionBackends`,
 `AttentionTracker`, `StartedSessions`,
 `StoppedNudge`, `SlashCommands`, `SleepingTabs` and `SessionSync` (its `TabLifecycle` takes
-no deps), the Inbox's `Inbox` and
-`KoloftInbox` and Discord's tab channels and phone copier do, or through the `BuildLater`
+no deps), the Inbox's `Inbox` and Discord's tab channels and phone copier do, or through the `BuildLater`
 it gives back, as Scheduled tasks' `CronRunner`, Sessions core's `SessionAsks`,
 `InstructionAsks`, `HandOver` and `WorkspaceManager`, Passwords and sign-in's `SecretAsks`, the
-Butler's `Butler` and `AwayDigest` and Discord's ten parts built once Electron is ready
+Butler's `Butler` and Discord's eleven parts built once Electron is ready
 do. `src/main/index.ts` imports no plugin's `main/` file: the parts and helpers its own
 code still calls, it reads from what each start gives back ([Starting](#starting)), and
 their types it works out from `PluginStartDeps` and `PluginsStarted`. A part never imports another plugin
@@ -1171,7 +1169,7 @@ kind of `attention-changed` mark (with an optional `error` line), and an optiona
 on `turn-ended`'s turn. Version 5 took out the `judgesAReply`
 kind of small job, `turn-ended` now also carries `onlyAnsweredANudge`, and a mark of
 `attention-changed` may carry `questionOfANudge`; a mark may since also carry
-`questionInFull`, with no new version. Version 4 changed what a mark that
+`questionInFull` and `planInFull`, with no new version. Version 4 changed what a mark that
 `attention-changed` carries means: a mark asks the owner only when its kind is `approval` or it
 has `wasAsking`; any other mark is news, and `seen` says the owner has looked at it. The `fyi`
 field is gone. Version 3 took out the `sidebar-foot`

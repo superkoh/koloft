@@ -700,6 +700,39 @@ describe('acting on a Codex account', () => {
   })
 })
 
+describe('the models one Codex account lists', () => {
+  it('are read from that account’s own home', async () => {
+    const homesAsked: string[] = []
+    const { listedModelsOf } = codexHomeAccounts({
+      app: { getPath: () => '/data' },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => undefined,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [account('work'), account('home')],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      codexSharedConfig: () => '/data/config.toml',
+      codexSessions: () =>
+        ({
+          listedModels: async (home: string) => {
+            homesAsked.push(home)
+            return [{ id: 'gpt-6.1-sol', efforts: ['low'] }]
+          }
+        }) as unknown as CodexSessions,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    expect(await listedModelsOf('home')).toEqual([{ id: 'gpt-6.1-sol', efforts: ['low'] }])
+    expect(homesAsked).toEqual([codexHomeOf('/data', 'home')])
+  })
+})
+
 describe('a Codex account', () => {
   const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
 

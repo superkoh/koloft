@@ -9,8 +9,13 @@ vi.mock('node-pty', () => ({ spawn: vi.fn() }))
 import {
   SHARED_FOLDER_AGENT_SHIM,
   REMOTE_AGENT_SHIM,
+  buildRemoteAgentShim,
+  buildSharedFolderAgentShim,
+  folderAgentShim,
+  verbsWaitingForOwner,
   writeAgentShim
 } from '../../src/main/agentShim'
+import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
@@ -322,21 +327,6 @@ describe('koloft command in a Codex session', () => {
       expect(guide.stdout).toBe(agentGuide() + '\n')
     }
   })
-
-  it("prints the guide with its project's own rules for picking a model, quotes and $ kept as written", async () => {
-    const rules = 'Code: "opus", high — not $HOME or `whoami`.'
-    writeAgentShim(
-      shimDir,
-      requestDir,
-      'codex',
-      CANNOT_WRITE_THE_REQUEST.codex,
-      writeAgentToolsSudoShims,
-      rules
-    )
-    const guide = await run(path.join(shimDir, 'koloft'), ['help'], {})
-    expect(guide.stdout).toBe(agentGuide(rules) + '\n')
-    expect(guide.stdout).toContain(rules)
-  })
 })
 
 describe('koloft command in a Codex or Antigravity session says which agent it runs in, and what stops it', () => {
@@ -383,4 +373,78 @@ describe('koloft command in a Codex or Antigravity session says which agent it r
       }
     }
   )
+})
+
+describe('dynamic waitsForOwner long-wait branches in local and remote shims', () => {
+  const samplePlugins: PluginManifest[] = [
+    {
+      formatVersion: PLUGIN_FORMAT_VERSION,
+      id: 'service-a',
+      name: 'Service A',
+      does: 'Test connector A',
+      mandatory: false,
+      needs: [],
+      kind: 'connector',
+      commands: [{ verb: 'mail', waitsForOwner: true }, { verb: 'plain' }]
+    },
+    {
+      formatVersion: PLUGIN_FORMAT_VERSION,
+      id: 'service-b',
+      name: 'Service B',
+      does: 'Test connector B',
+      mandatory: false,
+      needs: [],
+      kind: 'connector',
+      commands: [{ verb: 'chat', waitsForOwner: true }]
+    }
+  ]
+
+  it('collects waitsForOwner verbs without duplicates and rejects unsafe shell characters', () => {
+    expect(verbsWaitingForOwner(samplePlugins)).toEqual(['mail', 'chat'])
+    expect(() =>
+      verbsWaitingForOwner([
+        {
+          formatVersion: PLUGIN_FORMAT_VERSION,
+          id: 'bad',
+          name: 'Bad',
+          does: 'Bad',
+          mandatory: false,
+          needs: [],
+          commands: [{ verb: 'bad;rm', waitsForOwner: true }]
+        }
+      ])
+    ).toThrow(/Unsafe verb/)
+  })
+
+  it('emits an 11-minute wait limit in shared, folder, and remote shims for waitsForOwner commands and executes cleanly', async () => {
+    const sharedScript = buildSharedFolderAgentShim(samplePlugins)
+    const remoteScript = buildRemoteAgentShim(samplePlugins)
+    const folderScript = folderAgentShim(
+      'codex',
+      agentDir,
+      '/tmp/guide.txt',
+      'cannot write',
+      samplePlugins
+    )
+
+    expect(sharedScript).toContain('case "$1" in mail|chat) limit=13200 ;; esac')
+    expect(folderScript).toContain('case "$1" in mail|chat) limit=13200 ;; esac')
+    expect(remoteScript).toContain('case "$1" in mail|chat) limit=2640 ;; esac')
+
+    const localShim = path.join(shimDir, 'koloft-long-wait')
+    fs.writeFileSync(localShim, sharedScript, { mode: 0o755 })
+    const localCommands = testCommands({
+      mail: (args) => answered(`mail:${args.join(' ')}`)
+    })
+    watcher = new AgentRequests({
+      commands: localCommands,
+      tab: () => ({ util: false }),
+      session,
+      enabled: () => true,
+      alive: () => true
+    }).watch(agentDir)
+    const r = await run(localShim, ['mail', 'send'], claudeEnv())
+    expect(r.status).toBe(0)
+    expect(r.stdout).toBe('mail:send\n')
+  })
 })

@@ -115,7 +115,6 @@ import type { SentNote, SessionMessages } from '../../../../src/core/agent/sessi
 import type { ResumeProbes } from '../../../../src/main/resumePlan'
 import { butlersWords } from '../../../../src/plugins/butler/main/sessionHooks'
 import { withoutTheRelayTag } from '../../../../src/plugins/discord/main/sessionHooks'
-import { INBOX_SENDER } from '../../../../src/plugins/inbox/main/inbox'
 import { backendIdOf } from '../../../../src/shared/sessionBackend'
 import type { AgentReply } from '../../../../src/core/command'
 import type { BackendId, SessionInfo, SessionRow } from '../../../../src/shared/types'
@@ -391,7 +390,6 @@ const tabWrote = (proc: (typeof terminal.procs)[number], from: number): string[]
 
 interface Stage {
   verb(args: string[], fromTab: string): Promise<string>
-  sendFrom: ReturnType<typeof sessionVerb>['sendFrom']
   tellFromKoloft: ReturnType<typeof sessionVerb>['tellFromKoloft']
   turnEnded(said: string, reply: string): boolean
   waitsOnSender(): boolean
@@ -628,7 +626,16 @@ async function stage(kind: Kind): Promise<Stage> {
       pinnedWorkspaces: () => [{ path: world.repo, missing: false }],
       peerNames: () => async () => null,
       turnedOff: () => null,
-      projectRules: async () => undefined,
+      sessionMethods: () => ({
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
+      }),
+      noUsableAccount: () => null,
+      installedBackends: async () => [
+        { id: 'claude', available: true },
+        { id: 'codex', available: true },
+        { id: 'agy', available: true }
+      ],
       pickFacts: async () => ({ standInForTheStrongestModel: null }),
       launch: async () => null,
       handOverLaunch: () => {
@@ -736,7 +743,6 @@ async function stage(kind: Kind): Promise<Stage> {
       } as never)
       return `exit ${reply.exit}: ${reply.text}`
     },
-    sendFrom: verbs.sendFrom,
     tellFromKoloft: verbs.tellFromKoloft,
     turnEnded: (said, reply) =>
       verbs.turnEnded(TARGET_TAB, { said: [{ who: 'owner', text: said, at: 1 }], reply, at: 1 }),
@@ -904,51 +910,6 @@ async function everyCase(kind: Kind): Promise<string> {
   out.push(
     section("Koloft's own notice (a restart cut the run off)", [
       `delivered: ${await s.tellFromKoloft(TARGET_TAB, 'The restart cut your run off.')}`,
-      ...(await s.drain())
-    ])
-  )
-
-  out.push(
-    section('the Inbox sends, the target idle', [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', false))}`,
-      ...(await s.drain())
-    ])
-  )
-
-  out.push(
-    section("the Inbox sends an answer to the session's own question (toItsOwnSession)", [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', true))}`,
-      ...(await s.drain())
-    ])
-  )
-
-  out.push(
-    section('the Inbox sends, the message holding </cross-session-message>', [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, WITH_THE_CLOSING_TAG, false))}`,
-      ...(await s.drain())
-    ])
-  )
-
-  s.setApi(false)
-  s.setBusy(true)
-  const inboxBusy = s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', false)
-  const inboxBusyNow = await s.drain()
-  s.setBusy(false)
-  out.push(
-    section('the Inbox sends, the target busy, with its own API not answering', [
-      'got while it was busy:',
-      ...inboxBusyNow,
-      `the Inbox sees: ${JSON.stringify(await inboxBusy)}`,
-      'got once its turn ended:',
-      ...(await s.drain())
-    ])
-  )
-  s.setApi(true)
-
-  s.shut()
-  out.push(
-    section('the Inbox sends, the target closed (resumed first)', [
-      `the Inbox sees: ${JSON.stringify(await s.sendFrom(INBOX_SENDER, TARGET_SESSION, 'Yes, go ahead.', false))}`,
       ...(await s.drain())
     ])
   )

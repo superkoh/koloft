@@ -6,11 +6,10 @@ import {
   ENDING_A_TURN_SLOT,
   PICKED_FLAGS,
   PICK_FOR_THE_TASK,
-  WAITING_QUESTION_TOOL,
-  withProjectRules
+  WAITING_QUESTION_TOOL
 } from './prompts/text'
 
-export { PICKED_FLAGS, PICK_FOR_THE_TASK, WAITING_QUESTION_TOOL, withProjectRules }
+export { PICKED_FLAGS, PICK_FOR_THE_TASK, WAITING_QUESTION_TOOL }
 export { FROM_KOLOFT } from './shared/messageOpenings'
 export {
   SlashCommands,
@@ -19,14 +18,14 @@ export {
   type SlashTarget,
   type SlashResult
 } from './main/slashCommands'
-export { RepliesOwed, type ReplyListener } from './main/repliesOwed'
+export { RepliesOwed } from './main/repliesOwed'
 export { ANSWER_NOT_TAKEN, PLAN_IS_IN_ITS_SESSION } from './main/dialog'
 export type { Question } from '@core/agent/ask'
 export { NO_LONGER_OPEN, SHOWS_NO_DIALOG, type AnswerReader } from './main/sessionAsks'
 export { NUDGED_AFTER_QUIET_MS, nudgeWords } from './main/stoppedNudge'
+export { SHOW_PLAN_AGAIN } from './shared/nudgeWords'
 export { ONLY_WAITING_CHECKED_EVERY_MS } from './main/onlyWaiting'
 export { HandOver, type HandOverDeps, type HandingMarks, type Recipient } from './main/handOver'
-export type { SendResult, StartResult, StartSpec } from './main/sendAndStart'
 export {
   placedRows,
   resolveWorkspace,
@@ -59,11 +58,10 @@ export {
   changeSummary
 } from './shared/instructionAsks'
 
-export function koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds = false): string {
+export function koloftPrompt(backend: BackendId, quietTurnEnds = false): string {
   const context = {
     agent: backend,
     values: {
-      'project-rules': withProjectRules(rules, ''),
       'question-tool': agentManifest(backend).questionToolName,
       'session-model-tiers': tiersOf(backend)
     }

@@ -1,6 +1,7 @@
 import { dedupKey } from '@shared/browserRoute'
 import { basename, dirname } from '@shared/preview'
 import type { ArtifactView, PersistedTab, WorkbenchTabKind } from '@shared/types'
+import type { WorkbenchCategory } from '@shared/workbenchCategories'
 import { PERSISTED_TAB_CAP } from '@shared/workbenchState'
 
 export const KIND_TAB_CAP = PERSISTED_TAB_CAP
@@ -10,7 +11,15 @@ function capFor(kind: 'web' | 'file' | 'terminal'): number {
   return (typeof window !== 'undefined' && window.api?.browserTabCap) || KIND_TAB_CAP
 }
 
+export const CHANGES_TAB_ID = 'changes'
+
 export const FILES_TAB_ID = 'files'
+
+const PINNED_TAB_IDS: readonly string[] = [CHANGES_TAB_ID, FILES_TAB_ID]
+
+export function isPinnedTab(id: string | undefined): boolean {
+  return !!id && PINNED_TAB_IDS.includes(id)
+}
 
 export interface WorkbenchTab {
   id: string
@@ -50,12 +59,21 @@ function mintId(): string {
   return `wt${seq}`
 }
 
-function filesTab(): WorkbenchTab {
-  return { id: FILES_TAB_ID, kind: 'files', title: 'Files', unread: false }
+function pinnedTabs(): WorkbenchTab[] {
+  return [
+    { id: CHANGES_TAB_ID, kind: 'changes', title: 'Changes', unread: false },
+    { id: FILES_TAB_ID, kind: 'files', title: 'Files', unread: false }
+  ]
 }
 
+const PINNED_RECENCY = [FILES_TAB_ID, CHANGES_TAB_ID]
+
 export function emptyTabSet(): WorkbenchTabSet {
-  return { tabs: [filesTab()], activeId: FILES_TAB_ID, recency: [FILES_TAB_ID] }
+  return { tabs: pinnedTabs(), activeId: CHANGES_TAB_ID, recency: [...PINNED_RECENCY] }
+}
+
+export function pinnedTabLastShown(set: WorkbenchTabSet): string {
+  return set.recency.findLast(isPinnedTab) ?? CHANGES_TAB_ID
 }
 
 export function restoreTabSet(tabs: PersistedTab[]): WorkbenchTabSet {
@@ -75,8 +93,11 @@ export function restoreTabSet(tabs: PersistedTab[]): WorkbenchTabSet {
       view: t.kind === 'file' ? t.view : undefined
     })
   }
-  const all = [filesTab(), ...kept]
-  return { tabs: all, activeId: FILES_TAB_ID, recency: all.map((t) => t.id) }
+  return {
+    tabs: [...pinnedTabs(), ...kept],
+    activeId: CHANGES_TAB_ID,
+    recency: [...kept.map((t) => t.id), ...PINNED_RECENCY]
+  }
 }
 
 export function persistTabs(set: WorkbenchTabSet): PersistedTab[] {
@@ -183,11 +204,15 @@ export function openTab(
     hasTarget && opts.source !== 'cdp' ? set.tabs.find((t) => sameTarget(t, opts)) : undefined
   if (hit) {
     if (opts.source === 'user') {
-      const withLine =
-        opts.line === undefined
-          ? set
-          : { ...set, tabs: set.tabs.map((t) => (t.id === hit.id ? { ...t, line: opts.line } : t)) }
-      return { set: activateTab(withLine, hit.id), tabId: hit.id, created: false, evicted: null }
+      const repointed =
+        (!hit.sourceTabId || isPinnedTab(hit.sourceTabId)) && isPinnedTab(opts.sourceTabId)
+      const found = {
+        ...hit,
+        line: opts.line ?? hit.line,
+        ...(repointed && { sourceTabId: opts.sourceTabId, sourcePath: opts.sourcePath })
+      }
+      const patched = { ...set, tabs: set.tabs.map((t) => (t.id === hit.id ? found : t)) }
+      return { set: activateTab(patched, hit.id), tabId: hit.id, created: false, evicted: null }
     }
     const at = opts.agentOpenedAt
     if (hit.id === set.activeId && at === undefined) {
@@ -264,23 +289,54 @@ export function openTab(
   }
 }
 
+export type { WorkbenchCategory }
+
+export type TabCategory = Exclude<WorkbenchCategory, 'changes'>
+
+export function categoryOfKind(kind: WorkbenchTabKind): WorkbenchCategory {
+  return kind === 'file' ? 'files' : kind
+}
+
+export function categoryShown(set: WorkbenchTabSet | undefined): WorkbenchCategory {
+  return categoryOfKind(set?.tabs.find((t) => t.id === set.activeId)?.kind ?? 'changes')
+}
+
+export function shownTabCloses(set: WorkbenchTabSet | undefined): boolean {
+  return !!set?.tabs.some((t) => t.id === set.activeId && !isPinnedTab(t.id))
+}
+
+export function categoryTabs(set: WorkbenchTabSet, category: WorkbenchCategory): WorkbenchTab[] {
+  return set.tabs.filter((t) => categoryOfKind(t.kind) === category)
+}
+
+export function lastUsedIn(set: WorkbenchTabSet, category: WorkbenchCategory): string | undefined {
+  const tabs = categoryTabs(set, category)
+  const seen = new Set(tabs.filter((t) => !t.unread).map((t) => t.id))
+  const all = new Set(tabs.map((t) => t.id))
+  return set.recency.findLast((id) => seen.has(id)) ?? set.recency.findLast((id) => all.has(id))
+}
+
 export function closeTab(set: WorkbenchTabSet, id: string): WorkbenchTabSet {
-  if (id === FILES_TAB_ID) return set
-  const idx = set.tabs.findIndex((t) => t.id === id)
-  if (idx < 0) return set
+  if (isPinnedTab(id)) return set
+  const closed = set.tabs.find((t) => t.id === id)
+  if (!closed) return set
+  const siblings = categoryTabs(set, categoryOfKind(closed.kind))
+  const at = siblings.indexOf(closed)
   const tabs = set.tabs
     .filter((t) => t.id !== id)
     .map((t) => (t.sourceTabId === id ? { ...t, sourceTabId: undefined } : t))
   const activeId =
-    set.activeId === id ? (tabs[idx]?.id ?? tabs[idx - 1]?.id ?? FILES_TAB_ID) : set.activeId
+    set.activeId === id
+      ? (siblings[at + 1]?.id ?? siblings[at - 1]?.id ?? pinnedTabLastShown(set))
+      : set.activeId
   return { tabs, activeId, recency: set.recency.filter((r) => r !== id) }
 }
 
 export function moveTab(set: WorkbenchTabSet, id: string, to: number): WorkbenchTabSet {
-  if (id === FILES_TAB_ID) return set
+  if (isPinnedTab(id)) return set
   const from = set.tabs.findIndex((t) => t.id === id)
   if (from < 0) return set
-  const target = Math.max(1, Math.min(set.tabs.length - 1, to))
+  const target = Math.max(PINNED_TAB_IDS.length, Math.min(set.tabs.length - 1, to))
   if (target === from) return set
   const tabs = set.tabs.slice()
   const [moved] = tabs.splice(from, 1)
@@ -289,10 +345,12 @@ export function moveTab(set: WorkbenchTabSet, id: string, to: number): Workbench
 }
 
 export function cycleTab(set: WorkbenchTabSet, dir: 1 | -1): WorkbenchTabSet {
-  if (set.tabs.length < 2) return set
-  const at = set.tabs.findIndex((t) => t.id === set.activeId)
-  const next = set.tabs[(at + dir + set.tabs.length) % set.tabs.length]
-  return activateTab(set, next.id)
+  const active = set.tabs.find((t) => t.id === set.activeId)
+  if (!active) return set
+  const siblings = categoryTabs(set, categoryOfKind(active.kind))
+  if (siblings.length < 2) return set
+  const at = siblings.indexOf(active)
+  return activateTab(set, siblings[(at + dir + siblings.length) % siblings.length].id)
 }
 
 export function navigateTab(set: WorkbenchTabSet, id: string, url: string): WorkbenchTabSet {
@@ -423,7 +481,7 @@ export function fileLabels(set: WorkbenchTabSet): Record<string, string> {
 }
 
 export function tabLabel(set: WorkbenchTabSet, tab: WorkbenchTab): string {
-  if (tab.kind === 'files') return 'Files'
+  if (tab.kind === 'files') return 'Browse'
   if (tab.kind === 'terminal') return tab.title
   if (tab.kind === 'web') return webLabel(tab)
   return fileLabels(set)[tab.id] ?? tab.title ?? ''

@@ -25,6 +25,7 @@ import {
   discordOnDisk,
   closeMenu,
   FAKE_CODEX_SESSION_TITLE,
+  landsOnTheWorkspaceRow,
   menuItemTexts,
   newSessionInWith,
   notesIsland,
@@ -50,7 +51,7 @@ import {
   picksFor
 } from './helpers/p1'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { closeSettings, openSettings } from './helpers/extensions'
+import { closeSettings, openPluginPage, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
   killFakeRemote,
@@ -654,6 +655,30 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
+  test('the butler takes what Settings ▸ Assist sets for it first and the rest from Settings ▸ Sessions ▸ Default model, as its row in Settings ▸ Assist says', async ({
+    env
+  }) => {
+    const { page, close } = await launched(env, {
+      koloftPicks: { claude: { model: 'sonnet', effort: 'low' } },
+      assist: { backend: 'claude', rows: { butler: { backend: 'claude', effort: 'medium' } } }
+    })
+    try {
+      const pane = await openPluginPage(page, 'Butler')
+      await pane.getByRole('button', { name: /^Alfred: / }).click()
+      const hint = pane.locator('.set-row.child .fgrid .field-hint', { hasText: /^Default: / })
+      await expect(hint).toContainText('Settings ▸ Sessions ▸ Default model')
+      await expect(hint).toContainText('Sonnet · Low')
+      await closeSettings(page)
+
+      await openButler(page)
+      const { argv } = (await waitForAllCalls(env, 1))[0]
+      expect(argv[argv.indexOf('--model') + 1]).toBe('sonnet')
+      expect(argv[argv.indexOf('--effort') + 1]).toBe('medium')
+    } finally {
+      await close()
+    }
+  })
+
   // AGY§5 AGY§8
   test('an Antigravity butler opened from the sidebar that is stuck on a setup screen is closed at the start deadline as "did not start", with nothing said to it', async ({
     env
@@ -924,7 +949,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
     }
   })
 
-  test('closing an ordinary session’s tab lands on the butler, opening it when it was not open; closing the butler’s own tab does not open it again', async ({
+  test('closing an ordinary session’s tab selects its workspace row and leaves a closed butler closed; closing the butler’s own tab while a session is open does not open it again', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -934,16 +959,14 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await waitStartupTurnOver(page, 'ws-a')
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(wsRows(page, 'ws-a')).toHaveClass(/cold/)
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
-      await expect.poll(() => butlerCalls(env).length).toBe(1)
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
+      expect(butlerCalls(env)).toHaveLength(0)
 
       await startSessionIn(page, 'ws-b')
-      await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-      await waitStartupTurnOver(page, 'ws-b')
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(wsRows(page, 'ws-b')).toHaveClass(/cold/)
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/)
-
+      await butlerRow(page).click()
+      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
+      await expect.poll(() => butlerCalls(env).length).toBe(1)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
       await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
@@ -954,7 +977,7 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
     }
   })
 
-  test('a watched session that ends by itself lands on the butler too; one that ends while the owner watches another leaves the screen where it is', async ({
+  test('a watched session that ends by itself selects its workspace row too; one that ends while the owner watches another leaves the screen where it is', async ({
     env
   }) => {
     const { page, close } = await launched(env)
@@ -962,7 +985,8 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
       await startSessionIn(page, 'ws-a')
       await runIn(page, centerTerm(page), '/exit')
       await expect(wsRows(page, 'ws-a')).toHaveCount(0, { timeout: 30_000 })
-      await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      expect(butlerCalls(env)).toHaveLength(0)
 
       const before = readAllCalls(env).length
       await startSessionIn(page, 'ws-a')

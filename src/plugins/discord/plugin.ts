@@ -1,5 +1,6 @@
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import {
+  ATTENTION_CHANGED,
   DIALOG_CLOSED,
   FILE_OPENED,
   SESSION_BOUND,
@@ -46,7 +47,8 @@ export const plugin: PluginManifest = {
       SESSION_BOUND.name,
       STATE_CHANGED.name,
       TOOL_DONE.name,
-      DIALOG_CLOSED.name
+      DIALOG_CLOSED.name,
+      ATTENTION_CHANGED.name
     ]
   }
 }

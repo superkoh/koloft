@@ -1,7 +1,12 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedNoClaudeAccountButStillSetUp, seedSettings, type E2EEnv } from './helpers/env'
-import { openPluginPage, openSettings, settingsNavItems } from './helpers/extensions'
+import {
+  openConnectorsPane,
+  openPluginPage,
+  openSettings,
+  settingsNavItems
+} from './helpers/extensions'
 import {
   butlerHelperRows,
   butlerRow,
@@ -52,6 +57,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       const main = await openPluginsPane(page)
       const nav = await settingsNavItems(page)
       expect(nav).not.toContain('Discord')
+      expect(nav.indexOf('Connectors')).toBe(nav.indexOf('Accounts') + 1)
       expect(nav.indexOf('Plugins')).toBe(nav.indexOf('Assist') + 1)
 
       await expect(main.locator('.set-row').first()).toContainText('Let agents use Koloft')
@@ -71,7 +77,8 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       await expect(row(main, 'Todo')).toContainText('Needs Sessions core, Butler and GitHub.')
       await expect(row(main, 'Discord')).toContainText('Talk to Alfred from your phone')
 
-      for (const name of ['GitHub', 'Todo', 'Passwords and sign-in', 'Docs writing']) {
+      await expect(main.getByRole('switch', { name: 'GitHub', exact: true })).toHaveCount(0)
+      for (const name of ['Todo', 'Passwords and sign-in', 'Docs writing']) {
         await expect(main.getByRole('switch', { name, exact: true })).toBeChecked()
         await expect(row(main, name).getByRole('button', { name: /Set up/ })).toHaveCount(0)
       }
@@ -95,13 +102,15 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
     }
   })
 
-  test('turning GitHub off turns Todo off with it: Todo’s switch is disabled with the reason, its row says GitHub is off, only GitHub’s choice is saved, it survives a restart, and turning GitHub on gives Todo back its own choice', async ({
+  test('turning GitHub off in Connectors turns Todo off with it: Todo’s switch is disabled with the reason, its row says GitHub is off, only GitHub’s choice is saved, it survives a restart, and turning GitHub on gives Todo back its own choice', async ({
     env
   }) => {
     let { app, page } = await launched(env)
     try {
-      let main = await openPluginsPane(page)
+      let main = await openConnectorsPane(page)
       await main.getByRole('switch', { name: 'GitHub', exact: true }).uncheck()
+      await page.locator('.set-ni', { hasText: 'Plugins' }).click()
+      await expect(main.locator('.set-ph h3')).toHaveText('Plugins')
       const todo = main.getByRole('switch', { name: 'Todo', exact: true })
       await expect(todo).not.toBeChecked()
       await expect(todo).toBeDisabled()
@@ -113,11 +122,14 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
 
       await quitAndClose(app)
       ;({ app, page } = await launched(env))
-      main = await openPluginsPane(page)
+      main = await openConnectorsPane(page)
       await expect(main.getByRole('switch', { name: 'GitHub', exact: true })).not.toBeChecked()
+      await page.locator('.set-ni', { hasText: 'Plugins' }).click()
       await expect(main.getByRole('switch', { name: 'Todo', exact: true })).toBeDisabled()
 
+      await page.locator('.set-ni', { hasText: 'Connectors' }).click()
       await main.getByRole('switch', { name: 'GitHub', exact: true }).check()
+      await page.locator('.set-ni', { hasText: 'Plugins' }).click()
       await expect(main.getByRole('switch', { name: 'Todo', exact: true })).toBeChecked()
       await expect(main.getByRole('switch', { name: 'Todo', exact: true })).toBeEnabled()
       await expect(row(main, 'Todo')).not.toContainText('is off.')
@@ -185,6 +197,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       await expect(main.locator('.set-row').first()).toContainText(
         'Other parts of Koloft are built on it, so it has no switch.'
       )
+      await expect(main).toContainText('Needs Inbox.')
       await expect(main.getByRole('switch')).toHaveCount(0)
       await expect(main.locator('.set-grp')).toHaveText(['Small jobs'])
       expect(await jobs()).toEqual(['Always on', 'Name a new session', 'Translate a handover'])
@@ -196,7 +209,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
 
       main = await page_('Inbox')
       expect(await jobs()).toEqual(['Always on'])
-      await expect(main).toContainText('Needs Sessions core.')
+      await expect(main).not.toContainText('Needs ')
       await back()
 
       main = await page_('Butler')

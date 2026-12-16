@@ -3,7 +3,7 @@ gh  link → /fixture/shim/gh
 git  link → /fixture/git-bin/git
 koloft  file 0755
 koloft-askpass  file 0755
-koloft-guide.txt  file 0644  (Koloft's agent guide with the project rules: its text is pinned by agentGuide.test.ts)
+koloft-guide.txt  file 0644  (Koloft's agent guide: its text is pinned by promptText.test.ts as help/koloft-help)
 open  file 0755
 playwright-cli  link → /fixture/playwright-bin/playwright-cli
 sudo  file 0755

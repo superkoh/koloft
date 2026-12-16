@@ -41,11 +41,16 @@ export const start: StartAgent = (koloft) => {
       [],
       quotaAModelDrawsOn(model)
     )
+    return picked ? oneShotTargetOn(picked.name) : null
+  }
+
+  // AGY§6 AGY§20
+  async function oneShotTargetOn(account: string): Promise<OneShotTarget | null> {
     const binary = await agyBinary()
-    if (!picked || !binary) return null
-    const apiKey = await agyApiKeyOf(picked.name)
+    if (!binary) return null
+    const apiKey = await agyApiKeyOf(account)
     if (koloft.oneShotsEnded()) return null
-    const shot = oneShotAgyHome(agyHomeFor(picked.name), oneShotsDir, !!apiKey)
+    const shot = oneShotAgyHome(agyHomeFor(account), oneShotsDir, !!apiKey)
     return {
       binary,
       env: { ...sessions?.defaultEnv, ...agyAccountEnv(apiKey) },
@@ -58,7 +63,7 @@ export const start: StartAgent = (koloft) => {
     main: {
       id: 'agy',
       oneShotTarget,
-      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget),
+      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget, oneShotTargetOn),
       tools: agyTools,
       machinePackage: agyMachinePackage,
       heartbeat: agyConversationNamesHeartbeat,

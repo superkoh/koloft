@@ -8,8 +8,6 @@ interface OwedSessionEntry extends OwedToSession {
   suppressedBy?: Set<object>
 }
 
-export type ReplyListener = (reply: string) => void
-
 interface EndedTurn {
   reply: string
   said: readonly { text: string }[]
@@ -17,11 +15,10 @@ interface EndedTurn {
 
 export class RepliesOwed {
   private toSessions = new Map<string, OwedSessionEntry>()
-  private toListeners = new Map<string, ReplyListener>()
 
   owesItsReply(tab: string): boolean {
     const owed = this.toSessions.get(tab)
-    return (!!owed && !owed.suppressedBy?.size) || this.toListeners.has(tab)
+    return !!owed && !owed.suppressedBy?.size
   }
 
   owesSession(tab: string, sessionId: string): boolean {
@@ -56,10 +53,6 @@ export class RepliesOwed {
       if (owed.suppressedBy.size === 0) delete owed.suppressedBy
       return
     }
-  }
-
-  oweListener(tab: string, listener: ReplyListener): void {
-    this.toListeners.set(tab, listener)
   }
 
   async owing<T>(
@@ -98,12 +91,6 @@ export class RepliesOwed {
 
   turnEnded(tab: string, turn: EndedTurn, payOwner: (owner: string) => boolean): boolean {
     const reply = turn.reply.trim()
-    const listener = this.toListeners.get(tab)
-    if (listener && reply) {
-      this.toListeners.delete(tab)
-      listener(reply)
-      return true
-    }
     const owed = this.toSessions.get(tab)
     if (!owed) return false
     const { owner, asked } = owed
@@ -115,18 +102,12 @@ export class RepliesOwed {
 
   forget(tab: string): void {
     this.toSessions.delete(tab)
-    this.toListeners.delete(tab)
   }
 
   moved(oldTab: string, newTab: string): void {
-    carryOver(this.toSessions, oldTab, newTab)
-    carryOver(this.toListeners, oldTab, newTab)
+    const debt = this.toSessions.get(oldTab)
+    if (debt === undefined) return
+    this.toSessions.delete(oldTab)
+    this.toSessions.set(newTab, debt)
   }
-}
-
-function carryOver<V>(debts: Map<string, V>, oldTab: string, newTab: string): void {
-  const debt = debts.get(oldTab)
-  if (debt === undefined) return
-  debts.delete(oldTab)
-  debts.set(newTab, debt)
 }

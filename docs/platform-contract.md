@@ -484,6 +484,18 @@ promise nobody handled to the same log, with no toast.
   `dom-ready`, and `about:blank`'s own `did-stop-loading` lands about 3 ms before it
   (another measurement: +394 ms, with the real load still going). A CDP client handed
   the page at that stop gets it about 170 ms before the real page commits.
+- **The boot `about:blank` can stay in the guest's history.** In 6 of 60 fresh guests
+  mounted on one URL, the real page committed as a second entry: `history.length` 2,
+  `canGoBack()` true from the first `did-navigate` on, and `goBack()` showed the blank
+  boot page; in the other 54 it was 1. A first URL that fails (a refused port) does the
+  same: in 8 of 40 the error page left `canGoBack()` true. An error page fires
+  `did-fail-load`, not `did-navigate`, and `getURL()` is then the failed URL.
+  `clearHistory()` keeps only the entry shown when it lands, so called at the first
+  `did-navigate` or `did-fail-load` while `getURL()` still names that event's URL, it
+  drops the boot entry alone: after it, 0 of 40 loading and 0 of 20 failing guests kept
+  it. Measured 2026-12-15, Electron 43.9.1, in the e2e suite's hidden window in the test
+  VM, with a probe spec (the first web tab of a fresh app, its URL typed at once or after
+  3 s), then removed; BB-M08 is the case that shows it.
 - **`loadURL()` rejects when a navigation is aborted** (a redirect away, a Stop, a URL
   that becomes a download). Real load failures come through `did-fail-load`.
 - **`src` stays at the boot `about:blank` after `loadURL`**; only `getURL()` tells the
@@ -2543,6 +2555,41 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
   ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
   E-SSH-E8.)
+- **Typed text sent into an `ssh -tt … tmux attach` whose line has gone silent is lost
+  once ssh gives up, or arrives late; text typed after ssh gave up waits in the Mac's
+  pty and reaches the next `ssh -tt`, with each Enter turned into a newline** —
+  measured with a stand-in for a remote tab's line, not the tab itself. The stand-in: a
+  pty on the Mac running `while :; do ssh -tt <Koloft's sshOptions> host 'tmux attach
+  -d -t s'; [ $? = 255 ] || exit; sleep 2; done`. Koloft's own line (`launchLine`) runs
+  the tab script, which attaches with `tmux -L koloft -u attach -d`, and prints escape
+  codes, `clear` and a notice before its `sleep 2`. The machine's pane ran `stty raw
+  -echo; cat -v > file`, so the file holds every byte the pane got. Printable markers,
+  some ending in `\r`, were typed at each moment:
+
+  | typed when | line cut by dropping packets (3 runs) | machine frozen (2 runs) |
+  |---|---|---|
+  | 3 s and 8 s after the cut, ssh still up | 5 of 6 never arrived; 1 (a 3 s one) arrived once, late, after the line came back with ssh already gone | none of 4 arrived |
+  | after ssh exited 255, during the `sleep 2` and the failed retries | arrived once each | arrived once each |
+  | while the next `ssh -tt` was connecting | arrived once | arrived once |
+
+  - In a fourth packet-drop run the line came back 20 s after the cut: the marker typed
+    3 s after the cut arrived once, and ssh never exited.
+  - ssh gave up 57–58 s after the cut. It sends a keepalive after each 15 s with nothing
+    received and quits at the fourth unanswered one, so about `ServerAliveInterval ×
+    (ServerAliveCountMax + 1)` = 60 s after the last byte it received, which came a
+    couple of seconds before the cut.
+  - A `\r` typed after ssh exited reached the pane as `\n`, every run: between two
+    `ssh -tt` the pty is back in cooked mode, whose `ICRNL` rewrites it as it is typed.
+    Control keys (Ctrl-C, Ctrl-D, Backspace), which cooked mode also acts on, were not
+    probed.
+  - No key arrived twice in any run.
+
+  "Dropping packets" is `docker network disconnect` of the machine from the network its
+  bastion reaches it on, then `connect` again (same IP); "frozen" is `docker pause` then
+  `unpause`. A bastion that froze, and a line cut on the Mac's own side, were not probed.
+  (2026-12-13, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image, a scratch Python pty
+  harness, not Koloft's own tab script.)
 
 ## §34 rsync
 
@@ -3747,6 +3794,28 @@ server unless a line says so.
   input method and its mode, then `TISSelectInputSource`, makes the system report the
   new source at once, but a window that already has focus keeps typing through the old
   one; it picks the new one up when its app is activated again.
+- **A Pinyin that starts cold lets the first keys through, then types them again.** The
+  source ID reads `com.apple.inputmethod.SCIM.ITABC` as soon as `TISSelectInputSource`
+  returns, but on a fresh clone Pinyin's process (`SCIM.app/…/SCIM_Extension.appex`) was
+  not running before the switch, and first showed up around the click that activated
+  the app again through the Dock; whether selecting alone starts it was not probed.
+  Until the input method answers, keys posted into the focused Electron window arrive
+  as plain keys (the letter's own keyCode, `isComposing` false) and xterm sends them to
+  the pty; a moment later the input method composes the same keys again, so "nihao"
+  came out "nihaonihao". Neither the source ID nor the process being up says it is
+  ready: in one red case `SCIM_Extension` had been up 500 ms before the first key, the
+  first four keys went through plain, and composing began 950 ms after the process
+  started. Plain `pkill` did not stop the process; `pkill -9` did. With the process
+  killed, the guest's disk cache dropped (`sudo purge`) and six `yes` processes running
+  before each case, typing at once was red 6 of 6; a probe key followed by a wait until
+  xterm shows a composition, then Esc (taken by the input method: it ends the
+  composition with nothing sent) and Delete (erasing the probe if it had gone through
+  plain) was green 6 of 6, and in all six the probe had gone through plain first.
+  Killing the process without dropping the cache was red 1 of 6, then 0 of 10; adding
+  the `yes` load, 0 of 6. The first Pinyin case of a whole-file run on a fresh clone,
+  typing at once, was red 3 times within half an hour and green once an hour later, on
+  the same commit; why the cold start was slow in those 3 was not probed. Measured
+  2026-12-16, the tart base image above, Electron 43.9.1.
 - **GitHub's `macos-latest` runner** (measured 2026-10-12, macOS 26.6.2, 1024×768
   display): SIP off; its system TCC.db already grants Accessibility to `/bin/bash`,
   `/usr/bin/osascript` and `/usr/libexec/sshd-keygen-wrapper` and Screen Recording to
@@ -4903,6 +4972,13 @@ Koloft dependents: the script that stops a Claude Code background command
   Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
   about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
   tart 2.43.0.)
+- **`rsync -a src/ dst/` gives `dst` the modified time of `src`**, so a copy's folder
+  time says when its worktree last changed on the host, not when the copy was last made
+  or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
+  its copy dated 2020.)
+- **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
+  26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
+  GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.
@@ -4926,3 +5002,32 @@ the launch switches in `test/e2e/helpers/env.ts`.
 Koloft dependents: `engines` in `package.json`, the Node version of
 `.github/workflows/ci.yml` and `.github/workflows/real-window.yml`, and the `tar` and
 `node-gyp` entries of `overrides`.
+
+## §87 zsh runs nothing when an unquoted `*` or `?` sits in a `--name=value` word
+
+- **zsh treats the whole word `--include=*.ts` as a file-name pattern.** No file is named
+  like that, so with its default `nomatch` it prints `zsh:1: no matches found:
+  --include=*.ts`, exits 1 and runs none of the command line. `/bin/zsh -c` and
+  `/bin/zsh -lc` both do this; `/bin/bash -c`, `/bin/bash -lc` and `/bin/sh -c` pass the
+  word on as it is and run the command. The same zsh error comes for `--include=src/*.ts`,
+  `--include=a?b`, and `--include=\*.[ch]` (the `[ch]` class is a pattern of its own;
+  `--include='*.[ch]'` runs).
+- **A `*` or `?` inside a parameter expansion is not a file-name pattern:**
+  `--code=$?`, `--out=${f%.*}.js` and `--name=${PWD##*/}` all ran.
+- **What zsh lets through:** `--include='*.ts'`, `--include="*.ts"`, `--include=\*.ts`,
+  `'--include=*.ts'`, `$'… --x=*.ts …'`, and the line `--include=*.ts` inside a
+  here-document body, `<<EOF`, `<<'EOF'` or `<<\EOF` (all ran, the word arriving as
+  `--include=*.ts`). `--include=\*.{ts,tsx}` brace-expands to `--include=*.ts
+  --include=*.tsx`. A `case` pattern (`case $a in --repo=*)`) and the right side of
+  `[[ $a == --x=* ]]` match text, not file names: both matched and ran.
+- **Which agent's shell meets it on a Mac whose login shell is zsh:** Claude Code's Bash
+  tool (the owner's sessions hit it 9 times on 2026-12-14 and 12-15), Codex's model
+  commands (`/bin/zsh -lc`, the account's login shell, CODEX§12), and Antigravity's
+  `run_command` (`$SHELL -c`, AGY§25). Where that shell is bash instead (Codex: the
+  account's login shell; Antigravity on Linux: bash), the word runs.
+- Measured 2026-12-15 on macOS 27.2 (arm64), zsh 5.9, bash 3.2, each line run through
+  Node's `spawnSync` in a checkout with no file named `--include=…`.
+
+Koloft dependents: `scripts/unquoted-globs.mjs`, run by `scripts/push-checks.mjs` before
+every Claude Code Bash call, and before a Codex or Antigravity shell command that
+`scripts/agent-hook.mjs` passes on to it.

@@ -319,12 +319,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - The app has no `data-testid`s: prefer role/text/stable-class selectors. Workbench,
   Browser and edit-pane selectors are constants — `WORKBENCH` (helpers/workbench.ts),
   `BROWSER` (helpers/browser.ts), `EDIT` (helpers/editPane.ts). Their traps:
-  - The pinned `files` tab is always in the strip, so a tab count is off by one: count
-    `BROWSER.tabOpen` / `openTabs()`.
+  - The strip shows only the tabs of the category on screen (the rail: Web pages, Changes,
+    Files, Terminal), and Changes has no strip at all: `showCategory(page, …)`
+    before touching a tab, and remember that showing Web or Terminal activates its last
+    used tab, or opens one when it has none. The pinned Browse tab sits only in the
+    Files strip, so a tab count there is off by one: count `BROWSER.tabOpen` /
+    `openTabs()`.
   - Hidden things stay mounted: an inactive tab's body is `visibility: hidden`, every
     visited file tab keeps a hidden `.wb-artifact`, and every live session's terminals
-    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and click
-    `WORKBENCH.tabFiles` before touching rows in the Files tab.
+    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and call
+    `showFilesTab(page)` before touching rows in the Browse tab.
   - Shared classes: `.wb-bar` + `.wb-title` is both the reading-area header and a file
     tab's bar (`readingTitle`, `EDIT.tabEdit` / `EDIT.readEdit` say which). The Notes
     island reuses `.ed-area`, `.wb-bar`, `.wb-title`, `.icobtn` and the edit pane, so
@@ -383,8 +387,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
-  `KOLOFT_AWAY_DIGEST_MS` (how long the away digest gathers before it goes to the
-  butler), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
+  looks again, and only then opens its room on Discord), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and
@@ -433,7 +437,8 @@ The owner's step goes through your question tool (root AGENTS.md), one case at a
 the question, the outcomes as options. Only the questions of the butler and of the
 helpers in its folder reach the owner's Discord as cards in its channel
 (discord-flow), and those of a session with a room of its own as cards in that room
-(discord-real-smoke); any other session's question shows only at the Mac. To show the
+(discord-real-smoke); any other session's question shows only at the Mac while the owner
+is there, and gets that session a room once the owner is away (discord-flow). To show the
 owner a picture with the question, `koloft open <shot>` before asking, in the same turn:
 it reaches their Discord just before the card (discord-room-copies). After the
 owner answers, check their step in a log or file yourself.

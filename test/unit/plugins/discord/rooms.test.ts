@@ -27,7 +27,9 @@ function setup(saved: SessionRoom[] = [], on = (): boolean => true) {
       },
       addToThread: async (threadId, userId) => void calls.push(`add ${threadId} ${userId}`),
       archiveThread: async (threadId) => void calls.push(`archive ${threadId}`),
-      post: async (channelId, text) => void calls.push(`post ${channelId} ${text}`)
+      post: async (channelId, text) => void calls.push(`post ${channelId} ${text}`),
+      postWithoutPush: async (channelId, text) =>
+        void calls.push(`post without push ${channelId} ${text}`)
     },
     on,
     owner: () => OWNER,
@@ -127,13 +129,68 @@ describe('a session’s room on Discord', () => {
     expect(rooms.carried('tab-1')).toBe('t701')
   })
 
-  it('when its session closes, says so first and archives only once that message is posted, so the post does not open it again', async () => {
+  it('when its session closes, says so first without a push to the phone and archives only once that message is posted, so the post does not open it again', async () => {
     const { rooms, calls, show } = setup()
     await rooms.open(fix, show)
     calls.length = 0
     await rooms.closed('tab-1')
-    expect(calls).toEqual([`post t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
+    expect(calls).toEqual([`post without push t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
     expect(rooms.carried('tab-1')).toBeUndefined()
+  })
+
+  it('put down because the owner worked on its session at the Mac, it still closes when that session closes: it says so without a push, then is archived again', async () => {
+    const { rooms, calls, show } = setup()
+    await rooms.open(fix, show)
+    rooms.handsOn('tab-1')
+    calls.length = 0
+    await rooms.closed('tab-1')
+    expect(calls).toEqual([`post without push t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
+  })
+
+  it('once closed, it is left alone each time its session is resumed and closed again, until the owner speaks in it or it is opened again; the next close then says so and archives it again', async () => {
+    const { rooms, calls, show } = setup()
+    await rooms.open(fix, show)
+    await rooms.bound('tab-1', 'k1', fresh)
+    await rooms.closed('tab-1')
+    calls.length = 0
+    await rooms.bound('tab-2', 'k1', fresh)
+    await rooms.closed('tab-2')
+    await rooms.bound('tab-3', 'k1', fresh)
+    await rooms.closed('tab-3')
+    expect(calls).toEqual([])
+
+    rooms.ownerSpoke('t701')
+    await rooms.bound('tab-4', 'k1', fresh)
+    await rooms.closed('tab-4')
+    expect(calls).toEqual([`post without push t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
+
+    calls.length = 0
+    await rooms.bound('tab-5', 'k1', fresh)
+    await rooms.closed('tab-5')
+    expect(calls).toEqual([])
+    await rooms.bound('tab-6', 'k1', fresh)
+    await rooms.open({ ...fix, tabId: 'tab-6' }, show)
+    calls.length = 0
+    await rooms.closed('tab-6')
+    expect(calls).toEqual([`post without push t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
+  })
+
+  it('after a restart, a room saved as closed stays left alone when its session closes again, and one an older Koloft saved as put down, with no closed mark, is closed once, the next time its session closes', async () => {
+    const { rooms, calls } = setup([
+      { threadId: '71', keys: ['k1'], name: 'Fix login', putDown: true, closed: true },
+      { threadId: '72', keys: ['k2'], name: 'Old room', putDown: true }
+    ])
+    await rooms.bound('tab-1', 'k1', fresh)
+    await rooms.closed('tab-1')
+    expect(calls).toEqual([])
+
+    await rooms.bound('tab-2', 'k2', fresh)
+    await rooms.closed('tab-2')
+    expect(calls).toEqual([`post without push 72 ${CLOSED_IN_ROOM}`, 'archive 72'])
+    calls.length = 0
+    await rooms.bound('tab-3', 'k2', fresh)
+    await rooms.closed('tab-3')
+    expect(calls).toEqual([])
   })
 
   it('when its session stops unexpectedly, says so and stays carried', async () => {
@@ -143,6 +200,15 @@ describe('a session’s room on Discord', () => {
     rooms.stopped('tab-1')
     expect(calls).toEqual([`post t701 ${STOPPED_IN_ROOM}`])
     expect(stored()[0].putDown).toBeUndefined()
+  })
+
+  it('put down at the Mac, it says nothing when its session stops unexpectedly', async () => {
+    const { rooms, calls, show } = setup()
+    await rooms.open(fix, show)
+    rooms.handsOn('tab-1')
+    calls.length = 0
+    rooms.stopped('tab-1')
+    expect(calls).toEqual([])
   })
 
   it('remembers the newest message read in it, never going back', () => {

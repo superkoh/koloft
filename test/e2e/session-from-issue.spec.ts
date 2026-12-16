@@ -157,7 +157,7 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
     }
   })
 
-  test('turning GitHub off in Settings ▸ Plugins while the New worktree session dialog shows its issues takes the list away and leaves the dialog working; opened again, it lists none and asks gh for none', async ({
+  test('turning GitHub off in Settings ▸ Connectors while the New worktree session dialog shows its issues takes the list away and leaves the dialog working; opened again, it lists none and asks gh for none', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -176,7 +176,7 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
       await expect(itemRow(dlg, 218)).toBeVisible({ timeout: 15_000 })
       expect(fs.readFileSync(ghCalls, 'utf8')).toMatch(listsAsked)
       await sendShortcut(app, 'shortcut:open-settings')
-      await page.locator('.set-ni', { hasText: 'Plugins' }).click()
+      await page.locator('.set-ni', { hasText: 'Connectors' }).click()
       await page.getByRole('switch', { name: 'GitHub', exact: true }).setChecked(false)
       await expect(dlg).toHaveCount(1)
       await page.locator('.set-x').click()

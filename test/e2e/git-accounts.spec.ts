@@ -15,7 +15,7 @@ import {
 } from './helpers/env'
 import { startFakeGithub, type FakeGithub } from './helpers/fakeGithub'
 import { startFakeForge } from './helpers/fakeForge'
-import { openSettings } from './helpers/extensions'
+import { openConnectorsPane } from './helpers/extensions'
 import {
   addWorkspace,
   agentShell,
@@ -183,7 +183,7 @@ async function launched(env: E2EEnv): Promise<{ app: ElectronApplication; page: 
 }
 
 async function startAddingGithubAccount(page: Page): Promise<void> {
-  await openSettings(page)
+  await openConnectorsPane(page)
   await page.getByRole('button', { name: 'Add account', exact: true }).click()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
 }
@@ -318,7 +318,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         await run(`git -C ${env.workspaces.b} config --get koloft.account; echo "other=[$?]"`)
       ).toContain('other=[1]')
 
-      await openSettings(page)
+      await openConnectorsPane(page)
       const row = gitAccountRow(page, 'bob')
       await expect(row.locator('.acct-note').last()).toContainText('used by 1 workspace')
       await row.locator('.acct-x').click()
@@ -348,7 +348,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         timeout: ACCOUNT_SHOWS_WITHIN_MS
       })
       await page.mouse.move(1, 1)
-      await openSettings(page)
+      await openConnectorsPane(page)
       await expect(gitAccountRow(page, 'bob').locator('.acct-status')).toHaveText(
         'NEEDS SIGN-IN AGAIN'
       )
@@ -443,7 +443,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     const host = new URL(forge.url).host
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'Gitea / Forgejo / Codeberg' }).click()
       await page.getByPlaceholder('Server URL (e.g. https://codeberg.org)').fill(forge.url)
@@ -486,7 +486,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       expect(quiet.every((c) => c.namespace === signIn.namespace && c.wwwauth)).toBe(true)
       await page.mouse.move(1, 1)
 
-      await openSettings(page)
+      await openConnectorsPane(page)
       await giteaBob.locator('.acct-x').click()
       await giteaBob.getByRole('button', { name: 'Remove', exact: true }).click()
       await expect(giteaBob).toHaveCount(0)
@@ -518,7 +518,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     repoOn(mine, `http://alice@${host}/grp/sub/app.git`)
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'GitLab', exact: true }).click()
       await page.getByPlaceholder('Server URL — leave empty for gitlab.com').fill(forge.url)
@@ -569,7 +569,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     installFakeGh(env, {})
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'GitHub Enterprise', exact: true }).click()
       await page.getByPlaceholder('Server URL (e.g. https://github.example.com)').fill(ghes.url)
@@ -623,7 +623,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     repoOn(env.workspaces.a, `${forge.url}/acme/app.git`)
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('button', { name: 'Other server', exact: true }).click()
       await page.getByPlaceholder('Server URL (e.g. https://git.example.com)').fill(forge.url)
@@ -651,7 +651,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         username: 'carol',
         password: 'stale_token'
       })
-      await openSettings(page)
+      await openConnectorsPane(page)
       await expect(carol.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN', {
         timeout: ACCOUNT_SHOWS_WITHIN_MS
       })
@@ -781,7 +781,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         .toContain(`${forge.url}/user/settings/keys`)
       await page.mouse.move(1, 1)
 
-      await openSettings(page)
+      await openConnectorsPane(page)
       const bob = rowOn(page, 'bob', `${new URL(forge.url).host} · Gitea`)
       await bob.locator('.acct-x').click()
       await bob.getByRole('button', { name: 'Remove', exact: true }).click()
@@ -802,7 +802,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     seedGitAccount(env, 'bob', BOB_TOKEN)
     const { app, page } = await launched(env)
     try {
-      await openSettings(page)
+      await openConnectorsPane(page)
       const row = gitAccountRow(page, 'bob')
       await row.locator('.acct-x').click()
       fs.chmodSync(env.keychainFile, 0o400)

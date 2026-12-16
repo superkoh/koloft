@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
-import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
@@ -12,6 +11,7 @@ import {
   ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
+import { koloftInSession } from './helpers/remoteTab'
 import {
   E2E_AGY_ACCOUNT,
   UNPACKAGED_BUILD_AGY_SVC,
@@ -58,7 +58,7 @@ import {
   sendALineErasedByCommandBackspaceThenAnother,
   sendTwoLinesJoinedByShiftEnter,
   startSessionIn,
-  staysOnTheFolderPageNotTheButler,
+  showsTheFolderPage,
   switchToRow,
   terminalText,
   termIds,
@@ -69,7 +69,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
-import { WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
+import { showCategory, WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
 
 test.setTimeout(120_000)
 
@@ -196,13 +196,7 @@ async function showChanges(page: Page): Promise<void> {
     await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
   }
-  const pinned = page.locator(WORKBENCH.tabFiles)
-  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
-  const changes = page
-    .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-    .filter({ hasText: 'Changes' })
-  await expect(changes).toBeVisible({ timeout: 20_000 })
-  if ((await changes.getAttribute('aria-pressed')) !== 'true') await changes.click()
+  await showCategory(page, 'changes')
 }
 
 function shownPaths(page: Page): Promise<string[]> {
@@ -230,7 +224,6 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
-    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, assist: { backend: 'claude' } })
@@ -280,7 +273,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test("answering No, exit to agy's trust question before it ever started a conversation puts you back on the folder page, and never opens the butler", async ({
+  test("answering No, exit to agy's trust question before it ever started a conversation puts you back on the folder page", async ({
     env
   }) => {
     installAgy(env)
@@ -297,7 +290,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await page.keyboard.press('2')
 
       await expect(agyRows(page)).toHaveCount(0, { timeout: 30_000 })
-      await staysOnTheFolderPageNotTheButler(page, env, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
     } finally {
       await quitAndClose(app)
     }
@@ -416,7 +409,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const history = page.getByRole('dialog', { name: 'Restore session · ws-a', exact: true })
       await history.getByRole('button').filter({ hasText: 'first topic' }).click()
       await expect.poll(() => sessionCalls(env).length).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${old.id}`
       ])
@@ -480,7 +473,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§26
-  test('a file outside its workspace agy asks to read shows the row as wanting to read it; Deny on the Inbox card declines it through the local API, so agy never reads it and the row leaves waiting for approval, and Allow lets the next ask read it, after which the row says it read that file', async ({
+  test('a file outside its workspace agy asks to read shows the row as wanting to read it; answering no with koloft session answer declines it through the local API, so agy never reads it and the row leaves waiting for approval, and answering yes lets the next ask read it, after which the row says it read that file', async ({
     env
   }) => {
     installAgy(env)
@@ -492,22 +485,29 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
       await startAgy(page, env)
       await runIn(page, centerTerm(page), 'first turn')
-      const { tabId } = await agyConversationOnceFirstTurnEnded(page)
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
       const row = agyRows(page)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      await page.locator('.ibx-entry').click()
-      const button = (name: RegExp): Locator =>
-        page.locator('.inbox-page .ibx-item .ibx-btn', { hasText: name }).first()
+      await expect
+        .poll(() => apiCalls(env).some((c) => c.method === 'StreamAgentStateUpdates'), {
+          timeout: 30_000
+        })
+        .toBe(true)
       const answers = (): unknown[] =>
         apiCalls(env)
           .filter((c) => c.method === 'HandleCascadeUserInteraction')
           .map((c) => (c.body as { interaction?: unknown }).interaction)
 
       for (const [verdict, allow] of [
-        [/^Deny$/, false],
-        [/^Allow$/, true]
+        ['no', false],
+        ['yes', true]
       ] as const) {
         await page.evaluate(
           (t) => window.api.terminal.write(t, '/read ../agy-outside.txt\r'),
@@ -515,7 +515,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         )
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
         await expect(row.locator('.ws-tab-act')).toHaveText('Wants to read: agy-outside.txt')
-        await button(verdict).click()
+        expect(await koloftInSession(page, helperTab, `session answer ${id} ${verdict}`)).toBe('0')
         await expect
           .poll(answers)
           .toContainEqual(expect.objectContaining({ permission: { allow } }))
@@ -870,7 +870,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(mask).toBeVisible({ timeout: 20_000 })
       await expect(mask).not.toContainText('Claude')
       await expect.poll(() => sessionCalls(env).length).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -910,7 +910,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       page = await app.firstWindow()
       await waitBooted(page)
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -984,7 +984,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
 
       await ordinary.click()
       await expect.poll(() => sessionCalls(env).length).toBe(3)
-      expect(sessionCalls(env)[2].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[2].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1026,7 +1026,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       page = await app.firstWindow()
       await waitBooted(page)
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1057,7 +1057,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await chooseBackend(page, 'Antigravity')
       await expect.poll(() => sessionCalls(env).length).toBe(1)
       const [call] = sessionCalls(env)
-      expect(call.argv.slice(2)).toEqual(['--dangerously-skip-permissions'])
+      expect(call.argv.slice(1)).toEqual(['--dangerously-skip-permissions'])
       expect(fs.realpathSync(call.cwd)).not.toBe(fs.realpathSync(env.workspaces.a))
       expect(path.basename(call.cwd)).toBe('agy-tree')
       await runIn(page, centerTerm(page), 'work in the tree')
@@ -1155,7 +1155,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await agyRows(page).click()
       await expect.poll(() => sessionCalls(env).length).toBe(2)
       expect(sessionCalls(env)[1].cwd).toBe(first.cwd)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1211,7 +1211,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('a scheduled job set to run in Antigravity offers agy’s models by name and only the thinking levels the picked model takes, showing Same as usual while the model would refuse the picked level and the level again once a model takes it, and starts agy with that level on Neon, saying so, as the account has no Carbon, on "Same as my other sessions", which with Skip permission prompts on skips agy\'s asks; its task, which starts with /, is typed once agy is ready instead of given with -i, and the run finishes', async ({
+  test('a scheduled job set to run in Antigravity offers the models the account lists by their short names and only the thinking levels the picked model takes, showing Same as usual while the model would refuse the picked level and the level again once a model takes it, and starts agy with that level on the newest model of the picked name, on "Same as my other sessions", which with Skip permission prompts on skips agy\'s asks; its task, which starts with /, is typed once agy is ready instead of given with -i, and the run finishes', async ({
     env
   }) => {
     const TASK = '/daily-report now'
@@ -1235,30 +1235,35 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         hasText: /^(Same as usual|Low|Medium|High|Extra high|Max)$/
       })
 
+      const models = dlg.locator('.chip', {
+        hasText: /^(Neon|Hydrogen|Argon|Flash|Pro|Carbon|Other…|Gemini .*)$/
+      })
+
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'High'])
-      await chip('Gemini 4 Hydrogen').click()
+      await expect(models).toHaveText(['Neon', 'Hydrogen', 'Argon', 'Flash', 'Pro'])
+      await chip('Hydrogen').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High', 'Extra high'])
       await chip('Extra high').click()
-      await chip('Gemini 4 Carbon').click()
+      await expect(dlg.locator('.chip.on', { hasText: /^Extra high$/ })).toHaveCount(1)
+      await chip('Argon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High'])
       await expect(dlg.locator('.chip.on', { hasText: /^Same as usual$/ })).toHaveCount(1)
-      await chip('Gemini 4 Neon').click()
+      await chip('Neon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High', 'Extra high'])
       await expect(dlg.locator('.chip.on', { hasText: /^Extra high$/ })).toHaveCount(1)
       await chip('Medium').click()
-      await chip('Gemini 4 Carbon').click()
+      await chip('Argon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High'])
+      await expect(dlg.locator('.chip.on', { hasText: /^Medium$/ })).toHaveCount(1)
+      await chip('Neon').click()
       await expect(dlg.locator('.chip.on', { hasText: /^Medium$/ })).toHaveCount(1)
       await expect(dlg.locator('.chip.on', { hasText: 'Same as my other sessions' })).toHaveCount(1)
       await dlg.locator('.modal-foot .btn-primary').click()
-      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · gemini-4-carbon · medium`)
+      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · neon · medium`)
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
-      await expect(page.locator('.toast-msg')).toContainText(
-        'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
-      )
 
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(1)
-      expect(sessionCalls(env)[0].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[0].argv.slice(1)).toEqual([
         '--model',
         'gemini-4-neon',
         '--effort',
@@ -1333,7 +1338,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const enable = page.getByRole('switch', { name: 'Enable Antigravity', exact: true })
       await expect(enable).toBeChecked()
       await expect(page.locator('.set-row', { has: enable }).locator('.set-lab')).toContainText(
-        '1.4.0 · found'
+        '1.5.10 · found'
       )
 
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()

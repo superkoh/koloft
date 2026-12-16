@@ -2,9 +2,15 @@ import { useMemo } from 'react'
 import { useFillsOf } from './pluginUi'
 import { useStore } from './store'
 import { OWNER_ASKS, type OverTerminal, type OwnerAsks, type PageAsk } from './slots'
+import { WRITE_OWNER_ASKS } from './components/WriteAskBar'
 
-const useEachAsker = <R>(use: (asker: OwnerAsks, on: boolean) => R): (R | undefined)[] =>
-  useFillsOf(OWNER_ASKS, use)
+const CORE_OWNER_ASKS: readonly OwnerAsks[] = [WRITE_OWNER_ASKS]
+
+const useEachAsker = <R>(use: (asker: OwnerAsks, on: boolean) => R): (R | undefined)[] => {
+  const pluginAskers = useFillsOf(OWNER_ASKS, use)
+  const coreAskers = CORE_OWNER_ASKS.map((asker) => use(asker, true))
+  return [...pluginAskers, ...coreAskers]
+}
 
 const NOTHING: readonly never[] = []
 

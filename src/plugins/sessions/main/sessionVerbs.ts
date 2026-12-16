@@ -1,10 +1,14 @@
+import path from 'path'
 import {
   CRON_EFFORTS,
   isCronEffort,
+  type BackendAvailability,
   type BackendId,
   type CronEffort,
   type CreateTabOptions,
+  type HostId,
   type SessionInfo,
+  type SessionMethods,
   type SessionRow,
   type SessionStatus,
   type WorkspaceRows,
@@ -13,7 +17,7 @@ import {
 import { namedModel } from '@shared/cronModels'
 import { familyModelOf, resolvePick, tiersOf, type PickFacts } from '@shared/sessionPicks'
 import { agentGuide } from '@shared/agentGuide'
-import { PICK_FOR_THE_TASK, withProjectRules } from '../prompts/text'
+import { PICK_FOR_THE_TASK } from '../prompts/text'
 import {
   placedRows,
   resolveWorkspace,
@@ -21,17 +25,18 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed, type ReplyListener } from './repliesOwed'
+import { RepliesOwed } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
 import { instructionsVerb, type InstructionsVerbDeps } from './instructionsVerb'
-import type { SendResult, StartResult, StartSpec } from './sendAndStart'
+import { inboxVerb, type InboxVerbDeps } from './inboxVerb'
 import {
   BACKEND_LABEL,
   SESSION_BACKENDS,
   aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
-  identityOf,
+  effectiveBackend,
   kindsOf,
+  runsItsProgramOnThisMac,
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
@@ -39,7 +44,13 @@ import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messag
 import { saidNoWithoutTheWords } from './dialog'
 import type { AnswerReader, SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
-import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
+import {
+  formatRemoteKey,
+  hostOf,
+  isRemoteKey,
+  parseRemoteKey,
+  remoteCopyText
+} from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import { ageLabel } from '@shared/freshnessOps'
 import {
@@ -61,8 +72,9 @@ import {
   type AgentVerb,
   type Parsed
 } from '@core/command'
-import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { errorText } from '@core/errorText'
+import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
+import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
 import type { SessionStarted, SessionStarting } from '@core/moment'
@@ -83,10 +95,7 @@ import { keysFor } from '@core/typeKeys'
 import type { StartedSessions } from './startedSessions'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 
-export const helpVerb =
-  (rulesOfTab: (tabId: string) => Promise<string | undefined>): AgentVerb =>
-  async (_args, caller) =>
-    answered(agentGuide(await rulesOfTab(caller.tabId)))
+export const helpVerb: AgentVerb = async () => answered(agentGuide())
 
 export interface HelperTask {
   prompt: string
@@ -382,8 +391,10 @@ export interface SessionVerbDeps extends Pick<
   pinnedWorkspaces(): PinnedWorkspace[]
   peerNames(): PeerNameOf
   turnedOff(backend: BackendId): string | null
+  sessionMethods(): SessionMethods
+  noUsableAccount(backend: BackendId): string | null
+  installedBackends(): Promise<BackendAvailability[]>
   pickFacts(backend: BackendId): Promise<PickFacts>
-  projectRules(workspace: string): Promise<string | undefined>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
@@ -465,19 +476,14 @@ const aSessionOf = (backend: BackendId): string => {
   return `${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} session`
 }
 
-function modelAndEffortRefusal(
-  backend: BackendId,
-  args: NewSessionArgs
-): ((rules: string | undefined) => string) | null {
+function modelAndEffortRefusal(backend: BackendId, args: NewSessionArgs): string | null {
   if (!args.model || !args.effort)
-    return (rules) =>
-      `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${withProjectRules(rules, `${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`)}`
+    return `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`
   const owner = SESSION_BACKENDS.find(
     (b) => b !== backend && (namedModel(b, args.model) || familyModelOf(b, args.model))
   )
   return owner
-    ? (rules) =>
-        `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${withProjectRules(rules, `${tiersOf(backend)}.`)}`
+    ? `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${tiersOf(backend)}.`
     : null
 }
 
@@ -1061,14 +1067,11 @@ export function sessionVerb(
   tabMoved(oldTabId: string, newTabId: string): void
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
-  sendFrom(sender: string, ref: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
-  startForReply(
-    aboutRef: string | undefined,
-    spec: StartSpec,
-    permission: 'bypass' | 'default',
-    onReply: ReplyListener
-  ): Promise<StartResult>
+  startFromInbox(
+    spec: StartSessionRequest,
+    permission: 'bypass' | 'default'
+  ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string | null>>()
   const names = launchNames(d)
@@ -1414,14 +1417,16 @@ export function sessionVerb(
       return false
     }
     try {
-      await sendInto(
-        to,
-        tabId,
-        said,
-        'koloft',
-        d.modeOf(tabId),
-        Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
-        true
+      await onItsWayTo(tabId, () =>
+        sendInto(
+          to,
+          tabId,
+          said,
+          'koloft',
+          d.modeOf(tabId),
+          Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
+          true
+        )
       )
       return true
     } catch (error) {
@@ -1581,9 +1586,7 @@ export function sessionVerb(
       const unpicked = modelAndEffortRefusal(backend, parsed.value)
       if (unpicked || !model || !effort)
         return refused(
-          unpicked
-            ? unpicked(await d.projectRules(workspace))
-            : 'koloft session new: --model or --effort is missing.',
+          unpicked ?? 'koloft session new: --model or --effort is missing.',
           EXIT_USAGE
         )
       const resolved = d.turnedOff(backend)
@@ -1709,99 +1712,163 @@ export function sessionVerb(
     }
   }
 
-  const targetOf = (ref: string): Target | undefined => {
-    const open = d.allSessions().find((s) => s.tabId === ref || s.sessionId === ref)
-    if (open?.tabId && open.alive) return openTarget({ ...open, tabId: open.tabId })
-    return sessionTarget(d, open?.sessionId ?? ref)
-  }
+  const normalizePosixPath = (p: string): string =>
+    path.posix.normalize(p).replace(/\/+$/, '') || '/'
 
-  const sendFrom = async (
-    sender: string,
-    ref: string,
-    text: string,
-    toItsOwnSession: boolean
-  ): Promise<SendResult> => {
-    const t = targetOf(ref)
-    if (!t) return { ok: false, why: `There is no session ${ref} any more` }
-    if (textItCannotHold(t.backend, text))
-      return { ok: false, why: 'The message holds text the session cannot take' }
-    // ADR-0028
-    const modeFor = (tab: string): ModeClass => (toItsOwnSession ? d.modeOf(tab) : 'prompting')
-    const woke = !t.tabId
-    const busy = !!t.tabId && (await mightNotTakeItNow(t.backend, t.tabId))
-    const until =
-      Date.now() +
-      (busy || woke ? WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS : REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS)
-    try {
-      if (t.tabId) starterTurns.ownerTookOver(t.tabId)
-      await sendNow(t, text, sender, modeFor, until, sender, false)
-      return {
-        ok: true,
-        session: t.key,
-        text: woke
-          ? 'Sent — the session was asleep, so Koloft woke it first'
-          : busy
-            ? 'Sent — it reached the session once its turn ended'
-            : 'Sent to the session'
+  const resolveInboxWorkspace = async (
+    raw: string | undefined
+  ): Promise<
+    | { ok: true; cwd: string; parentWorkspace: string; isPinned: boolean }
+    | { ok: false; why: string }
+  > => {
+    if (!raw) return { ok: false, why: 'This card did not say which workspace to start in.' }
+    const pinned = d.pinnedWorkspaces()
+    const remoteTarget = parseRemoteKey(raw)
+    if (!remoteTarget && !path.isAbsolute(raw))
+      return { ok: false, why: 'That workspace is no longer in the sidebar.' }
+    const normLocal = remoteTarget ? null : path.resolve(raw)
+    const normRemote = remoteTarget ? normalizePosixPath(remoteTarget.path) : null
+    const canonicalRemote =
+      remoteTarget && normRemote ? formatRemoteKey(remoteTarget.host, normRemote) : null
+
+    for (const w of pinned) {
+      if (remoteTarget && normRemote) {
+        const remoteRoot = parseRemoteKey(w.path)
+        if (!remoteRoot || remoteRoot.host !== remoteTarget.host) continue
+        if (normalizePosixPath(remoteRoot.path) === normRemote) {
+          if (w.missing)
+            return { ok: false, why: `The folder of workspace "${w.path}" is missing.` }
+          return { ok: true, cwd: w.path, parentWorkspace: w.path, isPinned: true }
+        }
+      } else if (normLocal && !isRemoteKey(w.path) && path.resolve(w.path) === normLocal) {
+        if (w.missing) return { ok: false, why: `The folder of workspace "${w.path}" is missing.` }
+        return { ok: true, cwd: w.path, parentWorkspace: w.path, isPinned: true }
       }
-    } catch (error) {
-      return { ok: false, why: errorText(error) }
     }
+
+    for (const w of pinned) {
+      if (w.missing) continue
+      if (remoteTarget && normRemote && canonicalRemote) {
+        const remoteRoot = parseRemoteKey(w.path)
+        if (!remoteRoot || remoteRoot.host !== remoteTarget.host) continue
+        const normRoot = normalizePosixPath(remoteRoot.path)
+        const childPrefix = normRoot === '/' ? '/' : `${normRoot}/`
+        if (normRemote.startsWith(childPrefix))
+          return { ok: true, cwd: canonicalRemote, parentWorkspace: w.path, isPinned: false }
+        const trees = await d.worktrees(w.path)
+        if (
+          trees.some((t) => {
+            const parsedTree = parseRemoteKey(t.dir)
+            if (parsedTree)
+              return (
+                parsedTree.host === remoteTarget.host &&
+                normalizePosixPath(parsedTree.path) === normRemote
+              )
+            return normalizePosixPath(t.dir) === normRemote
+          })
+        )
+          return { ok: true, cwd: canonicalRemote, parentWorkspace: w.path, isPinned: false }
+      } else if (normLocal && !isRemoteKey(w.path)) {
+        if (isUnderAnyRoot(normLocal, [w.path]))
+          return { ok: true, cwd: normLocal, parentWorkspace: w.path, isPinned: false }
+        const trees = await d.worktrees(w.path)
+        if (trees.some((t) => path.resolve(t.dir) === normLocal))
+          return { ok: true, cwd: normLocal, parentWorkspace: w.path, isPinned: false }
+      }
+    }
+    return { ok: false, why: 'That workspace is no longer in the sidebar.' }
   }
 
-  const startForReply = async (
-    aboutRef: string | undefined,
-    spec: StartSpec,
-    permission: 'bypass' | 'default',
-    onReply: ReplyListener
-  ): Promise<StartResult> => {
-    const about = aboutRef
-      ? d.allSessions().find((s) => s.tabId === aboutRef || s.sessionId === aboutRef)
-      : undefined
-    const aboutRow = about?.sessionId ?? aboutRef
-    const workspace =
-      spec.workspace ??
-      (aboutRow &&
-        placedRows(d.sidebar(), d.allSessions()).find((r) => r.row.id === aboutRow)?.workspace)
-    if (!workspace)
-      return { ok: false, why: 'Koloft could not tell which workspace to start it in' }
+  const pickInboxBackend = async (
+    requested: string | undefined,
+    host: HostId
+  ): Promise<{ ok: true; backend: BackendId } | { ok: false; why: string }> => {
+    const availability = await d.installedBackends()
+    const byId = new Map(availability.map((a) => [a.id, a]))
+    const unusableOnHost = (backend: BackendId): string | null => {
+      if (!runsItsProgramOnThisMac(backend, host)) return null
+      const entry = byId.get(backend)
+      if (!entry || entry.available) return null
+      return entry.reason ?? `${BACKEND_LABEL[backend]} is not installed on this Mac.`
+    }
+    if (requested !== undefined) {
+      const resolved = backendIdOf(requested)
+      if (!resolved) return { ok: false, why: `Unknown session tool "${requested}".` }
+      const off = d.turnedOff(resolved)
+      if (off) return { ok: false, why: off }
+      const noAcct = d.noUsableAccount(resolved)
+      if (noAcct) return { ok: false, why: noAcct }
+      const missingCli = unusableOnHost(resolved)
+      if (missingCli) return { ok: false, why: missingCli }
+      return { ok: true, backend: resolved }
+    }
+    const methods = d.sessionMethods()
+    const available = new Set(
+      SESSION_BACKENDS.filter((b) => !d.turnedOff(b) && !d.noUsableAccount(b) && !unusableOnHost(b))
+    )
     const backend =
-      backendIdOf(spec.backend) ??
-      about?.backendId ??
-      (aboutRow ? identityOf(aboutRow)?.backendId : undefined) ??
-      AGENT_PICKED_ON_FIRST_OPEN
+      available.size > 0
+        ? effectiveBackend(methods, available)
+        : effectiveBackend(methods, new Set(SESSION_BACKENDS))
+    const off = d.turnedOff(backend)
+    if (off) return { ok: false, why: off }
+    const noAcct = d.noUsableAccount(backend)
+    if (noAcct) return { ok: false, why: noAcct }
+    const missingCli = unusableOnHost(backend)
+    if (missingCli) return { ok: false, why: missingCli }
+    return { ok: true, backend }
+  }
+
+  const startFromInbox = async (
+    spec: StartSessionRequest,
+    permission: 'bypass' | 'default'
+  ): Promise<StartSessionOutcome> => {
+    if (spec.worktree && !isValidWorktreeName(spec.worktree))
+      return {
+        ok: false,
+        why: `"${spec.worktree}" cannot be a worktree name. Use letters, digits, dots, - and _.`,
+        retryHelps: false
+      }
+    const place = await resolveInboxWorkspace(spec.workspace)
+    if (!place.ok) return place
+    const picked = await pickInboxBackend(spec.backend, hostOf(place.cwd))
+    if (!picked.ok) return picked
+    const { backend } = picked
     const held = spec.name ? names.own(spec.name) : undefined
     let tree: HeldName | undefined
     let tabId: string | null = null
+    let launchError: string | undefined
     try {
       const gitWorkspace = d
         .sidebar()
-        .some((w) => w.workspace.path === workspace && w.workspace.isGit)
+        .some((w) => w.workspace.path === place.parentWorkspace && w.workspace.isGit)
       const worktree =
         gitWorkspace && spec.worktree
-          ? (tree = await names.worktree(workspace, spec.worktree)).name
+          ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
         .launch({
           kind: backend,
-          cwd: workspace,
+          cwd: place.cwd,
           name: held?.name,
           worktree,
           anyFreeWorktreeName: !!tree,
           model: spec.model,
           permission,
           // ADR-0026
-          trustFolder: !worktree && d.pinnedWorkspaces().some((w) => w.path === workspace),
+          trustFolder: !worktree && place.isPinned,
           firstPrompt: spec.task
         })
-        .catch(() => null)
+        .catch((error) => {
+          launchError = errorText(error)
+          return null
+        })
     } finally {
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
     }
-    if (!tabId) return { ok: false, why: 'Koloft could not start the session' }
-    repliesOwed.oweListener(tabId, onReply)
-    return { ok: true, session: tabId, name: held?.name }
+    if (!tabId) return { ok: false, why: launchError ?? 'Koloft could not start the session.' }
+    return { ok: true, sessionRef: tabId, title: held?.name ?? BACKEND_LABEL[backend] }
   }
 
   return {
@@ -1826,9 +1893,8 @@ export function sessionVerb(
       messagedBy.delete(tabId)
       replyHandedToItsStarter.delete(tabId)
     },
-    sendFrom,
     tellFromKoloft,
-    startForReply
+    startFromInbox
   }
 }
 
@@ -1837,18 +1903,19 @@ export interface WorkspaceVerbDeps {
 }
 
 export interface SessionCommandsDeps {
-  rulesOfTab(tabId: string): Promise<string | undefined>
   session: AgentVerb
   workspace: WorkspaceVerbDeps
   instructions: InstructionsVerbDeps
+  inbox: InboxVerbDeps
 }
 
 export function registerSessionCommands(commands: Commands, d: SessionCommandsDeps): void {
   commands.register({
-    help: helpVerb(d.rulesOfTab),
+    help: helpVerb,
     session: d.session,
     workspace: workspaceVerb(d.workspace),
-    instructions: instructionsVerb(d.instructions)
+    instructions: instructionsVerb(d.instructions),
+    inbox: inboxVerb(d.inbox)
   })
 }
 

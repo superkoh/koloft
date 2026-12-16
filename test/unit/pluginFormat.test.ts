@@ -53,12 +53,13 @@ interface V6Manifest {
   does: string
   mandatory: boolean
   needs: readonly string[]
+  kind?: 'connector'
   offUntilSetUp?: string
   text?: readonly V6TextBlock[]
   slotsEachAgentFills?: readonly string[]
   slotsAnyAgentAddsTo?: readonly string[]
   skills?: readonly { name: string; group: string }[]
-  commands?: readonly { verb: string }[]
+  commands?: readonly { verb: string; waitsForOwner?: true }[]
   channels?: readonly string[]
   moments?: { announces?: readonly string[]; listens?: readonly string[] }
   settings?: { page?: { label: string; words: readonly string[] }; keys: readonly string[] }
@@ -262,6 +263,7 @@ interface PinnedFormats {
         sessionId?: string
         asked?: string
         questionInFull?: string
+        planInFull?: string
         error?: string
         tabId: string
         kind: 'turn-done' | 'turn-failed' | 'approval' | 'exited'

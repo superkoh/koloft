@@ -99,8 +99,9 @@
           <li>
             a name, and what to run: any message, or a skill. Type <code>/</code> (for Codex,
             <code>$</code>) and the form lists the skills that agent can run in this folder, written
-            the way that agent names them. For Antigravity it lists only the skills kept in the
-            folder itself, but a message that starts with any skill's <code>/name</code> runs that
+            the way that agent names them. For Antigravity it lists the skills kept in the folder
+            itself and in <code>~/.gemini/config/skills</code> (on the other machine, for a remote
+            folder); a message that starts with any other skill's <code>/name</code> still runs that
             skill. A run's row in the sidebar shows the job's name.
           </li>
           <li>
@@ -496,6 +497,16 @@
         <p>
           When a run is missed or skipped more than once in a row, the line says how many times,
           such as "Missed 3 times — Koloft was closed or asleep".
+        </p>
+        <p id="inbox">
+          A run that could not start, or was missed, also puts a card in your
+          <a href="../sessions/#inbox">Inbox</a>. <code>Scheduled task “…” could not start</code> is
+          marked High and says why. <code>Missed scheduled task “…”</code> has a
+          <code>Run in a new session</code> button, which starts a new session with the job's task.
+          More of the same kind for this job are added to the card that is already there. Once a run
+          of the job starts, or you turn the job off, delete it or remove its folder, the card moves
+          to <code>Done</code>. A run you start with <code>Run now</code> puts up no card. This
+          works for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
         </p>
         <p>
           Sometimes a Close it run's turn is over, but it cannot close: for example, closing it
