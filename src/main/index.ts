@@ -1954,7 +1954,7 @@ async function modelToLaunch(
   backend: BackendId,
   asIfSet: readonly PickLayer[]
 ): Promise<ModelToLaunch> {
-  const layers = asIfSet.map((l) => ({ ...l, pick: withTheEffortItsModelNames(l.pick) }))
+  const layers = asIfSet.map((l) => ({ ...l, pick: withTheEffortItsModelNames(backend, l.pick) }))
   const asked = pickByLayers(layers.map((l) => l.pick)) ?? {}
   const namedAsIs = layers.find((l) => l.pick?.model)?.named === true
   const checked = await modelCheckOn(backend, asked, { namedAsIs })

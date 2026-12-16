@@ -34,7 +34,11 @@ function onTheList(
   listed: readonly ListedModel[],
   exactOnly: boolean
 ): ListedModel | undefined {
-  const exact = listed.find((m) => m.id === wanted)
+  const exact =
+    listed.find((m) => m.id === wanted) ??
+    (effortInItsId(backend, wanted)
+      ? listed.find((m) => m.id === withoutItsEffort(wanted))
+      : undefined)
   if (exactOnly) return exact
   for (const name of new Set([wanted, withoutItsEffort(wanted)])) {
     const found = newestNamed(backend, shortModelName(backend, name), listed)
@@ -46,11 +50,18 @@ function onTheList(
 const newer = (a: ListedModel, b: ListedModel): ListedModel => (isNewer(b.id, a.id) ? b : a)
 
 // AGY§21
-export function withTheEffortItsModelNames(pick: OwnPick | undefined): OwnPick | undefined {
-  const model = pick?.model
-  if (!model || pick.effort) return pick
-  const base = withoutItsEffort(model)
-  return base === model ? pick : { ...pick, effort: model.slice(base.length + 1) as CronEffort }
+function effortInItsId(backend: BackendId, model: string): CronEffort | undefined {
+  const takes = effortsFor(backend, model)
+  const named = model.slice(withoutItsEffort(model).length + 1)
+  return takes.length === 1 && takes[0] === named ? takes[0] : undefined
+}
+
+export function withTheEffortItsModelNames(
+  backend: BackendId,
+  pick: OwnPick | undefined
+): OwnPick | undefined {
+  const effort = pick?.model && !pick.effort ? effortInItsId(backend, pick.model) : undefined
+  return effort ? { ...pick, effort } : pick
 }
 
 export function checkModel(
@@ -59,7 +70,7 @@ export function checkModel(
   lists: readonly ListOfAnAccount[],
   namedAsIs = false
 ): ModelCheck {
-  asked = withTheEffortItsModelNames(asked) ?? asked
+  asked = withTheEffortItsModelNames(backend, asked) ?? asked
   const labelOf = (model: string): string =>
     modelLabel(pickedModelName(backend, withoutItsEffort(model)))
   const asIs = (model: string | undefined, onAccounts: ModelOnAccounts = {}): ModelCheck =>
@@ -74,7 +85,9 @@ export function checkModel(
   if (!wanted) return asIs(undefined)
   if (!listsModels(backend)) return asIs(namedAsIs ? wanted : pickedModelName(backend, wanted))
   if (!lists.length) return asIs(wanted)
-  const exactOnly = namedAsIs && lists.some(({ listed }) => listed?.some((m) => m.id === wanted))
+  const exactOnly =
+    namedAsIs &&
+    (namesOneVersion(wanted) || lists.some(({ listed }) => listed?.some((m) => m.id === wanted)))
   const found = lists.map(({ account, listed }) => ({
     account,
     model: listed?.length ? (onTheList(backend, wanted, listed, exactOnly) ?? null) : undefined

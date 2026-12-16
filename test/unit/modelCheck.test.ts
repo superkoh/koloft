@@ -110,6 +110,33 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
       expect(checked.ok && checked.onAccounts).toEqual({ work: 'gpt-6.1-sol' })
     })
 
+    it('starts nothing for an id that names one version no read list has, never taking a newer version of its family', () => {
+      expect(
+        checkModel(
+          'codex',
+          { model: 'gpt-6-sol' },
+          [on('work', model('gpt-6.1-sol')), on('home', model('gpt-6.3-sol'))],
+          true
+        )
+      ).toMatchObject({ ok: false, why: 'no account has it' })
+    })
+
+    // AGY§21
+    it('starts an Antigravity id with its thinking level on the very version it names, not a newer one', () => {
+      expect(
+        checkModel(
+          'agy',
+          { model: 'gemini-4-neon-high' },
+          [on('google', model('gemini-4-neon'), model('gemini-4.1-neon'))],
+          true
+        )
+      ).toEqual({
+        ok: true,
+        pick: { model: 'gemini-4-neon', effort: 'high' },
+        onAccounts: { google: 'gemini-4-neon' }
+      })
+    })
+
     it('still turns a family name into the newest version an account lists', () => {
       const lists = [on('work', model('gpt-6.1-sol'), model('gpt-6.3-sol'))]
       expect(checkModel('codex', { model: 'sol' }, lists, true)).toMatchObject({
@@ -146,11 +173,23 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
 
     it('keeps the level its id names over a default level a later layer sets', () => {
       const layers: OwnPick[] = [{ model: 'gemini-4-neon-high' }, { effort: 'low' }]
-      const asked = pickByLayers(layers.map(withTheEffortItsModelNames)) ?? {}
+      const asked = pickByLayers(layers.map((l) => withTheEffortItsModelNames('agy', l))) ?? {}
       expect(checkModel('agy', asked, [on('google', model('gemini-4-neon'))], true)).toEqual({
         ok: true,
         pick: { model: 'gemini-4-neon', effort: 'high' },
         onAccounts: { google: 'gemini-4-neon' }
+      })
+    })
+
+    it('reads no level from the end of an id when the agent’s own table says its model takes every level, so a later layer’s level still counts', () => {
+      expect(effortsFor('codex', 'gpt-6-sol-max').length).toBeGreaterThan(1)
+      expect(withTheEffortItsModelNames('codex', { model: 'gpt-6-sol-max' })).toEqual({
+        model: 'gpt-6-sol-max'
+      })
+      const layers: OwnPick[] = [{ model: 'gpt-6-sol-max' }, { effort: 'low' }]
+      expect(pickByLayers(layers.map((l) => withTheEffortItsModelNames('codex', l)))).toEqual({
+        model: 'gpt-6-sol-max',
+        effort: 'low'
       })
     })
 

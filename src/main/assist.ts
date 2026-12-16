@@ -81,7 +81,7 @@ async function withASecondTryWhenLate(
   try {
     const first = run(both.signal, limitMs)
     const late = new Promise<typeof STILL_RUNNING>((resolve) => {
-      timer = setTimeout(() => resolve(STILL_RUNNING), limitMs - ASSIST_TIMEOUT_MS)
+      timer = setTimeout(() => resolve(STILL_RUNNING), ASSIST_TIMEOUT_MS)
     })
     const early = await Promise.race([first, late])
     if (early !== STILL_RUNNING) return early
@@ -89,7 +89,7 @@ async function withASecondTryWhenLate(
       out.then((text) => text ?? Promise.reject(new Error('no answer')))
     return await Promise.any([
       answered(first),
-      answered(run(both.signal, ASSIST_TIMEOUT_MS))
+      answered(run(both.signal, limitMs - ASSIST_TIMEOUT_MS))
     ]).catch(() => null)
   } finally {
     clearTimeout(timer)
@@ -136,14 +136,20 @@ export function koloftAssist(deps: AssistDeps): Assist {
           shot
         )
       const leftMs = deadline - Date.now()
+      if (leftMs < WORTH_ANOTHER_RUN_MS) {
+        target.done()
+        return null
+      }
       const late =
-        agentManifest(backend).flags.aOneShotRunSometimesAnswersLate && leftMs > ASSIST_TIMEOUT_MS
+        agentManifest(backend).flags.aOneShotRunSometimesAnswersLate &&
+        leftMs >= ASSIST_TIMEOUT_MS + WORTH_ANOTHER_RUN_MS
       const out = await (
         late
           ? withASecondTryWhenLate(run, job.signal, leftMs)
           : run(job.signal, Math.min(ASSIST_TIMEOUT_MS, leftMs))
       ).finally(() => target.done())
-      if (out !== null) return shot.answerFrom(out)
+      const answer = out === null ? null : shot.answerFrom(out)
+      if (answer !== null) return answer
     }
     return null
   }

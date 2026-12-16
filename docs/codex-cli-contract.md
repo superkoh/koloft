@@ -3029,8 +3029,8 @@ right answer and nothing unusual on stderr. Through `test/unit/sessionRoute.real
 4 of 24 lines (2026-10-19) and 2 of 24 (2026-10-20) were cut off by the 15 s limit; the
 rest took 2.7–9.3 s. Claude's Haiku one-shot answered 24 of 24 under 5 s both nights. So
 a Codex one-shot still running at 15 s gets a second run beside it, and the first answer
-wins (#615) — only when its turn comes with nearly all of Assist's 30 s left; later in
-the job it gets one run of at most 15 s.
+wins (#615), the second run getting what is left of Assist's 30 s — only when at least
+17 s are left at its turn; with less it gets one run of what is left.
 
 **The login still lands in `auth.json` by default on 0.162.1; a keyring is opt-in.**
 Checked 2026-10-11 with Codex CLI 0.162.1 (the npm package in a scratch folder),
