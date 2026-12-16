@@ -28,7 +28,7 @@ describe('buildResetPatch (FR-12)', () => {
     expect(buildResetPatch()).not.toHaveProperty('discord')
   })
 
-  it('carries every non-account default — browser control, keep-awake, the Notes size and the first-run welcome and tips included', () => {
+  it('carries every non-account default — browser control, keep-awake, whether sessions ask what’s next (back on), the Notes size and the first-run welcome and tips included', () => {
     const patch = buildResetPatch()
     expect(Object.keys(patch).sort()).toEqual(
       [
@@ -53,6 +53,7 @@ describe('buildResetPatch (FR-12)', () => {
         'notifyExited',
         'notifyTurnDone',
         'pluginsOn',
+        'sessionsAskWhatIsNext',
         'sidebarHidden',
         'sidebarWidth',
         'statuslineBuiltin',
@@ -63,6 +64,7 @@ describe('buildResetPatch (FR-12)', () => {
     expect(patch.fontSize).toBe(DEFAULT_SETTINGS.fontSize)
     expect(patch.statuslineBuiltin).toBe(DEFAULT_SETTINGS.statuslineBuiltin)
     expect(patch.sidebarWidth).toBe(DEFAULT_SETTINGS.sidebarWidth)
+    expect(patch.sessionsAskWhatIsNext).toBe(true)
   })
 })
 

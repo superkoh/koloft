@@ -660,6 +660,67 @@ async function helperStartedBy(
   return (await helper())!.tabId
 }
 
+const NOT_TOLD_WHILE_THE_OWNER_TURNED_IT_OFF = 'not told: owner-turned-what-is-next-asks-off'
+
+async function turnsSessionsAskingWhatIsNext(page: Page, on: boolean): Promise<void> {
+  const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  await expect(button).toHaveAttribute('aria-pressed', String(!on))
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', String(on))
+  await expect
+    .poll(() => page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext)))
+    .toBe(on)
+}
+
+test.describe(() => {
+  test.describe.configure({ mode: 'parallel' })
+  test.setTimeout(A_REMOTE_CASE_TAKES_MS)
+  test.afterEach(({ env }) => killFakeRemote(env))
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session that finishes a turn after the owner turned off sessions asking what’s next is not told to ask the owner, and once the owner turns it back on its next turn is told`, async ({
+      env
+    }) => {
+      nudgesAfter(env)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const home = kind.remote ? machineHome(env) : env.home
+      const launched = kind.remote ? await launchWithRemote(env) : { app: await launchApp(env) }
+      try {
+        const page = 'page' in launched ? launched.page : await launched.app.firstWindow()
+        if (!kind.remote) await waitBooted(page)
+        await turnsSessionsAskingWhatIsNext(page, false)
+        const tabId = kind.remote
+          ? await startRemoteTab(page, env, kind.backend)
+          : await startLocalTab(page, kind.backend)
+        const sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
+        const toldToAsk = (): number => timesNoted(env, sessionId, 'told to ask the owner')
+        const notToldWhileOff = (): number =>
+          timesNoted(env, sessionId, NOT_TOLD_WHILE_THE_OWNER_TURNED_IT_OFF)
+
+        const notToldBeforeItsTurn = notToldWhileOff()
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect
+          .poll(notToldWhileOff, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBeGreaterThan(notToldBeforeItsTurn)
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(toldToAsk()).toBe(0)
+        expect(timesToldToAsk(kind.backend, home)).toBe(0)
+
+        await turnsSessionsAskingWhatIsNext(page, true)
+        await doesATurnThatEndsAsUsual(page, tabId)
+        await expect.poll(toldToAsk, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(0)
+        await expect
+          .poll(() => timesToldToAsk(kind.backend, home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toBeGreaterThan(0)
+      } finally {
+        await quitAndClose(launched.app)
+      }
+    })
+})
+
 const A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS = 360_000
 
 test.describe(() => {
