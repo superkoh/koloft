@@ -289,6 +289,12 @@ afterEach(async () => {
 })
 
 describe('CodexSessions', () => {
+  it('Force Close of a Codex session on a machine with no tab shows the owner nothing of its own, so it answers that nobody was told anything and the sidebar may still warn', async () => {
+    const backend = storedBackend(sessions, {} as never, {} as never, () => false)
+
+    await expect(backend.endOnTheMachine('devbox', codexSessionKey(A))).resolves.toBe(false)
+  })
+
   it('moves binding and membership ownership to the native switched checkout', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     bind()

@@ -452,6 +452,56 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
   })
 })
 
+describe('ClaudeBackend: Force Close of a session still running on a machine with no tab', () => {
+  const SID = '7b1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f'
+
+  function backendWhoseMachineEnds(problem: string | undefined | Error) {
+    const end = vi.fn(async (_name: string, _tabId?: string) => {
+      if (problem instanceof Error) throw problem
+      return problem
+    })
+    const error = vi.fn()
+    const backend = new ClaudeBackend({
+      store: () => ({ findRow: () => undefined }),
+      hosts: { machine: () => ({ name: 'devbox', tmux: { end } }) },
+      machines: { pokeNow: () => {} },
+      error
+    } as unknown as ClaudeBackendDeps)
+    return { backend, end, error }
+  }
+
+  it('when the machine will not stop it, shows the owner why, naming the machine and the problem, and answers that the owner was told', async () => {
+    const { backend, end, error } = backendWhoseMachineEnds('ssh exited with 255')
+
+    const told = await backend.endOnTheMachine('devbox', SID)
+
+    expect(told).toBe(true)
+    expect(end.mock.calls[0][0]).toBe(`k-${SID}`)
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('on devbox: ssh exited with 255'))
+  })
+
+  it('when it stops there, shows the owner nothing and answers that nobody was told anything', async () => {
+    const { backend, end, error } = backendWhoseMachineEnds(undefined)
+
+    const told = await backend.endOnTheMachine('devbox', SID)
+
+    expect(told).toBe(false)
+    expect(end.mock.calls[0][0]).toBe(`k-${SID}`)
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('when reaching the machine fails, shows the owner that failure and answers that the owner was told', async () => {
+    const { backend, error } = backendWhoseMachineEnds(
+      new Error('ssh: connect to host devbox: Connection refused')
+    )
+
+    const told = await backend.endOnTheMachine('devbox', SID)
+
+    expect(told).toBe(true)
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Connection refused'))
+  })
+})
+
 describe('ClaudeBackend: the resume check before a restart', () => {
   it('takes a transcript the session list already found without listing every project folder, and asks the tracker once that file is gone', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-listed-'))

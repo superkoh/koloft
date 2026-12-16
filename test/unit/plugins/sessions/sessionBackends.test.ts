@@ -631,6 +631,28 @@ describe("the owner's words an agent's hooks quote", () => {
   })
 })
 
+describe('ending a session on its machine with no tab', () => {
+  it("answers what the session's own agent answers about whether it told the owner why, and an agent whose sessions could not load told nobody", async () => {
+    const registry = new SessionBackends(lifecycle())
+    const ends: [string, string][] = []
+    registry.register({
+      ...stubBackend(SESSION_BACKENDS[0]),
+      endOnTheMachine: async (host, key) => {
+        ends.push([host, key])
+        return true
+      }
+    })
+    const keyOf = (backendId: BackendId): string =>
+      sessionKey({ backendId, sourceId: 'local', nativeSessionId: 'running-there' })
+
+    await expect(registry.endOnTheMachine('devbox', keyOf(SESSION_BACKENDS[0]))).resolves.toBe(true)
+    expect(ends).toEqual([['devbox', keyOf(SESSION_BACKENDS[0])]])
+    await expect(registry.endOnTheMachine('devbox', keyOf(SESSION_BACKENDS[1]))).resolves.toBe(
+      false
+    )
+  })
+})
+
 describe('an agent whose sessions could not load at startup', () => {
   it('gives the fallback answer for its sessions instead of throwing, and a new session of it is a rejected promise', async () => {
     const registry = new SessionBackends(lifecycle())
