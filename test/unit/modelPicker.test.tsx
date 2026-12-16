@@ -129,6 +129,23 @@ describe('the model buttons of every picker — workspace defaults, a scheduled 
     expect(redLines()).toEqual([])
   })
 
+  it('show a saved model named with its thinking level without red when the lists have that model', async () => {
+    answer = async () => offered('Neon', 'Hydrogen')
+    const Picker = await freshPicker()
+    render(<Picker backend="agy" saved="gemini-4-neon-high" />)
+    await settle()
+    expect(gone()).toEqual([])
+    expect(redLines()).toEqual([])
+  })
+
+  it('name a saved model with its thinking level, that no account lists, by its family alone in the red line', async () => {
+    answer = async () => offered('Neon', 'Hydrogen')
+    const Picker = await freshPicker()
+    render(<Picker backend="agy" saved="gemini-4-argon-low" />)
+    await settle()
+    expect(redLines()).toEqual([expect.stringMatching(/^No Antigravity account has Argon\./)])
+  })
+
   it('show a saved model no list has without red while some account’s list could not be read, as that account may have it', async () => {
     answer = async () => offeredBySomeAccounts('Neon', 'Hydrogen')
     const Picker = await freshPicker()

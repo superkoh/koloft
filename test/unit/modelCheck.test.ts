@@ -92,6 +92,8 @@ describe('the model a session, a scheduled run, the butler or an Assist job star
       ['agy', 'carbon', 'Carbon'],
       ['agy', 'gemini-4-neon', 'Neon'],
       ['agy', 'flash', 'Flash'],
+      ['agy', 'gemini-4-argon-low', 'Argon'],
+      ['agy', 'gemini-4-neon-high', 'Neon'],
       ['codex', 'gpt-7-nova', 'Nova'],
       ['codex', 'sol', 'Sol']
     ] as const)(

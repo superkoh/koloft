@@ -256,6 +256,42 @@ describe('Koloft Assist', () => {
     expect(read(agy.log + '.argv')).toBeNull()
   })
 
+  it('counts the wait for the account’s models toward the job’s time limit', async () => {
+    const LIMIT_MS = 1000
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-wait-'))
+    const bin = path.join(dir, 'claude')
+    fs.writeFileSync(
+      bin,
+      `#!/bin/sh\ncat > /dev/null\nsleep ${(0.6 * LIMIT_MS) / 1000}\necho ok\n`,
+      { mode: 0o755 }
+    )
+    vi.resetModules()
+    process.env.KOLOFT_ASSIST_TIMEOUT_MS = String(LIMIT_MS)
+    try {
+      const { koloftAssist: fresh } = await import('../../src/main/assist')
+      const answerAfterWaiting = (waitMs: number): Promise<string | null> =>
+        fresh({
+          picks: picksOf({ backend: 'claude' }),
+          enabled: () => true,
+          ...REAL_ONE_SHOTS,
+          modelFor: (row, backend, launch) =>
+            new Promise((done) =>
+              setTimeout(() => done(everyAccountHasTheRowsModel(row, backend, launch)), waitMs)
+            ),
+          target: async (_backend, model) => ({
+            binary: bin,
+            env: {},
+            model,
+            done: nothingToCleanUp
+          })
+        })(JOB)
+      expect((await answerAfterWaiting(0))?.trim()).toBe('ok')
+      expect(await answerAfterWaiting(0.7 * LIMIT_MS)).toBeNull()
+    } finally {
+      delete process.env.KOLOFT_ASSIST_TIMEOUT_MS
+    }
+  })
+
   it('removes the throwaway folder, and the copy of the sign-in token in it, of a job cancelled while its target was being made', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-cancelled-'))
     const home = path.join(root, 'agy-homes', 'work')
