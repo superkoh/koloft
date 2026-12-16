@@ -87,6 +87,9 @@ export const CH = {
     set: 'settings:set',
     update: 'settings:update'
   },
+  models: {
+    choices: 'models:choices'
+  },
   accounts: {
     list: 'accounts:list',
     add: 'accounts:add',

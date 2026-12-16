@@ -430,7 +430,7 @@ export function agyApiCalls(env: E2EEnv, home = env.home): AgyApiCall[] {
     .map((line) => JSON.parse(line) as AgyApiCall)
 }
 
-const readsTheModelList = (c: AgyCall): boolean =>
+export const readsTheModelList = (c: AgyCall): boolean =>
   c.argv.find((a) => !a.startsWith('-')) === 'models'
 
 export const agySessionCalls = (env: E2EEnv): AgyCall[] =>

@@ -118,7 +118,6 @@ export interface StoredSessionDeps {
   pty: PtyManager
   runtime: SessionRuntime
   projectInfo(p: string): ProjectInfo
-  projectRules(workspace: string): Promise<string | undefined>
   workspaceInstructions(workspace: string): Promise<string[]>
   changed(): void
   pinnedWorkspaces(): string[]
@@ -128,7 +127,7 @@ export interface StoredSessionDeps {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
+  koloftPrompt(backend: BackendId, quietTurnEnds?: boolean): string
   fallbackBin?: string
   gitBin?: string
   gitAccounts: { configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv }
@@ -146,7 +145,6 @@ export interface StartContext {
   workspace: string
   resource?: WorktreeResource
   freshWorktree: boolean
-  rules?: string
   workspaceParts?: string[]
 }
 
@@ -925,11 +923,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         resource = await this.worktrees.adopt(workspace, this.deps.projectInfo(cwd).treeRoot)
       }
       place.folder = resource?.worktreePath ?? cwd
-      const rules = await this.deps.projectRules(workspace)
       const workspaceParts = await this.deps.workspaceInstructions(workspace)
       this.assertStarting()
       run = await this.startRun(
-        { opts, cwd, workspace, resource, freshWorktree, rules, workspaceParts },
+        { opts, cwd, workspace, resource, freshWorktree, workspaceParts },
         prepared
       )
       this.runs.set(run.tabId, run)

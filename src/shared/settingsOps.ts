@@ -8,7 +8,11 @@ import {
 import { sanitizeGitAccounts, sanitizeGitMachines, sanitizeGitPicks } from './gitAccountOps'
 import { assistOnMethodsThatAreOn, sanitizeAssist } from './assistPicks'
 import { backendIdOf, normalizeSessionMethods } from './sessionBackend'
-import { sanitizeSessionDefaults } from './sessionDefaults'
+import {
+  KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH,
+  cleanPicks,
+  sanitizeSessionDefaults
+} from './sessionDefaults'
 import { cleanDefaultModelsSeen, defaultModelsSeenBeforeThisUpgrade } from './defaultModels'
 import { stringsIn, textsIn } from './workbenchState'
 import { registerSettings } from '@core/settings'
@@ -39,6 +43,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
+  'koloftPicks',
   'everyWorkspaceInstructions',
   'defaultModelsSeen'
 ]
@@ -89,6 +94,10 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.assist = assistOnMethodsThatAreOn(sanitizeAssist(merged.assist), merged.sessionMethods)
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
+  merged.koloftPicks =
+    'koloftPicks' in doc || Object.keys(doc).length === 0
+      ? cleanPicks(doc.koloftPicks)
+      : KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)
   merged.defaultModelsSeen =
     'defaultModelsSeen' in doc

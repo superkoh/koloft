@@ -129,9 +129,11 @@ export interface AgentManifest {
   normalTaskFamilyEveryAccountHas?: string
   strongestModelFamily: string
   namedModels: readonly NamedModel[]
+  brandWordStartingItsModelIds: string
   modelsSomeAccountsNoLongerList?: readonly string[]
   earlierDefaultModels?: readonly string[]
   picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>
+  pickEveryAccountRunsBelowItsCostlierOwnDefault?: ModelPick
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>
   ownSettings: Readonly<Record<string, OwnSetting>>
   slotFills: Readonly<Record<string, string>>

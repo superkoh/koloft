@@ -22,7 +22,12 @@ import {
   picksFor,
   type AgentName
 } from './helpers/p1'
-import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
+import {
+  startFakeDiscord,
+  type FakeDiscord,
+  type FakePost,
+  type FakeThread
+} from './helpers/fakeDiscord'
 import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import {
   addRemoteWorkspace,
@@ -49,6 +54,7 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
 const ONE_DAY_MINUTES = 1440
+const DISCORD_NO_PUSH_FLAG = 1 << 12
 const AGENT_NAME: Record<BackendId, AgentName> = {
   claude: 'Claude',
   codex: 'Codex',
@@ -160,6 +166,25 @@ async function talkedToInItsRoom(
   expect(fake.archived).not.toContain(room.id)
   await page.evaluate((id) => window.api.terminal.write(id, 'x'), session.tabId)
   await expect.poll(() => fake.archived).toContain(room.id)
+  expect(inRoom(fake, room.id)).not.toContain(CLOSED_IN_ROOM)
+
+  await page.evaluate((id) => window.api.terminal.kill(id), session.tabId)
+  await closedWithoutAPushThenArchived(fake, room.id, 2)
+}
+
+async function closedWithoutAPushThenArchived(
+  fake: FakeDiscord,
+  threadId: string,
+  archivedTimes: number
+): Promise<void> {
+  const closing = (): FakePost[] =>
+    fake.posted.filter((p) => p.channelId === threadId && p.content === CLOSED_IN_ROOM)
+  await expect
+    .poll(() => closing().map((p) => p.flags), { timeout: STARTS_AND_ANSWERS_MS })
+    .toEqual([DISCORD_NO_PUSH_FLAG])
+  await expect.poll(() => fake.archived.filter((id) => id === threadId).length).toBe(archivedTimes)
+  const closedAt = fake.posted.indexOf(closing()[0])
+  expect(fake.postsBeforeArchive[fake.archived.lastIndexOf(threadId)]).toBeGreaterThan(closedAt)
 }
 
 async function withTheButler(
@@ -212,7 +237,7 @@ const REMOTE: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
 
 test.describe('Discord rooms: a session the owner carries on the phone has a room of its own under the butler’s channel', () => {
   for (const { backend, install } of LOCAL)
-    test(`a local ${backend} session the butler starts while answering the owner on Discord gets its room at once: a thread on a card in the butler’s channel that folds after a day, the owner added to it, its link in the butler’s answer and a card of where it is; what the owner writes there reaches that session alone and its reply comes back there; a key the owner presses in its terminal at the Mac puts the room down`, async ({
+    test(`a local ${backend} session the butler starts while answering the owner on Discord gets its room at once: a thread on a card in the butler’s channel that folds after a day, the owner added to it, its link in the butler’s answer and a card of where it is; what the owner writes there reaches that session alone and its reply comes back there; a key the owner presses in its terminal at the Mac puts the room down, and closing the session at the Mac then still closes the room: it says it closed, with no push to the phone, and is archived again`, async ({
       env
     }) => {
       install(env)
@@ -220,7 +245,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     })
 
   for (const { backend, install } of REMOTE)
-    test(`a ${backend} session on another machine gets its room the same way, and what the owner writes there reaches it on that machine, a Claude or Codex one told it is the owner’s words and never that Koloft did not send it, and its reply comes back there`, async ({
+    test(`a ${backend} session on another machine gets its room the same way, and what the owner writes there reaches it on that machine, a Claude or Codex one told it is the owner’s words and never that Koloft did not send it, and its reply comes back there; a key pressed in it at the Mac puts the room down, and closing it at the Mac then closes the room with a closing line that does not push to the phone`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -248,7 +273,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
       )
     })
 
-  test('a session started at the Mac keeps the same room each time the butler opens it, and the room stays carried through a restart and a /clear typed in the room; closing the session posts that it closed before the room is archived, and writing in the room of the closed session resumes it and hands it the words', async ({
+  test('a session started at the Mac keeps the same room each time the butler opens it, and the room stays carried through a restart and a /clear typed in the room; closing the session posts that it closed, with no push to the phone, before the room is archived, and writing in the room of the closed session resumes it and hands it the words', async ({
     env
   }) => {
     await withTheButler(env, async (page, fake, app) => {
@@ -297,14 +322,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
       const cleared = await sessionOf(page, 'claude')
 
       fake.say(OWNER, '/koloft session stop ' + cleared.sessionId)
-      await expect
-        .poll(() => inRoom(fake, room.id), { timeout: STARTS_AND_ANSWERS_MS })
-        .toContain(CLOSED_IN_ROOM)
-      await expect.poll(() => fake.archived).toContain(room.id)
-      const closedAt = fake.posted.findIndex(
-        (p) => p.channelId === room.id && p.content === CLOSED_IN_ROOM
-      )
-      expect(fake.postsBeforeArchive[fake.archived.indexOf(room.id)]).toBeGreaterThan(closedAt)
+      await closedWithoutAPushThenArchived(fake, room.id, 1)
 
       fake.say(OWNER, 'back to work', { channelId: room.id })
       await expect

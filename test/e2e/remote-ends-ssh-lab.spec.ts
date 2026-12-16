@@ -181,7 +181,6 @@ async function workspaceDefaultsWritten(page: Page, wsName: string): Promise<voi
   await page.locator('.ws-head', { hasText: wsName }).click({ button: 'right' })
   await page.locator('.menu .mi', { hasText: 'Session defaults…' }).click()
   const dlg = page.getByRole('dialog', { name: 'Session defaults' })
-  await dlg.getByRole('textbox', { name: 'How agents pick' }).fill('Pick haiku for small jobs.')
   await dlg.getByRole('textbox', { name: 'Instructions' }).fill(OWNER_TEXT_WRITTEN)
   await dlg.locator('.btn-primary', { hasText: 'Save' }).click()
   await expect(dlg).toHaveCount(0)
@@ -192,10 +191,7 @@ const textFilesOfTabOn = (lab: SshLab, user: string, tabId: string): string[] =>
     .filter((name) => name.startsWith(`${tabId}.`) && /\.(json|md)$/.test(name))
     .sort()
 
-const WHILE_CLAUDE_RUNS = (tabId: string): unknown[] => [
-  `${tabId}.json`,
-  expect.stringMatching(/\.prompt\.\d+\.md$/)
-]
+const ONLY_ITS_SETTINGS = (tabId: string): string[] => [`${tabId}.json`]
 
 const OWNER_TEXT_WRITTEN = 'Answer in plain words.'
 
@@ -290,7 +286,7 @@ const tabFolderOnThisMac = (env: E2EEnv, tabId: string): string =>
 test.describe('how a Claude Code and a Codex session on a real sshd machine behind a jump host end, drop and come back (Docker)', () => {
   // PLATFORM§35 ADR-0044
   // CC§5
-  test('E-SSH-E1: closing a Claude Code tab ends its tmux session on the machine and every process of the tab there, and takes its project prompt from there, its owner text gone since claude started; its settings stay there, and its row stays, cold', async ({
+  test('E-SSH-E1: closing a Claude Code tab ends its tmux session on the machine and every process of the tab there; while claude runs the tab has no prompt file of its own there, its owner text gone since claude started; its settings stay there, and its row stays, cold', async ({
     env
   }) => {
     await withLab(env, async ({ app, page, lab }) => {
@@ -298,7 +294,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${sessionId}`])
       expect(tabScriptsRunningOn(lab, 'kuser').length).toBeGreaterThan(0)
       expect(claudesHandedTheOwnerTextOn(lab, 'kuser')).toBeGreaterThan(0)
-      expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual(WHILE_CLAUDE_RUNS(tabId))
+      expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual(ONLY_ITS_SETTINGS(tabId))
 
       await sendShortcut(app, 'shortcut:close-tab')
       await expect
@@ -306,13 +302,13 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
           timeout: 30_000
         })
         .toEqual([[], []])
-      expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual([`${tabId}.json`])
+      expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual(ONLY_ITS_SETTINGS(tabId))
       await expect(wsRows(page, 'kt-key')).toHaveClass(/\bcold\b/, { timeout: 30_000 })
     })
   })
 
   // PLATFORM§33 PLATFORM§35
-  test('E-SSH-E2: when the ssh connection to the machine drops, a Claude Code tab attaches again to the same claude, still running in tmux there with its project prompt still there, and the next prompt is answered', async ({
+  test('E-SSH-E2: when the ssh connection to the machine drops, a Claude Code tab attaches again to the same claude, still running in tmux there with its settings still there, and the next prompt is answered', async ({
     env
   }) => {
     await withLab(env, async ({ page, lab }) => {
@@ -330,14 +326,14 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         .toBe('1')
       expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${sessionId}`])
       expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
-      expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual(WHILE_CLAUDE_RUNS(tabId))
+      expect(textFilesOfTabOn(lab, 'kuser', tabId)).toEqual(ONLY_ITS_SETTINGS(tabId))
 
       await claudeAnswersOnScreen(page, tabId, 'after the drop')
     })
   })
 
   // PLATFORM§35
-  test('E-SSH-E3: a Claude Code tab on the machine keeps its claude running in tmux there while Koloft is closed, with its project prompt still there; the reopened Koloft attaches to that same claude, never a second one, and the next prompt is answered', async ({
+  test('E-SSH-E3: a Claude Code tab on the machine keeps its claude running in tmux there while Koloft is closed, with its settings still there; the reopened Koloft attaches to that same claude, never a second one, and the next prompt is answered', async ({
     env
   }) => {
     await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
@@ -348,7 +344,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       await quitKoloft()
       expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${sessionId}`])
       expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
-      expect(textFilesOfTabOn(lab, 'kuser', firstTab)).toEqual(WHILE_CLAUDE_RUNS(firstTab))
+      expect(textFilesOfTabOn(lab, 'kuser', firstTab)).toEqual(ONLY_ITS_SETTINGS(firstTab))
 
       const page = await openKoloftAgain()
       const row = wsRows(page, 'kt-key')
@@ -359,7 +355,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
       await claudeAnswersOnScreen(page, reopened.tabId, 'after the quit')
       expect(tmuxSessionsOn(lab, 'kuser')).toEqual([`k-${sessionId}`])
       expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
-      expect(textFilesOfTabOn(lab, 'kuser', firstTab)).toEqual(WHILE_CLAUDE_RUNS(firstTab))
+      expect(textFilesOfTabOn(lab, 'kuser', firstTab)).toEqual(ONLY_ITS_SETTINGS(firstTab))
       expect(textFilesOfTabOn(lab, 'kuser', reopened.tabId)).toEqual([])
     })
   })

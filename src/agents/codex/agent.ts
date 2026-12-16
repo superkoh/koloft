@@ -90,6 +90,8 @@ export const agent = {
   // CODEX§13 CODEX§14
   earlierDefaultModels: ['gpt-6.1-sol', 'gpt-6.2-sol'],
   // CODEX§14
+  brandWordStartingItsModelIds: 'gpt',
+  // CODEX§14
   picksByTaskTier: {
     'very simple': { model: 'luna', effort: 'low' },
     normal: { model: 'sol', effort: 'high' },

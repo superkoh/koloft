@@ -5,6 +5,7 @@ import { useStore } from '../../store'
 import { plural } from '../../sessionRows'
 import { OwnerInstructionsEditor } from '../OwnerInstructionsEditor'
 import { SessionMethodsSection } from './SessionMethodsSection'
+import { DefaultModelSection } from './DefaultModelSection'
 import { useEscConsumer } from './escScope'
 
 const EVERY_WORKSPACE = 'Instructions for every workspace'
@@ -61,6 +62,7 @@ export function SessionsPane(): JSX.Element {
       </div>
 
       <SessionMethodsSection />
+      <DefaultModelSection />
       <EveryWorkspaceInstructions />
     </>
   )
