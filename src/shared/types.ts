@@ -5,6 +5,7 @@ import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
 import type { CronEffort } from './efforts'
+import type { ModelChoices } from './modelNames'
 import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
@@ -408,15 +409,8 @@ export type SessionDefaultsDraft = Omit<SessionDefaults, 'instructions'> & {
   instructionsOpened: string
 }
 
-export type FamilyEfforts = Partial<Record<BackendId, Record<string, CronEffort[]>>>
-
 export type SessionDefaultsRead =
-  | {
-      ok: true
-      defaults: SessionDefaults
-      familyEfforts: FamilyEfforts
-    }
-  | { ok: false; error: string }
+  { ok: true; defaults: SessionDefaults } | { ok: false; error: string }
 
 export type AssistRowId = string
 
@@ -1266,6 +1260,9 @@ export interface CoreApi {
   usage: {
     read(): Promise<UsageRead>
     onChanged(cb: (read: UsageRead) => void): () => void
+  }
+  models: {
+    choices(backend: BackendId, waitForTheAccounts: boolean): Promise<ModelChoices>
   }
   accounts: {
     list(): Promise<AccountView[]>

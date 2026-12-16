@@ -82,5 +82,17 @@
     "text": "export const SESSION_WORKTREES_FOLDER = '.claude/worktrees'",
     "namesAnAgent": true,
     "reason": "ADR-0054: every agent's worktrees live in this folder on the owner's disk; the path stays, held in one constant"
+  },
+  {
+    "file": "src/agents/agy/shared/agyEfforts.ts",
+    "text": "['claude-opus-5-5', LOW_MEDIUM_HIGH],",
+    "namesAnAgent": false,
+    "reason": "a model id Antigravity's own accounts list (AGY§21), not the Claude Code agent"
+  },
+  {
+    "file": "src/agents/agy/shared/agyEfforts.ts",
+    "text": "['claude-sonnet-5-5', LOW_MEDIUM_HIGH]",
+    "namesAnAgent": false,
+    "reason": "a model id Antigravity's own accounts list (AGY§21), not the Claude Code agent"
   }
 ]

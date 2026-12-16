@@ -50,11 +50,8 @@ import {
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
 import {
-  aFamilyNameTakesOtherEffortsThanItsModel,
-  familyEfforts,
   resolveOwnPick,
   listsModels,
-  needsTheAccountsModels,
   type ListedModel,
   type OwnPickResolved
 } from '@shared/sessionPicks'
@@ -176,6 +173,7 @@ import {
   validateNewAccount
 } from './accounts'
 import { allLimitedNotice } from './accountPicker'
+import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { ensureNotesFile, notesBaseDir } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
@@ -305,8 +303,7 @@ import type {
   WindowCommand,
   Settings,
   HostId,
-  WorkspaceAddResult,
-  FamilyEfforts
+  WorkspaceAddResult
 } from '@shared/types'
 import { copyWorktreeIncludes } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
@@ -1762,7 +1759,11 @@ const agentsMain = new AgentsMain()
 const assist = koloftAssist({
   picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
-  target: (backend, model) => agentsMain.oneShotTarget(backend, model),
+  target: async (backend, model) =>
+    agentsMain.oneShotTarget(
+      backend,
+      (await ownPick(backend, { model }, modelsAssistGoesBy)).pick.model
+    ),
   oneShot: (backend) => agentsMain.oneShot(backend),
   onThisAccount: assistJobPick
 })
@@ -1905,44 +1906,30 @@ function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
   const listed = agentsMain.listedModels(backend).catch(() => undefined)
   modelLists.set(backend, { at: Date.now(), listed })
   void listed.then((models) => {
-    if (models?.length) modelsLastRead.set(backend, models)
-    else if (modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
+    if (!models?.length && modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
   })
   return listed
 }
 
-const THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS = 2000
-const FAMILY_EFFORTS_FROM_THE_ACCOUNTS = SESSION_BACKENDS.filter(
-  aFamilyNameTakesOtherEffortsThanItsModel
-)
 // AGY§21
-const ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS = 5000
+const A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS = 5000
 
-async function familyEffortsOfTheAccounts(): Promise<FamilyEfforts> {
-  const enabled = loadSettings().sessionMethods.enabled
-  const lists = await Promise.all(
-    FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend) =>
-      enabled[backend]
-        ? listedModelsWithin(backend, THE_DIALOG_WAITS_FOR_THE_ACCOUNTS_MODELS_MS)
-        : undefined
-    )
-  )
-  return Object.fromEntries(
-    FAMILY_EFFORTS_FROM_THE_ACCOUNTS.map((backend, i) => [
-      backend,
-      familyEfforts(backend, lists[i])
-    ])
-  )
-}
+const modelsOfTheAccounts = accountModels({
+  accounts: listAccounts,
+  read: (backend, account) => agentsMain.listedModelsOf(backend, account),
+  now: Date.now
+})
 
-const listedModelsWithin = (backend: BackendId, ms: number): Promise<ListedModel[] | undefined> =>
-  within(listedModels(backend), ms, 'the model list').catch(() => undefined)
-
-const modelsLastRead = new Map<BackendId, ListedModel[]>()
+const modelsOfEveryAccount = (backend: BackendId): Promise<ListedModel[] | undefined> =>
+  within(
+    modelsOfTheAccounts.ofEveryAccount(backend),
+    A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
+    'the model lists'
+  ).catch(() => modelsOfTheAccounts.lastReadOfEveryAccount(backend))
 
 async function modelsAssistGoesBy(backend: BackendId): Promise<ListedModel[] | undefined> {
-  const reading = listedModelsWithin(backend, ASSIST_WAITS_FOR_ITS_FIRST_MODEL_LIST_MS)
-  return modelsLastRead.get(backend) ?? reading
+  const reading = modelsOfEveryAccount(backend)
+  return modelsOfTheAccounts.lastReadOfEveryAccount(backend) ?? reading
 }
 
 const defaultsOfProjects = projectDefaults({
@@ -1974,9 +1961,9 @@ const saveEveryWorkspaceVersions = (everyWorkspaceInstructions: InstructionsVers
 async function ownPick(
   backend: BackendId,
   asked: OwnPick,
-  models: (backend: BackendId) => Promise<ListedModel[] | undefined> = listedModels
+  models: (backend: BackendId) => Promise<ListedModel[] | undefined> = modelsOfEveryAccount
 ): Promise<OwnPickResolved> {
-  const listed = needsTheAccountsModels(backend, asked.model) ? await models(backend) : undefined
+  const listed = asked.model && listsModels(backend) ? await models(backend) : undefined
   return resolveOwnPick(backend, asked, listed)
 }
 
@@ -5082,6 +5069,10 @@ function registerIpc(): void {
   ipcMain.handle(CH.update.offer, () => currentOffer())
   ipcMain.on(CH.update.openRelease, () => pageRouting.sendOverlayOpen(releasePageUrl(), 'now'))
 
+  ipcMain.handle(CH.models.choices, (_e, backend: unknown, waitForTheAccounts: unknown) => {
+    const id = backendIdOf(backend)
+    return id ? modelsOfTheAccounts.choices(id, waitForTheAccounts === true) : undefined
+  })
   ipcMain.handle(CH.accounts.list, () => windowAccountViews())
   ipcMain.handle(
     CH.accounts.add,
@@ -5531,14 +5522,9 @@ const startedPlugins: PluginsStarted = startPlugins(
           ownerSeesTheTabTheyWatch()
           rememberOpenTabs()
         },
-        readDefaults: async (workspacePath) => {
-          const [defaults, efforts] = await Promise.all([
-            defaultsOfProjects.read(workspacePath),
-            familyEffortsOfTheAccounts()
-          ])
-          return { defaults, familyEfforts: efforts }
-        },
-        familyEfforts: familyEffortsOfTheAccounts,
+        readDefaults: async (workspacePath) => ({
+          defaults: await defaultsOfProjects.read(workspacePath)
+        }),
         writeDefaults: (workspacePath, raw) =>
           defaultsOfProjects.write(workspacePath, (saved) =>
             savedFromTheDialog(saved, raw, Date.now())

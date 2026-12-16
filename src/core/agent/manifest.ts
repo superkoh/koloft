@@ -128,6 +128,7 @@ export interface AgentManifest {
   normalTaskFamilyEveryAccountHas?: string
   strongestModelFamily: string
   namedModels: readonly NamedModel[]
+  brandWordStartingItsModelIds: string
   modelsSomeAccountsNoLongerList?: readonly string[]
   picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>
   pickEveryAccountRunsBelowItsCostlierOwnDefault?: ModelPick

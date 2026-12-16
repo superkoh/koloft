@@ -45,10 +45,11 @@ interface Pick {
   thinking?: string
 }
 
+const CLAUDE_PICK: Pick = { agent: 'Claude', model: 'Opus', thinking: 'High' }
 const OWN_PICKS: Pick[] = [
-  { agent: 'Claude', model: 'Opus', thinking: 'High' },
+  CLAUDE_PICK,
   { agent: 'Codex', model: 'Sol', thinking: 'High' },
-  { agent: 'Antigravity', model: 'Carbon', thinking: 'High' }
+  { agent: 'Antigravity', model: 'Neon', thinking: 'High' }
 ]
 
 const exact = (text: string): RegExp => new RegExp(`^${text}$`)
@@ -67,15 +68,20 @@ async function openDefaults(page: Page, wsName: string): Promise<Locator> {
   return dlg
 }
 
-async function setDefaults(page: Page, wsName: string): Promise<void> {
+async function setDefaults(page: Page, wsName: string, picks = OWN_PICKS): Promise<void> {
   const dlg = await openDefaults(page, wsName)
-  for (const pick of OWN_PICKS) {
+  for (const pick of picks) {
     await dlg.locator('.chip', { hasText: exact(pick.agent) }).click()
     if (pick.model) await dlg.locator('.chip', { hasText: exact(pick.model) }).click()
     if (pick.thinking) await dlg.locator('.chip', { hasText: exact(pick.thinking) }).click()
   }
+  const unset = OWN_PICKS.map((p) => p.agent).filter((a) => !picks.some((p) => p.agent === a))
+  const unsetLine =
+    unset.length === 0
+      ? ''
+      : ` ${unset.join(' and ')} ${unset.length === 1 ? 'starts on its' : 'start on their'} Settings ▸ Sessions ▸ Default model.`
   await expect(dlg.locator('.field-hint').first()).toHaveText(
-    'Set now: Claude · Opus · High; Codex · Sol · High; Antigravity · Carbon · High.'
+    `Set now: ${picks.map((p) => [p.agent, p.model, p.thinking].join(' · ')).join('; ')}.${unsetLine}`
   )
   await dlg.locator('.btn-primary', { hasText: 'Save' }).click()
   await expect(dlg).toHaveCount(0)
@@ -113,7 +119,7 @@ function installAll(env: E2EEnv): void {
 }
 
 test.describe("a workspace's session defaults: the model and thinking its own sessions start on", () => {
-  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, and Antigravity from ⌘P — Carbon on Neon with a note — while a resume and a session an agent starts keep their own', async ({
+  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, and Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — while a resume and a session an agent starts keep their own', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -144,9 +150,6 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       expect(codex).toContain('model_reasoning_effort="high"')
 
       await askAgy(app, page, '@ws-a tidy the readme')
-      await expect(page.locator('.toast-msg')).toContainText(
-        'This account has no carbon model, so it runs on gemini-4-neon.'
-      )
       await expect.poll(() => agySessions(env).length, { timeout: 60_000 }).toBe(1)
       const agy = agySessions(env)[0].argv
       expect(flagAfter(agy, '--model')).toBe('gemini-4-neon')
@@ -190,7 +193,7 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await setDefaults(page, 'ws-a')
+      await setDefaults(page, 'ws-a', [CLAUDE_PICK])
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs…' }).click()
       const dlg = page.locator('.modal.cronjobs')
@@ -231,7 +234,7 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await setDefaults(page, 'ws-a')
+      await setDefaults(page, 'ws-a', [CLAUDE_PICK])
       fs.writeFileSync(
         path.join(env.home, 'fake-claude-assist-reply'),
         JSON.stringify({ hand: 'assist', workspace: 1, title: 'Ask ws-a' })
