@@ -185,6 +185,10 @@ const api: KoloftApi = {
       return () => ipcRenderer.removeListener(CH.usage.changed, handler)
     }
   },
+  models: {
+    choices: (backend, waitForTheAccounts) =>
+      ipcRenderer.invoke(CH.models.choices, backend, waitForTheAccounts)
+  },
   accounts: {
     list: () => ipcRenderer.invoke(CH.accounts.list),
     add: (name, kind, secret, endpoint) =>

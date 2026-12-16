@@ -293,6 +293,11 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       ?.listedModels(picked && codexHomeOf(app.getPath('userData'), picked.name))
   }
 
+  // CODEX§14
+  async function listedModelsOf(account: string): Promise<ListedModel[] | undefined> {
+    return deps.codexSessions()?.listedModels(codexHomeOf(app.getPath('userData'), account))
+  }
+
   // CODEX§15
   async function homeLogin(name: string): Promise<SignInCommand> {
     const codexSessions = deps.codexSessions()
@@ -309,6 +314,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   return {
     pickCodexHome,
     listedModels,
+    listedModelsOf,
     probeCodexAccounts,
     accounts: {
       act: async (_kind, name, action) =>

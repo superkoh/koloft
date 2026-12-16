@@ -5,6 +5,7 @@ import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
 import type { CronEffort } from './efforts'
+import type { ModelChoices } from './modelNames'
 import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
@@ -375,6 +376,7 @@ export interface AppSettings {
   notesHeight: number
   notesFolded: boolean
   keepAwake: boolean
+  sessionsAskWhatIsNext: boolean
   worldClocks: string[]
   onboardingSeen: boolean
   assist: AssistSetting
@@ -386,6 +388,7 @@ export interface AppSettings {
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
   sessionDefaults: Record<string, SessionDefaults>
+  koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
 }
 
@@ -408,12 +411,7 @@ export type SessionDefaultsDraft = Omit<SessionDefaults, 'instructions'> & {
 }
 
 export type SessionDefaultsRead =
-  | {
-      ok: true
-      defaults: SessionDefaults
-      familyEfforts: Partial<Record<BackendId, Record<string, CronEffort[]>>>
-    }
-  | { ok: false; error: string }
+  { ok: true; defaults: SessionDefaults } | { ok: false; error: string }
 
 export type AssistRowId = string
 
@@ -490,6 +488,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   notesHeight: 260,
   notesFolded: false,
   keepAwake: true,
+  sessionsAskWhatIsNext: true,
   worldClocks: [],
   onboardingSeen: false,
   assist: {},
@@ -501,6 +500,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitSuggestionsDismissed: [],
   gitMachines: {},
   sessionDefaults: {},
+  koloftPicks: {},
   everyWorkspaceInstructions: []
 }
 
@@ -1262,6 +1262,9 @@ export interface CoreApi {
   usage: {
     read(): Promise<UsageRead>
     onChanged(cb: (read: UsageRead) => void): () => void
+  }
+  models: {
+    choices(backend: BackendId, waitForTheAccounts: boolean): Promise<ModelChoices>
   }
   accounts: {
     list(): Promise<AccountView[]>

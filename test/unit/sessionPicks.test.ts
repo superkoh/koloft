@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   TIER_PICKS,
-  newestOf,
   pickFlags,
   resolvePick,
   type ListedModel,
   type PickFacts
 } from '../../src/shared/sessionPicks'
+import { newestNamed } from '../../src/shared/modelNames'
 import { NAMED_MODELS, effortsFor } from '../../src/shared/cronModels'
 import { CRON_EFFORTS } from '../../src/shared/efforts'
 import { TASK_TIERS, type ModelPick } from '../../src/core/agent/manifest'
@@ -180,14 +180,19 @@ describe('the models an account lists', () => {
     }
   })
 
-  it('takes the highest version of a family, 6.1 over 6 and 3.10 over 3.8', () => {
+  it('takes the highest version of a short name, 6.1 over 6 and 3.10 over 3.8, also for another maker’s model an Antigravity account lists', () => {
     const listed = ['gpt-6-sol', 'gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-6-astra'].map((id) => ({
       id,
       efforts: []
     }))
-    expect(newestOf('sol', listed)?.id).toBe('gpt-6.1-sol')
-    expect(newestOf('terra', listed)).toBeUndefined()
+    expect(newestNamed('codex', 'sol', listed)?.id).toBe('gpt-6.1-sol')
+    expect(newestNamed('codex', 'terra', listed)).toBeUndefined()
     const flash = ['gemini-3.8-flash', 'gemini-3.10-flash'].map((id) => ({ id, efforts: [] }))
-    expect(newestOf('flash', flash)?.id).toBe('gemini-3.10-flash')
+    expect(newestNamed('agy', 'flash', flash)?.id).toBe('gemini-3.10-flash')
+    const opus = ['claude-opus-5-5', 'claude-opus-6', 'claude-sonnet-6-1'].map((id) => ({
+      id,
+      efforts: []
+    }))
+    expect(newestNamed('agy', 'claude-opus', opus)?.id).toBe('claude-opus-6')
   })
 })
