@@ -1,11 +1,8 @@
-import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import type { BackendId } from '@shared/types'
 import { agentGuide, agentSkillDescription } from '@shared/agentGuide'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
-import { writePrivateAtomically } from '@core/privateFile'
 import type { AgentsMain, SkillPackage } from '@core/agent/agentsMain'
 import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL, pluginSkillDir, SKILLS } from './koloftSkills'
 import DOCS_SKILL_MD from './docsSkill/SKILL.md?raw'
@@ -110,7 +107,7 @@ export function agentPluginFiles(agents: AgentsMain): Files {
     {
       name: KOLOFT_SKILL,
       description: 'Lets this session use Koloft, the app it runs in.',
-      koloftPromptFor: (agent, quietTurnEnds) => koloftPrompt(agent, undefined, quietTurnEnds)
+      koloftPromptFor: (agent, quietTurnEnds) => koloftPrompt(agent, quietTurnEnds)
     },
     koloftSkillFiles()
   )
@@ -126,37 +123,6 @@ export function docsPluginFiles(agents: AgentsMain): Files {
     },
     DOCS_SKILL_FILES
   )
-}
-
-export const projectPrompt = (agent: BackendId, rules: string, quietTurnEnds?: boolean): string =>
-  `${koloftPrompt(agent, rules, quietTurnEnds)}\n`
-
-export function projectPromptFile(
-  agent: BackendId,
-  folder: string,
-  rules: string,
-  quietTurnEnds?: boolean
-): string | undefined {
-  const text = projectPrompt(agent, rules, quietTurnEnds)
-  const name = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
-  const file = path.join(folder, PROMPT_FILES_DIR, `${name}.md`)
-  if (fs.existsSync(file)) {
-    try {
-      const now = new Date()
-      fs.utimesSync(file, now, now)
-    } catch (err) {
-      console.error('[koloft] could not mark the project prompt as used', err)
-    }
-    return file
-  }
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    writePrivateAtomically(file, text)
-    return file
-  } catch (err) {
-    console.error('[koloft] could not write the project prompt', err)
-    return undefined
-  }
 }
 
 const PROMPT_FILES_DIR = 'agent-prompts'

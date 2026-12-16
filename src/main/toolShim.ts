@@ -38,8 +38,7 @@ export function startToolShim(
         shim.requestDir,
         opts.backend,
         opts.cannotWriteTheRequest,
-        writeSudoShims,
-        opts.rules
+        writeSudoShims
       )
     const opens = oncePerName(() => openDropHandler(opts.open))
     const isOpenDrop = (name: string): boolean =>

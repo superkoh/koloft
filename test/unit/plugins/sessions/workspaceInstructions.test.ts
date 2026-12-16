@@ -5,10 +5,7 @@ import {
   OWNER,
   textInUse
 } from '../../../../src/core/ownerInstructions'
-import {
-  WORKSPACE_TEXT_MAX_BYTES,
-  workspaceTextBytes
-} from '../../../../src/plugins/sessions/shared/workspaceInstructions'
+import { WORKSPACE_TEXT_MAX_BYTES } from '../../../../src/plugins/sessions/shared/workspaceInstructions'
 import {
   koloftPrompt,
   ownerPartsOf,
@@ -23,34 +20,16 @@ const CODEX_INSTRUCTIONS_SEEN_WHOLE_BYTES = 22_438
 const textOfBytes = (unit: string, bytes: number): string =>
   unit.repeat(Math.floor(bytes / instructionsBytes(unit)))
 
-function rulesOfAbout(unit: string, bytes: number): string {
-  const line = unit.repeat(20)
-  let rules = line
-  while (workspaceTextBytes(`${rules}\n${line}`, '') <= bytes) rules = `${rules}\n${line}`
-  return rules
-}
-
-const sessionPrompt = (backend: 'codex', rules: string, text: string): string =>
-  [koloftPrompt(backend, rules), workspaceInstructionsPart(text)].join('\n\n')
-
-describe('how long a workspace’s instructions may be, together with its rules for picking a model', () => {
+describe('how long a workspace’s instructions may be', () => {
   it('a Codex session’s developer instructions at the limit stay within the length seen reaching the model whole', () => {
-    const rules = rulesOfAbout('中', WORKSPACE_TEXT_MAX_BYTES / 2)
-    const text = textOfBytes('中', WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules, ''))
-    expect(Buffer.byteLength(sessionPrompt('codex', rules, text))).toBeLessThanOrEqual(
-      CODEX_INSTRUCTIONS_SEEN_WHOLE_BYTES
-    )
-  })
-
-  it('counts the rules as they stand in the prompt, and nothing for rules left empty', () => {
-    expect(workspaceTextBytes('', 'ab')).toBe(2)
-    expect(workspaceTextBytes('x', '')).toBeGreaterThan(instructionsBytes('x'))
+    const text = textOfBytes('中', WORKSPACE_TEXT_MAX_BYTES)
+    expect(
+      Buffer.byteLength([koloftPrompt('codex'), workspaceInstructionsPart(text)].join('\n\n'))
+    ).toBeLessThanOrEqual(CODEX_INSTRUCTIONS_SEEN_WHOLE_BYTES)
   })
 })
 
-const RULES = 'Docs: sonnet.'
-
-describe('a workspace’s instructions, saved from the Session defaults dialog with its rules', () => {
+describe('a workspace’s instructions, saved from the Session defaults dialog', () => {
   it('keep each change as a version by the owner, newest last; the same text adds none, and clearing it keeps the history', () => {
     const first = savedFromTheDialog(
       undefined,
@@ -80,47 +59,16 @@ describe('a workspace’s instructions, saved from the Session defaults dialog w
     ])
   })
 
-  it('are refused, with by how much, when they and the rules together pass the limit and either of them changed', () => {
-    const over = 'a'.repeat(WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(RULES, '') + 7)
-    expect(() =>
-      savedFromTheDialog(undefined, { picks: {}, rules: RULES, instructions: over }, 1)
-    ).toThrow('The rules and instructions together are 7 over the limit.')
-    const longRules = 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES)
-    expect(() =>
-      savedFromTheDialog(undefined, { picks: {}, rules: longRules, instructions: '' }, 1)
-    ).toThrow('over the limit')
-  })
-
-  it('let rules saved before the limit existed stay, so changing only a model pick still saves', () => {
-    const longRules = 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES)
-    const saved = { picks: {}, rules: longRules }
+  it('may be as long as the whole limit, and past it are refused, saying by how much', () => {
+    const wholeLimit = 'a'.repeat(WORKSPACE_TEXT_MAX_BYTES)
     expect(
-      savedFromTheDialog(
-        saved,
-        { picks: { claude: { model: 'opus' } }, rules: longRules, instructions: '' },
-        1
+      textInUse(
+        savedFromTheDialog(undefined, { picks: {}, instructions: wholeLimit }, 1)?.instructions
       )
-    ).toEqual({ picks: { claude: { model: 'opus' } }, rules: longRules })
-  })
-
-  it('beside rules already over the limit, can still be cleared or shortened, but may not grow, and the rules may not grow even when the instructions shrink; a refusal says how far over the limit the save would be', () => {
-    const longRules = 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES)
-    const kept = 'Keep it short.'
-    const saved = {
-      picks: {},
-      rules: longRules,
-      instructions: [{ text: kept, at: 1, by: OWNER }]
-    }
-    const save = (rules: string, instructions: string) =>
-      savedFromTheDialog(saved, { picks: {}, rules, instructions, instructionsOpened: kept }, 2)
-    expect(textInUse(save(longRules, '')?.instructions)).toBe('')
-    expect(textInUse(save(longRules, 'Short.')?.instructions)).toBe('Short.')
-    const longer = `${longRules}r`
-    expect(() => save(longer, kept)).toThrow(
-      `The rules and instructions together are ${workspaceTextBytes(longer, kept) - WORKSPACE_TEXT_MAX_BYTES} over the limit.`
-    )
-    expect(() => save(longRules, `${kept}!`)).toThrow('over the limit')
-    expect(() => save(longer, '')).toThrow('over the limit')
+    ).toBe(wholeLimit)
+    expect(() =>
+      savedFromTheDialog(undefined, { picks: {}, instructions: `${wholeLimit}1234567` }, 1)
+    ).toThrow('The instructions are 7 over the limit.')
   })
 
   it('changed by an agent while the dialog was open are kept when the owner saves without touching the box, and kept with the owner told when the owner typed; a second Save then puts the owner’s text in', () => {

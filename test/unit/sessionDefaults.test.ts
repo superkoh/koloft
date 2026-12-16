@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { CronEffort, SessionDefaults } from '../../src/shared/types'
-import { cronPickFor, takesOwnDefaults } from '../../src/shared/sessionDefaults'
+import type { CronEffort, OwnPick, SessionDefaults } from '../../src/shared/types'
+import { pickByLayers, takesOwnDefaults } from '../../src/shared/sessionDefaults'
 import { resolveOwnPick, resolvePick } from '../../src/shared/sessionPicks'
 import {
   A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS,
@@ -10,7 +10,7 @@ import {
 
 const LMH: CronEffort[] = ['low', 'medium', 'high']
 
-describe('which launches take the workspace’s own model and thinking', () => {
+describe('which launches take a model and thinking by layers — a task’s own, the workspace’s, Koloft’s — and from which layer', () => {
   it('only a fresh launch that names neither: a resume, or one an agent gave a model or an effort, keeps what it has', () => {
     expect(takesOwnDefaults({})).toBe(true)
     expect(takesOwnDefaults({ resumeSessionId: 's1' })).toBe(false)
@@ -18,15 +18,22 @@ describe('which launches take the workspace’s own model and thinking', () => {
     expect(takesOwnDefaults({ effort: 'low' })).toBe(false)
   })
 
-  it('a scheduled job set to Default takes the workspace’s pick for that part only, and keeps what it set itself', () => {
-    const defaults: SessionDefaults = { picks: { codex: { model: 'sol', effort: 'high' } } }
-    expect(cronPickFor('codex', {}, defaults)).toEqual({ model: 'sol', effort: 'high' })
-    expect(cronPickFor('codex', { model: 'gpt-6-luna' }, defaults)).toEqual({
-      model: 'gpt-6-luna',
-      effort: 'high'
+  it('takes the model from the first layer that sets one and the thinking from the first that sets one, so a layer that sets only the model leaves the thinking to the next one down', () => {
+    const task: OwnPick = { model: 'fable' }
+    const workspace: OwnPick = { model: 'sonnet' }
+    const koloft: OwnPick = { model: 'opus', effort: 'high' }
+    expect(pickByLayers([task, workspace, koloft])).toEqual({ model: 'fable', effort: 'high' })
+    expect(pickByLayers([{}, workspace, koloft])).toEqual({ model: 'sonnet', effort: 'high' })
+    expect(pickByLayers([undefined, undefined, koloft])).toEqual(koloft)
+    expect(pickByLayers([{ effort: 'low' }, workspace, koloft])).toEqual({
+      model: 'sonnet',
+      effort: 'low'
     })
-    expect(cronPickFor('claude', {}, defaults)).toBeUndefined()
-    expect(cronPickFor('codex', { model: 'x', effort: 'low' }, defaults)).toBeUndefined()
+  })
+
+  it('names nothing when no layer sets a model or a thinking, so the agent starts on its own', () => {
+    expect(pickByLayers([{}, undefined, {}])).toBeUndefined()
+    expect(pickByLayers([])).toBeUndefined()
   })
 })
 
@@ -291,7 +298,7 @@ describe('where a workspace’s session defaults are kept', () => {
   })
 
   it('still finds what was set for a folder once it gets a GitHub repository with none of its own, and keeps it under the repository from the next save on', async () => {
-    const forFolder: SessionDefaults = { picks: {}, rules: 'Use sonnet.' }
+    const forFolder: SessionDefaults = { picks: { claude: { model: 'sonnet' } } }
     const forRepo: SessionDefaults = { picks: { claude: { model: 'opus' } } }
     const keeperOf = (before: Record<string, SessionDefaults>) => {
       let saved = before
@@ -311,8 +318,11 @@ describe('where a workspace’s session defaults are kept', () => {
     const moved = keeperOf({ '/work/app': forFolder })
     expect(await moved.store.of('/work/app/.claude/worktrees/fix')).toEqual(forFolder)
     expect(await moved.store.read('/work/app')).toEqual(forFolder)
-    await moved.store.write('/work/app', (was) => was && { ...was, rules: 'Use opus.' })
-    expect(moved.saved()).toEqual({ 'octo/app': { picks: {}, rules: 'Use opus.' } })
+    await moved.store.write(
+      '/work/app',
+      (was) => was && { ...was, picks: { claude: { model: 'opus' } } }
+    )
+    expect(moved.saved()).toEqual({ 'octo/app': { picks: { claude: { model: 'opus' } } } })
     await moved.store.write('/work/app', () => undefined)
     expect(moved.saved()).toEqual({})
 

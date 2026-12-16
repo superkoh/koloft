@@ -1950,8 +1950,9 @@ above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
 never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
-another machine removes its owner text once read and its project prompt once claude
-ends, and leaves its settings file there; `tabFilesItsLaterProcessesRead` in
+another machine removes its owner text once read and leaves its settings file there;
+`removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a
+day after its last use; `tabFilesItsLaterProcessesRead` in
 `src/agents/claude/agent.ts`, which the week-old sweep run when a tab is sent
 (`src/main/remote/launch.ts`) reads to keep that settings file.
 

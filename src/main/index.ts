@@ -309,7 +309,6 @@ import { copyWorktreeIncludes } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
-import { projectRulesForTheButler } from '@shared/agentGuide'
 import {
   asPeerName,
   butlersBlock,
@@ -321,7 +320,7 @@ import {
   pluginsChangedNews
 } from '@plugins/butler/api'
 import { pluginStateOf, switchesThatAct } from '@core/switches'
-import { cronPickFor, takesOwnDefaults } from '@shared/sessionDefaults'
+import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
@@ -386,8 +385,6 @@ import {
   checkSkillsAgain,
   keepSkillsIn,
   pluginSkills,
-  projectPrompt,
-  projectPromptFile,
   removeUnusedPromptFiles,
   writeAgentPlugin,
   writeDocsPlugin
@@ -1797,8 +1794,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
   const notOnPreferred = 'error' in choice ? choice.inFull : choice.because
   if (notOnPreferred) logWhyButlerIsNotOn(preferred, inputs, notOnPreferred)
   if ('error' in choice) return choice
-  const asked = assistLaunchOn('butler', choice.backend, settings)
-  const { pick, note } = await ownPick(choice.backend, asked, modelsAssistGoesBy)
+  const asked = pickByLayers([
+    assistLaunchOn('butler', choice.backend, settings),
+    settings.koloftPicks[choice.backend]
+  ])
+  const { pick, note } = await ownPick(choice.backend, asked ?? {}, modelsAssistGoesBy)
   const { model, effort } = pick
   return {
     ...choice,
@@ -1944,10 +1944,6 @@ const defaultsOfProjects = projectDefaults({
   now: Date.now
 })
 
-async function rulesOf(workspace: string): Promise<string | undefined> {
-  return (await defaultsOfProjects.of(workspace))?.rules
-}
-
 async function instructionsOf(workspace: string): Promise<string[]> {
   return ownerPartsOf(
     loadSettings().everyWorkspaceInstructions,
@@ -1985,7 +1981,10 @@ async function assistJobPick(backend: BackendId, asked: OwnPick): Promise<OwnPic
 async function withOwnDefaults(opts: CreateTabOptions): Promise<CreateTabOptions> {
   const backend = backendIdOf(opts.kind)
   if (!backend || typeof opts.cwd !== 'string' || !takesOwnDefaults(opts)) return opts
-  const asked = (await defaultsOfProjects.of(opts.cwd))?.picks[backend]
+  const asked = pickByLayers([
+    (await defaultsOfProjects.of(opts.cwd))?.picks[backend],
+    loadSettings().koloftPicks[backend]
+  ])
   if (!asked) return opts
   const { pick, note } = await ownPick(backend, asked)
   if (note) sendToRenderer(CH.toast.show, note)
@@ -1996,7 +1995,6 @@ const butlerFolderNow = (): string => conductorFolder(app.getPath('userData'))
 const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 
 const sessionDeps: SessionVerbDeps = {
-  projectRules: rulesOf,
   pickFacts: async (backend) => ({
     standInForTheStrongestModel: agentsMain.standInForTheStrongestModel(backend),
     ...(listsModels(backend) && { listed: await listedModels(backend) })
@@ -2115,10 +2113,6 @@ const ownerAsks = {
 }
 
 const sessionsCommands: PluginStartDeps['sessions']['commands'] = {
-  rulesOfTab: async (tabId) => {
-    const workspace = sessionBackends.workspaceOfTab(tabId)
-    return workspace && rulesOf(workspace)
-  },
   workspace: { sidebar: projectRows },
   instructions: {
     // CC§28 CODEX§4 AGY§13
@@ -2918,7 +2912,6 @@ app.whenReady().then(() => {
     pty: ptyMgr,
     runtime,
     projectInfo: projectInfoOnHost,
-    projectRules: rulesOf,
     workspaceInstructions: instructionsOf,
     remoteDirExists: (dir: string) => hosts.machineOf(dir)!.sessionDirThere(dir),
     remoteTreeIo: machineTreeIo,
@@ -2983,8 +2976,6 @@ app.whenReady().then(() => {
       configEnv: (env) => gitAccounts!.configEnv(env),
       ghWrapper
     },
-    projectPrompt,
-    projectPromptFile,
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
@@ -4727,18 +4718,11 @@ function typeCommandInto(t: Target, text: string, to: SlashReplyTo): string {
   return `${t.name} is closed; Koloft resumes it, types ${text} once it is ready, and will ${to.where}.`
 }
 
-function fromPalette(
-  { words, pictures, backend, about, at }: PaletteRequest,
-  rules: string | undefined
-): string {
+function fromPalette({ words, pictures, backend, about, at }: PaletteRequest): string {
   const where = at ? ` (The owner was in the workspace ${at} at the time.)` : ''
   const routed = about ? ` (Koloft took this to be about the workspace ${about}.)` : ''
   const agent = ` (The owner picked ${BACKEND_LABEL[backend]} for it: a session you start for it runs with --backend ${backend}.)`
-  const picks = about && rules ? projectRulesForTheButler(about, rules) : ''
-  return withPictures(
-    `The owner typed this in ⌘P: ${words}${where}${routed}${agent}${picks}`,
-    pictures
-  )
+  return withPictures(`The owner typed this in ⌘P: ${words}${where}${routed}${agent}`, pictures)
 }
 
 async function startHelper(
@@ -4757,7 +4741,7 @@ async function startHelper(
 }
 
 async function handFromPalette(request: PaletteRequest): Promise<ConductorOpenResult> {
-  const prompt = fromPalette(request, request.about && (await rulesOf(request.about)))
+  const prompt = fromPalette(request)
   return startHelper(() => ({
     prompt,
     name: request.title,
@@ -4788,11 +4772,13 @@ function butlerTarget(ref: string): Target | undefined {
 
 async function cronPick(req: LaunchRequest): Promise<OwnPickResolved> {
   const job = { model: req.model, effort: req.effort }
-  const filled =
-    job.model && job.effort
-      ? undefined
-      : cronPickFor(req.backend, job, await defaultsOfProjects.of(req.cwd))
-  return ownPick(req.backend, filled ?? job)
+  if (job.model && job.effort) return ownPick(req.backend, job)
+  const asked = pickByLayers([
+    job,
+    (await defaultsOfProjects.of(req.cwd))?.picks[req.backend],
+    loadSettings().koloftPicks[req.backend]
+  ])
+  return ownPick(req.backend, asked ?? {})
 }
 
 async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {

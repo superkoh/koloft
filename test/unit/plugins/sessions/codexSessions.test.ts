@@ -1305,7 +1305,10 @@ describe('CodexSessions', () => {
 
   it.each([
     { moment: 'still checks that Codex is there', holds: 'availability' },
-    { moment: 'has taken the folder over and reads the project rules', holds: 'projectRules' },
+    {
+      moment: "has taken the folder over and reads the workspace's instructions",
+      holds: 'workspaceInstructions'
+    },
     { moment: 'is a resume that waits for the folder to settle', holds: 'whenSettled' }
   ] as const)(
     'closing a tab whose untouched worktree a second session of the same agent is starting in keeps the folder while that session $moment',
@@ -1322,11 +1325,11 @@ describe('CodexSessions', () => {
           await held.promise
           return { id: 'codex', available: true }
         })
-      else if (holds === 'projectRules')
-        deps.projectRules = async () => {
+      else if (holds === 'workspaceInstructions')
+        deps.workspaceInstructions = async () => {
           reached.resolve()
           await held.promise
-          return undefined
+          return []
         }
       else {
         addMember(A, made.worktreePath, made.id)
@@ -1678,13 +1681,11 @@ describe('CodexSessions', () => {
   it("with agent tools on, the app-server is told to run koloft help and to hand work needing its own worktree to a Koloft session, is given Koloft's skills folder, a koloft request dropped in the run's own folder is answered for that tab, and stopping the run removes the folder", async () => {
     const answer = vi.fn()
     deps.agent = { enabled: () => true, answer, skillsFolder: () => '/koloft/plugin/skills' }
-    deps.projectRules = async () => 'Code: high.'
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
     const hint = transports[0].options.configOverrides?.find((c) =>
       c.startsWith('developer_instructions=')
     )
     expect(hint).toContain('koloft help')
-    expect(hint).toContain('Code: high.')
     expect(hint).toContain('koloft session new -w')
     expect(transports[0].options.skillRoots).toEqual([
       '/koloft/plugin/skills',

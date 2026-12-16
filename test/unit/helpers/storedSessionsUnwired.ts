@@ -3,7 +3,6 @@ import { TREE_IO_ON_THIS_MAC } from '../../../src/main/sessionWorktrees'
 
 export const STORED_SESSIONS_UNWIRED: Pick<
   StoredSessionDeps,
-  | 'projectRules'
   | 'workspaceInstructions'
   | 'replaced'
   | 'leftWorktree'
@@ -11,7 +10,6 @@ export const STORED_SESSIONS_UNWIRED: Pick<
   | 'remoteTreeIo'
   | 'skipPermissions'
 > = {
-  projectRules: async () => undefined,
   workspaceInstructions: async () => [],
   replaced: () => {},
   leftWorktree: async () => {},

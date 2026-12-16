@@ -387,6 +387,7 @@ export interface AppSettings {
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
   sessionDefaults: Record<string, SessionDefaults>
+  koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
 }
 
@@ -399,7 +400,6 @@ export interface OwnPick {
 
 export interface SessionDefaults {
   picks: Partial<Record<BackendId, OwnPick>>
-  rules?: string
   instructions?: InstructionsVersion[]
   leavesOutEveryWorkspace?: true
 }
@@ -498,6 +498,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitSuggestionsDismissed: [],
   gitMachines: {},
   sessionDefaults: {},
+  koloftPicks: {},
   everyWorkspaceInstructions: []
 }
 
