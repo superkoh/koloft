@@ -33,14 +33,12 @@ export interface AgentOneShot {
   argv(job: AssistJob, launch: ModelAndEffort): string[]
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
-  saysItHasNoSuchModel: RegExp
   stdoutSaysItsModelIsAtCapacity: RegExp
 }
 
 export interface AgentCatalog {
   moreSkillFoldersEveryAccountReadsOnThisMac(): readonly string[]
   mcpServersOn(folders: readonly string[]): Promise<McpServer[]>
-  listedModels(): Promise<ListedModel[] | undefined>
   listedModelsOf(account: string): Promise<ListedModel[] | undefined>
   oneShot: AgentOneShot
 }
@@ -107,7 +105,6 @@ export interface AgentAccounts {
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined
-  standInForTheStrongestModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
@@ -191,10 +188,6 @@ export class AgentsMain {
     return this.built.get(id)?.catalog.oneShot
   }
 
-  async listedModels(id: AgentId): Promise<ListedModel[] | undefined> {
-    return this.built.get(id)?.catalog.listedModels()
-  }
-
   async listedModelsOf(id: AgentId, account: string): Promise<ListedModel[] | undefined> {
     return this.built.get(id)?.catalog.listedModelsOf(account)
   }
@@ -248,10 +241,6 @@ export class AgentsMain {
   async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<object> {
     const agent = id && this.built.get(id)
     return agent ? agent.accounts.pickForThisStart(ask) : {}
-  }
-
-  standInForTheStrongestModel(id: AgentId): ModelPick | null {
-    return this.built.get(id)?.accounts.standInForTheStrongestModel() ?? null
   }
 
   async probeAllAccounts(): Promise<void> {

@@ -44,7 +44,7 @@ export const start: StartAgent = (koloft) => {
           done: leavesNothingToCleanUp
         }
       },
-      catalog: codexCatalog(sharedConfig, accounts.listedModels, accounts.listedModelsOf),
+      catalog: codexCatalog(sharedConfig, accounts.listedModelsOf),
       tools: codexTools,
       machinePackage: codexMachinePackage,
       heartbeat: codexThreadNamesHeartbeat,

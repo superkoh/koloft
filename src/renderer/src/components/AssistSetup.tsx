@@ -3,10 +3,7 @@ import type { AccountKind, BackendId } from '@shared/types'
 import { agentManifest } from '@core/agent/registry'
 import { signInKindIdOf, signsInInATab } from '../signInLook'
 import { accountToSignInAgain } from '@shared/accountUsage'
-import { assistRunsOn } from '@shared/assistPicks'
-import { settingsPaneName } from '@shared/settingsPanes'
 import { BACKEND_LABEL, SESSION_BACKENDS, productList } from '@shared/sessionBackend'
-import { assistInputs } from '../assistInputs'
 import { useStore } from '../store'
 import type { AssistSetupState } from '../useAssistSetup'
 import {
@@ -54,8 +51,6 @@ export function AssistSetup({
   setup: AssistSetupState
   offerInstall?: boolean
 }): JSX.Element {
-  const assist = useStore((s) => s.settings.assist)
-  const runsOn = useStore((s) => assistRunsOn(assistInputs(s)))
   const accounts = useStore((s) => s.accounts) ?? []
   const login = useStore((s) => s.accountLogin)
   const beginLogin = useStore((s) => s.beginLogin)
@@ -80,10 +75,8 @@ export function AssistSetup({
   const signIn = form && 'signIn' in form ? form : null
 
   const pick = (b: BackendId, again: string | undefined): void => {
-    if (setup.usable[b]) {
-      closeForms()
-      update({ assist: { ...assist, backend: b } })
-    } else if (!signsInInATab(b)) openBackgroundSignIn(signInKindIdOf(b), again)
+    if (setup.usable[b]) closeForms()
+    else if (!signsInInATab(b)) openBackgroundSignIn(signInKindIdOf(b), again)
     else openForm({ signIn: signInKindIdOf(b), again })
   }
 
@@ -98,8 +91,8 @@ export function AssistSetup({
     <div className="assist-setup">
       <div className="quiet">
         Every session in Koloft runs on an account you add here, never on the login this Mac already
-        has. Add one, then pick the one that does Koloft’s small jobs, like naming a new session.
-        That is <b>Koloft Assist</b>.
+        has. Add one; Koloft also uses it for small jobs, like naming a new session. That is{' '}
+        <b>Koloft Assist</b>.
       </div>
       <div className="ob-choices">
         {SESSION_BACKENDS.map((b) => {
@@ -107,17 +100,11 @@ export function AssistSetup({
             return offerInstall && setup.toolsKnown ? <InstallChoice key={b} backend={b} /> : null
           const again = accountToSignInAgain(accounts, b)
           return (
-            <button
-              key={b}
-              className={'choice' + (runsOn === b && setup.usable[b] ? ' on' : '')}
-              onClick={() => pick(b, again)}
-            >
+            <button key={b} className="choice" onClick={() => pick(b, again)}>
               <span className="choice-t">{BACKEND_LABEL[b]}</span>
               <span className="choice-d">
                 {setup.usable[b]
-                  ? runsOn === b
-                    ? 'Signed in. Assist runs on it.'
-                    : 'Signed in.'
+                  ? 'Signed in.'
                   : again
                     ? `"${again}" is not signed in. Click to sign in again.`
                     : 'No account yet. Click to sign in.'}
@@ -127,8 +114,8 @@ export function AssistSetup({
         })}
       </div>
       <div className="quiet">
-        {ASSIST_COST_LINE} Choose what each job runs on in {settingsPaneName('assist')}
-        {PASTED_TOKEN ? `. Have a ${BACKEND_LABEL[PASTED_TOKEN.agent]} token?` : '.'}
+        {ASSIST_COST_LINE}
+        {PASTED_TOKEN && ` Have a ${BACKEND_LABEL[PASTED_TOKEN.agent]} token?`}
         {PASTED_TOKEN && (
           <>
             {' '}

@@ -6,7 +6,6 @@ import type { InboxCardInput, InboxLink } from '@shared/inbox'
 import { openerLabel, type LaunchNotice, type SettingToOpen } from '@shared/pickAgain'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
 import { CRON_SAVE_MESSAGES } from '@shared/cronMessages'
-import { takenEffort } from '@shared/cronModels'
 import {
   cronBackend,
   CRON_PERMISSIONS,
@@ -256,8 +255,7 @@ function clean(input: CronSaveInput, savedBackend: string | undefined): Clean {
     : NEW_JOB_PERMISSION
   const model = typeof input.model === 'string' ? input.model.trim() : undefined
   const backend = cronBackend({ backend: input.backend ?? savedBackend })
-  const effort =
-    backend && isCronEffort(input.effort) ? takenEffort(backend, model, input.effort) : undefined
+  const effort = backend && isCronEffort(input.effort) ? input.effort : undefined
   return {
     name,
     task,
@@ -593,7 +591,7 @@ export class CronRunner {
         cwd: job.workspacePath,
         worktree,
         model: job.model,
-        effort: takenEffort(backend, job.model, job.effort),
+        effort: job.effort,
         permission: LAUNCH_PERMISSION[job.permission],
         firstPrompt: firstPromptOf(job, backend),
         name: job.name,

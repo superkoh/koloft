@@ -423,8 +423,7 @@ export interface AssistPick {
 }
 
 export interface AssistSetting {
-  backend?: BackendId
-  rows?: Partial<Record<AssistRowId, AssistPick>>
+  butler?: AssistPick
 }
 
 export type { ButlerSession, ButlerSetting } from '@plugins/butler/shared/types'

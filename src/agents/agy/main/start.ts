@@ -72,7 +72,7 @@ export const start: StartAgent = (koloft) => {
     main: {
       id: 'agy',
       oneShotTarget,
-      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget, oneShotTargetOn),
+      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTargetOn),
       tools: agyTools,
       machinePackage: agyMachinePackage,
       heartbeat: agyConversationNamesHeartbeat,

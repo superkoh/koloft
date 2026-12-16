@@ -295,14 +295,6 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   }
 
   // CODEX§14
-  async function listedModels(): Promise<ListedModel[] | undefined> {
-    const picked = codexPicker.peek(accountViews())
-    return deps
-      .codexSessions()
-      ?.listedModels(picked && codexHomeOf(app.getPath('userData'), picked.name))
-  }
-
-  // CODEX§14
   async function listedModelsOf(account: string): Promise<ListedModel[] | undefined> {
     return deps.codexSessions()?.listedModels(codexHomeOf(app.getPath('userData'), account))
   }
@@ -322,7 +314,6 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   return {
     pickCodexHome,
-    listedModels,
     listedModelsOf,
     probeCodexAccounts,
     accounts: {
@@ -337,8 +328,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name),
-      standInForTheStrongestModel: () => null
+      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }
 }

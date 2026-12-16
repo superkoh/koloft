@@ -52,8 +52,6 @@ export type UiEntry =
 
 export interface PluginAssistJob {
   id: string
-  name: string
-  does: string
   kind: SmallJobKind
 }
 

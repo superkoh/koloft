@@ -1,4 +1,3 @@
-import { takenEffort } from './cronModels'
 import {
   isNewer,
   modelLabel,
@@ -10,14 +9,15 @@ import {
   type ListedModel
 } from './modelNames'
 import { listsModels, ownPickOf } from './sessionPicks'
-import type { BackendId, ModelOnAccounts, OwnPick } from './types'
+import type { BackendId, CronEffort, ModelOnAccounts, OwnPick } from './types'
 
 export interface ListOfAnAccount {
   account: string
   listed: readonly ListedModel[] | undefined
 }
 
-export type WhyItCannotStart = 'no account has it' | 'lists not read'
+export type WhyItCannotStart =
+  'no account has it' | 'lists not read' | 'no account takes the effort'
 
 export interface ModelFound {
   ok: true
@@ -29,52 +29,64 @@ export type ModelCheck = ModelFound | { ok: false; why: WhyItCannotStart; label:
 
 function onTheList(
   backend: BackendId,
-  named: string,
-  listed: readonly ListedModel[]
+  wanted: string,
+  listed: readonly ListedModel[],
+  exactFirst: boolean
 ): ListedModel | undefined {
-  for (const name of new Set([named, withoutItsEffort(named)])) {
+  const exact = listed.find((m) => m.id === wanted)
+  if (exactFirst && exact) return exact
+  for (const name of new Set([wanted, withoutItsEffort(wanted)])) {
     const found = newestNamed(backend, shortModelName(backend, name), listed)
     if (found) return found
   }
-  return listed.find((m) => m.id === named)
+  return exact
 }
 
 const newer = (a: ListedModel, b: ListedModel): ListedModel => (isNewer(b.id, a.id) ? b : a)
 
+// AGY§21
+function effortItNames(
+  wanted: string,
+  found: readonly { model: ListedModel }[]
+): CronEffort | undefined {
+  const base = withoutItsEffort(wanted)
+  if (base === wanted || found.some(({ model }) => model.id === wanted)) return undefined
+  return wanted.slice(base.length + 1) as CronEffort
+}
+
 export function checkModel(
   backend: BackendId,
   asked: OwnPick,
-  lists: readonly ListOfAnAccount[]
+  lists: readonly ListOfAnAccount[],
+  namedAsIs = false
 ): ModelCheck {
   const asIs = (model: string | undefined, onAccounts: ModelOnAccounts = {}): ModelCheck => ({
     ok: true,
-    pick: ownPickOf(model, takenEffort(backend, model, asked.effort)) ?? {},
+    pick: ownPickOf(model, asked.effort) ?? {},
     onAccounts
   })
-  const named = asked.model
-  if (!named) return asIs(undefined)
-  if (!listsModels(backend)) return asIs(pickedModelName(backend, named))
-  if (!lists.length) return asIs(named)
+  const wanted = asked.model
+  if (!wanted) return asIs(undefined)
+  if (!listsModels(backend)) return asIs(namedAsIs ? wanted : pickedModelName(backend, wanted))
+  if (!lists.length) return asIs(wanted)
   const found = lists.map(({ account, listed }) => ({
     account,
-    model: listed?.length ? (onTheList(backend, named, listed) ?? null) : undefined
+    model: listed?.length ? (onTheList(backend, wanted, listed, namedAsIs) ?? null) : undefined
   }))
   const has = found.flatMap(({ account, model }) => (model ? [{ account, model }] : []))
+  const label = modelLabel(pickedModelName(backend, withoutItsEffort(wanted)))
   if (has.length) {
-    const newest = has.map((h) => h.model).reduce(newer)
-    const effort =
-      asked.effort && has.every(({ model }) => model.efforts.includes(asked.effort!))
-        ? asked.effort
-        : undefined
+    const effort = asked.effort ?? effortItNames(wanted, has)
+    const takes = effort ? has.filter(({ model }) => model.efforts.includes(effort)) : has
+    if (!takes.length) return { ok: false, why: 'no account takes the effort', label }
     return {
       ok: true,
-      pick: ownPickOf(newest.id, effort) ?? {},
-      onAccounts: Object.fromEntries(has.map(({ account, model }) => [account, model.id]))
+      pick: ownPickOf(takes.map((h) => h.model).reduce(newer).id, effort) ?? {},
+      onAccounts: Object.fromEntries(takes.map(({ account, model }) => [account, model.id]))
     }
   }
   const unread = found.filter(({ model }) => model === undefined)
-  const label = modelLabel(pickedModelName(backend, withoutItsEffort(named)))
   if (!unread.length) return { ok: false, why: 'no account has it', label }
-  if (!namesOneVersion(named)) return { ok: false, why: 'lists not read', label }
-  return asIs(named, Object.fromEntries(unread.map(({ account }) => [account, named])))
+  if (!namesOneVersion(wanted)) return { ok: false, why: 'lists not read', label }
+  return asIs(wanted, Object.fromEntries(unread.map(({ account }) => [account, wanted])))
 }

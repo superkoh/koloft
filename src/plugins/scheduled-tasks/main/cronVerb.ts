@@ -19,7 +19,6 @@ import {
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
 import { cronBackend, CRON_PERMISSIONS, NEW_JOB_PERMISSION } from '@shared/cronNames'
-import { effortNotTaken } from '@shared/cronModels'
 import { describeSchedule, DOW, localIso } from '@shared/schedule'
 import {
   histIso,
@@ -237,11 +236,6 @@ export function mergeEdit(job: CronJob, patch: CronPatch): CronSaveInput {
   }
 }
 
-export function effortRefusal(input: CronSaveInput, patch: CronPatch): string | null {
-  const backend = cronBackend(input)
-  return backend ? effortNotTaken(backend, input.model, patch.effort) : null
-}
-
 export function findJob(jobs: CronJob[], ref: string): Parsed<CronJob> {
   if (/^\d+$/.test(ref)) {
     const job = jobs[Number(ref) - 1]
@@ -374,10 +368,11 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     const jobs = jobsHere(allJobs)
     if (sub === 'list') return answered(formatList(jobs, live, now))
     if (sub === 'add') {
-      const input = newJobInput(patch, workspace, caller.session.backendId)
-      const refusal = effortRefusal(input, patch)
-      if (refusal) return refused(`koloft cron: ${refusal}`)
-      return saved(runner.save(input), 'added', 'Added')
+      return saved(
+        runner.save(newJobInput(patch, workspace, caller.session.backendId)),
+        'added',
+        'Added'
+      )
     }
 
     const found = findJob(jobs, ref ?? '')
@@ -385,10 +380,7 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     const job = found.value
     if (sub === 'show') return answered(formatShow(job, jobs.indexOf(job) + 1, live, now))
     if (sub === 'edit') {
-      const input = mergeEdit(job, patch)
-      const refusal = effortRefusal(input, patch)
-      if (refusal) return refused(`koloft cron: ${refusal}`)
-      return saved(runner.save(input), 'changed', 'Changed')
+      return saved(runner.save(mergeEdit(job, patch)), 'changed', 'Changed')
     }
     if (sub === 'rm') {
       runner.delete(job.id)

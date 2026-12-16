@@ -37,7 +37,7 @@ import {
   type BackendId
 } from '@shared/types'
 import type { LaunchNotice, ModelSetting, SettingToOpen } from '@shared/pickAgain'
-import { assistRowPane } from './components/settings/settingsNav'
+import { BUTLER_PANE } from './components/settings/settingsNav'
 import { basename } from '@shared/preview'
 import { resolveOnHost } from '@shared/remoteKey'
 import { routeFor } from '@shared/browserRoute'
@@ -1305,7 +1305,7 @@ export const useStore = create<AppState>((set, get) => ({
       return set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
     set({ pickAgain: opens })
     if (opens.at === 'koloft') get().openSettingsPane('sessions')
-    else if (opens.at === 'assist') get().openSettingsPane(assistRowPane(opens.row))
+    else if (opens.at === 'assist') get().openSettingsPane(BUTLER_PANE)
   },
   pickedAgain: () => set({ pickAgain: null }),
   setSessionDefaultsOf: (sessionDefaultsOf) => set({ sessionDefaultsOf }),

@@ -1,35 +1,17 @@
-import { ASSIST_JOBS, assistJobDefaults } from '@core/assistJobs'
-import type { ModelAndEffort } from '@core/assistModels'
 import {
   isCronEffort,
   type AccountMeta,
   type AssistPick,
-  type AssistRowId,
   type AssistSetting,
   type BackendId,
-  type CronEffort,
   type SessionMethods
 } from './types'
 import { ACCOUNT_KINDS_OF, usableAccounts } from './accountUsage'
-import { takenEffort } from './cronModels'
 import { isValidModelName } from './cronNames'
 import { backendIdOf, SESSION_BACKENDS } from './sessionBackend'
+import { isRecord } from './workbenchState'
 
-export const ASSIST_ROWS: readonly AssistRowId[] = [...ASSIST_JOBS.map((j) => j.id), 'butler']
-
-// CC§9 CODEX§15
-const EFFORT_A_SMALL_JOB_OUTLASTS: CronEffort = 'max'
-
-export function assistEfforts(
-  row: AssistRowId,
-  taken: readonly CronEffort[]
-): readonly CronEffort[] {
-  return row === 'butler' ? taken : taken.filter((e) => e !== EFFORT_A_SMALL_JOB_OUTLASTS)
-}
-
-export type AssistInputs = Resolved
-
-type Resolved = {
+export interface AssistInputs {
   assist: AssistSetting
   sessionMethods: SessionMethods
   accounts: readonly Pick<AccountMeta, 'kind' | 'enabled' | 'status' | 'addedAt'>[]
@@ -40,10 +22,10 @@ function backendOfAccount(a: Pick<AccountMeta, 'kind'>): BackendId {
 }
 
 let lastByAge:
-  { accounts: Resolved['accounts']; methods: SessionMethods; order: BackendId[] } | undefined
+  { accounts: AssistInputs['accounts']; methods: SessionMethods; order: BackendId[] } | undefined
 
 export function backendsByAccountAge(
-  s: Pick<Resolved, 'accounts' | 'sessionMethods'>
+  s: Pick<AssistInputs, 'accounts' | 'sessionMethods'>
 ): BackendId[] {
   if (lastByAge?.accounts === s.accounts && lastByAge.methods === s.sessionMethods)
     return lastByAge.order
@@ -52,7 +34,7 @@ export function backendsByAccountAge(
   return order
 }
 
-function sortedByAccountAge(s: Pick<Resolved, 'accounts' | 'sessionMethods'>): BackendId[] {
+function sortedByAccountAge(s: Pick<AssistInputs, 'accounts' | 'sessionMethods'>): BackendId[] {
   const usable = usableAccounts(
     s.accounts,
     SESSION_BACKENDS.flatMap((b) => ACCOUNT_KINDS_OF[b])
@@ -65,96 +47,44 @@ function sortedByAccountAge(s: Pick<Resolved, 'accounts' | 'sessionMethods'>): B
   )
 }
 
-export function assistRunsOn(s: Resolved): BackendId {
-  return s.assist.backend ?? backendsByAccountAge(s)[0] ?? s.sessionMethods.defaultBackend
+export function butlerBackend(s: AssistInputs): BackendId {
+  const own = s.assist.butler?.backend
+  if (own) return s.sessionMethods.enabled[own] ? own : s.sessionMethods.defaultBackend
+  return backendsByAccountAge(s)[0] ?? s.sessionMethods.defaultBackend
 }
 
-export function assistRowBackend(row: AssistRowId, s: Resolved): BackendId {
-  return s.assist.rows?.[row]?.backend ?? assistRunsOn(s)
+export function butlerBackends(s: AssistInputs): BackendId[] {
+  return [...new Set([butlerBackend(s), ...backendsByAccountAge(s), ...SESSION_BACKENDS])]
 }
 
-export function assistBackendsFor(row: AssistRowId, s: Resolved): BackendId[] {
-  return [
-    ...new Set([
-      assistRowBackend(row, s),
-      assistRunsOn(s),
-      ...backendsByAccountAge(s),
-      ...SESSION_BACKENDS
-    ])
-  ]
+export function butlerPickOn(
+  backend: BackendId,
+  s: Pick<AssistInputs, 'assist'>
+): AssistPick | undefined {
+  const own = s.assist.butler
+  return own?.backend === backend ? own : undefined
 }
 
-export interface AssistLaunch extends ModelAndEffort {
-  modelFromTheTable: boolean
-  effortFromTheTable: boolean
+export function withButlerPick(pick: AssistPick | undefined): AssistSetting {
+  const butler = cleanPick(pick)
+  return butler ? { butler } : {}
 }
 
-export function assistLaunchOn(row: AssistRowId, backend: BackendId, s: Resolved): AssistLaunch {
-  const table = assistJobDefaults(row, backend)
-  const pick = s.assist.rows?.[row]
-  const own = pick?.backend === backend ? pick : undefined
-  const model = own?.model ?? table.model
-  const effort = takenEffort(backend, model, own?.effort ?? table.effort)
-  return {
-    ...(model !== undefined && { model }),
-    ...(effort !== undefined && { effort }),
-    modelFromTheTable: own?.model === undefined,
-    effortFromTheTable: own?.effort === undefined
-  }
-}
-
-export function withAssistPick(
-  assist: AssistSetting,
-  row: AssistRowId,
-  pick: AssistPick | undefined
-): AssistSetting {
-  const { [row]: _former, ...others } = assist.rows ?? {}
-  const kept = sanitizePick(row, pick)
-  const rows = kept ? { ...others, [row]: kept } : others
-  const { rows: _rows, ...rest } = assist
-  return Object.keys(rows).length ? { ...rest, rows } : rest
-}
-
-function sanitizePick(row: AssistRowId, raw: unknown): AssistPick | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
-  const { backend, model, effort } = raw as Record<string, unknown>
-  const on = backendIdOf(backend)
+function cleanPick(raw: unknown): AssistPick | undefined {
+  if (!isRecord(raw)) return undefined
+  const on = backendIdOf(raw.backend)
   if (!on) return undefined
   const pick: AssistPick = { backend: on }
-  if (typeof model === 'string' && isValidModelName(model)) pick.model = model
-  if (isCronEffort(effort) && (row === 'butler' || effort !== EFFORT_A_SMALL_JOB_OUTLASTS))
-    pick.effort = effort
+  if (typeof raw.model === 'string' && isValidModelName(raw.model)) pick.model = raw.model
+  if (isCronEffort(raw.effort)) pick.effort = raw.effort
   return pick
 }
 
 export function sanitizeAssist(raw: unknown): AssistSetting {
-  if (!raw || typeof raw !== 'object') return {}
-  const doc = raw as Record<string, unknown>
-  const assist: AssistSetting = {}
-  const backend = backendIdOf(doc.backend)
-  if (backend) assist.backend = backend
-  const rows: NonNullable<AssistSetting['rows']> = {}
-  if (doc.rows && typeof doc.rows === 'object')
-    for (const row of ASSIST_ROWS) {
-      const pick = sanitizePick(row, (doc.rows as Record<string, unknown>)[row])
-      if (pick) rows[row] = pick
-    }
-  if (Object.keys(rows).length) assist.rows = rows
-  return assist
-}
-
-export function assistOnMethodsThatAreOn(
-  assist: AssistSetting,
-  methods: SessionMethods
-): AssistSetting {
-  const off = (b: BackendId): boolean => !methods.enabled[b]
-  const rows = Object.fromEntries(
-    Object.entries(assist.rows ?? {}).filter(([, pick]) => pick && !off(pick.backend))
+  if (!isRecord(raw)) return {}
+  const runsOnBefore = backendIdOf(raw.backend)
+  const rowBefore = isRecord(raw.rows) ? cleanPick(raw.rows.butler) : undefined
+  return withButlerPick(
+    cleanPick(raw.butler) ?? rowBefore ?? (runsOnBefore && { backend: runsOnBefore })
   )
-  return {
-    ...(assist.backend && {
-      backend: off(assist.backend) ? methods.defaultBackend : assist.backend
-    }),
-    ...(Object.keys(rows).length > 0 && { rows })
-  }
 }
