@@ -811,6 +811,10 @@ const ChangeBlock = memo(function ChangeBlock({
   )
 })
 
+function oldFileStartOf(hunkHeader: string): string | undefined {
+  return /^@@ -(\d+)/.exec(hunkHeader)?.[1]
+}
+
 function Hunks({
   hunks,
   entry,
@@ -838,7 +842,7 @@ function Hunks({
   return (
     <>
       {hunks.map((h, i) => (
-        <Fragment key={i}>
+        <Fragment key={oldFileStartOf(h.header) ?? i}>
           <div className="cv-hunk">
             <span className="cv-hunk-hd">{h.header}</span>
             {i === 0 && (
