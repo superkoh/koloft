@@ -3049,6 +3049,7 @@ app.whenReady().then(() => {
   for (const agent of startedAgents)
     agent.workspacesBuilt({
       pinnedPaths: () => workspaces.pinnedPathList(),
+      listedPaths: () => workspaces.listedPathList(),
       remoteTargets: () => workspaces.remoteTargets(),
       kept: workspaces.keptInLayout,
       rereadRows: () => workspaces.refresh(),

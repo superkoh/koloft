@@ -157,6 +157,7 @@ async function aTabOfEveryAgent() {
     projectsRoot: path.join(world.home, '.claude', 'projects'),
     remoteProjectsRoot: (host) => path.join(world.home, 'mirror', host),
     pinnedPaths: () => [world.repo],
+    listedPaths: () => [world.repo],
     remoteTargets: () => [],
     kept: {
       list: () => keptInLayout,

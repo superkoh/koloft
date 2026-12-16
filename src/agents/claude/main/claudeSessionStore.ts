@@ -94,6 +94,7 @@ export interface ClaudeSessionStoreDeps {
   headCache?: { file: string; version: string }
   remoteProjectsRoot(host: string): string
   pinnedPaths(): string[]
+  listedPaths(): string[]
   remoteTargets(): { host: string; paths: string[] }[]
   kept: KeptInLayout
   rereadRows(): void
@@ -274,8 +275,8 @@ export class ClaudeSessionStore implements SessionRowsSource {
     return this.wsBySession.get(sessionId)
   }
 
-  isPinnedWorkspace(folder: string): boolean {
-    return this.deps.pinnedPaths().includes(folder)
+  isListedWorkspace(folder: string): boolean {
+    return this.deps.listedPaths().includes(folder)
   }
 
   bucketDirOf(sessionId: string): string | undefined {

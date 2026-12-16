@@ -54,7 +54,7 @@ import { docsWritingOn } from '@plugins/docs-writing/api'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
-import type { CreateTabOptions } from '@shared/types'
+import type { CreateTabOptions, LayoutV6 } from '@shared/types'
 import { portOffset } from '@shared/worktreeName'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../../src/main/agentLift'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
@@ -62,7 +62,15 @@ import { BackgroundFile } from '../../src/main/backgroundFile'
 import { CodexSessions, type CodexSessionDeps } from '../../src/agents/codex/main/codexSessions'
 import { GithubRepos } from '../../src/main/githubRepos'
 import type { ClaudeLaunch } from '../../src/agents/claude/main/claudeLaunch'
-import type { ClaudeSessionStore } from '../../src/agents/claude/main/claudeSessionStore'
+import {
+  ClaudeSessionStore,
+  type ClaudeSessionStoreDeps
+} from '../../src/agents/claude/main/claudeSessionStore'
+import {
+  WorkspaceManager,
+  type WorkspaceManagerDeps
+} from '../../src/plugins/sessions/main/workspaces'
+import { butlersFolderClaim } from '@plugins/butler/api'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { LaunchIdentity } from '../../src/main/launchPrompt'
@@ -519,30 +527,46 @@ it("lets a Claude Code tab on this Mac run koloft without asking only when it br
   expect(await claudeTab(repo, {}, false)).toContain('"allowKoloft":false')
 })
 
+async function workspaceOfTheTab(
+  cwd: string,
+  pinned: string[],
+  { butlerClaims = false, removedAfterStart = false, resumed = {} as Record<string, string> } = {}
+): Promise<string | undefined> {
+  const layout = {
+    version: 6,
+    workspaces: pinned.map((p) => ({ path: p })),
+    workbench: { defaultOpen: false },
+    members: [],
+    panels: {}
+  } as LayoutV6
+  const workspaces = new WorkspaceManager({
+    loadLayout: () => layout,
+    ...(butlerClaims && { claimedFolder: butlersFolderClaim(userData) })
+  } as unknown as WorkspaceManagerDeps)
+  const listed = new ClaudeSessionStore({
+    pinnedPaths: () => workspaces.pinnedPathList(),
+    listedPaths: () => workspaces.listedPathList()
+  } as unknown as ClaudeSessionStoreDeps)
+  let backend: ClaudeBackend | undefined
+  const store = {
+    workspaceOf: (id: string) => resumed[id],
+    isListedWorkspace: (folder: string) => listed.isListedWorkspace(folder),
+    isMember: () => false,
+    launchStarted: () => {}
+  } as unknown as ClaudeSessionStore
+  await claudeTab(
+    cwd,
+    { resumeSessionId: Object.keys(resumed)[0] },
+    true,
+    undefined,
+    () => store,
+    (b) => (backend = b)
+  )
+  if (removedAfterStart) layout.workspaces.length = 0
+  return backend!.workspaceOfTab(TAB)
+}
+
 it('knows the pinned workspace a Claude Code tab was started in, here and over SSH, or the workspace of the session it resumes, before any session list places it, and no workspace for a folder that is not one or once that workspace is removed', async () => {
-  const workspaceOfTheTab = async (
-    cwd: string,
-    pinned: string[],
-    { removedAfterStart = false, resumed = {} as Record<string, string> } = {}
-  ): Promise<string | undefined> => {
-    let backend: ClaudeBackend | undefined
-    const store = {
-      workspaceOf: (id: string) => resumed[id],
-      isPinnedWorkspace: (folder: string) => pinned.includes(folder),
-      isMember: () => false,
-      launchStarted: () => {}
-    } as unknown as ClaudeSessionStore
-    await claudeTab(
-      cwd,
-      { resumeSessionId: Object.keys(resumed)[0] },
-      true,
-      undefined,
-      () => store,
-      (b) => (backend = b)
-    )
-    if (removedAfterStart) pinned.length = 0
-    return backend!.workspaceOfTab(TAB)
-  }
   const remote = `ssh://${MACHINE}${repo}`
   const sub = path.join(repo, 'sub')
   fs.mkdirSync(sub)
@@ -551,6 +575,14 @@ it('knows the pinned workspace a Claude Code tab was started in, here and over S
   expect(await workspaceOfTheTab(repo, [])).toBeUndefined()
   expect(await workspaceOfTheTab(repo, [repo], { removedAfterStart: true })).toBeUndefined()
   expect(await workspaceOfTheTab(sub, [repo], { resumed: { s1: repo } })).toBe(repo)
+})
+
+it("knows the butler's own folder as the workspace of a Claude Code tab started there, though it is not pinned, before any session list places it, and still no workspace for a folder neither pinned nor the butler's", async () => {
+  const butlers = butlersFolderClaim(userData).path
+  const elsewhere = path.join(home, 'elsewhere')
+  for (const dir of [butlers, elsewhere]) fs.mkdirSync(dir, { recursive: true })
+  expect(await workspaceOfTheTab(butlers, [repo], { butlerClaims: true })).toBe(butlers)
+  expect(await workspaceOfTheTab(elsewhere, [repo], { butlerClaims: true })).toBeUndefined()
 })
 
 it('tells a Claude Code tab on this Mac to wrap every frame in synchronized output and scroll by region, and leaves one over SSH (inside tmux, where the switch does nothing) as it was', async () => {
