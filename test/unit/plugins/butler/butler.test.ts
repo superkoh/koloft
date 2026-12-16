@@ -136,6 +136,8 @@ function make(): Butler {
 const discordLines = (): string[] =>
   butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
 
+const everyNoticeSettled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
 async function opened(c: Butler): Promise<string> {
   const before = started.length
   const opening = c.open()
@@ -523,7 +525,6 @@ describe('the butler', () => {
     noticeArrives = false
     todoOn = false
     c.whatItKnowsMayHaveChanged()
-    c.whatItKnowsMayHaveChanged()
     expect(notices).toHaveLength(1)
     land()
     await vi.waitFor(() =>
@@ -543,20 +544,26 @@ describe('the butler', () => {
     expect(notices[1]).toContain(': Todo is now off. ')
   })
 
-  it('two messages on their way at once that both fail leave both changes to tell at the next resume', async () => {
+  it('a change made while a message is on its way waits for it; when that message fails, both changes are told together in the next message, and when that fails too, at the next resume', async () => {
     const c = make()
     const tab = await opened(c)
     c.onBound(tab, CLAUDE_KEY)
-    let land = (): void => {}
-    noticeLands = new Promise((resolve) => (land = resolve))
+    let landFirst = (): void => {}
+    noticeLands = new Promise((resolve) => (landFirst = resolve))
     noticeArrives = false
     todoOn = false
     c.whatItKnowsMayHaveChanged()
     passwordsOn = false
     c.whatItKnowsMayHaveChanged()
-    expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain(': Passwords and sign-in is now off. ')
-    land()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).not.toContain('Passwords and sign-in is now')
+
+    let landSecond = (): void => {}
+    noticeLands = new Promise((resolve) => (landSecond = resolve))
+    landFirst()
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices[1]).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    landSecond()
     await vi.waitFor(() =>
       expect(session.pluginsSeen).toEqual({
         key: CLAUDE_KEY,
@@ -570,7 +577,88 @@ describe('the butler', () => {
     noticeArrives = true
     transcripts.add(CLAUDE_KEY)
     await c.open()
-    expect(notices[2]).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    expect(notices.at(-1)).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+  })
+
+  it('only one message is on its way to the butler at a time: a change made meanwhile is sent once that message is in, telling only what the butler has not heard yet', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    todoOn = false
+    c.whatItKnowsMayHaveChanged()
+    expect(notices).toHaveLength(1)
+    passwordsOn = false
+    c.whatItKnowsMayHaveChanged()
+    expect(notices).toHaveLength(1)
+
+    land()
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices[1]).toContain(': Passwords and sign-in is now off. ')
+    expect(notices[1]).not.toContain('Todo is now')
+    await vi.waitFor(() =>
+      expect(session.pluginsSeen).toEqual({
+        key: CLAUDE_KEY,
+        on: { todo: false, passwords: false },
+        facts: []
+      })
+    )
+  })
+
+  it('a Discord bind and unbind whose messages both fail, because the butler closed, leave its record knowing no Discord sentences, so a bind later is told them at its next resume', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    facts = [DISCORD_BOUND]
+    c.whatItKnowsMayHaveChanged()
+    facts = []
+    c.whatItKnowsMayHaveChanged()
+    c.onPtyExit(tab)
+    land()
+    await everyNoticeSettled()
+    expect(session.pluginsSeen).toEqual({
+      key: CLAUDE_KEY,
+      on: { todo: true, passwords: true },
+      facts: []
+    })
+
+    facts = [DISCORD_BOUND]
+    transcripts.add(CLAUDE_KEY)
+    const toldBefore = notices.length
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    expect(notices.slice(toldBefore)).toEqual([`${FROM_KOLOFT}${linesCameNews(discordLines())}`])
+  })
+
+  it('a switch turned off and back on whose messages both fail, because the butler closed, leaves its record as the butler last heard it, so turning it off later is told at its next resume', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    todoOn = false
+    c.whatItKnowsMayHaveChanged()
+    todoOn = true
+    c.whatItKnowsMayHaveChanged()
+    c.onPtyExit(tab)
+    land()
+    await everyNoticeSettled()
+    expect(session.pluginsSeen).toEqual({
+      key: CLAUDE_KEY,
+      on: { todo: true, passwords: true },
+      facts: []
+    })
+
+    todoOn = false
+    transcripts.add(CLAUDE_KEY)
+    const toldBefore = notices.length
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    expect(notices.slice(toldBefore)).toHaveLength(1)
+    expect(notices.at(-1)).toContain(': Todo is now off. ')
   })
 
   it('a conversation from before Koloft kept what it knows of the plugins is told nothing of a switch at its first resume, only of later ones', async () => {
@@ -637,8 +725,10 @@ describe('the butler', () => {
       )}`
     )
 
+    await everyNoticeSettled()
     passwordsOn = false
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     passwordsOn = true
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(3))
@@ -730,8 +820,10 @@ describe('the butler', () => {
     c.onBound(tab, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     discordOn = false
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     discordOn = true
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(3))

@@ -90,6 +90,7 @@ const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
 const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
+const ASKS_NAMED_ALIKE_SINCE = '1.5.24'
 
 const accountHome = (env: E2EEnv): string => path.join(env.userData, 'agy-homes', E2E_AGY_ACCOUNT)
 const ownersApp = (env: E2EEnv): string => path.join(ownersGemini(env), 'antigravity-cli')
@@ -530,6 +531,64 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(row.locator('.ws-tab-act')).toHaveText('Last: Read agy-outside.txt', {
         timeout: 30_000
       })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§14 AGY§26
+  test('on agy 1.5.24, whose asks to create and to edit a file send the same status message, answering no with koloft session answer while agy’s local API refuses the answer still says no by keys: a file outside the workspace is not made though that ask’s second choice is “always allow”, an edit leaves the file as it was, and a command does not run', async ({
+    env
+  }) => {
+    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), ASKS_NAMED_ALIKE_SINCE)
+    fs.writeFileSync(path.join(env.home, 'fake-agy-api-answers-fail'), '')
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const outside = path.join(env.workspaces.a, '..', 'agy-outside-new.txt')
+    const edited = path.join(env.workspaces.a, 'agy-edit-me.txt')
+    const ran = path.join(env.workspaces.a, 'agy-ran.txt')
+    fs.writeFileSync(edited, 'kept as it was\n')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+      const row = agyRows(page)
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const refused = (): unknown[] =>
+        apiCalls(env)
+          .filter((c) => c.method === 'HandleCascadeUserInteraction')
+          .map((c) => (c.body as { interaction?: unknown }).interaction)
+
+      const asks = [
+        '/write ../agy-outside-new.txt',
+        '/edit agy-edit-me.txt',
+        '/bash touch agy-ran.txt'
+      ]
+      for (const [i, line] of asks.entries()) {
+        await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line])
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        expect(await koloftInSession(page, helperTab, `session answer ${id} no`)).toBe('0')
+        await expect.poll(() => refused().length).toBe(i + 1)
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      }
+      expect(refused()).toEqual(
+        asks.map(() => expect.objectContaining({ permission: { allow: false } }))
+      )
+      expect(fs.existsSync(outside)).toBe(false)
+      expect(fs.readFileSync(edited, 'utf8')).toBe('kept as it was\n')
+      expect(fs.existsSync(ran)).toBe(false)
+      const screen = await terminalText(page, tabId)
+      expect(screen.split('Interrupted').length - 1).toBe(asks.length)
+      expect(screen).not.toContain('Denied:')
     } finally {
       await quitAndClose(app)
     }

@@ -122,6 +122,8 @@ export class Butler {
   private deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private waitingForWords: string | undefined
   private launchedWith: PromptState | undefined
+  private noticeOnItsWay = false
+  private heldTellFor: string | undefined
 
   constructor(private d: ButlerDeps) {
     this.session = d.loadSession()
@@ -314,6 +316,10 @@ export class Butler {
 
   // CC§23 CODEX§17 AGY§8
   private tellWhatChanged(key: string): void {
+    if (this.noticeOnItsWay) {
+      this.heldTellFor = key
+      return
+    }
     const seen = this.session.pluginsSeen?.key === key ? this.session.pluginsSeen : undefined
     const now = this.knownNow()
     const was: PromptState = seen ? { on: seen.on, facts: seen.facts ?? now.facts } : now
@@ -350,11 +356,19 @@ export class Butler {
       ...knowing(s, untoldNews, key)
     }))
     if (parts.length === 0) return
+    this.noticeOnItsWay = true
     void this.d
       .noticeWhileOpen(`${FROM_KOLOFT}${parts.join(' ')}`)
       .catch(() => false)
       .then((told) => {
         if (!told) this.untold(key, changed, factsChange, untoldNews)
+      })
+      .finally(() => {
+        this.noticeOnItsWay = false
+        const held = this.heldTellFor
+        this.heldTellFor = undefined
+        if (held !== undefined && held === this.session.lastSessionKey && this.liveTab())
+          this.tellWhatChanged(held)
       })
   }
 

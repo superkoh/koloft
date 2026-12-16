@@ -5,17 +5,13 @@ import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpe
 import {
   agyApiCalls,
   agySessionCalls,
-  installAgentFor,
   installAgy,
-  installCodex,
   seedSettings,
   trustInAgy,
   type E2EEnv
 } from './helpers/env'
-import { codexCalls, startCodex } from './helpers/codex'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
-  agyConversationOnceFirstTurnEnded,
   centerTerm,
   gitInit,
   killSession,
@@ -31,20 +27,16 @@ import {
   wsRows
 } from './helpers/p1'
 import {
-  OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_HOST,
-  REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
-  installCodexOnFakeRemote,
   installFakeRemote,
-  installRemoteAgy,
   killFakeRemote,
   machineHome,
   machineAgyApiCalls,
   machineAgyCalls
 } from './helpers/remote'
-import type { BackendId } from '../../src/shared/types'
+import { EVERY_KIND_OF_TAB, aliveSessions } from './helpers/sessionKinds'
 import { identityOf } from '../../src/shared/sessionBackend'
 import { SHOW_PLAN_AGAIN } from '../../src/plugins/sessions/shared/nudgeWords'
 
@@ -57,110 +49,35 @@ const fileText = (file: string): string =>
 
 const squeezed = (text: string): string => text.replace(/\s+/g, '')
 
-const remoteAgy = OTHER_AGENTS_ON_THE_MACHINE.find((a) => a.label === 'Antigravity')!
-
-interface ExitMenuKind {
-  name: string
-  backend: BackendId
-  remote: boolean
-  install: (env: E2EEnv) => void
-  start: (page: Page, env: E2EEnv) => Promise<void>
-  launches: (env: E2EEnv) => { pid: number; cwd: string }[]
-  heard: (env: E2EEnv) => string
+const WHAT_EACH_KIND_HEARD: Record<string, (env: E2EEnv) => string> = {
+  'local Claude Code': (env) =>
+    fileText(path.join(env.home, 'fake-claude-peer.jsonl')) + JSON.stringify(readCalls(env)),
+  'local Codex': (env) => fileText(path.join(env.home, 'fake-codex-wire.jsonl')),
+  'local Antigravity': (env) =>
+    JSON.stringify(agyApiCalls(env)) + JSON.stringify(agySessionCalls(env)),
+  'remote Claude Code': (env) =>
+    fileText(path.join(machineHome(env), 'fake-claude-peer.jsonl')) +
+    JSON.stringify(readCalls(env)),
+  'remote Codex': (env) => fileText(path.join(machineHome(env), 'fake-codex-wire.jsonl')),
+  'remote Antigravity': (env) =>
+    JSON.stringify(machineAgyApiCalls(env)) + JSON.stringify(machineAgyCalls(env))
 }
 
-const KINDS: ExitMenuKind[] = [
-  {
-    name: 'local Claude Code',
-    backend: 'claude',
-    remote: false,
-    install: () => {},
-    start: async (page) => {
-      await startSessionIn(page, 'ws-a')
-      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/st-waiting/, { timeout: 30_000 })
-    },
-    launches: readCalls,
-    heard: (env) =>
-      fileText(path.join(env.home, 'fake-claude-peer.jsonl')) + JSON.stringify(readCalls(env))
-  },
-  {
-    name: 'local Codex',
-    backend: 'codex',
-    remote: false,
-    install: (env) => installCodex(env),
-    start: async (page, env) => {
-      await startCodex(page, env)
-      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
-    },
-    launches: codexCalls,
-    heard: (env) => fileText(path.join(env.home, 'fake-codex-wire.jsonl'))
-  },
-  {
-    name: 'local Antigravity',
-    backend: 'agy',
-    remote: false,
-    install: (env) => installAgentFor(env, 'Antigravity', env.workspaces.a),
-    start: async (page) => {
-      await newSessionInWith(page, 'ws-a', 'Antigravity')
-      await agyReady(page)
-      await runIn(page, centerTerm(page), 'first words')
-      await agyConversationOnceFirstTurnEnded(page)
-      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
-    },
-    launches: agySessionCalls,
-    heard: (env) => JSON.stringify(agyApiCalls(env)) + JSON.stringify(agySessionCalls(env))
-  },
-  {
-    name: 'remote Claude Code',
-    backend: 'claude',
-    remote: true,
-    install: () => {},
-    start: async (page) => {
-      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
-      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/st-waiting|st-idle/, {
-        timeout: 60_000
-      })
-    },
-    launches: readCalls,
-    heard: (env) =>
-      fileText(path.join(machineHome(env), 'fake-claude-peer.jsonl')) +
-      JSON.stringify(readCalls(env))
-  },
-  {
-    name: 'remote Codex',
-    backend: 'codex',
-    remote: true,
-    install: installCodexOnFakeRemote,
-    start: async (page) => {
-      await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
-      await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/st-waiting/, {
-        timeout: 60_000
-      })
-      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
-    },
-    launches: codexCalls,
-    heard: (env) => fileText(path.join(machineHome(env), 'fake-codex-wire.jsonl'))
-  },
-  {
-    name: 'remote Antigravity',
-    backend: 'agy',
-    remote: true,
-    install: (env) => {
-      installAgy(env)
-      installRemoteAgy(env)
-    },
-    start: async (page) => {
-      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
-      await remoteAgy.bound!(page)
-    },
-    launches: machineAgyCalls,
-    heard: (env) => JSON.stringify(machineAgyApiCalls(env)) + JSON.stringify(machineAgyCalls(env))
-  }
-]
+const KINDS_THAT_ALSO_WAIT_FOR_THE_RING = new Set([
+  'local Codex',
+  'local Antigravity',
+  'remote Codex'
+])
 
-async function aliveSessions(page: Page) {
-  return (await page.evaluate(() => window.api.sessions.list())).filter((s) => s.alive)
-}
+const KINDS = EVERY_KIND_OF_TAB.map((kind) => ({
+  ...kind,
+  start: async (page: Page, env: E2EEnv) => {
+    await kind.start(page, env)
+    if (KINDS_THAT_ALSO_WAIT_FOR_THE_RING.has(kind.name))
+      await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
+  },
+  heard: WHAT_EACH_KIND_HEARD[kind.name]
+}))
 
 test.describe('unexpected-exit sidebar context menu', () => {
   test.describe.configure({ mode: 'parallel' })
@@ -174,7 +91,7 @@ test.describe('unexpected-exit sidebar context menu', () => {
       seedSettings(env, { hintsOff: true })
       kind.install(env)
       if (kind.remote) installFakeRemote(env)
-      const ws = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+      const { ws } = kind
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
