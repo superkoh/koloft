@@ -193,6 +193,43 @@ describe('a session’s room on Discord', () => {
     expect(calls).toEqual([])
   })
 
+  it('after /clear, closing a tab that resumed the conversation from before leaves the room open while the tab with the new conversation still runs; it closes once that last tab closes', async () => {
+    const { rooms, calls, stored, show } = setup()
+    await rooms.open(fix, show)
+    await rooms.bound('tab-1', 'k1', fresh)
+    await rooms.bound('tab-1', 'k1b', fresh)
+    await rooms.bound('tab-2', 'k1', fresh)
+    calls.length = 0
+
+    await rooms.closed('tab-2')
+    expect(calls).toEqual([])
+    expect(stored()[0].closed).toBeUndefined()
+    expect(stored()[0].putDown).toBeUndefined()
+    expect(rooms.carried('tab-1')).toBe('t701')
+
+    await rooms.closed('tab-1')
+    expect(calls).toEqual([`post without push t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
+    expect(stored()[0].closed).toBe(true)
+  })
+
+  it('after /clear, closing the tab with the new conversation leaves the room open while a tab that resumed the conversation from before still runs; it closes once that last tab closes', async () => {
+    const { rooms, calls, stored, show } = setup()
+    await rooms.open(fix, show)
+    await rooms.bound('tab-1', 'k1', fresh)
+    await rooms.bound('tab-1', 'k1b', fresh)
+    await rooms.bound('tab-2', 'k1', fresh)
+    calls.length = 0
+
+    await rooms.closed('tab-1')
+    expect(calls).toEqual([])
+    expect(stored()[0].closed).toBeUndefined()
+    expect(rooms.carried('tab-2')).toBe('t701')
+
+    await rooms.closed('tab-2')
+    expect(calls).toEqual([`post without push t701 ${CLOSED_IN_ROOM}`, 'archive t701'])
+    expect(stored()[0].closed).toBe(true)
+  })
+
   it('when its session stops unexpectedly, says so and stays carried', async () => {
     const { rooms, calls, stored, show } = setup()
     await rooms.open(fix, show)
