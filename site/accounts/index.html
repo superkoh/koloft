@@ -448,22 +448,24 @@
               </tr>
               <tr>
                 <td>Codex</td>
-                <td>GPT-6-Luna, Low</td>
-                <td>GPT-6.1-Sol, Low</td>
+                <td>Luna, Low</td>
+                <td>Sol, Low</td>
               </tr>
               <tr>
                 <td>Antigravity</td>
-                <td>Gemini 4 Hydrogen, Low</td>
-                <td>Gemini 4 Hydrogen, Low</td>
+                <td>Hydrogen, Low</td>
+                <td>Hydrogen, Low</td>
               </tr>
             </tbody>
           </table>
         </div>
         <p>
-          By default, your butler uses its agent's usual model and thinking. A change takes effect
-          the next time the butler starts. A butler set to Gemini 4 Carbon or Gemini 4 Neon starts
-          on another model when your Antigravity account does not have it, or when Koloft cannot
-          read which models the account has, and a note says so as it starts.
+          Left on <code>Default</code>, your butler starts on
+          <a href="../sessions/#default-model">Settings ▸ Sessions ▸ Default model</a>, or, when
+          that is not set, on its agent's usual model and thinking. A change takes effect the next
+          time the butler starts. A butler set to Gemini 4 Carbon or Gemini 4 Neon starts on another
+          model when your Antigravity account does not have it, or when Koloft cannot read which
+          models the account has, and a note says so as it starts.
         </p>
         <p>How the small jobs run:</p>
         <ul class="dash">
@@ -477,7 +479,7 @@
           </li>
           <li>
             if the account turns down the model in the table above, the job tries once more on Haiku
-            (Claude) or GPT-6-Luna (Codex), or on the agent's own model, when there is time left
+            (Claude) or Luna (Codex), or on the agent's own model, when there is time left
           </li>
           <li>
             a job you set to Gemini 4 Carbon or Gemini 4 Neon runs on another model when your
