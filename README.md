@@ -288,7 +288,8 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
 - **Welcome** — the first-run walkthrough and the tips, re-openable any time.
 - **Sessions** — which tool a new session runs by default: Claude Code, or OpenAI's Codex
   CLI once it is installed (on by default; a switch here turns it off).
-- **Accounts** — turn on multi-account mode and add accounts.
+- **Accounts** — the accounts sessions run on. Every session runs on an account added
+  here, never on the login already on this Mac.
   - Claude: run the official `claude setup-token` login from inside the app, or paste an
     OAuth token. An API key or custom endpoint (another server that speaks the same API)
     added by an older Koloft still works as a backup, used only when you have no
@@ -306,9 +307,6 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   - Antigravity: `Sign in with Google` runs the agent's own sign-in in a terminal tab,
     and each account keeps it in its own folder. A pasted Gemini API key is the same
     backup as Codex's.
-
-  With the mode off, sessions run a bare `claude` or `codex` on whatever login the
-  machine already has.
 - **Connectors** — outside services Koloft works with. Under "Code hosting (Git &
   GitHub)":
   - the GitHub switch: off stops the agents' GitHub commands and the pull request views
