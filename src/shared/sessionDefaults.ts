@@ -18,14 +18,11 @@ export function ownPickModels(backend: BackendId): NamedModel[] {
 export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
   if (!isRecord(raw)) return undefined
   const picks = cleanPicks(raw.picks)
-  const rules = typeof raw.rules === 'string' ? raw.rules.trim() : ''
   const instructions = cleanVersions(raw.instructions)
   const leavesOut = raw.leavesOutEveryWorkspace === true
-  if (!rules && Object.keys(picks).length === 0 && !instructions.length && !leavesOut)
-    return undefined
+  if (Object.keys(picks).length === 0 && !instructions.length && !leavesOut) return undefined
   return {
     picks,
-    ...(rules && { rules }),
     ...(instructions.length && { instructions }),
     ...(leavesOut && { leavesOutEveryWorkspace: true as const })
   }

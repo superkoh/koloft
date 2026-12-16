@@ -262,7 +262,7 @@ describe('sanitizeLoadedSettings and the "skip permission prompts" answer Koloft
 })
 
 describe('sanitizeLoadedSettings and the session defaults of each repository', () => {
-  it('keeps a pick with a model name a command line takes and a known effort, the trimmed rules, and drops what is left empty', () => {
+  it('keeps a pick with a model name a command line takes and a known effort, drops the rules for picking a model an older Koloft saved, and drops what is left empty, a workspace that held only rules too', () => {
     expect(
       sanitizeLoadedSettings({
         sessionDefaults: {
@@ -275,14 +275,14 @@ describe('sanitizeLoadedSettings and the session defaults of each repository', (
             },
             rules: '  Docs: sonnet, low.  '
           },
+          '/work/only-rules': { picks: {}, rules: 'Docs: sonnet, low.' },
           '/work/empty': { picks: { claude: {} }, rules: '   ' },
           '/work/junk': 3
         } as never
       }).sessionDefaults
     ).toEqual({
       'octo/app': {
-        picks: { claude: { model: 'opus', effort: 'high' }, agy: { effort: 'low' } },
-        rules: 'Docs: sonnet, low.'
+        picks: { claude: { model: 'opus', effort: 'high' }, agy: { effort: 'low' } }
       }
     })
   })

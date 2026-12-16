@@ -399,7 +399,6 @@ export interface OwnPick {
 
 export interface SessionDefaults {
   picks: Partial<Record<BackendId, OwnPick>>
-  rules?: string
   instructions?: InstructionsVersion[]
   leavesOutEveryWorkspace?: true
 }

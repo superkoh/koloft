@@ -5,15 +5,11 @@ import { basename } from '@shared/preview'
 import { BACKEND_LABEL, SESSION_BACKENDS, inWords, kindsOf } from '@shared/sessionBackend'
 import { INSTRUCTION_FILES, ofEachAgent } from '@core/agent/registry'
 import { isValidModelName } from '@shared/cronNames'
-import { effortsOfAPick, ownPickOf, tiersOf } from '@shared/sessionPicks'
+import { effortsOfAPick, ownPickOf } from '@shared/sessionPicks'
 import { ownPickModels } from '@shared/sessionDefaults'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@core/ownerInstructions'
-import {
-  WORKSPACE_TEXT_MAX_BYTES,
-  roomForInstructionsBeside,
-  workspaceTextBytes
-} from '@plugins/sessions/shared/workspaceInstructions'
+import { WORKSPACE_TEXT_MAX_BYTES } from '@plugins/sessions/shared/workspaceInstructions'
 import { modelValue } from '../modelPick'
 import { useStore } from '../store'
 import {
@@ -38,9 +34,6 @@ const NOT_SET: PickFields = { model: '', modelOther: '', effort: '' }
 
 const INTRO =
   'A session you start in this workspace yourself — the + button, ⌘N, ⌘P — starts on this model and thinking. Pick an agent to set its own.'
-const RULES_HINT =
-  "How an agent in this workspace picks the model and thinking for a session it starts with koloft session new. Left empty, agents sort the task as very simple, normal or very hard and use Koloft's own pick for each."
-const RULES_PLACEHOLDER = `Left empty, an agent sorts the task and uses Koloft's own pick:\n${SESSION_BACKENDS.map(tiersOf).join('\n')}`
 const FOLLOWED_HINT =
   "Sessions started in this workspace get the instructions for every workspace first, then this workspace's own. You write them in Settings ▸ Sessions."
 const LEFT_OUT_HINT =
@@ -95,10 +88,9 @@ export function SessionDefaultsDialog({
   const [picks, setPicks] = useState<Record<BackendId, PickFields>>(() =>
     ofEachAgent(() => NOT_SET)
   )
-  const [rules, setRules] = useState('')
   const [instructions, setInstructions] = useState('')
   const [leavesOut, setLeavesOut] = useState(false)
-  const [saved, setSaved] = useState({ rules: '', instructions: '' })
+  const [savedInstructions, setSavedInstructions] = useState('')
   const [changed, setChanged] = useState<{ before: string; after: string } | null>(null)
   const changedView = useRef<HTMLDivElement>(null)
   useEffect(() => changedView.current?.scrollIntoView({ block: 'nearest' }), [changed])
@@ -114,10 +106,9 @@ export function SessionDefaultsDialog({
         if (!r.ok) return setError(r.error)
         setPicks(ofEachAgent((b) => fieldsOf(b, r.defaults.picks[b])))
         const text = textInUse(r.defaults.instructions)
-        setRules(r.defaults.rules ?? '')
         setInstructions(text)
         setLeavesOut(!!r.defaults.leavesOutEveryWorkspace)
-        setSaved({ rules: r.defaults.rules ?? '', instructions: text })
+        setSavedInstructions(text)
         setFamilyEfforts(r.familyEfforts)
       },
       (e: unknown) => live && setError(String(e))
@@ -157,11 +148,7 @@ export function SessionDefaultsDialog({
     return f.model === OTHER_MODEL && !isValidModelName(f.modelOther.trim())
   })
 
-  const left =
-    WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes(rules.trim(), cleanInstructions(instructions))
-  const tooLong =
-    instructionsBytes(cleanInstructions(instructions)) >
-    roomForInstructionsBeside(rules.trim(), saved)
+  const left = WORKSPACE_TEXT_MAX_BYTES - instructionsBytes(cleanInstructions(instructions))
 
   const summary = (): string => {
     const set = picked.flatMap(({ b, pick }) => {
@@ -193,9 +180,8 @@ export function SessionDefaultsDialog({
           return pick ? [[b, pick]] : []
         })
       ),
-      ...(rules.trim() && { rules: rules.trim() }),
       instructions,
-      instructionsOpened: saved.instructions,
+      instructionsOpened: savedInstructions,
       ...(leavesOut && { leavesOutEveryWorkspace: true })
     }
     setChanged(null)
@@ -204,8 +190,8 @@ export function SessionDefaultsDialog({
     setError(r.error ?? 'Koloft could not save these.')
     const { inUse } = r
     if (inUse === undefined) return
-    setChanged({ before: saved.instructions, after: inUse })
-    setSaved((s) => ({ ...s, instructions: inUse }))
+    setChanged({ before: savedInstructions, after: inUse })
+    setSavedInstructions(inUse)
   }
 
   return (
@@ -262,24 +248,6 @@ export function SessionDefaultsDialog({
                 effortHint={effortHint(shown, koloftPicks[shown])}
               />
 
-              <span className="flabel">When an agent starts one</span>
-              <div className="fcol">
-                <div className={inputCls('rules')}>
-                  <textarea
-                    className="cb-field task"
-                    aria-label="How agents pick"
-                    rows={6}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder={RULES_PLACEHOLDER}
-                    value={rules}
-                    onChange={(e) => setRules(e.target.value)}
-                    {...focusProps('rules')}
-                  />
-                </div>
-                <p className="field-hint">{RULES_HINT}</p>
-              </div>
-
               <span className="flabel">Instructions for every workspace</span>
               <div className="fcol">
                 <div className="chips">
@@ -335,7 +303,7 @@ export function SessionDefaultsDialog({
           </button>
           <button
             className="btn-primary"
-            disabled={!familyEfforts || !!badModel || tooLong}
+            disabled={!familyEfforts || !!badModel || left < 0}
             onClick={() => void save()}
           >
             Save

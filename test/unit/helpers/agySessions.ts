@@ -72,7 +72,6 @@ export let created: {
 }[]
 export const fake = { letTheTrajectoryGo: (): void => {} } as {
   agentTools: boolean
-  projectRules: string | undefined
   browserEndpoint: string
   picked: AgyHomePick | undefined
   apiKey: string | undefined
@@ -292,7 +291,6 @@ export function useAgySessions(): void {
     })
     created = []
     fake.agentTools = false
-    fake.projectRules = undefined
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
@@ -383,7 +381,6 @@ export function useAgySessions(): void {
       skipPermissions: () => fake.skipPermissions,
       assistOf: () => fake.assist,
       agent: { enabled: () => fake.agentTools, answer: vi.fn() },
-      projectRules: async () => fake.projectRules,
       gitAccounts: { configEnv: (env) => env, ghWrapper: path.join(tools, 'gh') },
       remote: {
         machine: () =>

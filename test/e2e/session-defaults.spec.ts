@@ -34,13 +34,10 @@ import {
   addRemoteWorkspace,
   killFakeRemote,
   launchWithRemote,
-  machineAgyCalls,
-  machineHome
+  machineAgyCalls
 } from './helpers/remote'
 
 test.afterEach(({ env }) => killFakeRemote(env))
-
-const RULES = 'Docs and copy: sonnet, low.\nAny code change: "opus", high — not $HOME or `whoami`.'
 
 interface Pick {
   agent: AgentName
@@ -64,7 +61,7 @@ async function openDefaults(page: Page, wsName: string): Promise<Locator> {
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
   await page.locator('.menu .mi', { hasText: 'Session defaults…' }).click()
   const dlg = defaultsDialog(page)
-  await expect(dlg.getByRole('textbox', { name: 'How agents pick' })).toBeVisible({
+  await expect(dlg.getByRole('textbox', { name: 'Instructions' })).toBeVisible({
     timeout: 30_000
   })
   return dlg
@@ -72,10 +69,6 @@ async function openDefaults(page: Page, wsName: string): Promise<Locator> {
 
 async function setDefaults(page: Page, wsName: string): Promise<void> {
   const dlg = await openDefaults(page, wsName)
-  await expect(dlg.getByRole('textbox', { name: 'How agents pick' })).toHaveAttribute(
-    'placeholder',
-    /Claude: very simple: --model sonnet --effort low; .* very hard: --model opus --effort max/
-  )
   for (const pick of OWN_PICKS) {
     await dlg.locator('.chip', { hasText: exact(pick.agent) }).click()
     if (pick.model) await dlg.locator('.chip', { hasText: exact(pick.model) }).click()
@@ -84,7 +77,6 @@ async function setDefaults(page: Page, wsName: string): Promise<void> {
   await expect(dlg.locator('.field-hint').first()).toHaveText(
     'Set now: Claude · Opus · High; Codex · Sol · High; Antigravity · Carbon · High.'
   )
-  await dlg.getByRole('textbox', { name: 'How agents pick' }).fill(RULES)
   await dlg.locator('.btn-primary', { hasText: 'Save' }).click()
   await expect(dlg).toHaveCount(0)
 }
@@ -92,12 +84,6 @@ async function setDefaults(page: Page, wsName: string): Promise<void> {
 function flagAfter(argv: string[], flag: string): string | undefined {
   const i = argv.indexOf(flag)
   return i < 0 ? undefined : argv[i + 1]
-}
-
-function promptOf(call: ClaudeCall, home = ''): string {
-  const file = flagAfter(call.argv, '--append-system-prompt-file') ?? ''
-  const onDisk = home ? file.replace(/^\$HOME|^~/, home) : file
-  return fs.existsSync(onDisk) ? fs.readFileSync(onDisk, 'utf8') : ''
 }
 
 async function newClaudeCall(env: E2EEnv, before: number): Promise<ClaudeCall> {
@@ -126,8 +112,8 @@ function installAll(env: E2EEnv): void {
   trustInAgy(env, env.workspaces.a)
 }
 
-test.describe("a workspace's session defaults: the model and thinking its own sessions start on, and the rules its agents pick by", () => {
-  test('set in the dialog, they reach Claude from the + button, Codex from ⌘N, and Antigravity from ⌘P — Carbon on Neon with a note — while a resume and a session an agent starts keep their own, and the rules reach the prompt, koloft help and a refusal', async ({
+test.describe("a workspace's session defaults: the model and thinking its own sessions start on", () => {
+  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, and Antigravity from ⌘P — Carbon on Neon with a note — while a resume and a session an agent starts keep their own', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -140,7 +126,8 @@ test.describe("a workspace's session defaults: the model and thinking its own se
 
       const again = await openDefaults(page, 'ws-a')
       await expect(again.locator('.chip.on', { hasText: exact('Opus') })).toHaveCount(1)
-      await expect(again.getByRole('textbox', { name: 'How agents pick' })).toHaveValue(RULES)
+      await expect(again.getByRole('textbox', { name: 'How agents pick' })).toHaveCount(0)
+      await expect(again.getByText('When an agent starts one')).toHaveCount(0)
       await again.locator('.mini', { hasText: 'Cancel' }).click()
       await expect(again).toHaveCount(0)
 
@@ -148,8 +135,6 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       const claude = await newClaudeCall(env, 0)
       expect(flagAfter(claude.argv, '--model')).toBe('opus')
       expect(flagAfter(claude.argv, '--effort')).toBe('high')
-      expect(promptOf(claude)).toContain(`    Docs and copy: sonnet, low.\n    Any code change:`)
-      expect(promptOf(claude)).toContain(RULES.split('\n')[1])
 
       await openPicker(app, page)
       await chooseBackend(page, 'Codex')
@@ -171,18 +156,11 @@ test.describe("a workspace's session defaults: the model and thinking its own se
         .filter({ has: page.getByRole('img', { name: 'Claude', exact: true }) })
         .first()
       const claudeTab = await tabOf(claudeRow)
-      const help = await shInTab(page, env, claudeTab, 'koloft help')
-      expect(help).toContain('        Docs and copy: sonnet, low.')
-      const refused = await shInTab(page, env, claudeTab, 'koloft session new -- go')
-      expect(refused).toContain("this project's own rules")
-      expect(refused).toContain('Any code change: "opus", high — not $HOME or `whoami`.')
-
       const before = readCalls(env).length
       await shInTab(page, env, claudeTab, 'koloft session new --model sonnet --effort low -- go')
       const kid = await newClaudeCall(env, before)
       expect(flagAfter(kid.argv, '--model')).toBe('sonnet')
       expect(flagAfter(kid.argv, '--effort')).toBe('low')
-      expect(promptOf(kid)).toContain('Docs and copy: sonnet, low.')
 
       await page.evaluate((tab) => window.api.terminal.kill(tab), claudeTab)
       await expect.poll(() => processAlive(claude.pid), { timeout: 30_000 }).toBe(false)
@@ -198,7 +176,6 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       const resumed = readAllCalls(env).find((c) => c.argv.includes('--resume'))!
       expect(resumed.argv).not.toContain('--model')
       expect(resumed.argv).not.toContain('--effort')
-      expect(promptOf(resumed)).toContain('Docs and copy: sonnet, low.')
     } finally {
       await quitAndClose(app)
     }
@@ -245,7 +222,7 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     }
   })
 
-  test('what ⌘P hands to the butler about a workspace carries that workspace’s rules, and the helper itself starts as the butler starts it', async ({
+  test('a helper ⌘P hands the owner’s words about a workspace to starts as the butler starts it, not on that workspace’s model and thinking', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -265,18 +242,13 @@ test.describe("a workspace's session defaults: the model and thinking its own se
         readAllCalls(env).find((c) => firstMessage(c).includes('ask ws-a about the release'))
       await expect.poll(helperCall, { timeout: 60_000 }).toBeTruthy()
       const helper = helperCall()!
-      const handed = firstMessage(helper)
-      expect(handed).toMatch(
-        /The owner wrote rules for the model and effort of a session started in the workspace \S*ws-a/
-      )
-      expect(handed).toContain('Any code change: "opus", high — not $HOME or `whoami`.')
       expect(helper.argv).not.toContain('--model')
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('on a remote workspace each of the three agents starts on what was set there, and remote Claude gets the rules in a prompt file of its tab on the machine', async ({
+  test('on a remote workspace each of the three agents starts on what was set there', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -293,10 +265,6 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       const claude = await newClaudeCall(env, 0)
       expect(flagAfter(claude.argv, '--model')).toBe('opus')
       expect(flagAfter(claude.argv, '--effort')).toBe('high')
-      expect(flagAfter(claude.argv, '--append-system-prompt-file')).toMatch(/\.prompt\.\d+\.md$/)
-      expect(promptOf(claude, machineHome(env))).toContain(
-        'Any code change: "opus", high — not $HOME or `whoami`.'
-      )
 
       for (const [i, agent] of OTHER_AGENTS_ON_THE_MACHINE.entries()) {
         await newSessionInWith(page, REMOTE_WS_NAME, agent.label)

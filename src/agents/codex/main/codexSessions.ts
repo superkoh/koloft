@@ -989,7 +989,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     ctx: StartContext,
     { picked, binary, processEnv }: CodexLaunch
   ): Promise<CodexRun> {
-    const { opts, cwd, resource, freshWorktree, workspace, rules } = ctx
+    const { opts, cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
     const machine = parseRemoteKey(cwd)?.host
     const trustedOnMachine: string[] = []
@@ -1052,8 +1052,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       : this.startOpenShim(
           process.env.ZDOTDIR,
           (target) => observe({ type: 'open', target }),
-          agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
-          rules
+          agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
         )
     const env = openShim
       ? {
@@ -1079,7 +1078,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         : undefined
     )
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     )
@@ -1342,8 +1341,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private startOpenShim(
     userZdotdir: string | undefined,
     open: (target: string) => void,
-    agent?: (dir: string, name: string, raw: unknown) => void,
-    rules?: string
+    agent?: (dir: string, name: string, raw: unknown) => void
   ): { shimDir: string; zdotDir: string; release(): void } {
     const { shim, release } = this.deps.startToolShim(
       {
@@ -1357,8 +1355,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
         userZdotdir,
         open,
-        agent,
-        rules
+        agent
       }
     )
     return { shimDir: shim.shimDir, zdotDir: shim.zdotDir, release }
