@@ -22,7 +22,7 @@ import {
   REMOTE_WS_NAME
 } from './helpers/remote'
 import { runGit } from './helpers/gitFixture'
-import { startEchoServer } from './helpers/fixtureServer'
+import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 
 test.setTimeout(240_000)
@@ -215,6 +215,104 @@ async function shownAtTheMacThenAsked(
   await onePictureThenTheCard(fake, room)
 }
 
+const PAGE_HOST_THAT_IS_NOT_THE_MAC = 'remote-page.test'
+
+const ASKS_ON_ITS_OWN = undefined
+const RUNS_A_COMMAND_OUTSIDE_A_TURN = undefined
+
+const IN_THE_ROOM: Record<
+  BackendId,
+  {
+    asks: string | typeof ASKS_ON_ITS_OWN
+    answered: string
+    repliesWith: string
+    openTurnSays: string | typeof RUNS_A_COMMAND_OUTSIDE_A_TURN
+  }
+> = {
+  claude: {
+    asks: '/ask Ship it?|Yes|No',
+    answered: 'Picked: Yes',
+    repliesWith: 'Peer said:',
+    openTurnSays: RUNS_A_COMMAND_OUTSIDE_A_TURN
+  },
+  codex: {
+    asks: 'ask me',
+    answered: 'Codex fixture answered: [Discord] ask me',
+    repliesWith: 'Codex fixture answered: [Discord]',
+    openTurnSays: 'Codex fixture answered: /koloft open'
+  },
+  agy: {
+    asks: ASKS_ON_ITS_OWN,
+    answered: 'Picked: Yes',
+    repliesWith: 'Answer to: [Discord]',
+    openTurnSays: RUNS_A_COMMAND_OUTSIDE_A_TURN
+  }
+}
+
+async function slowPicturesBeforeTheCardAndTheWords(
+  env: E2EEnv,
+  backend: BackendId,
+  workspace: string,
+  agentHome: string,
+  beforeTheSession?: (page: Page) => Promise<unknown>
+): Promise<void> {
+  const { asks, answered, repliesWith, openTurnSays } = IN_THE_ROOM[backend]
+  seedButler(env)
+  env.extraArgs.push(hostResolverSwitch([PAGE_HOST_THAT_IS_NOT_THE_MAC]))
+  const site = await startEchoServer()
+  const slowPage = site
+    .url(`/slow?ms=${PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS}`)
+    .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
+  const fake = await startFakeDiscord(env)
+  const { app, page } = await connected(env, fake)
+  try {
+    await beforeTheSession?.(page)
+    const { room, session } = await roomOfANewSession(page, fake, workspace, backend)
+    const said = (): Promise<string> => terminalText(page, session.tabId)
+    fs.writeFileSync(path.join(agentHome, `fake-${backend}-open-before-ask`), slowPage)
+    if (asks === ASKS_ON_ITS_OWN)
+      fs.writeFileSync(path.join(agentHome, `fake-${backend}-ask-later`), '')
+    else fake.say(OWNER, asks, { channelId: room.id })
+    await expect
+      .poll(async () => unwrapped(await said()), { timeout: STARTS_AND_ANSWERS_MS })
+      .toContain(unwrapped("Koloft is still sending a copy to this session's room"))
+    await onePictureThenTheCard(fake, room)
+
+    const inRoom = (): FakePost[] => fake.posted.filter((p) => p.channelId === room.id)
+    const card = inRoom().find((p) => /is waiting for you/.test(p.content))!
+    fake.press(OWNER, card.buttons![0], room.id)
+    await expect
+      .poll(() => inRoom().some((p) => p.content.includes(answered)), {
+        timeout: STARTS_AND_ANSWERS_MS
+      })
+      .toBe(true)
+    fake.say(OWNER, `/koloft open '${slowPage}'`, { channelId: room.id })
+    const stillSending = unwrapped("Koloft is still sending a copy to this session's room")
+    await expect
+      .poll(async () => unwrapped(await said()).split(stillSending).length - 1, {
+        timeout: STARTS_AND_ANSWERS_MS
+      })
+      .toBe(2)
+    fake.say(OWNER, 'see the picture above', { channelId: room.id })
+    const wordsAt = (): number =>
+      inRoom().findIndex(
+        (p) => p.content.startsWith(repliesWith) && p.content.includes('see the picture above')
+      )
+    await expect.poll(wordsAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
+    const uploads = inRoom().filter((p) => p.files.length)
+    expect(uploads).toHaveLength(2)
+    expect(inRoom().indexOf(uploads[1])).toBeLessThan(wordsAt())
+    if (openTurnSays !== RUNS_A_COMMAND_OUTSIDE_A_TURN)
+      expect(inRoom().indexOf(uploads[1])).toBeLessThan(
+        inRoom().findIndex((p) => p.content.startsWith(openTurnSays))
+      )
+  } finally {
+    await quitAndClose(app)
+    await fake.close()
+    await site.close()
+  }
+}
+
 function fixtureFiles(dir: string): void {
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(
@@ -306,60 +404,33 @@ test.describe('Discord rooms: what a session shows the owner at the Mac also rea
       )
     })
 
-  test('a page whose picture takes longer than koloft open waits, shown in the turn that asks the owner away, reaches its room before the question card; shown while no question is open, it reaches the room before the words of a turn that ends while it is still sending', async ({
-    env
-  }) => {
-    seedButler(env)
-    const site = await startEchoServer()
-    const fake = await startFakeDiscord(env)
-    const { app, page } = await connected(env, fake)
-    try {
-      const { room, session } = await roomOfANewSession(page, fake, 'ws-a')
-      const said = (): Promise<string> => terminalText(page, session.tabId)
-      fs.writeFileSync(
-        path.join(env.home, 'fake-claude-open-before-ask'),
-        site.url(`/slow?ms=${PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS}`)
-      )
-      fake.say(OWNER, '/ask Ship it?|Yes|No', { channelId: room.id })
-      await expect
-        .poll(async () => unwrapped(await said()), { timeout: STARTS_AND_ANSWERS_MS })
-        .toContain(unwrapped("Koloft is still sending a copy to this session's room"))
-      await onePictureThenTheCard(fake, room)
+  for (const { backend, install } of LOCAL)
+    test(`a page whose picture takes longer than koloft open waits, shown by a local ${backend} session in the turn that asks the owner away, reaches its room before the question card; shown while no question is open, it reaches the room before the words of a turn that ends while it is still sending`, async ({
+      env
+    }) => {
+      install(env)
+      await slowPicturesBeforeTheCardAndTheWords(env, backend, 'ws-a', env.home)
+    })
 
-      const inRoom = (): FakePost[] => fake.posted.filter((p) => p.channelId === room.id)
-      const card = inRoom().find((p) => /is waiting for you/.test(p.content))!
-      fake.press(OWNER, card.buttons![0], room.id)
-      await expect
-        .poll(() => inRoom().some((p) => p.content.includes('Picked: Yes')), {
-          timeout: STARTS_AND_ANSWERS_MS
-        })
-        .toBe(true)
-      fake.say(
-        OWNER,
-        `/koloft open ${site.url(`/slow?ms=${PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS}`)}`,
-        { channelId: room.id }
-      )
-      const stillSending = unwrapped("Koloft is still sending a copy to this session's room")
-      await expect
-        .poll(async () => unwrapped(await said()).split(stillSending).length - 1, {
-          timeout: STARTS_AND_ANSWERS_MS
-        })
-        .toBe(2)
-      fake.say(OWNER, 'see the picture above', { channelId: room.id })
-      const wordsAt = (): number =>
-        inRoom().findIndex(
-          (p) => p.content.startsWith('Peer said:') && p.content.includes('see the picture above')
+  for (const { backend, install } of REMOTE)
+    test(`a page whose picture takes longer than koloft open waits, shown by a ${backend} session on another machine in the turn that asks the owner away, reaches its room before the question card; shown while no question is open, it reaches the room before the words of a turn that ends while it is still sending`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installFakeRemote(env)
+      install(env)
+      try {
+        await slowPicturesBeforeTheCardAndTheWords(
+          env,
+          backend,
+          REMOTE_WS_NAME,
+          machineHome(env),
+          (page) => addRemoteWorkspace(page, env)
         )
-      await expect.poll(wordsAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
-      const uploads = inRoom().filter((p) => p.files.length)
-      expect(uploads).toHaveLength(2)
-      expect(inRoom().indexOf(uploads[1])).toBeLessThan(wordsAt())
-    } finally {
-      await quitAndClose(app)
-      await fake.close()
-      await site.close()
-    }
-  })
+      } finally {
+        killFakeRemote(env)
+      }
+    })
 
   for (const { backend, install, tuiOnTheMac } of REMOTE)
     test(`a picture a ${backend} session on another machine shows while the owner is at the Mac, in the turn that asks them, reaches its room once, just before the question card that goes out after the owner left`, async ({
