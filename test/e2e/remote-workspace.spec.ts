@@ -112,7 +112,8 @@ import {
   shownPaths,
   wbActiveTab,
   filesHalf,
-  showCategory
+  showCategory,
+  shownCategory
 } from './helpers/workbench'
 
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
@@ -1270,7 +1271,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-25: a page on the machine opens as a web page in a web tab, with the stylesheet and picture next to it, from a Browse row and from a markdown link', async ({
+  test('E-RW-25: a page on the machine opens as a web page in a web tab, with the stylesheet and picture next to it, from a Browse row and from a markdown link, whose Back to source returns to Browse and to that markdown file', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1319,12 +1320,25 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         .click({ timeout: 30_000 })
       await expect(wbActiveTab(page)).toContainText('from a link', { timeout: 30_000 })
       await shownWhole('linked.html')
+
+      await showBrowse(page)
+      await browseRow(page, `${remoteKey(env)}/style.css`).click()
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('style.css', {
+        timeout: 30_000
+      })
+      await showCategory(page, 'web')
+      await expect(wbActiveTab(page)).toContainText('from a link', { timeout: 30_000 })
+      await page.locator('.wb-panel .wb-backlink button').click({ timeout: 30_000 })
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('files')
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('doc.md', {
+        timeout: 30_000
+      })
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('E-RW-57: a picture on the machine shows in the Workbench — inside a markdown file there, opened on its own, and zoomed — read from the machine over ssh', async ({
+  test('E-RW-57: a picture on the machine shows in the Workbench — inside a markdown file there, opened on its own, and zoomed until another file opens in the reading area — read from the machine over ssh', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1352,7 +1366,15 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const own = artifactBody(page).locator('.img-wrap img')
       await shown(own)
       await own.click()
-      await shown(page.locator('.wb-zoom img'))
+      const zoomed = page.locator('.wb-panel .wb-zoom')
+      await shown(zoomed.locator('img'))
+
+      await browseRow(page, `${remoteKey(env)}/doc.md`).click()
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('doc.md', {
+        timeout: 30_000
+      })
+      await shown(artifactBody(page).locator('.md-body img'))
+      await expect(zoomed).toHaveCount(0)
 
       expect(sshCommands(env, 'end').some((c) => c.includes(pic))).toBe(true)
     } finally {
