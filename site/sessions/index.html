@@ -165,34 +165,33 @@
             short name with no version, such as <code>Sol</code> or <code>Hydrogen</code>. You
             cannot type a name of your own. A session starts on the newest version of the name you
             picked, and the thinking levels shown are the ones that model takes. A model you saved
-            before that no account lists stays as one more chip. When Koloft cannot read any list,
-            you see only <code>Default</code> and what you saved, with a grey line that says why,
-            such as
+            before that no account lists stays in the list as one more choice. When Koloft cannot
+            read any list, you see only <code>Default</code> and what you saved, with a grey line
+            that says why, such as
             <code>No Codex account is on and signed in — Settings ▸ Accounts.</code>
           </li>
           <li>
-            For Codex and Antigravity, Koloft checks the model you picked against the models of all
-            your accounts of that agent that are on and signed in. When none of them has it and it
-            is one of the models Koloft knows (Codex's Sol, Astra and Luna; Antigravity's Carbon,
-            Neon and Hydrogen), the session starts on the next model down (or on the agent's own
-            model), at the highest thinking level that model takes up to the one you picked (or with
-            none), and a short note says so, such as
+            For Codex and Antigravity, Koloft checks the model you picked against those same lists.
+            When none of them has it and it is one of the models Koloft knows (Codex's Sol, Astra
+            and Luna; Antigravity's Carbon, Neon and Hydrogen), the session starts on the next model
+            down (or on the agent's own model), at the highest thinking level that model takes up to
+            the one you picked (or with none), and a short note says so, such as
             <code>This account has no carbon model, so it runs on gemini-4-neon.</code> Any other
             model that none of them has, except the older Antigravity models below, is passed to the
             agent as it is, with no note. An Antigravity session set to Carbon or Neon also starts
-            on another model when Koloft cannot read which models your accounts have. A saved older
-            Antigravity model (<code>gemini-4-argon</code>, <code>gemini-3.8-flash</code> or
+            on another model when Koloft cannot read their lists. A saved older Antigravity model
+            (<code>gemini-4-argon</code>, <code>gemini-3.8-flash</code> or
             <code>gemini-3.1-pro</code>) that none of your accounts has any more runs on the newest
             Hydrogen model they have (today <code>gemini-4-hydrogen</code>), and when Koloft cannot
             read their lists, on <code>gemini-4-hydrogen</code>. A short note says so.
           </li>
           <li id="default-model">
-            Settings ▸ Sessions ▸ <code>Default model</code> has one row for each agent that is on.
-            A session starts on it unless its folder's <code>Session defaults…</code>, a scheduled
-            job or you name another; the model and the thinking are each looked up on their own.
-            Each row's button shows the pick, such as <code>Opus · High</code>, or
+            Settings ▸ Sessions ▸ Default model has one row for each agent that is on. A session
+            starts on it unless its folder's <code>Session defaults…</code>, a scheduled job or you
+            name another; the model and the thinking are each looked up on their own. Each row's
+            button shows the pick, such as <code>Opus · High</code>, or
             <code>Claude's own</code> when nothing is set; click it for the same model and thinking
-            chips. It counts for the + button, <kbd>⌘N</kbd>, a session <kbd>⌘P</kbd> starts in a
+            choices. It counts for the + button, <kbd>⌘N</kbd>, a session <kbd>⌘P</kbd> starts in a
             folder, scheduled jobs and <a href="../accounts/#assist">your butler</a> left on
             <code>Default</code>, on your Mac and in a remote folder, but not for a resume, a
             restart, a helper of your butler that <kbd>⌘P</kbd> hands your words to, or a session an
@@ -530,7 +529,8 @@
           </li>
           <li id="what-next-switch">
             To turn this off, click the button with a question bubble at the bottom of the sidebar,
-            just left of Keep Mac awake. It is on, and lit, until you click it; its tip says
+            just left of <code>Keep Mac awake</code>. It is on, and lit, until you click it; its tip
+            says
             <code
               >Sessions ask you what’s next after each turn — click to stop (open sessions stop
               fully once restarted)</code
