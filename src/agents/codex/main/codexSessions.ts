@@ -3,11 +3,12 @@ import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
-import type {
-  BackendSessionInfo,
-  BackendSessionRow,
-  CreateTabOptions,
-  LaunchPermission
+import {
+  isPlaceholderSessionTitle,
+  type BackendSessionInfo,
+  type BackendSessionRow,
+  type CreateTabOptions,
+  type LaunchPermission
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -771,7 +772,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   async relistMachine(machine: string, onlyIfReadBefore = false): Promise<boolean> {
-    if (onlyIfReadBefore && !this.machineHistory.has(machine)) return true
+    if (
+      onlyIfReadBefore &&
+      !this.machineHistory.has(machine) &&
+      !this.hasAnUnnamedSessionOn(machine)
+    )
+      return true
     await this.machineHistory.get(machine)?.reading?.catch(() => undefined)
     if (this.shuttingDown) return true
     return this.refreshMachineHistory(machine, true).then(
@@ -782,6 +788,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return true
       }
     )
+  }
+
+  private hasAnUnnamedSessionOn(machine: string): boolean {
+    return this.store
+      .listMembers()
+      .some((m) => hostOfKey(m.key) === machine && isPlaceholderSessionTitle(m.title))
   }
 
   private async readMachineHistory(machine: string): Promise<void> {
