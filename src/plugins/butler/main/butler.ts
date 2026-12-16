@@ -124,7 +124,7 @@ export class Butler {
   private waitingForWords: string | undefined
   private launchedWith: PromptState | undefined
   private noticeOnItsWay = false
-  private tellAgainOnceItLands = false
+  private heldTellFor: string | undefined
 
   constructor(private d: ButlerDeps) {
     this.session = d.loadSession()
@@ -320,7 +320,7 @@ export class Butler {
   // CC§23 CODEX§17 AGY§8
   private tellWhatChanged(key: string): void {
     if (this.noticeOnItsWay) {
-      this.tellAgainOnceItLands = true
+      this.heldTellFor = key
       return
     }
     const seen = this.session.pluginsSeen?.key === key ? this.session.pluginsSeen : undefined
@@ -368,9 +368,10 @@ export class Butler {
       })
       .finally(() => {
         this.noticeOnItsWay = false
-        if (!this.tellAgainOnceItLands) return
-        this.tellAgainOnceItLands = false
-        this.whatItKnowsMayHaveChanged()
+        const held = this.heldTellFor
+        this.heldTellFor = undefined
+        if (held !== undefined && held === this.session.lastSessionKey && this.liveTab())
+          this.tellWhatChanged(held)
       })
   }
 
