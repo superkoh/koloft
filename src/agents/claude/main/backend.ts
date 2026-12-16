@@ -754,6 +754,10 @@ export class ClaudeBackend implements SessionBackend {
         this.d.machines.pokeNow(machine)
         return !!problem
       })
+      .catch((error) => {
+        this.d.error(String(error))
+        return true
+      })
   }
 
   sessionIdOf(tabId: string): string | undefined {
