@@ -313,7 +313,7 @@ describe('where a workspace’s session defaults are kept', () => {
   })
 
   it('still finds what was set for a folder once it gets a GitHub repository with none of its own, and keeps it under the repository from the next save on', async () => {
-    const forFolder: SessionDefaults = { picks: {}, rules: 'Use sonnet.' }
+    const forFolder: SessionDefaults = { picks: { claude: { model: 'sonnet' } } }
     const forRepo: SessionDefaults = { picks: { claude: { model: 'opus' } } }
     const keeperOf = (before: Record<string, SessionDefaults>) => {
       let saved = before
@@ -333,8 +333,11 @@ describe('where a workspace’s session defaults are kept', () => {
     const moved = keeperOf({ '/work/app': forFolder })
     expect(await moved.store.of('/work/app/.claude/worktrees/fix')).toEqual(forFolder)
     expect(await moved.store.read('/work/app')).toEqual(forFolder)
-    await moved.store.write('/work/app', (was) => was && { ...was, rules: 'Use opus.' })
-    expect(moved.saved()).toEqual({ 'octo/app': { picks: {}, rules: 'Use opus.' } })
+    await moved.store.write(
+      '/work/app',
+      (was) => was && { ...was, picks: { claude: { model: 'opus' } } }
+    )
+    expect(moved.saved()).toEqual({ 'octo/app': { picks: { claude: { model: 'opus' } } } })
     await moved.store.write('/work/app', () => undefined)
     expect(moved.saved()).toEqual({})
 

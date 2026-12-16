@@ -14,10 +14,8 @@ import {
 } from '../../../../src/plugins/sessions/main/instructionAsks'
 import { everyWorkspaceBlock, workspaceBlock } from '../../../../src/plugins/sessions/api'
 import { butlersBlock } from '../../../../src/plugins/butler/api'
-import {
-  WORKSPACE_TEXT_MAX_BYTES,
-  roomForInstructions
-} from '../../../../src/plugins/sessions/shared/workspaceInstructions'
+import { WORKSPACE_TEXT_MAX_BYTES } from '../../../../src/plugins/sessions/shared/workspaceInstructions'
+import { sanitizeLoadedSettings } from '../../../../src/shared/settingsOps'
 import type { InstructionAskView } from '../../../../src/plugins/sessions/shared/instructionAsks'
 import type { ButlerSetting } from '../../../../src/plugins/butler/shared/types'
 
@@ -146,27 +144,21 @@ describe('koloft instructions asks the owner before anything changes', () => {
     )
     await expect(
       w.run('tab-a', ['set', '--', 'a'.repeat(WORKSPACE_TEXT_MAX_BYTES + 1)])
-    ).rejects.toThrow('The rules and instructions together are 1 over the limit.')
+    ).rejects.toThrow('The instructions are 1 over the limit.')
     expect(w.asked).toEqual([])
   })
 
-  it("counts the workspace's rules for picking a model toward the limit, so text that fits alone is refused beside them", async () => {
+  it('in a workspace whose settings an older Koloft saved with rules for picking a model, a session may set instructions as long as the whole limit', async () => {
     const w = world()
-    const rules = 'Docs: sonnet.'
-    w.defaults.set(WS_A, { ...w.defaults.get(WS_A)!, rules })
-    const fitsAlone = 'a'.repeat(roomForInstructions(rules) + 3)
-    await expect(w.run('tab-a', ['set', '--', fitsAlone])).rejects.toThrow(
-      'The rules and instructions together are 3 over the limit.'
-    )
-    expect(w.asked).toEqual([])
-  })
-
-  it('beside rules already over the limit, a session may still clear the instructions, but not make them longer', async () => {
-    const w = world()
-    w.defaults.set(WS_A, { ...w.defaults.get(WS_A)!, rules: 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES) })
-    await expect(w.run('tab-a', ['add', '--', 'More.'])).rejects.toThrow('over the limit')
-    expect((await w.run('tab-a', ['set', '--'])).exit).toBe(0)
-    expect(textInUse(w.defaults.get(WS_A)?.instructions)).toBe('')
+    const loaded = sanitizeLoadedSettings({
+      sessionDefaults: {
+        [WS_A]: { ...w.defaults.get(WS_A)!, rules: 'r'.repeat(WORKSPACE_TEXT_MAX_BYTES) }
+      }
+    }).sessionDefaults![WS_A]
+    w.defaults.set(WS_A, loaded)
+    const wholeLimit = 'a'.repeat(WORKSPACE_TEXT_MAX_BYTES)
+    expect((await w.run('tab-a', ['set', '--', wholeLimit])).exit).toBe(0)
+    expect(textInUse(w.defaults.get(WS_A)?.instructions)).toBe(wholeLimit)
   })
 
   it("a session cannot read or change another workspace's instructions", async () => {

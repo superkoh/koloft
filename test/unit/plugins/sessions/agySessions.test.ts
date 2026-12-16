@@ -368,16 +368,13 @@ describe('AgySessions launch', () => {
     expect(after).toContain(trusted)
   })
 
-  it("hands agy Koloft's instructions, with its workspace's own rules for picking a model, when a conversation starts only when agent tools are on", async () => {
+  it("hands agy Koloft's instructions when a conversation starts only when agent tools are on", async () => {
     fake.agentTools = true
-    fake.projectRules = 'Code: high.'
     const on = await launch()
-    fake.projectRules = undefined
     fake.agentTools = false
     const off = await launch()
     const told = JSON.parse(hook(on.id, 'SessionStart'))
     expect(told.injectSteps[0].systemMessage.systemMessage).toContain('koloft help')
-    expect(told.injectSteps[0].systemMessage.systemMessage).toContain('    Code: high.')
     expect(hook(off.id, 'SessionStart')).toBe('')
   })
 
