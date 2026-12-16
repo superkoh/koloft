@@ -447,8 +447,8 @@ export class DiscordLink {
   }
 
   // PLATFORM§39
-  postWithoutPush(channelId: string, content: string): Promise<unknown> {
-    return this.postMessage(channelId, {
+  async postWithoutPush(channelId: string, content: string): Promise<unknown> {
+    return this.api().request('POST', `/channels/${channelId}/messages`, {
       content,
       allowed_mentions: NO_MENTIONS,
       flags: NO_PUSH
