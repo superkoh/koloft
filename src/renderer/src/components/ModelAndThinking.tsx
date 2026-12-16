@@ -1,7 +1,7 @@
 import { useState, type JSX } from 'react'
 import { CRON_EFFORTS, type BackendId, type CronEffort, type OwnPick } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import { modelLabel, pickedModelLabel, pickedModelName } from '@shared/modelNames'
+import { modelLabel, pickedModelLabel, pickedModelName, withoutItsEffort } from '@shared/modelNames'
 import type { PickerModels } from '../useModelChoices'
 
 const EFFORT_LABEL: Record<CronEffort, string> = {
@@ -52,7 +52,7 @@ export function modelNoAccountHas(
   unsetModelRuns?: string
 ): string | undefined {
   const runs = model || unsetModelRuns
-  const short = runs && pickedModelName(choices.backend, runs)
+  const short = runs && pickedModelName(choices.backend, withoutItsEffort(runs))
   return short && choices.everyAccountListed && !choices.models.some((m) => m.id === short)
     ? short
     : undefined

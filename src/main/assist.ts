@@ -117,8 +117,10 @@ export function koloftAssist(deps: AssistDeps): Assist {
       if (!shot) continue
       if (oneShotsEnded()) return null
       const launch = assistLaunchOn(job.row, backend, picks)
+      const askedForTheModelAt = Date.now()
       const runs = await deps.modelFor(job.row, backend, launch)
       if (!runs) return null
+      const modelWaitMs = Date.now() - askedForTheModelAt
       const target = await deps
         .target(backend, runs.pick.model, runs.onAccounts)
         .catch((err: unknown) => {
@@ -132,7 +134,7 @@ export function koloftAssist(deps: AssistDeps): Assist {
       if (!target) continue
       const late = agentManifest(backend).flags.aOneShotRunSometimesAnswersLate
       const limitMs = late ? ASSIST_ANSWERS_WITHIN_MS : ASSIST_TIMEOUT_MS
-      const started = Date.now()
+      const started = Date.now() - modelWaitMs
       const spentMs = (): number => Date.now() - started
       const safe = EVERY_ACCOUNT_TAKES[backend]
       const said: WhatItSaid = { modelRefused: false, modelAtCapacity: false }
