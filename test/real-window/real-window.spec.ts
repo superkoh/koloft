@@ -34,7 +34,10 @@ import { startEchoServer } from '../e2e/helpers/fixtureServer'
 import {
   ABC_LAYOUT,
   COMMAND_FLAG,
+  KEY_DELETE,
+  KEY_ESCAPE,
   KEY_K,
+  KEY_N,
   KEY_O,
   KEY_P,
   KEY_RETURN,
@@ -199,6 +202,23 @@ async function goToBackground(app: ElectronApplication): Promise<void> {
 async function comeBackThroughTheDock(app: ElectronApplication): Promise<void> {
   realClick(dockItemCenter(DOCK_NAME))
   await expect.poll(() => windowFocused(app)).toBe(true)
+}
+
+async function switchToPinyinInTheSessionTerminal(
+  app: ElectronApplication,
+  page: Page
+): Promise<void> {
+  await goToBackground(app)
+  // PLATFORM§52
+  selectInputSource(PINYIN_SIMPLIFIED)
+  await comeBackThroughTheDock(app)
+  await clickIntoTerminal(app, page)
+  const composing = centerTerm(page).locator('.composition-view.active')
+  realKey(KEY_N)
+  await expect(composing).toHaveCount(1)
+  realKey(KEY_ESCAPE)
+  await expect(composing).toHaveCount(0)
+  realKey(KEY_DELETE)
 }
 
 async function endATurnWhileInBackground(
@@ -437,12 +457,8 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
   }, testInfo) => {
     const tabId = await sessionIn(page, 'ws-a')
     try {
-      await goToBackground(app)
-      // PLATFORM§52
-      selectInputSource(PINYIN_SIMPLIFIED)
-      await comeBackThroughTheDock(app)
-      await clickIntoTerminal(app, page)
       await recordTyping(tabId)
+      await switchToPinyinInTheSessionTerminal(app, page)
       typeNihao()
       realKey(KEY_RETURN)
       await expect.poll(async () => (await terminalText(page, tabId)).trimEnd()).toMatch(/> nihao$/)
@@ -469,11 +485,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(server.page('/form', '<body><input id="name"></body>'))
-      await goToBackground(app)
-      // PLATFORM§52
-      selectInputSource(PINYIN_SIMPLIFIED)
-      await comeBackThroughTheDock(app)
-      await clickIntoTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page)
       const before = (await terminalText(page, typing)).trimEnd()
       typeNihao()
       const clicked = driven.click('#name')
@@ -515,10 +527,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await newWebTab(page)
       await typeInAddressBar(page, url)
       const own = await guestByUrl(app, url)
-      await goToBackground(app)
-      // PLATFORM§52
-      selectInputSource(PINYIN_SIMPLIFIED)
-      await comeBackThroughTheDock(app)
+      await switchToPinyinInTheSessionTerminal(app, page)
       for (const [field, agentsField] of [
         [own.locator('#line'), 'name'],
         [own.frameLocator('#framed').locator('input'), 'other']
@@ -570,11 +579,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
             '<script>document.getElementById("boxed").attachShadow({ mode: "open" }).innerHTML = "<input>"</script></body>'
         )
       )
-      await goToBackground(app)
-      // PLATFORM§52
-      selectInputSource(PINYIN_SIMPLIFIED)
-      await comeBackThroughTheDock(app)
-      await clickIntoTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page)
 
       await driven.focus('#name')
       await driven.focus('#go')
@@ -629,10 +634,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
           '<body><input id="name"><button type="button" id="go">go</button></body>'
         )
       )
-      await goToBackground(app)
-      // PLATFORM§52
-      selectInputSource(PINYIN_SIMPLIFIED)
-      await comeBackThroughTheDock(app)
+      await switchToPinyinInTheSessionTerminal(app, page)
       const note = notesArea(page)
       await theNextWordComesOutWholeIn(note, () => clickInto(app, note), driven)
       screenshot(testInfo.outputPath('pinyin-whole-in-note.png'))
@@ -674,10 +676,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await newWebTab(page)
       await typeInAddressBar(page, url)
       const own = await guestByUrl(app, url)
-      await goToBackground(app)
-      // PLATFORM§52
-      selectInputSource(PINYIN_SIMPLIFIED)
-      await comeBackThroughTheDock(app)
+      await switchToPinyinInTheSessionTerminal(app, page)
       for (const field of [
         own.locator('#line'),
         own.locator('#lines'),

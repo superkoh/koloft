@@ -3794,6 +3794,26 @@ server unless a line says so.
   input method and its mode, then `TISSelectInputSource`, makes the system report the
   new source at once, but a window that already has focus keeps typing through the old
   one; it picks the new one up when its app is activated again.
+- **A Pinyin that starts cold lets the first keys through, then types them again.** The
+  source ID reads `com.apple.inputmethod.SCIM.ITABC` as soon as `TISSelectInputSource`
+  returns, but on a fresh clone Pinyin's process (`SCIM.app/…/SCIM_Extension.appex`) is
+  not running; it starts only as the app is activated again. Until the input method
+  answers, keys posted into the focused Electron window arrive as plain keys (the
+  letter's own keyCode, `isComposing` false) and xterm sends them to the pty; a moment
+  later the input method composes the same keys again, so "nihao" came out
+  "nihaonihao". Neither the source ID nor the process being up says it is ready: in one
+  red case `SCIM_Extension` had been up 500 ms before the first key, the first three keys
+  went through plain, and composing began 950 ms after the process started. Plain
+  `pkill` did not stop the process; `pkill -9` did. With the process killed and the
+  guest's disk cache dropped (`sudo purge`) before each case, typing at once was red 6 of
+  6; a probe key followed by a wait until xterm shows a composition, then Esc (taken by
+  the input method: it ends the composition with nothing sent) and Delete (erasing the
+  probe if it had gone through plain) was green 6 of 6, and in all six the probe had
+  gone through plain first. Killing the process without dropping the cache was red 1 of
+  6 and then 0 of 10. In the first Pinyin case of a whole-file run on a fresh clone it was
+  red three times between 03:20 and 03:50 and green on every run from 04:00 on; why the
+  cold start was slow then was not probed. Measured
+  2026-12-16, the tart base image above, Electron 43.9.1.
 - **GitHub's `macos-latest` runner** (measured 2026-10-12, macOS 26.6.2, 1024×768
   display): SIP off; its system TCC.db already grants Accessibility to `/bin/bash`,
   `/usr/bin/osascript` and `/usr/libexec/sshd-keygen-wrapper` and Screen Recording to
