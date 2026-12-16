@@ -11976,6 +11976,37 @@
                     >
                   </div>
                 </div>
+                <div class="acct-row">
+                  <div class="acct-main">
+                    <input
+                      role="switch"
+                      aria-checked="true"
+                      class="switch sm"
+                      title="In the pool"
+                      type="checkbox"
+                      checked=""
+                    /><span class="acct-name">gemini-new</span
+                    ><span class="acct-badge api">API KEY</span
+                    ><span class="acct-status unverified">UNVERIFIED</span
+                    ><button class="acct-relogin" title="Run the browser sign-in again">
+                      Sign in again</button
+                    ><button class="acct-relogin" title="Paste a new key for this account">
+                      Replace key</button
+                    ><button class="acct-x" title="Delete account">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">
+                        <path
+                          d="M1.6 1.8C1.4 2.7,1.5 2.9,4.2 5.7C5.7 7.2,7.7 9.2,8.6 10.1L10.2 11.8 6.3 15.6C4.2 17.7,2.1 19.7,1.8 20.1C1 20.8,0.9 21.6,1.4 22.2C2.2 23,2.6 22.7,7.3 18.2C9.7 15.8,11.8 13.9,12 13.8C12.1 13.8,14.1 15.7,16.4 18.1C18.6 20.4,20.7 22.4,21 22.5C22.1 23,22.9 22.2,22.5 21.1C22.4 20.8,20.4 18.6,18 16.2L13.8 12 17.7 8.1C19.8 6,21.8 4.1,22.2 3.8C23.5 2.8,23.3 1.3,21.9 1.3C21.3 1.3,21 1.4,20.4 2C20 2.5,17.9 4.4,15.9 6.4L12.1 10.1 7.7 5.7C3.5 1.5,3.2 1.3,2.5 1.3C1.8 1.3,1.7 1.4,1.6 1.8"
+                          fill-rule="evenodd"
+                        ></path>
+                      </svg>
+                    </button>
+                  </div>
+                  <div class="acct-meters">
+                    <span class="acct-note"
+                      >Metered — used only when every subscription is rate-limited</span
+                    >
+                  </div>
+                </div>
               </div>
               <div class="acct-foot">
                 <button class="mini">
@@ -11999,6 +12030,12 @@
             </div>
           </div>
         </div>
+        <p class="mk-cap">
+          gemini-new never finished agy's first-run screens, so it keeps "Sign in again" beside
+          "Replace key". Saving a new key on such a row opens agy's first-run tab, the same as
+          adding a key does today. If saving fails (for example Codex is not installed), the form
+          says "Could not save" and the old key stays.
+        </p>
         <p class="mk-note">
           Clicking it opens the paste form under that section, the name filled in and read-only:
         </p>
@@ -12104,8 +12141,9 @@
                     sign-in folder; Koloft itself never echoes or stores it. Codex does not check
                     the key here: a wrong one shows as signed in and fails at the first message a
                     session sends. The new key replaces the old one; this row keeps its place and
-                    its enabled state, and the sessions that ran on it stay in your history.
-                    Sessions started from now on use the new key.</span
+                    its enabled state, and the sessions that ran on it stay in your history. New
+                    sessions use the new key; one already running may keep the old key until it
+                    restarts.</span
                   >
                 </div>
               </div>
@@ -12209,10 +12247,10 @@
                   </div>
                   <span class="field-hint"
                     >The key goes into your Keychain in place of the old one and is handed to agy
-                    when a session starts. This account already answered agy’s first-run screens, so
-                    no terminal tab opens. The new key replaces the old one; this row keeps its
-                    place and its enabled state, and the sessions that ran on it stay in your
-                    history. Sessions started from now on use the new key.</span
+                    when a session starts. Koloft does not check the key here. The new key replaces
+                    the old one; this row keeps its place and its enabled state, and the sessions
+                    that ran on it stay in your history. New sessions use the new key; one already
+                    running may keep the old key until it restarts.</span
                   >
                 </div>
               </div>
@@ -12530,7 +12568,10 @@
           <tr>
             <td>Codex, on a remote machine</td>
             <td>the same Mac account; Koloft hands its key to the machine at each start</td>
-            <td>the next session on that machine uses the new key; nothing to do on the machine</td>
+            <td>
+              the next session on that machine uses the new key, and a running one takes it the next
+              time it reconnects; nothing to do on the machine
+            </td>
           </tr>
           <tr>
             <td>Antigravity, on this Mac</td>
@@ -12546,8 +12587,9 @@
             <td>Claude Code, this Mac and remote</td>
             <td>the Keychain</td>
             <td>
-              no change: no API-key row can be made in the app; a pasted sign-in token keeps "Sign
-              in again"
+              no change: no API-key row can be made in the app. A pasted sign-in token is left out
+              on purpose: a working token needs no new one, and once it stops working its row shows
+              "Sign in again"
             </td>
           </tr>
         </table>
