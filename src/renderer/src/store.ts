@@ -1299,11 +1299,11 @@ export const useStore = create<AppState>((set, get) => ({
   openModelSetting: (opens) => {
     set({ notice: null })
     if (opens.at === 'accounts') return get().openSettingsPane('accounts')
+    if (opens.at === 'workspace')
+      return set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
     set({ pickAgain: opens })
     if (opens.at === 'koloft') get().openSettingsPane('sessions')
     else if (opens.at === 'assist') get().openSettingsPane(assistRowPane(opens.row))
-    else if (opens.at === 'workspace')
-      set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
   },
   pickedAgain: () => set({ pickAgain: null }),
   setSessionDefaultsOf: (sessionDefaultsOf) => set({ sessionDefaultsOf }),

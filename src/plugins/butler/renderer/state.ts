@@ -21,7 +21,10 @@ export const renameButler = (renaming: boolean): void => useButler.setState({ re
 
 export async function openButler(fresh = false): Promise<void> {
   const r = await (fresh ? window.api.butler.startFresh() : window.api.butler.open())
-  if (!r.ok) return useStore.getState().showToast(r.error)
+  if (!r.ok) {
+    if (useStore.getState().notice?.text !== r.error) useStore.getState().showToast(r.error)
+    return
+  }
   useButler.setState({ openedTab: r.tabId })
   useStore.getState().activateTab(r.tabId)
 }

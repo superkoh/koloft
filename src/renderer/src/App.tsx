@@ -2089,7 +2089,7 @@ export default function App(): JSX.Element {
           )}
           {defaultsOf && (
             <SessionDefaultsDialog
-              key={defaultsOf.wsPath}
+              key={`${defaultsOf.wsPath}\n${defaultsOf.backend ?? ''}`}
               wsPath={defaultsOf.wsPath}
               backend={defaultsOf.backend}
               onClose={() => useStore.getState().setSessionDefaultsOf(null)}

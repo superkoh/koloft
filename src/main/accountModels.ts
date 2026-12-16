@@ -60,12 +60,12 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
     },
     ofEachAccount: (backend, waitMs, lastReadWillDo) =>
       Promise.all(
-        usableNames(backend).map(async (account) => ({
-          account,
-          listed:
-            (lastReadWillDo ? lastRead.get(keyOf(backend, account)) : undefined) ??
-            (await upTo(read(backend, account), waitMs))
-        }))
+        usableNames(backend).map(async (account) => {
+          const last = lastRead.get(keyOf(backend, account))
+          const fresh =
+            lastReadWillDo && last ? undefined : await upTo(read(backend, account), waitMs)
+          return { account, listed: fresh?.length ? fresh : last }
+        })
       )
   }
 }

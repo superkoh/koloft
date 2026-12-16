@@ -58,7 +58,10 @@ export function checkModel(
   const has = found.flatMap(({ account, model }) => (model ? [{ account, model }] : []))
   if (has.length) {
     const newest = has.map((h) => h.model).reduce(newer)
-    const effort = asked.effort && newest.efforts.includes(asked.effort) ? asked.effort : undefined
+    const effort =
+      asked.effort && has.every(({ model }) => model.efforts.includes(asked.effort!))
+        ? asked.effort
+        : undefined
     return {
       ok: true,
       pick: ownPickOf(newest.id, effort) ?? {},
