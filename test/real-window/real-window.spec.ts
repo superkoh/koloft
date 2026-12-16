@@ -204,9 +204,12 @@ async function comeBackThroughTheDock(app: ElectronApplication): Promise<void> {
   await expect.poll(() => windowFocused(app)).toBe(true)
 }
 
+const PROBE_LETTER_LEFT_IN_THE_LINE = /> n$/
+
 async function switchToPinyinInTheSessionTerminal(
   app: ElectronApplication,
-  page: Page
+  page: Page,
+  tabId: string
 ): Promise<void> {
   await goToBackground(app)
   // PLATFORM§52
@@ -219,6 +222,9 @@ async function switchToPinyinInTheSessionTerminal(
   realKey(KEY_ESCAPE)
   await expect(composing).toHaveCount(0)
   realKey(KEY_DELETE)
+  await expect
+    .poll(async () => (await terminalText(page, tabId)).trimEnd())
+    .not.toMatch(PROBE_LETTER_LEFT_IN_THE_LINE)
 }
 
 async function endATurnWhileInBackground(
@@ -458,7 +464,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     const tabId = await sessionIn(page, 'ws-a')
     try {
       await recordTyping(tabId)
-      await switchToPinyinInTheSessionTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page, tabId)
       typeNihao()
       realKey(KEY_RETURN)
       await expect.poll(async () => (await terminalText(page, tabId)).trimEnd()).toMatch(/> nihao$/)
@@ -485,7 +491,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(server.page('/form', '<body><input id="name"></body>'))
-      await switchToPinyinInTheSessionTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page, typing)
       const before = (await terminalText(page, typing)).trimEnd()
       typeNihao()
       const clicked = driven.click('#name')
@@ -514,7 +520,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     const server = await startEchoServer()
     await sessionIn(page, 'ws-a')
     const browser = await connectCdp(page, await cdpEndpointOf(env))
-    await sessionIn(page, 'ws-b')
+    const centerSession = await sessionIn(page, 'ws-b')
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(server.page('/form', '<body><input id="name"><input id="other"></body>'))
@@ -527,7 +533,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await newWebTab(page)
       await typeInAddressBar(page, url)
       const own = await guestByUrl(app, url)
-      await switchToPinyinInTheSessionTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page, centerSession)
       for (const [field, agentsField] of [
         [own.locator('#line'), 'name'],
         [own.frameLocator('#framed').locator('input'), 'other']
@@ -579,7 +585,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
             '<script>document.getElementById("boxed").attachShadow({ mode: "open" }).innerHTML = "<input>"</script></body>'
         )
       )
-      await switchToPinyinInTheSessionTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page, typing)
 
       await driven.focus('#name')
       await driven.focus('#go')
@@ -625,7 +631,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     const server = await startEchoServer()
     await sessionIn(page, 'ws-a')
     const browser = await connectCdp(page, await cdpEndpointOf(env))
-    await sessionIn(page, 'ws-b')
+    const centerSession = await sessionIn(page, 'ws-b')
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(
@@ -634,7 +640,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
           '<body><input id="name"><button type="button" id="go">go</button></body>'
         )
       )
-      await switchToPinyinInTheSessionTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page, centerSession)
       const note = notesArea(page)
       await theNextWordComesOutWholeIn(note, () => clickInto(app, note), driven)
       screenshot(testInfo.outputPath('pinyin-whole-in-note.png'))
@@ -657,7 +663,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
     const server = await startEchoServer()
     await sessionIn(page, 'ws-a')
     const browser = await connectCdp(page, await cdpEndpointOf(env))
-    await sessionIn(page, 'ws-b')
+    const centerSession = await sessionIn(page, 'ws-b')
     try {
       const driven = await browser.contexts()[0].newPage()
       await driven.goto(
@@ -676,7 +682,7 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       await newWebTab(page)
       await typeInAddressBar(page, url)
       const own = await guestByUrl(app, url)
-      await switchToPinyinInTheSessionTerminal(app, page)
+      await switchToPinyinInTheSessionTerminal(app, page, centerSession)
       for (const field of [
         own.locator('#line'),
         own.locator('#lines'),
