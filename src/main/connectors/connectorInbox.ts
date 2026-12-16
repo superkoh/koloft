@@ -58,6 +58,10 @@ export class ConnectorInboxBridge {
     this.deps.onChanged?.(this.snapshot())
   }
 
+  notifyChanged(): void {
+    this.emitChanged()
+  }
+
   isRemoving(accountId: string): boolean {
     return this.removingIds.has(accountId)
   }
@@ -154,6 +158,8 @@ export class ConnectorInboxBridge {
               'Koloft could not remove its Keychain credential, so the account is kept. Remove again to retry.'
           }
         }
+      } else {
+        await this.deps.secrets.deleteSecret(existing.connectorId, existing.id).catch(() => false)
       }
       const { removed } = this.deps.accounts.removeAccount(accountId)
       if (removed) {
@@ -218,6 +224,8 @@ export class ConnectorInboxBridge {
         verb: def.verb,
         mandatory: manifest?.mandatory ?? false,
         needs: manifest?.needs ?? [],
+        supportsGuidedSetup: Boolean(def.setup),
+        ...(def.setup?.paste && { paste: { ...def.setup.paste } }),
         accounts
       }
     })

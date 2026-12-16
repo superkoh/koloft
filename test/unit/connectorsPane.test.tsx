@@ -28,6 +28,7 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
       verb: 'mail',
       mandatory: false,
       needs: [],
+      supportsGuidedSetup: false,
       accounts: [
         {
           id: 'm1',
@@ -65,6 +66,10 @@ function installMockApi(
   const list = vi.fn().mockResolvedValue(snapshot)
   const getWorkspaceBindings = vi.fn().mockResolvedValue(workspaceBindings)
   const updateSettings = vi.fn().mockResolvedValue(undefined)
+  const startSetup = vi.fn().mockResolvedValue({ ok: true, tabId: 'tab-setup' })
+  const submitSecret = vi
+    .fn()
+    .mockResolvedValue({ ok: true, accountId: 'm9', label: 'new', mode: 'add' })
 
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -94,12 +99,16 @@ function installMockApi(
         remove,
         check,
         setBinding,
-        workspaceBindings: getWorkspaceBindings
+        workspaceBindings: getWorkspaceBindings,
+        startSetup,
+        submitSecret
       }
     }
   })
 
   return {
+    startSetup,
+    submitSecret,
     list,
     makeDefault,
     remove,
@@ -196,6 +205,104 @@ describe('ConnectorsPane', () => {
     await waitFor(() => expect(screen.getByText('Keychain locked')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(api.remove).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('ConnectorsPane: connecting an account of a connector with guided setup', () => {
+  const GUIDED: ConnectorsSnapshot = {
+    ...DEFAULT_SNAPSHOT,
+    services: [{ ...DEFAULT_SNAPSHOT.services[0], supportsGuidedSetup: true }]
+  }
+
+  it('Connect account starts a setup tab for the connector and closes Settings', async () => {
+    const api = installMockApi(GUIDED)
+    act(() => useStore.getState().setSettingsOpen(true))
+    render(<ConnectorsPane />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect account' }))
+    await waitFor(() =>
+      expect(api.startSetup).toHaveBeenCalledWith({ connectorId: 'mail-svc', mode: 'add' })
+    )
+    await waitFor(() => expect(useStore.getState().settingsOpen).toBe(false))
+  })
+
+  it('Reconnect on an account starts its setup tab in reconnect mode for that account', async () => {
+    const api = installMockApi(GUIDED)
+    render(<ConnectorsPane />)
+    await screen.findByText('personal@acme.test')
+    const reconnects = screen.getAllByRole('button', { name: 'Reconnect' })
+    expect(reconnects).toHaveLength(2)
+    fireEvent.click(reconnects[1])
+    await waitFor(() =>
+      expect(api.startSetup).toHaveBeenCalledWith({
+        connectorId: 'mail-svc',
+        mode: 'reconnect',
+        targetAccountId: 'm2'
+      })
+    )
+  })
+
+  it('with no AI agent signed in, no tab opens: the owner reads why, can open Accounts, or paste the key for the same account', async () => {
+    const api = installMockApi(GUIDED)
+    api.startSetup.mockResolvedValue({ ok: false, code: 'no-ai-account', error: 'Sign in first.' })
+    act(() => useStore.getState().setSettingsOpen(true))
+    render(<ConnectorsPane />)
+    await screen.findByText('personal@acme.test')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reconnect' })[1])
+
+    const why = await screen.findByRole('alert')
+    expect(why.textContent).toContain('Sign in first.')
+    expect(useStore.getState().settingsOpen).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Accounts' }))
+    expect(useStore.getState().settingsPane).toBe('accounts')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paste or import key' }))
+    const box = screen.getByRole('dialog')
+    fireEvent.change(box.querySelector('input[type="password"]')!, {
+      target: { value: 'the-key' }
+    })
+    fireEvent.submit(box.querySelector('form')!)
+    await waitFor(() =>
+      expect(api.submitSecret).toHaveBeenCalledWith({
+        connectorId: 'mail-svc',
+        mode: 'reconnect',
+        targetAccountId: 'm2',
+        rawSecret: 'the-key'
+      })
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('I already have a key opens the paste dialog; a refused key keeps it open with the reason, a saved one closes it', async () => {
+    const api = installMockApi(GUIDED)
+    render(<ConnectorsPane />)
+    fireEvent.click(await screen.findByRole('button', { name: 'I already have a key' }))
+    const box = screen.getByRole('dialog')
+    const field = box.querySelector<HTMLInputElement>('input[type="password"]')!
+    expect(field.type).toBe('password')
+
+    api.submitSecret.mockResolvedValueOnce({ ok: false, error: 'Not a Mail key.' })
+    fireEvent.change(field, { target: { value: 'bad' } })
+    fireEvent.submit(box.querySelector('form')!)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Not a Mail key.'))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+
+    fireEvent.change(field, { target: { value: 'good' } })
+    fireEvent.submit(box.querySelector('form')!)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(api.submitSecret).toHaveBeenLastCalledWith({
+      connectorId: 'mail-svc',
+      mode: 'add',
+      rawSecret: 'good'
+    })
+    expect(api.startSetup).not.toHaveBeenCalled()
+  })
+
+  it('a connector without guided setup offers no Connect account, key or Reconnect buttons', async () => {
+    installMockApi()
+    render(<ConnectorsPane />)
+    await screen.findByText('personal@acme.test')
+    for (const name of ['Connect account', 'I already have a key', 'Reconnect'])
+      expect(screen.queryByRole('button', { name })).toBeNull()
   })
 })
 

@@ -37,6 +37,87 @@ export interface ConnectorAccountView {
   usedBy: string[]
 }
 
+export type ConnectorSetupMode = 'add' | 'reconnect'
+
+export interface ConnectorIdentity {
+  identityKey: string
+  label: string
+}
+
+export type ConnectorVerifyResult =
+  { ok: true; identity: ConnectorIdentity; secretPayload?: string } | { ok: false; error: string }
+
+export interface ConnectorPageCaptureSpec {
+  urlPattern: RegExp
+  script: string
+  noPageMessage?: string
+  noSecretMessage?: string
+}
+
+export interface ConnectorOAuthCaptureSpec {
+  port?: number
+  callbackPath?: string
+  openIn?: 'workbench' | 'browser'
+  timeoutMs?: number
+  authorizeUrl(callbackUrl: string, state: string): string | Promise<string>
+  exchangeCode(
+    code: string,
+    callbackUrl: string
+  ): Promise<{ ok: true; rawSecret: string } | { ok: false; error: string }>
+}
+
+export interface ConnectorPasteViewSpec {
+  title?: string
+  hint?: string
+  placeholder?: string
+  acceptJsonFile?: boolean
+  submitLabel?: string
+}
+
+export interface ConnectorSetupSpec {
+  steps: string
+  reconnectSteps?: string
+  pageCapture?: ConnectorPageCaptureSpec
+  oauth?: ConnectorOAuthCaptureSpec
+  paste?: ConnectorPasteViewSpec
+  verifyIdentity(rawSecret: string): Promise<ConnectorVerifyResult>
+}
+
+export interface ConnectorSetupMeta {
+  tabId: string
+  connectorId: string
+  connectorName: string
+  mode: ConnectorSetupMode
+  targetAccountId?: string
+  targetAccountLabel?: string
+  completed?: {
+    accountId: string
+    label: string
+  }
+}
+
+export interface ConnectorPasteAskView {
+  id: string
+  tabId: string
+  connectorId: string
+  connectorName: string
+  mode: ConnectorSetupMode
+  targetAccountId?: string
+  title: string
+  hint: string
+  placeholder: string
+  acceptJsonFile: boolean
+  submitLabel: string
+}
+
+export type ConnectorSetupStartResult =
+  | { ok: true; tabId: string }
+  | { ok: false; code: 'no-ai-account' | 'unavailable' | 'not-found' | 'failed'; error: string }
+
+export type ConnectorSecretSubmitResult =
+  | { ok: true; accountId: string; label: string; mode: ConnectorSetupMode }
+  | { ok: false; error: string }
+
 export interface ConnectorServiceView {
   id: string
   name: string
@@ -44,6 +125,8 @@ export interface ConnectorServiceView {
   verb: string
   mandatory: boolean
   needs: readonly string[]
+  supportsGuidedSetup: boolean
+  paste?: ConnectorPasteViewSpec
   accounts: ConnectorAccountView[]
 }
 
@@ -85,6 +168,7 @@ export interface ConnectorDefinition {
   verb: string
   help: string
   requiresSecret?: boolean
+  setup?: ConnectorSetupSpec
   checkHealth(account: ConnectorAccountMeta, secret: string | null): Promise<ConnectorHealthResult>
   classify(
     args: string[],

@@ -22,7 +22,12 @@ import type {
   UpdateCheckResult,
   WorkspaceRows
 } from '@shared/types'
-import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type {
+  ConnectorPasteAskView,
+  ConnectorSetupMeta,
+  ConnectorsSnapshot,
+  WriteAskView
+} from '@core/connector'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -390,7 +395,25 @@ const api: KoloftApi = {
     check: () => ipcRenderer.invoke(CH.connectors.check),
     setBinding: (workspace, connectorId, accountId) =>
       ipcRenderer.invoke(CH.connectors.setBinding, workspace, connectorId, accountId),
-    workspaceBindings: (workspace) => ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace)
+    workspaceBindings: (workspace) =>
+      ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace),
+    startSetup: (input) => ipcRenderer.invoke(CH.connectors.startSetup, input),
+    submitSecret: (input) => ipcRenderer.invoke(CH.connectors.submitSecret, input),
+    listSetupSessions: () => ipcRenderer.invoke(CH.connectors.listSetupSessions),
+    onSetupSessions: (cb) => {
+      const handler = (_e: unknown, sessions: ConnectorSetupMeta[]): void => cb(sessions)
+      ipcRenderer.on(CH.connectors.setupSessions, handler)
+      return () => ipcRenderer.removeListener(CH.connectors.setupSessions, handler)
+    },
+    listPasteAsks: () => ipcRenderer.invoke(CH.connectors.listPasteAsks),
+    onPasteAsks: (cb) => {
+      const handler = (_e: unknown, asks: ConnectorPasteAskView[]): void => cb(asks)
+      ipcRenderer.on(CH.connectors.pasteAsks, handler)
+      return () => ipcRenderer.removeListener(CH.connectors.pasteAsks, handler)
+    },
+    submitPasteAsk: (askId, rawSecret) =>
+      ipcRenderer.invoke(CH.connectors.submitPasteAsk, askId, rawSecret),
+    cancelPasteAsk: (askId) => ipcRenderer.send(CH.connectors.cancelPasteAsk, askId)
   }
 }
 

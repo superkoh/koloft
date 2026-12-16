@@ -3,7 +3,15 @@ import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type {
+  ConnectorPasteAskView,
+  ConnectorSecretSubmitResult,
+  ConnectorSetupMeta,
+  ConnectorSetupMode,
+  ConnectorSetupStartResult,
+  ConnectorsSnapshot,
+  WriteAskView
+} from '@core/connector'
 import type { CronEffort } from './efforts'
 import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
@@ -1373,6 +1381,23 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    startSetup(input: {
+      connectorId: string
+      mode: ConnectorSetupMode
+      targetAccountId?: string
+    }): Promise<ConnectorSetupStartResult>
+    submitSecret(input: {
+      connectorId: string
+      mode: ConnectorSetupMode
+      targetAccountId?: string
+      rawSecret: string
+    }): Promise<ConnectorSecretSubmitResult>
+    listSetupSessions(): Promise<ConnectorSetupMeta[]>
+    onSetupSessions(cb: (sessions: ConnectorSetupMeta[]) => void): () => void
+    listPasteAsks(): Promise<ConnectorPasteAskView[]>
+    onPasteAsks(cb: (asks: ConnectorPasteAskView[]) => void): () => void
+    submitPasteAsk(askId: string, rawSecret: string): Promise<ConnectorSecretSubmitResult>
+    cancelPasteAsk(askId: string): void
   }
 }
 

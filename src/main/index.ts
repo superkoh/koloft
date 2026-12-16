@@ -115,7 +115,12 @@ import {
 import { RemoteSync } from './remote/sync'
 import { syncMirrorsOf } from './remote/syncMirrors'
 import { machinePackageFiles } from './remote/machinePackageFiles'
-import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
+import {
+  CONNECTOR_PASTE_ASK_WAIT_MS,
+  CONNECTOR_SETUP_VERB,
+  CONNECTOR_WRITE_ASK_WAIT_MS,
+  type ConnectorSetupMode
+} from '@core/connector'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import {
   CONNECTOR_FIRST_CHECK_AFTER_MS,
@@ -126,12 +131,16 @@ import {
   ConnectorInboxBridge,
   ConnectorRegistry,
   ConnectorSecretStore,
+  ConnectorSetupHost,
   TEST_CONNECTOR_ID,
   TEST_CONNECTOR_VERB,
   WriteAsks,
   createTestConnectorDefinition,
   runtimePluginsWithTestConnector,
-  testConnectorEnabled
+  testConnectorEnabled,
+  pickSetupBackend,
+  workspaceConnectorsPrompt,
+  type PickSetupBackendResult
 } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
@@ -688,6 +697,7 @@ runtimeDeps.heldTabs = () => {
   for (const s of allSessions())
     if (
       discordBinding?.channelOfTab(s.tabId) ||
+      connectorSetupHost?.stillSettingUp(s.tabId) ||
       roomOfTab(s.tabId) ||
       workspaceMgr?.isResident(s.sessionId) ||
       cronRunner?.holdsOpenRunThatClosesItself(s.tabId) ||
@@ -833,11 +843,11 @@ function openTabOf(s: SessionInfo): OpenTab {
 function rememberOpenTabs(all = allSessions()): void {
   if (!openTabsFile || !openTabsRestored || quitCommitted) return
   const live = all
-    .filter((s) => s.alive && s.sessionId)
+    .filter((s) => s.alive && s.sessionId && !connectorSetupHost?.isSetupTab(s.tabId))
     .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
   for (const h of ptyMgr.list()) {
     const kind = backendIdOf(h.kind)
-    if (!h.alive || !h.resumeSessionId || !kind) continue
+    if (!h.alive || !h.resumeSessionId || !kind || connectorSetupHost?.isSetupTab(h.id)) continue
     live.push([
       h.id,
       {
@@ -856,7 +866,10 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  openTabsFile.write(openTabsNow(live, sleepers, active))
+  const restorableSleepers = [...sleepers].filter(
+    ([tabId]) => !connectorSetupHost?.isSetupTab(tabId)
+  )
+  openTabsFile.write(openTabsNow(live, restorableSleepers, active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -948,14 +961,17 @@ const tabsWithAPageWaiting = new Set<string>()
 function asksForASecret(tabId: string): boolean {
   return !!secretAsks?.views().some((a) => a.tabId === tabId)
 }
-function waitsOnTheOwnerNow(tabId: string): boolean {
+function asksThroughKoloft(tabId: string): boolean {
   return (
-    runtime.statusOf(tabId) === 'approval' ||
     asksForASecret(tabId) ||
     !!instructionAsks?.asking(tabId) ||
     !!connectorWriteAsks?.asking(tabId) ||
+    !!connectorSetupHost?.keyAskOf(tabId) ||
     tabsWithAPageWaiting.has(tabId)
   )
+}
+function waitsOnTheOwnerNow(tabId: string): boolean {
+  return runtime.statusOf(tabId) === 'approval' || asksThroughKoloft(tabId)
 }
 function followItsAsk(tabId: string): void {
   if (!waitsOnTheOwnerNow(tabId)) return attention.asking(tabId, false)
@@ -964,7 +980,10 @@ function followItsAsk(tabId: string): void {
     true,
     {
       ...attentionSubjectOf(tabId),
-      asked: askingOf(tabId) ?? connectorWriteAsks?.summaryOf(tabId),
+      asked:
+        askingOf(tabId) ??
+        connectorWriteAsks?.summaryOf(tabId) ??
+        connectorSetupHost?.keyAskOf(tabId),
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
@@ -991,10 +1010,7 @@ function sleepsWithItsQuestion(tabId: string): boolean {
   return (
     attention.asksOnlyAQuestion(tabId) &&
     askOnScreenOf(tabId)?.what.kind === 'questions' &&
-    !asksForASecret(tabId) &&
-    !instructionAsks?.asking(tabId) &&
-    !connectorWriteAsks?.asking(tabId) &&
-    !tabsWithAPageWaiting.has(tabId)
+    !asksThroughKoloft(tabId)
   )
 }
 function isTheTabTheOwnerPicked(tabId: string): boolean {
@@ -1453,6 +1469,7 @@ let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
 let connectorInbox: ConnectorInboxBridge | null = null
 let connectorChecks: ConnectorAccountChecks | null = null
+let connectorSetupHost: ConnectorSetupHost | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
 let butler: Butler | null = null
@@ -1958,11 +1975,20 @@ const defaultsOfProjects = projectDefaults({
 })
 
 async function instructionsOf(workspace: string): Promise<string[]> {
-  return ownerPartsOf(
+  const isButler = workspace === butlerFolderNow()
+  const parts = ownerPartsOf(
     loadSettings().everyWorkspaceInstructions,
     await defaultsOfProjects.of(workspace),
-    workspace === butlerFolderNow()
+    isButler
   )
+  if (!isButler && connectorRegistry && connectorAccounts) {
+    const connectorLine = workspaceConnectorsPrompt(workspace, {
+      registry: connectorRegistry,
+      accounts: connectorAccounts
+    })
+    if (connectorLine) parts.push(connectorLine)
+  }
+  return parts
 }
 
 const everyWorkspaceVersions = (): InstructionsVersion[] =>
@@ -2847,6 +2873,7 @@ app.whenReady().then(() => {
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) forgetSleeper(id)
     connectorWriteAsks?.forget(e.id)
+    connectorSetupHost?.agentEnded(e.id)
     tabLifecycle.emit('exit', exit)
     if (!restarting) {
       earlierTabIds.delete(e.id)
@@ -3241,6 +3268,62 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
+  const pickBackendForSetup = async (): Promise<PickSetupBackendResult> => {
+    const methods = loadSettings().sessionMethods
+    return pickSetupBackend({
+      backends: SESSION_BACKENDS,
+      installed: await installedBackends(),
+      turnedOff: turnedOffNow,
+      noUsableAccount: (b) => sessionBackends.noUsableAccount(b),
+      notInstalledLine: (b) => `${BACKEND_LABEL[b]} is not installed on this Mac.`,
+      pick: (usable) => effectiveBackend(methods, usable)
+    })
+  }
+  const setupInbox = connectorInbox
+  connectorSetupHost = new ConnectorSetupHost({
+    registry: connectorRegistry,
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    reconnectAccount: (accountId, patch) => setupInbox.reconnectAccount(accountId, patch),
+    onAccountsChanged: () => setupInbox.notifyChanged(),
+    onSetupSessionsChanged: (sessions) => sendToRenderer(CH.connectors.setupSessions, sessions),
+    onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
+    owner: ownerWaits,
+    pickBackend: pickBackendForSetup,
+    showTab: (tabId) => pushToSessions.activateTab(tabId),
+    allocateTabId: () => ptyMgr.nextId(),
+    launchSetupTab: async ({ tabId: reservedTabId, backend, title, firstPrompt }) => {
+      const cwd = path.join(userData, 'conductors', 'connector-setup')
+      fs.mkdirSync(cwd, { recursive: true })
+      const tabId = await launchQuietTab(
+        {
+          tabId: reservedTabId,
+          kind: backend,
+          cwd,
+          name: title,
+          ownerText: '',
+          quietTurnEnds: true,
+          trustFolder: true,
+          permission: ownersPermission(),
+          firstPrompt
+        },
+        title
+      )
+      if (tabId) pushToSessions.activateTab(tabId)
+      return tabId
+    },
+    pages: guestPagesOf,
+    relayAttached: (tabId) => relayAttached(tabId),
+    openWorkbenchUrl: (tabId, url) => {
+      if (!openInWorkbench(tabId, routeFor(url, 'agent'), 'user')) {
+        throw new Error('Could not open the authorization page in the Workbench.')
+      }
+    },
+    openExternalUrl: (url) => openUrlExternally(url),
+    pasteWaitMs: () => cronTestMs('KOLOFT_CONNECTOR_PASTE_ASK_MS', CONNECTOR_PASTE_ASK_WAIT_MS),
+    oauthTimeoutMs: () => cronTestMs('KOLOFT_CONNECTOR_OAUTH_TIMEOUT_MS', 0) || undefined
+  })
+  commands.register({ [CONNECTOR_SETUP_VERB]: connectorSetupHost.createVerb() })
   const link = buildDiscordLink({
     lockFile: path.join(userData, 'discord.lock'),
     pidAlive,
@@ -3700,6 +3783,7 @@ app.on('before-quit', (e) => {
   remoteSync?.stop()
   gitAccounts?.stop()
   connectorChecks?.stop()
+  connectorSetupHost?.dispose()
   closeAllDirWatchers()
   resetQuitGuard()
 })
@@ -4060,7 +4144,10 @@ function killTabFromMain(tabId: string): void {
 }
 
 function killTabPty(tabId: string, restarting = false): Promise<boolean> {
-  if (!restarting) cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
+  if (!restarting) {
+    cronRunner?.tabClosed(tabId, !!ptyMgr.get(tabId)?.alive)
+    connectorSetupHost?.forgetTab(tabId)
+  }
   const sleeper = sleepers.get(tabId)
   if (sleeper) {
     if (!restarting) {
@@ -5013,6 +5100,7 @@ function registerIpc(): void {
     secretAsks?.rehome(oldTabId, newTabId)
     instructionAsks?.rehome(oldTabId, newTabId)
     connectorWriteAsks?.rehome(oldTabId, newTabId)
+    connectorSetupHost?.tabMoved(oldTabId, newTabId)
     if (!sleepers.has(oldTabId) && sleepers.liveTabOf(oldTabId) === oldTabId) {
       carryTabIds(newTabId, tabIdsOf(oldTabId), startedUnderOf(oldTabId))
       earlierTabIds.delete(oldTabId)
@@ -5217,6 +5305,49 @@ function registerIpc(): void {
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )
+  const isSetupMode = (v: unknown): v is ConnectorSetupMode => v === 'add' || v === 'reconnect'
+  ipcMain.handle(CH.connectors.startSetup, (_e, raw: unknown) => {
+    if (!connectorSetupHost || !raw || typeof raw !== 'object') {
+      return { ok: false, code: 'unavailable', error: STILL_STARTING }
+    }
+    const r = raw as Record<string, unknown>
+    if (!isText(r.connectorId) || !isSetupMode(r.mode)) {
+      return { ok: false, code: 'not-found', error: 'Invalid setup request.' }
+    }
+    return connectorSetupHost.startSetup({
+      connectorId: r.connectorId,
+      mode: r.mode,
+      ...(isText(r.targetAccountId) && { targetAccountId: r.targetAccountId })
+    })
+  })
+  ipcMain.handle(CH.connectors.submitSecret, (_e, raw: unknown) => {
+    if (!connectorSetupHost || !raw || typeof raw !== 'object') {
+      return { ok: false, error: STILL_STARTING }
+    }
+    const r = raw as Record<string, unknown>
+    if (!isText(r.connectorId) || !isSetupMode(r.mode) || typeof r.rawSecret !== 'string') {
+      return { ok: false, error: 'Invalid credential submission.' }
+    }
+    return connectorSetupHost.completeSecretCapture({
+      connectorId: r.connectorId,
+      mode: r.mode,
+      ...(isText(r.targetAccountId) && { targetAccountId: r.targetAccountId }),
+      rawSecret: r.rawSecret
+    })
+  })
+  ipcMain.handle(
+    CH.connectors.listSetupSessions,
+    () => connectorSetupHost?.listSetupSessions() ?? []
+  )
+  ipcMain.handle(CH.connectors.listPasteAsks, () => connectorSetupHost?.listPasteAsks() ?? [])
+  ipcMain.handle(CH.connectors.submitPasteAsk, (_e, askId: unknown, rawSecret: unknown) =>
+    connectorSetupHost && isText(askId) && typeof rawSecret === 'string'
+      ? connectorSetupHost.submitPasteAsk(askId, rawSecret)
+      : { ok: false, error: 'Invalid credential submission.' }
+  )
+  ipcMain.on(CH.connectors.cancelPasteAsk, (_e, askId: unknown) => {
+    if (isText(askId)) connectorSetupHost?.cancelPasteAsk(askId)
+  })
   const isGitPlatform = (v: unknown): v is GitPlatform => GIT_PLATFORMS.includes(v as GitPlatform)
   ipcMain.handle(CH.gitAccounts.list, () => gitAccounts?.views() ?? [])
   const machineOf = (v: unknown): string | undefined => (isText(v) ? v : undefined)

@@ -106,7 +106,7 @@ hears are in [Moments](#moments).
 | Plugin | `commands` (`koloft …`) | `channels` | `settings` keys | `ui` entries | `assistJobs` |
 |---|---|---|---|---|---|
 | Inbox | — | yes | — | 2 | — |
-| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox` | yes | — | — | `title`, `handover`, `turn` |
+| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox`, `connector-setup` | yes | — | — | `title`, `handover`, `turn` |
 | Workbench | `open`, `diff`, `note` | yes | — | — | `docs` |
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
 | Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |

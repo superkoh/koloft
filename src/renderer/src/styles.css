@@ -1169,6 +1169,30 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
   width: min(540px, 100%);
   flex-shrink: 0;
 }
+.connector-setup-bar {
+  gap: 10px;
+}
+.connector-setup-bar .wb-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connector-dropzone {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  background: var(--bg-2);
+}
+.connector-dropzone.over {
+  border-color: var(--accent);
+  background: var(--bg-3);
+}
+.connector-dropzone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 .write-ask-title {
   display: inline-flex;
   align-items: center;
