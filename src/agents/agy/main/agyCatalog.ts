@@ -140,17 +140,22 @@ export async function foldersUpToRepoTop(
   return top < 0 ? [folder] : up.slice(0, top + 1)
 }
 
+// AGY§21
+async function modelsListedTo(target: OneShotTarget | null): Promise<ListedModel[] | undefined> {
+  if (!target) return undefined
+  return readAgyModels(target.binary, target.env, target.args ?? []).finally(() => target.done())
+}
+
 export const agyCatalog = (
   ownersGemini: () => string,
   holdsGit: (folder: string) => Promise<boolean>,
-  oneShotTarget: (model: string | undefined) => Promise<OneShotTarget | null>
+  oneShotTarget: (model: string | undefined) => Promise<OneShotTarget | null>,
+  oneShotTargetOn: (account: string) => Promise<OneShotTarget | null>
 ): AgentCatalog => ({
   // AGY§21
-  listedModels: async (): Promise<ListedModel[] | undefined> => {
-    const target = await oneShotTarget(undefined)
-    if (!target) return undefined
-    return readAgyModels(target.binary, target.env, target.args ?? []).finally(() => target.done())
-  },
+  listedModels: async () => modelsListedTo(await oneShotTarget(undefined)),
+  // AGY§21
+  listedModelsOf: async (account) => modelsListedTo(await oneShotTargetOn(account)),
   oneShot: agyOneShot,
   // AGY§4 AGY§31
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],

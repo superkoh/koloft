@@ -1,19 +1,11 @@
 import type { BackendId, OwnPick, SessionDefaults, Settings } from './types'
 import { SESSION_BACKENDS } from './sessionBackend'
 import { agentManifest } from '@core/agent/registry'
-import { NAMED_MODELS, type NamedModel } from './cronModels'
-import { cleanOwnPick, familyNamesOf, listsModels, ownPickOf } from './sessionPicks'
+import { cleanOwnPick, ownPickOf } from './sessionPicks'
 import { isRecord } from './workbenchState'
 import { cleanVersions } from '@core/ownerInstructions'
 
 export const NO_DEFAULTS: SessionDefaults = { picks: {} }
-
-export const capitalized = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1)
-
-export function ownPickModels(backend: BackendId): NamedModel[] {
-  if (!listsModels(backend)) return NAMED_MODELS[backend]
-  return familyNamesOf(backend).map((family) => ({ id: family, label: capitalized(family) }))
-}
 
 export function sanitizeDefaults(raw: unknown): SessionDefaults | undefined {
   if (!isRecord(raw)) return undefined

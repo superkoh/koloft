@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process'
-import { test, expect } from './helpers/app'
+import type { Page } from '@playwright/test'
+import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { waitBooted } from './helpers/p1'
 
 function caffeinateChildrenOf(pid: number): string[] {
@@ -71,5 +72,48 @@ test.describe('keep awake (caffeinate)', () => {
     await clickMenu()
     await expect.poll(() => caffeinateChildrenOf(mainPid), { timeout: 10_000 }).toHaveLength(1)
     await expect(btn).toHaveClass(/\bon\b/)
+  })
+})
+
+test.describe('sessions ask what’s next (the switch beside Keep Mac awake)', () => {
+  const askSwitch = (page: Page) => page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  const saved = (page: Page): Promise<boolean> =>
+    page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext))
+
+  test('is on in a new profile, a click turns it off and saves that, it is still off after a relaunch, and a second click turns it back on', async ({
+    env
+  }) => {
+    const first = await launchApp(env)
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      const btn = askSwitch(page)
+      await expect(btn).toHaveClass(/\bon\b/)
+      await expect(btn).toHaveAttribute('aria-pressed', 'true')
+      expect(await saved(page)).toBe(true)
+
+      await btn.click()
+      await expect(btn).not.toHaveClass(/\bon\b/)
+      await expect(btn).toHaveAttribute('aria-pressed', 'false')
+      await expect.poll(() => saved(page)).toBe(false)
+    } finally {
+      await quitAndClose(first)
+    }
+
+    const second = await launchApp(env)
+    try {
+      const page = await second.firstWindow()
+      await waitBooted(page)
+      const btn = askSwitch(page)
+      await expect(btn).toHaveAttribute('aria-pressed', 'false')
+      await expect(btn).not.toHaveClass(/\bon\b/)
+
+      await btn.click()
+      await expect(btn).toHaveClass(/\bon\b/)
+      await expect(btn).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => saved(page)).toBe(true)
+    } finally {
+      await quitAndClose(second)
+    }
   })
 })

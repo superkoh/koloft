@@ -62,6 +62,9 @@ test.describe('Settings ▸ Assist: Koloft Assist', () => {
     await expect(page.getByLabel('Butler name')).toHaveValue('Alfred')
     await page.getByRole('button', { name: /^Alfred: / }).click()
     await expect(pick.getByRole('button', { name: 'Max', exact: true })).toBeVisible()
+    await expect(
+      pick.getByRole('button', { name: /^(Default|Opus|Sonnet|Haiku|Fable|Other…)$/ })
+    ).toHaveText(['Default', 'Opus', 'Sonnet', 'Haiku', 'Fable', 'Default'])
   })
 })
 

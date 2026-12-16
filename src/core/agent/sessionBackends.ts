@@ -154,6 +154,7 @@ export class SessionBackends {
   private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
   isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
   endsItsTurnsQuietly: (sessionId: string) => boolean = () => false
+  ownerWantsWhatIsNextAsked: () => boolean = () => true
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
@@ -255,7 +256,10 @@ export class SessionBackends {
   }
 
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds = request.quietTurnEnds || this.endsItsTurnsQuietly(request.sessionId)
+    const quietTurnEnds =
+      request.quietTurnEnds ||
+      !this.ownerWantsWhatIsNextAsked() ||
+      this.endsItsTurnsQuietly(request.sessionId)
     return (
       this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
@@ -544,6 +548,7 @@ export class SessionBackends {
     const quietTurnEnds =
       options.quietTurnEnds ||
       options.scheduled ||
+      !this.ownerWantsWhatIsNextAsked() ||
       (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
     const backend = this.get(options.kind)
     const launch = { ...options, quietTurnEnds }
