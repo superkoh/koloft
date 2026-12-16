@@ -37,7 +37,6 @@ type WhyNotNudged =
   | 'closes-itself-when-done'
   | 'its-reply-went-to-another-session'
   | 'its-reply-went-to-its-open-starter'
-  | 'owner-turned-what-is-next-asks-off'
 
 type WhyHeld =
   'working-or-asking' | 'owner-has-unsent-words' | 'a-message-is-on-its-way' | 'waits-on-other-work'
@@ -47,8 +46,6 @@ function whyNotNudged(s: StoppedSession): WhyNotNudged | null {
   if (s.closesItselfWhenDone) return 'closes-itself-when-done'
   if (s.replyWentElsewhere) return 'its-reply-went-to-another-session'
   if (s.replyWentToItsOpenStarter) return 'its-reply-went-to-its-open-starter'
-  if (!s.openStarter && !s.notClosedBecause && s.ownerTurnedWhatIsNextAsksOff)
-    return 'owner-turned-what-is-next-asks-off'
   return null
 }
 
@@ -493,6 +490,11 @@ export class StoppedNudge {
         continue
       }
       const nudge = nudgeFor(stopped, this.alreadyToldNotClosed(tabId))
+      if ('ask' in nudge && nudge.ask === 'the-owner' && stopped.ownerTurnedWhatIsNextAsksOff) {
+        this.clearOwedForTab(tabId)
+        this.d.note(tabId, 'not told: owner-turned-what-is-next-asks-off')
+        continue
+      }
       this.d.note(tabId, whatWasTold(nudge))
       void this.tell(tabId, nudge).then((arrived) => {
         if (!arrived) this.d.note(tabId, 'the nudge did not arrive')
