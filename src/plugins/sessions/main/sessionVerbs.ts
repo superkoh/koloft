@@ -1095,6 +1095,7 @@ export function sessionVerb(
   }
   const noteMessagedBy = (tab: string, from: string): void => {
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
+    replyHandedToItsStarter.delete(tab)
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
   }
   const tookAMessage = (tab: string, from: string): void => {
@@ -1102,8 +1103,7 @@ export function sessionVerb(
     const all = d.allSessions()
     const sender = all.find((s) => s.alive && s.sessionId === from)
     const receiver = all.find((s) => s.tabId === tab)
-    if (sender && receiver && d.startedSessions.startersOf(sender).includes(receiver.sessionId))
-      reportsToStarters.taken(sender.tabId, { sessionId: receiver.sessionId, tabId: tab })
+    if (sender && receiver) reportsToStarters.taken(sender.tabId, receiver.sessionId)
   }
   const targetMatchesOwner = (target: Target, owner: string): boolean =>
     owner === target.key ||
@@ -1129,7 +1129,7 @@ export function sessionVerb(
   }
   const sentItself = (toTab: string, fromSessionId: string): void => {
     noteMessagedBy(toTab, fromSessionId)
-    const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
+    const sender = d.allSessions().find((s) => s.alive && s.sessionId === fromSessionId)
     const starter = sender && openStarterOf(sender.tabId)
     if (sender && starter?.tabId === toTab) {
       reportsToStarters.sent(sender.tabId, starter)
@@ -1371,8 +1371,10 @@ export function sessionVerb(
       : undefined
     const reportReached =
       owedStarter &&
-      (d.allSessions().find((s) => s.alive && s.sessionId === owedStarter)?.tabId ??
-        reportsToStarters.tabOfAStarterThatTookThemAll(tabId, owedStarter))
+      (owedStarter === starter?.sessionId
+        ? starter.tabId
+        : reportsToStarters.tabOfAStarterThatTookThemAll(tabId, owedStarter))
+    if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
     if (reportReached) {
       repliesOwed.forgetSession(tabId)
       replyHandedToItsStarter.set(tabId, reportReached)

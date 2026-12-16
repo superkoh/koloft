@@ -13,16 +13,21 @@ export class ReportsToStarters {
   private byHelperTab = new Map<string, Reports>()
 
   sent(helperTab: string, starter: StarterTab): void {
-    this.count(helperTab, starter).sent++
+    const r = this.byHelperTab.get(helperTab)
+    const kept = r?.starter.sessionId === starter.sessionId ? r : { starter, sent: 0, taken: 0 }
+    kept.starter = starter
+    kept.sent++
+    this.byHelperTab.set(helperTab, kept)
   }
 
-  taken(helperTab: string, starter: StarterTab): void {
-    this.count(helperTab, starter).taken++
+  taken(helperTab: string, starterSessionId: string): void {
+    const r = this.byHelperTab.get(helperTab)
+    if (r?.starter.sessionId === starterSessionId && r.taken < r.sent) r.taken++
   }
 
   tabOfAStarterThatTookThemAll(helperTab: string, starterSessionId: string): string | undefined {
     const r = this.byHelperTab.get(helperTab)
-    return r && r.starter.sessionId === starterSessionId && r.taken >= r.sent
+    return r?.starter.sessionId === starterSessionId && r.taken === r.sent
       ? r.starter.tabId
       : undefined
   }
@@ -40,13 +45,5 @@ export class ReportsToStarters {
 
   forget(helperTab: string): void {
     this.byHelperTab.delete(helperTab)
-  }
-
-  private count(helperTab: string, starter: StarterTab): Reports {
-    const r = this.byHelperTab.get(helperTab)
-    const kept = r && r.starter.sessionId === starter.sessionId ? r : { starter, sent: 0, taken: 0 }
-    kept.starter = starter
-    this.byHelperTab.set(helperTab, kept)
-    return kept
   }
 }
