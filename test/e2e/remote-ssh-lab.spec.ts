@@ -38,7 +38,9 @@ import {
   putCommentOnFirstHunkInSession,
   seedWorkbenchDefault,
   showBrowse,
-  waitPanelAttached
+  waitPanelAttached,
+  filesHalf,
+  showCategory
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
@@ -90,8 +92,7 @@ import {
   wsGroup,
   wsMenuTexts,
   wsRows,
-  type ClaudeCall,
-  picksFor
+  type ClaudeCall
 } from './helpers/p1'
 import {
   HAVE_LINUX_CLAUDE,
@@ -183,6 +184,10 @@ const REAL_CODEX_AUTH = process.env.KOLOFT_SMOKE_CODEX_AUTH ?? ''
 const A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS = 300_000
 const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
 const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+// CODEX§14
+const A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM = 'retires on'
+const aModelPageKoloftLeavesAlone = (screen: string): boolean =>
+  screen.includes(KEEP_THE_MODEL_CHOICE) && !screen.includes(A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM)
 const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
 const REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER =
   'playwright-cli did not run: this command cannot write /home/kuser/.cache/ms-playwright'
@@ -334,7 +339,7 @@ async function refusedSessionNewOnKtKey(
   await runIn(
     page,
     centerTerm(page),
-    `/koloft session new ${picksFor(backend)} --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+    `/koloft session new --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
   )
   await expect.poll(reply, { timeout: 60_000 }).toMatch(/koloft exit=\d+/)
   const refused = /\nkoloft: (\S[^\n]*)\n[^\n]*koloft exit=1/.exec(await reply())
@@ -1253,6 +1258,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const run = agentShell(page, tabId, KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS)
         const opened = (await run(`playwright-cli open ${url} && echo opened`)).replace(/\n/g, '')
         expect(opened).toContain(`Page Title: ${title}`)
+        await page.locator(BROWSER.railWeb).click()
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         const snapshot = /\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]
         expect(snapshot).toContain(`.koloft/playwright-output/${tabId}/`)
@@ -1418,7 +1424,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await addMachine(page, 'kt-key', 'kuser')
         fake.say(
           DISCORD_OWNER,
-          `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
+          `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
         )
         const room = (): FakeThread | undefined =>
           fake.threads.find((t) => t.parent_id === DISCORD_CHANNEL)
@@ -1537,11 +1543,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await expect
         .poll(() => mirroredSaidFiles(env).join('\n'), { timeout: 30_000 })
         .toContain(OWNER_LAST_WORDS)
-      await runIn(
-        page,
-        centerTerm(page),
-        `/koloft session new ${picksFor('claude')} -w lab-child -- "/answer hi"`
-      )
+      await runIn(page, centerTerm(page), '/koloft session new -w lab-child -- "/answer hi"')
       await expect(centerTerm(page)).toContainText('koloft exit=0', {
         timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
       })
@@ -1581,7 +1583,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await runIn(
         page,
         centerTerm(page),
-        `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+        `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
       )
       await expect(centerTerm(page)).toContainText('koloft exit=0', { timeout: 30_000 })
       await expect(wsRows(page, 'kt-key')).toHaveCount(1, { timeout: 90_000 })
@@ -1974,10 +1976,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const { tabId, transcript } = await newRealSessionOnKtKey(page, lab)
         const prompts = (): string[] => claudePromptsIn(transcript())
         await showBrowse(page)
-        await page
-          .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-          .filter({ hasText: 'Changes' })
-          .click()
+        await filesHalf(page, 'Changes').click()
         const promptsBefore = prompts().length
 
         const head = await putCommentOnFirstHunkInSession(page, 'README.md', note)
@@ -2375,6 +2374,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect.poll(() => listeningPortsOf(page, claudeTab)).toEqual([claudePort])
         await switchToRow(page, page.locator(`[data-tab-id="${claudeTab}"]`))
 
+        await showCategory(page, 'web')
         await page.locator(BROWSER.newTab).click()
         const menu = page.locator(WORKBENCH.newMenu)
         await expect(menu.locator('.mi.head')).toHaveText('Listening ports', { timeout: 15_000 })
@@ -2570,7 +2570,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(
             async () => {
-              if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                 await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
               return bound()
             },
@@ -2685,7 +2685,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           await expect
             .poll(
               async () => {
-                if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+                if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                   await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
                 return bound()
               },
@@ -2845,7 +2845,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(
             async () => {
-              if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                 await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
               return (await page.evaluate(() => window.api.sessions.list())).some(
                 (s) => s.tabId === tabId && s.alive && !!s.sessionId

@@ -3,14 +3,12 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { installCodex, seedSettings } from './helpers/env'
 import { claudeRows, codexRows, startCodex } from './helpers/codex'
 import { clickAppMenuItem, startSessionIn, waitBooted } from './helpers/p1'
-import { WELCOME_PAGE, layoutState, workbenchPanel } from './helpers/workbench'
+import { WELCOME_PAGE, filesHalf, layoutState, workbenchPanel } from './helpers/workbench'
 
 async function toggleFull(app: ElectronApplication, page: Page): Promise<void> {
   await clickAppMenuItem(app, page, 'toggle-focus-mode')
 }
 
-const viewSwitch = (page: Page): ReturnType<Page['locator']> =>
-  page.locator('.wb-bar .seg[aria-label="Files view"]')
 const baseBtn = (page: Page): ReturnType<Page['locator']> =>
   page.locator('.wb-bar .seg button', { hasText: /base|vs HEAD/ })
 const filterBtn = (page: Page): ReturnType<Page['locator']> =>
@@ -117,7 +115,7 @@ test.describe('Workbench files tab shell: view switch, base picker, filter menu 
     page
   }) => {
     const searchInput = page.locator('.wb-panel .ft-search-input')
-    const changesBtn = (): Locator => viewSwitch(page).locator('button').first()
+    const changesBtn = (): Locator => filesHalf(page, 'Changes')
 
     await startSessionIn(page, 'ws-a')
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
@@ -145,8 +143,8 @@ test.describe('Workbench files tab shell: view switch, base picker, filter menu 
     await dismissWorktreeHintCardThatAnyClickWouldClose(page)
     const rowB = rows.nth(0)
     const rowA = rows.nth(1)
-    const browseBtn = (): Locator => viewSwitch(page).locator('button').nth(1)
-    const changesBtn = (): Locator => viewSwitch(page).locator('button').first()
+    const browseBtn = (): Locator => filesHalf(page, 'Browse')
+    const changesBtn = (): Locator => filesHalf(page, 'Changes')
 
     await rowA.click()
     await expect(workbenchPanel(page)).toBeVisible()
@@ -194,8 +192,8 @@ test.describe('Workbench files tab shell: view switch, base picker, filter menu 
       await startCodex(page, env)
       const claudeRow = claudeRows(page)
       const codexRow = codexRows(page)
-      const browseBtn = (): Locator => viewSwitch(page).locator('button').nth(1)
-      const changesBtn = (): Locator => viewSwitch(page).locator('button').first()
+      const browseBtn = (): Locator => filesHalf(page, 'Browse')
+      const changesBtn = (): Locator => filesHalf(page, 'Changes')
       const docsChip = page.locator('.fv-filters .ft-chip[data-chip="docs"]')
 
       await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })

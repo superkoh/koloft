@@ -13,11 +13,6 @@ the session row's small line: Asks: Codex wants to write outside the workspace
 Discord card: body: Codex asks for your approval: Codex wants to write outside the workspace
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Codex wants to write outside the workspace
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -53,11 +48,6 @@ the session row's small line: Asks: Approve RunCommand
 Discord card: body: Antigravity asks for your approval: Approve RunCommand
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Approve RunCommand
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -93,11 +83,6 @@ the session row's small line: Asks: Approve RunCommand
 Discord card: body: Antigravity asks for your approval: Approve RunCommand
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” asks for your approval
-Inbox card: quote: It said: Approve RunCommand
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

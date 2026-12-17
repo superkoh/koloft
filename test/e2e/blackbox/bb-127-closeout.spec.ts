@@ -10,7 +10,6 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  pinnedTab,
   tabTitles,
   typeInAddressBar
 } from '../helpers/browser'
@@ -57,8 +56,6 @@ test.afterAll(async () => {
 
 const SMALL = (): string => server.url('/download?name=small.txt&body=hello')
 const SLOW = (): string => server.url('/download-slow?name=big.bin&ms=8000')
-
-const FILES_LABEL = 'Files'
 
 const DEVICE_FREE_PROMPT = 'geo'
 const CLOSE_BUTTON_RELATIVE_TO_TAB = '.x'
@@ -317,14 +314,13 @@ test.describe('Black-box: the browser close-out, inside the Workbench web tab', 
       await openTabOn(page, server.url('/second'))
       await expect(openTabs(page)).toHaveCount(2)
 
-      await expect.poll(() => tabTitles(page)).toEqual([FILES_LABEL, 'Probe', 'Second'])
+      await expect.poll(() => tabTitles(page)).toEqual(['Probe', 'Second'])
       const activeBefore = await page.locator(BROWSER.tabActive).innerText()
 
       await openTabs(page).last().dragTo(openTabs(page).first())
 
-      await expect.poll(() => tabTitles(page)).toEqual([FILES_LABEL, 'Second', 'Probe'])
+      await expect.poll(() => tabTitles(page)).toEqual(['Second', 'Probe'])
       expect(await page.locator(BROWSER.tabActive).innerText()).toBe(activeBefore)
-      await expect(page.locator(BROWSER.tab).first()).toHaveClass(/pinned/)
       const marks = await Promise.all(
         guestPages(app).map((p) =>
           p.evaluate(() => (window as unknown as { __mark?: string }).__mark).catch(() => undefined)
@@ -345,7 +341,6 @@ test.describe('Black-box: the browser close-out, inside the Workbench web tab', 
 
       await tabs.nth(1).locator(CLOSE_BUTTON_RELATIVE_TO_TAB).click()
       await expect(tabs).toHaveCount(2)
-      await expect(pinnedTab(page)).toHaveCount(1)
     })
   })
 

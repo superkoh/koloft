@@ -13,7 +13,14 @@ import {
   waitBooted,
   wsRows
 } from './helpers/p1'
-import { activeKind, wbTabs, workbenchIcon, workbenchPanel, WORKBENCH } from './helpers/workbench'
+import {
+  activeKind,
+  filesHalf,
+  wbTabs,
+  workbenchIcon,
+  workbenchPanel,
+  WORKBENCH
+} from './helpers/workbench'
 
 const TWO_LAUNCHES_AND_A_PANEL_SWAP_MS = 45_000
 
@@ -25,10 +32,6 @@ function readingTitle(page: Page): ReturnType<Page['locator']> {
   return page.locator(WORKBENCH.readingTitle)
 }
 
-function filesHalf(page: Page, name: 'Changes' | 'Browse'): ReturnType<Page['locator']> {
-  return page.locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: name })
-}
-
 test.describe("`open <file>` inside a Koloft tab: previewable types render in Koloft's reading area instead of the OS app, everything else reaches the real `open` untouched", () => {
   test('an agent open <previewable file> shows at once in the Koloft reading area, not the OS app: Browse comes up, no tab is minted, and the caret stays in the terminal', async ({
     page,
@@ -36,7 +39,6 @@ test.describe("`open <file>` inside a Koloft tab: previewable types render in Ko
   }) => {
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
-    const tabsBefore = await wbTabs(page).count()
 
     await runIn(page, centerTerm(page), '/open README.md')
     await expect(centerTerm(page)).toContainText('opened README.md', { timeout: 30_000 })
@@ -46,7 +48,8 @@ test.describe("`open <file>` inside a Koloft tab: previewable types render in Ko
     })
     await expect(readingTitle(page)).toHaveText('README.md', { timeout: 15_000 })
     await expect(readingArea(page)).toContainText('koloft-e2e-alpha')
-    await expect.poll(() => wbTabs(page).count()).toBe(tabsBefore)
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/)
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(page.locator(WORKBENCH.tabUnread)).toHaveCount(0)
     expect(await focusOwner(page)).toBe('tui')
 
@@ -111,7 +114,6 @@ test.describe("`open <file>` inside a Koloft tab: previewable types render in Ko
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     await openSessionTerminal(app, page)
-    const tabsBefore = await wbTabs(page).count()
 
     await runIn(
       page,
@@ -128,7 +130,8 @@ test.describe("`open <file>` inside a Koloft tab: previewable types render in Ko
     await expect(readingTitle(page)).toHaveText('README.md', { timeout: 20_000 })
     await expect(readingArea(page)).toContainText('koloft-e2e-alpha')
 
-    await expect.poll(() => wbTabs(page).count()).toBe(tabsBefore)
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/)
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(page.locator(WORKBENCH.tabUnread)).toHaveCount(0)
     await expect(workbenchIcon(page)).not.toHaveClass(/unread/)
 

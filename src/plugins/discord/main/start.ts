@@ -1,13 +1,13 @@
 import { answered, refused, type AgentReply, type Parsed } from '@core/command'
 import type { MadeLater, SessionStarted } from '@core/moment'
 import type { BuildLater, PluginStart } from '@core/pluginStart'
-import { quoteOf } from '@plugins/butler/api'
 import type { PlacedRow, Recipient, SlashCommands } from '@plugins/sessions/api'
 import { DISCORD_OFF } from '../shared/types'
+import { AwayRooms, LOOKED_AGAIN_AFTER_MS, quoteOf, type AwayRoomsDeps } from './awayRooms'
 import { DiscordBinding, type DiscordBindingDeps } from './binding'
 import { ButlerTyping, type ButlerTypingDeps } from './butlerTyping'
 import { AskButtons, type ButtonDeps } from './buttons'
-import { accentOf } from './cards'
+import { accentOf, inboxHighCard, type InboxHighCardAlert } from './cards'
 import { pushStatus, registerChannels, type ChannelDeps } from './channels'
 import { copyEachOpenedFile } from './copyOnOpen'
 import { registerDiscordCommand } from './discordVerb'
@@ -17,6 +17,7 @@ import {
   InstructionCards,
   type InstructionCardDeps
 } from './instructionCards'
+import { WRITE_ASK_ID_PREFIX, WriteCards, type WriteCardDeps } from './writeCards'
 import { Interactions, SLASH_COMMANDS, type InteractionDeps } from './interactions'
 import { DiscordLink, discordApiUrl, privately, type DiscordLinkDeps } from './link'
 import { OldThreads, type OldThreadDeps } from './oldThreads'
@@ -29,6 +30,7 @@ import {
   closeRoomsOfEndedTabs,
   discordFollowsEachTurn,
   giveEachStartedSessionARoom,
+  whoNeedsTheAwayOwnerGetsARoom,
   withoutTheRelayTag
 } from './sessionHooks'
 import { setupStatusText } from './setupSteps'
@@ -82,6 +84,7 @@ export interface DiscordStartDeps {
   findRow(ref: string): Promise<Parsed<PlacedRow>>
   backendOf(tabId: string): RoomSubject['backend'] | undefined
   nameOf(tabId: string, backend: RoomSubject['backend']): string
+  workspaceOf(tabId: string): string | undefined
   turns(key: string, n: number): Promise<{ reply: string }[]>
   status: RelayDeps['status']
   asksTheOwner(tabId: string): boolean
@@ -107,11 +110,19 @@ export const start: PluginStart<
     buildDiscordBinding: BuildLater<DiscordBindingDeps, DiscordBinding>
     buildDiscordLink: BuildLater<LinkBuildDeps, DiscordLink>
     buildRooms: BuildLater<Omit<RoomDeps, 'on'>, Rooms>
+    buildAwayRooms: BuildLater<
+      Omit<
+        AwayRoomsDeps,
+        'reachable' | 'butlerSide' | 'inRoom' | 'openRoom' | 'sayInLobby' | 'lookedAgainAfterMs'
+      > & { lookedAgainAfterMs(unlessATestSaysSo: number): number },
+      AwayRooms
+    >
     buildOldThreads: BuildLater<OldThreadDeps, OldThreads>
     buildButlerTyping: BuildLater<ButlerTypingDeps, ButlerTyping>
     buildAskButtons: BuildLater<ButtonDeps, AskButtons>
     buildSecretCards: BuildLater<Omit<SecretCardDeps, 'cardWanted'>, SecretCards>
     buildInstructionCards: BuildLater<Omit<InstructionCardDeps, 'cardWanted'>, InstructionCards>
+    buildWriteCards: BuildLater<Omit<WriteCardDeps, 'cardWanted'>, WriteCards>
     buildInteractions: BuildLater<Omit<InteractionDeps, 'run' | 'press'>, Interactions>
     buildDiscordRelay: BuildLater<
       Omit<RelayDeps, 'destinationOf' | 'channels' | 'lobbyLink'>,
@@ -121,6 +132,8 @@ export const start: PluginStart<
     startDiscord(): Promise<void>
     followDiscordSwitch(): void
     discordConnected(): boolean
+    hasButlerChannel(): boolean
+    postInboxHighCard(notice: InboxHighCardAlert): Promise<void>
     commandIntoButler(text: string): string
     roomNoteOfKey(key: string): string | undefined
     withoutTheRelayTag: typeof withoutTheRelayTag
@@ -135,10 +148,12 @@ export const start: PluginStart<
   let relay: DiscordRelay | null = null
   let typing: ButlerTyping | null = null
   let rooms: Rooms | null = null
+  let awayRooms: AwayRooms | null = null
   let oldThreads: OldThreads | null = null
   let buttons: AskButtons | null = null
   let secretCards: SecretCards | null = null
   let instructionCards: InstructionCards | null = null
+  let writeCards: WriteCards | null = null
   let interactions: Interactions | null = null
   let discordRunning = false
   let discordEnding: Promise<unknown> = Promise.resolve()
@@ -193,7 +208,8 @@ export const start: PluginStart<
     discordEnding = Promise.all([
       buttons?.endAll(DISCORD_TURNED_OFF),
       secretCards?.endAll(DISCORD_TURNED_OFF),
-      instructionCards?.endAll(DISCORD_TURNED_OFF)
+      instructionCards?.endAll(DISCORD_TURNED_OFF),
+      writeCards?.endAll(DISCORD_TURNED_OFF)
     ])
       .then(() => link.quiet(CARDS_IN_FLIGHT_LAND_WITHIN_MS))
       .finally(() => {
@@ -341,6 +357,21 @@ export const start: PluginStart<
     return threadId && roomLink(threadId)
   }
 
+  async function openRoomOfTab(tabId: string): Promise<string> {
+    const backend = d.backendOf(tabId)
+    if (!rooms || !backend) throw new Error(d.stillStarting)
+    const key = rooms.keyOf(tabId)
+    const workspace = d.workspaceOf(tabId)
+    const subject: RoomSubject = {
+      tabId,
+      name: d.nameOf(tabId, backend),
+      backend,
+      ...(key && { key }),
+      ...(workspace && { workspace })
+    }
+    return rooms.open(subject, (threadId) => showWhereItIs(threadId, subject))
+  }
+
   function butlerDestination(): Destination {
     return {
       ...d.butlerRecipient(),
@@ -362,6 +393,20 @@ export const start: PluginStart<
     return commandInto(butlerDestination(), text)
   }
 
+  function butlerChannelId(): string | undefined {
+    return discordOn() && discordConnected && relay ? binding?.channel()?.channelId : undefined
+  }
+
+  function hasButlerChannel(): boolean {
+    return !!butlerChannelId()
+  }
+
+  async function postInboxHighCard(notice: InboxHighCardAlert): Promise<void> {
+    const channelId = butlerChannelId()
+    if (!channelId || !relay) return
+    await relay.card(channelId, inboxHighCard(notice, d.butlerName()))
+  }
+
   copyEachOpenedFile(moments, (o) => copyToPhone(o.tabId, o.target, o.view))
   giveEachStartedSessionARoom(moments, { ...d.rooms, roomFor: roomForNew })
   discordFollowsEachTurn(moments, {
@@ -372,6 +417,7 @@ export const start: PluginStart<
     buttons: buttonsBuilt,
     askChannelOf: channels.askChannelOf
   })
+  whoNeedsTheAwayOwnerGetsARoom(moments, () => awayRooms)
   closeRoomsOfEndedTabs(moments, {
     typing: typingBuilt,
     relay: relayBuilt,
@@ -451,12 +497,27 @@ export const start: PluginStart<
           void relay?.catchUp()
           void oldThreads?.archiveOnce()
           registerSlashCommands()
+          instructionCards?.checkHeld()
+          writeCards?.checkHeld()
         }
       })
       discordLink = link
       return link
     },
     buildRooms: (deps) => (rooms = new Rooms({ ...deps, on: discordOn })),
+    buildAwayRooms: (deps) =>
+      (awayRooms = new AwayRooms({
+        ...deps,
+        lookedAgainAfterMs: deps.lookedAgainAfterMs(LOOKED_AGAIN_AFTER_MS),
+        reachable: () => discordConnected && !!binding?.channel(),
+        butlerSide: d.butlerSide,
+        inRoom: (tabId) => !!channels.roomOf(tabId),
+        openRoom: openRoomOfTab,
+        sayInLobby: (text) => {
+          const lobby = binding?.channel()?.channelId
+          if (lobby) relay?.say(lobby, text)
+        }
+      })),
     buildOldThreads: (deps) => (oldThreads = new OldThreads(deps)),
     buildButlerTyping: (deps) => (typing = new ButlerTyping(deps)),
     buildAskButtons: (deps) => (buttons = new AskButtons(deps)),
@@ -467,6 +528,11 @@ export const start: PluginStart<
       })),
     buildInstructionCards: (deps) =>
       (instructionCards = new InstructionCards({
+        ...deps,
+        cardWanted: (tabId) => discordConnected && discordOn() && !!relay?.reaches(tabId)
+      })),
+    buildWriteCards: (deps) =>
+      (writeCards = new WriteCards({
         ...deps,
         cardWanted: (tabId) => discordConnected && discordOn() && !!relay?.reaches(tabId)
       })),
@@ -483,7 +549,9 @@ export const start: PluginStart<
             ? secretCards?.press(i)
             : i.customId?.startsWith(INSTRUCTIONS_ID_PREFIX)
               ? instructionCards?.press(i)
-              : buttons?.press(i)
+              : i.customId?.startsWith(WRITE_ASK_ID_PREFIX)
+                ? writeCards?.press(i)
+                : buttons?.press(i)
       })),
     buildDiscordRelay: (deps) =>
       (relay = new DiscordRelay({
@@ -523,6 +591,8 @@ export const start: PluginStart<
     startDiscord,
     followDiscordSwitch,
     discordConnected: () => discordConnected,
+    hasButlerChannel,
+    postInboxHighCard,
     commandIntoButler,
     roomNoteOfKey: (key) => {
       const room = discordOn() ? rooms?.ofKey(key) : undefined
