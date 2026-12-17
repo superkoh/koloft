@@ -74,6 +74,7 @@ import {
   codexPromptsSent,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  modelPicks,
   toolApprovalAnswers,
   type CodexWireLine
 } from './helpers/codex'
@@ -282,6 +283,22 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/cold/, { timeout: 30_000 })
       await expect.poll(() => serverAlive(env, server.tabId!), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14 CODEX§16
+  test('E-RC-25: a Codex session there whose screen on this Mac stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts on the machine and binds', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: tuiCalls(env)[0].pid, kept: false }])
     } finally {
       await quitAndClose(app)
     }

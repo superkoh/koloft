@@ -2736,13 +2736,59 @@ retires on December 23, 2026. Switch to GPT-6.2 Sol to continue working in Codex
 `gpt-5.6-sol` (footer `GPT-5.6-Sol default`), and the TUI wrote
 `[notice.model_migrations] "gpt-5.6-sol" = "gpt-6.2-sol"`; the next start in that home
 asked nothing. Homes with `gpt-6.2-sol`, `gpt-5.5` or no model showed none. The words
-come from the server (no line of either binary holds "retires on"). Koloft does not
-answer it. Koloft passes `-m gpt-5.6-sol` only when a task or a saved pick names it and
-an account lists it (Koloft reads each account's `model/list` before the launch and does
-not start a model no account lists; one whose list it could not read still gets a full
-id); whether a launch
-with a first prompt waits behind the question, as behind the "Meet GPT-6 Sol" notice
-(§17), is inferred, not checked.
+come from the server (no line of either binary holds "retires on"). Koloft passes `-m
+gpt-5.6-sol` only when a task or a saved pick names it and an account lists it (Koloft
+reads each account's `model/list` before the launch and does not start a model no account
+lists; one whose list it could not read still gets a full id).
+
+Measured again 2026-12-13, codex-cli 0.177.3 (Homebrew), a python pty with `pyte` at
+120×40 running Koloft's TUI argv on an `app-server --listen unix://…` of the same build,
+a throwaway `HOME` and `CODEX_HOME` holding a copied ChatGPT login, the folder trusted,
+one run per case:
+- The screen, 1–3 s after start, before any composer:
+
+  ```
+    GPT-5.6 Sol retires on December 23, 2026.
+
+    Switch to GPT-6.2 Sol to continue working in Codex.
+
+  › 1. Try new model
+    2. Use existing model
+
+    enter/esc confirm · ⌃c quit
+  ```
+
+  "Try new model" and "Use existing model" are in the binary; the two lines above them
+  are not. In the raw output each option row is written in one run (`› 1. Try new
+  model` highlighted).
+- **A launch with a first prompt waits behind it.** With the prompt as the last argument
+  and no key for 33 s, no thread was written and nothing was sent. Without a prompt, the
+  TUI sent only `initialize`, `account/read` and `model/list` in 28 s, no `thread/start`.
+  With `resume <id>` the question came up too, with nothing of the old thread on screen,
+  and the TUI sent `thread/resume` only after the key (4 ms later).
+- **`1`, Enter and Esc each pick "Try new model".** The screen showed `• Model changed
+  to gpt-6.2-sol low`, the first prompt went out at once, and its `turn_context` read
+  `gpt-6.2-sol`, effort `low`. Through `config/batchWrite` the TUI wrote `model =
+  "gpt-6.2-sol"` and `model_reasoning_effort = "low"` (over a `high` the file held) to
+  the app-server home's `config.toml`, and `[notice.model_migrations] "gpt-5.6-sol" =
+  "gpt-6.2-sol"` to the TUI home's. With the TUI and the app-server on separate homes,
+  as a remote tab has them (§16), the model and effort went to the app-server's home and
+  the notice to the TUI's.
+- `-m gpt-5.6-sol -c model_reasoning_effort="high"` on the TUI line, in a home whose
+  `config.toml` held `model = "gpt-6.3-astra"`, asked the same; `1` ran the turn on
+  `gpt-6.2-sol` `low` and wrote `gpt-6.2-sol` over that `gpt-6.3-astra`. A second start
+  in that home with the same flags asked nothing and ran `gpt-5.6-sol` `high`: once the
+  notice is written, `-m` wins again.
+- `-m gpt-6.2-sol` with `model = "gpt-5.6-sol"` in `config.toml` asked nothing and ran
+  `gpt-6.2-sol`.
+- Separate homes, as a remote tab has them: with `gpt-5.6-sol` only in the TUI home's
+  `config.toml` it asked nothing and ran the app-server home's default `gpt-6.3-astra`;
+  with `gpt-5.6-sol` in the app-server home and the notice already in the TUI home it
+  asked nothing and ran `gpt-5.6-sol`. So the question follows the app-server's model and
+  the TUI's notice.
+- The "Meet GPT-6 Sol" page (§17, §20), shown for a model that was not retiring, was
+  closed with `2` too; whether its rows read the same was not recorded, and it was not
+  probed on 0.177.3.
 
 **0.174.0 starts a launch's first turn with its model and thinking level as 0.173.0
 does** (openai/codex#64819–#64821; 2026-12-04, a python pty running Koloft's TUI flags
