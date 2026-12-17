@@ -55,7 +55,7 @@ export const start: StartAgent = (koloft) => {
         () => userData
       ),
       search: codexSearch(() => sessions),
-      terminalSaid: () => {},
+      terminalSaid: (tabId, data) => sessions?.terminalSaid(tabId, data),
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},

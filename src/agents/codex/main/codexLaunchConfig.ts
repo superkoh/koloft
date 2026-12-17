@@ -28,8 +28,11 @@ const HALF_OF_A_CHARACTER_ALONE = /[\ud800-\udfff]/gu
 const STANDS_FOR_A_BROKEN_CHARACTER = '�'
 
 // CODEX§17
-export function developerInstructions(lines: string[]): string {
-  const text = lines.join('\n\n').replace(HALF_OF_A_CHARACTER_ALONE, STANDS_FOR_A_BROKEN_CHARACTER)
+export function developerInstructions(lines: string[], ownersOwn: unknown): string {
+  const own = typeof ownersOwn === 'string' && ownersOwn ? [ownersOwn] : []
+  const text = [...own, ...lines]
+    .join('\n\n')
+    .replace(HALF_OF_A_CHARACTER_ALONE, STANDS_FOR_A_BROKEN_CHARACTER)
   return `developer_instructions=${JSON.stringify(text)}`
 }
 
