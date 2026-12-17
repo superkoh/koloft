@@ -38,7 +38,7 @@ import { execFileSync } from 'child_process'
 import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
-import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/main/codexMinimum'
+import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
 import { keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
@@ -1841,6 +1841,22 @@ describe('CodexSessions', () => {
     )
     expect(hint).toContain('ROLE-TEXT')
     expect(hint).not.toContain('HELPERS')
+  })
+
+  // CODEX§17
+  it("the owner's own developer_instructions, as Codex reads them for the tab's folder, come first in the ones Koloft hands the app-server, since Koloft's would otherwise replace them", async () => {
+    deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
+    mocks.request.mockImplementation(async (method: string) =>
+      method === 'config/read' ? { config: { developer_instructions: 'OWNER-OTTER' } } : {}
+    )
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+    const hint = transports[0].options.configOverrides!.find((c) =>
+      c.startsWith('developer_instructions=')
+    )!
+    const handed = JSON.parse(hint.slice('developer_instructions='.length)) as string
+    expect(handed.startsWith('OWNER-OTTER\n\n')).toBe(true)
+    expect(handed).toContain('koloft help')
   })
 
   // ADR-0031
