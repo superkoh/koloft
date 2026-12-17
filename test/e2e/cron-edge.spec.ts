@@ -829,14 +829,6 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await expect(save).toBeDisabled()
 
       await edField(page, 'Name').fill(JOB)
-      await edChip(page, 'Model', 'Other…').click()
-      await edField(page, 'Model name').fill('not a model')
-      await expect
-        .poll(() => edErrors(page), { timeout: 10_000 })
-        .toContain('Use letters, digits, dots, colons, dashes or underscores.')
-      await expect(save).toBeDisabled()
-
-      await edChip(page, 'Model', 'Default').click()
       await edChip(page, 'When', 'Repeat every…').click()
       await edField(page, 'Repeat every').fill('90')
       await edFormRow(page, 'When').locator('select[aria-label="unit"]').selectOption('hours')
