@@ -2250,9 +2250,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         seenIds.add(id)
         const existing = run.children?.get(id)
         if (existing) {
-          if (existing.label !== label || existing.state !== nextState) {
-            existing.label = label
+          if (existing.state !== nextState) {
             existing.state = nextState
+            changed = true
+          }
+          // AGY§13
+          if (label !== 'Subagent' && existing.label === 'Subagent') {
+            existing.label = label
             changed = true
           }
           if (nextState === 'working' && run.unattributedBackground) {
