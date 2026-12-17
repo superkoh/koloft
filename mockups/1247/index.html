@@ -143,11 +143,11 @@
       opened: the welcome only opens by itself over an empty sidebar, so they never see it at all.
     </p>
     <p>
-      Koloft already keeps a yes-or-no for this: "has this person said yes to skipping?". Starting
-      a session from the last welcome screen, the Assist setup in the butler row, and turning the
+      Koloft already keeps a yes-or-no for this: "has this person said yes to skipping?". Starting a
+      session from the last welcome screen, the Assist setup in the butler row, and turning the
       switch on in Settings all set it to yes. Skip setup leaves it at no. Each option below shows
-      the question only while the switch is on and that answer is still no, so it shows at most
-      once per person and needs no new setting.
+      the question only while the switch is on and that answer is still no, so it shows at most once
+      per person and needs no new setting.
     </p>
     <p>
       Each frame is the window drawn with the app's own compiled CSS, in a 1440 × 900 window. Click
@@ -161,12 +161,12 @@
         <div class="shot"><iframe src="frame.html?v=a" title="A"></iframe></div>
         <ul>
           <li>
-            The person starts or resumes a session from anywhere in the window: the <b>New
-            session</b> button, ⌘N, ⌘P (also when ⌘P hands the job to the butler), a sidebar row,
-            the Recent list, the butler row, a button on an Inbox card. Right before it launches,
-            once Koloft knows it can start (an account is there, a remote machine is reachable),
-            this small question opens. It is the question the Assist setup asks today, word for
-            word.
+            The person starts or resumes a session from anywhere in the window: the
+            <b>New session</b> button, ⌘N, ⌘P (also when ⌘P hands the job to the butler), a sidebar
+            row, the Recent list, the butler row, a button on an Inbox card. Right before it
+            launches, once Koloft knows it can start (an account is there, a remote machine is
+            reachable), this small question opens. It is the question the Assist setup asks today,
+            word for word.
           </li>
           <li>
             Not asked when a sleeping tab is woken or a tab is restarted: that session already ran.
@@ -183,9 +183,7 @@
             Esc or a click outside: no session starts and nothing is saved; the next start asks
             again.
           </li>
-          <li>
-            Cost: one extra click, once, on the very first session. The session waits for it.
-          </li>
+          <li>Cost: one extra click, once, on the very first session. The session waits for it.</li>
         </ul>
       </div>
       <div class="opt">
@@ -199,8 +197,8 @@
           <li>Nothing waits for the person; the bar stays until they press one of the two.</li>
           <li>
             Cost: the session already runs steps without asking before the person reads the bar.
-            Pressing "ask instead" can only reach the next session; this one would need a restart
-            to change.
+            Pressing "ask instead" can only reach the next session; this one would need a restart to
+            change.
           </li>
         </ul>
       </div>
@@ -209,14 +207,13 @@
         <div class="shot"><iframe src="frame.html?v=c" title="C"></iframe></div>
         <ul>
           <li>
-            Under <b>New session</b> on the page a workspace shows when no session is open, the
-            same line and link as the last welcome screen. It goes once answered.
+            Under <b>New session</b> on the page a workspace shows when no session is open, the same
+            line and link as the last welcome screen. It goes once answered.
           </li>
           <li>Nothing pops up; nothing waits.</li>
           <li>
             Cost: only people who start from that page see it. Someone who clicks a session row in
-            the sidebar (a session they began in their terminal), or uses ⌘N or ⌘P, never passes
-            it.
+            the sidebar (a session they began in their terminal), or uses ⌘N or ⌘P, never passes it.
           </li>
         </ul>
       </div>
@@ -230,7 +227,9 @@
     <div class="row">
       <div class="opt">
         <h3>Claude Code</h3>
-        <div class="shot"><iframe src="frame.html?v=a&amp;a=claude" title="A, Claude Code"></iframe></div>
+        <div class="shot">
+          <iframe src="frame.html?v=a&amp;a=claude" title="A, Claude Code"></iframe>
+        </div>
       </div>
       <div class="opt">
         <h3>Codex</h3>
@@ -238,32 +237,25 @@
       </div>
       <div class="opt">
         <h3>Antigravity</h3>
-        <div class="shot"><iframe src="frame.html?v=a&amp;a=agy" title="A, Antigravity"></iframe></div>
+        <div class="shot">
+          <iframe src="frame.html?v=a&amp;a=agy" title="A, Antigravity"></iframe>
+        </div>
       </div>
     </div>
 
     <h2>Option A, step by step</h2>
-    <div class="flow">person starts or resumes a session from the window
-        │
-        ├─ switch off, or already answered yes ──► session starts, as today
-        │
-        └─ switch on and never answered
-                 │
-                 ▼
-          "Before your first session"
-                 │
-       ┌─────────┼──────────────────┐
-       ▼         ▼                  ▼
-   Yes, don't   No, ask me first   Esc / click outside
-   ask          (switch goes off)  (nothing saved,
-       │         │                  no session)
-       ▼         ▼
-   session starts, the way picked; never asked again</div>
+    <div class="flow">
+      person starts or resumes a session from the window │ ├─ switch off, or already answered yes
+      ──► session starts, as today │ └─ switch on and never answered │ ▼ "Before your first session"
+      │ ┌─────────┼──────────────────┐ ▼ ▼ ▼ Yes, don't No, ask me first Esc / click outside ask
+      (switch goes off) (nothing saved, │ │ no session) ▼ ▼ session starts, the way picked; never
+      asked again
+    </div>
     <p>
       Not asked: tabs Koloft reopens by itself when it starts, a sleeping tab woken up, a tab
       restarted, and sessions started without the person at the window (by another session with
-      <code>koloft session new</code>, by a scheduled task, or from Discord). The setting applies
-      to those as it does today.
+      <code>koloft session new</code>, by a scheduled task, or from Discord). The setting applies to
+      those as it does today.
     </p>
 
     <h2>People who already use Koloft, after the update</h2>
@@ -306,9 +298,8 @@
       <tr>
         <td><b>Claude Code</b></td>
         <td>
-          Same question. The switch is read when the session launches, new or resumed, so the
-          answer reaches this session. "Asking" means its auto mode: it asks only about risky
-          steps.
+          Same question. The switch is read when the session launches, new or resumed, so the answer
+          reaches this session. "Asking" means its auto mode: it asks only about risky steps.
         </td>
         <td>Same. The remote launch reads the switch the same way.</td>
       </tr>
@@ -317,17 +308,17 @@
         <td>
           Same question. A new session gets the answer at once. A resumed Codex session does not
           read the switch today: one Koloft first started keeps the way it started (so one started
-          while skipping keeps skipping, even after "No"), and one started in the terminal keeps
-          its own setting. So on a Codex resume the answer reaches the next new Codex session, not
-          the one being resumed. Changing that is its own issue, not part of this one.
+          while skipping keeps skipping, even after "No"), and one started in the terminal keeps its
+          own setting. So on a Codex resume the answer reaches the next new Codex session, not the
+          one being resumed. Changing that is its own issue, not part of this one.
         </td>
         <td>Same as this Mac.</td>
       </tr>
       <tr>
         <td><b>Antigravity</b></td>
         <td>
-          Same question. The switch is read when the session launches, new or resumed, so the
-          answer reaches this session.
+          Same question. The switch is read when the session launches, new or resumed, so the answer
+          reaches this session.
         </td>
         <td>Same.</td>
       </tr>
