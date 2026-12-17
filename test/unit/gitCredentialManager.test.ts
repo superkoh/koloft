@@ -9,6 +9,7 @@ import {
 } from '../../src/main/gitCredentialManager'
 
 const QUIET_GET_TAKES_MS = 150
+const GCM_STORE_REFUSED_EXIT = 255
 const MAC_TRACE =
   '12:00:00.000000 ...OpenBrowser.cs:10 trace: [OpenBrowser] Opening browser using framework shell-execute: https://x/authorize?a=1&b=2\n'
 const LINUX_TRACE =
@@ -26,6 +27,8 @@ process.stdin.on('end', () => {
     if (/^(GCM_|GIT_)/.test(k)) env[k] = v
   const finish = () => {
     fs.appendFileSync(process.env.FAKE_GCM_LOG, JSON.stringify({ op, input, env, start, end: Date.now() }) + '\\n')
+    if (op === 'erase' && process.env.FAKE_GCM_REFUSES_HOST && input.includes('host=' + process.env.FAKE_GCM_REFUSES_HOST + '\\n'))
+      process.exit(${GCM_STORE_REFUSED_EXIT})
     if (op === 'get') process.stdout.write('protocol=https\\nhost=x\\nusername=oauth2\\npassword=tok-' + process.env.GCM_NAMESPACE + '\\n')
   }
   if (op === 'get' && process.env.GCM_INTERACTIVE !== 'never') {
@@ -47,6 +50,7 @@ let root: string
 let stateDir: string
 let log: string
 let gcm: CredentialManager
+let refusesHost: string | undefined
 
 const logged = (): Logged[] =>
   fs
@@ -62,6 +66,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(root, 'fake-gcm.js'), FAKE_GCM)
   process.env.KOLOFT_TEST_GCM = path.join(root, 'fake-gcm.js')
   delete process.env.KOLOFT_KEYCHAIN_FILE
+  refusesHost = undefined
   gcm = new CredentialManager({
     bin: undefined,
     stateDir,
@@ -69,6 +74,7 @@ beforeEach(() => {
       PATH: process.env.PATH,
       HOME: root,
       FAKE_GCM_LOG: log,
+      ...(refusesHost && { FAKE_GCM_REFUSES_HOST: refusesHost }),
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'include.path',
       GIT_CONFIG_VALUE_0: '/koloft/master',
@@ -122,8 +128,8 @@ describe('CredentialManager', () => {
     expect(b.start).toBeGreaterThanOrEqual(a.end)
   })
 
-  it('erase clears the token and every refresh-token entry the providers keep, all through the generic provider', async () => {
-    await gcm.erase(gitlab)
+  it('erase clears the token and every refresh-token entry the providers keep, all through the generic provider, and counts as done when every run exits 0, even with nothing left to erase', async () => {
+    expect(await gcm.erase(gitlab)).toBe(true)
     const runs = logged()
     expect(runs.map((r) => [r.op, r.env.GCM_PROVIDER])).toEqual(Array(4).fill(['erase', 'generic']))
     expect(runs.map((r) => r.input)).toEqual([
@@ -132,6 +138,11 @@ describe('CredentialManager', () => {
       'protocol=https\nhost=refresh_token.gitlab.com\n\n',
       'protocol=https\nhost=gitlab.com\npath=refresh_token\n\n'
     ])
+  })
+
+  it('erase is not done when the login tool’s store refuses any one of its runs, not only the first or the last', async () => {
+    refusesHost = 'oauth-refresh-token.gitlab.com'
+    expect(await gcm.erase(gitlab)).toBe(false)
   })
 
   it('signing in may prompt, traces, reports the page it opened and returns the credential', async () => {

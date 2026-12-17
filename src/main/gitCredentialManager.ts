@@ -193,15 +193,17 @@ export class CredentialManager {
     return r?.code === 0 ? parseCredentialOutput(r.stdout) : null
   }
 
-  async erase(a: GcmAccount): Promise<void> {
+  async erase(a: GcmAccount): Promise<boolean> {
     const host = new URL(a.url).host
+    let erased = true
     for (const at of [
       {},
       { host: `oauth-refresh-token.${host}` },
       { host: `refresh_token.${host}` },
       { path: 'refresh_token' }
     ])
-      await this.quiet('erase', a, at, 'generic')
+      if ((await this.quiet('erase', a, at, 'generic'))?.code !== 0) erased = false
+    return erased
   }
 
   signIn(

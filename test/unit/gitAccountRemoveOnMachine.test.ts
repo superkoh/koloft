@@ -38,6 +38,20 @@ const carol: GitAccount = {
   addedAt: 1
 }
 
+const dave: GitAccount = {
+  id: 'gitlab.com/dave',
+  platform: 'gitlab',
+  url: 'https://gitlab.com',
+  host: 'gitlab.com',
+  login: 'dave',
+  gcmNamespace: 'koloft-test-dave',
+  default: true,
+  status: 'ok',
+  addedAt: 1
+}
+const DAVE_SIGN_IN = { username: 'oauth2', password: 'dave-oauth-token' }
+const FAKE_GCM = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-gcm.js')
+
 let machineHome: string
 let machine: 'up' | 'down' | 'silent'
 
@@ -156,6 +170,38 @@ describe('removing a git account kept on this Mac', () => {
     expect(await s.remove(carol.id)).toEqual({ ok: true })
     expect(listedHere()).toEqual([])
     expect(await gitTokenRead(carol.host, carol.login)).toBeNull()
+  })
+
+  it('keeps a browser-signed-in account listed and says so when the login tool cannot erase its sign-in, and a try once the store lets go removes it', async () => {
+    const gcmHome = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-gcm-home-'))
+    const store = path.join(path.dirname(keychainFile), 'gcm-store', 'fake-gcm-store.json')
+    fs.mkdirSync(path.dirname(store), { recursive: true })
+    fs.writeFileSync(store, JSON.stringify({ [dave.gcmNamespace!]: DAVE_SIGN_IN }))
+    saveSettings({ gitAccounts: [dave] })
+    process.env.KOLOFT_TEST_GCM = FAKE_GCM
+    process.env.KOLOFT_FAKE_GCM_HOME = gcmHome
+    try {
+      const s = service()
+      fs.chmodSync(store, 0o400)
+      try {
+        const refused = await s.remove(dave.id)
+        expect(refused.ok).toBe(false)
+        expect(refused.ok === false && refused.problem).toBeTruthy()
+      } finally {
+        fs.chmodSync(store, 0o600)
+      }
+      expect(listedHere()).toEqual(['dave'])
+      expect(JSON.parse(fs.readFileSync(store, 'utf8'))[dave.gcmNamespace!]).toEqual(DAVE_SIGN_IN)
+
+      expect(await s.remove(dave.id)).toEqual({ ok: true })
+      expect(listedHere()).toEqual([])
+      expect(JSON.parse(fs.readFileSync(store, 'utf8'))[dave.gcmNamespace!]).toBeUndefined()
+    } finally {
+      delete process.env.KOLOFT_TEST_GCM
+      delete process.env.KOLOFT_FAKE_GCM_HOME
+      fs.rmSync(path.dirname(store), { recursive: true, force: true })
+      fs.rmSync(gcmHome, { recursive: true, force: true })
+    }
   })
 
   it('a token that was never in the Keychain still counts as removed', async () => {
