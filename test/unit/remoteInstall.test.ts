@@ -15,7 +15,11 @@ import {
   parseHeartbeat
 } from '../../src/main/remote/install'
 import { answerOf } from '../../src/main/remote/ssh'
-import { REMOTE_CLAUDE_PROJECTS } from '../../src/agents/claude/main/claudeMirror'
+import {
+  REMOTE_CLAUDE_PROJECTS,
+  claudeRecordsFolder
+} from '../../src/agents/claude/main/claudeMirror'
+import { encodeCwd } from '../../src/shared/cwdKey'
 import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
@@ -35,6 +39,8 @@ const claudesTmp = (parsed: ReturnType<typeof parseHeartbeat>): MachineTmp | und
 const claudesToolShells = (parsed: ReturnType<typeof parseHeartbeat>): ToolShellsOnMachine | null =>
   toolShellsSaid(parsed.saidByAgent.get('claude') ?? [])
 const ENSURE_SH = ensureSh(EVERY_AGENTS_ENSURE)
+
+const CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS = 200
 
 const CLAUDE_PROJECTS_OF_API = [{ folder: REMOTE_CLAUDE_PROJECTS, subfolders: ['-home-koh-api'] }]
 
@@ -664,6 +670,44 @@ describe('the heartbeat question', () => {
     fs.rmSync(path.join(hookDir, 't2.status.jsonl'))
     expect(mirrors().hooks).not.toBe(added.hooks)
   }, 120_000)
+
+  // CC§2 PLATFORM§37
+  it("stamps the transcripts of a workspace whose Claude Code folder name was cut to its first 200 characters plus a suffix, so a line added there after the first copy is copied too, and another project's files never move the stamp", () => {
+    const longWorkspace = `/home/koh/${'a-very-long-folder-name-'.repeat(9)}api`
+    const cutTo = CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS
+    expect(encodeCwd(longWorkspace).length).toBeGreaterThan(cutTo)
+    const home = fs.mkdtempSync(path.join(dir, 'long-home-'))
+    const projects = path.join(home, '.claude', 'projects')
+    const mine = path.join(projects, `${encodeCwd(longWorkspace).slice(0, cutTo)}-ezjn6r`)
+    const other = path.join(projects, '-srv-www')
+    for (const d of [mine, other]) fs.mkdirSync(d, { recursive: true })
+    fs.writeFileSync(path.join(mine, 's1.jsonl'), 'a\n')
+    fs.writeFileSync(path.join(other, 's3.jsonl'), 'a\n')
+    const records = claudeRecordsFolder('/ud/remote/devbox')
+    const stamp = (): string | undefined => {
+      const cmd = heartbeatCmd(
+        PIECES,
+        [],
+        [],
+        [{ folder: records.from, subfolders: [records.subfolderOf(longWorkspace)] }]
+      )
+      const res = spawnSync('sh', ['-c', cmd], {
+        encoding: 'utf8',
+        env: { ...envOutsideATab(), HOME: home }
+      })
+      expect(res.status).toBe(0)
+      return parseHeartbeat(res.stdout, PIECES).mirrors.byWorkspace[0]
+    }
+    const first = stamp()
+    expect(first).toMatch(/^\d+ \d+$/)
+    fs.appendFileSync(path.join(other, 's3.jsonl'), 'b\n')
+    expect(stamp()).toBe(first)
+    fs.appendFileSync(
+      path.join(mine, 's1.jsonl'),
+      '{"type":"ai-title","aiTitle":"Fix the login"}\n'
+    )
+    expect(stamp()).not.toBe(first)
+  })
 
   it('stamps each extra folder it is asked to mirror under the home, one line apiece in the order asked, so a change in one leaves the others and the workspace folders as they were', () => {
     const home = path.join(dir, 'home')

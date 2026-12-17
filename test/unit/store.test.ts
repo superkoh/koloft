@@ -9,8 +9,12 @@ import {
   openInterceptedFile,
   markRestoreLaunch,
   consumeRestoreExit,
-  removeWorkspaceForGood
+  notePromptBeforeBind,
+  removeWorkspaceForGood,
+  launchAndAddTab,
+  NoticeShown
 } from '../../src/renderer/src/store'
+import type { LaunchNotice, SettingToOpen } from '@shared/pickAgain'
 import {
   allEditTabs,
   beginEdit,
@@ -755,6 +759,86 @@ describe('store: every toast auto-dismisses now that the download list holds the
   })
 })
 
+describe('store: a start refused for its model shows a notice that stays, with a way back to the setting that named the model', () => {
+  const NOTICE: LaunchNotice = {
+    text: 'No Codex account has Sol (set in: workspace app)',
+    opens: { at: 'workspace', workspace: '/w/app', backend: 'codex' }
+  }
+  beforeEach(() => {
+    useStore.setState({
+      notice: null,
+      pickAgain: null,
+      sessionDefaultsOf: null,
+      toast: null,
+      toastReveal: null,
+      settingsOpen: false
+    })
+  })
+  afterEach(() => {
+    useStore.getState().dismissToast()
+    vi.useRealTimers()
+  })
+
+  it('opens no tab, shows the notice, and lets the dialog that asked know the notice says why', async () => {
+    ;(globalThis as { window?: unknown }).window = {
+      api: { terminal: { create: async () => ({ ok: false, code: 'model', notice: NOTICE }) } }
+    }
+    await expect(launchAndAddTab({ kind: 'codex', cwd: '/w/app' })).rejects.toBeInstanceOf(
+      NoticeShown
+    )
+    expect(useStore.getState().tabs).toEqual([])
+    expect(useStore.getState().notice).toEqual(NOTICE)
+  })
+
+  it('stays up until it is closed', () => {
+    vi.useFakeTimers()
+    useStore.getState().showNotice(NOTICE)
+    vi.advanceTimersByTime(10 * 60_000)
+    expect(useStore.getState().notice).toEqual(NOTICE)
+    useStore.getState().dismissNotice()
+    expect(useStore.getState().notice).toBeNull()
+  })
+
+  it('is never said twice: a toast with the notice’s own words is dropped, another toast still shows', () => {
+    useStore.getState().showNotice(NOTICE)
+    useStore.getState().showToast(NOTICE.text)
+    expect(useStore.getState().toast).toBeNull()
+    useStore.getState().showToast('Folder is gone')
+    expect(useStore.getState().toast).toBe('Folder is gone')
+  })
+
+  it('Pick again closes the notice and opens the layer that set the model', () => {
+    const pickAgain = (opens: SettingToOpen) => {
+      useStore.setState({ notice: { text: 'x', opens }, pickAgain: null, sessionDefaultsOf: null })
+      useStore.getState().openModelSetting(opens)
+      const s = useStore.getState()
+      expect(s.notice).toBeNull()
+      return s
+    }
+
+    expect(pickAgain(NOTICE.opens).sessionDefaultsOf).toEqual({
+      wsPath: '/w/app',
+      backend: 'codex'
+    })
+
+    const koloft = pickAgain({ at: 'koloft', backend: 'agy' })
+    expect(koloft).toMatchObject({ settingsOpen: true, settingsPane: 'sessions' })
+    expect(koloft.pickAgain).toEqual({ at: 'koloft', backend: 'agy' })
+
+    const butler = pickAgain({ at: 'assist', row: 'butler' })
+    expect(butler).toMatchObject({ settingsOpen: true, settingsPane: 'plugin:butler' })
+    expect(butler.pickAgain).toEqual({ at: 'assist', row: 'butler' })
+
+    const task = { at: 'task', workspace: '/w/app', jobId: 'j1' } as const
+    expect(pickAgain(task).pickAgain).toEqual(task)
+
+    expect(pickAgain({ at: 'accounts' })).toMatchObject({
+      settingsOpen: true,
+      settingsPane: 'accounts'
+    })
+  })
+})
+
 describe('store: a tab’s bound session id across the ⇧⌘R restart window, before SessionStart binds the fresh pty', () => {
   const restarted = {
     id: 'pty-new',
@@ -1088,6 +1172,27 @@ describe('closing the session on screen selects the row of the workspace it was 
       expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
       expect(useStore.getState().lastWsPath).toBe('/w/a')
     })
+
+  it('selects the workspace of a session at its prompt with no conversation yet, found by its folder, and not while it is still starting or asking a question before it', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/other'), workspace('/w/a')] })
+    const s = useStore.getState()
+    s.addTab({ id: 'prompt-left', kind: 'claude', title: 'S', cwd: '/w/other', alive: true })
+    s.setSessions([session('prompt-left')])
+    s.addTab({ id: 'starting', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    useStore.getState().removeTab('starting')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'prompt-left' })
+
+    s.addTab({ id: 'asking', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    notePromptBeforeBind('asking', true)
+    notePromptBeforeBind('asking', false)
+    useStore.getState().removeTab('asking')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'prompt-left' })
+
+    s.addTab({ id: 'at-prompt', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    notePromptBeforeBind('at-prompt', true)
+    useStore.getState().removeTab('at-prompt')
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
 
   it('selects the workspace of a session that ended, and whose row went from the list, before its terminal exited', () => {
     useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-end-first'])] })

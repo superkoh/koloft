@@ -24,11 +24,7 @@ export interface EnvNames {
 export interface NamedModel {
   id: string
   label: string
-  notOnEveryAccount?: true
 }
-
-export const TASK_TIERS = ['very simple', 'normal', 'very hard'] as const
-export type TaskTier = (typeof TASK_TIERS)[number]
 
 export interface ModelPick {
   model: string
@@ -124,12 +120,9 @@ export interface AgentManifest {
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   envNameOfItsSessionIdInCommandsItRuns: string
-  modelEveryAccountTakes?: string
-  normalTaskFamilyEveryAccountHas?: string
-  strongestModelFamily: string
   namedModels: readonly NamedModel[]
-  modelsSomeAccountsNoLongerList?: readonly string[]
-  picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>
+  brandWordStartingItsModelIds: string
+  pickEveryAccountRunsBelowItsCostlierOwnDefault?: ModelPick
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>
   ownSettings: Readonly<Record<string, OwnSetting>>
   slotFills: Readonly<Record<string, string>>

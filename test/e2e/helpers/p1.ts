@@ -6,17 +6,12 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
-import { TIER_PICKS, pickFlags } from '../../../src/shared/sessionPicks'
 import type {
   BackendAvailability,
-  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
 } from '../../../src/shared/types'
-
-export const picksFor = (backend: BackendId): string =>
-  pickFlags(TIER_PICKS[backend]['very simple'])
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
 export const SCREEN_DIR = path.join(REPO_ROOT, 'test-results', 'p1-screens')
@@ -248,6 +243,27 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   fs.mkdirSync(path.dirname(wt), { recursive: true })
   execFileSync('git', ['worktree', 'add', '-q', wt, '-b', `worktree-${name}`], { cwd: repo })
   return fs.realpathSync(wt)
+}
+
+export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
+  const wt = gitWorktreeAdd(repo, name)
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.email=e2e@koloft.test',
+      '-c',
+      'user.name=koloft-e2e',
+      'commit',
+      '--allow-empty',
+      '-q',
+      '-m',
+      'work left on the branch'
+    ],
+    { cwd: wt }
+  )
+  execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
+  return execFileSync('git', ['rev-parse', `worktree-${name}`], { cwd: repo, encoding: 'utf8' })
 }
 
 // CC§2
@@ -1276,4 +1292,13 @@ export async function fetchNowInGitPanel(page: Page, wsName: string): Promise<vo
   await panel.locator('.tbu-act', { hasText: 'Fetch now' }).click()
   await page.mouse.move(1, 1)
   await expect(panel).toHaveCount(0)
+}
+
+export async function turnOffSessionsAskingWhatIsNext(page: Page): Promise<void> {
+  const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext)))
+    .toBe(false)
 }
