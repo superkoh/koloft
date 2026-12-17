@@ -2,14 +2,19 @@ import { describe, it, expect } from 'vitest'
 // @ts-expect-error
 import * as untyped from '../../scripts/e2e/vm.mjs'
 
-const { testsAtOnce, shareOfTheVm } = untyped as {
+type OtherRun = { workers?: number; waitingSince?: number | null }
+
+const { testsAtOnce, shareOfTheVm, waitsAhead, workersAsked } = untyped as {
   testsAtOnce: (size: { cpus: number; memoryMb: number }) => number
   shareOfTheVm: (input: {
     oneRun: number
     asked: number | null
     tests: number
     taken: number
+    someoneWaitsAhead?: boolean
   }) => number
+  waitsAhead: (myWaitSince: number | null, others: OtherRun[]) => boolean
+  workersAsked: (asked: string | null, cpus: number) => number | null
 }
 
 const GB = 1024
@@ -94,5 +99,91 @@ describe('a run whose person passed --workers N', () => {
     expect(shareOfTheVm({ oneRun: ONE_RUN, asked: null, tests: MANY_TESTS, taken: 20 })).toBe(WAIT)
     expect(shareOfTheVm({ oneRun: ONE_RUN, asked: null, tests: MANY_TESTS, taken: 10 })).toBe(WAIT)
     expect(shareOfTheVm({ oneRun: ONE_RUN, asked: null, tests: 2, taken: 10 })).toBe(2)
+  })
+})
+
+describe('runs waiting for room in the test VM are served first come, first served', () => {
+  const ONE_RUN = 8
+
+  it('a run not yet waiting is behind any run already waiting', () => {
+    expect(waitsAhead(null, [{ workers: 8 }, { waitingSince: 100 }])).toBe(true)
+  })
+
+  it('a waiting run is behind a run that started waiting before it, and ahead of one that started after', () => {
+    expect(waitsAhead(200, [{ waitingSince: 100 }])).toBe(true)
+    expect(waitsAhead(200, [{ waitingSince: 300 }])).toBe(false)
+    expect(waitsAhead(200, [{ workers: 4 }, { waitingSince: 300 }])).toBe(false)
+  })
+
+  it('no one is ahead when no other run in the VM is waiting', () => {
+    expect(waitsAhead(null, [])).toBe(false)
+    expect(waitsAhead(null, [{ workers: 8 }, { workers: 4, waitingSince: null }])).toBe(false)
+    expect(waitsAhead(200, [{ workers: 8 }])).toBe(false)
+  })
+
+  it('a run with someone waiting ahead of it gets nothing, even when there is room it could use', () => {
+    expect(
+      shareOfTheVm({
+        oneRun: ONE_RUN,
+        asked: null,
+        tests: MANY_TESTS,
+        taken: 0,
+        someoneWaitsAhead: true
+      })
+    ).toBe(WAIT)
+    expect(
+      shareOfTheVm({ oneRun: ONE_RUN, asked: null, tests: 2, taken: 9, someoneWaitsAhead: true })
+    ).toBe(WAIT)
+    expect(
+      shareOfTheVm({
+        oneRun: ONE_RUN,
+        asked: 1,
+        tests: MANY_TESTS,
+        taken: 8,
+        someoneWaitsAhead: true
+      })
+    ).toBe(WAIT)
+  })
+
+  it('a large run that waits is not passed by a later small run that would fit', () => {
+    const held = [{ workers: 9 }]
+    const largeWaitsSince = 100
+    expect(shareOfTheVm({ oneRun: ONE_RUN, asked: null, tests: MANY_TESTS, taken: 9 })).toBe(WAIT)
+    const others = [...held, { waitingSince: largeWaitsSince }]
+    expect(
+      shareOfTheVm({
+        oneRun: ONE_RUN,
+        asked: null,
+        tests: 2,
+        taken: 9,
+        someoneWaitsAhead: waitsAhead(null, others)
+      })
+    ).toBe(WAIT)
+    expect(
+      shareOfTheVm({
+        oneRun: ONE_RUN,
+        asked: null,
+        tests: MANY_TESTS,
+        taken: 0,
+        someoneWaitsAhead: waitsAhead(largeWaitsSince, [{ waitingSince: 200 }])
+      })
+    ).toBe(ONE_RUN)
+  })
+})
+
+describe('the --workers a person passes, read for the test VM', () => {
+  it('is null when not given', () => {
+    expect(workersAsked(null, 15)).toBeNull()
+  })
+
+  it('a whole number stays that number', () => {
+    expect(workersAsked('3', 15)).toBe(3)
+    expect(workersAsked('20', 4)).toBe(20)
+  })
+
+  it('a percentage is that share of the VM’s CPUs, rounded down, and never fewer than one', () => {
+    expect(workersAsked('50%', 15)).toBe(7)
+    expect(workersAsked('100%', 8)).toBe(8)
+    expect(workersAsked('1%', 4)).toBe(1)
   })
 })

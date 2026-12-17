@@ -56,9 +56,11 @@ function optionValue(list, name) {
 function askedWorkers() {
   const asked = WORKERS_OPTIONS.map((name) => optionValue(args, name)).find((v) => v !== null)
   if (asked === undefined) return null
-  if (!/^[1-9]\d*$/.test(asked))
-    throw new Error(`--workers takes a whole number of tests for the test VM, not ${asked}`)
-  return Number(asked)
+  if (!/^[1-9]\d*%?$/.test(asked))
+    throw new Error(
+      `--workers takes a whole number of tests or a percentage of the CPUs, not ${asked}`
+    )
+  return asked
 }
 
 function playwrightHere(runArgs, env, stdio = 'inherit') {

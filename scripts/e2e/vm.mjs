@@ -313,13 +313,32 @@ export function testsAtOnce({ cpus, memoryMb }) {
   )
 }
 
-export function shareOfTheVm({ oneRun, asked, tests, taken }) {
+const allRunsAtOnce = (oneRun) => Math.floor(oneRun * ALL_RUNS_TOGETHER_PER_ONE_RUN)
+
+export function shareOfTheVm({ oneRun, asked, tests, taken, someoneWaitsAhead }) {
+  if (someoneWaitsAhead) return 0
   const wanted = asked ?? Math.max(1, Math.min(oneRun, tests))
   if (taken === 0) return wanted
-  const free = Math.floor(oneRun * ALL_RUNS_TOGETHER_PER_ONE_RUN) - taken
+  const free = allRunsAtOnce(oneRun) - taken
   if (asked !== null) return free >= asked ? asked : 0
   const least = Math.min(wanted, Math.ceil(oneRun * SHARE_OF_ONE_RUN_WORTH_STARTING_WITH))
   return free >= least ? Math.min(wanted, free) : 0
+}
+
+export function waitsAhead(myWaitSince, others) {
+  return others.some((run) => run.waitingSince && (!myWaitSince || run.waitingSince < myWaitSince))
+}
+
+export function workersAsked(asked, cpus) {
+  if (asked === null) return null
+  return asked.endsWith('%')
+    ? Math.max(1, Math.floor((cpus * Number(asked.slice(0, -1))) / 100))
+    : Number(asked)
+}
+
+function writeLease(file, holder) {
+  fs.writeFileSync(`${file}.next`, JSON.stringify(holder))
+  fs.renameSync(`${file}.next`, file)
 }
 
 function sizeOfVm(ip) {
@@ -333,32 +352,40 @@ function sizeOfVm(ip) {
 }
 
 const othersIn = (runs) =>
-  runs.map((run) => `pid ${run.pid} in ${run.copy}: ${run.workers ?? 0}`).join(', ')
+  runs.map((run) => `pid ${run.pid} in ${run.copy}: ${run.workers ?? 'waiting'}`).join(', ')
 
-async function takeRoomInVm({ stop, ip, runId, lease, asked, tests }) {
+async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, tests }) {
   const size = sizeOfVm(ip)
   const oneRun = testsAtOnce(size)
-  let told = false
+  const asked = workersAsked(askedAs, size.cpus)
+  let waitingSince = null
   for (;;) {
-    const { workers, others, taken } = await withCopiesLock(stop, () => {
-      const others = liveRuns().filter((run) => run.runId !== runId && run.workers > 0)
-      const taken = others.reduce((sum, run) => sum + run.workers, 0)
-      const workers = shareOfTheVm({ oneRun, asked, tests, taken })
-      if (workers > 0) fs.writeFileSync(lease, JSON.stringify({ ...lockHolder(lease), workers }))
-      return { workers, others, taken }
+    const { workers, others, taken, startsWaiting } = await withCopiesLock(stop, () => {
+      const others = liveRuns().filter(
+        (run) => run.runId !== runId && (run.workers > 0 || run.waitingSince)
+      )
+      const taken = others.reduce((sum, run) => sum + (run.workers ?? 0), 0)
+      const someoneWaitsAhead = waitsAhead(waitingSince, others)
+      const workers = shareOfTheVm({ oneRun, asked, tests, taken, someoneWaitsAhead })
+      const startsWaiting = workers === 0 && !waitingSince
+      if (workers > 0) writeLease(lease, { ...holder, workers })
+      if (startsWaiting) {
+        waitingSince = Date.now()
+        writeLease(lease, { ...holder, waitingSince })
+      }
+      return { workers, others, taken, startsWaiting }
     })
     const theirs = `other runs in it hold ${taken} (${othersIn(others)})`
     if (workers > 0) {
       console.log(
-        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${asked !== null ? ', as --workers asks' : ''}${taken > 0 ? `; ${theirs}` : ''}`
+        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${asked !== null ? ', as --workers asks' : ''}${others.length > 0 ? `; ${theirs}` : ''}`
       )
       return workers
     }
-    if (!told)
+    if (startsWaiting)
       console.log(
-        `e2e: waiting for room in ${VM_NAME}: all runs in it together run at most ${Math.floor(oneRun * ALL_RUNS_TOGETHER_PER_ONE_RUN)} tests at a time, and ${theirs}`
+        `e2e: waiting for room in ${VM_NAME}, first come first served: all runs in it together run at most ${allRunsAtOnce(oneRun)} tests at a time, and ${theirs}`
       )
-    told = true
     stopIfAsked(stop)
     await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
     stopIfAsked(stop)
@@ -485,12 +512,10 @@ export async function runInVm({
   const lease = path.join(runDir, LEASE_FILE)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
+  const holder = { pid: process.pid, since: new Date().toISOString(), copy: cwd }
   await withCopiesLock(stop, () => {
     fs.mkdirSync(runDir, { recursive: true })
-    fs.writeFileSync(
-      lease,
-      JSON.stringify({ pid: process.pid, since: new Date().toISOString(), copy: cwd })
-    )
+    writeLease(lease, holder)
   })
   let workers
   try {
@@ -500,6 +525,7 @@ export async function runInVm({
       ip,
       runId,
       lease,
+      holder,
       asked: askedWorkers,
       tests: tests.length * repeatEach
     })
@@ -536,6 +562,7 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
     { env: sshEnv(KIT), stdio }
   )
+  child.on('exit', () => writeLease(lease, holder))
   return {
     child,
     report: path.join(runDir, 'report.json'),
