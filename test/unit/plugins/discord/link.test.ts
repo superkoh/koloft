@@ -30,13 +30,17 @@ function stoppedLink(): DiscordLink {
   return link
 }
 
-async function linkTo(server: http.Server): Promise<DiscordLink> {
+async function linkTo(
+  server: http.Server,
+  more: Partial<DiscordLinkDeps> = {}
+): Promise<DiscordLink> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
   const link = new DiscordLink({
     ...deps(),
     apiUrl: `http://127.0.0.1:${port}`,
-    readToken: async () => 'token'
+    readToken: async () => 'token',
+    ...more
   })
   await link.connect()
   return link
@@ -105,6 +109,82 @@ describe('DiscordLink: a card longer than one message', () => {
       link.stop()
       server.closeAllConnections()
       await new Promise((r) => server.close(r))
+    }
+  })
+})
+
+describe('DiscordLink: a room thread the owner deleted on Discord', () => {
+  const GONE = 'gone-thread'
+
+  async function linkToADeletedThread(): Promise<{
+    link: DiscordLink
+    bodies: Record<string, unknown>[]
+    reports: string[]
+    pushedFailing: Record<string, string>[]
+    close: () => Promise<void>
+  }> {
+    const bodies: Record<string, unknown>[] = []
+    const reports: string[] = []
+    const pushedFailing: Record<string, string>[] = []
+    const server = http.createServer((req, res) => {
+      const reply = (status: number, body?: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(body === undefined ? undefined : JSON.stringify(body))
+      }
+      const url = req.url ?? ''
+      if (url.endsWith('/users/@me')) return reply(200, { id: 'bot', username: 'bot' })
+      if (url.endsWith('/oauth2/applications/@me')) return reply(200, { id: 'app', flags: 1 << 19 })
+      if (req.method === 'POST' && url.endsWith(`/channels/${GONE}/messages`)) {
+        let text = ''
+        req.on('data', (chunk: Buffer) => (text += chunk.toString()))
+        req.on('end', () => {
+          bodies.push(JSON.parse(text) as Record<string, unknown>)
+          reply(404, { message: 'Unknown Channel', code: 10003 })
+        })
+        return
+      }
+      reply(404, { message: 'Unknown' })
+    })
+    const link = await linkTo(server, {
+      postFailed: (channelId) => reports.push(channelId),
+      push: (status) => pushedFailing.push(status.failing)
+    })
+    return {
+      link,
+      bodies,
+      reports,
+      pushedFailing,
+      close: async () => {
+        link.stop()
+        server.closeAllConnections()
+        await new Promise((r) => server.close(r))
+      }
+    }
+  }
+
+  it('the closing line still goes out without a phone notification, and when Discord refuses it no could-not-post report is made and the channel is never listed as failing', async () => {
+    const t = await linkToADeletedThread()
+    try {
+      await expect(t.link.postWithoutPush(GONE, '⏹ Closed.')).rejects.toThrow()
+      expect(t.bodies).toHaveLength(1)
+      expect(t.bodies[0].content).toBe('⏹ Closed.')
+      expect(t.bodies[0].flags).toBe(1 << 12)
+      expect(t.reports).toEqual([])
+      expect(t.link.status().failing).toEqual({})
+      expect(t.pushedFailing.filter((f) => GONE in f)).toEqual([])
+    } finally {
+      await t.close()
+    }
+  })
+
+  it('an ordinary post Discord refuses there still reports it could not post and lists the channel as failing', async () => {
+    const t = await linkToADeletedThread()
+    try {
+      await expect(t.link.post(GONE, 'hello')).rejects.toThrow()
+      expect(t.reports).toEqual([GONE])
+      expect(Object.keys(t.link.status().failing)).toEqual([GONE])
+    } finally {
+      await t.close()
     }
   })
 })
