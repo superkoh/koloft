@@ -1064,6 +1064,126 @@ describe('CronRunner — a live run growing up', () => {
     }
   })
 
+  it('with "Close it" on, a finished run whose end-of-run check fails three times in a row says once that it was not closed and why, and still closes once the check works', async () => {
+    let fails = 0
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: async () => {
+        if (fails) throw new Error(`index.lock exists (${fails++})\nfatal: more detail`)
+        return []
+      }
+    })
+    h.flags.busy = true
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still finishing'
+    )
+
+    h.flags.busy = false
+    fails = 1
+    await h.fireTimers(T0 + 1 * MIN)
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    await h.fireTimers(T0 + 3 * MIN)
+    const why = 'could not check whether it can close — index.lock exists (3)'
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.notify.mock.calls).toEqual([['Nightly report', `Finished, but not closed — ${why}`]])
+    expect(h.toasts.at(-1)).toBe(`⏰ Nightly report finished but was not closed: ${why}`)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+
+    await h.fireTimers(T0 + 4 * MIN)
+    await h.fireTimers(T0 + 5 * MIN)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = 0
+    await h.fireTimers(T0 + 6 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history[0].state).toBe('finished')
+  })
+
+  it('with "Close it" on, a run held by sessions it started whose check fails three times in a row says why once, even across another turn, stays counted as held by them, and reads so again, without a new word, once the check works', async () => {
+    let fails = false
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      sessionsItStartedOpen: async () => {
+        if (fails) throw new Error('could not reach the host')
+        return h.flags.startedOpen
+      }
+    })
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = true
+    for (const minute of [1, 2, 3]) await h.fireTimers(T0 + minute * MIN)
+    const why = 'could not check whether it can close — could not reach the host'
+    expect(h.notify).toHaveBeenCalledTimes(2)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.runner.state().live[0]).toMatchObject({
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2,
+      letTheNextRunGo: true
+    })
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    for (const minute of [4, 5]) await h.fireTimers(T0 + minute * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.notify).toHaveBeenCalledTimes(2)
+
+    fails = false
+    await h.fireTimers(T0 + 6 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 2 sessions it started are still open'
+    )
+    expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
+    expect(h.notify).toHaveBeenCalledTimes(2)
+  })
+
+  it('with "Close it" on, a failed end-of-run check counts from zero again after one that worked or after the run works again', async () => {
+    for (const between of ['a check that works', 'a new turn'] as const) {
+      let fails = true
+      const h = makeHarness([makeJob({ autoClose: true })], {
+        whatIsLeft: async () => {
+          if (fails) throw new Error('index.lock exists')
+          return h.flags.left
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      let next = T0 + 2 * MIN
+      if (between === 'a check that works') {
+        fails = false
+        h.flags.left = ['Changes not committed:\n?? report.md']
+        await h.fireTimers(next)
+        next += MIN
+        fails = true
+        h.flags.left = []
+        h.notify.mockClear()
+        await h.fireTimers(next)
+      } else {
+        h.runner.onStatus('tab-1', 'waiting', 'working')
+        h.runner.onStatus('tab-1', 'working', 'waiting')
+        await flush()
+      }
+      await h.fireTimers(next + MIN)
+      expect(h.notify, between).not.toHaveBeenCalled()
+      await h.fireTimers(next + 2 * MIN)
+      expect(h.notify, between).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it('with "Close it" on, a run held by sessions it started still reads how many hold it while a later check of them fails, and closes once the check works and none is left', async () => {
     let fails = false
     const h = makeHarness([makeJob({ autoClose: true })], {
