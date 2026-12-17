@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exec, git, isClean, stopExecChildren } from './local-verify/exec.mjs'
 import { verify, formatVerify, whyNotReady, notReady } from './local-verify/verify.mjs'
@@ -11,6 +9,8 @@ import {
   e2eRecordHolds,
   runE2eSpecs,
   recordCoversVerify,
+  resolveE2eEntries,
+  specOfEntry,
   verifiedRecordOf
 } from './local-verify/e2e.mjs'
 import { stopRunningScripts } from './dev-checks.mjs'
@@ -35,13 +35,15 @@ import {
 
 const USAGE = `Usage:
   node scripts/local-verify.mjs                     verify this checkout: the CI checks, then every unit test
-  node scripts/local-verify.mjs --e2e <spec>...     build, run these e2e specs, with the CI checks and every unit test
-                                                    beside them, and record them on this branch's PR
+  node scripts/local-verify.mjs --e2e <spec>[:<line>]...
+                                                    build, run these e2e specs, or the cases at those lines (as
+                                                    node scripts/e2e-cases.mjs prints them), with the CI checks and
+                                                    every unit test beside them, and record them on this branch's PR
   node scripts/local-verify.mjs --no-e2e "<why>"    record on this branch's PR why no e2e spec needs to run
   node scripts/local-verify.mjs --e2e-status [--base <branch>]
                                                     say whether this branch's PR still has an e2e record that counts,
                                                     judging merges against <branch> (default: the PR's base)
-  node scripts/local-verify.mjs --merge <n>... [--e2e <spec>... | --no-e2e "<why>"]
+  node scripts/local-verify.mjs --merge <n>... [--e2e <spec>[:<line>]... | --no-e2e "<why>"]
                                                     hand these PRs to the merge queue and wait until each is merged or
                                                     sent back; with --e2e or --no-e2e, the e2e list (or the reason for
                                                     none) the batch takes for them in place of their PR record
@@ -160,9 +162,9 @@ async function prAtHead(root) {
 // ADR-0056
 async function recordE2e(root, given) {
   if (given.length === 0) stop(`--e2e needs at least one spec file.\n${USAGE}`)
-  const specs = given.map((s) => path.relative(root, path.resolve(s)))
-  const missing = specs.filter((s) => !fs.existsSync(path.join(root, s)))
-  if (missing.length > 0) stop(`No such spec file: ${missing.join(', ')}`)
+  const resolved = await resolveE2eEntries(root, given)
+  if (resolved.why) stop(resolved.why)
+  const specs = resolved.entries
   const cannot = await whyNotReady(root)
   if (cannot) stop(`Cannot run e2e: ${cannot}.`)
   const { pr, head } = await prAtHead(root)
@@ -192,7 +194,9 @@ async function recordE2e(root, given) {
   })
   const skippedNote =
     outcome.skipped.length > 0 ? `, ${outcome.skipped.length} test(s) skipped and listed` : ''
-  console.log(`Recorded ${specs.length} e2e spec(s) passing on ${head}${skippedNote}: ${url}`)
+  const cases = specs.filter((s) => s !== specOfEntry(s)).length
+  const what = `${specs.length - cases} whole e2e spec(s) and ${cases} picked case(s)`
+  console.log(`Recorded ${what} passing on ${head}${skippedNote}: ${url}`)
   if (!verified) return
   if (depsChanged)
     console.log(

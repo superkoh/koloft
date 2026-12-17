@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { exec, git } from './exec.mjs'
 import { githubVia } from './github.mjs'
 import { makeBatch } from './batch.mjs'
+import { resolveE2eEntries } from './e2e.mjs'
 import { batchCheckout, currentScriptCopy, ensureDeps, refreshScriptCopy } from './home.mjs'
 import { LOCK_KIND, localVerifyFolder, lockHolder, tryLock, unlock } from './lock.mjs'
 import { OUTCOME, outcomeOf, writeHanded } from './queue.mjs'
@@ -142,13 +143,6 @@ export async function batchCommand({ root, base, label }) {
   if (!(await batchHere({ root, folder, base, label }))) process.exitCode = 1
 }
 
-function normalizeSpecs(root, given) {
-  const specs = given.map((s) => path.relative(root, path.resolve(s)))
-  const missing = specs.filter((s) => !fs.existsSync(path.join(root, s)))
-  if (missing.length > 0) stop(`No such spec file: ${missing.join(', ')}`)
-  return specs
-}
-
 function report(prs, outcomes) {
   let failed = false
   const notes = new Set()
@@ -173,7 +167,9 @@ export async function mergeCommand({ root, prs, base, label, specs, reason, self
   const { folder, lockFile } = await places(root)
   const github = githubVia({ cwd: root })
   const handedAt = new Date().toISOString()
-  const given = specs.length > 0 ? normalizeSpecs(root, specs) : []
+  const resolved = specs.length > 0 ? await resolveE2eEntries(root, specs) : { entries: [] }
+  if (resolved.why) stop(resolved.why)
+  const given = resolved.entries
   if (prs.length > 0) await handIn({ root, prs, base, label, specs: given, reason, github, folder })
   let said = 0
   let waiting = prs

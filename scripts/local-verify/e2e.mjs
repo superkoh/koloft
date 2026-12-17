@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,9 +10,34 @@ export const E2E_RECORD_MARK = 'local-verify-e2e'
 const TRUSTED_COMMENT_AUTHOR = 'OWNER'
 const NO_PULL_REQUEST = /no pull requests found/ // PLATFORM§32
 const MERGE_TREE_FOUND_CONFLICTS = 1
+const E2E_DIR = 'test/e2e'
+const CASE_MARK = '#'
+const TITLE_SEPARATOR = ' › '
+const CASE_ID_HEX_DIGITS = 12
+const SPEC_ARGUMENT = /^(.+\.spec\.ts)(?::(\d+))?$/
+
+export const specOfEntry = (entry) => entry.split(CASE_MARK)[0]
+const inTestDir = (spec) => spec.slice(E2E_DIR.length + 1)
+const caseEntry = (title) => {
+  const file = title.split(TITLE_SEPARATOR)[0]
+  const id = crypto.createHash('sha256').update(title).digest('hex').slice(0, CASE_ID_HEX_DIGITS)
+  return `${E2E_DIR}/${file}${CASE_MARK}${id}`
+}
 
 function escapeForHtmlComment(json) {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+}
+
+function entryLines(entries) {
+  const cases = new Map()
+  for (const e of entries) {
+    const spec = specOfEntry(e)
+    if (!cases.has(spec)) cases.set(spec, 0)
+    if (e !== spec) cases.set(spec, cases.get(spec) + 1)
+  }
+  return [...cases].map(([spec, n]) =>
+    n === 0 || entries.includes(spec) ? `- \`${spec}\`` : `- \`${spec}\`: ${n} of its cases`
+  )
 }
 
 export function e2eCommentBody({ head, specs, skipped = [], reason, verified = null }) {
@@ -22,7 +48,7 @@ export function e2eCommentBody({ head, specs, skipped = [], reason, verified = n
   const lines = specs
     ? [
         `local-verify: these e2e specs passed on ${head}:`,
-        ...specs.map((s) => `- \`${s}\``),
+        ...entryLines(specs),
         ...(skipped.length > 0 ? ['', `Skipped, so not run:`, ...skipped.map((t) => `- ${t}`)] : [])
       ]
     : [`local-verify: no e2e run for ${head}. Reason: ${reason}`]
@@ -76,34 +102,105 @@ export function latestE2eRecord(comments) {
   return latest
 }
 
-function testsIn(suite, titles = []) {
+function testsIn(suite, titles = [], lines = []) {
   const tests = []
   const here = suite.title ? [...titles, suite.title] : titles
+  const at = [...lines, suite.line]
   for (const spec of suite.specs ?? [])
     for (const t of spec.tests ?? [])
-      tests.push({ title: [...here, spec.title].join(' › '), status: t.status })
-  for (const inner of suite.suites ?? []) tests.push(...testsIn(inner, here))
+      tests.push({
+        title: [...here, spec.title].join(TITLE_SEPARATOR),
+        status: t.status,
+        lines: [...at, spec.line]
+      })
+  for (const inner of suite.suites ?? []) tests.push(...testsIn(inner, here, at))
   return tests
 }
 
+const covers = (entry, test) =>
+  entry.includes(CASE_MARK)
+    ? caseEntry(test.title) === entry
+    : test.title.startsWith(`${inTestDir(entry)}${TITLE_SEPARATOR}`)
+
 export function e2eRunOutcome(report, specs) {
   if (!report) return { why: 'Playwright wrote no report' }
-  const byFile = new Map(specs.map((s) => [s, []]))
-  for (const suite of report.suites ?? []) {
-    const spec = specs.find((s) => s === suite.file || s.endsWith(`/${suite.file}`))
-    if (spec) byFile.get(spec).push(...testsIn(suite))
-  }
-  const failed = [...byFile.values()].flat().filter((t) => t.status === 'unexpected')
+  const tests = (report.suites ?? []).flatMap((suite) => testsIn(suite))
+  const ran = tests.filter((t) => specs.some((s) => covers(s, t)))
+  const failed = ran.filter((t) => t.status === 'unexpected')
   if (failed.length > 0) return { why: `${failed.length} test(s) failed` }
   const ranNothing = specs.filter(
-    (s) => !byFile.get(s).some((t) => t.status === 'expected' || t.status === 'flaky')
+    (s) => !ran.some((t) => covers(s, t) && (t.status === 'expected' || t.status === 'flaky'))
   )
   if (ranNothing.length > 0) return { why: `no test ran in ${ranNothing.join(', ')}` }
-  const skipped = [...byFile.values()]
-    .flat()
-    .filter((t) => t.status === 'skipped')
-    .map((t) => t.title)
+  const skipped = [...new Set(ran.filter((t) => t.status === 'skipped').map((t) => t.title))]
   return { why: null, skipped }
+}
+
+async function listCases(dir, args, run) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-list-'))
+  const reportFile = path.join(folder, 'list.json')
+  try {
+    const r = await run('npm', ['run', 'test:e2e', '--', '--list', '--reporter=json', ...args], {
+      cwd: dir,
+      env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
+    })
+    let report = null
+    try {
+      report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
+    } catch {}
+    if (r.status !== 0 || !report)
+      return { why: `listing the e2e cases failed (exit ${r.status}): ${r.stderr?.trim() ?? ''}` }
+    return { cases: (report.suites ?? []).flatMap((suite) => testsIn(suite)) }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+export async function resolveE2eEntries(root, given, { run = exec } = {}) {
+  const parsed = []
+  for (const g of given) {
+    const m = SPEC_ARGUMENT.exec(g)
+    const spec = m ? path.relative(root, path.resolve(m[1])) : g
+    if (!m || !spec.startsWith(`${E2E_DIR}/`) || !fs.existsSync(path.join(root, spec)))
+      return { why: `No such spec file: ${g}` }
+    parsed.push({ spec, line: m[2] ? Number(m[2]) : null })
+  }
+  const atLines = parsed.filter((p) => p.line !== null)
+  const listed =
+    atLines.length > 0
+      ? await listCases(
+          root,
+          atLines.map((p) => `${p.spec}:${p.line}`),
+          run
+        )
+      : { cases: [] }
+  if (listed.why) return listed
+  const entries = []
+  for (const p of parsed) {
+    if (p.line === null) {
+      entries.push(p.spec)
+      continue
+    }
+    const found = listed.cases.filter(
+      (c) =>
+        c.title.startsWith(`${inTestDir(p.spec)}${TITLE_SEPARATOR}`) && c.lines.includes(p.line)
+    )
+    if (found.length === 0) return { why: `No e2e case or group starts at ${p.spec}:${p.line}` }
+    for (const c of found) entries.push(caseEntry(c.title))
+  }
+  return { entries: [...new Set(entries)] }
+}
+
+async function testListLines(dir, specs, run) {
+  const whole = specs.filter((s) => !s.includes(CASE_MARK))
+  const picked = specs.filter((s) => s.includes(CASE_MARK))
+  if (picked.length === 0) return { lines: whole.map(inTestDir) }
+  const listed = await listCases(dir, [...new Set(picked.map(specOfEntry))], run)
+  if (listed.why) return listed
+  const titleOf = new Map(listed.cases.map((c) => [caseEntry(c.title), c.title]))
+  const gone = picked.filter((s) => !titleOf.has(s))
+  if (gone.length > 0) return { why: `no e2e case has the recorded id ${gone.join(', ')} now` }
+  return { lines: [...whole.map(inTestDir), ...picked.map((s) => titleOf.get(s))] }
 }
 
 export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
@@ -111,8 +208,13 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
     return { why: 'npm run build failed' }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-e2e-'))
   const reportFile = path.join(folder, 'report.json')
+  const testList = path.join(folder, 'tests.txt')
   try {
-    const r = await run('npm', ['run', 'test:e2e', '--', '--reporter=list,json', ...specs], {
+    const list = await testListLines(dir, specs, run)
+    if (list.why) return list
+    fs.writeFileSync(testList, `${[...new Set(list.lines)].join('\n')}\n`)
+    const playwrightArgs = ['--reporter=list,json', '--test-list', testList]
+    const r = await run('npm', ['run', 'test:e2e', '--', ...playwrightArgs], {
       cwd: dir,
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
