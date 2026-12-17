@@ -687,7 +687,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const r = await this.machine(host).run(stopCodexServerCmd(this.machineDeps().instance, tabId))
     if (sshLinkBroke(r)) return problemOf(r)
     this.serversLeftWithNoTab.get(host)?.delete(key)
-    this.changed()
+    this.deps.rereadRows()
     return undefined
   }
 
@@ -1371,7 +1371,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           this.stillRunningOn(machine, problemOf(r), title)
           const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()
           this.serversLeftWithNoTab.set(machine, left.set(key, tabId))
-          this.changed()
+          this.deps.rereadRows()
         }
       },
       maxFrameBytes: DEFAULT_MAX_FRAME,
