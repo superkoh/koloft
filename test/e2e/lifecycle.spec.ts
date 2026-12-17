@@ -803,6 +803,19 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
 
   test.describe('A session on screen that ends by itself, or is closed for good, on every kind of session tab', () => {
     test.afterEach(({ env }) => killFakeRemote(env))
+    const closeForGoodWithCmdW = async (
+      app: ElectronApplication,
+      page: Page,
+      ws: string
+    ): Promise<void> => {
+      await sendShortcut(app, 'shortcut:close-session')
+      const go = page
+        .locator('.modal', { hasText: 'Close session for good?' })
+        .getByRole('button', { name: 'Close for good' })
+      await expect(go).toBeEnabled({ timeout: 30_000 })
+      await go.click()
+      await expect(wsRows(page, ws)).toHaveCount(0, { timeout: 60_000 })
+    }
     const ENDINGS: {
       name: string
       end: (
@@ -821,7 +834,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         }
       },
       {
-        name: 'is killed and then has its kept tab closed with ⌘W',
+        name: 'is killed and then closed for good with ⌘W',
         end: async (app, page, ws, pid, env) => {
           const row = wsRows(page, ws).first()
           killSession(pid, env)
@@ -829,20 +842,12 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
             timeout: 60_000
           })
           await expect(row).toHaveClass(/\bactive\b/)
-          await sendShortcut(app, 'shortcut:close-tab')
+          await closeForGoodWithCmdW(app, page, ws)
         }
       },
       {
-        name: 'is closed for good',
-        end: async (app, page, ws) => {
-          await sendShortcut(app, 'shortcut:close-session')
-          const go = page
-            .locator('.modal', { hasText: 'Close session for good?' })
-            .getByRole('button', { name: 'Close for good' })
-          await expect(go).toBeEnabled({ timeout: 30_000 })
-          await go.click()
-          await expect(wsRows(page, ws)).toHaveCount(0, { timeout: 60_000 })
-        }
+        name: 'is closed for good with ⌘W while running',
+        end: closeForGoodWithCmdW
       }
     ]
     for (const kind of EVERY_KIND_OF_TAB)
