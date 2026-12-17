@@ -475,9 +475,10 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
   beside 2.1.348, darwin-arm64, the session of the bullet above with Koloft's launch env
   (`CLAUDE_CODE_FORCE_SYNC_OUTPUT=1`, no `TERM_PROGRAM`), one run each: 22 events, the same
   in the same order with the same keys on both builds, the picture turn's
-  `UserPromptSubmit` carrying `attachments` on both. This probe's `!sleep 8` stopped with
-  Esc fired no `Stop` on either build, and so logged 22 where the run above logged 26; the
-  difference is between the two probes, not the builds. Not run: linux-arm64.
+  `UserPromptSubmit` carrying `attachments` on both. The run above logged 26; both builds
+  logged 22 under this probe, so the gap lies between the two probes, not the builds, and
+  which events make it up was not looked at. This probe's `!sleep 8` stopped with Esc
+  fired no `Stop` on either build. Not run: linux-arm64.
 
 Evidence: live experiments E1–E8, 2026-08-10, claude 2.1.227; enums read from CC 2.1.238 source on 2026-08-22. Koloft dependents: the `EVICTING_END_REASONS` whitelist
 in `src/agents/claude/main/backend.ts` (marked `CC§1`); `sessionTracker.bindSession` (it takes
