@@ -151,9 +151,10 @@ const OWNERS_CODEX_HOME = '$HOME/.codex'
 
 // CODEX§15 CODEX§16
 const READ_THE_OWNERS_OWN_CODEX_FILES = `o="${OWNERS_CODEX_HOME}" k="${REMOTE_CODEX_HOME}"
+for f in "$k/AGENTS.md" "$k/config.toml"; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
 if [ -f "$o/AGENTS.md" ] || [ -f "$o/config.toml" ]; then mkdir -p "$k" && chmod 700 "$k"; fi
 if [ -f "$o/AGENTS.md" ] && [ ! -e "$k/AGENTS.md" ] && [ ! -L "$k/AGENTS.md" ]; then ln -s "$o/AGENTS.md" "$k/AGENTS.md"; fi
-if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ ! -L "$k/config.toml" ]; then
+if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ -w "$o" ] && [ ! -L "$k/config.toml" ]; then
   m="$k/config.toml.moving.$$"
   mv "$k/config.toml" "$m" 2>/dev/null
   if [ -L "$m" ]; then
@@ -202,7 +203,7 @@ export const codexMachinePackage: AgentMachinePackage = {
 const SET_CONFIG_TABLE_LINE = `set_table_line() (
   umask 077
   koloft_config="$H/config.toml"
-  [ -L "$koloft_config" ] && koloft_config=$(realpath "$koloft_config" 2>/dev/null || readlink -f "$koloft_config" 2>/dev/null || printf '%s' "$koloft_config")
+  [ -L "$koloft_config" ] && koloft_config=$(realpath "$koloft_config" 2>/dev/null || readlink -f "$koloft_config" 2>/dev/null || readlink "$koloft_config")
   koloft_tmp="$koloft_config.koloft.$$"
   touch "$koloft_config" && h="$1" l="$2" k="$3" awk '
 NR == 1 && /\\r$/ { e = "\\r" }
@@ -225,7 +226,7 @@ const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
 export function trustLines(folders: string[], hooks: { key: string; hash: string }[]): string {
   const folderLines = folders.map(
     (dir) =>
-      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} ''; fi\n`
+      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} '^trust_level[ \\t]*='; fi\n`
   )
   const hookLines = hooks.map(
     ({ key, hash }) =>
