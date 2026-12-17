@@ -150,6 +150,11 @@ shell_wrote() {
   fi
   rm -f "$was" "$was.now"
 }
+name_tmux_session() {
+  printf '%s' "$2" > "$1"
+  tmux rename-session -t "$TMUX_PANE" "$2" 2>/dev/null && return 0
+  if [ -n "$3" ]; then printf '%s' "$3" > "$1"; else rm -f "$1"; fi
+}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
 }
@@ -168,11 +173,7 @@ case "$event" in
     if [ "$event" = "start" ] && [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && [ -n "$sid" ]; then
       # ADR-0044
       nf="$HOME/.koloft/tabs/$tab.tmux"
-      was="$(cat "$nf" 2>/dev/null)"
-      printf 'k-%s' "$sid" > "$nf"
-      if ! tmux rename-session -t "$TMUX_PANE" "k-$sid" 2>/dev/null; then
-        if [ -n "$was" ]; then printf '%s' "$was" > "$nf"; else rm -f "$nf"; fi
-      fi
+      name_tmux_session "$nf" "k-$sid" "$(cat "$nf" 2>/dev/null)"
     fi
     logged=""
     [ "$event" = "start" ] && logged=',"inStatusLog":true'
