@@ -404,6 +404,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     { at: number; reading?: Promise<void>; error?: unknown }
   >()
   private machinesSwept = new Map<string, Promise<void>>()
+  private serversLeftWithNoTab = new Map<string, Map<string, string>>()
   private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
   protected readonly cli = {
     product: 'Codex CLI',
@@ -666,16 +667,28 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return undefined
   }
 
-  sessionsRunningOnTheMachine(): string[] {
-    return []
+  // ADR-0039 CODEX§16
+  sessionsRunningOnTheMachine(workspace: string): string[] {
+    const left = this.serversLeftWithNoTab.get(parseRemoteKey(workspace)?.host ?? '')
+    return left ? this.rows(workspace).flatMap((r) => (left.has(r.id) ? [r.id] : [])) : []
   }
 
-  async endOnTheMachine(): Promise<boolean> {
+  // ADR-0039 CODEX§16
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
+    const tabId = this.serversLeftWithNoTab.get(host)?.get(key)
+    if (!tabId) return false
+    const r = await this.machine(host).run(stopCodexServerCmd(this.machineDeps().instance, tabId))
+    if (sshLinkBroke(r)) {
+      this.stillRunningOn(host, problemOf(r), this.findRow(key)?.title)
+      return true
+    }
+    this.serversLeftWithNoTab.get(host)?.delete(key)
+    this.changed()
     return false
   }
 
-  goneFromTheMachine(): boolean {
-    return true
+  goneFromTheMachine(host: string, key: string): boolean {
+    return !this.serversLeftWithNoTab.get(host)?.has(key)
   }
 
   async deliver(): Promise<false> {
@@ -1027,6 +1040,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { opts, cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
     const machine = parseRemoteKey(cwd)?.host
+    // CODEX§16
+    if (machine && opts.resumeSessionId) await this.endOnTheMachine(machine, opts.resumeSessionId)
     const trustedOnMachine: string[] = []
     const trust = (dir: string, env: NodeJS.ProcessEnv | undefined): void => {
       if (machine) trustedOnMachine.push(barePath(dir))
@@ -1340,9 +1355,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (this.shuttingDown && this.runs.get(tabId)?.observer.turnRunning()) return
         const title = this.shownTitleOf(this.runs.get(tabId)?.info)
         const r = await there.run(stopCodexServerCmd(instance, tabId))
-        const sessionStartedThere = !!this.runs.get(tabId)?.info
-        if (sshLinkBroke(r) && sessionStartedThere && !this.shuttingDown)
+        const key = this.runs.get(tabId)?.info?.sessionId
+        if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
+          const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()
+          this.serversLeftWithNoTab.set(machine, left.set(key, tabId))
+          this.changed()
+        }
       },
       maxFrameBytes: DEFAULT_MAX_FRAME,
       report: (error) => this.deps.error(String(error))
