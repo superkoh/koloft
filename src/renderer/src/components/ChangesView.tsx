@@ -33,6 +33,7 @@ import {
   groupByDir,
   hunkPrompt,
   isBigDiff,
+  keepBlockKeys,
   mergeSections,
   nearViewport,
   passesFilters,
@@ -44,11 +45,27 @@ import {
   writtenPaths,
   type ChangeEntry,
   type DiffSection,
-  type HunkPrompt
+  type HunkPrompt,
+  type KeyedBlock
 } from './changesModel'
 import '../changesView.css'
 import '../fileTree.css'
 import '../inlineDiff.css'
+
+export interface ChangeStep {
+  dir: 1 | -1
+  nonce: number
+}
+
+export function steppedBlock<T extends { offsetTop: number }>(
+  blocks: readonly T[],
+  scrollTop: number,
+  dir: 1 | -1
+): T | undefined {
+  return dir > 0
+    ? blocks.find((b) => b.offsetTop > scrollTop)
+    : blocks.findLast((b) => b.offsetTop < scrollTop)
+}
 
 export interface ChangesViewProps {
   root: string
@@ -61,6 +78,7 @@ export interface ChangesViewProps {
   session: SessionInfo | null
   refreshNonce: number
   anchor: { rel: string; nonce: number } | null
+  step: ChangeStep | null
   active: boolean
   onOpenWeb: (path: string) => void
   sideWidth: number
@@ -112,6 +130,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     session,
     refreshNonce,
     anchor,
+    step,
     active,
     onOpenWeb,
     sideWidth,
@@ -384,7 +403,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
   )
 
   const anchored = useRef(0)
+  const landed = useRef<{ rel: string; scrollTop: number } | null>(null)
   useEffect(() => {
+    if (!anchor) {
+      anchored.current = 0
+      landed.current = null
+    }
     const stream = streamEl.current
     if (!anchor || !stream || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
@@ -392,7 +416,22 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
+    landed.current = { rel: anchor.rel, scrollTop: stream.scrollTop }
   }, [anchor, groups])
+
+  const stepped = useRef(step?.nonce ?? 0)
+  useEffect(() => {
+    const stream = streamEl.current
+    if (!step || !stream || step.nonce === stepped.current) return
+    stepped.current = step.nonce
+    const blocks = [...stream.querySelectorAll<HTMLElement>('.cv-blk')]
+    const at = landed.current
+    const stillWhereItLanded = at?.scrollTop === stream.scrollTop
+    const from = stillWhereItLanded ? blocks.findIndex((b) => b.dataset.path === at?.rel) : -1
+    const next =
+      from >= 0 ? blocks[from + step.dir] : steppedBlock(blocks, stream.scrollTop, step.dir)
+    if (next?.dataset.path) onScrollRequest(next.dataset.path)
+  }, [step, onScrollRequest])
 
   const toggleExpand = useCallback(
     (path: string): void => {
@@ -791,6 +830,19 @@ function Hunks({
   onToggleExpand: (path: string) => void
   onComment: (prompt: HunkPrompt) => void
 }): JSX.Element {
+  const shownKeys = useRef<{ blocks: KeyedBlock[]; next: number }>({ blocks: [], next: 0 })
+  const keyed = useMemo(() => {
+    let next = shownKeys.current.next
+    const blocks = keepBlockKeys(
+      shownKeys.current.blocks,
+      hunks.map((h) => h.header),
+      () => next++
+    )
+    return { blocks, next }
+  }, [hunks])
+  useLayoutEffect(() => {
+    shownKeys.current = keyed
+  }, [keyed])
   const [commentedHunk, setCommentedHunk] = useState<string | null>(null)
   const commenting = hunks.findIndex((h) => h.text === commentedHunk)
   const [note, setNote] = useState('')
@@ -801,7 +853,7 @@ function Hunks({
   return (
     <>
       {hunks.map((h, i) => (
-        <Fragment key={i}>
+        <Fragment key={keyed.blocks[i].key}>
           <div className="cv-hunk">
             <span className="cv-hunk-hd">{h.header}</span>
             {i === 0 && (

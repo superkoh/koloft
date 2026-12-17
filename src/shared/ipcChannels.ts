@@ -42,7 +42,8 @@ export const CH = {
     changed: 'usage:changed'
   },
   toast: {
-    show: 'toast:show'
+    show: 'toast:show',
+    notice: 'toast:notice'
   },
   machine: {
     state: 'machine:state',
@@ -86,6 +87,9 @@ export const CH = {
     get: 'settings:get',
     set: 'settings:set',
     update: 'settings:update'
+  },
+  models: {
+    choices: 'models:choices'
   },
   accounts: {
     list: 'accounts:list',
@@ -152,6 +156,21 @@ export const CH = {
   },
   webgl: {
     repair: 'webgl:repair'
+  },
+  writeAsks: {
+    list: 'writeAsks:list',
+    asks: 'writeAsks:asks',
+    answer: 'writeAsks:answer',
+    dismiss: 'writeAsks:dismiss'
+  },
+  connectors: {
+    list: 'connectors:list',
+    update: 'connectors:update',
+    makeDefault: 'connectors:make-default',
+    remove: 'connectors:remove',
+    check: 'connectors:check',
+    setBinding: 'connectors:set-binding',
+    workspaceBindings: 'connectors:workspace-bindings'
   }
 } as const
 

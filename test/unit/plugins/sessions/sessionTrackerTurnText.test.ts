@@ -634,6 +634,188 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
   )
 
+  const aLineTypedRightAfterTheTasksStop: [string, boolean, boolean][] = [
+    ['its reply is on disk', true, false],
+    ['its reply is on disk', true, true],
+    ['it ended on a tool call and its text comes late', false, false],
+    ['it ended on a tool call and its text comes late', false, true]
+  ]
+  aLineTypedRightAfterTheTasksStop.forEach(([how, replyOnDisk, typedLinesLand], n) =>
+    it(`a task’s turn whose Stop is followed at once by a typed line ends on its own with its own reply when ${how} and ${typedLinesLand ? 'the typed line’s prompt and reply land in the same read' : 'only the typed line’s prompt hook has come'}; the typed turn ends later at its own Stop`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const tab = `tabTask${n}`
+      const ended: { tabId: string; turn: { said: { text: string }[]; reply: string } }[] = []
+      tracker.on('turn-ended', (e) => ended.push(e))
+      tracker.track(tab, cwd)
+      const sid = `31520000-000${n}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession(tab, file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === tab && x.title === 'earlier question')
+      const append = (...lines: unknown[]): void =>
+        fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+      const typedTurn = [human('what time is it?', 40), said(text('Noon.'), 41)]
+
+      tracker.receive(tab, { type: 'prompt' })
+      append(human('Write the report', 30), said(text('Writing it.'), 31), said(bash, 32))
+      await expect
+        .poll(() => tracker.turnsOf(sid, 5)?.some((t) => t.said[0]?.text === 'Write the report'))
+        .toBe(true)
+      const taskEnd = [toolResult(33), said(text('Report written.'), 34)]
+      if (replyOnDisk) append(...taskEnd)
+      const lateTaskText = replyOnDisk ? [] : taskEnd
+      tracker.receive(tab, { type: 'stop' })
+      tracker.receive(tab, { type: 'prompt' })
+      if (typedLinesLand) append(...lateTaskText, ...typedTurn)
+      else if (lateTaskText.length)
+        setTimeout(() => append(...lateTaskText), TURN_TEXT_WAIT_SHORTENED_MS / 3)
+
+      await expect
+        .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBeGreaterThan(0)
+      expect(
+        ended.map((e) => ({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply }))
+      ).toEqual([{ said: ['Write the report'], reply: 'Writing it.\n\nReport written.' }])
+
+      if (!typedLinesLand) append(...typedTurn)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(ended).toHaveLength(1)
+      tracker.receive(tab, { type: 'stop' })
+      await expect.poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 }).toBe(2)
+      expect({ said: ended[1].turn.said.map((l) => l.text), reply: ended[1].turn.reply }).toEqual({
+        said: ['what time is it?'],
+        reply: 'Noon.'
+      })
+      expect(ended.every((e) => e.tabId === tab)).toBe(true)
+    })
+  )
+
+  const turnsEnded = (tracker: SessionTracker): { said: string[]; reply: string }[] => {
+    const ended: { said: string[]; reply: string }[] = []
+    tracker.on('turn-ended', (e) =>
+      ended.push({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply })
+    )
+    return ended
+  }
+
+  // CC§2
+  it('a Stop of a quick turn sent after one the owner stopped with Esc ends that quick turn with its own lines, never the Esc-stopped one, when the next line’s prompt hook comes right after that Stop and the quick turn’s lines land in the same read', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended = turnsEnded(tracker)
+    tracker.track('tabEsc', cwd)
+    const sid = '31520000-0010-4000-8222-222222222222'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabEsc', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabEsc' && x.title === 'earlier question')
+    const append = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+
+    tracker.receive('tabEsc', { type: 'prompt' })
+    append(
+      human('Refactor the parser', 30),
+      said(text('Starting on the parser.'), 31),
+      human('[Request interrupted by user]', 32)
+    )
+    await expect
+      .poll(() => tracker.turnsOf(sid, 5)?.some((t) => t.said[0]?.text === 'Refactor the parser'))
+      .toBe(true)
+
+    tracker.receive('tabEsc', { type: 'prompt' })
+    tracker.receive('tabEsc', { type: 'stop' })
+    tracker.receive('tabEsc', { type: 'prompt' })
+    append(human('say hi', 40), said(text('Hi.'), 41))
+
+    await expect
+      .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended).toEqual([{ said: ['say hi'], reply: 'Hi.' }])
+  })
+
+  // CC§2
+  it('a line typed into a turn the owner stopped with Esc before any reply joins that turn, and its Stop ends that turn with its reply, not the next typed line’s turn, when that line’s prompt hook comes right after the Stop and the reply and that line land in the same read', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended = turnsEnded(tracker)
+    tracker.track('tabEscNoReply', cwd)
+    const sid = '31520000-0013-4000-8222-222222222222'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession('tabEscNoReply', file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabEscNoReply' && x.title === 'earlier question')
+    const append = (...lines: unknown[]): void =>
+      fs.appendFileSync(file, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+    const holds = (line: string): boolean | undefined =>
+      tracker.turnsOf(sid, 5)?.some((t) => t.said.some((l) => l.text === line))
+
+    tracker.receive('tabEscNoReply', { type: 'prompt' })
+    append(
+      human('Run the migration', 30),
+      said(bash, 31),
+      human('[Request interrupted by user]', 32)
+    )
+    await expect.poll(() => holds('Run the migration')).toBe(true)
+
+    tracker.receive('tabEscNoReply', { type: 'prompt' })
+    append(human('skip it, just list the tables', 40))
+    await expect.poll(() => holds('skip it, just list the tables')).toBe(true)
+
+    tracker.receive('tabEscNoReply', { type: 'stop' })
+    tracker.receive('tabEscNoReply', { type: 'prompt' })
+    append(said(text('users, orders'), 41), human('thanks', 50))
+
+    await expect
+      .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended.map((e) => e.reply)).toEqual(['users, orders'])
+    expect(ended[0].said).toContain('skip it, just list the tables')
+    expect(ended[0].said).not.toContain('thanks')
+  })
+
+  it('once the tab’s session is swapped for a new transcript, as after /clear, a Stop ends no turn of the old transcript, and the new transcript’s turn ends at its own Stop', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended = turnsEnded(tracker)
+    tracker.track('tabSwap', cwd)
+    const oldSid = '31520000-0011-4000-8222-222222222222'
+    const oldFile = writeJsonl(cwd, oldSid, [
+      human('earlier question', 1),
+      said(text('earlier'), 2)
+    ])
+    tracker.bindSession('tabSwap', oldFile, oldSid, cwd)
+    await waitFor(tracker, (x) => x.tabId === 'tabSwap' && x.title === 'earlier question')
+    tracker.receive('tabSwap', { type: 'prompt' })
+    fs.appendFileSync(
+      oldFile,
+      [human('old task', 30), said(text('Old reply.'), 31)]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('')
+    )
+    await expect
+      .poll(() => tracker.turnsOf(oldSid, 5)?.some((t) => t.said[0]?.text === 'old task'))
+      .toBe(true)
+
+    const newSid = '31520000-0012-4000-8222-222222222222'
+    const newFile = writeJsonl(cwd, newSid, [])
+    tracker.bindSession('tabSwap', newFile, newSid, cwd, '', 'clear')
+    tracker.receive('tabSwap', { type: 'stop' })
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended).toEqual([])
+
+    tracker.receive('tabSwap', { type: 'prompt' })
+    fs.appendFileSync(
+      newFile,
+      [human('new task', 50), said(text('New reply.'), 51)]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('')
+    )
+    tracker.receive('tabSwap', { type: 'stop' })
+    await expect
+      .poll(() => ended, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toEqual([{ said: ['new task'], reply: 'New reply.' }])
+  })
+
   // CC§36
   it('a Stop that comes before a reply written as a thinking block and then a text block ends the turn once, with both', async () => {
     const cwd = makeWorkspace({})

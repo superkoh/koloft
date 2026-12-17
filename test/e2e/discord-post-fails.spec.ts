@@ -90,7 +90,7 @@ async function answerTheSudoBox(page: Page, tab: string, typed: string): Promise
 }
 
 test.describe('a session’s password ask that cannot reach the owner on Discord is marked at the Mac as if the owner were there', () => {
-  test('with no Discord set up, an ask made while the owner is away raises the attention mark, a notification and an Inbox card that sends the owner to the session’s tab, and the answer in the box clears them', async ({
+  test('with no Discord set up, an ask made while the owner is away raises the attention mark and a notification without posting an Inbox card, and the answer in the box clears them', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true })
@@ -103,12 +103,7 @@ test.describe('a session’s password ask that cannot reach the owner on Discord
       await expect(page.locator(SUDO_BOX)).toBeVisible({ timeout: 30_000 })
       await markedAtTheMac(app, page)
       expect(await marksAsking(page)).toEqual([tab])
-      await page.locator('.ibx-entry').click()
-      await expect(
-        page.locator('.inbox-page .ibx-what', { hasText: /is waiting for you in its tab/ })
-      ).toBeVisible()
-      await page.locator('.inbox-page .ibx-link', { hasText: /^Open session/ }).click()
-      await expect(page.locator('.inbox-page')).toHaveCount(0)
+      expect((await page.evaluate(() => window.api.inbox.list())).cards).toEqual([])
       await expect(page.locator(SUDO_BOX)).toBeVisible()
       await answerTheSudoBox(page, tab, 'pw')
     } finally {

@@ -32,7 +32,7 @@ import {
   openBrowser,
   openTabs,
   openViaAgent,
-  pinnedTab,
+  changesButton,
   readExternalOpens,
   readOpenCalls,
   typeInAddressBar,
@@ -41,6 +41,7 @@ import {
 import {
   WORKBENCH,
   openInBrowse,
+  shownCategory,
   wbFrozenTabs,
   wbTabByTitle,
   wbTabTitles,
@@ -54,7 +55,6 @@ import {
 } from './helpers/fixtureServer'
 
 test.describe('Workbench browser cases between the other browser specs: agent opens, keys, session tab sets, dedup and caps, devtools, crash, dialogs, clear-data, and the zero-external-open flow', () => {
-  const PINNED_FILES_TAB_LABEL = 'Files'
   const PER_SESSION_TAB_CAP = 8
   const FLOOD_OPENS = 12
   const UNIQUELY_TITLED_HISTORY_FRAGMENT = 'storag'
@@ -193,23 +193,24 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await showWorkbench(page)
       await openLoadedTab(page, server, 'X')
       await openLoadedTab(page, server, 'Y')
-      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'X', 'Y'])
+      await expect.poll(() => wbTabTitles(page)).toEqual(['X', 'Y'])
 
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await openLoadedTab(page, server, 'Z')
-      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'Z'])
+      await expect.poll(() => wbTabTitles(page)).toEqual(['Z'])
 
       await rowA.click()
       await expect(rowA).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'X', 'Y'])
+      await expect.poll(() => wbTabTitles(page)).toEqual(['X', 'Y'])
 
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'Z'])
+      await expect.poll(() => wbTabTitles(page)).toEqual(['Z'])
     } finally {
       await server.close()
     }
@@ -250,6 +251,7 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await openLoadedTab(page, server, 'Zebra-b')
       await newWebTab(page)
       await typeInAddressBar(page, 'zebra', { submit: false })
@@ -465,6 +467,7 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await openLoadedTab(page, server, 'T2')
       const liveGuests = async (): Promise<number> =>
         (await guestContents(app)).filter((g) => g.url.startsWith(server.origin)).length
@@ -786,9 +789,9 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await expect(modal).toBeVisible({ timeout: 30_000 })
       expect(await focusOwner(page)).toBe('tui')
       await page.keyboard.press('Escape')
-      await page.locator(WORKBENCH.tabFiles).click()
+      await changesButton(page).click()
       await expect(modal).toHaveCount(0)
-      await openTabs(page).first().click()
+      await page.locator(BROWSER.railWeb).click()
       await acceptModal(page)
       await expect(guest.locator('#result')).toHaveText('confirm:true', { timeout: 20_000 })
 

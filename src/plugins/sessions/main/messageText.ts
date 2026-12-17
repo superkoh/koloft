@@ -10,6 +10,11 @@ export function spelledApart(cannotHold: string): string {
   return `${cannotHold[0]} ${cannotHold.slice(1)}`
 }
 
+export function asItsAgentTakesIt(backend: BackendId | undefined, said: string): string {
+  const cannotHold = backend && textItCannotHold(backend, said)
+  return cannotHold ? said.replaceAll(cannotHold, spelledApart(cannotHold)) : said
+}
+
 export function cannotHoldRefusal(cannotHold: string): string {
   return `the message cannot hold the text ${spelledApart(cannotHold)} (shown here with a space after its first character).`
 }

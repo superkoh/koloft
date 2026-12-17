@@ -22,6 +22,7 @@ import {
   installAgy,
   installCodex,
   ownersGemini,
+  readsTheModelList,
   seedClaudeTrust,
   seedSettings,
   trustInAgy,
@@ -39,10 +40,10 @@ import {
   focusOwner,
   gitInit,
   killSession,
+  landsOnTheWorkspaceRow,
   menuItemTexts,
   openMenu,
   openWorktreeSession,
-  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -327,8 +328,10 @@ async function letTheRunGoOnOnceItIsBound(page: Page, env: E2EEnv, wsName: strin
   fs.writeFileSync(path.join(env.home, RUN_BOUND), '')
 }
 
-const START_A_KID =
-  'koloft session new --backend claude --model sonnet --effort low --name kid -- hello'
+const startAKidOn = (backend: BackendId): string =>
+  `koloft session new --backend ${backend} --name kid -- hello`
+
+const START_A_KID = startAKidOn('claude')
 
 async function createClosingJob(dlg: Locator, spec: JobSpec): Promise<void> {
   await dlg.locator('button.mini', { hasText: 'New job' }).click()
@@ -348,11 +351,7 @@ function kidsToStart(runBackend: BackendId): { backend: BackendId; titled: strin
 
 function startAKidOnlyInTheFirstRun(env: E2EEnv, backend: BackendId = 'claude'): string {
   const once = path.join(env.home, 'kid-started')
-  const startAKid =
-    backend === 'claude'
-      ? START_A_KID
-      : `koloft session new ${picksFor(backend)} --backend ${backend} --name kid -- hello`
-  return `[ -f ${once} ] || { touch ${once}; ${onceTheRunIsBound(env, startAKid)}; }`
+  return `[ -f ${once} ] || { touch ${once}; ${onceTheRunIsBound(env, startAKidOn(backend))}; }`
 }
 
 const HELD_BY_THE_KID = 'done — 1 session it started is still open'
@@ -989,7 +988,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     return text.split(words).length - 1
   }
 
-  const BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS = 45_000
+  const BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS = 25_000
   type AgentWay = Omit<HeldOpenKind, 'agent' | 'remote' | 'setUp'>
   const CLAUDE_RUN: AgentWay = {
     backend: 'claude',
@@ -1402,10 +1401,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect(row).toHaveClass(/\bactive\b/)
       await sendShortcut(app, 'shortcut:close-tab')
 
-      await expect(page.locator('.isl-butler > .ws-tab')).toHaveClass(/\bactive\b/, {
-        timeout: 30_000
-      })
-      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual(['block'])
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual([])
       await expect(page.locator('.modal')).toHaveCount(0)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect(row.locator('.ws-tab-cron')).toHaveCount(1)
@@ -2353,7 +2350,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     trustInAgy(env, env.workspaces.a)
   }
   const agyTabLaunches = (env: E2EEnv): { pid: number; argv: string[] }[] =>
-    agyCalls(env).filter((c) => !c.argv.includes('-p') && !c.argv.includes('--version'))
+    agyCalls(env).filter(
+      (c) => !c.argv.includes('-p') && !c.argv.includes('--version') && !readsTheModelList(c)
+    )
   type AgentLaunch = { pid: number; argv: string[] }
   const STORED_AGENTS: {
     agent: NonNullable<JobSpec['agent']>
@@ -2906,6 +2905,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     gitInit(env.workspaces.a)
     seedSettings(env, {
       skipPermissions: true,
+      koloftPicks: {},
       accounts: [
         { name: 'alpha', kind: 'oauth', enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
       ]
@@ -3039,7 +3039,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     pickModel: (dlg: Locator) => Promise<void>
     launched: (env: E2EEnv) => { argv: string[]; cwd: string } | undefined
     flags: string[]
-    says?: string
     onTheMachine?: { read: (env: E2EEnv) => unknown; is: unknown }
     named: string
   }[] = [
@@ -3055,7 +3054,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           `[projects.${JSON.stringify(fs.realpathSync(remoteDir(env)))}]\ntrust_level = "trusted"\n`
         )
       },
-      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^GPT-6-Luna$/ }).click(),
+      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Luna$/ }).click(),
       launched: (env) => {
         const start = codexCalls(env).find((c) => c.method === 'thread/start')
         return start && { argv: start.argv, cwd: start.effectiveCwd }
@@ -3084,10 +3083,9 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         installAgy(env)
         installRemoteAgy(env)
       },
-      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Gemini 4 Carbon$/ }).click(),
+      pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Neon$/ }).click(),
       launched: (env) => machineAgyCalls(env)[0],
       flags: ['--model', 'gemini-4-neon', '--dangerously-skip-permissions'],
-      says: 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.',
       // AGY§8 AGY§16 AGY§21 AGY§29 AGY§31
       onTheMachine: {
         read: (env) => [
@@ -3100,7 +3098,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         is: ['Remote report']
       },
       named:
-        'its /task typed in once agy is ready rather than given with -i, its Carbon on Neon as the account has no Carbon, the job’s name on its row and sent to agy on the machine as its title'
+        'its /task typed in once agy is ready rather than given with -i, its Neon picked from the models this Mac’s account lists, the job’s name on its row and sent to agy on the machine as its title'
     }
   ]
   for (const {
@@ -3110,7 +3108,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     pickModel,
     launched,
     flags,
-    says,
     onTheMachine,
     named
   } of REMOTE_FIELDS_AGENTS) {
@@ -3139,7 +3136,6 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await dlg.locator('.modal-foot .btn-primary').click()
         await expect(dlg.locator('.fgrid')).toHaveCount(0)
         await clickRunNow(page, 'Remote report')
-        if (says) await expect(page.locator('.toast-msg', { hasText: says })).toBeVisible()
 
         await expect.poll(() => launched(env), { timeout: 120_000 }).toBeTruthy()
         const { argv, cwd } = launched(env)!
@@ -4208,10 +4204,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect(run).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(page.locator('.modal')).toHaveCount(0)
-      await expect(page.locator('.isl-butler > .ws-tab')).toHaveClass(/\bactive\b/, {
-        timeout: 30_000
-      })
-      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual(['block'])
+      await landsOnTheWorkspaceRow(page, 'ws-a')
+      await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toEqual([])
     } finally {
       await app.close().catch(() => {})
     }

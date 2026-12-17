@@ -3,8 +3,14 @@ import path from 'path'
 import type { ElectronApplication, JSHandle, Locator, Page } from '@playwright/test'
 import { test, expect } from './helpers/app'
 import { startSessionIn, waitBooted, wsRows } from './helpers/p1'
-import { openTabs, pinnedTab } from './helpers/browser'
-import { artifactBody, openFileTab, WORKBENCH } from './helpers/workbench'
+import { openTabs, changesButton } from './helpers/browser'
+import {
+  artifactBody,
+  openFileTab,
+  showCategory,
+  shownCategory,
+  WORKBENCH
+} from './helpers/workbench'
 import type { E2EEnv } from './helpers/env'
 
 const PIC = path.join(__dirname, 'fixtures', 'md-preview', 'c-pic.png')
@@ -1070,6 +1076,7 @@ test.describe('rich Markdown preview corner cases — black-box against each cas
       ])
 
     await rows.nth(1).click()
+    await expect.poll(() => shownCategory(page), { timeout: 30_000 }).toBe('changes')
     await openDoc(page, env, 'c20.md')
     await scrollToBottom(page)
     await expect(diagrams(page)).toHaveCount(2, { timeout: 120_000 })
@@ -1108,9 +1115,10 @@ test.describe('rich Markdown preview corner cases — black-box against each cas
     const before = await scrollTopOf(page)
     expect(before, 'the sample really did scroll').toBeGreaterThan(0)
 
-    await pinnedTab(page).click()
+    await changesButton(page).click()
     await expect(artifactBody(page)).toHaveCount(0)
     await page.waitForTimeout(4000)
+    await showCategory(page, 'files')
     await openTabs(page).first().click()
 
     await expect(diagrams(page)).toHaveCount(3, { timeout: 60_000 })

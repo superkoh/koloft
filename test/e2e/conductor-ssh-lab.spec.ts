@@ -52,6 +52,7 @@ const HINT_UNDER_REAL_AGYS_INPUT_BOX = '? for shortcuts'
 const STAND_IN_LOG = '/tmp/stand-in-model.jsonl'
 const NEVER_MADE = 'never-made-by-a-refused-command.txt'
 const RESULT_CARD_OF_A_FAKES_KOLOFT_LINE = '⌨️ **Alfred** ran /koloft session '
+const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const ARROW_DOWN = '\x1b[B'
 
 test.describe.configure({ timeout: 420_000 })
@@ -179,7 +180,9 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
   }) => {
     await withRemoteWorkspaceConductor(
       env,
-      () => undefined,
+      () => {
+        env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(NEVER_IN_ONE_CASE_MS)
+      },
       async ({ page, lab, fake }) => {
         await startSessionIn(page, 'kt-key', { remote: true })
         await waitStartupTurnOver(page, 'kt-key')
@@ -301,7 +304,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
   })
 
   // AGY§11 AGY§29
-  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer press its no key alone through ssh and tmux and reach its model as the next prompt once that turn is over, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; one the owner already pressed a key on in its tab is left to the owner, who answers it there; and one is answered on its Inbox card (downloads agy, spends nothing)', async ({
+  test('E-SSH-C4: a REAL agy on the machine asks to run a command, and other words from the butler’s koloft session answer press its no key alone through ssh and tmux and reach its model as the next prompt once that turn is over, the command never run; it then asks questions there, each showing its row waiting for approval; the butler’s koloft session answer, said from Discord, answers one; and one the owner already pressed a key on in its tab is left to the owner, who answers it there (downloads agy, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
@@ -407,16 +410,6 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         expect(answers().some((a) => a.includes('Small'))).toBe(false)
         await page.evaluate((t) => window.api.terminal.write(t, '\r'), tabId)
         await doneWith('Large')
-
-        await asks('Which drink?|Tea|Coffee')
-        await page.locator('.ibx-entry').click()
-        await page
-          .locator('.inbox-page .ibx-item', {
-            has: page.locator('.ibx-q', { hasText: 'Which drink?' })
-          })
-          .locator('.ibx-choice', { hasText: 'Coffee' })
-          .click({ timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
-        await doneWith('Coffee')
       }
     )
   })

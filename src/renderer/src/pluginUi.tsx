@@ -4,10 +4,9 @@ import { PLUGINS } from '@plugins/list'
 import { PLUGIN_UIS } from '@plugins/uis'
 import type { UiPlace } from '@core/plugin'
 import { placeUi, type PlacedPart, type PlacedUi, type Slot } from '@core/ui'
-import { keepWorkspacesOutOfTheList, landAfterClosingAWatchedSession, useStore } from './store'
+import { keepWorkspacesOutOfTheList, useStore } from './store'
 import {
   GLOBAL_NOTE,
-  LANDING_AFTER_CLOSE,
   OWNER_REACH,
   WORKSPACE_CLAIM,
   WORKSPACE_GIT_PART,
@@ -22,8 +21,6 @@ let placedOnce: PlacedUi | undefined
 function placed(): PlacedUi {
   if (placedOnce) return placedOnce
   placedOnce = placeUi(PLUGINS, PLUGIN_UIS)
-  const [landing] = placedOnce.fillsOf(LANDING_AFTER_CLOSE)
-  if (landing) landAfterClosingAWatchedSession(landing)
   const claims = placedOnce.fillsOf(WORKSPACE_CLAIM)
   keepWorkspacesOutOfTheList((w) => claims.some((claim) => claim(w)))
   return placedOnce
