@@ -323,7 +323,7 @@ import {
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
-import { pageOfSwitch, pluginStateOf, switchesThatAct } from '@core/switches'
+import { pluginStateOf, switchesThatAct, whereItWasSwitched } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
@@ -3235,7 +3235,7 @@ app.whenReady().then(() => {
         PLUGINS.filter((p) => p.id in changed).map((p) => ({
           name: p.name,
           on: changed[p.id],
-          page: pageOfSwitch(p)
+          where: whereItWasSwitched(p)
         })),
         lines
       ),

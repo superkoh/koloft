@@ -24,7 +24,9 @@ import { realpathSafe } from '../../../../src/main/projectInfo'
 import { TODO_NEWS } from '../../../../src/plugins/todo/api'
 import { FROM_KOLOFT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 import { PLUGINS } from '../../../../src/plugins/list'
-import { pageOfSwitch } from '../../../../src/core/switches'
+import { knowPluginStates, pluginStates, whereItWasSwitched } from '../../../../src/core/switches'
+import type { SavedSettings } from '../../../../src/core/settings'
+import { DEFAULT_SETTINGS } from '../../../../src/shared/settingsOps'
 
 const DEADLINE_MS = 1000
 const CLAUDE_KEY = 's1'
@@ -63,10 +65,17 @@ let passwordsOn: boolean
 let noticeLands: Promise<void>
 let news: ButlerDeps['news']
 let discordOn: boolean | undefined
-const switchTurned = (id: string, on: boolean): { name: string; on: boolean; page: string } => {
+const switchTurned = (id: string, on: boolean): { name: string; on: boolean; where: string } => {
   const plugin = PLUGINS.find((p) => p.id === id)!
-  return { name: plugin.name, on, page: pageOfSwitch(plugin) }
+  return { name: plugin.name, on, where: whereItWasSwitched(plugin) }
 }
+
+const saved = (s: unknown): SavedSettings => s as SavedSettings
+
+const knowSwitches = (pluginsOn: Record<string, boolean>): void =>
+  knowPluginStates(
+    pluginStates(PLUGINS, saved({ ...DEFAULT_SETTINGS, pluginsOn }), saved(DEFAULT_SETTINGS))
+  )
 
 function make(): Butler {
   const run = testRun
@@ -178,6 +187,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  knowPluginStates({})
   vi.useRealTimers()
   fs.rmSync(userData, { recursive: true, force: true })
 })
@@ -464,6 +474,15 @@ describe('the butler', () => {
     expect(
       pluginsChangedNews([switchTurned('todo', false), switchTurned('passwords', true)])
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed.txt'))
+
+  it('when the owner turns GitHub off in Settings ▸ Connectors, it is told Todo went off because GitHub is off there, not sent to Todo’s own switch, which is still on', () => {
+    knowSwitches({ github: false, todo: true })
+    expect(
+      pluginsChangedNews([switchTurned('github', false), switchTurned('todo', false)])
+    ).toContain(
+      ': GitHub is now off in Settings ▸ Connectors, Todo is now off because GitHub is off in Settings ▸ Connectors. '
+    )
+  })
 
   // CC§23 CODEX§17 AGY§8
   it('running, it is told at once in one message every plugin a switch change turned on or off, and nothing when its conversation already knows; not running, it is not started for it, and is told when its conversation is resumed', async () => {

@@ -29,8 +29,9 @@ const INSTALL: Record<BackendId, (env: E2EEnv) => void> = {
   agy: installAgy
 }
 
-const TOLD_TODO_IS_OFF = 'TheownerchangedSettings▸Pluginsafterthisconversationbegan:Todoisnowoff.'
-const TOLD_DISCORD_IS_ON = 'afterthisconversationbegan:Discordisnowon.'
+const TOLD_TODO_IS_OFF =
+  'TheownerchangedaswitchinSettingsafterthisconversationbegan:TodoisnowoffinSettings▸Plugins.'
+const TOLD_DISCORD_IS_ON = 'afterthisconversationbegan:DiscordisnowoninSettings▸Plugins.'
 const TOLD_GITHUB_SENTENCE =
   'Yourinstructionsnowalsosay:Yourfolderholdsnorepository,sogivekoloftgh--repo'
 const TOLD_DISCORD_SENTENCE = "Koloftaddedtoyourinstructions:Theowner'sDiscordmessages"
