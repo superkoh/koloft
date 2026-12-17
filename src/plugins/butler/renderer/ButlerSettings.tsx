@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { AssistRow } from '@renderer/components/settings/AssistSection'
+import { ButlerAssistRow } from '@renderer/components/settings/AssistSection'
 import { useSettingsUpdate } from '@renderer/components/settings/useSettingsUpdate'
 import { useStore } from '@renderer/store'
 import { useAssistSetup } from '@renderer/useAssistSetup'
@@ -24,7 +24,7 @@ export function ButlerSettings(): JSX.Element {
   return (
     <>
       <div className="set-grp">Butler</div>
-      <AssistRow row="butler" title={name} does={butlerDoes(ownerReach)} setup={setup} />
+      <ButlerAssistRow title={name} does={butlerDoes(ownerReach)} setup={setup} />
       <div className="set-row stack">
         <div className="set-lab">
           <b>Name</b>

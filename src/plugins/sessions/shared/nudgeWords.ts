@@ -1,5 +1,6 @@
 import { PLAN_IS_IN_ITS_SESSION } from '@core/agent/ask'
 
+// CC§42 AGY§40
 export const SHOW_PLAN_AGAIN =
   'Your session stopped while your plan waited for the owner, so it no longer shows on your screen. Ask the owner to approve the same plan again, the same way as before; if you are no longer in plan mode, enter it first.'
 

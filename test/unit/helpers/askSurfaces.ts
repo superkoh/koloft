@@ -138,6 +138,7 @@ export class AskSurfaces {
       clearAttention: () => {},
       open: () => {},
       turnEnded: () => {},
+      promptBeforeBind: () => {},
       asked: (tabId, id) => {
         this.timeline.push(`Claude Code's hook reported an ask (id ${id})`)
         void this.moments.announce(QUESTION_ASKED, { tabId, id })
