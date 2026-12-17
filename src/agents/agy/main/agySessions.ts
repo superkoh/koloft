@@ -2143,7 +2143,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
-    if (!run.info) return
+    // AGY§31
+    if (!run.info)
+      return this.deps.events(run.tabId, {
+        type: 'prompt-before-bind',
+        shown: state.agentState === 'idle' || midTurn(state.agentState)
+      })
     if (
       (state.agentState === 'idle' || state.agentState === 'reviewing') &&
       (!state.conversationId || state.conversationId === run.info.nativeSessionId)
@@ -3553,7 +3558,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
   }
 
-  // AGY§19
+  // AGY§19 AGY§40
   private async readPlan(run: AgyRun): Promise<void> {
     const id = run.info?.nativeSessionId
     if (!id) return

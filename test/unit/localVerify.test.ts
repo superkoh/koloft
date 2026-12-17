@@ -12,9 +12,15 @@ type Verified = { ok: boolean; head: string; steps: Step[] }
 type PlaywrightSuite = {
   title: string
   file?: string
-  specs?: { title: string; tests: { status: string }[] }[]
+  line?: number
+  specs?: { title: string; line?: number; tests: { status: string }[] }[]
   suites?: PlaywrightSuite[]
 }
+type FakeRun = (
+  cmd: string,
+  args: string[],
+  o: { env?: { [k: string]: string } }
+) => Promise<{ status: number; stderr?: string }>
 type PlaywrightReport = { suites: PlaywrightSuite[] }
 type Record = { head: string; specs?: string[]; reason?: string }
 type Comment = { body: string; author_association: string; created_at: string }
@@ -48,14 +54,13 @@ const lv = untyped as {
   runE2eSpecs: (
     dir: string,
     specs: string[],
-    o: {
-      run: (
-        cmd: string,
-        args: string[],
-        o: { env?: { [k: string]: string } }
-      ) => Promise<{ status: number }>
-    }
-  ) => Promise<{ why: string | null }>
+    o: { run: FakeRun }
+  ) => Promise<{ why: string | null; skipped?: string[] }>
+  resolveE2eEntries: (
+    root: string,
+    given: string[],
+    o: { run: FakeRun }
+  ) => Promise<{ why?: string; entries?: string[] }>
   e2eRunOutcome: (
     r: PlaywrightReport | null,
     specs: string[]
@@ -514,6 +519,330 @@ describe('e2e record', () => {
       cwd: dir
     })
     expect(verdict.holds).toBe(false)
+  })
+})
+
+describe('e2e cases given as <spec>:<line>', () => {
+  type Case = [title: string, line: number]
+  type Group = { title: string; line: number; cases: Case[]; groups?: Group[] }
+  type Statuses = { [caseTitle: string]: string }
+
+  const caseOf = ([title, line]: Case, statuses: Statuses) => ({
+    title,
+    line,
+    tests: [{ status: statuses[title] ?? 'expected' }]
+  })
+  const groupOf = (file: string, g: Group, statuses: Statuses): PlaywrightSuite => ({
+    title: g.title,
+    file,
+    line: g.line,
+    specs: g.cases.map((c) => caseOf(c, statuses)),
+    suites: (g.groups ?? []).map((inner) => groupOf(file, inner, statuses))
+  })
+  const fileOf = (file: string, top: Case[], groups: Group[] = [], statuses: Statuses = {}) =>
+    groupOf(file, { title: file, line: 0, cases: top, groups }, statuses)
+
+  const SIDEBAR: Group = {
+    title: 'the sidebar',
+    line: 6,
+    cases: [
+      ['shows rows', 7],
+      ['hides rows', 11]
+    ]
+  }
+  const FIRST: PlaywrightReport = {
+    suites: [fileOf('x.spec.ts', [['starts a session', 3]], [SIDEBAR])]
+  }
+  const MOVED: PlaywrightReport = {
+    suites: [
+      fileOf(
+        'x.spec.ts',
+        [
+          ['opens a row', 3],
+          ['starts a session', 8]
+        ],
+        [
+          {
+            title: 'the sidebar',
+            line: 12,
+            cases: [
+              ['shows rows', 13],
+              ['hides rows', 17]
+            ]
+          }
+        ]
+      )
+    ]
+  }
+
+  function root(): string {
+    const dir = tmp('koloft-localverify-cases-')
+    fs.mkdirSync(path.join(dir, 'test/e2e'), { recursive: true })
+    for (const f of ['x.spec.ts', 'y.spec.ts']) fs.writeFileSync(path.join(dir, 'test/e2e', f), '')
+    return dir
+  }
+  const arg = (dir: string, spec: string): string => path.join(dir, 'test/e2e', spec)
+
+  function ranOnly(report: PlaywrightReport, list: string[], statuses: Statuses) {
+    const walk = (s: PlaywrightSuite, titles: string[]): PlaywrightSuite => {
+      const here = s.title ? [...titles, s.title] : titles
+      return {
+        ...s,
+        specs: (s.specs ?? [])
+          .filter((c) => list.includes(here[0]) || list.includes([...here, c.title].join(' › ')))
+          .map((c) => ({ ...c, tests: [{ status: statuses[c.title] ?? 'expected' }] })),
+        suites: (s.suites ?? []).map((inner) => walk(inner, here))
+      }
+    }
+    return { suites: report.suites.map((s) => walk(s, [])) }
+  }
+
+  function playwright(listing: PlaywrightReport, statuses: Statuses = {}) {
+    const runs: string[][] = []
+    const run: FakeRun = async (_cmd, args, o) => {
+      if (!args.includes('test:e2e')) return { status: 0 }
+      const out = o.env!.PLAYWRIGHT_JSON_OUTPUT_NAME
+      if (args.includes('--list')) {
+        fs.writeFileSync(out, JSON.stringify(listing))
+        return { status: 0 }
+      }
+      const list = fs
+        .readFileSync(args[args.indexOf('--test-list') + 1], 'utf8')
+        .split('\n')
+        .filter((l) => l !== '')
+      runs.push(list)
+      fs.writeFileSync(out, JSON.stringify(ranOnly(listing, list, statuses)))
+      return { status: 0 }
+    }
+    return { run, runs }
+  }
+
+  async function entries(dir: string, given: string[], listing = FIRST): Promise<string[]> {
+    const resolved = await lv.resolveE2eEntries(
+      dir,
+      given.map((g) => arg(dir, g)),
+      { run: playwright(listing).run }
+    )
+    expect(resolved.why).toBeUndefined()
+    return resolved.entries!
+  }
+
+  it('records a case by an id of its title, and a re-run on a checkout where it moved to another line runs that same case', async () => {
+    const dir = root()
+    const picked = await entries(dir, ['x.spec.ts:7'])
+    expect(picked).toEqual([expect.stringMatching(/^test\/e2e\/x\.spec\.ts#[0-9a-f]{12}$/)])
+    const rerun = playwright(MOVED)
+    expect(await lv.runE2eSpecs(dir, picked, { run: rerun.run })).toMatchObject({ why: null })
+    expect(rerun.runs).toEqual([['x.spec.ts › the sidebar › shows rows']])
+  })
+
+  it('keeps a whole spec given beside a case as a whole spec', async () => {
+    const dir = root()
+    const listing = { suites: [...FIRST.suites, fileOf('y.spec.ts', [['y case', 2]])] }
+    const picked = await entries(dir, ['y.spec.ts', 'x.spec.ts:3'], listing)
+    expect(picked[0]).toBe('test/e2e/y.spec.ts')
+    const rerun = playwright(listing)
+    expect(await lv.runE2eSpecs(dir, picked, { run: rerun.run })).toMatchObject({ why: null })
+    expect(rerun.runs[0].sort()).toEqual(['x.spec.ts › starts a session', 'y.spec.ts'])
+  })
+
+  it('takes every case of a test.describe given by its line, a nested one and an untitled one too', async () => {
+    const dir = root()
+    const listing: PlaywrightReport = {
+      suites: [
+        fileOf(
+          'x.spec.ts',
+          [['starts a session', 3]],
+          [
+            { ...SIDEBAR, groups: [{ title: 'when narrow', line: 15, cases: [['folds', 16]] }] },
+            {
+              title: '',
+              line: 30,
+              cases: [
+                ['untitled one', 31],
+                ['untitled two', 35]
+              ]
+            }
+          ]
+        )
+      ]
+    }
+    const group = await entries(dir, ['x.spec.ts:6'], listing)
+    expect(group).toHaveLength(3)
+    expect(new Set(group)).toEqual(
+      new Set(await entries(dir, ['x.spec.ts:7', 'x.spec.ts:11', 'x.spec.ts:16'], listing))
+    )
+    const untitled = await entries(dir, ['x.spec.ts:30'], listing)
+    expect(untitled).toHaveLength(2)
+    expect(new Set(untitled)).toEqual(
+      new Set(await entries(dir, ['x.spec.ts:31', 'x.spec.ts:35'], listing))
+    )
+  })
+
+  it('takes every case a loop makes at one test( line, and runs them all', async () => {
+    const dir = root()
+    const listing: PlaywrightReport = {
+      suites: [
+        fileOf('x.spec.ts', [
+          ['starts a claude tab', 20],
+          ['starts a codex tab', 20],
+          ['starts a agy tab', 20],
+          ['names a kind', 25]
+        ])
+      ]
+    }
+    const picked = await entries(dir, ['x.spec.ts:20'], listing)
+    expect(new Set(picked).size).toBe(3)
+    const rerun = playwright(listing)
+    await lv.runE2eSpecs(dir, picked, { run: rerun.run })
+    expect(rerun.runs[0].sort()).toEqual([
+      'x.spec.ts › starts a agy tab',
+      'x.spec.ts › starts a claude tab',
+      'x.spec.ts › starts a codex tab'
+    ])
+  })
+
+  it('refuses a line where no case or group starts, naming the spec and the line', async () => {
+    const dir = root()
+    const resolved = await lv.resolveE2eEntries(dir, [arg(dir, 'x.spec.ts:9')], {
+      run: playwright(FIRST).run
+    })
+    expect(resolved.why).toContain('x.spec.ts:9')
+  })
+
+  it.each([['nope.spec.ts'], ['nope.spec.ts:3']])(
+    'refuses %s, a spec file that does not exist',
+    async (given) => {
+      const dir = root()
+      const resolved = await lv.resolveE2eEntries(dir, [arg(dir, given)], {
+        run: playwright(FIRST).run
+      })
+      expect(resolved.why).toMatch(/No such spec file/)
+      expect(resolved.why).toContain('nope.spec.ts')
+    }
+  )
+
+  it('runs the rest when a recorded case was renamed since, and lists the gone one among the skipped', async () => {
+    const dir = root()
+    const picked = await entries(dir, ['x.spec.ts:7', 'x.spec.ts:11'])
+    const renamed: PlaywrightReport = {
+      suites: [
+        fileOf(
+          'x.spec.ts',
+          [['starts a session', 3]],
+          [
+            {
+              ...SIDEBAR,
+              cases: [
+                ['shows rows', 7],
+                ['hides every row', 11]
+              ]
+            }
+          ]
+        )
+      ]
+    }
+    const rerun = playwright(renamed)
+    const outcome = await lv.runE2eSpecs(dir, picked, { run: rerun.run })
+    expect(outcome.why).toBeNull()
+    expect(rerun.runs).toEqual([['x.spec.ts › the sidebar › shows rows']])
+    expect(outcome.skipped).toEqual([
+      expect.stringMatching(new RegExp(`^${picked[1]}\\b.*did not run`))
+    ])
+  })
+
+  it('runs the cases of a spec still in the checkout when another recorded spec file is not there, and lists the missing ones among the skipped', async () => {
+    const dir = root()
+    const listing = { suites: [...FIRST.suites, fileOf('y.spec.ts', [['y runs', 2]])] }
+    const picked = await entries(dir, ['x.spec.ts:7', 'y.spec.ts:2'], listing)
+    fs.rmSync(arg(dir, 'y.spec.ts'))
+    const rerun = playwright(FIRST)
+    const outcome = await lv.runE2eSpecs(dir, picked, { run: rerun.run })
+    expect(outcome.why).toBeNull()
+    expect(rerun.runs).toEqual([['x.spec.ts › the sidebar › shows rows']])
+    expect(outcome.skipped).toEqual([expect.stringMatching(new RegExp(`^${picked[1]}\\b`))])
+  })
+
+  it('does not count a re-run in which no recorded case is found, naming their ids, and runs no e2e test', async () => {
+    const dir = root()
+    const picked = await entries(dir, ['x.spec.ts:7', 'x.spec.ts:11'])
+    fs.rmSync(arg(dir, 'x.spec.ts'))
+    const rerun = playwright(FIRST)
+    const outcome = await lv.runE2eSpecs(dir, picked, { run: rerun.run })
+    for (const p of picked) expect(outcome.why).toContain(p)
+    expect(rerun.runs).toEqual([])
+  })
+
+  it('does not count a run in which a picked case failed', async () => {
+    const dir = root()
+    const picked = await entries(dir, ['x.spec.ts:7', 'x.spec.ts:11'])
+    const rerun = playwright(FIRST, { 'hides rows': 'unexpected' })
+    expect((await lv.runE2eSpecs(dir, picked, { run: rerun.run })).why).not.toBeNull()
+  })
+
+  it('does not count a run in which a picked case was only skipped, naming that case by its title', async () => {
+    const dir = root()
+    const picked = await entries(dir, ['x.spec.ts:7', 'x.spec.ts:11'])
+    const rerun = playwright(FIRST, { 'hides rows': 'skipped' })
+    const outcome = await lv.runE2eSpecs(dir, picked, { run: rerun.run })
+    expect(outcome.why).toContain('x.spec.ts › the sidebar › hides rows')
+  })
+
+  it('counts a run of a whole spec and a picked case, listing the whole spec’s skipped test', async () => {
+    const dir = root()
+    const listing = {
+      suites: [
+        ...FIRST.suites,
+        fileOf(
+          'y.spec.ts',
+          [
+            ['y runs', 2],
+            ['y waits', 5]
+          ],
+          [],
+          {}
+        )
+      ]
+    }
+    const picked = await entries(dir, ['y.spec.ts', 'x.spec.ts:7'], listing)
+    const rerun = playwright(listing, { 'y waits': 'skipped' })
+    expect(await lv.runE2eSpecs(dir, picked, { run: rerun.run })).toEqual({
+      why: null,
+      skipped: ['y.spec.ts › y waits']
+    })
+  })
+
+  const id = (n: number): string => n.toString(16).padStart(12, '0')
+
+  it('names each spec once in the record comment, with how many of its cases ran when it did not run whole, and reads every entry back', () => {
+    const specs = ['test/e2e/y.spec.ts', ...[1, 2, 3].map((n) => `test/e2e/x.spec.ts#${id(n)}`)]
+    const body = lv.e2eCommentBody({ head: 'abc', specs })
+    const shown = body.split('<!--')[0].split('\n')
+    const x = shown.filter((l) => l.includes('x.spec.ts'))
+    const y = shown.filter((l) => l.includes('y.spec.ts'))
+    expect(x).toHaveLength(1)
+    expect(x[0]).toMatch(/\b3\b/)
+    expect(y).toHaveLength(1)
+    expect(y[0]).not.toMatch(/case/)
+    const record = lv.latestE2eRecord([
+      { body, author_association: 'OWNER', created_at: '2026-12-17T01:00:00Z' }
+    ])
+    expect(record!.specs!.slice().sort()).toEqual(specs.slice().sort())
+  })
+
+  it('keeps the record comment within the 65,536 characters GitHub takes when about as many cases ran as the whole suite holds, and reads every one back', () => {
+    const SUITE_CASES = 2000
+    const SPEC_FILES = 180
+    const specs = Array.from(
+      { length: SUITE_CASES },
+      (_, n) => `test/e2e/workbench-flow-${n % SPEC_FILES}.spec.ts#${id(n)}`
+    )
+    const body = lv.e2eCommentBody({ head: 'a'.repeat(40), specs })
+    expect(body.length).toBeLessThanOrEqual(65_536)
+    const record = lv.latestE2eRecord([
+      { body, author_association: 'OWNER', created_at: '2026-12-17T01:00:00Z' }
+    ])
+    expect(record!.specs!.slice().sort()).toEqual(specs.slice().sort())
   })
 })
 

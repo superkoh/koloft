@@ -5036,3 +5036,23 @@ Koloft dependents: `engines` in `package.json`, the Node version of
 Koloft dependents: `scripts/unquoted-globs.mjs`, run by `scripts/push-checks.mjs` before
 every Claude Code Bash call, and before a Codex or Antigravity shell command that
 `scripts/agent-hook.mjs` passes on to it.
+
+## §88 A page screenshot carries the main display's colour profile
+
+- **Without a forced profile, Electron draws in the main display's colour profile, and
+  `page.screenshot()` returns those drawn colours, even from a hidden window.** After the
+  main display's profile file (`/Library/ColorSync/Profiles/Displays/<display>.icc`) was
+  rewritten, the same build and seeds gave screenshots in which every colour had moved:
+  the CSS background `#161618` came out (22,22,23) before and (22,22,24) after, mid-greys
+  by up to about 12 levels, and the accent `#ec9670` came out (223,156,116) with the new
+  profile. No shape moved: every pixel of the new shot mapped to one single colour of the
+  old one (165,322 of 165,322 on the Accounts page's top).
+- **`--force-color-profile=srgb` on the command line makes the shot the CSS colours
+  exactly**, whatever the display: `#161618`, `#34343a`, `#f3f1ee` and `#ec9670` read
+  back as (22,22,24), (52,52,58), (243,241,238) and (236,150,112).
+- Measured 2026-12-17 on macOS 27.2.1 (arm64), Electron 43.9.1, a 4K external display
+  as the main one, with the `*-screens` e2e specs' shots compared pixel by pixel against
+  their baselines and against each other.
+
+Koloft dependents: `test/e2e/helpers/env.ts` launches every e2e app with the switch, so
+the `*-screens` pixel baselines hold on any display.

@@ -1048,11 +1048,15 @@ export const start: PluginStart<
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
   which the app reads to hold a tab open, place a card and tell the attention marks a turn
   was taken on Discord, and one `BuildLater` for each of its parts built once Electron is
-  ready: `buildDiscordBinding`, `buildDiscordLink`, `buildRooms`, `buildOldThreads`,
-  `buildButlerTyping`, `buildAskButtons`, `buildSecretCards`, `buildInstructionCards`,
-  `buildInteractions` and `buildDiscordRelay`. A builder fills in itself the deps that
-  name Discord's own code (the link's events, where a room's message goes, whether a card
-  is wanted, which card a button press is for). It also gives back `startDiscord`, which
+  ready: `buildDiscordBinding`, `buildDiscordLink`, `buildRooms`, `buildAwayRooms`,
+  `buildOldThreads`, `buildButlerTyping`, `buildAskButtons`, `buildSecretCards`,
+  `buildInstructionCards`, `buildWriteCards`, `buildInteractions` and `buildDiscordRelay`.
+  A builder fills in itself the deps that name Discord's own code (the link's events, where
+  a room's message goes, whether a card is wanted, which card a button press is for). The
+  app's code outside its ready block reads six of those parts through a `MadeLater` getter
+  each, which answers `null` until the part is built: `discordBinding`, `discordRelay`,
+  `discordRooms`, `awayRooms`, `instructionCards` and `writeCards`; the ready block itself uses what
+  each builder returns. It also gives back `startDiscord`, which
   the app calls once its parts are built, `followDiscordSwitch`, which it calls whenever
   the switches change, `discordOn`, `discordConnected`, `commandIntoButler`,
   `roomNoteOfKey` and `withoutTheRelayTag` for the app's own code, and the page-picture
@@ -1091,7 +1095,8 @@ export const start: PluginStart<
   calls each at that point, once Koloft has decided to quit. It must do nothing for a part
   not yet built (a quit before Electron is ready). Scheduled tasks' `stop` stops its
   timers and saves the runs still going as ended; the Inbox's `flushInbox` writes its
-  cards to disk.
+  cards to disk; Discord's `stopDiscordLink` closes the bot's connection and lets go of
+  its lock file.
   A switch never stops a start: a part that follows its plugin's switch does that itself
   ([Main-process parts](#main-process-parts)).
 - Inside one start, the order of its `moments.listen` calls is the order that plugin hears a
