@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { BackendId } from '../../src/shared/types'
-import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { koloftAssist } from '../../src/main/assist'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
+import { everyAccountHasTheJobsModel } from './helpers/assistModels'
 import {
   parseRoute,
   routeJob,
@@ -103,15 +103,11 @@ const CASES: [string, string[]][] = [
 for (const backend of ['claude', 'codex', 'agy'] as const) {
   const binary = BINARIES[backend]
   const assist = koloftAssist({
-    picks: () => ({
-      assist: { backend },
-      sessionMethods: DEFAULT_SETTINGS.sessionMethods,
-      accounts: []
-    }),
     enabled: (b) => b === backend,
     oneShot: (b) => EVERY_AGENTS_ONE_SHOT[b],
-    target: async () => (binary ? { binary, env: process.env, done: () => {} } : null),
-    onThisAccount: async (_backend, asked) => asked
+    modelFor: everyAccountHasTheJobsModel,
+    target: async (_backend, model) =>
+      binary ? { binary, env: process.env, model, done: () => {} } : null
   })
 
   describe.skipIf(!binary)(
