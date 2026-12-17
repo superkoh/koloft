@@ -136,6 +136,9 @@ function bind(index = 0, id = A, cwd = repo, requestId = 1, method = 'thread/sta
   })
 }
 
+const trustedTable = (dir: string): string =>
+  `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`
+
 const HOOK_HASH = 'sha256:' + 'f'.repeat(64)
 
 const REPLY_LANGUAGE_ENV = {
@@ -1927,10 +1930,7 @@ describe('CodexSessions', () => {
     expect(trustCodexFolder).toHaveBeenCalledTimes(2)
 
     fs.mkdirSync(path.join(directory, '.codex'))
-    fs.writeFileSync(
-      path.join(directory, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(repo)}]\ntrust_level = "trusted"\n`
-    )
+    fs.writeFileSync(path.join(directory, '.codex', 'config.toml'), trustedTable(repo))
     await sessions.launch({ kind: 'codex', cwd: repo, worktree: 'w1', scheduled: true })
     expect(
       vi
@@ -1953,7 +1953,7 @@ describe('CodexSessions', () => {
       fs.mkdirSync(own)
       let machineConfig = ''
       const codexTrustsTheWorkspace = (): void => {
-        const table = `[projects.${JSON.stringify(repo)}]\ntrust_level = "trusted"\n`
+        const table = trustedTable(repo)
         if (machine) machineConfig = table
         else {
           fs.mkdirSync(path.join(directory, '.codex'), { recursive: true })
@@ -1983,11 +1983,15 @@ describe('CodexSessions', () => {
           vi.mocked(trustCodexFolder).mockClear()
           return dirs
         }
-        const script = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+        const scriptFile = path.join(directory, 'pty-reserved.sh')
+        const script = fs.readFileSync(scriptFile, 'utf8')
+        fs.rmSync(scriptFile)
         const from = script.indexOf('set_table_line() {')
-        if (from < 0) return []
+        const to = script.indexOf('\nS="', from)
+        expect(from).toBeGreaterThanOrEqual(0)
+        expect(to).toBeGreaterThan(from)
         const machineHome = fs.mkdtempSync(path.join(directory, 'machine-codex-home-'))
-        const trustPart = script.slice(from, script.indexOf('\nS="', from))
+        const trustPart = script.slice(from, to)
         execFileSync('/bin/sh', ['-c', `H=${JSON.stringify(machineHome)}\n${trustPart}`])
         const config = fs.readFileSync(path.join(machineHome, 'config.toml'), 'utf8')
         return [repo, worktree].filter((dir) => folderTrustLevel(config, dir) === 'trusted')

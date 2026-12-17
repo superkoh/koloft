@@ -336,6 +336,19 @@ export function installCodex(env: E2EEnv, authJson = '{}'): void {
   addCodexAccount(env, authJson)
 }
 
+export function codexTrustsWorkspaceA(env: E2EEnv): void {
+  fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
+  fs.writeFileSync(
+    path.join(env.home, '.codex', 'config.toml'),
+    `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
+  )
+}
+
+export function codexTrustsWorkspaceAAndAsksAnywhereElse(env: E2EEnv): void {
+  codexTrustsWorkspaceA(env)
+  fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
+}
+
 export function installAgyWithNoAccount(env: E2EEnv): void {
   const binary = path.join(env.fakeBin, 'agy')
   fs.symlinkSync(path.join(__dirname, '..', 'fixtures', 'fake-agy.js'), binary)

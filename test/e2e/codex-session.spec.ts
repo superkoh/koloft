@@ -26,6 +26,8 @@ import {
 } from './helpers/app'
 import {
   E2E_CODEX_ACCOUNT,
+  codexTrustsWorkspaceA,
+  codexTrustsWorkspaceAAndAsksAnywhereElse,
   installCodex,
   installFakeGh,
   seedNoClaudeAccountButStillSetUp,
@@ -150,14 +152,6 @@ function clientTexts(env: E2EEnv, method: string): string[] {
         return []
       }
     })
-}
-function codexTrustsWorkspaceAAndAsksAnywhereElse(env: E2EEnv): void {
-  fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-  fs.writeFileSync(
-    path.join(env.home, '.codex', 'config.toml'),
-    `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-  )
-  fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
 }
 const codexPrompts = (env: E2EEnv): string[] => clientTexts(env, 'turn/start')
 const codexQueued = (env: E2EEnv): string[] => clientTexts(env, 'thread/queue/add')
@@ -2342,11 +2336,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true, skipPermissions: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2397,11 +2387,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2475,11 +2461,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     fs.writeFileSync(path.join(env.workspaces.a, '.gitignore'), 'build/\n')
     gitCommitAll(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
