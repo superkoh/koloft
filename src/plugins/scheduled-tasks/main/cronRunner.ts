@@ -374,6 +374,7 @@ export class CronRunner {
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
+  private deadlineLinesToWrite = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
   private inFlight = new Set<string>()
@@ -735,9 +736,9 @@ export class CronRunner {
   private sameRefusalAsTheNewestLine(job: CronJob, note: string): HistoryLine | undefined {
     const newest = job.history[0]
     if (newest?.state !== 'failed' || newest.note !== note || newest.manual) return undefined
-    const ranSince = [...this.live.values()].some(
-      (r) => r.jobId === job.id && r.dueAt > newest.dueAt
-    )
+    const ranSince =
+      [...this.live.values()].some((r) => r.jobId === job.id && r.dueAt > newest.dueAt) ||
+      [...this.deadlineLinesToWrite.values()].includes(job.id)
     const cardFrom = this.openJobCard(job.id, 'failed')?.firstDueAt
     const itsCardIsOpen = cardFrom !== undefined && cardFrom <= newest.dueAt
     return ranSince || !itsCardIsOpen ? undefined : newest
@@ -894,8 +895,10 @@ export class CronRunner {
       return
     }
     const label = BACKEND_LABEL[backend]
+    this.deadlineLinesToWrite.set(tabId, job.id)
     // CC§9 CODEX§14
     whenSettled(this.d.trusted(job.workspacePath, backend), (trusted) => {
+      this.deadlineLinesToWrite.delete(tabId)
       if (this.byId(job.id) !== job) return
       const note = trusted
         ? `${label} did not start`
