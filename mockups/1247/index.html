@@ -139,7 +139,8 @@
       person who presses <b>Skip setup</b> or Esc on the welcome never sees a word about it: the
       only place that says it is the last welcome screen ("Sessions run each step without stopping
       to ask."), which they skipped. Their first session then edits files and runs commands without
-      asking.
+      asking. The same goes for a new person whose sidebar was not empty the first time Koloft
+      opened: the welcome only opens by itself over an empty sidebar, so they never see it at all.
     </p>
     <p>
       Koloft already keeps a yes-or-no for this: "has this person said yes to skipping?". Starting
@@ -161,8 +162,14 @@
         <ul>
           <li>
             The person starts or resumes a session from anywhere in the window: the <b>New
-            session</b> button, ⌘N, ⌘P, a sidebar row, the Recent list. Before it launches, this
-            small question opens. It is the question the Assist setup asks today, word for word.
+            session</b> button, ⌘N, ⌘P (also when ⌘P hands the job to the butler), a sidebar row,
+            the Recent list, the butler row, a button on an Inbox card. Right before it launches,
+            once Koloft knows it can start (an account is there, a remote machine is reachable),
+            this small question opens. It is the question the Assist setup asks today, word for
+            word.
+          </li>
+          <li>
+            Not asked when a sleeping tab is woken or a tab is restarted: that session already ran.
           </li>
           <li>
             Either button saves the answer and starts the session at once, already the way they
@@ -253,9 +260,10 @@
        ▼         ▼
    session starts, the way picked; never asked again</div>
     <p>
-      Not asked: tabs Koloft reopens by itself when it starts, and sessions started without the
-      person at the window (by another session with <code>koloft session new</code>, by a scheduled
-      task, or from Discord). The setting applies to those as it does today.
+      Not asked: tabs Koloft reopens by itself when it starts, a sleeping tab woken up, a tab
+      restarted, and sessions started without the person at the window (by another session with
+      <code>koloft session new</code>, by a scheduled task, or from Discord). The setting applies
+      to those as it does today.
     </p>
 
     <h2>People who already use Koloft, after the update</h2>
@@ -267,9 +275,10 @@
       </li>
       <li>
         Anyone with the switch on who never answered: asked once, at the next session they start
-        themselves. That is mostly people who skipped the welcome, plus people from before the
-        answer was kept who never set up Assist. Their open tabs come back as before; the question
-        waits for a session they start.
+        themselves. That is likely <b>most people who already use Koloft</b>: everyone who skipped
+        or never saw the welcome, and everyone from before the answer was kept who never picked an
+        agent for Assist and never turned the switch back on. Their open tabs come back as before;
+        the question waits for a session they start.
       </li>
       <li>
         The alternative is to count everyone who used Koloft before this update as having answered,
@@ -307,8 +316,10 @@
         <td><b>Codex</b></td>
         <td>
           Same question. A new session gets the answer at once. A resumed Codex session does not
-          take Koloft's switch at all today (it keeps its own setting), so for a resume the answer
-          reaches the next new Codex session.
+          read the switch today: one Koloft first started keeps the way it started (so one started
+          while skipping keeps skipping, even after "No"), and one started in the terminal keeps
+          its own setting. So on a Codex resume the answer reaches the next new Codex session, not
+          the one being resumed. Changing that is its own issue, not part of this one.
         </td>
         <td>Same as this Mac.</td>
       </tr>
