@@ -59,7 +59,27 @@ function report(spec, result) {
 
 function byEdits(base) {
   const from = git(['merge-base', 'HEAD', base]).trim()
-  const changed = changedLines(git(['diff', from, '--', E2E_DIR]))
+  const diff = git([
+    'diff',
+    '--no-renames',
+    '--no-ext-diff',
+    '--no-color',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    from,
+    '--',
+    E2E_DIR
+  ])
+  const changed = changedLines(diff)
+  for (const file of git(['ls-files', '--others', '--exclude-standard', '--', E2E_DIR])
+    .split('\n')
+    .filter(Boolean)) {
+    const count = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').length
+    changed.set(file, {
+      added: new Set(Array.from({ length: count }, (_, i) => i + 1)),
+      removed: []
+    })
+  }
   const others = []
   for (const [file, lines] of changed) {
     if (!SPEC.test(file)) {
@@ -80,8 +100,9 @@ function byWords(words, given) {
     given.length > 0
       ? given
       : fs
-          .readdirSync(path.join(ROOT, E2E_DIR))
+          .readdirSync(path.join(ROOT, E2E_DIR), { recursive: true })
           .filter((f) => SPEC.test(f))
+          .sort()
           .map((f) => `${E2E_DIR}/${f}`)
   for (const spec of specs) {
     const result = pickCases(fs.readFileSync(path.join(ROOT, spec), 'utf8'), { words })

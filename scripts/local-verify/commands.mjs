@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { exec, git } from './exec.mjs'
+import { exec, git, isClean } from './exec.mjs'
 import { githubVia } from './github.mjs'
 import { makeBatch } from './batch.mjs'
 import { resolveE2eEntries } from './e2e.mjs'
@@ -89,7 +89,14 @@ function holderLine(holder) {
   return `${holder.kind === LOCK_KIND.release ? 'a release' : 'a merger'} (pid ${holder.pid}) has held the merge lock for ${since(Date.parse(holder.since))}`
 }
 
-async function handIn({ root, prs, base, label, specs, reason, github, folder }) {
+async function remoteHead(root, p) {
+  const listed = await git(exec, root, ['ls-remote', 'origin', `refs/heads/${p.headRefName}`])
+  const head = listed.split(/\s/)[0]
+  if (!head) stop(`#${p.number}'s branch ${p.headRefName} is not on origin.`)
+  return head
+}
+
+async function handIn({ root, prs, base, label, specs, reason, linesReadAt, github, folder }) {
   const checked = []
   for (const n of prs) {
     const p = await github.pr(n)
@@ -98,14 +105,16 @@ async function handIn({ root, prs, base, label, specs, reason, github, folder })
       stop(`#${n} goes into ${p.baseRefName}, not ${base}. Pass --base ${p.baseRefName}.`)
     if (p.isCrossRepository)
       stop(`#${n} comes from a fork, whose branch the merger cannot push to.`)
+    if (linesReadAt && (await remoteHead(root, p)) !== linesReadAt)
+      stop(
+        `--e2e <spec>:<line> reads the lines in this checkout, whose HEAD ${linesReadAt} is not #${n}'s pushed head. Hand it in from #${n}'s own checkout at that head, or give whole spec files.`
+      )
     checked.push(p)
   }
   await github.ensureLabel(label)
   for (const p of checked) {
     if (specs.length > 0 || reason !== null) {
-      const listed = await git(exec, root, ['ls-remote', 'origin', `refs/heads/${p.headRefName}`])
-      const head = listed.split(/\s/)[0]
-      if (!head) stop(`#${p.number}'s branch ${p.headRefName} is not on origin.`)
+      const head = await remoteHead(root, p)
       const pr = p.number
       writeHanded(folder, specs.length > 0 ? { pr, head, specs } : { pr, head, reason })
     }
@@ -170,7 +179,12 @@ export async function mergeCommand({ root, prs, base, label, specs, reason, self
   const resolved = specs.length > 0 ? await resolveE2eEntries(root, specs) : { entries: [] }
   if (resolved.why) stop(resolved.why)
   const given = resolved.entries
-  if (prs.length > 0) await handIn({ root, prs, base, label, specs: given, reason, github, folder })
+  const byLine = specs.some((s) => /:\d+$/.test(s))
+  const linesReadAt = byLine ? await git(exec, root, ['rev-parse', 'HEAD']) : null
+  if (byLine && !(await isClean(exec, root)))
+    stop('--e2e <spec>:<line> reads the lines in this checkout, which has uncommitted changes.')
+  if (prs.length > 0)
+    await handIn({ root, prs, base, label, specs: given, reason, linesReadAt, github, folder })
   let said = 0
   let waiting = prs
   for (;;) {

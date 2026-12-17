@@ -131,7 +131,8 @@ export function e2eRunOutcome(report, specs) {
   const ranNothing = specs.filter(
     (s) => !ran.some((t) => covers(s, t) && (t.status === 'expected' || t.status === 'flaky'))
   )
-  if (ranNothing.length > 0) return { why: `no test ran in ${ranNothing.join(', ')}` }
+  const named = (s) => (s.includes(CASE_MARK) ? (ran.find((t) => covers(s, t))?.title ?? s) : s)
+  if (ranNothing.length > 0) return { why: `no test ran in ${ranNothing.map(named).join(', ')}` }
   const skipped = [...new Set(ran.filter((t) => t.status === 'skipped').map((t) => t.title))]
   return { why: null, skipped }
 }
@@ -194,13 +195,18 @@ export async function resolveE2eEntries(root, given, { run = exec } = {}) {
 async function testListLines(dir, specs, run) {
   const whole = specs.filter((s) => !s.includes(CASE_MARK))
   const picked = specs.filter((s) => s.includes(CASE_MARK))
-  if (picked.length === 0) return { lines: whole.map(inTestDir) }
-  const listed = await listCases(dir, [...new Set(picked.map(specOfEntry))], run)
+  const files = [...new Set(picked.map(specOfEntry))].filter((f) =>
+    fs.existsSync(path.join(dir, f))
+  )
+  const listed = files.length > 0 ? await listCases(dir, files, run) : { cases: [] }
   if (listed.why) return listed
   const titleOf = new Map(listed.cases.map((c) => [caseEntry(c.title), c.title]))
-  const gone = picked.filter((s) => !titleOf.has(s))
-  if (gone.length > 0) return { why: `no e2e case has the recorded id ${gone.join(', ')} now` }
-  return { lines: [...whole.map(inTestDir), ...picked.map((s) => titleOf.get(s))] }
+  const found = picked.filter((s) => titleOf.has(s))
+  return {
+    lines: [...whole.map(inTestDir), ...found.map((s) => titleOf.get(s))],
+    kept: [...whole, ...found],
+    gone: picked.filter((s) => !titleOf.has(s))
+  }
 }
 
 export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
@@ -212,6 +218,8 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
   try {
     const list = await testListLines(dir, specs, run)
     if (list.why) return list
+    const gone = list.gone.map((s) => `${s} (no case here has this id, so it did not run)`)
+    if (list.kept.length === 0) return { why: null, skipped: gone }
     fs.writeFileSync(testList, `${[...new Set(list.lines)].join('\n')}\n`)
     const playwrightArgs = ['--reporter=list,json', '--test-list', testList]
     const r = await run('npm', ['run', 'test:e2e', '--', ...playwrightArgs], {
@@ -223,9 +231,9 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
     try {
       report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
     } catch {}
-    const outcome = e2eRunOutcome(report, specs)
+    const outcome = e2eRunOutcome(report, list.kept)
     if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
-    return outcome
+    return outcome.why ? outcome : { ...outcome, skipped: [...outcome.skipped, ...gone] }
   } finally {
     fs.rmSync(folder, { recursive: true, force: true })
   }

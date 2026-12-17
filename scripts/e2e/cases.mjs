@@ -113,9 +113,19 @@ function testCallKind(call) {
   return null
 }
 
+function boundNames(pattern) {
+  if (!pattern) return []
+  if (pattern.type === 'Identifier') return [pattern.name]
+  if (pattern.type === 'ObjectPattern')
+    return pattern.properties.flatMap((p) => boundNames(p.type === 'RestElement' ? p : p.value))
+  if (pattern.type === 'ArrayPattern') return pattern.elements.flatMap(boundNames)
+  if (pattern.type === 'RestElement') return boundNames(pattern.argument)
+  if (pattern.type === 'AssignmentPattern') return boundNames(pattern.left)
+  return []
+}
+
 function declaredNames(node) {
-  if (node.type === 'VariableDeclaration')
-    return node.declarations.flatMap((d) => (d.id.type === 'Identifier' ? [d.id.name] : []))
+  if (node.type === 'VariableDeclaration') return node.declarations.flatMap((d) => boundNames(d.id))
   return node.id ? [node.id.name] : []
 }
 
@@ -127,8 +137,8 @@ export function outline(src) {
     plugins: ['typescript', 'jsx'],
     errorRecovery: true
   })
-  const lastLine = src.split('\n').length
-  const file = { start: 1, end: lastLine, tests: [], kind: 'file' }
+  const lines = src.split('\n')
+  const file = { start: 1, end: lines.length, tests: [], kind: 'file' }
   const tests = []
   const scopes = [file]
   const decls = []
@@ -176,7 +186,6 @@ export function outline(src) {
       visit(c, inner, stillDeclLevel && c !== node.left && c !== node.init)
   }
   for (const stmt of ast.program.body) visit(stmt, [file], true)
-  const lines = src.split('\n')
   const kept = scopes.filter((s) => s.kind !== 'block' || s.tests.length > 0)
   const inAny = (ranges, line) => ranges.some((r) => line >= r.start && line <= r.end)
   const within = (o, s) =>
@@ -231,9 +240,10 @@ export function pickCases(src, { added = [], removed = [], words = [] }) {
       for (const n of d.names) names.add(n)
       continue
     }
-    if (wholeStatement || innermost(o.imports, from, to)) continue
+    if (innermost(o.imports, from, to)) continue
     const s = innermost(o.scopes, from, to)
-    if (s) hit(s, `${where} changed`)
+    if (wholeStatement && !s.glue.includes(from) && !s.glue.includes(to)) continue
+    hit(s, `${where} changed`)
   }
   const mentions = (text) =>
     words.some((w) => text.includes(w)) || [...names].some((n) => wordRe(n).test(text))
