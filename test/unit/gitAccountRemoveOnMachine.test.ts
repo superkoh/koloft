@@ -204,6 +204,12 @@ describe('removing a git account kept on this Mac', () => {
     }
   })
 
+  it('a browser-signed-in account is removed when Koloft has no login tool to erase its sign-in with', async () => {
+    saveSettings({ gitAccounts: [dave] })
+    expect(await service().remove(dave.id)).toEqual({ ok: true })
+    expect(listedHere()).toEqual([])
+  })
+
   it('a token that was never in the Keychain still counts as removed', async () => {
     expect(await service().remove(carol.id)).toEqual({ ok: true })
     expect(listedHere()).toEqual([])

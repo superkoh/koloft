@@ -201,8 +201,10 @@ export class CredentialManager {
       { host: `oauth-refresh-token.${host}` },
       { host: `refresh_token.${host}` },
       { path: 'refresh_token' }
-    ])
-      if ((await this.quiet('erase', a, at, 'generic'))?.code !== 0) erased = false
+    ]) {
+      const ran = await this.quiet('erase', a, at, 'generic')
+      if (ran && ran.code !== 0) erased = false
+    }
     return erased
   }
 

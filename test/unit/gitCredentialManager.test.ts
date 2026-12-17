@@ -29,6 +29,8 @@ process.stdin.on('end', () => {
     fs.appendFileSync(process.env.FAKE_GCM_LOG, JSON.stringify({ op, input, env, start, end: Date.now() }) + '\\n')
     if (op === 'erase' && process.env.FAKE_GCM_REFUSES_HOST && input.includes('host=' + process.env.FAKE_GCM_REFUSES_HOST + '\\n'))
       process.exit(${GCM_STORE_REFUSED_EXIT})
+    if (op === 'erase' && process.env.FAKE_GCM_DIES_AT_HOST && input.includes('host=' + process.env.FAKE_GCM_DIES_AT_HOST + '\\n'))
+      process.kill(process.pid, 'SIGKILL')
     if (op === 'get') process.stdout.write('protocol=https\\nhost=x\\nusername=oauth2\\npassword=tok-' + process.env.GCM_NAMESPACE + '\\n')
   }
   if (op === 'get' && process.env.GCM_INTERACTIVE !== 'never') {
@@ -51,6 +53,7 @@ let stateDir: string
 let log: string
 let gcm: CredentialManager
 let refusesHost: string | undefined
+let diesAtHost: string | undefined
 
 const logged = (): Logged[] =>
   fs
@@ -67,6 +70,7 @@ beforeEach(() => {
   process.env.KOLOFT_TEST_GCM = path.join(root, 'fake-gcm.js')
   delete process.env.KOLOFT_KEYCHAIN_FILE
   refusesHost = undefined
+  diesAtHost = undefined
   gcm = new CredentialManager({
     bin: undefined,
     stateDir,
@@ -75,6 +79,7 @@ beforeEach(() => {
       HOME: root,
       FAKE_GCM_LOG: log,
       ...(refusesHost && { FAKE_GCM_REFUSES_HOST: refusesHost }),
+      ...(diesAtHost && { FAKE_GCM_DIES_AT_HOST: diesAtHost }),
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'include.path',
       GIT_CONFIG_VALUE_0: '/koloft/master',
@@ -142,6 +147,11 @@ describe('CredentialManager', () => {
 
   it('erase is not done when the login tool’s store refuses any one of its runs, not only the first or the last', async () => {
     refusesHost = 'oauth-refresh-token.gitlab.com'
+    expect(await gcm.erase(gitlab)).toBe(false)
+  })
+
+  it('erase is not done when a login tool run is killed before it answers', async () => {
+    diesAtHost = 'refresh_token.gitlab.com'
     expect(await gcm.erase(gitlab)).toBe(false)
   })
 
