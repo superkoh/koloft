@@ -134,6 +134,9 @@ const SMALLEST_MEMORY_SHOWN_GB = 0.05
 const SLOWED_TITLE =
   'Memory is critical: the builds and tests this session runs are slowed until you open it. The agent itself is not slowed.'
 
+const ROW_MENU = 'sidebar-row'
+const PARKED_CARD = 'sidebar-parked'
+
 const gbLabel = (bytes: number): string => `≈${(bytes / GIB).toFixed(1)} GB`
 
 function memoryShown(machine: MachineState | null, tabId: string | undefined): string | undefined {
@@ -370,6 +373,7 @@ const SessionRowView = memo(function SessionRowView({
             className={'ws-tab-parked' + (badgeRunning ? ' bg-run' : '')}
             title={badgeLines}
             aria-label={badgeHeading}
+            data-menu={PARKED_CARD}
             onClick={(e) => actions.openParked(e, id)}
           >
             {badgeText}
@@ -608,8 +612,8 @@ function SidebarFloating({
     if (sidebarHidden) closeAll()
   }, [sidebarHidden])
 
-  useDismissOnOutside(!!menu, setMenu)
-  useDismissOnOutside(!!parkedPop, setParkedPop)
+  useDismissOnOutside(!!menu, setMenu, ROW_MENU)
+  useDismissOnOutside(!!parkedPop, setParkedPop, PARKED_CARD)
 
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
@@ -1031,6 +1035,7 @@ function SidebarFloating({
     return (
       <div
         className="tbu-pop parked"
+        data-menu={PARKED_CARD}
         style={{ left: parkedPop.left, top: parkedPop.top }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1105,7 +1110,9 @@ function SidebarFloating({
 
   return (
     <>
-      {renderMenu()}
+      <div data-menu={ROW_MENU} style={{ display: 'contents' }}>
+        {renderMenu()}
+      </div>
       {renderFresh()}
       {renderParked()}
     </>

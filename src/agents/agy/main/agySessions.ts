@@ -2143,7 +2143,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
-    if (!run.info) return
+    // AGY§31
+    if (!run.info)
+      return this.deps.events(run.tabId, {
+        type: 'prompt-before-bind',
+        shown: state.agentState === 'idle' || midTurn(state.agentState)
+      })
     if (
       (state.agentState === 'idle' || state.agentState === 'reviewing') &&
       (!state.conversationId || state.conversationId === run.info.nativeSessionId)
@@ -2250,9 +2255,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         seenIds.add(id)
         const existing = run.children?.get(id)
         if (existing) {
-          if (existing.label !== label || existing.state !== nextState) {
-            existing.label = label
+          if (existing.state !== nextState) {
             existing.state = nextState
+            changed = true
+          }
+          // AGY§13
+          if (label !== 'Subagent' && existing.label === 'Subagent') {
+            existing.label = label
             changed = true
           }
           if (nextState === 'working' && run.unattributedBackground) {
@@ -3109,36 +3118,28 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       return
     }
     const { turns, tokens: t } = read
-    const emitTurn = (
-      turn: (typeof turns)[number],
-      extra?: { lastReply?: string; endedAfterTheNextBegan?: true }
-    ): void => {
-      const lastReply = extra?.lastReply
+    const emitTurn = (turn: (typeof turns)[number], lastReply: string): void => {
       this.deps.events(run.tabId, {
         type: 'turn-ended',
         turn,
-        ...(lastReply !== undefined && lastReply !== turn.reply && { lastReply }),
-        ...(extra?.endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+        ...(lastReply !== turn.reply && { lastReply }),
+        ...(nextBegan && { endedAfterTheNextBegan: true })
       })
     }
     if (failed !== undefined) {
       const last = turns.at(-1)
       for (const turn of turns.slice(0, -1))
-        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+        if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
       emitTurn(
         {
           ...(last ?? { said: [], reply: '', at: Date.now() }),
           cutShort: 'failed',
           ...(failed && { error: failed })
         },
-        {
-          lastReply: last ? run.transcript.lastReply(last) : '',
-          ...(nextBegan && { endedAfterTheNextBegan: true })
-        }
+        last ? run.transcript.lastReply(last) : ''
       )
     } else {
-      for (const turn of turns)
-        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+      for (const turn of turns) if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
     }
     const tokens = {
       inTok: t.input,
