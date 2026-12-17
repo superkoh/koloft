@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
   expect,
@@ -13,22 +13,30 @@ import type { E2EEnv } from './helpers/env'
 import {
   addRemoteWorkspace,
   breakConnection,
+  codexServerAlive,
   dropTabLinkWhileItsSessionDies,
+  healConnection,
   holdMirrorPullsBack,
+  installCodexOnFakeRemote,
   killFakeRemote,
   killLines,
   launchWithRemote,
   liveTmuxSessions,
+  machineCodexLog,
   REMOTE_WS_NAME,
   remoteCommandText,
   sshCalls,
   sshCommands,
-  tmuxName
+  tmuxName,
+  type SshCall
 } from './helpers/remote'
+import { codexCalls } from './helpers/codex'
 import {
   centerTerm,
   closeActiveTab,
+  forceCloseItsOneRowWithNoTab,
   killSession,
+  newSessionInWith,
   openMenu,
   processAlive,
   runIn,
@@ -39,6 +47,7 @@ import {
   waitForCalls,
   resumedId,
   readCalls,
+  wsGroup,
   wsRows
 } from './helpers/p1'
 
@@ -47,7 +56,97 @@ const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_CLOSE_MS = 3000
 const TURN_LONGER_THAN_ONE_MIRROR_PULL = '/busy'
 
+const A_CLOSED_TABS_ROW_WOULD_TURN_COLD_WITHIN_MS = 5000
+const ROW_LOOKED_AT_EVERY_MS = 250
+const A_HEARTBEAT_NOTICES_THE_LINK_IS_DOWN_MS = 60_000
+const RECONNECT_AFTER_BACKED_OFF_HEARTBEATS_MS = 90_000
+const CODEX_FIXTURE_TITLE = 'Codex fixture session'
+const CODEX_STILL_RUNNING_THERE = `Could not stop “${CODEX_FIXTURE_TITLE}” on devbox: ssh exited with 255. It is still running there.`
+const FORCE_CLOSE_FAILED_NOTICE =
+  'Could not force close — the session may be running outside Koloft.'
+
 test.afterEach(({ env }) => killFakeRemote(env))
+
+interface MachineServer {
+  pid: number
+  argv: string[]
+  tabId: string | null
+}
+
+function tabServersOnTheMachine(env: E2EEnv): MachineServer[] {
+  return machineCodexLog<MachineServer>(env, 'fake-codex-server-calls.jsonl').filter((c) =>
+    c.argv.includes('--listen')
+  )
+}
+
+async function startRemoteCodex(page: Page, env: E2EEnv): Promise<MachineServer> {
+  const before = tabServersOnTheMachine(env).length
+  await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
+  await expect.poll(() => tabServersOnTheMachine(env).length, { timeout: 60_000 }).toBe(before + 1)
+  await expect(wsRows(page, REMOTE_WS_NAME).filter({ hasText: CODEX_FIXTURE_TITLE })).toHaveClass(
+    /st-waiting/,
+    { timeout: 60_000 }
+  )
+  return tabServersOnTheMachine(env)[before]
+}
+
+async function rowKeepsReadingRunning(page: Page, row: Locator): Promise<void> {
+  await expect(row).not.toHaveClass(/\bcold\b/, { timeout: 30_000 })
+  const until = Date.now() + A_CLOSED_TABS_ROW_WOULD_TURN_COLD_WITHIN_MS
+  while (Date.now() < until) {
+    expect(await row.getAttribute('class')).not.toMatch(/\bcold\b/)
+    await page.waitForTimeout(ROW_LOOKED_AT_EVERY_MS)
+  }
+}
+
+function machineConnection(page: Page): Locator {
+  return wsGroup(page, REMOTE_WS_NAME).locator('.ws-conn')
+}
+
+async function closeCodexTabWithTheLinkDown(
+  app: ElectronApplication,
+  page: Page,
+  env: E2EEnv
+): Promise<string> {
+  const server = await startRemoteCodex(page, env)
+  const tabId = server.tabId!
+  breakConnection(env)
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect(page.locator('.toast .toast-msg')).toHaveText(CODEX_STILL_RUNNING_THERE)
+  await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(tabId)
+  await rowKeepsReadingRunning(page, wsRows(page, REMOTE_WS_NAME))
+  expect(codexServerAlive(env, tabId)).toBe(true)
+  return tabId
+}
+
+async function linkKnownDown(page: Page): Promise<void> {
+  await expect(machineConnection(page)).not.toHaveClass(/\bon\b/, {
+    timeout: A_HEARTBEAT_NOTICES_THE_LINK_IS_DOWN_MS
+  })
+}
+
+async function linkBack(page: Page, env: E2EEnv): Promise<void> {
+  await linkKnownDown(page)
+  healConnection(env)
+  await expect(machineConnection(page)).toHaveClass(/\bon\b/, {
+    timeout: RECONNECT_AFTER_BACKED_OFF_HEARTBEATS_MS
+  })
+}
+
+function serverStopOf(env: E2EEnv, tabId: string): SshCall | undefined {
+  return sshCalls(env).find((c) => {
+    const said = remoteCommandText(c.argv)
+    return (
+      c.phase === 'end' && c.exit === 0 && said.includes('stop_one "$1"') && said.includes(tabId)
+    )
+  })
+}
+
+function tabStartOf(env: E2EEnv, tabId: string): SshCall | undefined {
+  return sshCalls(env).find(
+    (c) => c.phase === 'start' && c.argv.join(' ').includes(`tabs/${tabId}.sh`)
+  )
+}
 
 function closeConfirm(page: Page): Locator {
   return page.locator('.modal', { hasText: 'Close running session?' })
@@ -405,6 +504,71 @@ test.describe('who ends the claude on the other machine: every way of ending a r
       await sendShortcut(app, 'shortcut:close-tab')
 
       await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0039 CODEX§16
+  test('E-RW-65: ⌘W on a remote Codex tab with ssh down says its session is still running on the machine and its row keeps reading running with no tab; Force Close on that row fails while the link is down, and once the link is back it ends the app-server there and the row goes cold', async ({
+    env
+  }) => {
+    test.setTimeout(360_000)
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const leftTab = await closeCodexTabWithTheLinkDown(app, page, env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+
+      await linkKnownDown(page)
+      await forceCloseItsOneRowWithNoTab(page, REMOTE_WS_NAME)
+      await expect(
+        page.locator('.toast .toast-msg', { hasText: FORCE_CLOSE_FAILED_NOTICE })
+      ).toBeVisible()
+      await expect(row).not.toHaveClass(/\bcold\b/)
+      expect(codexServerAlive(env, leftTab)).toBe(true)
+      await expect(page.locator('.toast')).toHaveCount(0, { timeout: 15_000 })
+
+      await linkBack(page, env)
+      await forceCloseItsOneRowWithNoTab(page, REMOTE_WS_NAME)
+      await expect.poll(() => codexServerAlive(env, leftTab), { timeout: 30_000 }).toBe(false)
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await expectNoToastAtAnyMomentOfAWindow(page)
+      expect(await termIds(page)).toEqual([])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0039 CODEX§16
+  test('E-RW-66: clicking the row a remote Codex tab closed with ssh down left running, once the link is back, first ends its app-server on the machine, then resumes the same thread in a new tab on a new server there', async ({
+    env
+  }) => {
+    test.setTimeout(360_000)
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const leftTab = await closeCodexTabWithTheLinkDown(app, page, env)
+      const [first] = codexCalls(env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+
+      await linkBack(page, env)
+      await row.click()
+
+      await expect.poll(() => tabServersOnTheMachine(env).length, { timeout: 60_000 }).toBe(2)
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(2)
+      expect(codexCalls(env)[1]).toMatchObject({
+        method: 'thread/resume',
+        sessionId: first.sessionId
+      })
+      const newTab = tabServersOnTheMachine(env)[1].tabId!
+      expect(newTab).not.toBe(leftTab)
+      await expect.poll(() => codexServerAlive(env, leftTab), { timeout: 30_000 }).toBe(false)
+      expect(serverStopOf(env, leftTab)!.ts).toBeLessThanOrEqual(tabStartOf(env, newTab)!.ts)
+      await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 60_000 })
+      expect(codexServerAlive(env, newTab)).toBe(true)
     } finally {
       await quitAndClose(app)
     }
