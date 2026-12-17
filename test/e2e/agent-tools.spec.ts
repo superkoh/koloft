@@ -32,6 +32,7 @@ import {
   docsSkillHandedOut,
   filesNamedUnder,
   koloftSkillsUnder,
+  promptsEachLaunchGot,
   PASSWORDS_IN_THE_SKILL
 } from './helpers/koloftSkills'
 import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
@@ -1303,12 +1304,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     }) => {
       test.setTimeout(180_000)
       installAgent(env, backend)
-      const prompts = (): string[] =>
-        backend === 'claude'
-          ? readCalls(env).map(({ argv }) =>
-              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-            )
-          : sessionPromptsHandedOut(env.home)[backend]
+      const prompts = (): string[] => promptsEachLaunchGot(env, backend, env.home)
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
@@ -1334,12 +1330,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     }) => {
       test.setTimeout(180_000)
       installAgent(env, backend)
-      const prompts = (): string[] =>
-        backend === 'claude'
-          ? readCalls(env).map(({ argv }) =>
-              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-            )
-          : sessionPromptsHandedOut(env.home)[backend]
+      const prompts = (): string[] => promptsEachLaunchGot(env, backend, env.home)
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
@@ -1359,10 +1350,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     env
   }) => {
     test.setTimeout(180_000)
-    const prompts = (): string[] =>
-      readCalls(env).map(({ argv }) =>
-        fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-      )
+    const prompts = (): string[] => promptsEachLaunchGot(env, 'claude', env.home)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()

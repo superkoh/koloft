@@ -12,6 +12,7 @@ import {
   docsSkillHandedOut,
   filesNamedUnder,
   koloftSkillsUnder,
+  promptsEachLaunchGot,
   PASSWORDS_IN_THE_SKILL
 } from './helpers/koloftSkills'
 import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
@@ -412,12 +413,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
     }) => {
       test.setTimeout(240_000)
       installOnTheMachine(env, backend)
-      const prompts = (): string[] =>
-        backend === 'claude'
-          ? readCalls(env).map(({ argv }) =>
-              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-            )
-          : sessionPromptsHandedOut(machineHome(env))[backend]
+      const prompts = (): string[] => promptsEachLaunchGot(env, backend, machineHome(env))
       const { app, page } = await launchWithRemote(env)
       try {
         const parentTab = await startRemoteTab(page, env, backend)
@@ -441,12 +437,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
     }) => {
       test.setTimeout(240_000)
       installOnTheMachine(env, backend)
-      const prompts = (): string[] =>
-        backend === 'claude'
-          ? readCalls(env).map(({ argv }) =>
-              fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-            )
-          : sessionPromptsHandedOut(machineHome(env))[backend]
+      const prompts = (): string[] => promptsEachLaunchGot(env, backend, machineHome(env))
       const { app, page } = await launchWithRemote(env)
       try {
         await turnOffSessionsAskingWhatIsNext(page)
@@ -465,10 +456,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
   }) => {
     test.setTimeout(240_000)
     installOnTheMachine(env, 'claude')
-    const prompts = (): string[] =>
-      readCalls(env).map(({ argv }) =>
-        fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-      )
+    const prompts = (): string[] => promptsEachLaunchGot(env, 'claude', machineHome(env))
     const { app, page } = await launchWithRemote(env)
     try {
       await startRemoteTab(page, env, 'claude')
