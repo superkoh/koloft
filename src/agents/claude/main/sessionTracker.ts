@@ -552,6 +552,7 @@ interface Tracked {
   lastTurnError?: string
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
+  turnStoppedWithEsc?: TalkTurn
   promptedSinceBind: boolean
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
@@ -721,6 +722,7 @@ export class SessionTracker extends EventEmitter<{
     }
     if (event.type === 'stop') {
       const hasAPromptOfItsOwn = !!t?.promptSinceLastStop
+      const openWhenItsPromptCame = t?.openWhenTheNextPromptCame
       if (t) {
         t.promptSinceLastStop = false
         t.openWhenTheNextPromptCame = undefined
@@ -730,7 +732,7 @@ export class SessionTracker extends EventEmitter<{
             event.failed
         else t.lastTurnError = undefined
       }
-      void this.endTurn(tabId, hasAPromptOfItsOwn, event.failed)
+      void this.endTurn(tabId, hasAPromptOfItsOwn, openWhenItsPromptCame, event.failed)
     }
     const turn = turnOf(event)
     if (turn === 'working' || turn === 'approval') this.recordHookTurn(tabId, turn)
@@ -862,13 +864,14 @@ export class SessionTracker extends EventEmitter<{
   private async endTurn(
     tabId: string,
     hasAPromptOfItsOwn: boolean,
+    openWhenItsPromptCame: TalkTurn | undefined,
     failed?: string
   ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
-    const turn = t.turns.open()
+    const turn = this.turnItsStopEnds(t, openWhenItsPromptCame)
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     if (turn) {
@@ -890,8 +893,20 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
+  private turnItsStopEnds(
+    t: Tracked,
+    openWhenItsPromptCame: TalkTurn | undefined
+  ): TalkTurn | undefined {
+    const openWhenTheNextCame = t.promptSinceLastStop ? t.openWhenTheNextPromptCame : undefined
+    const itsOwn =
+      openWhenTheNextCame !== openWhenItsPromptCame &&
+      openWhenTheNextCame !== t.turnStoppedWithEsc &&
+      t.turns.holdsUnended(openWhenTheNextCame)
+    return itsOwn ? openWhenTheNextCame : t.turns.open()
+  }
+
   private endOpenTurn(t: Tracked, turn: TalkTurn): void {
-    if (t.replyDone) return this.finishTurn(t, turn)
+    if (t.replyDone || turn !== t.turns.open()) return this.finishTurn(t, turn)
     clearTimeout(t.endingTurn?.deadline)
     t.endingTurn = {
       turn,
@@ -1903,6 +1918,7 @@ export class SessionTracker extends EventEmitter<{
         if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
         t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true)
+        if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)
           if (stop) {
@@ -1950,6 +1966,7 @@ export class SessionTracker extends EventEmitter<{
         if (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) {
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
+          t.turnStoppedWithEsc = t.turns.open()
           return 'interrupt'
         }
         return null
