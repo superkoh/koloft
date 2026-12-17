@@ -4,7 +4,7 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { GIT_ACCOUNT_KEYCHAIN_SERVICE, seedSettings, type E2EEnv } from './helpers/env'
-import { openSettings } from './helpers/extensions'
+import { openConnectorsPane } from './helpers/extensions'
 import { startFakeForge, type FakeForge } from './helpers/fakeForge'
 import { startFakeGithub } from './helpers/fakeGithub'
 import {
@@ -122,7 +122,7 @@ function accountRow(page: Page, login: string): Locator {
 }
 
 async function onMachineInSettings(page: Page, alias: LabAlias): Promise<void> {
-  await openSettings(page)
+  await openConnectorsPane(page)
   await machineSwitch(page, alias).click()
   await expect(machineSwitch(page, alias)).toHaveAttribute('aria-pressed', 'true')
 }

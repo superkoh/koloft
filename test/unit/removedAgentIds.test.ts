@@ -12,6 +12,17 @@ const ID = '00000000-0000-4000-8000-000000000001'
 const A_RUN_AT = new Date(2026, 10, 18, 5, 0).getTime()
 const THE_RUN_BEFORE_AT = new Date(2026, 10, 17, 5, 0).getTime()
 
+const stubInbox = {
+  register: () => ({
+    post: () => ({ status: 'created' as const, id: 'c1', warnings: [] }),
+    withdraw: () => false,
+    remove: () => false,
+    list: () => [],
+    markSynced: () => {},
+    unregister: () => {}
+  })
+}
+
 const keyOf = (agent: BackendId, place = 'local'): string => `${agent}:${place}:${ID}`
 
 async function koloftWithout(gone: BackendId) {
@@ -229,6 +240,7 @@ describe('a Koloft that no longer has the owner of unnamed old data: a scheduled
       gitDirExists: () => false,
       launch,
       toast: (text: string) => void toasts.push(text),
+      inbox: stubInbox,
       push: () => {}
     } as unknown as RunnerDeps)
     await expect(runner.runNow('j1')).resolves.toEqual({
@@ -253,6 +265,7 @@ describe('a Koloft that no longer has the owner of unnamed old data: a scheduled
       store: { load: () => ({ jobs, notes: {} }), save: () => {} },
       isPinned: () => true,
       gitDirExists: () => false,
+      inbox: stubInbox,
       push: () => {}
     } as unknown as RunnerDeps)
     const edited = { ...jobs[0], enabled: true }
@@ -286,6 +299,7 @@ describe.each(EVERY_AGENT)(
         gitDirExists: () => false,
         launch,
         toast: () => {},
+        inbox: stubInbox,
         push: () => {}
       } as unknown as RunnerDeps)
       return { runner, launch }
