@@ -1495,7 +1495,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   // AGY§29
-  it('a conversation of the workspace whose tmux session that machine still lists is one running there, and ending it there ends that tmux session; one the machine does not list, or another agent’s session the machine lists, is not', async () => {
+  it('a conversation of the workspace whose tmux session that machine still lists is one running there, and ending it there ends that tmux session; one the machine does not list, or another agent’s session the machine lists, is not; and one that stops there leaves the owner told nothing', async () => {
     remoteMember(A)
     remoteMember(B)
     machine.rows = undefined as never
@@ -1509,8 +1509,46 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.goneFromTheMachine('devbox', agySessionKey(A, 'devbox'))).toBe(false)
     expect(sessions.goneFromTheMachine('devbox', agySessionKey(B, 'devbox'))).toBe(true)
 
-    sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
-    await vi.waitFor(() => expect(machine.ended).toEqual([`k-${A}`]))
+    expect(await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))).toBe(false)
+    expect(machine.ended).toEqual([`k-${A}`])
+    expect(sessions['deps'].error).not.toHaveBeenCalled()
+  })
+
+  it('ending a conversation on its machine when the machine will not stop it shows the owner why, naming the machine and the problem, and answers that the owner was told', async () => {
+    remoteMember(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: { ...there.tmux, end: async () => 'ssh exited with 255' }
+    } as Machine)
+
+    const told = await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
+
+    expect(told).toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(
+      expect.stringContaining('on devbox: ssh exited with 255')
+    )
+  })
+
+  it('ending a conversation on its machine when reaching the machine fails shows the owner that failure and answers that the owner was told', async () => {
+    remoteMember(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: {
+        ...there.tmux,
+        end: async () => {
+          throw new Error('ssh: connect to host devbox: Connection refused')
+        }
+      }
+    } as Machine)
+
+    const told = await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
+
+    expect(told).toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(expect.stringContaining('Connection refused'))
   })
 
   it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings and hooks kept, the API key in the tab's env, and the folder trusted when asked", async () => {
