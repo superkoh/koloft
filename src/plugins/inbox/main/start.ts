@@ -1,6 +1,7 @@
 import type { PluginStart, StopOnQuit } from '@core/pluginStart'
+import type { InboxSnapshot } from '@shared/inbox'
 import type { HighCardNotice, InboxService, StartSessionOutcome, StartSessionRequest } from '../api'
-import { pushChanged, registerChannels } from './channels'
+import { pushChanged, pushFocus, registerChannels } from './channels'
 import { Inbox } from './inbox'
 import { flushInbox, loadInbox, saveInbox } from './inboxFile'
 import { followSessionBounds } from './sessionHooks'
@@ -9,6 +10,7 @@ export interface InboxStartDeps {
   now(): number
   startSession(request: StartSessionRequest): Promise<StartSessionOutcome>
   notifyHighCard(notice: HighCardNotice): void
+  onChanged(snapshot: InboxSnapshot): void
   quitting(): boolean
   toast(text: string): void
 }
@@ -18,10 +20,13 @@ export const start: PluginStart<
   {
     service: InboxService
     rekeySessionLink: (from: string, to: string) => void
+    openHighCount: () => number
+    focusCard: (cardId: string) => boolean
     flushInbox: StopOnQuit
   }
 > = ({ moments, ipc }, d) => {
   const pushInbox = pushChanged(ipc)
+  const focusCard = pushFocus(ipc)
   let pushQueued = false
   const loaded = loadInbox(d.now())
   const inbox = new Inbox(
@@ -35,7 +40,9 @@ export const start: PluginStart<
         queueMicrotask(() => {
           pushQueued = false
           if (!d.quitting()) saveInbox(inbox.savedState())
-          pushInbox(inbox.snapshot())
+          const snap = inbox.snapshot()
+          pushInbox(snap)
+          d.onChanged(snap)
         })
       }
     },
@@ -47,6 +54,9 @@ export const start: PluginStart<
   return {
     service: inbox,
     rekeySessionLink: (from, to) => inbox.rekeySessionLink(from, to),
+    openHighCount: () =>
+      inbox.snapshot().cards.filter((c) => c.state === 'needs-you' && c.level === 'high').length,
+    focusCard,
     flushInbox
   }
 }

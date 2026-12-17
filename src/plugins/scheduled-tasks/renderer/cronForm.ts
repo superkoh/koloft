@@ -10,11 +10,10 @@ import type {
 } from '@shared/types'
 import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { CRON_SAVE_MESSAGES as M } from '@shared/cronMessages'
-import { hasWordChar, isValidModelName, NEW_JOB_PERMISSION } from '@shared/cronNames'
+import { hasWordChar, NEW_JOB_PERMISSION } from '@shared/cronNames'
 import { nextDue } from '@shared/cronHistory'
-import { namedModel, takenEffort } from '@shared/cronModels'
+import { effortsFor } from '@shared/cronModels'
 import { localDayKey } from '@shared/usageFormat'
-import { modelValue } from '@renderer/modelPick'
 import {
   describeWhen,
   isStepKind,
@@ -38,7 +37,6 @@ export interface JobFields {
   n: number
   unit: 'minutes' | 'hours'
   model: string
-  modelOther: string
   effort: '' | CronEffort
   permission: CronPermission
   autoClose: boolean
@@ -59,7 +57,6 @@ export function emptyFields(
     n: 1,
     unit: 'hours',
     model: '',
-    modelOther: '',
     effort: '',
     permission: NEW_JOB_PERMISSION,
     autoClose: false
@@ -92,25 +89,23 @@ export function scheduleToFields(
   return { whenKind: s.kind, at, date, days, n: s.n, unit: s.unit }
 }
 
-export function effortOf(f: JobFields): JobFields['effort'] {
-  return takenEffort(f.backend, modelValue(f), f.effort || undefined) ?? ''
-}
-
-export function toModelFields(
-  backend: BackendId,
-  model: string | undefined
-): Pick<JobFields, 'model' | 'modelOther'> {
-  if (!model) return { model: '', modelOther: '' }
-  return namedModel(backend, model)
-    ? { model, modelOther: '' }
-    : { model: 'other', modelOther: model }
+export function effortOf(
+  f: JobFields,
+  taken: readonly CronEffort[] = effortsFor(f.backend, f.model || undefined)
+): JobFields['effort'] {
+  return f.effort && taken.includes(f.effort) ? f.effort : ''
 }
 
 export type ValidateResult =
   | { ok: true; input: Omit<CronSaveInput, 'workspacePath' | 'id'> }
   | { ok: false; errors: Partial<Record<keyof JobFields, string>> }
 
-export function validate(f: JobFields, now = new Date(), saved?: Schedule): ValidateResult {
+export function validate(
+  f: JobFields,
+  now = new Date(),
+  saved?: Schedule,
+  efforts?: readonly CronEffort[]
+): ValidateResult {
   const errors: Partial<Record<keyof JobFields, string>> = {}
 
   const name = f.name.trim()
@@ -139,11 +134,6 @@ export function validate(f: JobFields, now = new Date(), saved?: Schedule): Vali
     errors.n = M.every
   }
 
-  const model = modelValue(f)
-  if (f.model === 'other' && !isValidModelName(model ?? '')) {
-    errors.modelOther = M.model
-  }
-
   const schedule = fieldsToSchedule(f)
   if (!schedule && !errors.days && !errors.at && !errors.n && !errors.date) {
     errors.at = M.time
@@ -159,8 +149,8 @@ export function validate(f: JobFields, now = new Date(), saved?: Schedule): Vali
     permission: f.permission,
     enabled: true
   }
-  if (model !== undefined) input.model = model
-  const effort = effortOf(f)
+  if (f.model) input.model = f.model
+  const effort = effortOf(f, efforts)
   if (effort) input.effort = effort
   if (f.autoClose) input.autoClose = true
   return { ok: true, input }

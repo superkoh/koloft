@@ -14,7 +14,7 @@ export const plugin: PluginManifest = {
   name: 'Scheduled tasks',
   does: 'Starts sessions on a schedule.',
   mandatory: true,
-  needs: ['sessions'],
+  needs: ['sessions', 'inbox'],
   commands: [{ verb: 'cron' }],
   text: [...TEXT, ...SKILL_TEXT],
   channels: Object.values(CHANNELS),

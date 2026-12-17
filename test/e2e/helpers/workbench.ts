@@ -99,6 +99,19 @@ export async function shownCategory(page: Page): Promise<string | null> {
   return page.locator(WORKBENCH.panel).first().getAttribute('data-category')
 }
 
+const A_COVERED_TARGET_FAILS_WITHIN_MS = 5_000
+
+export async function expectEveryRailIconClickableUnderTheTip(
+  page: Page,
+  alsoClickable: Locator[] = []
+): Promise<void> {
+  await expect(page.locator('.hint-card')).toBeVisible()
+  const icons = await page.locator(WORKBENCH.railButton).all()
+  expect(icons.length).toBeGreaterThan(0)
+  for (const target of [...icons, ...alsoClickable])
+    await target.click({ trial: true, timeout: A_COVERED_TARGET_FAILS_WITHIN_MS })
+}
+
 export async function showCategory(page: Page, category: RailCategory): Promise<void> {
   if ((await shownCategory(page)) !== category) await railButton(page, category).click()
   await expect(page.locator(WORKBENCH.panel).first()).toHaveAttribute('data-category', category, {
