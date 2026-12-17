@@ -158,10 +158,14 @@ let openMenu: () => void = () => {}
 function Menu() {
   const [open, setOpen] = useState<true | null>(null)
   openMenu = () => setOpen(true)
-  useDismissOnOutside(!!open, (none) => {
-    answers.push('dismissed')
-    setOpen(none)
-  })
+  useDismissOnOutside(
+    !!open,
+    (none) => {
+      answers.push('dismissed')
+      setOpen(none)
+    },
+    'row'
+  )
   return open && <div role="menu" aria-label="Row menu" />
 }
 

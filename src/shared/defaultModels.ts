@@ -63,7 +63,7 @@ export function defaultModelCard(backend: BackendId, now: string, before?: strin
 export function afterAModelListRead(
   backend: BackendId,
   seen: string[] | undefined,
-  listed: ListedModel[]
+  listed: readonly ListedModel[]
 ): { seen: string[]; card?: InboxCardInput } | undefined {
   const now = listed.find((m) => m.isDefault)?.id
   if (!now || seen?.includes(now)) return undefined

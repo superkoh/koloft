@@ -6,6 +6,7 @@ import type { InstructionsVersion } from '@core/ownerInstructions'
 import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
 import type { CronEffort } from './efforts'
 import type { ModelChoices } from './modelNames'
+import type { LaunchNotice } from './pickAgain'
 import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
@@ -423,8 +424,7 @@ export interface AssistPick {
 }
 
 export interface AssistSetting {
-  backend?: BackendId
-  rows?: Partial<Record<AssistRowId, AssistPick>>
+  butler?: AssistPick
 }
 
 export type { ButlerSession, ButlerSetting } from '@plugins/butler/shared/types'
@@ -561,6 +561,7 @@ export interface CreateTabOptions {
   permission?: LaunchPermission
   model?: string
   effort?: CronEffort
+  modelOnAccounts?: ModelOnAccounts
   firstPrompt?: string
   name?: string
   // ADR-0026
@@ -574,6 +575,8 @@ export interface CreateTabOptions {
   quietTurnEnds?: boolean
   trustFolder?: boolean
 }
+
+export type ModelOnAccounts = Record<string, string>
 
 export interface MachineState {
   critical: boolean
@@ -590,6 +593,8 @@ export type CreateTabResult =
       worktree?: string
     }
   | { ok: false; code: 'invalid-args' }
+
+export type TabCreateAnswer = CreateTabResult | { ok: false; code: 'model'; notice: LaunchNotice }
 
 export interface AdoptableTab {
   id: string
@@ -1200,7 +1205,7 @@ export interface CoreApi {
     declineQuit(): void
   }
   terminal: {
-    create(opts: CreateTabOptions): Promise<CreateTabResult>
+    create(opts: CreateTabOptions): Promise<TabCreateAnswer>
     write(id: string, data: string): void
     paste(id: string, text: string, typedAfter?: string): Promise<void>
     copy(text: string): void
@@ -1351,6 +1356,7 @@ export interface CoreApi {
   }
   toast: {
     onShow(cb: (text: string) => void): () => void
+    onNotice(cb: (notice: LaunchNotice) => void): () => void
   }
   machine: {
     onState(cb: (s: MachineState) => void): () => void
@@ -1480,7 +1486,7 @@ export type CronSaveResult = { ok: true; job: CronJob } | { ok: false; errors: s
 export type CronRunNowResult =
   | { ok: true }
   | { ok: false; reason: 'skipped' | 'failed' | 'folder-missing' | 'not-ready' | 'unknown-job' }
-  | { ok: false; reason: 'no-account' | 'turned-off'; why: string }
+  | { ok: false; reason: 'no-account' | 'turned-off' | 'model'; why: string }
 
 export type AuxMode = 'preview' | 'browser' | null
 

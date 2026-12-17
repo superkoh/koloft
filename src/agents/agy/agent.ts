@@ -73,23 +73,12 @@ export const agent = {
   // AGY§25
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
-  normalTaskFamilyEveryAccountHas: 'hydrogen',
-  strongestModelFamily: 'carbon',
-  // AGY§21
   namedModels: [
-    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', notOnEveryAccount: true },
-    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', notOnEveryAccount: true },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }
   ],
   brandWordStartingItsModelIds: AGY_MODEL_IDS_START_WITH,
-  // AGY§21
-  modelsSomeAccountsNoLongerList: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'],
-  // AGY§21
-  picksByTaskTier: {
-    'very simple': { model: 'hydrogen', effort: 'low' },
-    normal: { model: 'neon', effort: 'high' },
-    'very hard': { model: 'neon', effort: 'xhigh' }
-  },
   // AGY§21
   smallJobModels: {
     smallAndQuick: { model: 'gemini-4-hydrogen', effort: 'low' },

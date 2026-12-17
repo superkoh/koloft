@@ -1,4 +1,5 @@
 import path from 'path'
+import { modelOnTheAccount } from './homeAccountPicker'
 import type {
   AccountMeta,
   BackendAvailability,
@@ -342,7 +343,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
-  abstract endOnTheMachine(host: string, key: string): void
+  abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>
 
@@ -905,6 +906,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
     const starting = { tabId: '', account: this.launchAccount(prepared) }
+    if (starting.account && opts.modelOnAccounts)
+      opts = {
+        ...opts,
+        model: modelOnTheAccount(opts.model, opts.modelOnAccounts, starting.account)
+      }
     this.starting.add(starting)
     let run: R
     try {
