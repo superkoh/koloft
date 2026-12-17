@@ -6,6 +6,7 @@ import { once } from 'events'
 import WebSocket from 'ws'
 import type { CodexFrame } from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
+import { sharedProcessTable } from '../../src/main/processTable'
 
 const PROCESS_SAMPLE_MS = 1000
 process.env.KOLOFT_CODEX_PROCESS_SAMPLE_MS = String(PROCESS_SAMPLE_MS)
@@ -22,7 +23,6 @@ type CodexRpc = InstanceType<typeof CodexRpc>
 let directory: string
 let binary: string
 const cleanups: (() => Promise<void>)[] = []
-const LONGER_THAN_ONE_PROCESS_SAMPLE_MS = PROCESS_SAMPLE_MS * 1.5
 const CHILD_SIGTERM_HANDLER_INSTALL_MS = 100
 const LINEAR_SLACK_FAR_BELOW_THE_SQUARE_OF_THE_RATIO = 3
 const RUNS_SO_ONE_BUSY_MOMENT_CANNOT_DECIDE = 3
@@ -99,6 +99,23 @@ function processAlive(pid: number): boolean {
   } catch {
     return false
   }
+}
+
+function aProcessSampleSees(pid: number): Promise<void> {
+  const takeRound = sharedProcessTable.eachRound
+  return new Promise((resolve) => {
+    const sampling = vi
+      .spyOn(sharedProcessTable, 'eachRound')
+      .mockImplementation(async (periodMs) => {
+        const table = await takeRound(periodMs)
+        if (table?.byPid.has(pid)) {
+          sampling.mockRestore()
+          setTimeout(resolve)
+        }
+        return table
+      })
+    cleanups.push(async () => sampling.mockRestore())
+  })
 }
 
 function nextFrame(socket: WebSocket): Promise<CodexFrame> {
@@ -286,13 +303,17 @@ require(${JSON.stringify(binary)});
   })
 
   // CODEX§5
-  it('remembers detached tool ownership after the app-server is killed', async () => {
+  it('remembers a detached tool child that a process sample saw, after the app-server is killed', async () => {
     const client = rpc()
     const tree = await client.request<{ pid: number; child: number }>('thread/read', {
       mode: 'tree'
     })
-    await new Promise((resolve) => setTimeout(resolve, LONGER_THAN_ONE_PROCESS_SAMPLE_MS))
+    await Promise.all([
+      aProcessSampleSees(tree.child),
+      new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    ])
     await expect(client.request('thread/read', { mode: 'crash' })).rejects.toThrow('exited')
+    expect(processAlive(tree.child)).toBe(true)
     await client.close()
     expect(() => process.kill(tree.child, 0)).toThrow()
   })

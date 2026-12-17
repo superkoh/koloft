@@ -26,8 +26,8 @@ async function openAssistSetUp(page: Page): Promise<void> {
   await expect(assistSetUp(page)).toBeVisible({ timeout: 20_000 })
 }
 
-test.describe('Assist settings: what Assist runs on, and the set-up question for each agent signed in or not', () => {
-  test('Settings ▸ Assist with Claude Code signed in and the other two with no account, and its agent list open', async ({
+test.describe('Assist settings: the butler’s row, what the butler runs on, and the set-up question for each agent signed in or not', () => {
+  test('Settings ▸ Assist with Claude Code signed in and the other two with no account shows only the butler’s row, and the agent list of its row on Plugins ▸ Butler', async ({
     env
   }) => {
     installCodexAtFixedTime(env)
@@ -40,15 +40,17 @@ test.describe('Assist settings: what Assist runs on, and the set-up question for
       await waitBooted(page)
       await page.locator('.tb-ico[title="Settings"]').click()
       await page.getByRole('tab', { name: 'Assist', exact: true }).click()
-      const runsOn = page.getByRole('button', { name: 'Koloft Assist runs on' })
-      await expect(runsOn).toContainText('Claude')
-      const row = page.locator('.set-row', { has: runsOn })
-      await expect(row.locator('.ob-warn')).toHaveCount(2)
+      const butler = page.getByRole('button', { name: /^Alfred: / })
+      await expect(butler).toHaveText('Claude')
+      const row = page.locator('.set-row', { has: butler })
       await expectScreen(page, {
-        name: 'assist-runs-on',
-        parts: [page.locator('.set-grp', { hasText: /^Assist$/ }), row]
+        name: 'assist-butler',
+        parts: [page.locator('.set-grp', { hasText: /^Butler$/ }), row]
       })
-      await runsOn.click()
+      await butler.click()
+      await expect(page.locator('.set-main .set-ph h3')).toHaveText('Butler')
+      await page.getByRole('button', { name: /^Alfred: / }).click()
+      await page.getByRole('button', { name: 'Alfred runs on' }).click()
       const list = page.getByRole('listbox', { name: 'Agents' })
       await expect(list.getByRole('option')).toHaveCount(3)
       await expectScreen(page, { name: 'assist-agent-list', parts: [list] })

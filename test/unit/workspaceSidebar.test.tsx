@@ -92,6 +92,7 @@ describe('WorkspaceSidebar (C2): a row redraws only when what it shows changes',
         onNewWorktreeSession={() => {}}
         onRestoreSession={() => {}}
         onSessionDefaults={() => {}}
+        onWorkspaceConnectors={() => {}}
       />
     )
     const claudeRow = container.querySelector('[data-tab-id="pty-claude"]')!
@@ -127,6 +128,7 @@ describe('WorkspaceSidebar (C2): every row names its agent', () => {
         onNewWorktreeSession={() => {}}
         onRestoreSession={() => {}}
         onSessionDefaults={() => {}}
+        onWorkspaceConnectors={() => {}}
       />
     )
     expect((drawn.claude ?? 0) - before).toBe(2)
@@ -148,6 +150,7 @@ function renderSidebar(): HTMLElement {
       onNewWorktreeSession={() => {}}
       onRestoreSession={() => {}}
       onSessionDefaults={() => {}}
+      onWorkspaceConnectors={() => {}}
     />
   ).container
 }

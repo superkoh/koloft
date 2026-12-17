@@ -233,7 +233,7 @@ describe('an agent asks to change the Instructions, and the owner answers on a D
     }
   })
 
-  it('says whether a session’s ask has a card on Discord, so the butler’s digest can leave it out: posted, on its way, or none when the card could not be posted', async () => {
+  it('says whether a session’s ask has a card on Discord, so it gets no room for an away owner while its card is there: posted, on its way, or none when the card could not be posted', async () => {
     let land!: (placed: PlacedCard | undefined) => void
     const landing = (): Promise<PlacedCard | undefined> =>
       new Promise((resolve) => (land = resolve))

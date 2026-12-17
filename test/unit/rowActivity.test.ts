@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { askLine, questionInFull } from '../../src/main/rowActivity'
+import { PLAN_IS_IN_ITS_SESSION } from '../../src/core/agent/ask'
+import { askLine, planInFull, questionInFull } from '../../src/main/rowActivity'
 import { whatOf } from '../../src/agents/claude/main/claudeAsks'
 import { pendingAskOf, type StoredAsk } from '../../src/agents/kit/main/keyAnswers'
 import type { AskPayload } from '../../src/shared/sessionEvent'
@@ -381,5 +382,25 @@ describe('what a row says while the session waits on you', () => {
     ).toBe('Ship it?\n1. Yes — merge now\n2. No\n\nSecond?\n1. a\n(the owner may pick several)')
     expect(inFull({ tool_name: 'ExitPlanMode', tool_input: { plan: '1. a' } })).toBeUndefined()
     expect(inFull({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toBeUndefined()
+  })
+
+  it('the plan kept to hand back holds the trimmed plan or the fallback line, and nothing for questions or tool approvals', () => {
+    const keptPlan = (p: AskPayload): string | undefined => planInFull({ id: '1', what: whatOf(p) })
+    expect(keptPlan({ tool_name: 'ExitPlanMode', tool_input: { plan: '  1. Ship it  ' } })).toBe(
+      '1. Ship it'
+    )
+    expect(keptPlan({ tool_name: 'ExitPlanMode', tool_input: { plan: '   ' } })).toBe(
+      PLAN_IS_IN_ITS_SESSION
+    )
+    expect(planInFull(pendingAskOf({ id: 1, command: 'plan.md', plan: true }))).toBe(
+      PLAN_IS_IN_ITS_SESSION
+    )
+    expect(
+      keptPlan({
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions: [{ question: 'Pick?', options: ['A'] }] }
+      })
+    ).toBeUndefined()
+    expect(keptPlan({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toBeUndefined()
   })
 })

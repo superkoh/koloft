@@ -1,19 +1,24 @@
+import path from 'path'
 import {
   CRON_EFFORTS,
   isCronEffort,
+  type BackendAvailability,
   type BackendId,
   type CronEffort,
   type CreateTabOptions,
+  type HostId,
+  type ModelOnAccounts,
+  type OwnPick,
   type SessionInfo,
+  type SessionMethods,
   type SessionRow,
   type SessionStatus,
   type WorkspaceRows,
   type WorktreeInfo
 } from '@shared/types'
-import { namedModel } from '@shared/cronModels'
-import { familyModelOf, resolvePick, tiersOf, type PickFacts } from '@shared/sessionPicks'
 import { agentGuide } from '@shared/agentGuide'
-import { PICK_FOR_THE_TASK, withProjectRules } from '../prompts/text'
+import type { ModelFound } from '@shared/modelCheck'
+import { anotherAgentsModel, ownPickOf } from '@shared/sessionPicks'
 import {
   placedRows,
   resolveWorkspace,
@@ -21,25 +26,38 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed, type ReplyListener } from './repliesOwed'
+import { RepliesOwed } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
+import { ReportsToStarters } from './reportsToStarters'
 import { instructionsVerb, type InstructionsVerbDeps } from './instructionsVerb'
-import type { SendResult, StartResult, StartSpec } from './sendAndStart'
+import { inboxVerb, type InboxVerbDeps } from './inboxVerb'
 import {
   BACKEND_LABEL,
   SESSION_BACKENDS,
   aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
-  identityOf,
+  effectiveBackend,
   kindsOf,
+  runsItsProgramOnThisMac,
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
-import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
+import {
+  asItsAgentTakesIt,
+  cannotHoldRefusal,
+  textItCannotHold,
+  withoutBlankEdges
+} from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
 import type { AnswerReader, SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
-import { isRemoteKey, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
+import {
+  formatRemoteKey,
+  hostOf,
+  isRemoteKey,
+  parseRemoteKey,
+  remoteCopyText
+} from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
 import { ageLabel } from '@shared/freshnessOps'
 import {
@@ -61,8 +79,9 @@ import {
   type AgentVerb,
   type Parsed
 } from '@core/command'
-import { AGENT_PICKED_ON_FIRST_OPEN } from '@core/agent/registry'
 import { errorText } from '@core/errorText'
+import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
+import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
 import type { SessionStarted, SessionStarting } from '@core/moment'
@@ -83,10 +102,7 @@ import { keysFor } from '@core/typeKeys'
 import type { StartedSessions } from './startedSessions'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 
-export const helpVerb =
-  (rulesOfTab: (tabId: string) => Promise<string | undefined>): AgentVerb =>
-  async (_args, caller) =>
-    answered(agentGuide(await rulesOfTab(caller.tabId)))
+export const helpVerb: AgentVerb = async () => answered(agentGuide())
 
 export interface HelperTask {
   prompt: string
@@ -104,6 +120,16 @@ export interface NewSessionArgs {
   backend?: BackendId
   prompt: string
 }
+
+export type PickedFrom =
+  { at: 'workspace'; workspace: string } | { at: 'butler' } | { at: 'koloft' }
+
+export type SessionPick = ModelFound | { ok: false; why: string }
+
+type PickedArgs = NewSessionArgs & { modelOnAccounts?: ModelOnAccounts }
+
+const DO_NOT_PICK_ANOTHER =
+  'Do not pick another --model or --effort yourself: stop and tell the owner, who can change that setting or name another.'
 
 const NEW_FLAGS: Record<
   string,
@@ -382,9 +408,12 @@ export interface SessionVerbDeps extends Pick<
   pinnedWorkspaces(): PinnedWorkspace[]
   peerNames(): PeerNameOf
   turnedOff(backend: BackendId): string | null
-  pickFacts(backend: BackendId): Promise<PickFacts>
-  projectRules(workspace: string): Promise<string | undefined>
+  sessionMethods(): SessionMethods
+  noUsableAccount(backend: BackendId): string | null
+  installedBackends(): Promise<BackendAvailability[]>
+  pickFor(backend: BackendId, named: OwnPick, from: PickedFrom): Promise<SessionPick>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
+  launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
   closable(): ClosableSession[]
@@ -465,20 +494,19 @@ const aSessionOf = (backend: BackendId): string => {
   return `${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} session`
 }
 
-function modelAndEffortRefusal(
+async function pickedArgs(
+  d: SessionVerbDeps,
   backend: BackendId,
-  args: NewSessionArgs
-): ((rules: string | undefined) => string) | null {
-  if (!args.model || !args.effort)
-    return (rules) =>
-      `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${withProjectRules(rules, `${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`)}`
-  const owner = SESSION_BACKENDS.find(
-    (b) => b !== backend && (namedModel(b, args.model) || familyModelOf(b, args.model))
-  )
-  return owner
-    ? (rules) =>
-        `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${withProjectRules(rules, `${tiersOf(backend)}.`)}`
-    : null
+  args: NewSessionArgs,
+  from: PickedFrom
+): Promise<Parsed<PickedArgs>> {
+  if (d.turnedOff(backend)) return { ok: true, value: args }
+  const picked = await d.pickFor(backend, ownPickOf(args.model, args.effort) ?? {}, from)
+  if (!picked.ok) return fail(picked.why)
+  return {
+    ok: true,
+    value: { ...args, ...picked.pick, modelOnAccounts: picked.onAccounts }
+  }
 }
 
 type StartPlace =
@@ -564,7 +592,7 @@ async function listSessions(
 async function startSibling(
   d: SessionVerbDeps,
   names: LaunchNames,
-  args: NewSessionArgs,
+  args: PickedArgs,
   me: SessionInfo,
   workspace: string,
   conductorTab: string | undefined,
@@ -694,7 +722,7 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
 async function launchSibling(
   d: SessionVerbDeps,
   names: LaunchNames,
-  args: NewSessionArgs,
+  args: PickedArgs,
   me: SessionInfo,
   workspace: string,
   conductorTab: string | undefined,
@@ -739,6 +767,7 @@ async function launchSibling(
       anyFreeWorktreeName: !!tree,
       model: args.model,
       effort: args.effort,
+      modelOnAccounts: args.modelOnAccounts,
       // ADR-0028
       permission: d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default',
       ownerWords,
@@ -880,9 +909,17 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const { ref, last } = args.value
   const found = await findRow(d, 'read', ref)
   if (!found.ok) return refused(found.error)
-  const { row, title } = found.value
+  const { row, title, live } = found.value
   const turns = await d.readTurns(row.id, last)
-  return answered(turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`)
+  const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
+  if (!live || !d.asking(live.tabId)) return answered(said)
+  // CC§2
+  const screen = formatScreen(title, await d.screen(live.tabId))
+  return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
+}
+
+function waitsWithWordsOnScreen(name: string): string {
+  return `${name} is waiting for an answer now. Its screen shows what it asks and the words just above it.`
 }
 
 async function anySessionToClose(
@@ -1009,6 +1046,8 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
+const NOT_VISIBLE_ASCII_IN_FRONT = /^[^!-~]+/
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
@@ -1018,7 +1057,11 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
   ]
   const words = turns
     .flatMap((t) => t.said)
-    .filter((l) => l.who === 'owner' && !notTheOwners.some((o) => l.text.startsWith(o)))
+    .filter(
+      (l) =>
+        l.who === 'owner' &&
+        !notTheOwners.some((o) => l.text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '').startsWith(o))
+    )
     .map((l) => d.ownersWords(l.text).trim())
     .findLast(Boolean)
   return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
@@ -1057,18 +1100,15 @@ export function sessionVerb(
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
-  startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
+  startHelper(overseer: SessionInfo, task: HelperTask): Promise<Parsed<string>>
   tabMoved(oldTabId: string, newTabId: string): void
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
-  sendFrom(sender: string, ref: string, text: string, toItsOwnSession: boolean): Promise<SendResult>
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
-  startForReply(
-    aboutRef: string | undefined,
-    spec: StartSpec,
-    permission: 'bypass' | 'default',
-    onReply: ReplyListener
-  ): Promise<StartResult>
+  startFromInbox(
+    spec: StartSessionRequest,
+    permission: 'bypass' | 'default'
+  ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string | null>>()
   const names = launchNames(d)
@@ -1079,15 +1119,30 @@ export function sessionVerb(
   const messagedBy = new Map<string, Set<string>>()
   const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
-  const openStarterOf = (tab: string): SessionInfo | undefined => {
-    const open = d.allSessions()
-    const me = open.find((s) => s.tabId === tab)
-    const starters = d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
-    return open.find((s) => s.alive && starters.includes(s.sessionId))
+  const reportsToStarters = new ReportsToStarters()
+  const startersOfTab = (tab: string): string[] => {
+    const me = d.allSessions().find((s) => s.tabId === tab)
+    return d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
   }
-  const messaged = (tab: string, from: string): void => {
+  const openStarterOf = (tab: string): SessionInfo | undefined => {
+    const starters = startersOfTab(tab)
+    return d.allSessions().find((s) => s.alive && starters.includes(s.sessionId))
+  }
+  const noteMessagedBy = (tab: string, from: string): void => {
     messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
+  }
+  const tookAMessage = (tab: string, from: string): void => {
+    noteMessagedBy(tab, from)
+    const all = d.allSessions()
+    const sender = all.find((s) => s.alive && s.sessionId === from)
+    const receiver = all.find((s) => s.tabId === tab)
+    if (sender && receiver && d.startedSessions.startersOf(sender).includes(receiver.sessionId))
+      reportsToStarters.taken(
+        sender.tabId,
+        receiver.sessionId,
+        sender.status === 'working' || sender.status === 'approval'
+      )
   }
   const targetMatchesOwner = (target: Target, owner: string): boolean =>
     owner === target.key ||
@@ -1112,9 +1167,11 @@ export function sessionVerb(
     )
   }
   const sentItself = (toTab: string, fromSessionId: string): void => {
-    const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
-    const toStarter = !!sender && openStarterOf(sender.tabId)?.tabId === toTab
-    if (toStarter) {
+    noteMessagedBy(toTab, fromSessionId)
+    const sender = d.allSessions().find((s) => s.alive && s.sessionId === fromSessionId)
+    const starter = sender && openStarterOf(sender.tabId)
+    if (sender && starter?.tabId === toTab) {
+      reportsToStarters.sent(sender.tabId, starter.sessionId)
       starterTurns.reportedToItsStarter(sender.tabId)
       reportedToStarter(sender.tabId)
     }
@@ -1190,7 +1247,7 @@ export function sessionVerb(
           if (closed) d.nothingCameAfterItsQuestionClosed(tab)
           throw error
         })
-      messaged(tab, from)
+      noteMessagedBy(tab, from)
       return sent
     })
   }
@@ -1345,10 +1402,18 @@ export function sessionVerb(
   ): boolean => {
     if (!endedAfterTheNextBegan) messagedBy.delete(tabId)
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
+    const starters = startersOfTab(tabId)
     const starter = openStarterOf(tabId)
     replyHandedToItsStarter.delete(tabId)
-    if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
-      repliesOwed.forgetSession(tabId)
+    const owedStarter = reported
+      ? starters.find((id) => repliesOwed.owesSession(tabId, id))
+      : undefined
+    const reportReached =
+      owedStarter !== undefined &&
+      (owedStarter === starter?.sessionId ||
+        reportsToStarters.starterTookThemAll(tabId, owedStarter))
+    if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
+    if (reportReached) repliesOwed.forgetSession(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
     const starterBody = lastReply ?? turn.reply
     const starterFailedReply =
@@ -1359,10 +1424,6 @@ export function sessionVerb(
     const session = d.allSessions().find((s) => s.tabId === tabId)
     const isStarterOwner = (owner: string): boolean => {
       if (owner === starter?.sessionId) return true
-      const starters = d.startedSessions.startersOf({
-        sessionId: session?.sessionId ?? tabId,
-        tabId
-      })
       return (
         starters.includes(owner) ||
         (d.overseer.target(owner) !== undefined &&
@@ -1407,21 +1468,18 @@ export function sessionVerb(
     const session = d.allSessions().find((s) => s.tabId === tabId)
     if (!session) return false
     const to = openTarget(session)
-    const said = `${FROM_KOLOFT}${text}`
-    const cannotHold = textItCannotHold(to.backend, said)
-    if (cannotHold) {
-      d.undelivered(tabId, to, cannotHoldRefusal(cannotHold))
-      return false
-    }
+    const said = asItsAgentTakesIt(to.backend, `${FROM_KOLOFT}${text}`)
     try {
-      await sendInto(
-        to,
-        tabId,
-        said,
-        'koloft',
-        d.modeOf(tabId),
-        Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
-        true
+      await onItsWayTo(tabId, () =>
+        sendInto(
+          to,
+          tabId,
+          said,
+          'koloft',
+          d.modeOf(tabId),
+          Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
+          true
+        )
       )
       return true
     } catch (error) {
@@ -1577,26 +1635,24 @@ export function sessionVerb(
       const place = newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
       if (!place.ok) return place.reply
       const { workspace, conductorTab, helper } = place
-      const { model, effort } = parsed.value
-      const unpicked = modelAndEffortRefusal(backend, parsed.value)
-      if (unpicked || !model || !effort)
+      const notItsModel = anotherAgentsModel(backend, parsed.value.model)
+      if (notItsModel)
         return refused(
-          unpicked
-            ? unpicked(await d.projectRules(workspace))
-            : 'koloft session new: --model or --effort is missing.',
+          `koloft session new: ${notItsModel}. Name one of ${BACKEND_LABEL[backend]}'s, or leave --model out.`,
           EXIT_USAGE
         )
-      const resolved = d.turnedOff(backend)
-        ? undefined
-        : resolvePick(backend, { model, effort }, await d.pickFacts(backend))
-      if (resolved && !resolved.ok)
-        return refused(`koloft session new: ${resolved.error}`, EXIT_USAGE)
-      const picked = { ...parsed.value, ...resolved?.pick }
+      const picked = await pickedArgs(
+        d,
+        backend,
+        parsed.value,
+        helper ? { at: 'butler' } : { at: 'workspace', workspace }
+      )
+      if (!picked.ok) return refused(`koloft session new: ${picked.error}. ${DO_NOT_PICK_ANOTHER}`)
       const ownerWords = await ownerWordsOf(caller.session)
-      const reply = await startSibling(
+      return startSibling(
         d,
         names,
-        picked,
+        picked.value,
         caller.session,
         workspace,
         conductorTab,
@@ -1607,9 +1663,6 @@ export function sessionVerb(
         },
         !!helper
       )
-      return resolved?.note && reply.exit === 0
-        ? { ...reply, text: `${reply.text} ${resolved.note}` }
-        : reply
     }
     if (overseer && Object.hasOwn(SESSION_ACT_USAGE, sub))
       return sessionAct(sub, rest, caller, true)
@@ -1658,7 +1711,12 @@ export function sessionVerb(
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
         if (starter?.tabId && !starter.overseer)
-          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`, starter.tabId)
+          deliverOrReport(
+            caller,
+            starter,
+            asItsAgentTakesIt(starter.backend, `${FROM_KOLOFT}${text}`),
+            starter.tabId
+          )
       })
       return answered(
         [
@@ -1675,12 +1733,14 @@ export function sessionVerb(
   const startHelper = async (
     overseer: SessionInfo,
     { prompt, name, ownerWords, backend }: HelperTask
-  ): Promise<string | null> =>
-    (
+  ): Promise<Parsed<string>> => {
+    const picked = await pickedArgs(d, backend, { prompt, name, backend }, { at: 'koloft' })
+    if (!picked.ok) return fail(picked.error)
+    const tabId = (
       await launchSibling(
         d,
         names,
-        { prompt, name, backend },
+        picked.value,
         overseer,
         d.overseer.folder(),
         overseer.tabId,
@@ -1688,12 +1748,15 @@ export function sessionVerb(
         (tab) => repliesOwed.oweSession(tab, { owner: overseer.sessionId }),
         true
       )
-    )?.tabId ?? null
+    )?.tabId
+    return tabId ? { ok: true, value: tabId } : fail('Koloft could not start a helper.')
+  }
 
   const tabMoved = (oldTabId: string, newTabId: string): void => {
     names.moved(oldTabId, newTabId)
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
+    reportsToStarters.moved(oldTabId, newTabId)
     for (const [helperTab, starterTab] of [...replyHandedToItsStarter]) {
       if (helperTab !== oldTabId && starterTab !== oldTabId) continue
       replyHandedToItsStarter.delete(helperTab)
@@ -1709,99 +1772,163 @@ export function sessionVerb(
     }
   }
 
-  const targetOf = (ref: string): Target | undefined => {
-    const open = d.allSessions().find((s) => s.tabId === ref || s.sessionId === ref)
-    if (open?.tabId && open.alive) return openTarget({ ...open, tabId: open.tabId })
-    return sessionTarget(d, open?.sessionId ?? ref)
-  }
+  const normalizePosixPath = (p: string): string =>
+    path.posix.normalize(p).replace(/\/+$/, '') || '/'
 
-  const sendFrom = async (
-    sender: string,
-    ref: string,
-    text: string,
-    toItsOwnSession: boolean
-  ): Promise<SendResult> => {
-    const t = targetOf(ref)
-    if (!t) return { ok: false, why: `There is no session ${ref} any more` }
-    if (textItCannotHold(t.backend, text))
-      return { ok: false, why: 'The message holds text the session cannot take' }
-    // ADR-0028
-    const modeFor = (tab: string): ModeClass => (toItsOwnSession ? d.modeOf(tab) : 'prompting')
-    const woke = !t.tabId
-    const busy = !!t.tabId && (await mightNotTakeItNow(t.backend, t.tabId))
-    const until =
-      Date.now() +
-      (busy || woke ? WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS : REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS)
-    try {
-      if (t.tabId) starterTurns.ownerTookOver(t.tabId)
-      await sendNow(t, text, sender, modeFor, until, sender, false)
-      return {
-        ok: true,
-        session: t.key,
-        text: woke
-          ? 'Sent — the session was asleep, so Koloft woke it first'
-          : busy
-            ? 'Sent — it reached the session once its turn ended'
-            : 'Sent to the session'
+  const resolveInboxWorkspace = async (
+    raw: string | undefined
+  ): Promise<
+    | { ok: true; cwd: string; parentWorkspace: string; isPinned: boolean }
+    | { ok: false; why: string }
+  > => {
+    if (!raw) return { ok: false, why: 'This card did not say which workspace to start in.' }
+    const pinned = d.pinnedWorkspaces()
+    const remoteTarget = parseRemoteKey(raw)
+    if (!remoteTarget && !path.isAbsolute(raw))
+      return { ok: false, why: 'That workspace is no longer in the sidebar.' }
+    const normLocal = remoteTarget ? null : path.resolve(raw)
+    const normRemote = remoteTarget ? normalizePosixPath(remoteTarget.path) : null
+    const canonicalRemote =
+      remoteTarget && normRemote ? formatRemoteKey(remoteTarget.host, normRemote) : null
+
+    for (const w of pinned) {
+      if (remoteTarget && normRemote) {
+        const remoteRoot = parseRemoteKey(w.path)
+        if (!remoteRoot || remoteRoot.host !== remoteTarget.host) continue
+        if (normalizePosixPath(remoteRoot.path) === normRemote) {
+          if (w.missing)
+            return { ok: false, why: `The folder of workspace "${w.path}" is missing.` }
+          return { ok: true, cwd: w.path, parentWorkspace: w.path, isPinned: true }
+        }
+      } else if (normLocal && !isRemoteKey(w.path) && path.resolve(w.path) === normLocal) {
+        if (w.missing) return { ok: false, why: `The folder of workspace "${w.path}" is missing.` }
+        return { ok: true, cwd: w.path, parentWorkspace: w.path, isPinned: true }
       }
-    } catch (error) {
-      return { ok: false, why: errorText(error) }
     }
+
+    for (const w of pinned) {
+      if (w.missing) continue
+      if (remoteTarget && normRemote && canonicalRemote) {
+        const remoteRoot = parseRemoteKey(w.path)
+        if (!remoteRoot || remoteRoot.host !== remoteTarget.host) continue
+        const normRoot = normalizePosixPath(remoteRoot.path)
+        const childPrefix = normRoot === '/' ? '/' : `${normRoot}/`
+        if (normRemote.startsWith(childPrefix))
+          return { ok: true, cwd: canonicalRemote, parentWorkspace: w.path, isPinned: false }
+        const trees = await d.worktrees(w.path)
+        if (
+          trees.some((t) => {
+            const parsedTree = parseRemoteKey(t.dir)
+            if (parsedTree)
+              return (
+                parsedTree.host === remoteTarget.host &&
+                normalizePosixPath(parsedTree.path) === normRemote
+              )
+            return normalizePosixPath(t.dir) === normRemote
+          })
+        )
+          return { ok: true, cwd: canonicalRemote, parentWorkspace: w.path, isPinned: false }
+      } else if (normLocal && !isRemoteKey(w.path)) {
+        if (isUnderAnyRoot(normLocal, [w.path]))
+          return { ok: true, cwd: normLocal, parentWorkspace: w.path, isPinned: false }
+        const trees = await d.worktrees(w.path)
+        if (trees.some((t) => path.resolve(t.dir) === normLocal))
+          return { ok: true, cwd: normLocal, parentWorkspace: w.path, isPinned: false }
+      }
+    }
+    return { ok: false, why: 'That workspace is no longer in the sidebar.' }
   }
 
-  const startForReply = async (
-    aboutRef: string | undefined,
-    spec: StartSpec,
-    permission: 'bypass' | 'default',
-    onReply: ReplyListener
-  ): Promise<StartResult> => {
-    const about = aboutRef
-      ? d.allSessions().find((s) => s.tabId === aboutRef || s.sessionId === aboutRef)
-      : undefined
-    const aboutRow = about?.sessionId ?? aboutRef
-    const workspace =
-      spec.workspace ??
-      (aboutRow &&
-        placedRows(d.sidebar(), d.allSessions()).find((r) => r.row.id === aboutRow)?.workspace)
-    if (!workspace)
-      return { ok: false, why: 'Koloft could not tell which workspace to start it in' }
+  const pickInboxBackend = async (
+    requested: string | undefined,
+    host: HostId
+  ): Promise<{ ok: true; backend: BackendId } | { ok: false; why: string }> => {
+    const availability = await d.installedBackends()
+    const byId = new Map(availability.map((a) => [a.id, a]))
+    const unusableOnHost = (backend: BackendId): string | null => {
+      if (!runsItsProgramOnThisMac(backend, host)) return null
+      const entry = byId.get(backend)
+      if (!entry || entry.available) return null
+      return entry.reason ?? `${BACKEND_LABEL[backend]} is not installed on this Mac.`
+    }
+    if (requested !== undefined) {
+      const resolved = backendIdOf(requested)
+      if (!resolved) return { ok: false, why: `Unknown session tool "${requested}".` }
+      const off = d.turnedOff(resolved)
+      if (off) return { ok: false, why: off }
+      const noAcct = d.noUsableAccount(resolved)
+      if (noAcct) return { ok: false, why: noAcct }
+      const missingCli = unusableOnHost(resolved)
+      if (missingCli) return { ok: false, why: missingCli }
+      return { ok: true, backend: resolved }
+    }
+    const methods = d.sessionMethods()
+    const available = new Set(
+      SESSION_BACKENDS.filter((b) => !d.turnedOff(b) && !d.noUsableAccount(b) && !unusableOnHost(b))
+    )
     const backend =
-      backendIdOf(spec.backend) ??
-      about?.backendId ??
-      (aboutRow ? identityOf(aboutRow)?.backendId : undefined) ??
-      AGENT_PICKED_ON_FIRST_OPEN
+      available.size > 0
+        ? effectiveBackend(methods, available)
+        : effectiveBackend(methods, new Set(SESSION_BACKENDS))
+    const off = d.turnedOff(backend)
+    if (off) return { ok: false, why: off }
+    const noAcct = d.noUsableAccount(backend)
+    if (noAcct) return { ok: false, why: noAcct }
+    const missingCli = unusableOnHost(backend)
+    if (missingCli) return { ok: false, why: missingCli }
+    return { ok: true, backend }
+  }
+
+  const startFromInbox = async (
+    spec: StartSessionRequest,
+    permission: 'bypass' | 'default'
+  ): Promise<StartSessionOutcome> => {
+    if (spec.worktree && !isValidWorktreeName(spec.worktree))
+      return {
+        ok: false,
+        why: `"${spec.worktree}" cannot be a worktree name. Use letters, digits, dots, - and _.`,
+        retryHelps: false
+      }
+    const place = await resolveInboxWorkspace(spec.workspace)
+    if (!place.ok) return place
+    const picked = await pickInboxBackend(spec.backend, hostOf(place.cwd))
+    if (!picked.ok) return picked
+    const { backend } = picked
     const held = spec.name ? names.own(spec.name) : undefined
     let tree: HeldName | undefined
     let tabId: string | null = null
+    let launchError: string | undefined
     try {
       const gitWorkspace = d
         .sidebar()
-        .some((w) => w.workspace.path === workspace && w.workspace.isGit)
+        .some((w) => w.workspace.path === place.parentWorkspace && w.workspace.isGit)
       const worktree =
         gitWorkspace && spec.worktree
-          ? (tree = await names.worktree(workspace, spec.worktree)).name
+          ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
-        .launch({
+        .launchForTheOwner({
           kind: backend,
-          cwd: workspace,
+          cwd: place.cwd,
           name: held?.name,
           worktree,
           anyFreeWorktreeName: !!tree,
           model: spec.model,
           permission,
           // ADR-0026
-          trustFolder: !worktree && d.pinnedWorkspaces().some((w) => w.path === workspace),
+          trustFolder: !worktree && place.isPinned,
           firstPrompt: spec.task
         })
-        .catch(() => null)
+        .catch((error) => {
+          launchError = errorText(error)
+          return null
+        })
     } finally {
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
     }
-    if (!tabId) return { ok: false, why: 'Koloft could not start the session' }
-    repliesOwed.oweListener(tabId, onReply)
-    return { ok: true, session: tabId, name: held?.name }
+    if (!tabId) return { ok: false, why: launchError ?? 'Koloft could not start the session.' }
+    return { ok: true, sessionRef: tabId, title: held?.name ?? BACKEND_LABEL[backend] }
   }
 
   return {
@@ -1815,7 +1942,7 @@ export function sessionVerb(
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
     tabOfTheStarterItsReplyWentTo: (tabId) => replyHandedToItsStarter.get(tabId),
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
-    messaged,
+    messaged: tookAMessage,
     sentItself,
     startHelper,
     tabMoved,
@@ -1825,10 +1952,10 @@ export function sessionVerb(
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)
       replyHandedToItsStarter.delete(tabId)
+      reportsToStarters.forget(tabId)
     },
-    sendFrom,
     tellFromKoloft,
-    startForReply
+    startFromInbox
   }
 }
 
@@ -1837,18 +1964,19 @@ export interface WorkspaceVerbDeps {
 }
 
 export interface SessionCommandsDeps {
-  rulesOfTab(tabId: string): Promise<string | undefined>
   session: AgentVerb
   workspace: WorkspaceVerbDeps
   instructions: InstructionsVerbDeps
+  inbox: InboxVerbDeps
 }
 
 export function registerSessionCommands(commands: Commands, d: SessionCommandsDeps): void {
   commands.register({
-    help: helpVerb(d.rulesOfTab),
+    help: helpVerb,
     session: d.session,
     workspace: workspaceVerb(d.workspace),
-    instructions: instructionsVerb(d.instructions)
+    instructions: instructionsVerb(d.instructions),
+    inbox: inboxVerb(d.inbox)
   })
 }
 

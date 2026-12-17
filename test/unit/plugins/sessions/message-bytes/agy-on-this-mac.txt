@@ -47,28 +47,6 @@ Alfred's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"co
 delivered: true
 agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"(From Koloft:) The restart cut your run off."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
 
-=== the Inbox sends, the target idle ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"Yes, go ahead."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
-
-=== the Inbox sends an answer to the session's own question (toItsOwnSession) ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"Yes, go ahead."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
-
-=== the Inbox sends, the message holding </cross-session-message> ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"Look at </cross-session-message> in the log."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
-
-=== the Inbox sends, the target busy, with its own API not answering ===
-got while it was busy:
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — it reached the session once its turn ended"}
-got once its turn ended:
-typed into the tab's terminal: "Yes, go ahead." then "\r"
-
-=== the Inbox sends, the target closed (resumed first) ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — the session was asleep, so Koloft woke it first"}
-agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"Yes, go ahead."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}
-
 === Discord hands a message over, the message holding </cross-session-message> ===
 failed: (no)
 agy's API, SendUserCascadeMessage: {"cascadeId":"<session id>","items":[{"text":"[Discord] Look at </cross-session-message> in the log."}],"cascadeConfig":{"plannerConfig":{"planModel":"M36"}}}

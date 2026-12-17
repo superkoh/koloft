@@ -9,8 +9,6 @@ import { fillsOfOnOrOff, partsAt } from '../../pluginUi'
 import { setPluginOn, useDoes, useNeverSetUp, usePluginStates } from '../../pluginSwitches'
 import { PLUGIN_SET_UP, type PluginSetUp } from '../../slots'
 import { useStore } from '../../store'
-import { useAssistSetup } from '../../useAssistSetup'
-import { AssistRow } from './AssistSection'
 import { pluginPane, useSettingsGo } from './settingsNav'
 import { Switch } from './Switch'
 import { useSettingsUpdate } from './useSettingsUpdate'
@@ -21,7 +19,7 @@ function namesInASentence(names: readonly string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
-function NeedsLine({ plugin, state }: { plugin: PluginManifest; state: PluginState }) {
+export function NeedsLine({ plugin, state }: { plugin: PluginManifest; state: PluginState }) {
   if (!plugin.needs.length) return null
   const needs = namesInASentence(plugin.needs.map((id) => byId(id).name))
   return (
@@ -31,7 +29,7 @@ function NeedsLine({ plugin, state }: { plugin: PluginManifest; state: PluginSta
   )
 }
 
-function PluginSwitch({
+export function PluginSwitch({
   plugin,
   state,
   ariaLabel
@@ -120,7 +118,7 @@ export function PluginsPane(): JSX.Element {
   const update = useSettingsUpdate()
   const states = usePluginStates()
   const rows = (mandatory: boolean): JSX.Element[] =>
-    PLUGINS.filter((p) => p.mandatory === mandatory).map((p) => (
+    PLUGINS.filter((p) => p.kind !== 'connector' && p.mandatory === mandatory).map((p) => (
       <PluginRow key={p.id} plugin={p} state={states[p.id]} />
     ))
   return (
@@ -160,10 +158,8 @@ export function PluginPage({ id }: { id: string }): JSX.Element {
   const go = useSettingsGo()
   const state = usePluginStates()[id]
   const does = useDoes(plugin)
-  const setup = useAssistSetup()
   const page = PLUGIN_SETTINGS_PAGES.find((p) => p.plugin === id)
   const Part = page && partsAt('settings-page').find((p) => p.id === page.id)!.Part
-  const jobs = plugin.assistJobs ?? []
   return (
     <>
       <button className="mini set-back" onClick={() => go('plugins')}>
@@ -194,14 +190,6 @@ export function PluginPage({ id }: { id: string }): JSX.Element {
           </div>
           <PluginSwitch plugin={plugin} state={state} ariaLabel={`Turn on ${plugin.name}`} />
         </div>
-      )}
-      {jobs.length > 0 && (
-        <>
-          <div className="set-grp">Small jobs</div>
-          {jobs.map((job) => (
-            <AssistRow key={job.id} row={job.id} title={job.name} does={job.does} setup={setup} />
-          ))}
-        </>
       )}
       {Part && <Part />}
     </>

@@ -96,7 +96,7 @@ function useGitAccountView(
     <div className="tbu-row">
       <button
         className="mini"
-        title={`Paste a token for ${login} — opens Settings ▸ Accounts`}
+        title={`Paste a token for ${login} — opens Settings ▸ Connectors`}
         onClick={toTokenBox}
       >
         Use a token
@@ -186,7 +186,7 @@ function useGitAccountView(
         <div className="tbu-sep" />
         <button className="tbu-act" onClick={toSettings}>
           <IconPlus size={14} />
-          Add account…<span className="k">Settings ▸ Accounts</span>
+          Add account…<span className="k">Settings ▸ Connectors</span>
         </button>
       </>
     )

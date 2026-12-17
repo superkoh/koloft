@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { PLUGINS } from '../../../src/plugins/list'
 import { expect } from './app'
 import type { E2EEnv } from './env'
 
@@ -145,9 +146,19 @@ export async function openPluginPage(page: Page, plugin: string): Promise<Locato
   return main
 }
 
+export async function openConnectorsPane(page: Page): Promise<Locator> {
+  await openSettings(page)
+  await page.locator(EXT.nav, { hasText: 'Connectors' }).click()
+  const main = page.locator('.set-main')
+  await expect(main.locator('.set-ph h3')).toHaveText('Connectors')
+  return main
+}
+
 export async function switchPlugin(page: Page, plugin: string, on: boolean): Promise<void> {
   await openSettings(page)
-  await page.locator(EXT.nav, { hasText: 'Plugins' }).click()
+  const navLabel =
+    PLUGINS.find((p) => p.name === plugin)?.kind === 'connector' ? 'Connectors' : 'Plugins'
+  await page.locator(EXT.nav, { hasText: navLabel }).click()
   await page.getByRole('switch', { name: plugin, exact: true }).setChecked(on)
   await closeSettings(page)
 }

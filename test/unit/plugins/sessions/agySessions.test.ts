@@ -368,16 +368,13 @@ describe('AgySessions launch', () => {
     expect(after).toContain(trusted)
   })
 
-  it("hands agy Koloft's instructions, with its workspace's own rules for picking a model, when a conversation starts only when agent tools are on", async () => {
+  it("hands agy Koloft's instructions when a conversation starts only when agent tools are on", async () => {
     fake.agentTools = true
-    fake.projectRules = 'Code: high.'
     const on = await launch()
-    fake.projectRules = undefined
     fake.agentTools = false
     const off = await launch()
     const told = JSON.parse(hook(on.id, 'SessionStart'))
     expect(told.injectSteps[0].systemMessage.systemMessage).toContain('koloft help')
-    expect(told.injectSteps[0].systemMessage.systemMessage).toContain('    Code: high.')
     expect(hook(off.id, 'SessionStart')).toBe('')
   })
 
@@ -1498,7 +1495,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
   })
 
   // AGY§29
-  it('a conversation of the workspace whose tmux session that machine still lists is one running there, and ending it there ends that tmux session; one the machine does not list, or another agent’s session the machine lists, is not', async () => {
+  it('a conversation of the workspace whose tmux session that machine still lists is one running there, and ending it there ends that tmux session; one the machine does not list, or another agent’s session the machine lists, is not; and one that stops there leaves the owner told nothing', async () => {
     remoteMember(A)
     remoteMember(B)
     machine.rows = undefined as never
@@ -1512,8 +1509,46 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.goneFromTheMachine('devbox', agySessionKey(A, 'devbox'))).toBe(false)
     expect(sessions.goneFromTheMachine('devbox', agySessionKey(B, 'devbox'))).toBe(true)
 
-    sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
-    await vi.waitFor(() => expect(machine.ended).toEqual([`k-${A}`]))
+    expect(await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))).toBe(false)
+    expect(machine.ended).toEqual([`k-${A}`])
+    expect(sessions['deps'].error).not.toHaveBeenCalled()
+  })
+
+  it('ending a conversation on its machine when the machine will not stop it shows the owner why, naming the machine and the problem, and answers that the owner was told', async () => {
+    remoteMember(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: { ...there.tmux, end: async () => 'ssh exited with 255' }
+    } as Machine)
+
+    const told = await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
+
+    expect(told).toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(
+      expect.stringContaining('on devbox: ssh exited with 255')
+    )
+  })
+
+  it('ending a conversation on its machine when reaching the machine fails shows the owner that failure and answers that the owner was told', async () => {
+    remoteMember(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: {
+        ...there.tmux,
+        end: async () => {
+          throw new Error('ssh: connect to host devbox: Connection refused')
+        }
+      }
+    } as Machine)
+
+    const told = await sessions.endOnTheMachine('devbox', agySessionKey(A, 'devbox'))
+
+    expect(told).toBe(true)
+    expect(deps.error).toHaveBeenCalledWith(expect.stringContaining('Connection refused'))
   })
 
   it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings and hooks kept, the API key in the tab's env, and the folder trusted when asked", async () => {
@@ -1681,7 +1716,8 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       expect(events('turn-ended')).toEqual([
         {
           type: 'turn-ended',
-          turn: expect.objectContaining({ reply: 'Cancelled part.' })
+          turn: expect.objectContaining({ reply: 'Cancelled part.' }),
+          endedAfterTheNextBegan: true
         },
         {
           type: 'turn-ended',
@@ -1705,6 +1741,39 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       turn: expect.objectContaining({ reply: 'Working on it...\n\nAll fixed.' })
     })
     expect(events('turn-ended')[2]).not.toMatchObject({ turn: { cutShort: 'failed' } })
+  })
+
+  // AGY§12 AGY§22
+  it('a remote turn that ends normally but is read only after the next turn began says so, so the running turn is not taken as ended', async () => {
+    let pulled!: () => void
+    const pull = new Promise<void>((resolve) => (pulled = resolve))
+    const waiting = vi.fn(() => pull)
+    sessions['deps'].remote.nextPull = waiting
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } },
+      { conversation_id: A, agent_state: 'idle' }
+    ])
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'First done.' },
+      { type: 'USER_INPUT', content: ownerTyped('second') },
+      { type: 'PLANNER_RESPONSE', content: 'Working on it...' }
+    ])
+    mirrored(id, [{ event: 'PreInvocation', input: { conversationId: A } }])
+    pulled()
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({ reply: 'First done.' }),
+          endedAfterTheNextBegan: true
+        }
+      ])
+    )
   })
 
   it('shows its state from the log the machine mirrors back: the first hook binds the tab, a model call is working, an open ask waits for approval and is answered by keys, Stop ends the turn', async () => {
@@ -2596,6 +2665,32 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.list()[0].background).toEqual([
       { id: 'title-subagent:1', kind: 'agent', label: 'Second look', state: 'working' }
     ])
+  })
+
+  // AGY§11 AGY§13
+  it('a subagent known only from the title input keeps the Role it was first named by when later title inputs give its Prompt, short or long, in that field', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const titleSays = (role: string): Record<string, unknown> => ({
+      conversation_id: A,
+      agent_state: 'working',
+      subagents: [{ name: 'self', role, status: 'running' }]
+    })
+    const row = (label: string): unknown => [
+      { id: 'title-subagent:0', kind: 'agent', label, state: 'working' }
+    ]
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      titleSays('probe helper')
+    ])
+    expect(sessions.list()[0].background).toEqual(row('probe helper'))
+    mirrored(id, [titleSays('Find every config reader')])
+    expect(sessions.list()[0].background).toEqual(row('probe helper'))
+    mirrored(id, [
+      titleSays(
+        'Look through the repo for every place that reads the config file.\nReport each one.'
+      )
+    ])
+    expect(sessions.list()[0].background).toEqual(row('probe helper'))
   })
 
   it('StoredSessions handles compacting and compacted events for both active and idle auto-compaction', async () => {
