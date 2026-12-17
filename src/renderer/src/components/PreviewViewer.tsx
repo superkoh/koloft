@@ -206,6 +206,13 @@ export function PreviewViewer({
   const pipeline = useRef({ busy: false, again: false, read: () => {} })
   const tellHeadings = useRef(onHeadings)
   tellHeadings.current = onHeadings
+  const shownTick = useRef<number | null>(null)
+  useEffect(() => {
+    shownTick.current = tick
+    return () => {
+      shownTick.current = null
+    }
+  }, [tick])
 
   useEffect(() => {
     if (item.kind !== 'markdown') return
@@ -509,7 +516,10 @@ export function PreviewViewer({
   const zoomHtml = useMemo(() => ({ __html: zoom?.svg ?? '' }), [zoom])
 
   const tellWhyUnreadable = (): void => {
-    void window.api.preview.problem(item.src).then((p) => p && onUnreadable?.(p))
+    const askedAt = tick
+    void window.api.preview.problem(item.src).then((p) => {
+      if (p && shownTick.current === askedAt) onUnreadable?.(p)
+    })
   }
 
   switch (item.kind) {

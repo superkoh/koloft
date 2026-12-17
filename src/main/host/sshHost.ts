@@ -807,10 +807,10 @@ export class SshHost implements Host, Machine {
     file: string,
     maxBytes: number,
     timeoutMs?: number,
-    linkBroke = 'KOLOFT_READ_FAILED'
+    outOfReach = 'KOLOFT_READ_FAILED'
   ) {
     const r = await this.sh(READ_TEXT, [this.bare(file), String(maxBytes)], { timeoutMs })
-    if (r.code !== 0) throw failure(r, sshLinkBroke(r) ? linkBroke : 'KOLOFT_READ_FAILED')
+    if (r.code !== 0) throw failure(r, machineOutOfReach(r) ? outOfReach : 'KOLOFT_READ_FAILED')
     const { header, body } = headerAndBody(r.stdout)
     const parts = header.split(' ')
     const fp = parseFingerprint(header)
