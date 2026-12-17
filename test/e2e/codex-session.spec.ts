@@ -151,6 +151,14 @@ function clientTexts(env: E2EEnv, method: string): string[] {
       }
     })
 }
+function codexTrustsWorkspaceAAndAsksAnywhereElse(env: E2EEnv): void {
+  fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
+  fs.writeFileSync(
+    path.join(env.home, '.codex', 'config.toml'),
+    `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
+  )
+  fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
+}
 const codexPrompts = (env: E2EEnv): string[] => clientTexts(env, 'turn/start')
 const codexQueued = (env: E2EEnv): string[] => clientTexts(env, 'thread/queue/add')
 async function startCodexInWorktree(page: Page, env: E2EEnv, name: string): Promise<CodexCall> {
@@ -1816,11 +1824,13 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('Codex recovers a worktree preparation interrupted before any session bound', async ({
+  // CODEX§11
+  test('Codex recovers a worktree preparation interrupted before any session bound, and in a workspace Codex trusts it starts there without asking whether to trust the worktree', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
+    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
     const name = 'interrupted-codex'
     const { resourceId, cwd, baseline, saved } = seedWorktreeInterruptedBeforeAnySessionBound(
       env,
@@ -2428,12 +2438,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
-    fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
+    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()

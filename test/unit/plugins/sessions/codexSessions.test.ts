@@ -25,8 +25,10 @@ import type {
 } from '../../../../src/agents/codex/main/codexTransport'
 import {
   HAS_CODEX_HOME_CMD,
+  realDirAndConfigCmd,
   type MachineLogin
 } from '../../../../src/agents/codex/main/codexMachine'
+import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
 import { CODEX_ASKS_AND_WAITS } from '../../../../src/agents/codex/main/codexLaunchConfig'
 import { trustCodexFolder } from '../../../../src/agents/codex/main/codexTrust'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
@@ -1937,6 +1939,94 @@ describe('CodexSessions', () => {
         .map(([dir]) => dir)
     ).toEqual([worktree])
   })
+
+  it.each([
+    { where: 'on this Mac', machine: undefined },
+    { where: 'on a remote machine, written into its config there', machine: 'box' }
+  ])(
+    'recovering a worktree Koloft made trusts that worktree folder alone once Codex trusts its workspace folder, as a new worktree session does, so Codex starts there without its trust question; in a workspace Codex does not trust it trusts nothing, and a worktree the person made with git is left to Codex’s own question, $where',
+    async ({ machine }) => {
+      const at = (p: string): string => keyedOn(machine, p)!
+      const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
+      const own = path.join(directory, 'own-checkout')
+      fs.mkdirSync(worktree, { recursive: true })
+      fs.mkdirSync(own)
+      let machineConfig = ''
+      const codexTrustsTheWorkspace = (): void => {
+        const table = `[projects.${JSON.stringify(repo)}]\ntrust_level = "trusted"\n`
+        if (machine) machineConfig = table
+        else {
+          fs.mkdirSync(path.join(directory, '.codex'), { recursive: true })
+          fs.writeFileSync(path.join(directory, '.codex', 'config.toml'), table)
+        }
+      }
+      const projectInfo = deps.projectInfo
+      deps.projectInfo = (p) =>
+        p === at(own)
+          ? { root: at(repo), treeRoot: at(own), worktreeName: 'own-checkout' }
+          : machine
+            ? { root: at(repo), treeRoot: p }
+            : projectInfo(p)
+      if (machine) {
+        vi.mocked(sessions.availability).mockRestore()
+        deps.remoteDirExists = async () => true
+        deps.machine = fakeMachine({
+          run: (cmd) =>
+            cmd === realDirAndConfigCmd(repo)
+              ? { code: 0, stdout: `${repo}\n${machineConfig}` }
+              : { code: 0 }
+        })
+      }
+      const trustedByTheLaunch = (): string[] => {
+        if (!machine) {
+          const dirs = vi.mocked(trustCodexFolder).mock.calls.map(([dir]) => dir)
+          vi.mocked(trustCodexFolder).mockClear()
+          return dirs
+        }
+        const script = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+        const from = script.indexOf('set_table_line() {')
+        if (from < 0) return []
+        const machineHome = fs.mkdtempSync(path.join(directory, 'machine-codex-home-'))
+        const trustPart = script.slice(from, script.indexOf('\nS="', from))
+        execFileSync('/bin/sh', ['-c', `H=${JSON.stringify(machineHome)}\n${trustPart}`])
+        const config = fs.readFileSync(path.join(machineHome, 'config.toml'), 'utf8')
+        return [repo, worktree].filter((dir) => folderTrustLevel(config, dir) === 'trusted')
+      }
+      const resource: WorktreeResource = {
+        id: randomUUID(),
+        originalCwd: at(repo),
+        worktreePath: at(worktree),
+        worktreeName: 'w1',
+        worktreeBranch: 'worktree-w1',
+        originalHeadCommit: 'a'.repeat(40),
+        state: 'creating',
+        managed: true
+      }
+      sessions.store.putResource(resource)
+      vi.spyOn(sessions.worktrees, 'rebuild').mockResolvedValue({ ...resource, state: 'ready' })
+      vi.spyOn(sessions.worktrees, 'adopt').mockResolvedValue({
+        ...resource,
+        id: randomUUID(),
+        worktreePath: at(own),
+        worktreeName: 'own-checkout',
+        worktreeBranch: 'mine',
+        state: 'ready',
+        managed: false
+      })
+      const recover = () =>
+        sessions.launch({ kind: 'codex', cwd: at(repo), worktreeResourceId: resource.id })
+
+      await recover()
+      expect(trustedByTheLaunch()).toEqual([])
+
+      codexTrustsTheWorkspace()
+      await recover()
+      expect(trustedByTheLaunch()).toEqual([worktree])
+
+      await sessions.launch({ kind: 'codex', cwd: at(own) })
+      expect(trustedByTheLaunch()).toEqual([])
+    }
+  )
 
   it("a worktree launch's app-server gets that worktree's port offset, and a launch in the main checkout gets none", async () => {
     const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
