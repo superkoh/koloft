@@ -99,5 +99,6 @@ export const lifecycle = () => ({
   clearAttention: vi.fn(),
   open: vi.fn(),
   turnEnded: vi.fn(),
-  asked: vi.fn()
+  asked: vi.fn(),
+  promptBeforeBind: vi.fn()
 })
