@@ -1926,10 +1926,11 @@ const A_DEFAULT_MODEL_IS_READ_AGAIN_AFTER_MS = 3_600_000
 const defaultModelReadAt = new Map<BackendId, number>()
 
 async function readTheDefaultModel(backend: BackendId): Promise<void> {
-  const lists = await modelsOfTheAccounts.ofEachAccount(backend, false)
-  const models = lists[0]?.listed
-  if (models?.length) tellANewDefaultModel(backend, models)
-  else defaultModelReadAt.delete(backend)
+  const read = (await modelsOfTheAccounts.ofEachAccount(backend, false)).flatMap((l) =>
+    l.listed?.length ? [l.listed] : []
+  )
+  if (!read.length) defaultModelReadAt.delete(backend)
+  for (const models of read) tellANewDefaultModel(backend, models)
 }
 
 const MARK_THEIR_DEFAULT_MODEL = new Set(agentsThatSay('marksItsDefaultInItsModelList'))
