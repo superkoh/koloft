@@ -29,11 +29,18 @@ import {
   IconPin,
   IconPlus
 } from '../icons'
-import type { BackendId, BackgroundItem, HostId, MachineState, SessionRow } from '@shared/types'
+import type {
+  BackendId,
+  BackgroundItem,
+  HostId,
+  MachineState,
+  SessionInfo,
+  SessionRow
+} from '@shared/types'
 import type { DirtyTab } from '../unsavedGuard'
 import { asksTheOwner, attentionReason } from '@shared/types'
 import { noAccountLine, popoverX } from '@shared/accountUsage'
-import { useStore } from '../store'
+import { launchAndAddTab, removeWorkspaceForGood, useStore, type Tab } from '../store'
 import {
   askedBeforeItStopped,
   failedTurnLine,
@@ -65,11 +72,14 @@ import {
 } from '../sessionRows'
 import { releaseSettledResumes } from '../resumeFlow'
 import { offerForceCloseUnlessMainHasBoundIt, openSessionRow } from '../sessionClick'
-import { requestCloseTab } from '../closeFlow'
+import { requestCloseSession, requestCloseTab } from '../closeFlow'
+import { fullCloseTarget } from '../closeSession'
+import { isSessionKind, launchErrorMessage, type SessionBackend } from '../agentUi'
 import { freshnessShown } from '@shared/freshnessOps'
 import { behindBadge } from '../freshnessView'
 import { rowSelector } from '../hints'
 import { FreshnessPopover } from './FreshnessPopover'
+import { useHasConnectorAccounts } from './WorkspaceConnectorsPicker'
 import { basename } from '@shared/preview'
 import { hostOf, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { remoteDotTitle, workspaceMenuCount } from '../remoteWorkspace'
@@ -99,12 +109,33 @@ import '../workspaceSidebar.css'
 const FORCE_CLOSE_FAILED_NOTICE =
   'Could not force close — the session may be running outside Koloft.'
 
-const ENDED_ROW_TIP = 'Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it'
+function handEndedSessionToNew(
+  ended: Tab,
+  backend: SessionBackend,
+  wsPath: string,
+  row: SessionRow,
+  sessions: SessionInfo[]
+): void {
+  const sess = sessions.find((s) => s.tabId === ended.id)
+  const title = sess?.title || row.title || ended.title
+  const sessionId = sess?.sessionId || ended.sessionId
+  const name = `Pick up “${title}”`.slice(0, 60)
+  const firstPrompt = `Pick up the work of the session “${title}”${sessionId ? ` (${sessionId})` : ''}, which stopped unexpectedly.`
+  void launchAndAddTab({ kind: backend, cwd: wsPath, name, firstPrompt })
+    .then(() => window.api.attention.clear(ended.id))
+    .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
+}
+
+const endedRowTip = (cmdWClosesForGood: boolean): string =>
+  `Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it${cmdWClosesForGood ? ' for good' : ''}`
 
 const GIB = 2 ** 30
 const SMALLEST_MEMORY_SHOWN_GB = 0.05
 const SLOWED_TITLE =
   'Memory is critical: the builds and tests this session runs are slowed until you open it. The agent itself is not slowed.'
+
+const ROW_MENU = 'sidebar-row'
+const PARKED_CARD = 'sidebar-parked'
 
 const gbLabel = (bytes: number): string => `≈${(bytes / GIB).toFixed(1)} GB`
 
@@ -342,6 +373,7 @@ const SessionRowView = memo(function SessionRowView({
             className={'ws-tab-parked' + (badgeRunning ? ' bg-run' : '')}
             title={badgeLines}
             aria-label={badgeHeading}
+            data-menu={PARKED_CARD}
             onClick={(e) => actions.openParked(e, id)}
           >
             {badgeText}
@@ -527,6 +559,8 @@ function SidebarFloating({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onWorkspaceConnectors,
+  hasConnectorAccounts,
   onRemoveWorkspace
 }: {
   ctl: RefObject<FloatingCtl | null>
@@ -535,6 +569,8 @@ function SidebarFloating({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
+  hasConnectorAccounts: boolean
   onRemoveWorkspace: (wsPath: string) => void
 }): JSX.Element {
   const rows = useStore((s) => s.workspaceRows)
@@ -576,8 +612,8 @@ function SidebarFloating({
     if (sidebarHidden) closeAll()
   }, [sidebarHidden])
 
-  useDismissOnOutside(!!menu, setMenu)
-  useDismissOnOutside(!!parkedPop, setParkedPop)
+  useDismissOnOutside(!!menu, setMenu, ROW_MENU)
+  useDismissOnOutside(!!parkedPop, setParkedPop, PARKED_CARD)
 
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
@@ -609,16 +645,19 @@ function SidebarFloating({
     )
   }
 
-  const menuItemCount = (t: MenuTarget): number =>
-    t.kind === 'workspace'
-      ? workspaceMenuCount({ missing: t.missing, isGit: t.isGit }, fillsOf(WORKSPACE_MENU).length)
-      : endedTabOf(t.row, storeTabs, sessions)
-        ? 2
-        : t.row.pending
-          ? 1
-          : t.row.running
-            ? 3
-            : 5
+  const menuItemCount = (t: MenuTarget): number => {
+    if (t.kind === 'workspace')
+      return workspaceMenuCount(
+        { missing: t.missing, isGit: t.isGit },
+        fillsOf(WORKSPACE_MENU).length + (hasConnectorAccounts ? 1 : 0)
+      )
+    const ended = endedTabOf(t.row, storeTabs, sessions)
+    if (ended) {
+      if (ended.ended?.unexpected !== true) return 2
+      return fullCloseTarget(ended, sessions) !== null ? 4 : 3
+    }
+    return t.row.pending ? 1 : t.row.running ? 3 : 5
+  }
 
   const openMenuAt = (el: HTMLElement, target: MenuTarget): void => {
     const pos = menuPosFor(el, menuItemCount(target))
@@ -816,6 +855,17 @@ function SidebarFloating({
               >
                 Session defaults…
               </div>
+              {hasConnectorAccounts && (
+                <div
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    onWorkspaceConnectors(target.wsPath)
+                  }}
+                >
+                  Connectors…
+                </div>
+              )}
               {fillsOf(WORKSPACE_MENU).map((entry) => (
                 <div
                   key={entry.label}
@@ -846,6 +896,9 @@ function SidebarFloating({
     const { row } = target
     const ended = endedTabOf(row, storeTabs, sessions)
     if (ended) {
+      const isUnexpectedExit = ended.ended?.unexpected === true
+      const handoffBackend = isUnexpectedExit && isSessionKind(ended.kind) ? ended.kind : null
+      const canCloseForGood = isUnexpectedExit && fullCloseTarget(ended, sessions) !== null
       return (
         <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
           <div
@@ -858,6 +911,18 @@ function SidebarFloating({
           >
             Start again<span className="k">⇧⌘R</span>
           </div>
+          {handoffBackend && (
+            <div
+              className="mi"
+              onClick={() => {
+                setMenu(null)
+                handEndedSessionToNew(ended, handoffBackend, target.wsPath, row, sessions)
+              }}
+            >
+              Hand to a new session
+            </div>
+          )}
+          {isUnexpectedExit && <div className="sep" />}
           <div
             className="mi"
             onClick={() => {
@@ -865,8 +930,19 @@ function SidebarFloating({
               requestCloseTab(ended.id)
             }}
           >
-            Close<span className="k">⌘W</span>
+            Close{!canCloseForGood && <span className="k">⌘W</span>}
           </div>
+          {canCloseForGood && (
+            <div
+              className="mi danger"
+              onClick={() => {
+                setMenu(null)
+                requestCloseSession(ended.id)
+              }}
+            >
+              Close for good<span className="k">⌘W</span>
+            </div>
+          )}
         </div>
       )
     }
@@ -959,6 +1035,7 @@ function SidebarFloating({
     return (
       <div
         className="tbu-pop parked"
+        data-menu={PARKED_CARD}
         style={{ left: parkedPop.left, top: parkedPop.top }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1033,7 +1110,9 @@ function SidebarFloating({
 
   return (
     <>
-      {renderMenu()}
+      <div data-menu={ROW_MENU} style={{ display: 'contents' }}>
+        {renderMenu()}
+      </div>
       {renderFresh()}
       {renderParked()}
     </>
@@ -1045,14 +1124,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   launchable,
   onNewWorktreeSession,
   onRestoreSession,
-  onSessionDefaults
+  onSessionDefaults,
+  onWorkspaceConnectors
 }: {
   onNewSession: (wsPath: string, backend?: BackendId) => void
   launchable: Record<HostId, LaunchMenu>
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
 }): JSX.Element {
+  const hasConnectorAccounts = useHasConnectorAccounts()
   const listedRows = useStore((s) => s.workspaceRows)
   const welcomeActive = useStore((s) => s.welcomeActive)
   const listedClaimed = useStore((s) => s.claimedWorkspaces)
@@ -1291,12 +1373,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       onCancel: () => {},
       onDiscard: () => {
         discardAll(dirty)
-        void window.api.workspace.removeConfirmed(path)
+        void removeWorkspaceForGood(path)
       },
       onSave: async () => {
         const ok = await saveAll(dirty)
         useStore.getState().setUnsavedPrompt(null)
-        if (ok) void window.api.workspace.removeConfirmed(path)
+        if (ok) void removeWorkspaceForGood(path)
       }
     })
   }
@@ -1343,7 +1425,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             tabId={tabId}
             tooltip={
               ended
-                ? ENDED_ROW_TIP
+                ? endedRowTip(fullCloseTarget(ended, sessions) !== null)
                 : running || row.pending
                   ? undefined
                   : relTime(row.mtime, now.getTime()) +
@@ -1483,6 +1565,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onNewWorktreeSession={onNewWorktreeSession}
             onRestoreSession={onRestoreSession}
             onSessionDefaults={onSessionDefaults}
+            onWorkspaceConnectors={onWorkspaceConnectors}
+            hasConnectorAccounts={hasConnectorAccounts}
             onRemoveWorkspace={(path) => void removeWorkspace(path)}
           />
 
@@ -1522,7 +1606,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       discardAll(confirmRemove.dirty)
                       const p = confirmRemove.path
                       setConfirmRemove(null)
-                      void window.api.workspace.removeConfirmed(p)
+                      void removeWorkspaceForGood(p)
                     }}
                   >
                     {confirmRemove.dirty.length > 0 ? 'Discard & remove' : 'Close & remove'}
@@ -1537,7 +1621,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         void saveAll(dirty).then((ok) => {
                           setRemoving(false)
                           setConfirmRemove(null)
-                          if (ok) void window.api.workspace.removeConfirmed(p)
+                          if (ok) void removeWorkspaceForGood(p)
                         })
                       }}
                     >

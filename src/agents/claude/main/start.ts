@@ -101,11 +101,11 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: agent.id,
-      oneShotTarget: async () => {
+      oneShotTarget: async (model) => {
         const env = await pickedAccountEnv()
         if (!env) return null
         const binary = pty.shimDir ? path.join(pty.shimDir, 'claude') : 'claude'
-        return { binary, env, done: leavesNothingToCleanUp }
+        return { binary, env, model, done: leavesNothingToCleanUp }
       },
       catalog: claudeCatalog,
       tools: claudeTools,
@@ -181,8 +181,6 @@ export const start: StartAgent = (koloft) => {
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
-          projectPromptFile: (folder, rules, quietTurnEnds) =>
-            k.projectPromptFile(agent.id, folder, rules, quietTurnEnds),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
           pastedPicturesDir: k.pastedPicturesDir
@@ -194,7 +192,6 @@ export const start: StartAgent = (koloft) => {
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
-          projectPrompt: (rules, quietTurnEnds) => k.projectPrompt(agent.id, rules, quietTurnEnds),
           docsWritingOn: k.docsWritingOn,
           hookSettings: (tabId, dir, allowKoloft) =>
             machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
@@ -203,7 +200,6 @@ export const start: StartAgent = (koloft) => {
         remoteTargets: k.machines.targets,
         sessionRebound: k.sessionRebound,
         machines: k.machines,
-        projectRules: k.stored.projectRules,
         workspaceInstructions: k.stored.workspaceInstructions,
         userData: () => userData,
         setupLine: k.machines.setupLine,
@@ -253,6 +249,7 @@ export const start: StartAgent = (koloft) => {
         },
         remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
         pinnedPaths: w.pinnedPaths,
+        listedPaths: w.listedPaths,
         remoteTargets: w.remoteTargets,
         kept: w.kept,
         rereadRows: w.rereadRows,

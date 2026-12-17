@@ -13,8 +13,12 @@ import {
   wsRows
 } from './helpers/p1'
 import { setGuestLimit } from './helpers/env'
-import { guestByUrl } from './helpers/browser'
+import { guestByUrl, newWebTab } from './helpers/browser'
 import {
+  activeKind,
+  showCategory,
+  showFilesTab,
+  shownCategory,
   waitPanelAttached,
   wbActiveTab,
   wbFrozenTabs,
@@ -41,14 +45,19 @@ async function agentOpen(page: Page, target: string): Promise<void> {
   await runIn(page, centerTerm(page), `/open ${target}`)
 }
 
+const LIVE_GUEST = '.wb-panel webview:not([style*="display: none"])'
+
 async function inGuest<T>(page: Page, expression: string): Promise<T> {
-  return page.evaluate(async (expr) => {
-    const el = document.querySelector(
-      '.wb-panel webview:not([style*="display: none"])'
-    ) as unknown as { executeJavaScript(code: string): Promise<unknown> } | null
-    if (!el) throw new Error('no live guest')
-    return el.executeJavaScript(expr) as Promise<never>
-  }, expression) as Promise<T>
+  return page.evaluate(
+    async ([selector, expr]) => {
+      const el = document.querySelector(selector) as unknown as {
+        executeJavaScript(code: string): Promise<unknown>
+      } | null
+      if (!el) throw new Error('no live guest')
+      return el.executeJavaScript(expr) as Promise<never>
+    },
+    [LIVE_GUEST, expression]
+  ) as Promise<T>
 }
 
 test.describe('Workbench web guests: no layout change tears one down, the tab cap closes, the live-guest cap only freezes', () => {
@@ -59,15 +68,15 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     await startSessionIn(page, 'ws-a')
     const url = server.page('/stateful', STATEFUL_PAGE)
     await agentOpen(page, url)
-    await wbTabs(page).nth(1).click()
+    await wbTabs(page).nth(0).click()
     await expect.poll(() => server.count('/stateful'), { timeout: 30_000 }).toBeGreaterThan(0)
+    await expect(page.locator(LIVE_GUEST)).toHaveCount(1, { timeout: 30_000 })
 
     await inGuest(page, `document.getElementById('f').value = 'koloft-w04'; scrollTo(0, 900); 1`)
     await expect.poll(() => inGuest<number>(page, 'scrollY')).toBeGreaterThan(0)
 
-    await wbTabs(page).nth(0).click()
-    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
-    await wbTabs(page).nth(1).click()
+    await showFilesTab(page)
+    await showCategory(page, 'web')
     expect(await inGuest<string>(page, `document.getElementById('f').value`)).toBe('koloft-w04')
     expect(await inGuest<number>(page, 'scrollY')).toBeGreaterThan(0)
 
@@ -114,16 +123,14 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
       server.page(`/t13-${n}`, `<!doctype html><title>T13 ${n}</title><p>${n}`)
     )
     for (const u of urls) await agentOpen(page, u)
-    await expect(wbTabs(page)).toHaveCount(5)
+    await expect(wbTabs(page)).toHaveCount(4)
 
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 0; i < 4; i++) {
       await wbTabs(page).nth(i).click()
-      await expect
-        .poll(() => server.count(`/t13-${['a', 'b', 'c', 'd'][i - 1]}`))
-        .toBeGreaterThan(0)
+      await expect.poll(() => server.count(`/t13-${['a', 'b', 'c', 'd'][i]}`)).toBeGreaterThan(0)
     }
 
-    await expect(wbTabs(page)).toHaveCount(5)
+    await expect(wbTabs(page)).toHaveCount(4)
     await expect.poll(() => wbFrozenTabs(page).count()).toBeGreaterThan(0)
     const frozen = wbFrozenTabs(page).first()
     await expect(frozen).toBeVisible()
@@ -132,7 +139,7 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     const label = (await frozen.textContent())?.trim() ?? ''
     await frozen.click()
     await expect(wbActiveTab(page)).toContainText(label.replace(/×$/, '').trim())
-    await expect(wbTabs(page)).toHaveCount(5)
+    await expect(wbTabs(page)).toHaveCount(4)
     await relaunched.close().catch(() => {})
   })
 
@@ -155,8 +162,9 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     await agentOpen(page, pageNamed('a'))
     await wbTabByTitle(page, 'T13b a').click()
     await expect.poll(() => server.count('/t13b-a'), { timeout: 30_000 }).toBeGreaterThan(0)
-    await wbTabs(page).nth(0).click()
-    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+    await newWebTab(page)
+    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(wbTabByTitle(page, 'T13b a')).not.toHaveClass(/\bon\b/)
 
     await startSessionIn(page, 'ws-b')
     for (const n of ['b', 'c']) {
@@ -180,7 +188,7 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     await startSessionIn(page, 'ws-a')
     const url = server.page('/k04', '<!doctype html><title>K04</title><p>find me here')
     await agentOpen(page, url)
-    await wbTabs(page).nth(1).click()
+    await wbTabs(page).nth(0).click()
     await expect.poll(() => server.count('/k04'), { timeout: 30_000 }).toBeGreaterThan(0)
 
     await (await guestByUrl(app, '/k04')).waitForLoadState('load')
@@ -192,7 +200,8 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     await expect(page.locator('.wb-panel .find-bar')).toHaveCount(0)
 
     await sendShortcut(app, 'shortcut:close-tab')
-    await expect(wbTabs(page)).toHaveCount(1)
+    await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
+    await expect(wbTabByTitle(page, 'K04')).toHaveCount(0)
     await expect(page.locator('.modal.lifecycle-modal')).toHaveCount(0)
     await expect(centerTerm(page)).toBeVisible()
   })
@@ -206,15 +215,14 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     for (let i = 1; i <= 8; i++) {
       await agentOpen(page, server.page(`/cap-${i}`, `<!doctype html><title>Cap ${i}</title>`))
     }
-    await expect(wbTabs(page)).toHaveCount(9)
+    await expect(wbTabs(page)).toHaveCount(8)
 
     await agentOpen(page, server.page('/cap-9', '<!doctype html><title>Cap 9</title>'))
 
-    await expect(wbTabs(page)).toHaveCount(9)
-    await expect(page.locator('.wb-tab[title$="/cap-1"]')).toHaveCount(0)
     await expect(page.locator('.wb-tab[title$="/cap-9"]')).toHaveCount(1)
+    await expect(wbTabs(page)).toHaveCount(8)
+    await expect(page.locator('.wb-tab[title$="/cap-1"]')).toHaveCount(0)
     await expect(page.locator('.toast')).toContainText('Cap 1')
-    await expect(wbTabs(page).nth(0)).toHaveClass(/pinned/)
   })
 
   test('WB-T14: a session’s tab set survives its death and comes back, unloaded, on resume', async ({
@@ -226,9 +234,9 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
     const [session] = await waitForCalls(env, 1)
     const url = server.page('/cold', '<!doctype html><title>Cold</title><p>page')
     await agentOpen(page, url)
-    await wbTabs(page).nth(1).click()
+    await wbTabs(page).nth(0).click()
     await expect.poll(() => server.count('/cold'), { timeout: 30_000 }).toBeGreaterThan(0)
-    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(wbTabs(page)).toHaveCount(1)
     const loads = server.count('/cold')
 
     killSession(session.pid, env)
@@ -239,7 +247,11 @@ test.describe('Workbench web guests: no layout change tears one down, the tab ca
 
     await row.click()
     await waitPanelAttached(page)
-    await expect(wbTabs(page)).toHaveCount(2, { timeout: 30_000 })
+    await expect.poll(() => shownCategory(page), { timeout: 30_000 }).toBe('changes')
     expect(server.count('/cold')).toBe(loads)
+
+    await showCategory(page, 'web')
+    await expect(wbTabs(page)).toHaveCount(1, { timeout: 30_000 })
+    await expect(wbTabByTitle(page, 'Cold')).toHaveCount(1)
   })
 })

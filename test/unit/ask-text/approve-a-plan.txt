@@ -11,14 +11,6 @@ Discord card: body:
     2. Fix the links
 Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
-Inbox card: title: “Fix the docs” asks you to approve a plan
-Inbox card: quote:
-    Plan: # Plan
-    1. Read the docs
-    2. Fix the links
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Approve | Reject
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- pressed the Discord card's first button, "Approve" ---
 the card now says: -# ✅ Approve
@@ -57,14 +49,6 @@ Discord card: body:
     2. Fix the links
 Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
-Inbox card: title: “Fix the docs” asks you to approve a plan
-Inbox card: quote:
-    Plan: # Plan
-    1. Read the docs
-    2. Fix the links
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Approve | Reject
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "Approve" ---
 the card now says: -# ✅ Approve
@@ -110,14 +94,6 @@ Discord card: body:
     2. Fix the links
 Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
-Inbox card: title: “Fix the docs” asks you to approve a plan
-Inbox card: quote:
-    Plan: # Plan
-    1. Read the docs
-    2. Fix the links
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Approve | Reject
 this ask's id: the ids it had, in turn: plan:3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:plan.md:1
 --- pressed the Discord card's first button, "Approve" ---
 the card now says: -# ✅ Approve
@@ -158,14 +134,6 @@ Discord card: body:
     2. Fix the links
 Discord card: footnote: -# Reply yes to approve, or say what to change.
 Discord card: buttons: Approve | Reject
-Inbox card: title: “Fix the docs” asks you to approve a plan
-Inbox card: quote:
-    Plan: # Plan
-    1. Read the docs
-    2. Fix the links
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Approve | Reject
 this ask's id: the ids it had, in turn: plan:3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:plan.md:1
 --- pressed the Discord card's first button, "Approve" ---
 the card now says: -# ✅ Approve

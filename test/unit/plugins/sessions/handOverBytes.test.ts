@@ -283,14 +283,23 @@ async function bench(scene: Scene): Promise<Bench> {
       ],
       peerNames: () => async () => null,
       turnedOff: () => null,
-      projectRules: async () => undefined,
-      pickFacts: async () => ({
-        standInForTheStrongestModel: null,
-        listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
+      sessionMethods: () => ({
+        defaultBackend: 'claude',
+        enabled: { claude: true, codex: true, agy: true }
       }),
+      noUsableAccount: () => null,
+      installedBackends: async () => [
+        { id: 'claude', available: true },
+        { id: 'codex', available: true },
+        { id: 'agy', available: true }
+      ],
+      pickFor: async (_backend, named) => ({ ok: true, pick: named, onAccounts: {} }),
       launch: async (options) => {
         const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
         return made.ok ? made.id : null
+      },
+      launchForTheOwner: async () => {
+        throw new Error('no session is started for the owner in this bench')
       },
       handOverLaunch: (backend, handOver, task) => agents[backend].handOverLaunch(handOver, task),
       assist: async () => null,

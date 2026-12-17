@@ -40,7 +40,7 @@ export interface ChannelDeps {
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>
-  endOnTheMachine(sessionKey: string): Promise<boolean>
+  endOnTheMachine(sessionKey: string): Promise<ForceCloseResult>
   closingLoses(sessionId: string, tabId: string): Promise<string[]>
   closeFully(sessionId: string, tabId: string): Promise<void>
   leftovers(): Record<string, LeftoverProcess[]>
@@ -49,6 +49,8 @@ export interface ChannelDeps {
   ports(tabId: string): Promise<ListeningPort[] | null>
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
+  clearAttention(tabId: string): void
+  afterResumeFirstPrompt(tabId: string, prompt: string): void
   lookedAt(tabId: string | null): void
   pagesWaiting(tabIds: string[]): void
   readDefaults(
@@ -90,7 +92,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<ForceCloseResult> => {
     if (typeof id !== 'string' || !id) return { ok: false, ownerToldWhy: false }
     const tabId = backends.aliveTabFor(id)
-    if (!tabId) return { ok: await deps.endOnTheMachine(id), ownerToldWhy: false }
+    if (!tabId) return deps.endOnTheMachine(id)
     const ok = await deps.killTab(tabId)
     return { ok, ownerToldWhy: !ok }
   })
@@ -136,11 +138,17 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     }
     return backends.resumePlan(id)
   })
-  ipc.handle(CHANNELS.resume, (req: SessionResumeRequest) => {
+  ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
-    return backends.resume(req)
+    const res = await backends.resume(req)
+    if (res.ok && typeof req.firstPrompt === 'string' && req.firstPrompt)
+      deps.afterResumeFirstPrompt(res.id, req.firstPrompt)
+    return res
   })
   ipc.handle(CHANNELS.attentionList, () => deps.attention())
+  ipc.on(CHANNELS.clearAttention, (tabId: unknown) => {
+    if (typeof tabId === 'string' && tabId) deps.clearAttention(tabId)
+  })
   ipc.on(CHANNELS.activeTab, (id: string | null) => {
     deps.lookedAt(typeof id === 'string' && id ? id : null)
   })
