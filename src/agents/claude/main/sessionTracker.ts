@@ -1835,7 +1835,8 @@ export class SessionTracker extends EventEmitter<{
     const content = obj.message?.content
     if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
     const ts = Date.parse(obj.timestamp ?? '')
-    const live = t.caughtUp || (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
+    const live =
+      t.caughtUp || (t.remote && t.fresh) || (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
     const toolUseIds: string[] = []
     for (const b of content) {
