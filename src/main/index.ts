@@ -49,10 +49,11 @@ import {
   turnedOffLine,
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
-import { listsModels, ownPickOf, type ListedModel } from '@shared/sessionPicks'
+import { listsModels, ownPickOf } from '@shared/sessionPicks'
 import {
   checkModel,
   withTheEffortItsModelNames,
+  type ListOfAnAccount,
   type ModelCheck,
   type ModelFound
 } from '@shared/modelCheck'
@@ -1901,10 +1902,7 @@ const modelsOfTheAccounts = accountModels({
 
 let koloftInboxCards: InboxSourceHandle | null = null
 
-function tellANewDefaultModel(
-  backend: BackendId,
-  lists: readonly (readonly ListedModel[])[]
-): void {
+function tellANewDefaultModel(backend: BackendId, lists: readonly ListOfAnAccount[]): void {
   try {
     const seen = loadSettings().defaultModelsSeen
     const after = afterTheAccountsModelListsRead(backend, seen[backend], lists)
@@ -1923,8 +1921,8 @@ const A_DEFAULT_MODEL_IS_READ_AGAIN_AFTER_MS = 3_600_000
 const defaultModelReadAt = new Map<BackendId, number>()
 
 async function readTheDefaultModel(backend: BackendId): Promise<void> {
-  const read = (await modelsOfTheAccounts.ofEachAccount(backend, false)).flatMap((l) =>
-    l.listed?.length ? [l.listed] : []
+  const read = (await modelsOfTheAccounts.ofEachAccount(backend, false)).filter(
+    (l) => l.listed?.length
   )
   if (read.length) tellANewDefaultModel(backend, read)
   else defaultModelReadAt.delete(backend)

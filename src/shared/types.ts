@@ -391,7 +391,7 @@ export interface AppSettings {
   sessionDefaults: Record<string, SessionDefaults>
   koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
-  defaultModelsSeen: Partial<Record<BackendId, string[]>>
+  defaultModelsSeen: Partial<Record<BackendId, Record<string, string[]>>>
 }
 
 export type Settings = AppSettings & AgentSettingValues & PluginSettingValues
