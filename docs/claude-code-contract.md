@@ -1414,12 +1414,14 @@ scheduled run, `koloft session new -w` and a name Koloft picked at launch
 `src/main/resumePlan.ts`, which skips such a name for the renamed resume.
 
 **A resumed conversation keeps the model it last ran on.** 2026-11-11, CC 2.1.322,
-`claude -p --output-format json` through Koloft's shim on an account whose own model is
-`claude-fable-5-2` (a fresh `-p` with no `--model` ran on it), `modelUsage` read after
-each run: started `--model sonnet`; `--resume <id>` with no `--model` ran Sonnet again;
+`claude -p --output-format json` through Koloft's shim, where a fresh `-p` with no
+`--model` ran `claude-fable-5-2` (why is not known: re-run on 2026-12-16 with no
+`model` in any settings, 2.1.322 started on `claude-sonnet-5-5`, §31, which says only
+how it starts now),
+`modelUsage` read after each run: started `--model sonnet`; `--resume <id>` with no `--model` ran Sonnet again;
 `--resume <id> --model haiku` ran Haiku, in the same session id; the next bare
 `--resume <id>` ran Haiku again. So a model given on a resume takes effect and stays,
-and leaving `--model` out never goes back to the account's own model. `--effort` on a
+and leaving `--model` out never goes back to the model a fresh launch takes. `--effort` on a
 resume was passed and taken without error; that it is kept the same way is inferred,
 not checked. The TUI's `--resume` was not run. Koloft dependent: the butler
 (`src/plugins/butler/main/butler.ts`) remembers the model and thinking it last carried, and
@@ -7281,23 +7283,92 @@ a git repo's parent folders; rules files with `paths:` frontmatter.
 Koloft dependents: the repo's own `CLAUDE.md` and `test/CLAUDE.md` are symlinks to the
 `AGENTS.md` beside them (`test/unit/devRules.test.ts`, ADR-0053).
 
-## §31 `claude --help` names no command that lists models
+## §31 Which models a sign-in can run, and the one a launch with no `--model` runs
 
-2026-11-25, CC 2.1.332, read from `claude --help` on this Mac: none of its commands
-(`agents`, `attach`, `auth`, `auto-mode`, `doctor`, `gateway`, `import`, `install`, `logs`,
-`mcp`, `plugin`, `purge`, `respawn`, `rm`, `setup-token`, `stop`, `ultrareview`, `update`)
-lists models, and `--model` says "Use an alias for the latest model (e.g. 'fable', 'opus',
-or 'sonnet') or a model's full name." So a launch names a model by its alias and CC picks
-the newest one itself. Not probed: whether an account's models can be read some other way
-(the Messages API's model list, a slash command inside a session). Still so on 2.1.337
-(2026-12-05, `--help` and every listed subcommand's `--help` beside 2.1.336 in a scratch
-`HOME`, darwin-arm64): no flag added or gone; the one new command is `accept-program
-[path]` ("Let Claude Code run a moved or newly installed program, such as git or bwrap"),
-and `mcp`, `mcp get` and `mcp list` add "In a folder you have not trusted, user, plugin,
-and managed stdio servers are not started and show Not checked".
+- **`claude --help` names no command that lists models.** 2026-11-25, CC 2.1.332, read
+  from `claude --help` on this Mac: none of its commands (`agents`, `attach`, `auth`,
+  `auto-mode`, `doctor`, `gateway`, `import`, `install`, `logs`, `mcp`, `plugin`, `purge`,
+  `respawn`, `rm`, `setup-token`, `stop`, `ultrareview`, `update`) lists models, and
+  `--model` says "Use an alias for the latest model (e.g. 'fable', 'opus', or 'sonnet') or
+  a model's full name." So a launch names a model by its alias and CC picks the newest one
+  itself. Still so on 2.1.337 (2026-12-05, `--help` and every listed subcommand's `--help`
+  beside 2.1.336 in a scratch `HOME`, darwin-arm64): no flag added or gone; the one new
+  command is `accept-program [path]` ("Let Claude Code run a moved or newly installed
+  program, such as git or bwrap"), and `mcp`, `mcp get` and `mcp list` add "In a folder
+  you have not trusted, user, plugin, and managed stdio servers are not started and show
+  Not checked".
 
-Koloft dependents: Claude Code's manifest answers no to
-`listsTheModelsAnAccountCanRun`, and its catalog reads no model list.
+How the rest was established: 2026-12-16, CC 2.1.348 darwin-arm64, with 2.1.341 and
+2.1.322 where named. A stand-in `claude` sat on `PATH` right behind Koloft's shim, so the
+shim handed it the sign-in it injects for a subscription account (`CLAUDE_CODE_OAUTH_TOKEN`,
+never printed or saved); the stand-in made the HTTP calls below and then ran the real
+binary with the same arguments. Model and effort came from `SessionStart` and `Stop` hook
+payloads (§1), the screen from a pty rendered with pyte. One account answered throughout
+(the shim keeps a tab's pick; inferred from that, not checked per launch), and Koloft
+warned at one launch that it had no Fable allowance left. A second account was not reached.
+
+- **`GET /api/model_selector/cc` with that sign-in returns the account's model list.** With
+  `Authorization: Bearer <token>`, `anthropic-version: 2023-06-01` and `anthropic-beta:
+  oauth-2025-04-20` (the account probe's headers, §7), `https://api.anthropic.com/api/model_selector/cc`
+  answered 200 with `model_selector_config`, `model_selector_state` (each a one-item
+  array), `organization_uuid` and `resolution: "token_org"` — the organization found from
+  the token alone. The config's `models` held 13 rows, in this order: `claude-opus-5-5`,
+  `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1`,
+  `claude-haiku-4-5-20251001`, `claude-sonnet-5`, `claude-opus-5`, `claude-fable-5`,
+  `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`, `claude-sonnet-4-6`. Each row
+  has `id`, `name`, `short_name`, `description`, `section`, `thinking`, `quick_select` and
+  `runtime` (`family`, `effort_levels`, `default_effort`, …); `effort_levels` is
+  `low`…`max` on most, `low`, `medium`, `high`, `max` on `claude-opus-4-6` and
+  `claude-sonnet-4-6`, and none on `claude-haiku-4-5-20251001`. The config also has
+  `provider_alias_targets` (`opus` → `claude-opus-5-5`, `fable` → `claude-fable-5-2`, …).
+  The state was `model: "claude-opus-5-5"`, `selection_source: "global_default"`,
+  `thinking: {type: "effort", effort: "medium"}`. `/api/model_selector/` and
+  `/api/model_selector/?surface=cc` answered 404.
+- **`GET /v1/models` with the same sign-in lists 14 models.** `?limit=100`, the same
+  headers: 200, `has_more: false`: `claude-fable-5-2`, `claude-haiku-5-5`,
+  `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-1`, `claude-opus-5`,
+  `claude-sonnet-5`, `claude-fable-5`, `claude-opus-4-8`, `claude-opus-4-7`,
+  `claude-sonnet-4-6`, `claude-opus-4-6`, `claude-opus-4-5-20251101`,
+  `claude-haiku-4-5-20251001`. Each row carries `id`, `display_name`, `line` (`fable`,
+  `opus`, `sonnet`, `haiku`), `max_input_tokens`, `max_tokens`, `lifecycle`, and
+  `capabilities.effort` with `supported` per level (all five true on the four newest).
+  Thirteen calls gave the identical list. It holds a model the selector list leaves out
+  (`claude-opus-4-5-20251101`), so it looks like the API's general list rather than the
+  account's (inferred, not checked).
+- **The same sign-in cannot read its profile.** `GET /api/oauth/profile` answered 403
+  `oauth_scope_insufficient` ("OAuth token does not meet scope requirement
+  any_of(user:profile, user:office)"): the injected sign-in is inference-only, so the plan
+  (Pro, Max, Team) is not readable through it.
+- **CC caches the selector list per sign-in** in `<config
+  dir>/cache/model-catalog/tok-<12 hex>-cc.json`, the 12 hex being the start of the
+  SHA-256 of the sign-in token (it matched on every launch; SHA-1 and MD5 did not), with
+  the same `models`, `provider_alias_targets` and state under `catalog`, and a `staleAt`
+  about an hour after `fetchedAt`. Four such files (four sign-ins) on the dev Mac held the
+  same 13 ids and the same state. A launch on a fresh `CLAUDE_CONFIG_DIR` wrote none,
+  twice in a row, with or without an `oauthAccount` copied into its `.claude.json`; what
+  makes CC fetch it was not found.
+- **A launch with no `--model` and no `model` in any settings file runs Sonnet 5.5 at
+  medium effort**, not the selector state's `claude-opus-5-5`. Interactive in a pty on a
+  fresh scratch `CLAUDE_CONFIG_DIR` (a cold and a warm launch), the same with a Max
+  account's `oauthAccount` copied in, and on the real config dir with `--setting-sources
+  project,local` (which leaves out the user `settings.json` and its `model`): every
+  `SessionStart` said `claude-sonnet-5-5` and every `Stop` `"effort":{"level":"medium"}`.
+  The banner read `Sonnet 5.5 · Claude API`, and `/model` showed `1. Default (recommended)
+  ✔ Sonnet 5.5`, then Sonnet, Fable, Opus and Haiku, over `◐ Medium effort (default)`.
+  `claude -p --output-format json` with no `--model` ran only `claude-sonnet-5-5`
+  (`modelUsage`) on 2.1.348 and on 2.1.341. 2.1.322 from `npm pack`, interactive on a
+  fresh config dir, also started on `claude-sonnet-5-5` (`SessionStart`, the banner, the
+  same `/model` menu), so today the start does not depend on the build; whether it was
+  the same a month earlier is not known (§3 recorded a Fable start then). That CC takes the
+  account for an API one because the injected token cannot read the plan is inferred from
+  the banner, not checked. Whether `/model` asks a server for its rows was not probed with
+  a stand-in API.
+
+Koloft dependents: Claude Code's manifest still answers no to
+`listsTheModelsAnAccountCanRun`, and its catalog reads no model list, until issue #3645
+reads the list per account. `pickEveryAccountRunsBelowItsCostlierOwnDefault` (Opus · High
+for an upgrading user) assumed CC's own start was the dearer Fable; issue #3646 asks
+whether it stays.
 
 ## §32 A stdio MCP server lives on through `/clear` and `/new`
 
