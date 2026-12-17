@@ -35,6 +35,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const PNG_HEIGHT_AT = 20
 const PLAN_PAGE_HEIGHT_PX = 2000
 const PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS = 12_000
+const A_HELD_CARD_IS_CHECKED_AGAIN_QUICKLY_IN_TESTS_MS = 500
 
 const isPng = (data: Buffer): boolean =>
   data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
@@ -59,6 +60,7 @@ async function connected(
   env: E2EEnv,
   fake: FakeDiscord
 ): Promise<{ app: ElectronApplication; page: Page }> {
+  env.launchEnv.KOLOFT_HELD_ASKS_CHECK_MS = String(A_HELD_CARD_IS_CHECKED_AGAIN_QUICKLY_IN_TESTS_MS)
   const app = await launchApp(env)
   const page = await app.firstWindow()
   await waitBooted(page)

@@ -115,10 +115,17 @@ async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
 
 const KEYS_READ_APART_MS = 300
 
-async function toldTwiceAndNotAgain(told: () => number, notedCount: () => number): Promise<void> {
+const LONG_ENOUGH_FOR_TWO_MORE_NUDGES_AFTER_IT_IS_LEFT_ALONE_MS = 2 * LEFT_ALONE_FOR_MS + 1_000
+
+async function toldTwiceAndNotAgain(
+  told: () => number,
+  notedCount: () => number,
+  notedLeftAlone: () => boolean
+): Promise<void> {
   await expect.poll(notedCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
   expect(told()).toBeGreaterThan(0)
-  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
+  await expect.poll(notedLeftAlone, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(true)
+  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_TWO_MORE_NUDGES_AFTER_IT_IS_LEFT_ALONE_MS))
   expect(notedCount()).toBe(2)
 }
 
@@ -312,7 +319,8 @@ test.describe(() => {
         await doesATurnThatEndsAsUsual(page, tabId)
         await toldTwiceAndNotAgain(
           () => timesToldToAsk(backend, env.home),
-          () => timesNoted(env, sessionId, 'told to ask the owner')
+          () => timesNoted(env, sessionId, 'told to ask the owner'),
+          () => notedOf(env, sessionId)('not told: it-answered-a-nudge-without-asking')
         )
       } finally {
         await quitAndClose(app)
@@ -601,7 +609,8 @@ test.describe(() => {
         await doesATurnThatEndsAsUsual(page, tabId)
         await toldTwiceAndNotAgain(
           () => timesToldToAsk(backend, machineHome(env)),
-          () => timesNoted(env, sessionId, 'told to ask the owner')
+          () => timesNoted(env, sessionId, 'told to ask the owner'),
+          () => notedOf(env, sessionId)('not told: it-answered-a-nudge-without-asking')
         )
       } finally {
         await quitAndClose(app)
@@ -760,7 +769,8 @@ test.describe(() => {
         await doesATurnThatEndsAsUsual(page, helperTab)
         await toldTwiceAndNotAgain(
           () => timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId }),
-          () => timesNoted(env, helperSessionId, 'told to report to its starter')
+          () => timesNoted(env, helperSessionId, 'told to report to its starter'),
+          () => notedOf(env, helperSessionId)('not told: it-answered-a-nudge-without-reporting')
         )
         await expect(starterRow).toHaveClass(/\bactive\b/)
         const noted = notedOf(env, helperSessionId)
@@ -1402,7 +1412,8 @@ test.describe(() => {
         await row.click()
         await toldTwiceAndNotAgain(
           () => timesToldToAsk(kind.backend, home),
-          () => timesNoted(env, sessionId, 'told to ask the owner')
+          () => timesNoted(env, sessionId, 'told to ask the owner'),
+          () => notedOf(env, sessionId)('not told: it-answered-a-nudge-without-asking')
         )
         expect(timesNoted(env, sessionId, 'woke without having asked')).toBe(1)
       } finally {
