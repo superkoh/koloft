@@ -173,6 +173,13 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi`
 
+// CODEX§16
+export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `[ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
+${REMOTE_ENV_LINES}
+${CODEX_FIRST_ON_PATH}
+command -v codex >/dev/null 2>&1 && exit 0
+${ENSURE_CODEX_SH}`
+
 // CODEX§16 PLATFORM§33
 const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = `login_path=$(bash -lc 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
 [ -n "$login_path" ] && PATH="$PATH:$login_path"`
