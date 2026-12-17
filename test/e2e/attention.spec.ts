@@ -44,7 +44,6 @@ import {
   waitForCalls,
   waitRemoteFakeClaudeStartupTurnsEnded,
   wsGroup,
-  picksFor,
   wsRows
 } from './helpers/p1'
 
@@ -552,7 +551,7 @@ test.describe('attention markers come from real session-status transitions (shim
             await koloftInSession(
               page,
               parentTab,
-              `session new ${picksFor(helperBackend)} --backend ${helperBackend} -- help me`
+              `session new --backend ${helperBackend} -- help me`
             )
           ).toBe('0')
           if (helperBindsLate) {

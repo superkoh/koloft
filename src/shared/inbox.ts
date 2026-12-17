@@ -1,4 +1,5 @@
 import type { SettingsPaneId } from './settingsPanes'
+import { cleanModelSetting, type ModelSetting } from './pickAgain'
 
 export const INBOX_STATES = ['needs-you', 'closed'] as const
 export type InboxState = (typeof INBOX_STATES)[number]
@@ -82,6 +83,7 @@ export type InboxLinkTo =
   | { type: 'session'; session: string }
   | { type: 'browser'; url: string }
   | { type: 'settings'; pane: SettingsPaneId }
+  | { type: 'model-setting'; setting: ModelSetting }
 
 export interface InboxLink {
   label: string
@@ -357,6 +359,10 @@ function checkLinks(rawLinks: unknown, warn: string[]): InboxLink[] {
     } else if (isPlainRecord(to) && to.type === 'settings') {
       if (typeof to.pane !== 'string' || !to.pane) fail('a settings link needs a pane id')
       cleanTo = { type: 'settings', pane: to.pane }
+    } else if (isPlainRecord(to) && to.type === 'model-setting') {
+      const setting = cleanModelSetting(to.setting)
+      if (!setting) fail('a model-setting link needs the setting it opens')
+      cleanTo = { type: 'model-setting', setting }
     } else {
       fail(
         `link type ${String((to as { type?: unknown } | undefined)?.type)} is not one the Inbox knows`
