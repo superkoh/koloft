@@ -35,6 +35,7 @@ const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
 const LEASE_FILE = 'copy'
+const STOPPED_FILE = 'stopped'
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
@@ -307,6 +308,47 @@ function leasedCopies() {
   return liveRuns().map((run) => run.copy)
 }
 
+export function runsLeftBehind({ processes, liveRunIds }) {
+  const workersOf = new Map()
+  for (const line of processes.split('\n')) {
+    const runId = line.match(/runs\/(\d+-[0-9a-f]+)\//)?.[1]
+    if (!runId || liveRunIds.includes(runId)) continue
+    const workers = Number(line.match(/--workers=(\d+)/)?.[1] ?? 0)
+    workersOf.set(runId, Math.max(workersOf.get(runId) ?? 0, workers))
+  }
+  return [...workersOf].map(([runId, workers]) => ({
+    runId,
+    workers: workers || TESTS_AT_ONCE_OF_A_RUN_WHOSE_ENTRY_KEEPS_NO_COUNT,
+    leftBehind: true
+  }))
+}
+
+function stopRunsLeftBehind(ip, live) {
+  const r = ssh(ip, KIT, 'ps -axww -o command=', { maxBuffer: PROCESS_LIST_MAX_BYTES })
+  if (r.status !== 0) return []
+  const leftBehind = runsLeftBehind({
+    processes: r.stdout,
+    liveRunIds: live.map((run) => run.runId)
+  })
+  const runs = path.join(SHARED, 'runs')
+  const stillGoing = new Set(leftBehind.map((run) => run.runId))
+  for (const runId of fs.existsSync(runs) ? fs.readdirSync(runs) : []) {
+    if (!stillGoing.has(runId) && !live.some((run) => run.runId === runId))
+      fs.rmSync(path.join(runs, runId), { recursive: true, force: true })
+  }
+  for (const { runId } of leftBehind) {
+    const stopped = path.join(runs, runId, STOPPED_FILE)
+    if (fs.existsSync(stopped)) continue
+    fs.mkdirSync(path.dirname(stopped), { recursive: true })
+    fs.writeFileSync(stopped, '')
+    ssh(ip, KIT, `pkill -INT -f ${quote(`run[s]/${runId}/`)}`)
+    console.log(
+      `e2e: stopped the tests run ${runId} left in ${VM_NAME} after its run on this Mac ended`
+    )
+  }
+  return leftBehind
+}
+
 export function testsAtOnce({ cpus, memoryMb }) {
   return Math.max(
     1,
@@ -329,7 +371,7 @@ export function shareOfTheVm({ oneRun, allRuns, asked, tests, taken, someoneWait
   const wanted = asked ?? Math.max(1, Math.min(oneRun, tests))
   if (taken === 0) return wanted
   const free = allRuns - taken
-  if (asked !== null) return free >= asked ? asked : 0
+  if (asked !== null && asked < allRuns) return free >= asked ? asked : 0
   const least = Math.min(wanted, Math.ceil(oneRun * SHARE_OF_ONE_RUN_WORTH_STARTING_WITH))
   return free >= least ? Math.min(wanted, free) : 0
 }
@@ -362,8 +404,10 @@ function sizeOfVm(ip) {
 
 const othersIn = (runs) =>
   runs
-    .map(
-      (run) => `pid ${run.pid} in ${run.copy}: ${run.waitingSince ? 'waiting' : testsHeldBy(run)}`
+    .map((run) =>
+      run.leftBehind
+        ? `run ${run.runId} left behind, stopping: ${run.workers}`
+        : `pid ${run.pid} in ${run.copy}: ${run.waitingSince ? 'waiting' : testsHeldBy(run)}`
     )
     .join(', ')
 
@@ -380,7 +424,8 @@ async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, te
   let waitingSince = null
   for (;;) {
     const { workers, others, taken, startsWaiting } = await withCopiesLock(stop, () => {
-      const others = liveRuns().filter(
+      const live = liveRuns()
+      const others = [...live, ...stopRunsLeftBehind(ip, live)].filter(
         (run) => run.runId !== runId && (testsHeldBy(run) > 0 || run.waitingSince)
       )
       const taken = others.reduce((sum, run) => sum + testsHeldBy(run), 0)
@@ -397,7 +442,7 @@ async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, te
     const theirs = `other runs in it hold ${taken} (${othersIn(others)})`
     if (workers > 0) {
       console.log(
-        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${asked !== null ? ', as --workers asks' : ''}${others.length > 0 ? `; ${theirs}` : ''}`
+        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${asked === null ? '' : workers === asked ? ', as --workers asks' : `, not the ${asked} --workers asks, which never fit beside other runs`}${others.length > 0 ? `; ${theirs}` : ''}`
       )
       return workers
     }
