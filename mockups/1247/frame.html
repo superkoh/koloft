@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>First session, permission asks</title>
+    <link rel="stylesheet" href="app.css" />
+    <style>
+      @font-face {
+        font-family: 'JetBrainsMono Nerd Font';
+        src: url('fonts/JetBrainsMonoNerdFont-Regular.woff2') format('woff2');
+      }
+      html,
+      body,
+      #root {
+        width: 1440px;
+        height: 900px;
+        margin: 0;
+        overflow: hidden;
+      }
+      .fake-tui {
+        margin: 0;
+        padding: 14px 18px;
+        font:
+          13px/1.45 'JetBrainsMono Nerd Font',
+          monospace;
+        color: var(--fg-dim);
+        white-space: pre;
+      }
+      .fake-tui b {
+        color: var(--fg);
+        font-weight: 400;
+      }
+      .fake-tui .warn {
+        color: var(--red);
+      }
+      .first-line {
+        max-width: 560px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      const PATH = {
+        folderOpen:
+          'M2.8 2.6C1 3.6,1 3.5,1 12.3C1 20.8,1 20.6,2.3 21.4L3 21.8 10.3 21.8C18.4 21.8,18.4 21.8,19.1 20.8C19.6 20.1,22.9 11.3,22.9 10.6C22.9 9.5,21.9 8.6,20.8 8.6C20.2 8.6,20.2 8.6,20.1 7.8C20 7.2,19.8 6.7,19.5 6.3C18.8 5.3,18.4 5.2,15.3 5.2C13.7 5.2,12.3 5.2,12.2 5.1C12.1 5,11.7 4.5,11.3 4C10.2 2.5,9.9 2.4,6.3 2.4C3.9 2.4,3.2 2.4,2.8 2.6M3.6 4.6L3.2 4.7 3.2 9.9C3.2 12.8,3.2 15.1,3.3 15C3.3 15,3.8 13.9,4.4 12.5C5.1 11.2,5.8 9.9,6 9.6C6.9 8.6,7.1 8.6,12.8 8.6C18 8.6,18.1 8.6,18.1 8.3C18.1 7.3,18 7.3,15.1 7.3C11.4 7.3,11 7.1,9.5 5L9.2 4.5 6.6 4.4C5.1 4.4,3.8 4.5,3.6 4.6M7.6 10.9C7.4 11,6.4 13,5.3 15.4L3.4 19.7 10.4 19.7C15.8 19.8,17.4 19.7,17.5 19.6C17.7 19.3,20.8 11.3,20.8 10.9C20.8 10.6,8 10.5,7.6 10.9'
+      }
+      const ico = (name, size) =>
+        `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="${PATH[name]}"></path></svg>`
+
+      const AGENTS = {
+        claude: {
+          label: 'Claude Code',
+          asks: 'Claude Code asks only about risky steps (its auto mode). Press Shift+Tab in a session to be asked every step.',
+          askInstead: 'Ask about risky steps instead'
+        },
+        codex: {
+          label: 'Codex',
+          asks: 'Codex asks only about some steps, like one that leaves its sandbox.',
+          askInstead: 'Ask about some steps instead'
+        },
+        agy: {
+          label: 'Antigravity',
+          asks: 'Sessions ask you before each step.',
+          askInstead: 'Ask me first instead'
+        }
+      }
+
+      const q = new URLSearchParams(location.search)
+      const v = q.get('v') || 'today'
+      const agent = AGENTS[q.get('a') || 'claude']
+      const running = v === 'b'
+
+      const row = (title, sub, cls) => `
+        <div class="ws-tab ${cls}">
+          <div class="ws-tab-main"><span class="ws-tab-title"><i>${title}</i></span></div>
+          <div class="ws-tab-sub"><span>${sub}</span></div>
+        </div>`
+
+      const sidebar = `
+        <div class="side" style="width: 280px">
+          <div class="titlebar"></div>
+          <div class="dock-left">
+            <div class="island flat isl-sessions">
+              <div class="ws-list">
+                <div class="ws">
+                  <div class="ws-head${running ? '' : ' active'}">
+                    <span class="fico">${ico('folderOpen', 15)}</span>
+                    <span class="ws-name"><i>my-app</i></span>
+                  </div>
+                  <div class="ws-tabs">
+                    ${running ? row('Fix the login form', `${agent.label} · main`, 'st-working active') : ''}
+                    ${row('Add a dark theme', 'main · 2 days ago', 'cold')}
+                    ${row('Explain the build', 'main · last week', 'cold')}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`
+
+      const firstLine =
+        v === 'c'
+          ? `<div class="quiet first-line">Sessions run each step without stopping to ask. <button class="ob-link">${agent.askInstead}</button></div>`
+          : ''
+
+      const empty = `
+        <div class="w-empty">
+          <div class="big">my-app</div>
+          <div class="quiet">No running session</div>
+          <button class="btn-primary" data-default="true">＋ New ${agent.label} session</button>
+          ${firstLine}
+          <button class="mini">New worktree session…</button>
+          <div class="recent-list">
+            <div class="recent-hd">Recent</div>
+            <div class="recent-row"><div class="ws-tab-main"><span class="ws-tab-title">Add a dark theme</span></div><div class="ws-tab-sub"><span>main</span></div></div>
+            <div class="recent-row"><div class="ws-tab-main"><span class="ws-tab-title">Explain the build</span></div><div class="ws-tab-sub"><span>main</span></div></div>
+          </div>
+        </div>`
+
+      const session = `
+        <div class="term-wrap" style="display: block">
+          <pre class="fake-tui"><b>${agent.label}</b>  ~/my-app
+
+<span class="warn">bypass permissions on</span>
+
+&gt; Fix the login form so Enter submits it
+
+  ● Reading src/LoginForm.tsx
+  ● Editing src/LoginForm.tsx
+  ● Running npm test</pre>
+        </div>`
+
+      const bar = running
+        ? `<div class="wb-bar">
+            <span class="wb-title"><span class="nm">This session runs each step without stopping to ask.</span></span>
+            <button class="mini">${agent.askInstead}</button>
+            <button class="mini">OK</button>
+          </div>`
+        : ''
+
+      const dialog =
+        v === 'a'
+          ? `<div class="modal-backdrop">
+              <div class="modal assist-modal" role="dialog" aria-label="Before your first session">
+                <div class="modal-header">Before your first session</div>
+                <div class="modal-body">
+                  <div class="assist-setup">
+                    <div class="quiet">Koloft starts sessions without asking you before each file change or command. Is that OK?</div>
+                    <div class="ob-choices">
+                      <button class="choice"><span class="choice-t">Yes, don’t ask</span><span class="choice-d">Koloft remembers your answer. Your own agent settings stay as they are.</span></button>
+                      <button class="choice"><span class="choice-t">No, ask me first</span><span class="choice-d">${agent.asks} Change it later in Settings ▸ Accounts.</span></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>`
+          : ''
+
+      document.getElementById('root').innerHTML = `
+        <div class="app">
+          ${sidebar}
+          <div class="center">
+            <div class="center-row">
+              <div class="term-col">
+                <div class="center-top"></div>
+                <div class="island flat term-island">
+                  ${bar}
+                  <div class="terminals">${running ? session : empty}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          ${dialog}
+        </div>`
+    </script>
+  </body>
+</html>

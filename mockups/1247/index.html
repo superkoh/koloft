@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>First session and skipped permission asks</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f6f3ee;
+        --muted: #a7a29b;
+        --line: rgba(255, 255, 255, 0.12);
+        --pick: #ec9670;
+      }
+      body {
+        margin: 0;
+        padding: 28px 24px 60px;
+        background: #121214;
+        color: var(--ink);
+        font:
+          15px/1.55 -apple-system,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 6px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 38px 0 6px;
+      }
+      p,
+      li {
+        color: var(--muted);
+        max-width: 980px;
+      }
+      b,
+      code {
+        color: var(--ink);
+      }
+      code {
+        font:
+          13px 'SF Mono',
+          Menlo,
+          monospace;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px;
+        margin-top: 14px;
+      }
+      .opt {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px;
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .opt.rec {
+        border-color: var(--pick);
+      }
+      .opt h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .opt h3 small {
+        color: var(--pick);
+        font-weight: 500;
+        margin-left: 6px;
+      }
+      .shot {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 1440 / 900;
+        overflow: hidden;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+      }
+      .shot iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 1440px;
+        height: 900px;
+        border: 0;
+        transform-origin: 0 0;
+      }
+      .shot .open {
+        position: absolute;
+        inset: 0;
+      }
+      .opt ul {
+        margin: 10px 0 0;
+        padding-left: 18px;
+        font-size: 13.5px;
+      }
+      .flow {
+        font:
+          13px/1.5 'SF Mono',
+          Menlo,
+          monospace;
+        color: var(--muted);
+        white-space: pre;
+        overflow-x: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px 14px;
+        max-width: 980px;
+      }
+      table {
+        border-collapse: collapse;
+        margin-top: 10px;
+        font-size: 14px;
+        max-width: 1100px;
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 6px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      td {
+        color: var(--muted);
+      }
+      @media (max-width: 1100px) {
+        .row {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Tell someone who skipped the welcome that sessions skip permission asks</h1>
+    <p>
+      Issue #1247. <b>Skip permission prompts</b> (Settings ▸ Accounts) is on by default. A new
+      person who presses <b>Skip setup</b> or Esc on the welcome never sees a word about it: the
+      only place that says it is the last welcome screen ("Sessions run each step without stopping
+      to ask."), which they skipped. Their first session then edits files and runs commands without
+      asking.
+    </p>
+    <p>
+      Koloft already keeps a yes-or-no for this: "has this person said yes to skipping?". Starting
+      a session from the last welcome screen, the Assist setup in the butler row, and turning the
+      switch on in Settings all set it to yes. Skip setup leaves it at no. Each option below shows
+      the question only while the switch is on and that answer is still no, so it shows at most
+      once per person and needs no new setting.
+    </p>
+    <p>
+      Each frame is the window drawn with the app's own compiled CSS, in a 1440 × 900 window. Click
+      a frame to open it full size.
+    </p>
+
+    <h2>Where the person learns it</h2>
+    <div class="row">
+      <div class="opt rec">
+        <h3>A · Ask once, before the first session starts <small>recommended</small></h3>
+        <div class="shot"><iframe src="frame.html?v=a" title="A"></iframe></div>
+        <ul>
+          <li>
+            The person starts or resumes a session from anywhere in the window: the <b>New
+            session</b> button, ⌘N, ⌘P, a sidebar row, the Recent list. Before it launches, this
+            small question opens. It is the question the Assist setup asks today, word for word.
+          </li>
+          <li>
+            Either button saves the answer and starts the session at once, already the way they
+            picked. <b>No, ask me first</b> turns the switch off, so this very session asks too.
+          </li>
+          <li>
+            The "No" card says, in each agent's own words, what asking means for the agent being
+            started (frames below).
+          </li>
+          <li>
+            Esc or a click outside: no session starts and nothing is saved; the next start asks
+            again.
+          </li>
+          <li>
+            Cost: one extra click, once, on the very first session. The session waits for it.
+          </li>
+        </ul>
+      </div>
+      <div class="opt">
+        <h3>B · A bar on top of the first session, after it starts</h3>
+        <div class="shot"><iframe src="frame.html?v=b" title="B"></iframe></div>
+        <ul>
+          <li>
+            The first session starts at once; a one-line bar above it says so, with the agent's own
+            "ask instead" words and <b>OK</b>.
+          </li>
+          <li>Nothing waits for the person; the bar stays until they press one of the two.</li>
+          <li>
+            Cost: the session already runs steps without asking before the person reads the bar.
+            Pressing "ask instead" can only reach the next session; this one would need a restart
+            to change.
+          </li>
+        </ul>
+      </div>
+      <div class="opt">
+        <h3>C · A line on the empty workspace page</h3>
+        <div class="shot"><iframe src="frame.html?v=c" title="C"></iframe></div>
+        <ul>
+          <li>
+            Under <b>New session</b> on the page a workspace shows when no session is open, the
+            same line and link as the last welcome screen. It goes once answered.
+          </li>
+          <li>Nothing pops up; nothing waits.</li>
+          <li>
+            Cost: only people who start from that page see it. Someone who clicks a session row in
+            the sidebar (a session they began in their terminal), or uses ⌘N or ⌘P, never passes
+            it.
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Option A, per agent</h2>
+    <p>
+      Only the "No" card changes: it reuses the line each agent already shows on the last welcome
+      screen when asking is on.
+    </p>
+    <div class="row">
+      <div class="opt">
+        <h3>Claude Code</h3>
+        <div class="shot"><iframe src="frame.html?v=a&amp;a=claude" title="A, Claude Code"></iframe></div>
+      </div>
+      <div class="opt">
+        <h3>Codex</h3>
+        <div class="shot"><iframe src="frame.html?v=a&amp;a=codex" title="A, Codex"></iframe></div>
+      </div>
+      <div class="opt">
+        <h3>Antigravity</h3>
+        <div class="shot"><iframe src="frame.html?v=a&amp;a=agy" title="A, Antigravity"></iframe></div>
+      </div>
+    </div>
+
+    <h2>Option A, step by step</h2>
+    <div class="flow">person starts or resumes a session from the window
+        │
+        ├─ switch off, or already answered yes ──► session starts, as today
+        │
+        └─ switch on and never answered
+                 │
+                 ▼
+          "Before your first session"
+                 │
+       ┌─────────┼──────────────────┐
+       ▼         ▼                  ▼
+   Yes, don't   No, ask me first   Esc / click outside
+   ask          (switch goes off)  (nothing saved,
+       │         │                  no session)
+       ▼         ▼
+   session starts, the way picked; never asked again</div>
+    <p>
+      Not asked: tabs Koloft reopens by itself when it starts, and sessions started without the
+      person at the window (by another session with <code>koloft session new</code>, by a scheduled
+      task, or from Discord). The setting applies to those as it does today.
+    </p>
+
+    <h2>People who already use Koloft, after the update</h2>
+    <ul>
+      <li>
+        Anyone who answered before (said yes in the Assist setup, started from the last welcome
+        screen, turned the switch on in Settings) or who turned the switch off: nothing changes,
+        never asked.
+      </li>
+      <li>
+        Anyone with the switch on who never answered: asked once, at the next session they start
+        themselves. That is mostly people who skipped the welcome, plus people from before the
+        answer was kept who never set up Assist. Their open tabs come back as before; the question
+        waits for a session they start.
+      </li>
+      <li>
+        The alternative is to count everyone who used Koloft before this update as having answered,
+        so only new installs are asked. Cost: someone who skipped the welcome last week is never
+        told.
+      </li>
+      <li>
+        Side effect, whichever option: the butler row's Assist setup also stops asking once the
+        person answered here, because it is the same answer.
+      </li>
+    </ul>
+
+    <h2>Each kind of session tab</h2>
+    <p>
+      The question is about one app-wide switch and opens in the window before any launch, so it
+      looks the same for every kind of tab. What differs is whether the answer already reaches the
+      session being started.
+    </p>
+    <table>
+      <tr>
+        <th>Agent</th>
+        <th>This Mac</th>
+        <th>Over SSH</th>
+      </tr>
+      <tr>
+        <td><b>Claude Code</b></td>
+        <td>
+          Same question. The switch is read when the session launches, new or resumed, so the
+          answer reaches this session. "Asking" means its auto mode: it asks only about risky
+          steps.
+        </td>
+        <td>Same. The remote launch reads the switch the same way.</td>
+      </tr>
+      <tr>
+        <td><b>Codex</b></td>
+        <td>
+          Same question. A new session gets the answer at once. A resumed Codex session does not
+          take Koloft's switch at all today (it keeps its own setting), so for a resume the answer
+          reaches the next new Codex session.
+        </td>
+        <td>Same as this Mac.</td>
+      </tr>
+      <tr>
+        <td><b>Antigravity</b></td>
+        <td>
+          Same question. The switch is read when the session launches, new or resumed, so the
+          answer reaches this session.
+        </td>
+        <td>Same.</td>
+      </tr>
+    </table>
+
+    <h2>Not changed</h2>
+    <ul>
+      <li>The welcome itself, its last screen's line and link, and Skip setup.</li>
+      <li>The switch in Settings ▸ Accounts and its words.</li>
+      <li>Permission flags a person passes themselves still win, as today.</li>
+    </ul>
+
+    <script>
+      const fit = () => {
+        for (const f of document.querySelectorAll('.shot iframe'))
+          f.style.transform = `scale(${f.parentElement.clientWidth / 1440})`
+      }
+      for (const f of document.querySelectorAll('.shot iframe')) {
+        const a = document.createElement('a')
+        a.href = f.getAttribute('src')
+        a.target = '_blank'
+        a.className = 'open'
+        a.setAttribute('aria-label', 'Open ' + f.title + ' full size')
+        f.parentElement.append(a)
+      }
+      addEventListener('resize', fit)
+      fit()
+    </script>
+  </body>
+</html>
