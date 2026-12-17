@@ -1296,6 +1296,69 @@ test('guided login: a setup-token that exits without a token reports it at once,
   }
 })
 
+const ONLY_IN_A_TERMINAL_NOT_IN_KOLOFTS_PIPED_LOGIN_SHELL_PROBE = '[ -t 0 ]'
+
+test('guided login: a hidden shell whose rc file fails and exits before setup-token starts says the shell ended first and shows the rc file’s line, not the prompt or the lines Koloft typed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  fs.appendFileSync(
+    path.join(env.home, '.zshrc'),
+    `\nif ${ONLY_IN_A_TERMINAL_NOT_IN_KOLOFTS_PIPED_LOGIN_SHELL_PROBE}; then echo 'zshrc: something broke'; exit 1; fi\n`
+  )
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    await expect(page.locator('.acct-login-state.bad .acct-login-tail')).toHaveText(
+      ['The shell ended before setup-token started', 'zshrc: something broke'].join('\n'),
+      { timeout: 30_000 }
+    )
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+test('guided login: a hidden shell whose rc file hangs says at the time limit that the shell hung before setup-token started and shows the rc file’s line, not the lines Koloft typed', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const TIMEOUT_WELL_PAST_KOLOFT_TYPING_INTO_A_SILENT_SHELL_MS = 15_000
+  env.launchEnv.KOLOFT_LOGIN_TIMEOUT_MS = String(
+    TIMEOUT_WELL_PAST_KOLOFT_TYPING_INTO_A_SILENT_SHELL_MS
+  )
+  fs.appendFileSync(
+    path.join(env.home, '.zshrc'),
+    `\nif ${ONLY_IN_A_TERMINAL_NOT_IN_KOLOFTS_PIPED_LOGIN_SHELL_PROBE}; then echo 'zshrc: loading plugins'; exec sleep 3600; fi\n`
+  )
+  fs.writeFileSync(env.keychainFile, JSON.stringify({}))
+  seedNoClaudeAccountButStillSetUp(env)
+
+  const { app, page } = await launchConfigured(env)
+  try {
+    await openSettings(page)
+    await claudeAccounts(page).locator('.acct-foot button', { hasText: 'Sign in' }).click()
+    await page.locator('.acct-add input[type="text"]').fill('bravo')
+    await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
+
+    await expect(page.locator('.acct-login-state.bad .acct-login-tail')).toHaveText(
+      [
+        'Sign-in timed out: the shell hung before setup-token started',
+        'zshrc: loading plugins'
+      ].join('\n'),
+      { timeout: 45_000 }
+    )
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
 test('guided login: a window reloaded after setup-token exited without a token does not take the kept sign-in terminal in as a tab', async ({
   env
 }) => {

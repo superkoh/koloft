@@ -21,6 +21,15 @@ export function beforeOutputEnd(printed: string): string | null {
   return at < 0 ? null : printed.slice(0, at)
 }
 
+// PLATFORM§2
+const LINE_EDITOR_STARTS_READING = /\x1b\[\?(?:2004|1034)h/
+
+export function linesBeforeThePrompt(printed: string, typedFirst: string): string {
+  const ends = [printed.search(LINE_EDITOR_STARTS_READING), printed.indexOf(typedFirst)]
+  const upTo = printed.slice(0, Math.min(printed.length, ...ends.filter((at) => at >= 0)))
+  return upTo.slice(0, upTo.lastIndexOf('\n') + 1)
+}
+
 export function outputStartCarry(seen: string): string {
   return seen.slice(1 - OUTPUT_START_SEEN.length)
 }

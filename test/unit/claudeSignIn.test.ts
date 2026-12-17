@@ -30,6 +30,10 @@ afterEach(() => vi.clearAllMocks())
 
 const SIGN_IN_OUTPUT_STARTS = '\x1b]7600;koloft-sign-in\x07'
 const TOKEN = `sk-ant-oat01-${'a'.repeat(40)}`
+const SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER =
+  'export PATH="/Users/someone/Library/Application Support/koloft-dev/shim:$PATH"; hash -r 2>/dev/null; clear'
+const PROMPT_WITH_USER_AND_MAC_NAME = 'someone@Some-Mac ~ % '
+const LONGER_THAN_THE_SIGN_IN_WAITS_MS = 11 * 60_000
 
 function signInsWithFakeTerminals(
   availability: () => Promise<{ available: boolean }> = async () => ({ available: true })
@@ -37,30 +41,42 @@ function signInsWithFakeTerminals(
   let next = 0
   const alive = new Set<string>()
   const said = new Map<string, (data: string) => void>()
+  const ended = new Map<string, () => void>()
+  const typed = new Map<string, { setupCommand?: string; launchCommand: string }>()
+  const progress: { phase: string; tail?: string }[] = []
   const deps = {
     ptyMgr: {
-      create: () => {
+      create: (args: { setupCommand?: string; launchCommand: string }) => {
         const id = `login-${++next}`
         alive.add(id)
+        typed.set(id, args)
         return { id }
       },
       get: (id: string) => (alive.has(id) ? { alive: true, cwd: '/' } : undefined),
       kill: (id: string) => alive.delete(id)
     },
-    signInChanged: () => {},
+    signInChanged: (p: { phase: string; tail?: string }) => progress.push(p),
     claudeBackend: {
       picked: () => {},
       forgetAvailability: () => {},
       availability
     },
     cronTestMs: (_name: string, dflt: number) => dflt,
-    setupLine: () => undefined,
+    setupLine: () => SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER,
     signInsWithoutATab: {
-      opened: (id: string, w: { said: (data: string) => void }) => said.set(id, w.said),
+      opened: (
+        id: string,
+        w: { said: (data: string) => void; endedBeforeItWasDone: () => void }
+      ) => {
+        said.set(id, w.said)
+        ended.set(id, w.endedBeforeItWasDone)
+      },
       done: () => {}
     }
   } as unknown as ClaudeAccountDeps
-  return { accounts: claudeAccountsOf(deps).accounts, alive, said }
+  const failureShown = (): string | undefined =>
+    progress.filter((p) => p.phase === 'failed').at(-1)?.tail
+  return { accounts: claudeAccountsOf(deps).accounts, alive, said, ended, typed, failureShown }
 }
 
 describe('Claude guided sign-in', () => {
@@ -123,5 +139,54 @@ describe('Claude guided sign-in', () => {
     await vi.waitFor(() => expect(alive.has('login-2')).toBe(false))
     expect(keychainWrite).not.toHaveBeenCalledWith('oauth', 'dropped', TOKEN)
     accounts.cancelSignIn('oauth', 'dropped')
+  })
+})
+
+describe('Claude guided sign-in whose hidden shell never starts setup-token', () => {
+  it('a shell whose rc file fails and exits first says the shell ended before setup-token started, and shows what the rc file printed', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'broken-rc', false)
+    said.get('login-1')!('zshrc: something broke\r\n')
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe(
+      ['The shell ended before setup-token started', 'zshrc: something broke'].join('\n')
+    )
+  })
+
+  it('a shell whose rc file hangs says at the time limit that the shell hung before setup-token started, and shows what the rc file printed but not the lines Koloft typed, which the terminal echoed raw', async () => {
+    vi.useFakeTimers()
+    try {
+      const { accounts, said, typed, failureShown } = signInsWithFakeTerminals()
+      await accounts.signIn('oauth', 'hung-rc', false)
+      const { setupCommand, launchCommand } = typed.get('login-1')!
+      said.get('login-1')!(`zshrc: loading plugins\r\n${setupCommand}\r\n${launchCommand}\r\n`)
+      vi.advanceTimersByTime(LONGER_THAN_THE_SIGN_IN_WAITS_MS)
+
+      expect(failureShown()).toBe(
+        [
+          'Sign-in timed out: the shell hung before setup-token started',
+          'zshrc: loading plugins'
+        ].join('\n')
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a shell that drew its prompt, took the typed line and then ended before setup-token started shows the rc file’s lines but not the prompt with the user and Mac name, nor the typed line as its line editor drew it in colour', async () => {
+    const { accounts, said, ended, typed, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'prompt-then-ended', false)
+    const { setupCommand } = typed.get('login-1')!
+    const [firstWord, ...rest] = setupCommand!.split(' ')
+    said.get('login-1')!(
+      `zshrc: hello\r\n\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${' '.repeat(79)}\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${PROMPT_WITH_USER_AND_MAC_NAME}\x1b[K\x1b[?2004h`
+    )
+    said.get('login-1')!(`\x1b[32m${firstWord}\x1b[39m ${rest.join(' ')}\x1b[?2004l\r\r\n`)
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe(
+      ['The shell ended before setup-token started', 'zshrc: hello'].join('\n')
+    )
   })
 })
