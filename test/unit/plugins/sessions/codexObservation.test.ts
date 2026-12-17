@@ -880,6 +880,59 @@ describe('CodexObservation', () => {
     expect(told()).toEqual(['quota used up'])
   })
 
+  // CODEX§45
+  it('tells that a turn waits on a model at capacity, known by the error kind or the error words, marks a later wait in the same turn as told already, and ends a wait once the turn moves on; a dropped stream is no busy model, and no end of the wait either', () => {
+    const f = fixture()
+    const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
+    const atCapacity = 'Selected model is at capacity. Please try a different model.'
+    const streamDropped = { responseStreamDisconnected: { httpStatusCode: null } }
+    const retry = (turnId: string, codexErrorInfo: unknown, additionalDetails: string) =>
+      f.server('error', {
+        error: { message: 'Reconnecting... 1/5', codexErrorInfo, additionalDetails },
+        willRetry: true,
+        turnId
+      })
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    retry('main', 'serverOverloaded', atCapacity)
+    retry('main', streamDropped, 'stream disconnected before completion')
+    retry('main', streamDropped, atCapacity)
+    expect(busy()).toEqual([true])
+    f.server('item/started', { turnId: 'main', item: { type: 'agentMessage', id: 'm1' } })
+    expect(busy()).toEqual([true, false])
+    retry('main', streamDropped, atCapacity)
+    f.server('thread/tokenUsage/updated', { turnId: 'main', tokenUsage: {} })
+    retry('main', streamDropped, atCapacity)
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    expect(busy()).toEqual([true, false, true, false, true, false])
+    expect(f.events.flatMap((e) => (e.type === 'model-busy' && e.busy ? [e.tell] : []))).toEqual([
+      true,
+      false,
+      false
+    ])
+    f.server('turn/started', { turn: { id: 'next' } })
+    retry('next', streamDropped, 'stream disconnected before completion')
+    expect(busy()).toEqual([true, false, true, false, true, false])
+    expect(f.status()).toBe('working')
+  })
+
+  // CODEX§45
+  it('a tab that opens another thread while waiting on a busy model ends that wait, so the other thread’s own wait is told', () => {
+    const f = fixture()
+    const busy = () => f.events.flatMap((e) => (e.type === 'model-busy' ? [e.busy] : []))
+    const atCapacity = {
+      error: { message: 'Reconnecting... 1/5', codexErrorInfo: 'serverOverloaded' },
+      willRetry: true
+    }
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('error', { ...atCapacity, turnId: 'main' })
+    f.bind(B, 2, 'thread/resume')
+    expect(busy()).toEqual([true, false])
+    f.server('error', { ...atCapacity, threadId: B, turnId: 'other' })
+    expect(busy()).toEqual([true, false, true])
+  })
+
   it('does not misreport a snapshot waiting for user input as work in progress', () => {
     const f = fixture()
     f.bind()

@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { spawnSync } from 'child_process'
-import type { SessionStatus } from '../../../../src/shared/types'
+import { MODEL_AT_CAPACITY, type SessionStatus } from '../../../../src/shared/types'
 import type { Turn } from '../../../../src/shared/turns'
 import type { DiscordMessage } from '../../../../src/plugins/discord/main/link'
 import {
@@ -1941,6 +1941,18 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
       '⚠ Turn failed: API Error: Request rejected (429)',
       'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
     ])
+  })
+})
+
+describe('DiscordRelay: a turn waiting on a model at capacity', () => {
+  it('tells the away owner in the session’s channel, and says nothing for a tab with no channel or to an owner at the Mac', () => {
+    let away = true
+    const { relay, posts } = setup({}, [], { ownerAway: () => away })
+    relay.modelBusy(TAB)
+    relay.modelBusy('a-tab-with-no-channel')
+    away = false
+    relay.modelBusy(TAB)
+    expect(posts.map((p) => p.text)).toEqual([`⚠ ${MODEL_AT_CAPACITY}.`])
   })
 })
 

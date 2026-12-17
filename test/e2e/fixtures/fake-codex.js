@@ -404,6 +404,32 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         event('turn/completed', { threadId: thread.id, turn })
       }, held)
     }
+    // CODEX§45
+    const waitOnABusyModelThenAnswer = (thread, turn) => {
+      const held = Number(read('fake-codex-busy-ms', '15000'))
+      const tries = [
+        { n: 1, codexErrorInfo: 'serverOverloaded' },
+        { n: 2, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } } }
+      ]
+      for (const { n, codexErrorInfo } of tries)
+        setTimeout(
+          () =>
+            turn.status === 'inProgress' &&
+            event('error', {
+              error: {
+                message: `Reconnecting... ${n}/5`,
+                codexErrorInfo,
+                additionalDetails: 'Selected model is at capacity. Please try a different model.',
+                misalignment: null
+              },
+              willRetry: true,
+              threadId: thread.id,
+              turnId: turn.id
+            }),
+          (held * n) / 4
+        )
+      setTimeout(() => complete(thread, turn), held)
+    }
     const queued = []
     const startTurn = (thread, text, clientId, started) => {
       persistTurn(thread, text)
@@ -740,6 +766,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
+      else if (text === '/model-busy') waitOnABusyModelThenAnswer(thread, turn)
       else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text))
         setTimeout(() => complete(thread, turn), 120)
     }

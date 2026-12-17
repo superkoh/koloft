@@ -14,6 +14,7 @@ import {
   attentionReason,
   isPlaceholderSessionTitle,
   isUnseenNews,
+  MODEL_AT_CAPACITY,
   PLAN_READY,
   sessionsAskingTheOwner
 } from '@shared/types'
@@ -188,10 +189,11 @@ export function rowStateClass(
 
 export function rowActivityLine(
   shownCls: string,
-  session?: Pick<SessionInfo, 'lastAction' | 'asking'>
+  session?: Pick<SessionInfo, 'lastAction' | 'asking' | 'modelBusy'>
 ): string | undefined {
   if (!session || !shownCls.startsWith('st-') || shownCls === 'st-pending') return undefined
   if (shownCls === 'st-approval' && session.asking) return session.asking
+  if (shownCls === 'st-working' && session.modelBusy) return MODEL_AT_CAPACITY
   const did = session.lastAction
   if (!did || shownCls === 'st-working' || did === PLAN_READY) return did
   return `Last: ${did}`

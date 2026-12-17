@@ -35,14 +35,19 @@ const lastAgentMessage = (stdout: string): string | null =>
       typeof e.item.text === 'string'
   )?.item.text ?? null
 
+// CODEX§43 CODEX§45
+export const WORDS_OF_A_MODEL_AT_CAPACITY = 'Selected model is at capacity'
+
 // CODEX§15
 export const codexOneShot: AgentOneShot = {
   argv: (_job, launch) => CODEX_ONE_SHOT(launch),
   stdin: withSystemFirst,
   answerFrom: lastAgentMessage,
   // CODEX§43
-  stdoutSaysItsModelIsAtCapacity:
-    /^\{"type":"error","message":"[^\n]*Selected model is at capacity/m
+  stdoutSaysItsModelIsAtCapacity: new RegExp(
+    `^\\{"type":"error","message":"[^\\n]*${WORDS_OF_A_MODEL_AT_CAPACITY}`,
+    'm'
+  )
 }
 
 const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm

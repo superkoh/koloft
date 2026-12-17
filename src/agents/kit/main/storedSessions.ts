@@ -990,6 +990,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         if (info.lastAction === event.what) return
         info.lastAction = event.what
         return this.changedSoon()
+      case 'model-busy':
+        if (!!info.modelBusy === event.busy) return
+        info.modelBusy = event.busy || undefined
+        return this.changedSoon()
     }
   }
 

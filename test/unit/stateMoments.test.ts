@@ -63,7 +63,8 @@ function wired(o: { onDiscord?: boolean; pendingAsk?: string } = {}): {
       startedOver: () => {},
       turnEnded: () => {},
       stoppedAsking: say('relay.stoppedAsking'),
-      askedAtItsState: say('relay.askedAtItsState')
+      askedAtItsState: say('relay.askedAtItsState'),
+      modelBusy: () => {}
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => null,

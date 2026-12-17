@@ -157,6 +157,7 @@ export class SessionBackends {
   ownerWantsWhatIsNextAsked: () => boolean = () => true
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
+  modelBusy: (tabId: string) => void = () => {}
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
   noAccountMessage: (backend: BackendId) => string = (backend) => NO_USABLE_ACCOUNT[backend]
   turnedOff: (backend: BackendId) => string | null = () => null
@@ -203,6 +204,9 @@ export class SessionBackends {
         break
       case 'did':
         if (event.what !== undefined) this.lifecycle.didSomething(tabId)
+        break
+      case 'model-busy':
+        if (event.tell) this.modelBusy(tabId)
     }
     this.ownerOfTab(tabId)?.observe(tabId, event)
   }

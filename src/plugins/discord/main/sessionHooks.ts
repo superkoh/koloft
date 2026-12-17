@@ -1,6 +1,7 @@
 import {
   ATTENTION_CHANGED,
   DIALOG_CLOSED,
+  MODEL_BUSY,
   SESSION_BOUND,
   SESSION_STARTED,
   STATE_CHANGED,
@@ -59,6 +60,7 @@ export function discordFollowsEachTurn<Ask>(
       ): void
       stoppedAsking(tabId: string): void
       askedAtItsState(tabId: string, ask: Ask): void
+      modelBusy(tabId: string): void
     }>
     typing: MadeLater<{ refresh(tabId: string): void }>
     rooms: MadeLater<{
@@ -77,6 +79,7 @@ export function discordFollowsEachTurn<Ask>(
     ({ tabId, turn, onlyAnsweredANudge, endedAfterTheNextBegan }) =>
       d.relay()?.turnEnded(tabId, turn, onlyAnsweredANudge, !!endedAfterTheNextBegan)
   )
+  moments.listen(plugin.id, MODEL_BUSY, (tabId) => d.relay()?.modelBusy(tabId))
   moments.listen(plugin.id, TURN_STARTED, (tabId) => {
     d.relay()?.turnStarted(tabId)
     d.typing()?.refresh(tabId)
