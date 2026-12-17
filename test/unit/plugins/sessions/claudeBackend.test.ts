@@ -1,4 +1,5 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -18,7 +19,21 @@ import {
 } from '../../../../src/agents/claude/main/backend'
 import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
 import { GithubRepos } from '../../../../src/main/githubRepos'
-import { gitOnPath, realGit, restorePath, seedRepo } from '../../helpers/gitShim'
+import {
+  gitOnPath,
+  gitWhoseNextWorktreeAddIsStoppedMidCheckout,
+  realGit,
+  restorePath,
+  seedRepo
+} from '../../helpers/gitShim'
+import {
+  machineIn,
+  makeWorld,
+  shellOnThisMacAsTheMachine,
+  type World
+} from '../../helpers/agentTabs'
+import type { Host } from '../../../../src/main/host/host'
+import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import { START_IN_STATUS_LOG } from '../../../../src/agents/claude/main/claudeHooks'
@@ -561,4 +576,83 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
     },
     CHECKOUT_OF_A_BIG_REPO_MS * 3
   )
+})
+
+const REMOTE_MACHINE = 'devbox'
+
+describe.each([
+  {
+    where: 'on this Mac',
+    reach: (): { host: Host; machine: SshHost | undefined } => ({
+      host: localHost(new GithubRepos({}), {} as never),
+      machine: undefined
+    })
+  },
+  {
+    where: 'on another machine over ssh',
+    reach: (world: World): { host: Host; machine: SshHost | undefined } => {
+      const loginShell = path.join(world.home, 'login-shell')
+      fs.writeFileSync(
+        loginShell,
+        `#!/bin/sh\nPATH="${path.join(world.home, 'bin')}:$PATH"\nexport PATH\nexec /bin/sh "$@"\n`,
+        { mode: 0o755 }
+      )
+      const machine = machineIn(world, REMOTE_MACHINE, {
+        run: shellOnThisMacAsTheMachine(
+          () => world.home,
+          () => loginShell
+        )
+      })
+      return { host: machine, machine }
+    }
+  }
+])('ClaudeBackend: a rebuild of a missing worktree that fails, $where', ({ reach }) => {
+  let world: World
+  let worktreePath: string
+  const rebuild = (): Promise<boolean> => {
+    const { host, machine } = reach(world)
+    return rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, host, machine)
+  }
+
+  beforeEach(() => {
+    world = makeWorld()
+    seedRepo(world.repo)
+    worktreePath = path.join(world.repo, '.claude', 'worktrees', 'wt')
+  })
+
+  afterEach(async () => {
+    restorePath()
+    await world.gone()
+  })
+
+  it('leaves no folder behind when git worktree add was stopped before its checkout ended, so the next rebuild makes the worktree', async () => {
+    const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(world.home, worktreePath)
+
+    expect(await rebuild()).toBe(false)
+    expect(fs.existsSync(stopped)).toBe(true)
+    expect(fs.existsSync(worktreePath)).toBe(false)
+
+    expect(await rebuild()).toBe(true)
+    expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
+    expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
+  })
+
+  it('leaves a folder that has a .git in it, and the files in it, alone', async () => {
+    execFileSync('git', [
+      '-C',
+      world.repo,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'worktree-wt',
+      worktreePath
+    ])
+    const unsaved = path.join(worktreePath, 'unsaved.txt')
+    fs.writeFileSync(unsaved, 'work nobody committed\n')
+
+    expect(await rebuild()).toBe(false)
+    expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
+    expect(fs.readFileSync(unsaved, 'utf8')).toBe('work nobody committed\n')
+  })
 })
