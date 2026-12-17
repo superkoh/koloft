@@ -1,6 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import type { BackendId } from '../../../src/shared/types'
+import type { E2EEnv } from './env'
+import { readCalls } from './p1'
 
 const DOCS_PLUGIN = 'docs-plugin'
 
@@ -69,6 +71,14 @@ export function sessionPromptsHandedOut(home: string): Record<BackendId, string[
       .filter((r) => r.event === 'SessionStart')
       .map((r) => String(r.systemMessage))
   }
+}
+
+export function promptsEachLaunchGot(env: E2EEnv, backend: BackendId, home: string): string[] {
+  return backend === 'claude'
+    ? readCalls(env).map(({ argv }) =>
+        fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+      )
+    : sessionPromptsHandedOut(home)[backend]
 }
 
 export const PASSWORDS_IN_THE_SKILL = 'get a password, code or sign-in from the owner'
