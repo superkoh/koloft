@@ -354,9 +354,9 @@ Working principles:
   A skill for this repo goes in `.agents/skills/<name>/SKILL.md`, which Codex and
   Antigravity read; Claude Code reads only `.claude/skills`, so the day the first one
   lands, probe whether a symlink there reaches it.
-- Shell in a Claude Code worktree stays plain. The isolation guard refuses any Bash call it
-  cannot prove stays inside this worktree. This block binds you too, its last
-  line aside; long text for `gh` goes in a `--body-file`:
+- A guard refuses any Bash call it cannot prove stays in this Claude Code worktree.
+  This block binds you too, its last line aside; long `gh` text goes in a
+  `--body-file`:
 
   ```
   Shell rules — a guard refuses the rest; each refusal is a lost turn:
@@ -373,11 +373,13 @@ Working principles:
     Unquoted, it never runs (zsh: "no matches found"); the tool may still
     report success.
   - Quote a spaced path: '/a b', never /a\ b.
+  - rg (or grep) -e x y f reads y as a file: give each one -e.
   - Never git -C another checkout: diff origin/<branch>; gh pr diff <n> > f, no path.
   - A path no tool printed is a guess (ADRs too): grep -rl 'word' src.
   - No gh api -o or --comments with --json; strings -o is offsets: use > file.
   - Read ends at 25,000 tokens (~50KB), not lines: wc -c, offset+limit.
-  - {0,N≤255}, chained for more: /usr/bin/grep -o -E, not grep (ugrep).
+  - Text around a match: rg -o '.{0,300}X', not grep (ugrep). No rg: awk
+    'match($0,/.{0,300}X/){print substr($0,RSTART,RLENGTH)}' (1st per line).
   - Findings go in your final message; the harness refuses report files.
   ```
 - Auth comes from Koloft's own multi-account balancer (Settings ▸ Accounts): the claude
