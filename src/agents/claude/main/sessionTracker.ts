@@ -508,7 +508,7 @@ const quietMsOf = (activity: ShellActivity | undefined): number | undefined =>
 
 interface Tracked {
   info: SessionInfo
-  compactingFrom?: Turn
+  compacting?: boolean
   idleCompaction?: boolean
   launchCwd: string
   readOffset: number
@@ -710,7 +710,7 @@ export class SessionTracker extends EventEmitter<{
       return
     }
     if (t && turnOf(event)) {
-      t.compactingFrom = undefined
+      t.compacting = false
       t.idleCompaction = false
     }
     if (event.type === 'prompt' && t) {
@@ -757,14 +757,11 @@ export class SessionTracker extends EventEmitter<{
     if (event.type === 'compacting') {
       t.idleCompaction = event.trigger === 'auto' && this.runtime.turnOver(tabId)
       if (t.idleCompaction) return
-      t.compactingFrom = this.runtime.turn(tabId) ?? 'ended'
       t.lastTurnError = undefined
-      this.recordHookTurn(tabId, 'working')
-      return
-    }
-    const from = t.compactingFrom
-    t.compactingFrom = undefined
-    if (from && this.runtime.turn(tabId) === 'working') this.recordHookTurn(tabId, from)
+    } else if (!t.compacting) return
+    t.compacting = event.type === 'compacting'
+    t.statusSeq++
+    this.runtime.recordCompaction(tabId, event)
   }
 
   takeIdleCompaction(tabId: string): boolean {
@@ -804,6 +801,8 @@ export class SessionTracker extends EventEmitter<{
 
   private applyStatus(t: Tracked, turn: Turn, heldByBackground = false, failed?: string): void {
     if (this.tracked.get(t.info.tabId) !== t) return
+    if (t.compacting && turn === 'working') return
+    t.compacting = false
     this.runtime.recordTurn(t.info.tabId, turn, heldByBackground, failed)
   }
 
