@@ -533,15 +533,65 @@ describe('the notes Koloft keeps on the machine of what it sent a remote tab', (
     ])
   }, 30_000)
 
-  it('still lands a note after a run that was killed left its lock behind', async () => {
+  const lockOf = (file: string): string => `${file}.lock`
+  const lockHeldBy = (file: string, pid: number): void => fs.symlinkSync(String(pid), lockOf(file))
+  const pidOfARunThatIsOver = (): number => spawnSync('/usr/bin/true').pid!
+  const pidOfARunStillGoing = process.pid
+  const LONGEST_A_NOTE_MAY_TAKE_PAST_A_DEAD_LOCK_MS = 2_000
+  const WHILE_THE_OTHER_RUN_STILL_WRITES_MS = 1_000
+
+  it('still lands a note, without the wait a held lock costs, after a run that was killed left its lock behind', async () => {
     const file = idsFile('pty-a')
     seeded(file, 1)
-    fs.mkdirSync(`${file}.lock`)
+    lockHeldBy(file, pidOfARunThatIsOver())
 
+    const started = Date.now()
     await machine().noteSent(['pty-a'], { id: 'after-the-kill' })
 
+    expect(Date.now() - started).toBeLessThan(LONGEST_A_NOTE_MAY_TAKE_PAST_A_DEAD_LOCK_MS)
     expect(linesOf(file)).toEqual(['before-0', 'after-the-kill'])
     expect(fs.readdirSync(hookDir())).toEqual(['pty-a.discord-ids'])
+  }, 30_000)
+
+  it('waits while another run that is still going holds the lock, and lands its note once that run lets go', async () => {
+    const file = idsFile('pty-a')
+    seeded(file, 1)
+    lockHeldBy(file, pidOfARunStillGoing)
+
+    const noted = machine().noteSent(['pty-a'], { id: 'after-the-wait' })
+    await new Promise((r) => setTimeout(r, WHILE_THE_OTHER_RUN_STILL_WRITES_MS))
+    expect(linesOf(file)).toEqual(['before-0'])
+    expect(fs.readlinkSync(lockOf(file))).toBe(String(pidOfARunStillGoing))
+    fs.rmSync(lockOf(file))
+    await noted
+
+    expect(linesOf(file)).toEqual(['before-0', 'after-the-wait'])
+    expect(fs.readdirSync(hookDir())).toEqual(['pty-a.discord-ids'])
+  }, 30_000)
+
+  it('fails a note, rather than break in or hang, when a run that is still going keeps the lock, and still lands it for the other tabs', async () => {
+    const held = idsFile('pty-held')
+    seeded(held, 1)
+    lockHeldBy(held, pidOfARunStillGoing)
+
+    await expect(
+      machine().noteSent(['pty-held', 'pty-free'], { id: 'while-held' })
+    ).rejects.toThrow()
+
+    expect(fs.readlinkSync(lockOf(held))).toBe(String(pidOfARunStillGoing))
+    expect(linesOf(held)).toEqual(['before-0'])
+    expect(linesOf(idsFile('pty-free'))).toEqual(['while-held'])
+  }, 30_000)
+
+  it('fails a note, rather than hang, when nothing can be written in the folder the notes are kept in', async () => {
+    fs.mkdirSync(hookDir(), { recursive: true })
+    fs.chmodSync(hookDir(), 0o555)
+    try {
+      await expect(machine().noteSent(['pty-a'], { id: 'm-1' })).rejects.toThrow()
+    } finally {
+      fs.chmodSync(hookDir(), 0o755)
+    }
+    expect(fs.readdirSync(hookDir())).toEqual([])
   }, 30_000)
 })
 
