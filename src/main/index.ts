@@ -374,7 +374,7 @@ import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
 import { AgentsMain, NO_SUCH_ACTION } from '@core/agent/agentsMain'
 import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest, agentsThatSay } from '@core/agent/registry'
-import { afterAModelListRead } from '@shared/defaultModels'
+import { afterTheAccountsModelListsRead } from '@shared/defaultModels'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -1907,14 +1907,17 @@ const modelsOfTheAccounts = accountModels({
 
 let koloftInboxCards: InboxSourceHandle | null = null
 
-function tellANewDefaultModel(backend: BackendId, models: readonly ListedModel[]): void {
+function tellANewDefaultModel(
+  backend: BackendId,
+  lists: readonly (readonly ListedModel[])[]
+): void {
   try {
     const seen = loadSettings().defaultModelsSeen
-    const after = afterAModelListRead(backend, seen[backend], models)
+    const after = afterTheAccountsModelListsRead(backend, seen[backend], lists)
     if (!after) return
-    if (after.card) {
+    if (after.cards.length) {
       if (!koloftInboxCards) return
-      koloftInboxCards.post(after.card)
+      for (const card of after.cards) koloftInboxCards.post(card)
     }
     commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
   } catch (error) {
@@ -1929,8 +1932,8 @@ async function readTheDefaultModel(backend: BackendId): Promise<void> {
   const read = (await modelsOfTheAccounts.ofEachAccount(backend, false)).flatMap((l) =>
     l.listed?.length ? [l.listed] : []
   )
-  if (!read.length) defaultModelReadAt.delete(backend)
-  for (const models of read) tellANewDefaultModel(backend, models)
+  if (read.length) tellANewDefaultModel(backend, read)
+  else defaultModelReadAt.delete(backend)
 }
 
 const MARK_THEIR_DEFAULT_MODEL = new Set(agentsThatSay('marksItsDefaultInItsModelList'))

@@ -60,13 +60,19 @@ export function defaultModelCard(backend: BackendId, now: string, before?: strin
   }
 }
 
-export function afterAModelListRead(
+export function afterTheAccountsModelListsRead(
   backend: BackendId,
   seen: string[] | undefined,
-  listed: readonly ListedModel[]
-): { seen: string[]; card?: InboxCardInput } | undefined {
-  const now = listed.find((m) => m.isDefault)?.id
-  if (!now || seen?.includes(now)) return undefined
-  if (!seen) return { seen: [now] }
-  return { seen: [...seen, now], card: defaultModelCard(backend, now, seen.at(-1)) }
+  lists: readonly (readonly ListedModel[])[]
+): { seen: string[]; cards: InboxCardInput[] } | undefined {
+  const defaults = [
+    ...new Set(lists.flatMap((listed) => listed.find((m) => m.isDefault)?.id ?? []))
+  ]
+  if (!seen) return defaults.length ? { seen: defaults, cards: [] } : undefined
+  const fresh = defaults.filter((id) => !seen.includes(id))
+  if (!fresh.length) return undefined
+  return {
+    seen: [...seen, ...fresh],
+    cards: fresh.map((now) => defaultModelCard(backend, now, seen.at(-1)))
+  }
 }
