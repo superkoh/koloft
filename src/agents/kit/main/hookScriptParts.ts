@@ -111,6 +111,13 @@ export const STALE_PR_STATUS_FN = `stale_pr_status() {
     touch -c -t 200001010000 "$HOME/.cache/ccstatusline/git-review/"*.json 2>/dev/null
 }`
 
+// ADR-0044 PLATFORM§35
+export const NAME_THE_TMUX_SESSION_FN = `name_tmux_session() {
+  printf '%s' "$2" > "$1"
+  tmux rename-session -t "$TMUX_PANE" "$2" 2>/dev/null && return 0
+  if [ -n "$3" ]; then printf '%s' "$3" > "$1"; else rm -f "$1"; fi
+}`
+
 // CC§15 CODEX§27
 export const REMIND_AFTER_A_TOOL = `fields="$(grep -o -E '"(transcript_path|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
   input="$(printf '%s\\n' "$fields" | grep -F '"transcript_path"' | head -n 1)"
@@ -175,7 +182,8 @@ export function messageArms(indent: string, bodies: ArmBodies): string {
   return arms.map((arm) => `${indent}${arm.patterns.join('|')})${arm.body}`).join('\n')
 }
 
-export const CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII = `'s/^([^!-~]|\\\\[nrtfb]|\\\\u[0-9a-fA-F]{4})+//'`
+export const NOT_VISIBLE_ASCII_ERE = '([^!-~]|\\\\[nrtfb]|\\\\u[0-9a-fA-F]{4})'
+export const CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII = `'s/^${NOT_VISIBLE_ASCII_ERE}+//'`
 
 // CC§19
 export const QUOTE_PROMPT_FN = `prompt_body() {
