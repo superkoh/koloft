@@ -1,20 +1,22 @@
 import { memo, type JSX, type ReactNode } from 'react'
 import { IconChanges, IconFileTree, IconShell, IconSoundOn, IconWeb, type Icon } from '../icons'
 import { keepCaretInSessionTerminal } from '../keys'
+import { WORKBENCH_CATEGORIES } from '@shared/workbenchCategories'
 import type { WorkbenchCategory } from './workbenchTabs'
 
-const CATEGORIES: {
-  id: WorkbenchCategory
-  label: string
-  keys: string
-  icon: Icon
-  takesCaret: boolean
-}[] = [
-  { id: 'changes', label: 'Changes', keys: '⌘1', icon: IconChanges, takesCaret: false },
-  { id: 'files', label: 'Files', keys: '⌘2', icon: IconFileTree, takesCaret: false },
-  { id: 'web', label: 'Web pages', keys: '⌘3', icon: IconWeb, takesCaret: true },
-  { id: 'terminal', label: 'Terminal', keys: '⌘4', icon: IconShell, takesCaret: true }
-]
+const RAIL_BUTTON: Record<WorkbenchCategory, { icon: Icon; takesCaret: boolean }> = {
+  changes: { icon: IconChanges, takesCaret: false },
+  files: { icon: IconFileTree, takesCaret: false },
+  web: { icon: IconWeb, takesCaret: true },
+  terminal: { icon: IconShell, takesCaret: true }
+}
+
+const CATEGORIES = WORKBENCH_CATEGORIES.map((c) => ({
+  id: c.category,
+  label: c.label,
+  keys: `⌘${c.digit}`,
+  ...RAIL_BUTTON[c.category]
+}))
 
 const AGENT_DRIVING_NOTE = ' · an agent is driving a page'
 
