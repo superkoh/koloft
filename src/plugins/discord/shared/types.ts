@@ -20,6 +20,7 @@ export interface SessionRoom {
   name: string
   lastMessageId?: string
   putDown?: true
+  closed?: true
 }
 
 export type DiscordPhase =

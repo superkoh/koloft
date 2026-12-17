@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { assistOnMethodsThatAreOn } from '@shared/assistPicks'
 import {
   BACKEND_LABEL,
   SESSION_BACKENDS,
@@ -29,14 +28,13 @@ function statusLine(found: Detected[number] | undefined): string {
 
 export function SessionMethodsSection() {
   const methods = useStore((s) => s.settings.sessionMethods)
-  const assist = useStore((s) => s.settings.assist)
   const update = useSettingsUpdate()
   const switchMethod = (backend: BackendId, on: boolean): void => {
     const next = normalizeSessionMethods({
       ...methods,
       enabled: { ...methods.enabled, [backend]: on }
     })
-    update({ sessionMethods: next, assist: assistOnMethodsThatAreOn(assist, next) })
+    update({ sessionMethods: next })
   }
   const [detected, setDetected] = useState<Detected | 'error' | null>(null)
   useEffect(() => {

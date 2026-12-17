@@ -1062,8 +1062,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the command ran its full 660 s, and at 660 s agy sent the model a new request whose
   last part was a `<SYSTEM_MESSAGE>` "[Message] … sender=<conv>/task-2 …" (as §13's
   `schedule` firings do). `-p` stayed up the whole time, printing "root agent idle;
-  waiting for 1 background task(s) to finish". Not probed: the TUI, and a task longer
-  than 11 minutes.
+  waiting for 1 background task(s) to finish". The TUI, and a task of 15 minutes: §41.
 - **Subagents, `/teamwork` and `swarm` (measured 2026-11-18, agy 1.5.11 on macOS, a real
   `/teamwork` TUI run and a `-p --input-format stream-json` `swarm` run against a fake
   Gemini server):**
@@ -1099,7 +1098,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
       agy starts by itself when the first of them ends; it says `true` once both have.
     - `task_count` and `ListBackgroundTasks` count the command only, never the subagent.
       The title input's `subagents` holds `{name:"self", role:<the Prompt>, status}`: the
-      `Prompt`, not the `Role`, is its `role`. `status` went `running` → `completed`, but
+      `Prompt`, not the `Role`, is its `role`; in a run the same day, of the same build and setup, with one
+      `invoke_subagent` (`Role: "probe helper"`, a longer `Prompt`) and no command, the
+      first title input's `role` was the `Role`, and from about 0.3 s later on the
+      `Prompt`. `status` went `running` → `completed`, but
       one title input still saying `running` came 0.3 s after the child's `Stop` in both
       runs, and `completed` only 0.3 s after that.
 - **`schedule` and what the hooks see of it.** 1.4.7 Linux arm64 in Docker with no
@@ -2153,9 +2155,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   still did that day, is inferred, not checked: Carbon was not open to every account
   (above). Argon has since left the list (the 1.5.21 entry below).
 - **How long `agy models` takes** (2026-11-20, agy 1.5.13 on macOS, the same copied-token
-  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So an
-  Assist job set to Neon or Carbon goes by the list Koloft last read, and only while none
-  has come back since Koloft started does it wait for one: at most 5 s of the 15 s it has.
+  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So
+  Koloft reads every account's list at once and waits at most 5 s before a launch, and an
+  Assist job goes by the lists Koloft last read, waiting only for an account it has not
+  read since it started.
 - `/model`, Down, Esc leaves the model unchanged.
 
 - **`-p` on a real Google account, by model and effort** (2026-11-11, agy 1.5.6 on
@@ -2213,13 +2216,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   82 / 82 / 84 right, 1 / 1 / 0 asks read as news, mean 5.3 s, none over 15 s, one-tap
   replies on 23–24 of 35–36 asks; `gemini-4-hydrogen` `medium` 81 / 81 / 80, no ask read
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
-  on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
-  and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
-  from the three that left. With none of Hydrogen `low`'s calls on either bench over
-  15 s on 1.5.21, an agy one-shot waits 15 s once, with no second run beside it, unlike
-  Codex's (CODEX§15). Not run again on a later build. A Neon or Carbon pick the owner
-  saves for a job gets the same 15 s, though Neon `low` and Carbon `low` each left 2 of
-  the 24 route lines unanswered within it above, and Neon `medium` 25–27 of 65 calls.
+  on `gemini-4-hydrogen` at `low`. A session or a saved pick that names a model no
+  account has does not start on another one; Koloft says why. With none of Hydrogen
+  `low`'s calls on either bench over 15 s on 1.5.21, an agy one-shot waits 15 s once,
+  with no second run beside it, unlike Codex's (CODEX§15). Not run again on a later
+  build.
 - **The model names a signed-in account records, and their prices** (2026-12-09, read
   only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
   2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
@@ -3356,3 +3357,26 @@ the plan waiting. Each run copied the seed's folder and resumed it with `--conve
 Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
 (`src/plugins/sessions/shared/nudgeWords.ts`); the "Approve plan" frame read on a resumed
 tab (`readPlan`, `src/agents/agy/main/agySessions.ts`).
+
+## §41 A command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+
+2026-12-15, agy 1.5.31 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the TUI in tmux 160×50, `--dangerously-skip-permissions -i "<prompt>"`, the
+API-key route against a fake Gemini server whose model called `run_command
+{CommandLine: "sh slowcmd.sh <N> <log>", WaitMsBeforeAsync: 10000}`, a script that writes
+a line to `<log>` every 15 s and prints `done-marker-<N>` only at the end. One run each
+for N = 660 and N = 900.
+
+- At 10 s the model got the background-task answer of §13 and ended its turn; the TUI sat
+  idle at its prompt.
+- The command ran its whole N seconds; no signal reached it.
+- At its end agy sent the model a new request on its own (at 664 and 905 s), whose last
+  part was a `<SYSTEM_MESSAGE>` from `<conv>/task-2`: "finished with result: Duration:
+  11m4s" (15m5s), "Command exited with code 0.", "Command output: done-marker-660", and
+  the task log's path.
+
+macOS: not probed, as agy is not run on a working Mac and no macOS VM run was made; agy
+handles `run_command` in its own code on both, so the same is inferred, not checked.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
