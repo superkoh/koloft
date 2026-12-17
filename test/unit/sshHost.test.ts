@@ -16,6 +16,7 @@ import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
+import { SENT_NOTES_KEPT_PER_TAB, SENT_NOTES_TRIMMED_ONCE_PAST } from '../../src/main/hookFiles'
 
 const MACHINE = 'devbox'
 let home: string
@@ -464,6 +465,85 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
     })
   }
 )
+
+describe('the notes Koloft keeps on the machine of what it sent a remote tab', () => {
+  const hookDir = (): string => path.join(home, '.koloft', 'hook-sessions')
+  const idsFile = (tab: string): string => path.join(hookDir(), `${tab}.discord-ids`)
+  const wordsFile = (tab: string): string => path.join(hookDir(), `${tab}.discord-said`)
+  const linesOf = (file: string): string[] => fs.readFileSync(file, 'utf8').split('\n').slice(0, -1)
+  const seeded = (file: string, count: number): string[] => {
+    const lines = Array.from({ length: count }, (_, i) => `before-${i}`)
+    fs.mkdirSync(hookDir(), { recursive: true })
+    fs.writeFileSync(file, lines.map((l) => `${l}\n`).join(''))
+    return lines
+  }
+
+  it("adds a sent message's id as one line, and its words as one escaped line, to the file of every tab it went to", async () => {
+    const words = 'two\nlines, "quoted" and a back\\slash'
+
+    await machine().noteSent(['pty-a', 'pty-b'], { id: 'm-1' })
+    await machine().noteSent(['pty-a', 'pty-b'], { id: 'm-2' })
+    await machine().noteSent(['pty-a', 'pty-b'], { words })
+
+    for (const tab of ['pty-a', 'pty-b']) {
+      expect(linesOf(idsFile(tab))).toEqual(['m-1', 'm-2'])
+      const said = linesOf(wordsFile(tab))
+      expect(said).toHaveLength(1)
+      expect(JSON.parse(`"${said[0]}"`)).toBe(words)
+    }
+  })
+
+  it.each([
+    ['ids', idsFile, (i: number) => ({ id: `new-${i}` })],
+    ['words', wordsFile, (i: number) => ({ words: `new-${i}` })]
+  ] as const)(
+    "leaves a tab's %s file whole up to the limit, and cuts it back to the newest notes once it passes it",
+    async (_kind, fileOf, note) => {
+      const file = fileOf('pty-a')
+      const before = seeded(file, SENT_NOTES_TRIMMED_ONCE_PAST - 1)
+
+      await machine().noteSent(['pty-a'], note(1))
+      expect(linesOf(file)).toEqual([...before, 'new-1'])
+
+      await machine().noteSent(['pty-a'], note(2))
+      expect(linesOf(file)).toEqual([
+        ...before.slice(-(SENT_NOTES_KEPT_PER_TAB - 2)),
+        'new-1',
+        'new-2'
+      ])
+      expect(fs.readdirSync(hookDir())).toEqual([path.basename(file)])
+    }
+  )
+
+  it('loses no note when many are sent at once, to a tab whose file is cut meanwhile and to one whose file is not', async () => {
+    const sentAtOnce = Array.from({ length: 20 }, (_, i) => `at-once-${i}`)
+    seeded(idsFile('pty-near-the-cut'), SENT_NOTES_TRIMMED_ONCE_PAST - sentAtOnce.length / 2)
+
+    await Promise.all(
+      sentAtOnce.map((id) => machine().noteSent(['pty-near-the-cut', 'pty-fresh'], { id }))
+    )
+
+    const cut = linesOf(idsFile('pty-near-the-cut'))
+    expect(cut.filter((l) => l.startsWith('at-once-')).sort()).toEqual([...sentAtOnce].sort())
+    expect(cut.length).toBeLessThanOrEqual(SENT_NOTES_TRIMMED_ONCE_PAST)
+    expect(linesOf(idsFile('pty-fresh')).sort()).toEqual([...sentAtOnce].sort())
+    expect(fs.readdirSync(hookDir()).sort()).toEqual([
+      'pty-fresh.discord-ids',
+      'pty-near-the-cut.discord-ids'
+    ])
+  }, 30_000)
+
+  it('still lands a note after a run that was killed left its lock behind', async () => {
+    const file = idsFile('pty-a')
+    seeded(file, 1)
+    fs.mkdirSync(`${file}.lock`)
+
+    await machine().noteSent(['pty-a'], { id: 'after-the-kill' })
+
+    expect(linesOf(file)).toEqual(['before-0', 'after-the-kill'])
+    expect(fs.readdirSync(hookDir())).toEqual(['pty-a.discord-ids'])
+  }, 30_000)
+})
 
 function withOrigin(): string {
   const origin = path.join(home, 'origin.git')

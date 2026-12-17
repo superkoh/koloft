@@ -68,6 +68,8 @@ import {
   remoteSentIdsFile,
   remoteSentWordsFile,
   sentWordsLine,
+  SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
   type NoticeFile
 } from '../hookFiles'
 import type { SentNote } from '@core/agent/sessionBackends'
@@ -499,8 +501,20 @@ const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
 cat > "$d/res-$1.json.tmp" && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`
+const NOTE_LOCK_BROKEN_AFTER_TENTHS_OF_A_SECOND = 50
 const appendToTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
-  `for t in "$@"; do set -- "$@" "${fileOf('$t')}"; shift; done; mkdir -p "${REMOTE_HOOK_DIR}" && tee -a "$@" >/dev/null`
+  `IFS= read -r l; mkdir -p "${REMOTE_HOOK_DIR}" || exit 1; r=0
+for t in "$@"; do
+  f="${fileOf('$t')}"; w=0
+  until mkdir "$f.lock" 2>/dev/null; do
+    w=$((w+1)); [ $w -gt ${NOTE_LOCK_BROKEN_AFTER_TENTHS_OF_A_SECOND} ] && { rmdir "$f.lock" 2>/dev/null; w=0; }
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+  printf '%s\\n' "$l" >> "$f" || r=1
+  [ $(wc -l < "$f") -gt ${SENT_NOTES_TRIMMED_ONCE_PAST} ] && tail -n ${SENT_NOTES_KEPT_PER_TAB} "$f" > "$f.new" && mv "$f.new" "$f"
+  rmdir "$f.lock"
+done
+exit $r`
 const NOTE_SENT_ID = appendToTheFileOfEveryTab(remoteSentIdsFile)
 const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
 const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
