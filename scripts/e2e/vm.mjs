@@ -335,8 +335,16 @@ function stopRunLeftBehind(ip, runId) {
   const runDir = path.join(RUNS, runId)
   const stoppedAt = fs.statSync(path.join(runDir, STOPPED_FILE), { throwIfNoEntry: false })?.mtimeMs
   if (stoppedAt && Date.now() - stoppedAt < SECONDS_A_STOPPED_RUN_GETS_TO_END * 1000) return
-  const signal = stoppedAt ? 'KILL' : 'INT'
-  const sent = ssh(ip, KIT, `pkill -${signal} -f ${quote(`run[s]/${runId}/`)}`)
+  const pattern = quote(`run[s]/${runId}/`)
+  const killEveryProcessUnderIt = `tree=$(pgrep -f ${pattern}) || exit ${PKILL_FOUND_NONE}
+next=$tree
+while [ -n "$next" ]; do next=$(for p in $next; do pgrep -P $p; done); tree="$tree $next"; done
+sudo kill -KILL $tree 2>/dev/null; exit ${PKILL_SIGNALLED}`
+  const sent = ssh(
+    ip,
+    KIT,
+    stoppedAt ? `/bin/sh -c ${quote(killEveryProcessUnderIt)}` : `pkill -INT -f ${pattern}`
+  )
   if (sent.status !== PKILL_SIGNALLED && sent.status !== PKILL_FOUND_NONE) return
   markStopped(runDir)
   console.log(
@@ -352,15 +360,20 @@ function stopRunsLeftBehind(ip, live) {
   const folders = fs.existsSync(RUNS) ? fs.readdirSync(RUNS) : []
   const fromAnEntryThatKeepsNoLease = (runId) =>
     [LEASE_FILE, STOPPED_FILE].every((file) => !fs.existsSync(path.join(RUNS, runId, file)))
-  const notLeftBehind = folders.filter(
-    (runId) => live.some((run) => run.runId === runId) || fromAnEntryThatKeepsNoLease(runId)
-  )
-  const leftBehind = runsLeftBehind({ processes: r.stdout, liveRunIds: notLeftBehind })
+  const olderEntry = folders.filter(fromAnEntryThatKeepsNoLease)
+  const leftBehind = runsLeftBehind({
+    processes: r.stdout,
+    liveRunIds: live.map((run) => run.runId)
+  })
   for (const runId of folders) {
-    if (!notLeftBehind.includes(runId) && !leftBehind.some((run) => run.runId === runId))
+    if (
+      !live.some((run) => run.runId === runId) &&
+      !olderEntry.includes(runId) &&
+      !leftBehind.some((run) => run.runId === runId)
+    )
       fs.rmSync(path.join(RUNS, runId), { recursive: true, force: true })
   }
-  for (const { runId } of leftBehind) stopRunLeftBehind(ip, runId)
+  for (const { runId } of leftBehind) if (!olderEntry.includes(runId)) stopRunLeftBehind(ip, runId)
   return leftBehind
 }
 
@@ -421,7 +434,7 @@ const othersIn = (runs) =>
   runs
     .map((run) =>
       run.leftBehind
-        ? `run ${run.runId} left behind, stopping: ${run.workers}`
+        ? `run ${run.runId}, with no live run on this Mac counting it: ${run.workers}`
         : `pid ${run.pid} in ${run.copy}: ${run.waitingSince ? 'waiting' : testsHeldBy(run)}`
     )
     .join(', ')
