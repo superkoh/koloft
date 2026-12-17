@@ -43,6 +43,7 @@ import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   chooseBackend,
+  closeActiveTab,
   gitInit,
   killSession,
   newSessionInWith,
@@ -54,10 +55,12 @@ import {
   panelTerm,
   processAlive,
   readCalls,
+  resumedId,
   runIn,
   startSessionIn,
   switchToRow,
   termIds,
+  turnOffSessionsAskingWhatIsNext,
   waitBooted,
   waitForCalls,
   wsGroup,
@@ -1341,14 +1344,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
-        await button.click()
-        await expect(button).toHaveAttribute('aria-pressed', 'false')
-        await expect
-          .poll(() =>
-            page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext))
-          )
-          .toBe(false)
+        await turnOffSessionsAskingWhatIsNext(page)
         await startAgentTab(page, env, backend)
         await expect.poll(() => prompts().length, { timeout: 30_000 }).toBe(1)
         expect(prompts()[0]).toContain('HELPERS')
@@ -1357,6 +1353,35 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         await quitAndClose(app)
       }
     })
+
+  // CC§37 AGY§17
+  test('a Claude Code session that started while sessions asked what’s next is not told to end its turns asking once it resumes after the owner turned that off', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const prompts = (): string[] =>
+      readCalls(env).map(({ argv }) =>
+        fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+      )
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startLocalSession(page, env, 'claude')
+      expect(prompts()[0]).toContain(ENDING_A_TURN)
+      await turnOffSessionsAskingWhatIsNext(page)
+      const row = wsRows(page, 'ws-a').first()
+      await closeActiveTab(app, page)
+      await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await row.click()
+      await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(2)
+      expect(resumedId(readCalls(env)[1])).toBe(readCalls(env)[0].sessionId)
+      expect(prompts()[1]).toContain('HELPERS')
+      expect(prompts()[1]).not.toContain(ENDING_A_TURN)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   // CODEX§17
   test('a Codex session gets the koloft skill through its app-server, from a folder outside the Codex home it shares with the owner’s own codex', async ({
