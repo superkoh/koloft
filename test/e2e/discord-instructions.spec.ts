@@ -5,7 +5,6 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import {
   closeActiveTab,
-  picksFor,
   settingsOnDisk,
   startSessionIn,
   terminalText,
@@ -238,7 +237,7 @@ test.describe('Discord: the owner agrees on the phone to an agent’s proposed c
     seedBinding(env)
     await withDiscord(env, async (page, fake) => {
       const line = 'Keep helpers short.'
-      fake.say(OWNER, `/koloft session new ${picksFor('claude')} --name Tidy -- sort it`)
+      fake.say(OWNER, '/koloft session new --name Tidy -- sort it')
       const helper = await liveSession(page, (s) => s.title === 'Tidy')
       await typeIn(page, helper.tabId, `/koloft instructions add -- ${line}`)
       const card = await cardFor(fake, line)

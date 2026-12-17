@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { hookOverrides, trustedInPlace } from '../../src/agents/codex/main/codexLaunchConfig'
+import {
+  developerInstructions,
+  hookOverrides,
+  trustedInPlace
+} from '../../src/agents/codex/main/codexLaunchConfig'
+
+// CODEX§17
+describe('the developer instructions Koloft hands Codex', () => {
+  it("half an emoji left alone anywhere in them, the owner's own text included, becomes the replacement character, so the value stays TOML that Codex decodes instead of taking the whole text raw; a whole emoji stays", () => {
+    expect(developerInstructions(['rules \ud83d', 'koloft 😀 \ude00'], 'owner \udc00 😀')).toBe(
+      'developer_instructions="owner � 😀\\n\\nrules �\\n\\nkoloft 😀 �"'
+    )
+  })
+
+  it.each([undefined, '', 42])(
+    "an owner with no developer instructions of their own (%j) gets only Koloft's parts",
+    (ownersOwn) => {
+      expect(developerInstructions(['rules', 'koloft'], ownersOwn)).toBe(
+        'developer_instructions="rules\\n\\nkoloft"'
+      )
+    }
+  )
+})
 
 // CODEX§27
 describe("Koloft's Codex hooks on an app-server's command line", () => {

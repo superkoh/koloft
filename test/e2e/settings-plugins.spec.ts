@@ -161,7 +161,7 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
     }
   })
 
-  test('every row opens its plugin’s own page with ‹ Plugins back and the same switch on top: Discord never set up shows only its switch and Set up with Alfred; a mandatory one says Always on, with its small jobs and its own settings', async ({
+  test('every row opens its plugin’s own page with ‹ Plugins back and the same switch on top: Discord never set up shows only its switch and Set up with Alfred; a mandatory one says Always on, with its own settings and no small jobs to set', async ({
     env
   }) => {
     const { app, page } = await launched(env)
@@ -199,12 +199,13 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       )
       await expect(main).toContainText('Needs Inbox.')
       await expect(main.getByRole('switch')).toHaveCount(0)
-      await expect(main.locator('.set-grp')).toHaveText(['Small jobs'])
-      expect(await jobs()).toEqual(['Always on', 'Name a new session', 'Translate a handover'])
+      await expect(main.locator('.set-grp')).toHaveCount(0)
+      expect(await jobs()).toEqual(['Always on'])
       await back()
 
       main = await page_('Workbench')
-      expect(await jobs()).toEqual(['Always on', 'Pick the documents to show'])
+      await expect(main.locator('.set-grp')).toHaveCount(0)
+      expect(await jobs()).toEqual(['Always on'])
       await back()
 
       main = await page_('Inbox')
@@ -213,8 +214,8 @@ test.describe('Settings ▸ Plugins: one row per plugin, a switch for each optio
       await back()
 
       main = await page_('Butler')
-      await expect(main.locator('.set-grp')).toHaveText(['Small jobs', 'Butler'])
-      expect(await jobs()).toEqual(['Always on', 'Route what you type in ⌘P', 'Alfred', 'Name'])
+      await expect(main.locator('.set-grp')).toHaveText(['Butler'])
+      expect(await jobs()).toEqual(['Always on', 'Alfred', 'Name'])
       await expect(main.getByLabel('Butler name')).toHaveValue('Alfred')
       await back()
 

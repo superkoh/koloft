@@ -35,14 +35,16 @@ export const CH = {
   },
   tab: {
     killedByMain: 'tab:killedByMain',
-    slept: 'tab:slept'
+    slept: 'tab:slept',
+    promptBeforeBind: 'tab:promptBeforeBind'
   },
   usage: {
     read: 'usage:read',
     changed: 'usage:changed'
   },
   toast: {
-    show: 'toast:show'
+    show: 'toast:show',
+    notice: 'toast:notice'
   },
   machine: {
     state: 'machine:state',

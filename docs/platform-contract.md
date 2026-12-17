@@ -1775,6 +1775,11 @@ inferred, not checked.
   modal hovers while looking the same. In macOS Screen Sharing (RFB over TCP 5900),
   collapsing overlays plus full-window 120–160 Hz repaints made the remote pointer flicker
   and vanish whenever a blurred modal was open.
+- **A press on a disabled `<button>` fires `pointerdown` and `pointerup` but no
+  `mousedown`, `mouseup` or `click`**, so a `window` `click` listener never learns of
+  it. Measured 2026-12-13 (Electron 43.9.1, Chromium 150.0.7871.250, a hidden window,
+  a left press sent with `webContents.sendInputEvent`, capture listeners on `window`):
+  seen were `pointerdown` and `pointerup` on the button, nothing else.
 
 ## §25 React and zustand
 
@@ -3794,6 +3799,28 @@ server unless a line says so.
   input method and its mode, then `TISSelectInputSource`, makes the system report the
   new source at once, but a window that already has focus keeps typing through the old
   one; it picks the new one up when its app is activated again.
+- **A Pinyin that starts cold lets the first keys through, then types them again.** The
+  source ID reads `com.apple.inputmethod.SCIM.ITABC` as soon as `TISSelectInputSource`
+  returns, but on a fresh clone Pinyin's process (`SCIM.app/…/SCIM_Extension.appex`) was
+  not running before the switch, and first showed up around the click that activated
+  the app again through the Dock; whether selecting alone starts it was not probed.
+  Until the input method answers, keys posted into the focused Electron window arrive
+  as plain keys (the letter's own keyCode, `isComposing` false) and xterm sends them to
+  the pty; a moment later the input method composes the same keys again, so "nihao"
+  came out "nihaonihao". Neither the source ID nor the process being up says it is
+  ready: in one red case `SCIM_Extension` had been up 500 ms before the first key, the
+  first four keys went through plain, and composing began 950 ms after the process
+  started. Plain `pkill` did not stop the process; `pkill -9` did. With the process
+  killed, the guest's disk cache dropped (`sudo purge`) and six `yes` processes running
+  before each case, typing at once was red 6 of 6; a probe key followed by a wait until
+  xterm shows a composition, then Esc (taken by the input method: it ends the
+  composition with nothing sent) and Delete (erasing the probe if it had gone through
+  plain) was green 6 of 6, and in all six the probe had gone through plain first.
+  Killing the process without dropping the cache was red 1 of 6, then 0 of 10; adding
+  the `yes` load, 0 of 6. The first Pinyin case of a whole-file run on a fresh clone,
+  typing at once, was red 3 times within half an hour and green once an hour later, on
+  the same commit; why the cold start was slow in those 3 was not probed. Measured
+  2026-12-16, the tart base image above, Electron 43.9.1.
 - **GitHub's `macos-latest` runner** (measured 2026-10-12, macOS 26.6.2, 1024×768
   display): SIP off; its system TCC.db already grants Accessibility to `/bin/bash`,
   `/usr/bin/osascript` and `/usr/libexec/sshd-keygen-wrapper` and Screen Recording to
@@ -5009,3 +5036,23 @@ Koloft dependents: `engines` in `package.json`, the Node version of
 Koloft dependents: `scripts/unquoted-globs.mjs`, run by `scripts/push-checks.mjs` before
 every Claude Code Bash call, and before a Codex or Antigravity shell command that
 `scripts/agent-hook.mjs` passes on to it.
+
+## §88 A page screenshot carries the main display's colour profile
+
+- **Without a forced profile, Electron draws in the main display's colour profile, and
+  `page.screenshot()` returns those drawn colours, even from a hidden window.** After the
+  main display's profile file (`/Library/ColorSync/Profiles/Displays/<display>.icc`) was
+  rewritten, the same build and seeds gave screenshots in which every colour had moved:
+  the CSS background `#161618` came out (22,22,23) before and (22,22,24) after, mid-greys
+  by up to about 12 levels, and the accent `#ec9670` came out (223,156,116) with the new
+  profile. No shape moved: every pixel of the new shot mapped to one single colour of the
+  old one (165,322 of 165,322 on the Accounts page's top).
+- **`--force-color-profile=srgb` on the command line makes the shot the CSS colours
+  exactly**, whatever the display: `#161618`, `#34343a`, `#f3f1ee` and `#ec9670` read
+  back as (22,22,24), (52,52,58), (243,241,238) and (236,150,112).
+- Measured 2026-12-17 on macOS 27.2.1 (arm64), Electron 43.9.1, a 4K external display
+  as the main one, with the `*-screens` e2e specs' shots compared pixel by pixel against
+  their baselines and against each other.
+
+Koloft dependents: `test/e2e/helpers/env.ts` launches every e2e app with the switch, so
+the `*-screens` pixel baselines hold on any display.
