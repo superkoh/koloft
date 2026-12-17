@@ -55,6 +55,12 @@ const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
 const HAS_A_COPY = 'has-a-copy'
 const PROCESS_LIST_MAX_BYTES = 64 * 1024 * 1024
+const CPUS_PER_TEST_RUNNING = 2
+const MB_PER_TEST_RUNNING = 2048
+const ALL_RUNS_TOGETHER_PER_ONE_RUN = 3 / 2
+const SHARE_OF_ONE_RUN_WORTH_STARTING_WITH = 1 / 2
+const SECONDS_BETWEEN_LOOKS_FOR_ROOM = 5
+const MB = 1024 * 1024
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -284,13 +290,79 @@ export function idleCopies({ folder, oldestFirst, inUse, leased }) {
   return copiesIn(folder, oldestFirst).filter(unusedIn([inUse, ...leased].join('\n')))
 }
 
-function leasedCopies() {
+function liveRuns() {
   const runs = path.join(SHARED, 'runs')
   if (!fs.existsSync(runs)) return []
   return fs
     .readdirSync(runs)
-    .map((runId) => lockHolder(path.join(runs, runId, LEASE_FILE))?.copy)
+    .map((runId) => {
+      const holder = lockHolder(path.join(runs, runId, LEASE_FILE))
+      return holder && { ...holder, runId }
+    })
     .filter(Boolean)
+}
+
+function leasedCopies() {
+  return liveRuns().map((run) => run.copy)
+}
+
+export function testsAtOnce({ cpus, memoryMb }) {
+  return Math.max(
+    1,
+    Math.min(Math.round(cpus / CPUS_PER_TEST_RUNNING), Math.floor(memoryMb / MB_PER_TEST_RUNNING))
+  )
+}
+
+export function shareOfTheVm({ oneRun, asked, tests, taken }) {
+  const wanted = asked ?? Math.max(1, Math.min(oneRun, tests))
+  if (taken === 0) return wanted
+  const free = Math.floor(oneRun * ALL_RUNS_TOGETHER_PER_ONE_RUN) - taken
+  if (asked !== null) return free >= asked ? asked : 0
+  const least = Math.min(wanted, Math.ceil(oneRun * SHARE_OF_ONE_RUN_WORTH_STARTING_WITH))
+  return free >= least ? Math.min(wanted, free) : 0
+}
+
+function sizeOfVm(ip) {
+  const r = ssh(ip, KIT, 'sysctl -n hw.ncpu hw.memsize')
+  const [cpus, bytes] = (r.stdout ?? '').trim().split('\n').map(Number)
+  if (r.status !== 0 || !(cpus > 0) || !(bytes > 0))
+    throw new Error(
+      `could not read the size of ${VM_NAME} (${r.error?.message ?? (r.stderr.trim() || `exit ${r.status}`)})`
+    )
+  return { cpus, memoryMb: Math.floor(bytes / MB) }
+}
+
+const othersIn = (runs) =>
+  runs.map((run) => `pid ${run.pid} in ${run.copy}: ${run.workers ?? 0}`).join(', ')
+
+async function takeRoomInVm({ stop, ip, runId, lease, asked, tests }) {
+  const size = sizeOfVm(ip)
+  const oneRun = testsAtOnce(size)
+  let told = false
+  for (;;) {
+    const { workers, others, taken } = await withCopiesLock(stop, () => {
+      const others = liveRuns().filter((run) => run.runId !== runId && run.workers > 0)
+      const taken = others.reduce((sum, run) => sum + run.workers, 0)
+      const workers = shareOfTheVm({ oneRun, asked, tests, taken })
+      if (workers > 0) fs.writeFileSync(lease, JSON.stringify({ ...lockHolder(lease), workers }))
+      return { workers, others, taken }
+    })
+    const theirs = `other runs in it hold ${taken} (${othersIn(others)})`
+    if (workers > 0) {
+      console.log(
+        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${asked !== null ? ', as --workers asks' : ''}${taken > 0 ? `; ${theirs}` : ''}`
+      )
+      return workers
+    }
+    if (!told)
+      console.log(
+        `e2e: waiting for room in ${VM_NAME}: all runs in it together run at most ${Math.floor(oneRun * ALL_RUNS_TOGETHER_PER_ONE_RUN)} tests at a time, and ${theirs}`
+      )
+    told = true
+    stopIfAsked(stop)
+    await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
+    stopIfAsked(stop)
+  }
 }
 
 function copiesFolder(cwd) {
@@ -402,23 +474,35 @@ export async function runInVm({
   output,
   playwrightArgs,
   tests,
+  repeatEach,
+  askedWorkers,
   env,
   withReport,
   stdio
 }) {
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   const runDir = path.join(SHARED, 'runs', runId)
+  const lease = path.join(runDir, LEASE_FILE)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
   await withCopiesLock(stop, () => {
     fs.mkdirSync(runDir, { recursive: true })
     fs.writeFileSync(
-      path.join(runDir, LEASE_FILE),
+      lease,
       JSON.stringify({ pid: process.pid, since: new Date().toISOString(), copy: cwd })
     )
   })
+  let workers
   try {
     await copyIntoVm(stop, ip, cwd)
+    workers = await takeRoomInVm({
+      stop,
+      ip,
+      runId,
+      lease,
+      asked: askedWorkers,
+      tests: tests.length * repeatEach
+    })
   } catch (error) {
     forget()
     throw error
@@ -431,7 +515,12 @@ export async function runInVm({
   const exports = Object.entries(guestEnv)
     .map(([k, v]) => `export ${k}=${quote(v)}`)
     .join('\n')
-  const fullArgs = [...playwrightArgs, '--test-list', `${guestRunDir}/list.txt`]
+  const fullArgs = [
+    ...playwrightArgs,
+    `--workers=${workers}`,
+    '--test-list',
+    `${guestRunDir}/list.txt`
+  ]
   fs.writeFileSync(
     path.join(runDir, 'run.sh'),
     `#!/bin/zsh

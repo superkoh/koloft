@@ -14,6 +14,8 @@ const DEFAULT_OUTPUT = 'test-results'
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
 const RUN_ON_THIS_MAC_AS_IS = new Set(['--list', '--help', '-h', '--version'])
 const RUNNER_VARIABLES = ['CI', 'DEBUG', 'PWDEBUG', 'FORCE_COLOR']
+const WORKERS_OPTIONS = ['--workers', '-j']
+const SPLIT_EACH_FILE_ACROSS_WORKERS = '--fully-parallel'
 
 const args = process.argv.slice(2)
 const hereEnv = { ...process.env, [ENTRY_MARK]: '1' }
@@ -49,6 +51,14 @@ function optionValue(list, name) {
   const i = list.findIndex((a) => a === name || a.startsWith(`${name}=`))
   if (i < 0) return null
   return list[i] === name ? list[i + 1] : list[i].slice(name.length + 1)
+}
+
+function askedWorkers() {
+  const asked = WORKERS_OPTIONS.map((name) => optionValue(args, name)).find((v) => v !== null)
+  if (asked === undefined) return null
+  if (!/^[1-9]\d*$/.test(asked))
+    throw new Error(`--workers takes a whole number of tests for the test VM, not ${asked}`)
+  return Number(asked)
 }
 
 function playwrightHere(runArgs, env, stdio = 'inherit') {
@@ -134,6 +144,7 @@ async function run(scratch) {
     return hereDone[0]
   }
 
+  const asked = askedWorkers()
   const testsOf = (files) => [...new Set(files.flatMap((f) => [...tests.get(f)]))]
   const wantedReport = process.env[JSON_REPORT]
   const both = here.length > 0
@@ -142,6 +153,10 @@ async function run(scratch) {
     both
       ? [...withoutOption(withoutOption(args, '--shard'), '--output'), `--output=${output}/${half}`]
       : withoutOption(args, '--shard')
+  const vmArgs = [
+    ...WORKERS_OPTIONS.reduce(withoutOption, halfArgs('vm')),
+    SPLIT_EACH_FILE_ACROSS_WORKERS
+  ]
   const stdio = both ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit']
   const hereReport = path.join(scratch, 'here.json')
   if (both) {
@@ -166,8 +181,10 @@ async function run(scratch) {
         ip,
         cwd: ROOT,
         output: path.resolve(ROOT, both ? `${output}/vm` : output),
-        playwrightArgs: ['-c', CONFIG, ...halfArgs('vm')],
+        playwrightArgs: ['-c', CONFIG, ...vmArgs],
         tests: testsOf(vm),
+        repeatEach: Number(optionValue(args, '--repeat-each') ?? 1),
+        askedWorkers: asked,
         env: {
           ...Object.fromEntries(
             Object.entries(process.env).filter(
