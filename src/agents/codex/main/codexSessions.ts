@@ -682,15 +682,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => ({}))
   }
 
-  private async browserOverrides(home: string, cwd: string): Promise<string[]> {
+  private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
     const readConfig = (): Promise<unknown> =>
       this.withRpc(home, (rpc) => rpc.request('config/read', { cwd }))
     // CODEX§28
     const read = await readConfig()
       .catch(readConfig)
       .catch(() => undefined)
-    if (!read) return []
-    const config = record(record(read).config)
+    return read ? record(record(read).config) : undefined
+  }
+
+  private browserOverrides(config: Record<string, unknown>): string[] {
     const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright')
     fs.mkdirSync(cacheDir, { recursive: true })
     return [
@@ -1030,7 +1032,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (conductor && (opts.trustFolder || assist)) seedAssistMemory(cwd)
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
-    const browser = endpoint ? await this.browserOverrides(home, cwd) : []
+    const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
+    const instructions = promptParts(
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      role,
+      ownerTextFor(ctx, conductor, assist)
+    )
+    // CODEX§17
+    const config =
+      !machine && (endpoint || instructions.length) ? await this.configAt(home, cwd) : undefined
+    const browser = endpoint && config ? this.browserOverrides(config) : []
     this.assertStarting()
     let bound: CodexRun | undefined
     const observe = (event: CodexEvent): void => {
@@ -1064,7 +1075,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         event.change
       )
     }
-    const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const openShim = machine
       ? undefined
       : this.startOpenShim(
@@ -1095,11 +1105,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           })
         : undefined
     )
-    const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
-      role,
-      ownerTextFor(ctx, conductor, assist)
-    )
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]
     const builtInStatusLine = this.deps.builtInStatusLine()
@@ -1126,7 +1131,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(builtInStatusLine ? [STATUS_LINE_CONFIG] : []),
         ...browser,
         SANDBOX_NETWORK,
-        ...(instructions.length ? [developerInstructions(instructions)] : []),
+        ...(instructions.length
+          ? [developerInstructions(instructions, config?.developer_instructions)]
+          : []),
         ...(opts.resumeSessionId ? permissionConfig(permissions) : []),
         CODEX_ASKS_AND_WAITS
       ]
