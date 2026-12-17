@@ -238,7 +238,7 @@ describe('a run whose run on this Mac is gone while its tests still run in the t
   const wrapperLine = (runId: string): string =>
     `sudo launchctl asuser 501 sudo -u admin HOME=/Users/admin USER=admin /bin/zsh ${RUNS}/${runId}/run.sh`
   const shellLine = (runId: string): string => `/bin/zsh ${RUNS}/${runId}/run.sh`
-  const playwrightLine = (runId: string, workers?: number): string =>
+  const playwrightLine = (runId: string, workers?: number | string): string =>
     `/Users/admin/node node_modules/@playwright/test/cli.js test -c playwright.config.ts --fully-parallel${workers === undefined ? '' : ` --workers=${workers}`} --test-list ${RUNS}/${runId}/list.txt`
   const OTHER_PROCESSES = [
     '/sbin/launchd',
@@ -268,6 +268,16 @@ describe('a run whose run on this Mac is gone while its tests still run in the t
   it('a run from the older entry, whose command line has no --workers, counts the 4 tests it always runs at once', () => {
     const left = runsLeftBehind({
       processes: processes(shellLine(OLDER), playwrightLine(OLDER)),
+      liveRunIds: []
+    })
+    expect(left.map((run) => [run.runId, testsHeldBy(run)])).toEqual([
+      [OLDER, OLDER_ENTRY_TESTS_AT_ONCE]
+    ])
+  })
+
+  it('a run from the older entry that passed the person’s --workers 50% through as is counts the 4 tests it always runs at once, not 50', () => {
+    const left = runsLeftBehind({
+      processes: processes(shellLine(OLDER), playwrightLine(OLDER, '50%')),
       liveRunIds: []
     })
     expect(left.map((run) => [run.runId, testsHeldBy(run)])).toEqual([

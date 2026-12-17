@@ -34,8 +34,12 @@ const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
+const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
 const STOPPED_FILE = 'stopped'
+const SECONDS_A_STOPPED_RUN_GETS_TO_END = 120
+const PKILL_SIGNALLED = 0
+const PKILL_FOUND_NONE = 1
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
@@ -293,12 +297,11 @@ export function idleCopies({ folder, oldestFirst, inUse, leased }) {
 }
 
 function liveRuns() {
-  const runs = path.join(SHARED, 'runs')
-  if (!fs.existsSync(runs)) return []
+  if (!fs.existsSync(RUNS)) return []
   return fs
-    .readdirSync(runs)
+    .readdirSync(RUNS)
     .map((runId) => {
-      const holder = lockHolder(path.join(runs, runId, LEASE_FILE))
+      const holder = lockHolder(path.join(RUNS, runId, LEASE_FILE))
       return holder && { ...holder, runId }
     })
     .filter(Boolean)
@@ -313,7 +316,7 @@ export function runsLeftBehind({ processes, liveRunIds }) {
   for (const line of processes.split('\n')) {
     const runId = line.match(/runs\/(\d+-[0-9a-f]+)\//)?.[1]
     if (!runId || liveRunIds.includes(runId)) continue
-    const workers = Number(line.match(/--workers=(\d+)/)?.[1] ?? 0)
+    const workers = Number(line.match(/--workers=(\d+)(?![\d%])/)?.[1] ?? 0)
     workersOf.set(runId, Math.max(workersOf.get(runId) ?? 0, workers))
   }
   return [...workersOf].map(([runId, workers]) => ({
@@ -323,29 +326,41 @@ export function runsLeftBehind({ processes, liveRunIds }) {
   }))
 }
 
+function markStopped(runDir) {
+  fs.mkdirSync(runDir, { recursive: true })
+  fs.writeFileSync(path.join(runDir, STOPPED_FILE), '')
+}
+
+function stopRunLeftBehind(ip, runId) {
+  const runDir = path.join(RUNS, runId)
+  const stoppedAt = fs.statSync(path.join(runDir, STOPPED_FILE), { throwIfNoEntry: false })?.mtimeMs
+  if (stoppedAt && Date.now() - stoppedAt < SECONDS_A_STOPPED_RUN_GETS_TO_END * 1000) return
+  const signal = stoppedAt ? 'KILL' : 'INT'
+  const sent = ssh(ip, KIT, `pkill -${signal} -f ${quote(`run[s]/${runId}/`)}`)
+  if (sent.status !== PKILL_SIGNALLED && sent.status !== PKILL_FOUND_NONE) return
+  markStopped(runDir)
+  console.log(
+    stoppedAt
+      ? `e2e: killed the tests run ${runId} left in ${VM_NAME}, still running ${SECONDS_A_STOPPED_RUN_GETS_TO_END} s after being told to stop`
+      : `e2e: told the tests run ${runId} left in ${VM_NAME} to stop, as its run on this Mac ended`
+  )
+}
+
 function stopRunsLeftBehind(ip, live) {
   const r = ssh(ip, KIT, 'ps -axww -o command=', { maxBuffer: PROCESS_LIST_MAX_BYTES })
   if (r.status !== 0) return []
-  const leftBehind = runsLeftBehind({
-    processes: r.stdout,
-    liveRunIds: live.map((run) => run.runId)
-  })
-  const runs = path.join(SHARED, 'runs')
-  const stillGoing = new Set(leftBehind.map((run) => run.runId))
-  for (const runId of fs.existsSync(runs) ? fs.readdirSync(runs) : []) {
-    if (!stillGoing.has(runId) && !live.some((run) => run.runId === runId))
-      fs.rmSync(path.join(runs, runId), { recursive: true, force: true })
+  const folders = fs.existsSync(RUNS) ? fs.readdirSync(RUNS) : []
+  const fromAnEntryThatKeepsNoLease = (runId) =>
+    [LEASE_FILE, STOPPED_FILE].every((file) => !fs.existsSync(path.join(RUNS, runId, file)))
+  const notLeftBehind = folders.filter(
+    (runId) => live.some((run) => run.runId === runId) || fromAnEntryThatKeepsNoLease(runId)
+  )
+  const leftBehind = runsLeftBehind({ processes: r.stdout, liveRunIds: notLeftBehind })
+  for (const runId of folders) {
+    if (!notLeftBehind.includes(runId) && !leftBehind.some((run) => run.runId === runId))
+      fs.rmSync(path.join(RUNS, runId), { recursive: true, force: true })
   }
-  for (const { runId } of leftBehind) {
-    const stopped = path.join(runs, runId, STOPPED_FILE)
-    if (fs.existsSync(stopped)) continue
-    fs.mkdirSync(path.dirname(stopped), { recursive: true })
-    fs.writeFileSync(stopped, '')
-    ssh(ip, KIT, `pkill -INT -f ${quote(`run[s]/${runId}/`)}`)
-    console.log(
-      `e2e: stopped the tests run ${runId} left in ${VM_NAME} after its run on this Mac ended`
-    )
-  }
+  for (const { runId } of leftBehind) stopRunLeftBehind(ip, runId)
   return leftBehind
 }
 
@@ -572,7 +587,7 @@ export async function runInVm({
   stdio
 }) {
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  const runDir = path.join(SHARED, 'runs', runId)
+  const runDir = path.join(RUNS, runId)
   const lease = path.join(runDir, LEASE_FILE)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
@@ -626,18 +641,22 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
     { env: sshEnv(KIT), stdio }
   )
+  let guestRunStillGoing = false
   child.on('exit', () => {
-    const guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${quote(`run[s]/${runId}/`)}`).status !== 1
+    guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${quote(`run[s]/${runId}/`)}`).status !== 1
     if (!guestRunStillGoing) writeLease(lease, holder)
   })
   return {
     child,
     report: path.join(runDir, 'report.json'),
-    stop: () => ssh(ip, KIT, `pkill -INT -f ${quote(`runs/${runId}/`)}`),
+    stop: () => {
+      markStopped(runDir)
+      return ssh(ip, KIT, `pkill -INT -f ${quote(`runs/${runId}/`)}`)
+    },
     collectOutput: () => {
       fs.mkdirSync(output, { recursive: true })
       rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
     },
-    forget
+    forget: () => guestRunStillGoing || forget()
   }
 }
