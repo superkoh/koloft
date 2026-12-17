@@ -41,4 +41,30 @@ describe('koloft commands', () => {
       knowPluginStates({})
     }
   })
+
+  it('a refusal for a connector that is off, or for a plugin off because a connector is off, names Settings ▸ Connectors, where a connector’s switch is', async () => {
+    const hub = {
+      ...testManifest('hub', ['hub']),
+      name: 'Hub',
+      mandatory: false,
+      kind: 'connector' as const
+    }
+    const list = { ...testManifest('list', ['list']), name: 'List', mandatory: false }
+    const commands = new Commands([hub, list])
+    commands.register({ hub: () => answered('hub ran'), list: () => answered('list ran') })
+    const caller = {} as Parameters<Commands['dispatch']>[2]
+    try {
+      knowPluginStates({ hub: { on: false }, list: { on: false, offBecause: hub } })
+      expect(await commands.dispatch('hub', [], caller)).toMatchObject({
+        exit: 1,
+        text: 'koloft: Hub is turned off in Settings ▸ Connectors.'
+      })
+      expect(await commands.dispatch('list', [], caller)).toMatchObject({
+        exit: 1,
+        text: 'koloft: List is off because Hub is turned off in Settings ▸ Connectors.'
+      })
+    } finally {
+      knowPluginStates({})
+    }
+  })
 })
