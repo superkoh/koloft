@@ -549,15 +549,13 @@ test.describe('The instructions for every workspace: written once in Settings â–
         ] as const)
 
       const helperStarts = nextCall()
-      await butlerSays('/koloft session new --model sonnet --effort low -- look into the logs')
+      await butlerSays('/koloft session new -- look into the logs')
       const helper = await helperStarts
       expect(helper.firstPrompt).toContain('This session is not Alfred itself')
       expect(holds(helper)).toBe(false)
 
       const inWorkspace = nextCall()
-      await butlerSays(
-        '/koloft session new --workspace ws-a --model sonnet --effort low -- fix the docs'
-      )
+      await butlerSays('/koloft session new --workspace ws-a -- fix the docs')
       expect(flagAfter((await inWorkspace).argv, '--append-system-prompt')).toBe(everyPart(EVERY))
 
       const scheduled = nextCall()

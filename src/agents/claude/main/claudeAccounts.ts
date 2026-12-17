@@ -546,8 +546,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       const why = shimAccountRefusals.get(tabId)
       shimAccountRefusals.delete(tabId)
       return why
-    },
-    standInForTheStrongestModel: () => picker.standInForTheStrongestModel()
+    }
   }
 
   return {

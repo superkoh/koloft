@@ -7,6 +7,8 @@ import {
   type CronEffort,
   type CreateTabOptions,
   type HostId,
+  type ModelOnAccounts,
+  type OwnPick,
   type SessionInfo,
   type SessionMethods,
   type SessionRow,
@@ -14,10 +16,9 @@ import {
   type WorkspaceRows,
   type WorktreeInfo
 } from '@shared/types'
-import { namedModel } from '@shared/cronModels'
-import { familyModelOf, resolvePick, tiersOf, type PickFacts } from '@shared/sessionPicks'
 import { agentGuide } from '@shared/agentGuide'
-import { PICK_FOR_THE_TASK } from '../prompts/text'
+import type { ModelFound } from '@shared/modelCheck'
+import { anotherAgentsModel, ownPickOf } from '@shared/sessionPicks'
 import {
   placedRows,
   resolveWorkspace,
@@ -113,6 +114,16 @@ export interface NewSessionArgs {
   backend?: BackendId
   prompt: string
 }
+
+export type PickedFrom =
+  { at: 'workspace'; workspace: string } | { at: 'butler' } | { at: 'koloft' }
+
+export type SessionPick = ModelFound | { ok: false; why: string }
+
+type PickedArgs = NewSessionArgs & { modelOnAccounts?: ModelOnAccounts }
+
+const DO_NOT_PICK_ANOTHER =
+  'Do not pick another --model or --effort yourself: stop and tell the owner, who can change that setting or name another.'
 
 const NEW_FLAGS: Record<
   string,
@@ -394,7 +405,7 @@ export interface SessionVerbDeps extends Pick<
   sessionMethods(): SessionMethods
   noUsableAccount(backend: BackendId): string | null
   installedBackends(): Promise<BackendAvailability[]>
-  pickFacts(backend: BackendId): Promise<PickFacts>
+  pickFor(backend: BackendId, named: OwnPick, from: PickedFrom): Promise<SessionPick>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
@@ -477,15 +488,19 @@ const aSessionOf = (backend: BackendId): string => {
   return `${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} session`
 }
 
-function modelAndEffortRefusal(backend: BackendId, args: NewSessionArgs): string | null {
-  if (!args.model || !args.effort)
-    return `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`
-  const owner = SESSION_BACKENDS.find(
-    (b) => b !== backend && (namedModel(b, args.model) || familyModelOf(b, args.model))
-  )
-  return owner
-    ? `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${tiersOf(backend)}.`
-    : null
+async function pickedArgs(
+  d: SessionVerbDeps,
+  backend: BackendId,
+  args: NewSessionArgs,
+  from: PickedFrom
+): Promise<Parsed<PickedArgs>> {
+  if (d.turnedOff(backend)) return { ok: true, value: args }
+  const picked = await d.pickFor(backend, ownPickOf(args.model, args.effort) ?? {}, from)
+  if (!picked.ok) return fail(picked.why)
+  return {
+    ok: true,
+    value: { ...args, ...picked.pick, modelOnAccounts: picked.onAccounts }
+  }
 }
 
 type StartPlace =
@@ -571,7 +586,7 @@ async function listSessions(
 async function startSibling(
   d: SessionVerbDeps,
   names: LaunchNames,
-  args: NewSessionArgs,
+  args: PickedArgs,
   me: SessionInfo,
   workspace: string,
   conductorTab: string | undefined,
@@ -701,7 +716,7 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
 async function launchSibling(
   d: SessionVerbDeps,
   names: LaunchNames,
-  args: NewSessionArgs,
+  args: PickedArgs,
   me: SessionInfo,
   workspace: string,
   conductorTab: string | undefined,
@@ -746,6 +761,7 @@ async function launchSibling(
       anyFreeWorktreeName: !!tree,
       model: args.model,
       effort: args.effort,
+      modelOnAccounts: args.modelOnAccounts,
       // ADR-0028
       permission: d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default',
       ownerWords,
@@ -1064,7 +1080,7 @@ export function sessionVerb(
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
-  startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
+  startHelper(overseer: SessionInfo, task: HelperTask): Promise<Parsed<string>>
   tabMoved(oldTabId: string, newTabId: string): void
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
@@ -1583,24 +1599,24 @@ export function sessionVerb(
       const place = newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
       if (!place.ok) return place.reply
       const { workspace, conductorTab, helper } = place
-      const { model, effort } = parsed.value
-      const unpicked = modelAndEffortRefusal(backend, parsed.value)
-      if (unpicked || !model || !effort)
+      const notItsModel = anotherAgentsModel(backend, parsed.value.model)
+      if (notItsModel)
         return refused(
-          unpicked ?? 'koloft session new: --model or --effort is missing.',
+          `koloft session new: ${notItsModel}. Name one of ${BACKEND_LABEL[backend]}'s, or leave --model out.`,
           EXIT_USAGE
         )
-      const resolved = d.turnedOff(backend)
-        ? undefined
-        : resolvePick(backend, { model, effort }, await d.pickFacts(backend))
-      if (resolved && !resolved.ok)
-        return refused(`koloft session new: ${resolved.error}`, EXIT_USAGE)
-      const picked = { ...parsed.value, ...resolved?.pick }
+      const picked = await pickedArgs(
+        d,
+        backend,
+        parsed.value,
+        helper ? { at: 'butler' } : { at: 'workspace', workspace }
+      )
+      if (!picked.ok) return refused(`koloft session new: ${picked.error}. ${DO_NOT_PICK_ANOTHER}`)
       const ownerWords = await ownerWordsOf(caller.session)
-      const reply = await startSibling(
+      return startSibling(
         d,
         names,
-        picked,
+        picked.value,
         caller.session,
         workspace,
         conductorTab,
@@ -1611,9 +1627,6 @@ export function sessionVerb(
         },
         !!helper
       )
-      return resolved?.note && reply.exit === 0
-        ? { ...reply, text: `${reply.text} ${resolved.note}` }
-        : reply
     }
     if (overseer && Object.hasOwn(SESSION_ACT_USAGE, sub))
       return sessionAct(sub, rest, caller, true)
@@ -1679,12 +1692,14 @@ export function sessionVerb(
   const startHelper = async (
     overseer: SessionInfo,
     { prompt, name, ownerWords, backend }: HelperTask
-  ): Promise<string | null> =>
-    (
+  ): Promise<Parsed<string>> => {
+    const picked = await pickedArgs(d, backend, { prompt, name, backend }, { at: 'koloft' })
+    if (!picked.ok) return fail(picked.error)
+    const tabId = (
       await launchSibling(
         d,
         names,
-        { prompt, name, backend },
+        picked.value,
         overseer,
         d.overseer.folder(),
         overseer.tabId,
@@ -1692,7 +1707,9 @@ export function sessionVerb(
         (tab) => repliesOwed.oweSession(tab, { owner: overseer.sessionId }),
         true
       )
-    )?.tabId ?? null
+    )?.tabId
+    return tabId ? { ok: true, value: tabId } : fail('Koloft could not start a helper.')
+  }
 
   const tabMoved = (oldTabId: string, newTabId: string): void => {
     names.moved(oldTabId, newTabId)

@@ -47,8 +47,7 @@ import {
   waitForCalls,
   worktreeDialog,
   wsMenuTexts,
-  wsRows,
-  picksFor
+  wsRows
 } from './helpers/p1'
 import {
   addRemoteWorkspace,
@@ -522,7 +521,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await runIn(
         page,
         centerTerm(page),
-        `/koloft session new ${picksFor('codex')} --backend codex --workspace ${remoteKey(env)} --name kid -- hello`
+        `/koloft session new --backend codex --workspace ${remoteKey(env)} --name kid -- hello`
       )
       const row = wsRows(page, REMOTE_WS_NAME)
       await expect(row.locator('.ws-tab-sub')).toContainText('exited (code 3)', {
@@ -1266,7 +1265,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-12: with Claude switched off in Settings ▸ Sessions, Codex becomes the default and what Koloft Assist runs on, the last method left on cannot be switched off, and the New session menus of this Mac and of the remote workspace offer no Claude and start Codex', async ({
+  test('E-RC-12: with Claude switched off in Settings ▸ Sessions, Codex becomes the default and what the butler runs on, the last method left on cannot be switched off, and the New session menus of this Mac and of the remote workspace offer no Claude and start Codex', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -1280,17 +1279,18 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const methodSwitch = (name: string): Locator =>
         page.getByRole('switch', { name: `Enable ${name}`, exact: true })
       await expect(defaultMethod).toHaveText('Claude')
-      expect(settingsOnDisk(env).assist).toEqual({ backend: 'claude' })
       await methodSwitch('Claude').uncheck()
       await expect(defaultMethod).toHaveText('Codex')
-      await expect.poll(() => settingsOnDisk(env).assist).toEqual({ backend: 'codex' })
       await expect(methodSwitch('Codex')).toBeEnabled()
       await methodSwitch('Antigravity').uncheck()
       await expect(methodSwitch('Codex')).toBeChecked()
       await expect(methodSwitch('Codex')).toBeDisabled()
       await expect(methodSwitch('Claude')).toBeEnabled()
       await page.getByRole('tab', { name: 'Assist', exact: true }).click()
-      const runsOn = page.getByRole('button', { name: 'Koloft Assist runs on' })
+      await page.getByRole('button', { name: /^Alfred: / }).click()
+      await expect(page.locator('.set-main .set-ph h3')).toHaveText('Butler')
+      await page.getByRole('button', { name: /^Alfred: / }).click()
+      const runsOn = page.getByRole('button', { name: 'Alfred runs on' })
       await expect(runsOn).toHaveText('Codex')
       await runsOn.click()
       await expect(agentRow(page, 'Claude')).toHaveAttribute('aria-disabled', 'true')

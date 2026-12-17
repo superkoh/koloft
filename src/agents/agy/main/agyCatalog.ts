@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { AgentCatalog, AgentOneShot, OneShotTarget } from '@core/agent/agentsMain'
-import type { McpServer, ModelOnAccounts } from '@shared/types'
+import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import { readAgyModels } from './agyAccounts'
 import { WORDS_NOT_PROBED, withSystemFirst, type ModelAndEffort } from '@core/assistModels'
@@ -42,8 +42,6 @@ export const agyOneShot: AgentOneShot = {
   argv: (job, launch) => AGY_ONE_SHOT(withSystemFirst(job), launch),
   stdin: () => '',
   answerFrom: agyResponse,
-  // AGY§21
-  saysItHasNoSuchModel: /invalid model selection/,
   stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
@@ -149,14 +147,8 @@ async function modelsListedTo(target: OneShotTarget | null): Promise<ListedModel
 export const agyCatalog = (
   ownersGemini: () => string,
   holdsGit: (folder: string) => Promise<boolean>,
-  oneShotTarget: (
-    model: string | undefined,
-    onAccounts: ModelOnAccounts
-  ) => Promise<OneShotTarget | null>,
   oneShotTargetOn: (account: string) => Promise<OneShotTarget | null>
 ): AgentCatalog => ({
-  // AGY§21
-  listedModels: async () => modelsListedTo(await oneShotTarget(undefined, {})),
   // AGY§21
   listedModelsOf: async (account) => modelsListedTo(await oneShotTargetOn(account)),
   oneShot: agyOneShot,

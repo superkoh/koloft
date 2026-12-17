@@ -11,7 +11,7 @@ const SLOTS_EACH_AGENT_FILLS = PLUGINS.flatMap((p) => p.slotsEachAgentFills ?? [
 const SLOTS_ANY_AGENT_ADDS_TO = PLUGINS.flatMap((p) => p.slotsAnyAgentAddsTo ?? [])
 const BLOCKS = PLUGINS.flatMap((p) => p.text ?? [])
 const BLOCKS_PICKED_BY_A_FLAG = BLOCKS.filter((block) => block.whenAgentFlag)
-const VALUES_ONLY_A_SESSIONS_PROMPT_IS_GIVEN = ['question-tool', 'session-model-tiers']
+const VALUES_ONLY_A_SESSIONS_PROMPT_IS_GIVEN = ['question-tool']
 const NO_AGENT: PromptContext = {}
 const THE_BUTLERS_ROLE: PromptContext = {
   values: { 'butler-name': 'Alfred' },

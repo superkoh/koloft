@@ -17,7 +17,7 @@ import { useSettingsUpdate } from './useSettingsUpdate'
 import '../../cronJobs.css'
 
 const ROW_NOTE =
-  "A session starts on this unless its workspace's Session defaults, a scheduled task or you name another."
+  "A new session starts on this unless its workspace's Session defaults, a scheduled task, you or your instructions name another."
 
 function DefaultModelRow({ backend }: { backend: BackendId }): JSX.Element {
   const all = useStore((s) => s.settings.koloftPicks)

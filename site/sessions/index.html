@@ -152,10 +152,10 @@
             either, it starts the way the agent always does. This counts for a session you start
             yourself (the + button, <kbd>⌘N</kbd>, or <kbd>⌘P</kbd> when it starts the session in
             this folder, but not a helper of your butler that <kbd>⌘P</kbd> hands your words to),
-            and for a <a href="../scheduled/">scheduled job</a>, for each part it leaves on
-            <code>Default</code> or <code>Same as usual</code>. A resume, a restart and a session an
-            agent starts do not take it. If the model does not take that thinking level, the session
-            starts without it. Every agent gets this, on your Mac and in a
+            for a <a href="../scheduled/">scheduled job</a>, for each part it leaves on
+            <code>Default</code> or <code>Same as usual</code>, and for a session an agent starts in
+            this folder, for each part the agent does not name itself. A resume and a restart do not
+            take it. Every agent gets this, on your Mac and in a
             <a href="../remote/">remote folder</a>.
           </li>
           <li id="model-list">
@@ -172,19 +172,14 @@
           </li>
           <li>
             For Codex and Antigravity, Koloft checks the model you picked against the model lists of
-            those same accounts. When none of them has it and it is one of the models Koloft knows
-            (Codex's Sol, Astra and Luna; Antigravity's Carbon, Neon and Hydrogen), the session
-            starts on the next model down (or on the agent's own model), at the highest thinking
-            level that model takes up to the one you picked (or with none), and a short note says
-            so, such as
-            <code>This account has no carbon model, so it runs on gemini-4-neon.</code> Any other
-            model that none of them has, except the older Antigravity models below, is passed to the
-            agent as it is, with no note. An Antigravity session set to Carbon or Neon also starts
-            on another model when Koloft cannot read any of those lists. A saved older Antigravity
-            model (<code>gemini-4-argon</code>, <code>gemini-3.8-flash</code> or
-            <code>gemini-3.1-pro</code>) that none of your accounts has any more runs on the newest
-            Hydrogen model they have (today <code>gemini-4-hydrogen</code>), and when Koloft cannot
-            read their lists, on <code>gemini-4-hydrogen</code>. A short note says so.
+            those same accounts. Koloft never starts another model in its place. When none of them
+            has it, the session does not start: a note says that no account of that agent has it,
+            and where it was set, with a <code>Pick again</code> button. The same happens when none
+            of the accounts that have it runs it at the thinking level picked. When Koloft cannot
+            read their lists, a short name such as <code>Sol</code> does not start either, because
+            Koloft cannot tell which version to start (that note has an
+            <code>Open account settings</code> button); a full name such as
+            <code>gpt-6.2-sol</code> then goes to the agent as it is.
           </li>
           <li id="default-model">
             Settings ▸ Sessions ▸ Default model has one row for each agent that is on. A session
@@ -193,10 +188,10 @@
             button shows the pick, such as <code>Opus · High</code>, or
             <code>Claude's own</code> when nothing is set; click it for the same model and thinking
             choices. It counts for the + button, <kbd>⌘N</kbd>, a session <kbd>⌘P</kbd> starts in a
-            folder, scheduled jobs and <a href="../accounts/#assist">your butler</a> left on
-            <code>Default</code>, on your Mac and in a remote folder, but not for a resume, a
-            restart, a helper of your butler that <kbd>⌘P</kbd> hands your words to, or a session an
-            agent starts.
+            folder, a helper of your butler that <kbd>⌘P</kbd> hands your words to, a session an
+            agent starts without naming a model, scheduled jobs and
+            <a href="../accounts/#assist">your butler</a> left on <code>Default</code>, on your Mac
+            and in a remote folder, but not for a resume or a restart.
           </li>
           <li id="instructions">
             Last in the <code>Session defaults…</code> box is <code>Instructions</code>: write what

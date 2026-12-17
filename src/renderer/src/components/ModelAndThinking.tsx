@@ -1,20 +1,9 @@
 import { useState, type JSX } from 'react'
 import { CRON_EFFORTS, type BackendId, type CronEffort, type OwnPick } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { effortLabel } from '@shared/efforts'
 import { modelLabel, pickedModelLabel, pickedModelName, withoutItsEffort } from '@shared/modelNames'
 import type { PickerModels } from '../useModelChoices'
-
-const EFFORT_LABEL: Record<CronEffort, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max'
-}
-
-export function effortLabel(effort: CronEffort): string {
-  return EFFORT_LABEL[effort]
-}
 
 export const ownModelHint = (label: string): string =>
   `Default = the model ${label} itself starts on.`
@@ -48,11 +37,9 @@ export function useFieldFocus(): {
 
 export function modelNoAccountHas(
   choices: PickerModels,
-  model: string | undefined,
-  unsetModelRuns?: string
+  model: string | undefined
 ): string | undefined {
-  const runs = model || unsetModelRuns
-  const short = runs && pickedModelName(choices.backend, withoutItsEffort(runs))
+  const short = model && pickedModelName(choices.backend, withoutItsEffort(model))
   return short && choices.everyAccountListed && !choices.models.some((m) => m.id === short)
     ? short
     : undefined
@@ -62,7 +49,6 @@ export function ModelAndThinking(p: {
   choices: PickerModels
   model: string
   unsetModel: string
-  unsetModelRuns?: string
   onModel(model: string): void
   modelHint?: string
   efforts: readonly CronEffort[]
@@ -74,15 +60,11 @@ export function ModelAndThinking(p: {
   const backend = p.choices.backend
   const picked = p.model && pickedModelName(backend, p.model)
   const offered = p.choices.models.map((m) => ({ value: m.id, label: m.label }))
-  const gone = modelNoAccountHas(p.choices, p.model, p.unsetModelRuns)
+  const gone = modelNoAccountHas(p.choices, p.model)
   const goneChip = gone && (picked || '')
   const goneLine =
     gone &&
-    `No ${BACKEND_LABEL[backend]} account has ${modelLabel(gone)}${
-      picked
-        ? `. Pick another, or ${p.unsetModel}.`
-        : ', Koloft’s default for this. Pick one it has.'
-    }`
+    `No ${BACKEND_LABEL[backend]} account has ${modelLabel(gone)}. Pick another, or ${p.unsetModel}.`
   const modelChips = [
     { value: '', label: p.unsetModel },
     ...offered,
@@ -94,7 +76,7 @@ export function ModelAndThinking(p: {
     { value: '', label: p.unsetEffort },
     ...CRON_EFFORTS.filter((e) => p.efforts.includes(e)).map((e) => ({
       value: e,
-      label: EFFORT_LABEL[e]
+      label: effortLabel(e)
     }))
   ]
   return (

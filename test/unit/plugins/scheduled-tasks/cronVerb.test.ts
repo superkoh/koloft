@@ -250,33 +250,23 @@ describe('koloft cron: changing tasks', () => {
     expect('autoClose' in c.runner.state().jobs[0]).toBe(false)
   })
 
-  it('refuses an --effort the Antigravity model would exit on and names the levels it takes, while an edit that leaves --effort out of an older such task still goes through', async () => {
+  it('saves an --effort as given, never refusing or dropping one, as the run checks it against the accounts’ lists', async () => {
     const c = cron([job({ backend: 'agy', effort: 'xhigh' })], { backend: 'agy' })
     expect(
-      await c.run('add', '--name', 'n2', '--daily', '04:00', '--effort', 'medium', '--', 'Go')
-    ).toEqual({
-      text: 'koloft cron: the default model does not take --effort medium; it takes low, high.',
-      exit: 1
-    })
-    expect(
-      await c.run('edit', 'nightly', '--model', 'gemini-4-argon-low', '--effort', 'high')
-    ).toEqual({
-      text: 'koloft cron: gemini-4-argon-low does not take --effort high; it takes low.',
-      exit: 1
-    })
+      (await c.run('add', '--name', 'n2', '--daily', '04:00', '--effort', 'medium', '--', 'Go'))
+        .exit
+    ).toBe(0)
+    expect(c.runner.state().jobs.find((j) => j.name === 'n2')).toMatchObject({ effort: 'medium' })
     expect((await c.run('edit', 'nightly', '--name', 'renamed')).exit).toBe(0)
-    expect(c.runner.state().jobs[0]).toMatchObject({ name: 'renamed', backend: 'agy' })
-    expect('effort' in c.runner.state().jobs[0]).toBe(false)
+    expect(c.runner.state().jobs[0]).toMatchObject({ name: 'renamed', effort: 'xhigh' })
+    expect(
+      (await c.run('edit', 'renamed', '--model', 'gemini-4-argon-low', '--effort', 'high')).exit
+    ).toBe(0)
+    expect(c.runner.state().jobs[0]).toMatchObject({ model: 'gemini-4-argon-low', effort: 'high' })
   })
 
-  it('takes xhigh for Gemini 4 Neon, and reads an id ending -xhigh as that one level', async () => {
+  it('takes xhigh for Gemini 4 Neon', async () => {
     const c = cron([job({ backend: 'agy' })], { backend: 'agy' })
-    expect(
-      await c.run('edit', 'nightly', '--model', 'gemini-4-neon-xhigh', '--effort', 'high')
-    ).toEqual({
-      text: 'koloft cron: gemini-4-neon-xhigh does not take --effort high; it takes xhigh.',
-      exit: 1
-    })
     expect(
       (await c.run('edit', 'nightly', '--model', 'gemini-4-neon', '--effort', 'xhigh')).exit
     ).toBe(0)

@@ -37,15 +37,7 @@ async function freshPicker() {
   vi.resetModules()
   const { ModelAndThinking } = await import('../../src/renderer/src/components/ModelAndThinking')
   const { useModelChoices } = await import('../../src/renderer/src/useModelChoices')
-  return function Picker({
-    backend,
-    saved,
-    unsetModelRuns
-  }: {
-    backend: BackendId
-    saved: string
-    unsetModelRuns?: string
-  }): JSX.Element {
+  return function Picker({ backend, saved }: { backend: BackendId; saved: string }): JSX.Element {
     const [model, setModel] = useState(saved)
     const choices = useModelChoices(backend)
     return (
@@ -54,7 +46,6 @@ async function freshPicker() {
           choices={choices}
           model={model}
           unsetModel="Default"
-          unsetModelRuns={unsetModelRuns}
           onModel={setModel}
           efforts={choices.effortsOf(model || undefined)}
           effort=""
@@ -92,7 +83,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('the model buttons of every picker — workspace defaults, a scheduled job, an Assist job, the butler', () => {
+describe('the model buttons of every picker — workspace defaults, a scheduled job, the butler', () => {
   it('offer Claude’s Opus, Sonnet, Haiku and Fable, and no Other… box, without reading any account', async () => {
     const Picker = await freshPicker()
     render(<Picker backend="claude" saved="" />)
@@ -171,24 +162,12 @@ describe('the model buttons of every picker — workspace defaults, a scheduled 
     expect(redLines()).toEqual([])
   })
 
-  it('show Default red, with a red line, when the field is left on Default and the model Koloft runs for it is on no account’s list', async () => {
+  it('never show Default red, as a field left on Default names no model of its own', async () => {
     answer = async () => offered('Sol', 'Astra')
     const Picker = await freshPicker()
-    render(<Picker backend="codex" saved="" unsetModelRuns="gpt-6-luna" />)
+    render(<Picker backend="codex" saved="" />)
     await settle()
     expect(lit()).toEqual(['Default'])
-    expect(gone()).toEqual(['Default'])
-    expect(redLines()).toEqual([expect.stringMatching(/^No Codex account has Luna\b/)])
-    fireEvent.click(screen.getByRole('button', { name: 'Sol' }))
-    expect(gone()).toEqual([])
-    expect(redLines()).toEqual([])
-  })
-
-  it('show Default without red when the model Koloft runs for it is on an account’s list', async () => {
-    answer = async () => offered('Sol', 'Luna')
-    const Picker = await freshPicker()
-    render(<Picker backend="codex" saved="" unsetModelRuns="gpt-6-luna" />)
-    await settle()
     expect(gone()).toEqual([])
     expect(redLines()).toEqual([])
   })

@@ -1,0 +1,23 @@
+div.set-grp
+  {display: block; color: rgb(144, 139, 132); font-size: 11px; font-weight: 650; letter-spacing: 0.88px; text-transform: uppercase; margin: 2px 0px -2px 0px}
+  "Butler"
+
+div.set-row
+  {display: flex; align-items: center; padding: 12px 0px 12px 0px; gap: 18px}
+  div.set-lab
+    {display: block; min-width: 0px; flex-grow: 1; flex-basis: 0%}
+    b
+      {display: block; font-size: 13px; font-weight: 550}
+      "Alfred"
+    small
+      {display: block; color: rgb(144, 139, 132); font-size: 11.5px; line-height: 1.55; margin: 1px 0px 0px 0px}
+      "Your butler, whom you talk to from the top of the sidebar."
+    small
+      {display: block; color: rgb(144, 139, 132); font-size: 11.5px; line-height: 1.55; margin: 1px 0px 0px 0px}
+      "Set on Plugins ▸ Butler."
+  button.mini [title="Open Plugins ▸ Butler" aria-label="Alfred: Claude"]
+    {display: flex; background-color: rgb(52, 52, 58); align-items: center; font-size: 13px; font-weight: 600; line-height: 1; text-align: center; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.17); border-radius: 7px; padding: 7px 14px 7px 14px; gap: 5px}
+    "Claude"
+    svg
+      {display: block; width: 14px; height: 14px; overflow-x: hidden; overflow-y: hidden}
+      shape 858376f1

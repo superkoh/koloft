@@ -701,7 +701,7 @@ describe('the butler', () => {
     ).toEqual([
       expect.stringContaining('koloft session list, with no options, gives you every session'),
       expect.stringContaining("What you send a project's session"),
-      expect.stringContaining('Every session you start gets the model and effort')
+      expect.stringContaining('Start a session without --model and --effort')
     ]))
 
   it('a conversation started while a plugin was off is told, with the switch, the sentences that plugin adds to its prompt; one that never had them off is told none', async () => {

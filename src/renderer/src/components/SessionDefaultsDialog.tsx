@@ -1,3 +1,4 @@
+import { effortLabel } from '@shared/efforts'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { IconClose } from '../icons'
 import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shared/types'
@@ -11,12 +12,7 @@ import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@cor
 import { WORKSPACE_TEXT_MAX_BYTES } from '@plugins/sessions/shared/workspaceInstructions'
 import { useStore } from '../store'
 import { useModelChoices } from '../useModelChoices'
-import {
-  ModelAndThinking,
-  KOLOFT_DEFAULT_MODEL,
-  effortLabel,
-  useFieldFocus
-} from './ModelAndThinking'
+import { ModelAndThinking, KOLOFT_DEFAULT_MODEL, useFieldFocus } from './ModelAndThinking'
 import { InstructionsChangeLines } from './InstructionsChange'
 import { WorkspaceConnectorsRows } from './WorkspaceConnectorsPicker'
 import '../cronJobs.css'
@@ -29,7 +25,7 @@ interface PickFields {
 const NOT_SET: PickFields = { model: '', effort: '' }
 
 const INTRO =
-  'A session you start in this workspace yourself — the + button, ⌘N, ⌘P — starts on this model and thinking. Pick an agent to set its own.'
+  'A new session in this workspace starts on this model and thinking: one you start (the + button, ⌘N, ⌘P), one an agent or your butler starts here, an Inbox button’s, and a scheduled task set to Default. A model named in a message, the instructions or the project’s files comes first. Pick an agent to set its own.'
 const FOLLOWED_HINT =
   "Sessions started in this workspace get the instructions for every workspace first, then this workspace's own. You write them in Settings ▸ Sessions."
 const LEFT_OUT_HINT =

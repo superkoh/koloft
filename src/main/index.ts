@@ -49,17 +49,18 @@ import {
   turnedOffLine,
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
-import { listsModels, ownPickOf, type ListedModel } from '@shared/sessionPicks'
-import { checkModel, type ModelCheck, type ModelFound } from '@shared/modelCheck'
-import type { LaunchNotice, ModelSetting } from '@shared/pickAgain'
-import { ASSIST_JOBS } from '@core/assistJobs'
-import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
+import { listsModels, ownPickOf } from '@shared/sessionPicks'
 import {
-  assistBackendsFor,
-  assistLaunchOn,
-  assistRowBackend,
-  type AssistLaunch
-} from '@shared/assistPicks'
+  checkModel,
+  withTheEffortItsModelNames,
+  type ModelCheck,
+  type ModelFound
+} from '@shared/modelCheck'
+import type { LaunchNotice, ModelSetting } from '@shared/pickAgain'
+import type { ModelAndEffort } from '@core/assistModels'
+import { effortLabel } from '@shared/efforts'
+import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
+import { butlerBackend, butlerBackends, butlerPickOn } from '@shared/assistPicks'
 import { flushAttention, loadLastRunAttention, saveAttention } from './attentionFile'
 import {
   flushPendingNudges,
@@ -324,7 +325,7 @@ import {
 } from '@plugins/butler/api'
 import { pluginStateOf, switchesThatAct } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
-import type { AssistRowId, ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
+import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
 import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
@@ -407,6 +408,8 @@ type SessionVerbDeps = PluginStartDeps['sessions']['session']
 type ClosableSession = ReturnType<SessionVerbDeps['closable']>[number]
 type Target = Parameters<SessionVerbDeps['command']>[1]
 type SessionScreen = Awaited<ReturnType<SessionVerbDeps['screen']>>
+type PickedFrom = Parameters<SessionVerbDeps['pickFor']>[2]
+type SessionPick = Awaited<ReturnType<SessionVerbDeps['pickFor']>>
 type HelperTask = Parameters<SessionsStarted['sessionCommand']['startHelper']>[1]
 type SlashTarget = Parameters<SessionsStarted['slash']['typeWhenIdle']>[0]
 type SlashReplyTo = Parameters<SessionsStarted['slash']['typeWhenIdle']>[2]
@@ -1761,9 +1764,8 @@ const workbenchCommands: PluginStartDeps['workbench']['commands'] = {
 
 const agentsMain = new AgentsMain()
 const assist = koloftAssist({
-  picks: loadSettings,
   enabled: (backend) => !turnedOffNow(backend),
-  modelFor: (row, backend, launch) => assistJobModel(row, backend, launch),
+  modelFor: smallJobModel,
   target: (backend, model, onAccounts) => agentsMain.oneShotTarget(backend, model, onAccounts),
   oneShot: (backend) => agentsMain.oneShot(backend)
 })
@@ -1783,7 +1785,7 @@ function installedBackends(): Promise<BackendAvailability[]> {
 
 async function assistBackendChoice(): Promise<AssistBackendChoice> {
   const settings = loadSettings()
-  const order = assistBackendsFor('butler', settings)
+  const order = butlerBackends(settings)
   const preferred = order[0]
   const inputs = {
     enabled: settings.sessionMethods.enabled,
@@ -1794,13 +1796,8 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
   const notOnPreferred = 'error' in choice ? choice.inFull : choice.because
   if (notOnPreferred) logWhyButlerIsNotOn(preferred, inputs, notOnPreferred)
   if ('error' in choice) return choice
-  const own = assistLaunchOn('butler', choice.backend, settings)
   const launch = await modelToLaunch(choice.backend, [
-    {
-      pick: ownPickOf(own.model, own.effort),
-      from: { at: 'assist', row: 'butler' },
-      saidAs: `set in: ${butlerNameNow()}`
-    },
+    butlerLayer(choice.backend),
     koloftLayer(choice.backend)
   ])
   if (!launch.ok) {
@@ -1900,20 +1897,6 @@ const sessionSyncDeps: PluginStartDeps['sessions']['sessionSync'] = {
   notice: noticeOf
 }
 
-const A_MODEL_LIST_IS_READ_AGAIN_AFTER_MS = 3_600_000
-const modelLists = new Map<BackendId, { at: number; listed: Promise<ListedModel[] | undefined> }>()
-
-function listedModels(backend: BackendId): Promise<ListedModel[] | undefined> {
-  const kept = modelLists.get(backend)
-  if (kept && Date.now() - kept.at < A_MODEL_LIST_IS_READ_AGAIN_AFTER_MS) return kept.listed
-  const listed = agentsMain.listedModels(backend).catch(() => undefined)
-  modelLists.set(backend, { at: Date.now(), listed })
-  void listed.then((models) => {
-    if (!models?.length && modelLists.get(backend)?.listed === listed) modelLists.delete(backend)
-  })
-  return listed
-}
-
 const modelsOfTheAccounts = accountModels({
   accounts: listAccounts,
   read: (backend, account) => agentsMain.listedModelsOf(backend, account),
@@ -1923,19 +1906,20 @@ const modelsOfTheAccounts = accountModels({
 async function modelCheckOn(
   backend: BackendId,
   asked: OwnPick,
-  lastReadWillDo = false
+  { lastReadWillDo = false, namedAsIs = false } = {}
 ): Promise<ModelCheck> {
   const lists =
     asked.model && listsModels(backend)
       ? await modelsOfTheAccounts.ofEachAccount(backend, lastReadWillDo)
       : []
-  return checkModel(backend, asked, lists)
+  return checkModel(backend, asked, lists, namedAsIs)
 }
 
 interface PickLayer {
   pick: OwnPick | undefined
   from: ModelSetting
   saidAs: string
+  named?: true
 }
 
 type ModelToLaunch = ModelFound | { ok: false; notice: LaunchNotice }
@@ -1943,33 +1927,39 @@ type ModelToLaunch = ModelFound | { ok: false; notice: LaunchNotice }
 function cannotStart(
   backend: BackendId,
   check: Extract<ModelCheck, { ok: false }>,
-  layer: PickLayer,
-  saidOf: string
+  layers: readonly PickLayer[],
+  asked: OwnPick
 ): LaunchNotice {
   const agent = BACKEND_LABEL[backend]
-  const said = (line: string): string =>
-    saidOf ? `${saidOf}: ${line.charAt(0).toLowerCase()}${line.slice(1)}` : line
-  return check.why === 'lists not read'
-    ? {
-        text: said(
-          `Couldn’t read the ${agent} accounts’ model lists, so Koloft can’t tell which ${check.label} to run`
-        ),
-        opens: { at: 'accounts' }
-      }
-    : { text: said(`No ${agent} account has ${check.label} (${layer.saidAs})`), opens: layer.from }
+  const gaveModel = layers.find((l) => l.pick?.model) ?? layers[0]!
+  if (check.why === 'lists not read')
+    return {
+      text: `Couldn’t read the ${agent} accounts’ model lists, so Koloft can’t tell which ${check.label} to run`,
+      opens: { at: 'accounts' }
+    }
+  if (check.why === 'no account takes the effort') {
+    const gaveEffort = layers.find((l) => l.pick?.effort) ?? gaveModel
+    return {
+      text: `No ${agent} account runs ${check.label} at ${effortLabel(asked.effort!)} thinking (model ${gaveModel.saidAs}; thinking ${gaveEffort.saidAs})`,
+      opens: gaveEffort.from
+    }
+  }
+  return {
+    text: `No ${agent} account has ${check.label} (${gaveModel.saidAs})`,
+    opens: gaveModel.from
+  }
 }
 
 async function modelToLaunch(
   backend: BackendId,
-  layers: readonly PickLayer[],
-  saidOf = '',
-  lastReadWillDo = false
+  asIfSet: readonly PickLayer[]
 ): Promise<ModelToLaunch> {
+  const layers = asIfSet.map((l) => ({ ...l, pick: withTheEffortItsModelNames(backend, l.pick) }))
   const asked = pickByLayers(layers.map((l) => l.pick)) ?? {}
-  const checked = await modelCheckOn(backend, asked, lastReadWillDo)
+  const namedAsIs = layers.find((l) => l.pick?.model)?.named === true
+  const checked = await modelCheckOn(backend, asked, { namedAsIs })
   if (checked.ok) return checked
-  const gave = layers.find((l) => l.pick?.model) ?? layers[0]!
-  return { ok: false, notice: cannotStart(backend, checked, gave, saidOf) }
+  return { ok: false, notice: cannotStart(backend, checked, layers, asked) }
 }
 
 const koloftLayer = (backend: BackendId): PickLayer => ({
@@ -2014,32 +2004,47 @@ const saveEveryWorkspaceVersions = (everyWorkspaceInstructions: InstructionsVers
   commitSettings({ everyWorkspaceInstructions })
 }
 
-const assistNoticesShown = new Set<string>()
-
-async function assistJobModel(
-  row: AssistRowId,
+async function smallJobModel(
   backend: BackendId,
-  launch: AssistLaunch
+  table: ModelAndEffort
 ): Promise<ModelFound | null> {
-  const job = ASSIST_JOBS.find((j) => j.id === row)?.name ?? row
-  const result = await modelToLaunch(
-    backend,
-    [
-      {
-        pick: ownPickOf(launch.model, launch.effort),
-        from: { at: 'assist', row },
-        saidAs: launch.modelFromTheTable ? 'Koloft’s default for it' : 'set in: Assist'
-      }
-    ],
-    job,
-    true
-  )
-  if (result.ok) return result
-  if (!assistNoticesShown.has(result.notice.text)) {
-    assistNoticesShown.add(result.notice.text)
-    showLaunchNotice(result.notice)
+  const checked = await modelCheckOn(backend, table, { lastReadWillDo: true })
+  return checked.ok ? checked : null
+}
+
+const namedLayer = (backend: BackendId, pick: OwnPick): PickLayer => ({
+  pick,
+  from: { at: 'koloft', backend },
+  saidAs: 'named for this session',
+  named: true
+})
+
+const butlerLayer = (backend: BackendId): PickLayer => {
+  const own = butlerPickOn(backend, loadSettings())
+  return {
+    pick: ownPickOf(own?.model, own?.effort),
+    from: { at: 'assist', row: 'butler' },
+    saidAs: `set in: ${butlerNameNow()}`
   }
-  return null
+}
+
+async function sessionPick(
+  backend: BackendId,
+  named: OwnPick,
+  from: PickedFrom
+): Promise<SessionPick> {
+  const own =
+    from.at === 'workspace'
+      ? [await workspaceLayer(from.workspace, backend)]
+      : from.at === 'butler'
+        ? [butlerLayer(backend)]
+        : []
+  const launch = await modelToLaunch(backend, [
+    namedLayer(backend, named),
+    ...own,
+    koloftLayer(backend)
+  ])
+  return launch.ok ? launch : { ok: false, why: launch.notice.text }
 }
 
 async function withOwnDefaults(
@@ -2073,10 +2078,7 @@ const butlerFolderNow = (): string => conductorFolder(app.getPath('userData'))
 const isButlerNow = (tabId: string): boolean => !!butler?.isButlerTab(tabId)
 
 const sessionDeps: SessionVerbDeps = {
-  pickFacts: async (backend) => ({
-    standInForTheStrongestModel: agentsMain.standInForTheStrongestModel(backend),
-    ...(listsModels(backend) && { listed: await listedModels(backend) })
-  }),
+  pickFor: sessionPick,
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
   allSessions: () => allSessions().filter((s) => !s.overseer),
   tabOpen: (tabId) => sessionBackends.ownerOfTab(tabId) !== undefined,
@@ -4826,8 +4828,8 @@ async function startHelper(
     ? sessionOfTab(opened.tabId)
     : undefined
   if (!parent) return { ok: false, error: `${butlerNameNow()} did not get ready in time.` }
-  const tabId = await sessionCommand.startHelper(parent, task(parent))
-  return tabId ? { ok: true, tabId } : { ok: false, error: 'Koloft could not start a helper.' }
+  const started = await sessionCommand.startHelper(parent, task(parent))
+  return started.ok ? { ok: true, tabId: started.value } : { ok: false, error: started.error }
 }
 
 async function handFromPalette(request: PaletteRequest): Promise<ConductorOpenResult> {
@@ -4847,8 +4849,7 @@ function butlerTarget(ref: string): Target | undefined {
   return {
     key: 'butler',
     name: butlerNameNow(),
-    backend:
-      (tabId && backendIdOf(ptyMgr.get(tabId)?.kind)) || assistRowBackend('butler', loadSettings()),
+    backend: (tabId && backendIdOf(ptyMgr.get(tabId)?.kind)) || butlerBackend(loadSettings()),
     remote: false,
     tabId,
     overseer: true,

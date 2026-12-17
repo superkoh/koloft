@@ -2132,7 +2132,7 @@ turns, each turn's settings read from the rollout's `turn_context` (its keys as 
   taken with no error, ran `gpt-6-sol` / `low`, and the thread remembered it. `-c
   model=… -c model_reasoning_effort=…` on the app-server was ignored on a resume. Koloft
   passes `-m` and an effort on a scheduled job's start, and on the butler's start and
-  resume when its row in Settings ▸ Assist names them; because the thread remembers
+  resume when its row in Settings ▸ Plugins ▸ Butler names them; because the thread remembers
   them, the butler starts a new conversation when that row goes back to Codex's own.
 - **On 0.164.0 a `-c` given at two levels of one command line keeps both** (2026-10-23:
   `codex -c model=… exec -c model_reasoning_effort="low" …` ran with both on 0.164.0;
@@ -3028,8 +3028,9 @@ only `auth.json` took 2.6–6.8 s, except one that took 43.7 s and still exited 
 right answer and nothing unusual on stderr. Through `test/unit/sessionRoute.real.test.ts`
 4 of 24 lines (2026-10-19) and 2 of 24 (2026-10-20) were cut off by the 15 s limit; the
 rest took 2.7–9.3 s. Claude's Haiku one-shot answered 24 of 24 under 5 s both nights. So
-a Codex one-shot still running at the limit gets a second run beside it, and the first
-answer wins (#615).
+a Codex one-shot still running at 15 s gets a second run beside it, and the first answer
+wins (#615), the second run getting what is left of Assist's 30 s — only when at least
+17 s are left at its turn; with less it gets one run of what is left.
 
 **The login still lands in `auth.json` by default on 0.162.1; a keyring is opt-in.**
 Checked 2026-10-11 with Codex CLI 0.162.1 (the npm package in a scratch folder),
@@ -3189,10 +3190,9 @@ below), `--json` added to read `turn.completed.usage`.
 - A model the account does not have: `-m gpt-no-such-model` exited 1 after 4.3 s with
   nothing on stdout and, on stderr, ``warning: Model metadata for `gpt-no-such-model`
   not found…`` then `ERROR: The 'gpt-no-such-model' model is not supported when using
-  Codex with a ChatGPT account.` (twice). Assist reads "model is not supported" as that
-  refusal and, when the model came from Koloft's own table, runs once more on
-  `gpt-6-luna` inside the same wait. That a plan without `gpt-6.1-sol` words its
-  refusal the same way is **not probed yet** (section 14).
+  Codex with a ChatGPT account.` (twice). Assist does not run it again on another model:
+  any failed one-shot hands the job to the next agent. That a plan without `gpt-6.1-sol`
+  words its refusal the same way is **not probed yet** (section 14).
 - **From 0.174.0 the one-shot runs `on-request` unless `approval_policy` is given**
   (openai/codex#63515, "`codex exec` honors configured approvals for new chats").
   2026-12-04, Assist's argv without the `approval_policy` `-c` and with
@@ -6831,7 +6831,7 @@ Responses server; one run per cell.
   With `Retry-After: 300` the run waited silently (`--json` too); only `RUST_LOG` showed
   the words, in a `startup_prewarm` warning, and `responses_retry` named
   `error_kind="unexpected_status" http_status_code=503`. Not seen from the real service.
-- **Why Koloft stops a run on the model every account takes too:** every real wait
+- **Why Koloft stops such a run rather than waits:** every real wait
   measured so far was 300 s or more (§41: 302–374 s in 8 runs), longer than Assist's
   15–30 s, so waiting would only give the same empty answer later.
 - **An answer under `--json`.** A real run (ChatGPT login copied with a dummy refresh
@@ -6840,9 +6840,11 @@ Responses server; one run per cell.
   `{"type":"turn.completed",…}`, exit 0. A model the account lacks (`-m gpt-4.1-nano`)
   still ends at once with exit 1 and "The 'gpt-4.1-nano' model is not supported when using
   Codex with a ChatGPT account." in an `error` event and in `turn.failed` on stdout.
-- **Koloft's ⌘P route job through `koloftAssist`, the stand-in busy on every model but
-  `gpt-6-luna`:** the `gpt-6.1-sol` run was stopped 0.2 s after it started and the
-  `gpt-6-luna` run answered; the whole job took under a second.
+- **Koloft's ⌘P route job through `koloftAssist` as it was that day, the stand-in busy on
+  every model but `gpt-6-luna`:** the `gpt-6.1-sol` run was stopped 0.2 s after it
+  started and the `gpt-6-luna` run answered; the whole job took under a second. Assist
+  no longer runs a second model: a stopped run now hands the job to the next agent
+  (read from the code, not run).
 - **The same on 0.178.0** (openai/codex#66906, #66928; 2026-12-16, 0.177.4 and 0.178.0,
   Assist's exact argv against a stand-in that spoke WebSocket and SSE, and one real run
   per build with a copied ChatGPT login; one run per cell). The busy model with
@@ -6861,7 +6863,7 @@ Responses server; one run per cell.
 Koloft dependents: `codexOneShot` in `src/agents/codex/main/codexCatalog.ts` (the
 `--json` argv, the answer from the last `agent_message`, `stdoutSaysItsModelIsAtCapacity`), and
 `koloftAssist` in `src/main/assist.ts`, which stops a one-shot whose output says so and
-runs it once more on the model every account takes.
+hands the job to the next agent.
 
 ## 44. Told in its instructions to think from the need, it asks when the goal is unclear but never names a shorter way
 

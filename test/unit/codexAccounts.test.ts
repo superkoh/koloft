@@ -808,10 +808,4 @@ describe('a Codex account', () => {
     accounts.cancelSignIn('codex-home', 'work')
     expect(touched).toEqual([])
   })
-
-  it('never has its strongest model swapped for a stand-in: Koloft sets no such rule for Codex', () => {
-    const touched: string[] = []
-    expect(accountsTouching(touched, signInFails()).standInForTheStrongestModel()).toBeNull()
-    expect(touched).toEqual([])
-  })
 })

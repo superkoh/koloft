@@ -2483,10 +2483,10 @@ describe('CronRunner.save — the same rules the form uses', () => {
     expect(again.ok && 'autoClose' in again.job).toBe(false)
   })
 
-  it('saves an Antigravity job without a thinking level its model would exit on, and keeps one it takes', () => {
+  it('saves an Antigravity job with the thinking level it was given, never dropping one its model may not take', () => {
     const h = makeHarness([])
     const pro = h.runner.save({ ...BASE, backend: 'agy', effort: 'medium' })
-    expect(pro.ok && 'effort' in pro.job).toBe(false)
+    expect(pro.ok && pro.job.effort).toBe('medium')
     const flash = h.runner.save({
       ...BASE,
       backend: 'agy',
@@ -2503,11 +2503,11 @@ describe('CronRunner.save — the same rules the form uses', () => {
     expect(named.ok && named.job.effort).toBe('high')
   })
 
-  it('starts an Antigravity job saved before with a thinking level its model would exit on without that level', async () => {
+  it('asks to start an Antigravity job at the thinking level it was saved with, leaving the check against the accounts’ lists to the start', async () => {
     const h = makeHarness([makeJob({ backend: 'agy', effort: 'xhigh' })])
     await h.runner.runNow('j1')
     expect(h.launches).toHaveLength(1)
-    expect(h.launches[0].effort).toBeUndefined()
+    expect(h.launches[0].effort).toBe('xhigh')
   })
 
   it('trims the name and the task before it saves them', () => {

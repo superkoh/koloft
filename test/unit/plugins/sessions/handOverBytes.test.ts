@@ -293,10 +293,7 @@ async function bench(scene: Scene): Promise<Bench> {
         { id: 'codex', available: true },
         { id: 'agy', available: true }
       ],
-      pickFacts: async () => ({
-        standInForTheStrongestModel: null,
-        listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
-      }),
+      pickFor: async (_backend, named) => ({ ok: true, pick: named, onAccounts: {} }),
       launch: async (options) => {
         const made = await agents[options.kind].create({ ...options, tabId: NEW_TAB })
         return made.ok ? made.id : null

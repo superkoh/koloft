@@ -379,10 +379,8 @@
         <p>
           <mark class="hl">Assist</mark> is Koloft's own AI. It does small jobs for Koloft, and it
           is always on. Your butler, the AI you talk to, runs on it too. It runs on your accounts.
-          Until you pick an agent for it, it uses the agent (Claude, Codex or Antigravity) of the
-          first account you added that still works and whose agent is on in Settings ▸ Sessions.
           Each Assist job costs a little of the plan or API balance of the account it runs on: about
-          a cent or less.
+          a cent or less. There is nothing to set up for the small jobs.
         </p>
         <p>The small jobs:</p>
         <ul class="dash">
@@ -403,34 +401,12 @@
             for (see <a href="../sessions/#find">find any session</a>)
           </li>
         </ul>
-        <p>Settings ▸ Assist has:</p>
-        <ul class="dash">
-          <li>
-            <code>Runs on</code>: the agent for every job and for your butler, unless you pick
-            another for that job
-          </li>
-          <li>
-            a row for each small job, and one for your butler, showing its pick (<code
-              >Default</code
-            >
-            until you pick something) and which plugin page it is set on. Click it to open that page
-            in <a href="../agents/#plugins">Settings ▸ Plugins</a>
-          </li>
-        </ul>
         <p>
-          Each job is set on the page of the plugin it belongs to:
-          <code>Name a new session</code> and <code>Translate a handover</code> on Sessions core,
-          <code>Pick the documents to show</code> on Workbench, and
-          <code>Route what you type in ⌘P</code> and your butler on Butler. There, click the job's
-          button to pick its own <code>Runs on</code>, <code>Model</code> and <code>Thinking</code>.
+          Settings ▸ Assist has one row: your butler, with its pick (<code>Default</code> until you
+          pick something). Click it to open Settings ▸ Plugins ▸ Butler (see
+          <a href="#butler">your butler</a>).
         </p>
-        <p>
-          Switch an agent off in Settings ▸ Sessions and the rows that picked it go back to
-          <code>Default</code>.
-        </p>
-        <p>
-          What <code>Default</code> means for the small jobs: the model, then how hard it thinks:
-        </p>
+        <p>Each small job runs on a small, quick model, the same every time:</p>
         <div class="typed-table stacked">
           <table>
             <thead>
@@ -460,33 +436,25 @@
           </table>
         </div>
         <p>
-          Left on <code>Default</code>, your butler starts on
-          <a href="../sessions/#default-model">Settings ▸ Sessions ▸ Default model</a>, or, when
+          Your butler is different: you can pick its model. Left on <code>Default</code>, it starts
+          on <a href="../sessions/#default-model">Settings ▸ Sessions ▸ Default model</a>, or, when
           that is not set, on its agent's usual model and thinking. A change takes effect the next
-          time the butler starts. A butler set to Gemini 4 Carbon or Gemini 4 Neon starts on another
-          model when none of your Antigravity accounts that are on and signed in has it, or when
-          Koloft cannot read their model lists, and a note says so as it starts.
+          time the butler starts. Koloft never swaps in another model for it: when none of your
+          accounts of its agent that are on and signed in has the model it is set to, or runs it at
+          the thinking it is set to, the butler does not start. A note says why, with a
+          <code>Pick again</code> button.
         </p>
         <p>How the small jobs run:</p>
         <ul class="dash">
           <li>
-            a small job waits 15 seconds for its answer, 30 on Codex. A bigger model or more
-            thinking is slower
+            a job tries Claude first, then Codex, then Antigravity. It skips an agent that is off in
+            Settings ▸ Sessions or has no working account
           </li>
           <li>
-            if its agent cannot run it (no working account, say), the job runs on another of your
-            agents
+            each agent gets about 15 seconds to answer. If it fails or is too slow, the job tries
+            the next one. After 30 seconds in all, the job stops trying
           </li>
-          <li>
-            if the account turns down the model in the table above, the job tries once more on Haiku
-            (Claude) or Luna (Codex), or on the agent's own model, when there is time left
-          </li>
-          <li>
-            a job you set to Gemini 4 Carbon or Gemini 4 Neon runs on another model when none of
-            your Antigravity accounts that are on and signed in has it, or when Koloft cannot read
-            their model lists. A note that starts <code>Koloft Assist:</code> says so; the same note
-            does not show again while Koloft is open
-          </li>
+          <li>you never see a note about it</li>
           <li>
             when no answer comes, the job goes on its own way: the session is named after the first
             line of its task; the handover note stays in English; the card lists every doc the agent
@@ -517,10 +485,11 @@
         <p>
           Your <mark class="hl">butler</mark> is the AI you talk to in Koloft. It is called Alfred
           until you give it another name. It is one session. It runs on the agent you pick for it in
-          Settings ▸ Plugins ▸ Butler, or the one in Settings ▸ Assist ▸ <code>Runs on</code> if you
-          pick none. It runs on your Mac in a folder of its own, not in one of your projects. Tell
-          it what you want and it reaches your sessions for you (see
-          <a href="#what-it-can-do">what it can do</a>).
+          Settings ▸ Plugins ▸ Butler (<code>Runs on</code>). If you pick none, it uses the agent of
+          the first account you added that still works and whose agent is on in Settings ▸ Sessions.
+          While the agent you picked is off there, it runs on your default agent. It runs on your
+          Mac in a folder of its own, not in one of your projects. Tell it what you want and it
+          reaches your sessions for you (see <a href="#what-it-can-do">what it can do</a>).
         </p>
         <ul class="dash">
           <li>

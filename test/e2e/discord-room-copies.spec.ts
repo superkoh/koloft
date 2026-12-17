@@ -3,7 +3,7 @@ import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
-import { terminalText, waitBooted, waitConductorStarted, picksFor } from './helpers/p1'
+import { terminalText, waitBooted, waitConductorStarted } from './helpers/p1'
 import {
   OPEN_A_FORM,
   startFakeDiscord,
@@ -73,10 +73,7 @@ async function roomOfANewSession(
   workspace: string,
   backend: BackendId = 'claude'
 ): Promise<{ room: FakeThread; session: SessionInfo }> {
-  fake.say(
-    OWNER,
-    `/koloft session new ${picksFor(backend)} --workspace ${workspace} --backend ${backend} -- warm up`
-  )
+  fake.say(OWNER, `/koloft session new --workspace ${workspace} --backend ${backend} -- warm up`)
   await expect
     .poll(() => fake.threads.filter((t) => t.parent_id === CHANNEL).length, {
       timeout: STARTS_AND_ANSWERS_MS

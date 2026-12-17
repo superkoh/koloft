@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { CronEffort, OwnPick, SessionDefaults } from '../../src/shared/types'
+import type { OwnPick, SessionDefaults } from '../../src/shared/types'
 import { pickByLayers, takesOwnDefaults } from '../../src/shared/sessionDefaults'
-import { resolvePick } from '../../src/shared/sessionPicks'
 import {
   A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS,
   projectDefaults,
   SET_ONCE_CONNECTED
 } from '../../src/main/projectDefaults'
-
-const LMH: CronEffort[] = ['low', 'medium', 'high']
 
 describe('which launches take a model and thinking by layers — a task’s own, the workspace’s, Koloft’s — and from which layer', () => {
   it('only a fresh launch that names neither: a resume, or one an agent gave a model or an effort, keeps what it has', () => {
@@ -34,24 +31,6 @@ describe('which launches take a model and thinking by layers — a task’s own,
   it('names nothing when no layer sets a model or a thinking, so the agent starts on its own', () => {
     expect(pickByLayers([{}, undefined, {}])).toBeUndefined()
     expect(pickByLayers([])).toBeUndefined()
-  })
-})
-
-describe('a model an agent names for a sub-session it starts', () => {
-  // AGY§21
-  it('still runs a model a signed-in account stopped listing on Hydrogen, saying so', () => {
-    const signedIn = [{ id: 'gemini-4-hydrogen', efforts: LMH }]
-    expect(
-      resolvePick(
-        'agy',
-        { model: 'flash', effort: 'low' },
-        { standInForTheStrongestModel: null, listed: signedIn }
-      )
-    ).toEqual({
-      ok: true,
-      pick: { model: 'gemini-4-hydrogen', effort: 'low' },
-      note: 'This account has no flash model, so it runs on gemini-4-hydrogen.'
-    })
   })
 })
 

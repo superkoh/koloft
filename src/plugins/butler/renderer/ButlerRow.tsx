@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { IconAssist, IconClose } from '@renderer/icons'
 import { butlerName, butlerTitle, renamedButler } from '../shared/names'
 import { attentionReason } from '@shared/types'
-import { assistBackendsFor, assistRowBackend } from '@shared/assistPicks'
+import { butlerBackend, butlerBackends } from '@shared/assistPicks'
 import { butlerStart } from '@shared/butlerStart'
 import { settingsPaneName } from '@shared/settingsPanes'
 import { useInstalledBackends } from '@renderer/useInstalledBackends'
@@ -51,7 +51,7 @@ export function ButlerRow(): JSX.Element {
   const where = fills.map((f) => f.where).join('')
   const children = useButlerFolderRows()
   const setUp = useStore(butlerSetUp)
-  const backend = useStore((s) => assistRowBackend('butler', assistInputs(s)))
+  const backend = useStore((s) => butlerBackend(assistInputs(s)))
   const name = useStore((s) => s.settings.butler.name)
   const butlerKeys = useStore((s) => s.settings.butlerSession.sessionIds)
   const sessions = useStore((s) => s.sessions)
@@ -178,7 +178,7 @@ function WhyButlerCannotStart(): JSX.Element | null {
   const { installed } = useInstalledBackends()
   if (!accounts || !installed) return null
   const start = butlerStart(
-    assistBackendsFor('butler', { assist, sessionMethods, accounts }),
+    butlerBackends({ assist, sessionMethods, accounts }),
     { enabled: sessionMethods.enabled, installed, accounts },
     name
   )
