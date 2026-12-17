@@ -60,6 +60,7 @@ const MB_PER_TEST_RUNNING = 2048
 const ALL_RUNS_TOGETHER_PER_ONE_RUN = 3 / 2
 const SHARE_OF_ONE_RUN_WORTH_STARTING_WITH = 1 / 2
 const SECONDS_BETWEEN_LOOKS_FOR_ROOM = 5
+const TESTS_AT_ONCE_OF_A_RUN_WHOSE_ENTRY_KEEPS_NO_COUNT = 4
 const MB = 1024 * 1024
 
 export function whyNoVm() {
@@ -360,7 +361,16 @@ function sizeOfVm(ip) {
 }
 
 const othersIn = (runs) =>
-  runs.map((run) => `pid ${run.pid} in ${run.copy}: ${run.workers ?? 'waiting'}`).join(', ')
+  runs
+    .map(
+      (run) => `pid ${run.pid} in ${run.copy}: ${run.waitingSince ? 'waiting' : testsHeldBy(run)}`
+    )
+    .join(', ')
+
+export function testsHeldBy(run) {
+  if (run.waitingSince) return 0
+  return run.workers ?? TESTS_AT_ONCE_OF_A_RUN_WHOSE_ENTRY_KEEPS_NO_COUNT
+}
 
 async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, tests }) {
   const size = sizeOfVm(ip)
@@ -371,9 +381,9 @@ async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, te
   for (;;) {
     const { workers, others, taken, startsWaiting } = await withCopiesLock(stop, () => {
       const others = liveRuns().filter(
-        (run) => run.runId !== runId && (run.workers > 0 || run.waitingSince)
+        (run) => run.runId !== runId && (testsHeldBy(run) > 0 || run.waitingSince)
       )
-      const taken = others.reduce((sum, run) => sum + (run.workers ?? 0), 0)
+      const taken = others.reduce((sum, run) => sum + testsHeldBy(run), 0)
       const someoneWaitsAhead = waitsAhead(waitingSince, others)
       const workers = shareOfTheVm({ oneRun, allRuns, asked, tests, taken, someoneWaitsAhead })
       const startsWaiting = workers === 0 && !waitingSince
@@ -521,7 +531,7 @@ export async function runInVm({
   const lease = path.join(runDir, LEASE_FILE)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
-  const holder = { pid: process.pid, since: new Date().toISOString(), copy: cwd }
+  const holder = { pid: process.pid, since: new Date().toISOString(), copy: cwd, workers: 0 }
   await withCopiesLock(stop, () => {
     fs.mkdirSync(runDir, { recursive: true })
     writeLease(lease, holder)

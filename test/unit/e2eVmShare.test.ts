@@ -4,21 +4,24 @@ import * as untyped from '../../scripts/e2e/vm.mjs'
 
 type VmSize = { cpus: number; memoryMb: number }
 type OtherRun = { workers?: number; waitingSince?: number | null }
+type RunRecord = OtherRun & { pid: number; since: string; copy: string }
 
-const { testsAtOnce, allRunsAtOnce, shareOfTheVm, waitsAhead, workersAsked } = untyped as {
-  testsAtOnce: (size: VmSize) => number
-  allRunsAtOnce: (size: VmSize) => number
-  shareOfTheVm: (input: {
-    oneRun: number
-    allRuns: number
-    asked: number | null
-    tests: number
-    taken: number
-    someoneWaitsAhead?: boolean
-  }) => number
-  waitsAhead: (myWaitSince: number | null, others: OtherRun[]) => boolean
-  workersAsked: (asked: string | null, cpus: number) => number | null
-}
+const { testsAtOnce, allRunsAtOnce, shareOfTheVm, waitsAhead, workersAsked, testsHeldBy } =
+  untyped as {
+    testsHeldBy: (run: RunRecord) => number
+    testsAtOnce: (size: VmSize) => number
+    allRunsAtOnce: (size: VmSize) => number
+    shareOfTheVm: (input: {
+      oneRun: number
+      allRuns: number
+      asked: number | null
+      tests: number
+      taken: number
+      someoneWaitsAhead?: boolean
+    }) => number
+    waitsAhead: (myWaitSince: number | null, others: OtherRun[]) => boolean
+    workersAsked: (asked: string | null, cpus: number) => number | null
+  }
 
 const GB = 1024
 const MANY_TESTS = 500
@@ -174,6 +177,38 @@ describe('runs waiting for room in the test VM are served first come, first serv
         someoneWaitsAhead: waitsAhead(largeWaitsSince, [{ waitingSince: 200 }])
       })
     ).toBe(ONE_RUN)
+  })
+})
+
+describe('how many tests another run in the test VM holds against the limit for all runs', () => {
+  const record = { pid: 4242, since: '2026-12-17T00:00:00.000Z', copy: '/repo/.claude/worktrees/x' }
+  const OLDER_ENTRY_TESTS_AT_ONCE = 4
+
+  it('a run from the older entry, whose record has no count, holds the 4 tests it always runs at once', () => {
+    expect(testsHeldBy(record)).toBe(OLDER_ENTRY_TESTS_AT_ONCE)
+  })
+
+  it('a run from the new entry holds what its record says, 0 while it copies or after its VM half ended', () => {
+    expect(testsHeldBy({ ...record, workers: 8 })).toBe(8)
+    expect(testsHeldBy({ ...record, workers: 0 })).toBe(0)
+  })
+
+  it('a run waiting for room holds nothing', () => {
+    expect(testsHeldBy({ ...record, workers: 0, waitingSince: 123 })).toBe(0)
+  })
+
+  it('a new run beside an older-entry run in a 15-CPU, 24 GB VM takes the 8 left of the limit of 12, and a third run then waits', () => {
+    const size = { cpus: 15, memoryMb: 24 * GB }
+    const shareBeside = (others: RunRecord[]): number =>
+      shareOfTheVm({
+        oneRun: testsAtOnce(size),
+        allRuns: allRunsAtOnce(size),
+        asked: null,
+        tests: MANY_TESTS,
+        taken: others.reduce((sum, run) => sum + testsHeldBy(run), 0)
+      })
+    expect(shareBeside([record])).toBe(8)
+    expect(shareBeside([record, { ...record, workers: 8 }])).toBe(WAIT)
   })
 })
 
