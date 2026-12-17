@@ -27,7 +27,7 @@ import type { BackendId, CreateTabOptions, HostId } from '@shared/types'
 import { firstHot, type AgentChoice } from '../agentChoice'
 import { launchErrorMessage } from '../agentUi'
 import { isComposing } from '../keys'
-import { useStore } from '../store'
+import { NoticeShown, useStore } from '../store'
 import { useInstalledBackends } from '../useInstalledBackends'
 import { SessionBackendIcon } from './SessionBackendIcon'
 import { dropPosFor } from './WorkspaceSidebar'
@@ -120,7 +120,9 @@ export function useSessionLaunch(host: HostId, onStart: StartSession, onClose: (
       await onStart(typeof opts === 'function' ? await opts() : opts, backend)
       if (live.current) onClose()
     } catch (e) {
-      if (live.current) setError(launchErrorMessage(e))
+      if (!live.current) return
+      if (e instanceof NoticeShown) onClose()
+      else setError(launchErrorMessage(e))
     } finally {
       submitting.current = false
       if (live.current) setStartingAs(null)

@@ -53,7 +53,6 @@ export interface ClaudeLaunch {
   conductor?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
-  projectRules?: string
   workspaceParts?: string[]
 }
 
@@ -100,7 +99,6 @@ export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
   agentPlugin(): string | undefined
-  projectPromptFile(folder: string, rules: string, quietTurnEnds?: boolean): string | undefined
   docsPlugin(): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   pastedPicturesDir(): string
@@ -110,7 +108,6 @@ export interface ClaudeOnMachineDeps {
   realPath(machine: string, p: string): string
   settings(): { skipPermissions: boolean }
   agentTools(): boolean
-  projectPrompt(rules: string, quietTurnEnds?: boolean): string
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
@@ -156,9 +153,7 @@ export async function launchClaudeHere(
   const agentPlugin = d.agentPlugin()
   const prompt =
     agentPlugin && !conductor
-      ? (spec.projectRules &&
-          d.projectPromptFile(path.dirname(agentPlugin), spec.projectRules, spec.quietTurnEnds)) ||
-        path.join(agentPlugin, agentPromptFile(spec.quietTurnEnds))
+      ? path.join(agentPlugin, agentPromptFile(spec.quietTurnEnds))
       : undefined
   return {
     ok: true,
@@ -271,7 +266,6 @@ export interface ClaudeTab {
   accountLine?: string
   agentPlugin?: boolean
   docsPlugin?: boolean
-  projectPrompt?: string
   quietTurnEnds?: boolean
   ownerText?: string
   claudeArgs: string[]
@@ -287,26 +281,19 @@ interface ClaudeTabPlace {
   attaches?: boolean
 }
 
-const PROJECT_PROMPT_SUFFIX = '.prompt.md'
 const OWNER_TEXT_SUFFIX = '.owner.md'
 const OWNER_TEXT_VAR = 'koloft_owner_text'
-
-const projectPromptOfThisRun = (tabId: string): string => `"${remoteTabPath(tabId)}.prompt.$$.md"`
-
-const pushesProjectPrompt = (c: ClaudeTab): boolean => !!(c.agentPlugin && c.projectPrompt)
 
 // CC§5
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
   beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${claudeFirstRun(tab)}`,
-  whenItEnds: pushesProjectPrompt(c) ? `rm -f ${projectPromptOfThisRun(tab.tabId)}` : '',
+  whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
     [`${tab.tabId}.tmux`]: tab.tmuxName,
     ...(!tab.attaches && {
       [`${tab.tabId}.json`]: JSON.stringify(c.settings),
-      ...(c.agentPlugin &&
-        c.projectPrompt && { [`${tab.tabId}${PROJECT_PROMPT_SUFFIX}`]: c.projectPrompt }),
       ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText })
     })
   }
@@ -316,11 +303,9 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
 function claudeRun(tabId: string, c: ClaudeTab): string {
   const T = remoteTabPath(tabId)
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
-  const prompt = pushesProjectPrompt(c)
-    ? projectPromptOfThisRun(tabId)
-    : `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
+  const prompt = `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${pushesProjectPrompt(c) ? `  mv -f "${T}${PROJECT_PROMPT_SUFFIX}" ${prompt}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
@@ -377,7 +362,6 @@ export async function launchClaudeOnMachine(
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))
-  const projectPrompt = spec.projectRules && d.projectPrompt(spec.projectRules, spec.quietTurnEnds)
   return {
     ok: true,
     spawnCwd: opened.spawnCwd,
@@ -405,7 +389,6 @@ export async function launchClaudeOnMachine(
             accountLine: account?.banner,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
-            projectPrompt,
             quietTurnEnds: spec.quietTurnEnds,
             ownerText: ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
             claudeArgs,

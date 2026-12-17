@@ -36,6 +36,8 @@ import { useDismissOnOutside } from '@renderer/components/menuPlace'
 import { INBOX_PAGE } from '../plugin'
 import './inbox.css'
 
+const INBOX_MENU = 'inbox'
+
 const TAB_NAME: Record<InboxState, string> = {
   'needs-you': 'Needs you',
   closed: 'Done'
@@ -54,6 +56,20 @@ const MOST_BUTTONS_IN_A_ROW = 3
 const ONE_TURN_MS = 6000
 
 type Menu = { kind: 'more'; card: string } | { kind: 'filter'; name: string } | null
+type FocusTarget = { cardId: string; seq: number }
+
+let pendingFocus: FocusTarget | null = null
+let focusSeq = 0
+const focusListeners = new Set<(target: FocusTarget) => void>()
+
+function receiveFocus(cardId: string): void {
+  const target: FocusTarget = { cardId, seq: ++focusSeq }
+  pendingFocus = target
+  const st = useStore.getState()
+  st.setSettingsOpen(false)
+  st.setCentrePage(INBOX_PAGE)
+  for (const listener of focusListeners) listener(target)
+}
 
 function greeting(hour: number): string {
   if (hour >= 5 && hour < 12) return 'Good morning'
@@ -99,6 +115,7 @@ async function openSessionRef(ref: string): Promise<void> {
 function openLink(l: InboxLink): void {
   if (l.to.type === 'browser') window.api.browser.openExternal(l.to.url)
   else if (l.to.type === 'settings') useStore.getState().openSettingsPane(l.to.pane)
+  else if (l.to.type === 'model-setting') useStore.getState().openModelSetting(l.to.setting)
   else void openSessionRef(l.to.session)
 }
 
@@ -143,6 +160,7 @@ export function InboxRow(): JSX.Element {
   const turn = useRef<Animation>(undefined)
   const arrivedUpTo = useRef(Date.now())
   const arrival = lastArrival(cards)
+  useEffect(() => window.api?.inbox?.onFocus?.(receiveFocus), [])
   useEffect(() => {
     if (arrival <= arrivedUpTo.current) return
     arrivedUpTo.current = arrival
@@ -189,7 +207,10 @@ export function InboxPage(): JSX.Element {
   const [sort, setSort] = useState<InboxSort>('priority')
   const [menu, setMenu] = useState<Menu>(null)
   const [answers, setAnswers] = useState<Record<string, InboxAnswers>>({})
-  const [openId, setOpenId] = useState<Record<string, string | undefined>>({})
+  const [openId, setOpenId] = useState<Record<string, string | undefined>>(() =>
+    pendingFocus ? { 'needs-you': pendingFocus.cardId } : {}
+  )
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(() => pendingFocus)
   const [now, setNow] = useState(Date.now())
   const page = useRef<HTMLDivElement>(null)
   const seen = useRef(new Map<string, { rect: DOMRect; el: HTMLElement; tab: InboxState }>())
@@ -200,7 +221,31 @@ export function InboxPage(): JSX.Element {
     return () => clearInterval(t)
   }, [])
 
-  useDismissOnOutside(!!menu, setMenu)
+  useEffect(() => {
+    const onFocus = (target: FocusTarget): void => setFocusTarget(target)
+    focusListeners.add(onFocus)
+    if (pendingFocus) setFocusTarget(pendingFocus)
+    return () => {
+      focusListeners.delete(onFocus)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!focusTarget) return
+    setTab('needs-you')
+    setFilters({})
+    setMenu(null)
+    setOpenId((o) => ({ ...o, 'needs-you': focusTarget.cardId }))
+    if (pendingFocus?.seq === focusTarget.seq) pendingFocus = null
+    const id = focusTarget.cardId
+    const raf = requestAnimationFrame(() => {
+      const targetEl = page.current?.querySelector<HTMLElement>(`[data-cid="${CSS.escape(id)}"]`)
+      targetEl?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [focusTarget])
+
+  useDismissOnOutside(!!menu, setMenu, INBOX_MENU)
 
   const minute = Math.floor(now / CLOCK_TICK_MS)
   const { counts, facets, list, keys } = useMemo(() => {
@@ -321,6 +366,7 @@ export function InboxPage(): JSX.Element {
       <span className="ibx-fwrap" key={name} onClick={(e) => e.stopPropagation()}>
         <button
           className={'ibx-pill' + (v ? ' on' : '') + (open ? ' open' : '')}
+          data-menu={INBOX_MENU}
           onClick={() => setMenu(open ? null : { kind: 'filter', name })}
         >
           <span className="fk">{label}</span>
@@ -340,7 +386,7 @@ export function InboxPage(): JSX.Element {
           )}
         </button>
         {open && (
-          <div className="ibx-pop">
+          <div className="ibx-pop" data-menu={INBOX_MENU}>
             <div className={'ibx-opt' + (v ? '' : ' cur')} onClick={() => set(undefined)}>
               <span>All</span>
               <b>{opts.reduce((n, o) => n + o.n, 0)}</b>
@@ -406,6 +452,7 @@ export function InboxPage(): JSX.Element {
                   'ibx-pill' + (tab === 'closed' ? ' dis' : '') + (sortOpen ? ' open' : '')
                 }
                 title={tab === 'closed' ? 'Done is always newest first' : undefined}
+                data-menu={INBOX_MENU}
                 onClick={() =>
                   tab !== 'closed' && setMenu(sortOpen ? null : { kind: 'filter', name: 'sort' })
                 }
@@ -417,7 +464,7 @@ export function InboxPage(): JSX.Element {
                 <span className="fcaret" />
               </button>
               {sortOpen && (
-                <div className="ibx-pop">
+                <div className="ibx-pop" data-menu={INBOX_MENU}>
                   {SORTS.map(([v, l, d]) => (
                     <div
                       key={v}
@@ -787,6 +834,7 @@ function Card({
           <button
             className="ibx-btn"
             disabled={!ready}
+            data-menu={INBOX_MENU}
             onClick={(e) => {
               stop(e)
               setMenu(moreOpen ? null : { kind: 'more', card: card.id })
@@ -797,7 +845,7 @@ function Card({
         )}
         {[...out].reverse().map(button)}
         {moreOpen && (
-          <div className="ibx-menu up" onClick={stop}>
+          <div className="ibx-menu up" data-menu={INBOX_MENU} onClick={stop}>
             {more.map((a) => (
               <div key={a.id} className="ibx-mi" onClick={() => can(a) && onPress(a)}>
                 {a.label}
