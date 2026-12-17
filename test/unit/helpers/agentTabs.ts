@@ -21,7 +21,7 @@ import { localHost } from '../../../src/main/host/localHost'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
-import { keepSkillsIn, projectPrompt, projectPromptFile } from '../../../src/main/agentPlugin'
+import { keepSkillsIn } from '../../../src/main/agentPlugin'
 import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { standInMachine, type MachineSaid } from './standInMachine'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
@@ -71,36 +71,28 @@ const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const ONE_TIME_TOKEN = /(--csrf_token=|ANTIGRAVITY_SERVER_CSRF_TOKEN=')[0-9a-f]{48}/g
 const TAB_PASS = /KOLOFT_TAB_PASS=[A-Za-z0-9_-]+/g
 const TOOL_FOLDER_OF_ONE_TAB = /\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
-const PROMPT_FILE_NAMED_BY_ITS_TEXT = /agent-prompts\/[0-9a-f]{16}\.md/g
 
 export const sameOnEveryRun = (text: string, world: World): string =>
   text
     .replaceAll(world.home, '<home>')
     .replace(TOOL_FOLDER_OF_ONE_TAB, '<tool folder of this tab>')
-    .replace(PROMPT_FILE_NAMED_BY_ITS_TEXT, 'agent-prompts/<hash of the prompt text>.md')
     .replace(SESSION_ID, '<session id>')
     .replace(ONE_TIME_TOKEN, '$1<token>')
     .replace(TAB_PASS, 'KOLOFT_TAB_PASS=<pass>')
 
-export function filesUnder(dir: string, pinnedElsewhere?: { name: RegExp; where: string }): string {
+export function filesUnder(dir: string): string {
   if (!fs.existsSync(dir)) return ''
   return fs
     .readdirSync(dir, { recursive: true, encoding: 'utf8' })
     .sort()
     .map((rel) => path.join(dir, rel))
     .filter((p) => fs.statSync(p).isFile())
-    .map((p) => {
-      const name = path.basename(p)
-      const text = pinnedElsewhere?.name.test(name)
-        ? `(its text is pinned in ${pinnedElsewhere.where})`
-        : fs.readFileSync(p, 'utf8')
-      return `=== file ${name} ===\n${text}`
-    })
+    .map((p) => `=== file ${path.basename(p)} ===\n${fs.readFileSync(p, 'utf8')}`)
     .join('\n')
 }
 
-export const standInForKoloftsPrompt = (backend: string, rules?: string): string =>
-  `<Koloft's "prompt" for ${backend}${rules ? ', with the project rules' : ''}>`
+export const standInForKoloftsPrompt = (backend: string): string =>
+  `<Koloft's "prompt" for ${backend}>`
 
 type SshRun = (cmd: string, opts?: { timeoutMs?: number; input?: Buffer }) => Promise<BytesResult>
 
@@ -257,7 +249,6 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
 export interface ClaudeSetup {
   machine: MachineSetup
   withPlugin?: boolean
-  projectRules?: string
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
   tracker?: Partial<ClaudeBackendDeps['tracker']>
@@ -291,8 +282,6 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
         seedHandedOverOwnerWords(saidFile(world.regDir, tabId), words),
       agentPlugin: () =>
         c.withPlugin === false ? undefined : path.join(world.home, 'koloft', 'agent-plugin'),
-      projectPromptFile: (folder: string, rules: string) =>
-        projectPromptFile('claude', folder, rules),
       docsPlugin: () => path.join(world.home, 'koloft', 'docs-plugin'),
       assistOf: () => undefined,
       pastedPicturesDir: () => path.join(world.userData, 'palette-pictures')
@@ -301,7 +290,6 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: c.machine.skipPermissions ?? false }),
       agentTools: () => c.machine.agentTools ?? true,
-      projectPrompt: (rules: string) => projectPrompt('claude', rules),
       docsWritingOn,
       pickAccount: c.machine.pickAccount ?? (async () => ({ env: {}, banner: '' })),
       noAccountMessage: c.machine.noAccountMessage ?? (() => NO_USABLE_ACCOUNT.claude),
@@ -319,7 +307,6 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     ptysChanged: () => {},
     events: c.events ?? (() => {}),
     error: () => {},
-    projectRules: async () => c.projectRules,
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
     messages: c.messages

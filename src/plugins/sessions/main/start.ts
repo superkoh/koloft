@@ -31,6 +31,7 @@ type BackendHooks = Partial<
     SessionBackends,
     | 'isKoloftsOwnSession'
     | 'endsItsTurnsQuietly'
+    | 'ownerWantsWhatIsNextAsked'
     | 'turnOver'
     | 'askingOf'
     | 'verdictsOnFilesOf'
