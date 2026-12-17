@@ -908,9 +908,17 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const { ref, last } = args.value
   const found = await findRow(d, 'read', ref)
   if (!found.ok) return refused(found.error)
-  const { row, title } = found.value
+  const { row, title, live } = found.value
   const turns = await d.readTurns(row.id, last)
-  return answered(turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`)
+  const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
+  if (!live || !d.asking(live.tabId)) return answered(said)
+  // CC§2
+  const screen = formatScreen(title, await d.screen(live.tabId))
+  return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
+}
+
+function waitsWithWordsOnScreen(name: string): string {
+  return `${name} is waiting for an answer now. Its screen shows what it asks and the words just above it.`
 }
 
 async function anySessionToClose(
