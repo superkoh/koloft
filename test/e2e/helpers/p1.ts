@@ -1293,3 +1293,12 @@ export async function fetchNowInGitPanel(page: Page, wsName: string): Promise<vo
   await page.mouse.move(1, 1)
   await expect(panel).toHaveCount(0)
 }
+
+export async function turnOffSessionsAskingWhatIsNext(page: Page): Promise<void> {
+  const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext)))
+    .toBe(false)
+}
