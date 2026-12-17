@@ -905,8 +905,10 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     <SYSTEM_MESSAGE> not actually sent by the user… injected by a SessionStart
     hook:\n…". It is stored once in the transcript and sent in every later request,
     also after a `--conversation` or `-c` resume and in a `/fork`, until a compaction
-    (§17). 300 KB arrived whole. On 1.5.14 (Linux, 2026-11-21, once) a 1,262,401-byte
-    text reached the model as 49,178 bytes ending in `\n<truncated 1213433 bytes>`.
+    (§17). On 1.3.6 300 KB arrived whole. On 1.5.14 (Linux, 2026-11-21, once) a
+    1,262,401-byte text reached the model as 49,178 bytes ending in
+    `\n<truncated 1213433 bytes>`: 49,152 bytes of the wrapped message and that 26-byte
+    note, the same cut 1.5.30 makes (the remote bullet below).
   - **On a remote tab it arrives whole, and a resume keeps the first text.** 2026-11-17,
     agy 1.5.10 (manifest build, sha512 checked) in the e2e SSH lab image (Docker, Debian
     12, arm64), a stand-in Gemini server on the API-key route. The tab was started the
@@ -928,6 +930,24 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     made of lines holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`,
     `$(id)`, curly quotes and an emoji (23,797 bytes in all). The `gemini-3.1-pro-preview`
     request held it as one exact string, 2 of 2 runs, each on a new tab.
+  - **A remote tab's text of 48,781 bytes arrives whole; agy cuts the wrapped message at
+    49,152 bytes.** 2026-12-14, agy 1.5.30 (manifest build, sha512 checked) in the e2e SSH
+    lab image (Docker, Debian 12, arm64), a stand-in Gemini server in the container on the
+    API-key route. The tab was Koloft's own `agyTab` with `sessionStartOutput(text)` as
+    `start`, `mergedAgySettings` and `mergedAgyHooks`, and the machine package from
+    `machinePackageFiles`, all rendered from this repo, copied in with `docker cp` and run
+    as `ssh -tt <lab> 'sh "$HOME/.koloft/tabs/<tab>.sh" start 120 40'` from the Mac, with
+    `-i <prompt>` added; each tab ended by killing its tmux server. The text was
+    `koloftPrompt('agy')`, then `everyWorkspacePart` and `workspaceInstructionsPart` each
+    around a block of lines holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`,
+    `!!`, `$(id)`, `\`, curly quotes and an emoji. The hook's text reaches the model as one
+    message: a 226-byte head ("The following is a <SYSTEM_MESSAGE> … injected by a
+    SessionStart hook:\n"), the text, and `\n</SYSTEM_MESSAGE>`. At 48,781 bytes of text it
+    was whole, 3 of 3 runs. At 51,781 bytes the message stopped at exactly 49,152 bytes
+    (48,926 bytes of the text, a plain prefix of it), then `\n<truncated 2873 bytes>`, and
+    the turn still ran: the same cut 3 of 3 runs. So 49,152 less the 244 bytes around it,
+    48,908 bytes, should be the most that arrives whole with its closing tag (worked out,
+    not run at that size).
   - `PreInvocation` printing `{"injectSteps":[{"ephemeralMessage":"…"}]}` adds it as
     the last user content of that one request; copies do not pile up.
   - **What a `PreInvocation` hook can read of the model's earlier words.** 1.4.7 Linux
@@ -2133,9 +2153,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   still did that day, is inferred, not checked: Carbon was not open to every account
   (above). Argon has since left the list (the 1.5.21 entry below).
 - **How long `agy models` takes** (2026-11-20, agy 1.5.13 on macOS, the same copied-token
-  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So an
-  Assist job set to Neon or Carbon goes by the list Koloft last read, and only while none
-  has come back since Koloft started does it wait for one: at most 5 s of the 15 s it has.
+  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So
+  Koloft reads every account's list at once and waits at most 5 s before a launch, and an
+  Assist job goes by the lists Koloft last read, waiting only for an account it has not
+  read since it started.
 - `/model`, Down, Esc leaves the model unchanged.
 
 - **`-p` on a real Google account, by model and effort** (2026-11-11, agy 1.5.6 on
@@ -2193,13 +2214,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   82 / 82 / 84 right, 1 / 1 / 0 asks read as news, mean 5.3 s, none over 15 s, one-tap
   replies on 23–24 of 35–36 asks; `gemini-4-hydrogen` `medium` 81 / 81 / 80, no ask read
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
-  on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
-  and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
-  from the three that left. With none of Hydrogen `low`'s calls on either bench over
-  15 s on 1.5.21, an agy one-shot waits 15 s once, with no second run beside it, unlike
-  Codex's (CODEX§15). Not run again on a later build. A Neon or Carbon pick the owner
-  saves for a job gets the same 15 s, though Neon `low` and Carbon `low` each left 2 of
-  the 24 route lines unanswered within it above, and Neon `medium` 25–27 of 65 calls.
+  on `gemini-4-hydrogen` at `low`. A session or a saved pick that names a model no
+  account has does not start on another one; Koloft says why. With none of Hydrogen
+  `low`'s calls on either bench over 15 s on 1.5.21, an agy one-shot waits 15 s once,
+  with no second run beside it, unlike Codex's (CODEX§15). Not run again on a later
+  build.
 - **The model names a signed-in account records, and their prices** (2026-12-09, read
   only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
   2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not

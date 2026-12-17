@@ -72,7 +72,7 @@ export function stubBackend(
     machineOfTab: () => undefined,
     machinesWithTabs: () => [],
     sessionsRunningOnTheMachine: () => [],
-    endOnTheMachine: () => {},
+    endOnTheMachine: async () => false,
     goneFromTheMachine: () => true,
     worktreeExitWatch: () => undefined,
     showsAPanel: async () => undefined,
