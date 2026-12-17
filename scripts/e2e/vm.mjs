@@ -313,13 +313,21 @@ export function testsAtOnce({ cpus, memoryMb }) {
   )
 }
 
-const allRunsAtOnce = (oneRun) => Math.floor(oneRun * ALL_RUNS_TOGETHER_PER_ONE_RUN)
+export function allRunsAtOnce(size) {
+  return Math.max(
+    1,
+    Math.min(
+      Math.floor(testsAtOnce(size) * ALL_RUNS_TOGETHER_PER_ONE_RUN),
+      Math.floor(size.memoryMb / MB_PER_TEST_RUNNING)
+    )
+  )
+}
 
-export function shareOfTheVm({ oneRun, asked, tests, taken, someoneWaitsAhead }) {
+export function shareOfTheVm({ oneRun, allRuns, asked, tests, taken, someoneWaitsAhead }) {
   if (someoneWaitsAhead) return 0
   const wanted = asked ?? Math.max(1, Math.min(oneRun, tests))
   if (taken === 0) return wanted
-  const free = allRunsAtOnce(oneRun) - taken
+  const free = allRuns - taken
   if (asked !== null) return free >= asked ? asked : 0
   const least = Math.min(wanted, Math.ceil(oneRun * SHARE_OF_ONE_RUN_WORTH_STARTING_WITH))
   return free >= least ? Math.min(wanted, free) : 0
@@ -357,6 +365,7 @@ const othersIn = (runs) =>
 async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, tests }) {
   const size = sizeOfVm(ip)
   const oneRun = testsAtOnce(size)
+  const allRuns = allRunsAtOnce(size)
   const asked = workersAsked(askedAs, size.cpus)
   let waitingSince = null
   for (;;) {
@@ -366,7 +375,7 @@ async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, te
       )
       const taken = others.reduce((sum, run) => sum + (run.workers ?? 0), 0)
       const someoneWaitsAhead = waitsAhead(waitingSince, others)
-      const workers = shareOfTheVm({ oneRun, asked, tests, taken, someoneWaitsAhead })
+      const workers = shareOfTheVm({ oneRun, allRuns, asked, tests, taken, someoneWaitsAhead })
       const startsWaiting = workers === 0 && !waitingSince
       if (workers > 0) writeLease(lease, { ...holder, workers })
       if (startsWaiting) {
@@ -384,7 +393,7 @@ async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, te
     }
     if (startsWaiting)
       console.log(
-        `e2e: waiting for room in ${VM_NAME}, first come first served: all runs in it together run at most ${allRunsAtOnce(oneRun)} tests at a time, and ${theirs}`
+        `e2e: waiting for room in ${VM_NAME}, first come first served: all runs in it together run at most ${allRuns} tests at a time, and ${theirs}`
       )
     stopIfAsked(stop)
     await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
@@ -562,7 +571,10 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
     { env: sshEnv(KIT), stdio }
   )
-  child.on('exit', () => writeLease(lease, holder))
+  child.on('exit', () => {
+    const guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${quote(`run[s]/${runId}/`)}`).status !== 1
+    if (!guestRunStillGoing) writeLease(lease, holder)
+  })
   return {
     child,
     report: path.join(runDir, 'report.json'),
