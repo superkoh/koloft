@@ -24,6 +24,7 @@ import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { Inbox } from '../../../../src/plugins/inbox/main/inbox'
 import type { HighCardNotice } from '../../../../src/plugins/inbox/api'
+import type { LaunchNotice } from '../../../../src/shared/pickAgain'
 import type {
   BackendId,
   CronJob,
@@ -85,6 +86,7 @@ function makeHarness(
   tidied: Map<string, TidyResult>
   tidyRun: ReturnType<typeof vi.fn>
   toasts: string[]
+  notices: LaunchNotice[]
   launches: LaunchRequest[]
   states: CronState[]
   killedTabs: string[]
@@ -127,6 +129,7 @@ function makeHarness(
       tidied.get(name) ?? { removed: false, kept: [] }
   )
   const toasts: string[] = []
+  const notices: LaunchNotice[] = []
   const launches: LaunchRequest[] = []
   const states: CronState[] = []
   const killedTabs: string[] = []
@@ -179,6 +182,9 @@ function makeHarness(
     toast: (t: string) => {
       toasts.push(t)
     },
+    notice: (n: LaunchNotice) => {
+      notices.push(n)
+    },
     notify,
     inbox,
     push: (s: CronState) => {
@@ -217,6 +223,7 @@ function makeHarness(
     tidied,
     tidyRun,
     toasts,
+    notices,
     launches,
     states,
     killedTabs,
@@ -447,7 +454,7 @@ describe('CronRunner — reasons a run does not start', () => {
     expect(h.save).toHaveBeenCalled()
   })
 
-  it('passes the account check’s own reason to the history, the toast and the caller, and never launches', async () => {
+  it('passes the account check’s own reason to the history, a notice that opens the account settings, and the caller, and never launches', async () => {
     const h = makeHarness([makeJob()])
     h.flags.account = false
     expect(await h.runner.runNow('j1')).toEqual({
@@ -462,7 +469,13 @@ describe('CronRunner — reasons a run does not start', () => {
       note: ACCOUNT_CHECK_REASON,
       manual: true
     })
-    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`])
+    expect(h.notices).toEqual([
+      {
+        text: `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+        opens: { at: 'accounts' }
+      }
+    ])
+    expect(h.toasts).toEqual([])
   })
 
   it('refuses a job whose agent is turned off in Settings ▸ Sessions, a job saved with no agent counting as Claude, and says so in the history, the toast and the reply', async () => {
@@ -1302,6 +1315,126 @@ describe('CronRunner — a live run growing up', () => {
       await h.fireTimers(T0 + 2 * MIN)
       expect(h.closeForGood, failing).toHaveBeenCalledTimes(1)
       expect(h.jobs[0].history[0].state, failing).toBe('finished')
+    }
+  })
+
+  it('with "Close it" on, a finished run whose end-of-run check fails three times in a row says once that it was not closed and why, and still closes once the check works', async () => {
+    let fails = 0
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: async () => {
+        if (fails) throw new Error(`index.lock exists (${fails++})\nfatal: more detail`)
+        return []
+      }
+    })
+    h.flags.busy = true
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still finishing'
+    )
+
+    h.flags.busy = false
+    fails = 1
+    await h.fireTimers(T0 + 1 * MIN)
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    await h.fireTimers(T0 + 3 * MIN)
+    const why = 'could not check whether it can close — index.lock exists (3)'
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.notify.mock.calls).toEqual([['Nightly report', `Finished, but not closed — ${why}`]])
+    expect(h.toasts.at(-1)).toBe(`⏰ Nightly report finished but was not closed: ${why}`)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+
+    await h.fireTimers(T0 + 4 * MIN)
+    await h.fireTimers(T0 + 5 * MIN)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = 0
+    await h.fireTimers(T0 + 6 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history[0].state).toBe('finished')
+  })
+
+  it('with "Close it" on, a run held by sessions it started whose check fails three times in a row says why once, even across another turn, stays counted as held by them, and reads so again, without a new word, once the check works', async () => {
+    let fails = false
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      sessionsItStartedOpen: async () => {
+        if (fails) throw new Error('could not reach the host')
+        return h.flags.startedOpen
+      }
+    })
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = true
+    for (const minute of [1, 2, 3]) await h.fireTimers(T0 + minute * MIN)
+    const why = 'could not check whether it can close — could not reach the host'
+    expect(h.notify).toHaveBeenCalledTimes(2)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.runner.state().live[0]).toMatchObject({
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2,
+      letTheNextRunGo: true
+    })
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    for (const minute of [4, 5]) await h.fireTimers(T0 + minute * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.notify).toHaveBeenCalledTimes(2)
+
+    fails = false
+    await h.fireTimers(T0 + 6 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 2 sessions it started are still open'
+    )
+    expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
+    expect(h.notify).toHaveBeenCalledTimes(2)
+  })
+
+  it('with "Close it" on, a failed end-of-run check counts from zero again after one that worked or after the run works again', async () => {
+    for (const between of ['a check that works', 'a new turn'] as const) {
+      let fails = true
+      const h = makeHarness([makeJob({ autoClose: true })], {
+        whatIsLeft: async () => {
+          if (fails) throw new Error('index.lock exists')
+          return h.flags.left
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      let next = T0 + 2 * MIN
+      if (between === 'a check that works') {
+        fails = false
+        h.flags.left = ['Changes not committed:\n?? report.md']
+        await h.fireTimers(next)
+        next += MIN
+        fails = true
+        h.flags.left = []
+        h.notify.mockClear()
+        await h.fireTimers(next)
+      } else {
+        h.runner.onStatus('tab-1', 'waiting', 'working')
+        h.runner.onStatus('tab-1', 'working', 'waiting')
+        await flush()
+      }
+      await h.fireTimers(next + MIN)
+      expect(h.notify, between).not.toHaveBeenCalled()
+      await h.fireTimers(next + 2 * MIN)
+      expect(h.notify, between).toHaveBeenCalledTimes(1)
     }
   })
 
@@ -2724,10 +2857,10 @@ describe('CronRunner.save — the same rules the form uses', () => {
     expect(again.ok && 'autoClose' in again.job).toBe(false)
   })
 
-  it('saves an Antigravity job without a thinking level its model would exit on, and keeps one it takes', () => {
+  it('saves an Antigravity job with the thinking level it was given, never dropping one its model may not take', () => {
     const h = makeHarness([])
     const pro = h.runner.save({ ...BASE, backend: 'agy', effort: 'medium' })
-    expect(pro.ok && 'effort' in pro.job).toBe(false)
+    expect(pro.ok && pro.job.effort).toBe('medium')
     const flash = h.runner.save({
       ...BASE,
       backend: 'agy',
@@ -2744,11 +2877,11 @@ describe('CronRunner.save — the same rules the form uses', () => {
     expect(named.ok && named.job.effort).toBe('high')
   })
 
-  it('starts an Antigravity job saved before with a thinking level its model would exit on without that level', async () => {
+  it('asks to start an Antigravity job at the thinking level it was saved with, leaving the check against the accounts’ lists to the start', async () => {
     const h = makeHarness([makeJob({ backend: 'agy', effort: 'xhigh' })])
     await h.runner.runNow('j1')
     expect(h.launches).toHaveLength(1)
-    expect(h.launches[0].effort).toBeUndefined()
+    expect(h.launches[0].effort).toBe('xhigh')
   })
 
   it('trims the name and the task before it saves them', () => {
@@ -3692,5 +3825,110 @@ describe('CronRunner — Inbox cards', () => {
         c.name
       ).toHaveLength(0)
     }
+  })
+})
+
+describe('CronRunner — a run whose model no account can run', () => {
+  const EVERY_TEN_MINUTES = { schedule: { kind: 'every', n: 10, unit: 'minutes' } } as const
+
+  const refusedBy = (refused: LaunchNotice) => vi.fn((): LaunchResult => ({ ok: false, refused }))
+
+  const LAYERS: LaunchNotice[] = [
+    {
+      text: 'No Codex account has Sol (set in: this task)',
+      opens: { at: 'task', workspace: '/ws/a', jobId: 'j1' }
+    },
+    {
+      text: 'No Codex account has Sol (set in: workspace a)',
+      opens: { at: 'workspace', workspace: '/ws/a', backend: 'codex' }
+    },
+    {
+      text: 'No Codex account has Sol (set in: Koloft settings)',
+      opens: { at: 'koloft', backend: 'codex' }
+    }
+  ]
+
+  it.each(LAYERS)(
+    'writes the real reason in place of "exited before it started", in its history and on its card, with a Pick again link to the layer that set the model ($opens.at)',
+    async (refused) => {
+      const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+        bootTime: T0 + 6 * MIN,
+        launch: refusedBy(refused)
+      })
+      h.runner.start()
+      await h.tick(T0 + 10 * MIN)
+
+      expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: refused.text })
+      const cards = h.inbox.all()
+      expect(cards).toHaveLength(1)
+      expect(cards[0]).toMatchObject({
+        title: 'Scheduled task “Nightly report” could not start',
+        level: 'high',
+        actions: []
+      })
+      expect(cards[0].blocks).toEqual([{ type: 'text', text: refused.text }])
+      expect(cards[0].links).toEqual([
+        { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
+      ])
+      expect(JSON.stringify(cards[0])).not.toContain('exited before it started')
+    }
+  )
+
+  it('links the card to the account settings when the accounts’ model lists could not be read', async () => {
+    const refused: LaunchNotice = {
+      text: 'Couldn’t read the Codex accounts’ model lists, so Koloft can’t tell which Sol to run',
+      opens: { at: 'accounts' }
+    }
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+
+    expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: refused.text })
+    expect(h.inbox.all()[0].links).toEqual([
+      { label: 'Open account settings', to: { type: 'settings', pane: 'accounts' } }
+    ])
+  })
+
+  it('merges failures in a row into one card that keeps its reason and its Pick again link', async () => {
+    const refused = LAYERS[0]
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+
+    const open = h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open).toHaveLength(1)
+    expect(open[0].key).toBe(`failed:j1:${T0 + 10 * MIN}`)
+    expect(open[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${refused.text}.` }
+    ])
+    expect(open[0].links).toEqual([
+      { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
+    ])
+    expect(h.highNotices).toHaveLength(1)
+  })
+
+  it('shows a run started by hand as a notice that opens the setting, not as a toast, posts no card, and gives the caller the real reason', async () => {
+    const refused = LAYERS[1]
+    const h = makeHarness([makeJob({ backend: 'codex' })], { launch: refusedBy(refused) })
+
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
+    expect(h.jobs[0].history[0]).toEqual({
+      dueAt: T0,
+      state: 'failed',
+      note: refused.text,
+      manual: true
+    })
+    expect(h.notices).toEqual([
+      { text: expect.stringContaining(refused.text), opens: refused.opens }
+    ])
+    expect(h.toasts.filter((t) => t.includes(refused.text))).toEqual([])
+    expect(h.inbox.all()).toHaveLength(0)
   })
 })
