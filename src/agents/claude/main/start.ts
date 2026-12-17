@@ -249,6 +249,7 @@ export const start: StartAgent = (koloft) => {
         },
         remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
         pinnedPaths: w.pinnedPaths,
+        listedPaths: w.listedPaths,
         remoteTargets: w.remoteTargets,
         kept: w.kept,
         rereadRows: w.rereadRows,

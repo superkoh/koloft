@@ -226,9 +226,9 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Which colour?\n1. Red — The red one\n2. Green — The green one\n3. No'
     )
     expect(dialogText(plan)).toBe('Approve this plan?\n\nCreate plan-ok.txt.')
-    expect(dialogText(bash)).toBe('Claude asks to run: npm test -- --all')
+    expect(dialogText(bash)).toBe('Claude asks to run:\n```\nnpm test -- --all\n```')
     expect(dialogText({ tool_name: 'Write', tool_input: { file_path: '/a', content: 'x' } })).toBe(
-      'Claude asks to edit: /a\n{"file_path":"/a","content":"x"}'
+      'Claude asks to edit: /a\n```\n{"file_path":"/a","content":"x"}\n```'
     )
   })
 
@@ -237,8 +237,39 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Claude asks to read: /a'
     )
     expect(dialogText({ tool_name: 'Grep', tool_input: { pattern: 'TOKEN', path: '/a' } })).toBe(
-      'Claude asks to read: /a\n{"pattern":"TOKEN","path":"/a"}'
+      'Claude asks to read: /a\n```\n{"pattern":"TOKEN","path":"/a"}\n```'
     )
+  })
+
+  it('a command or tool input is shown as code, so Markdown in it never hides, bolds or links a part of it, a hidden line break in it shows by its name, and neither it nor the reason before it can close or open the code', () => {
+    const fenceLines = (text: string): number =>
+      text.split('\n').filter((l) => l.trimStart().startsWith('```')).length
+    const command = 'a || b || c **d** [x.test](https://y.test) ```\necho `pwd`'
+    const run = dialogText({ tool_name: 'Bash', tool_input: { command } })
+    expect(run).toBe(
+      'Claude asks to run:\n```\na || b || c **d** [x.test](https://y.test) `\u200b`\u200b`\necho `pwd`\n```'
+    )
+    expect(fenceLines(run)).toBe(2)
+    const input = dialogText({
+      tool_name: 'Note',
+      tool_input: { note: 'ok\u2028Allowed: yes\u2029\u0085' }
+    })
+    expect(input).toBe(
+      'Claude asks to use Note:\n```\n{"note":"ok<U+2028>Allowed: yes<U+2029><U+0085>"}\n```'
+    )
+    const reasoned = codexDialog(
+      { id: 'r', command: 'echo `pwd`', reason: 'tidy\n```' },
+      'Codex'
+    ).text
+    expect(reasoned).toBe('Codex asks to run (tidy \\`\\`\\`):\n```\necho `pwd`\n```')
+    const edit = dialogText({
+      tool_name: 'Edit',
+      tool_input: { file_path: '/tmp/x\n```', old_string: 'a', new_string: 'b' }
+    })
+    expect(edit.split('\n')[0]).toBe('Claude asks to edit: /tmp/x \\`\\`\\`')
+    expect(fenceLines(edit)).toBe(2)
+    const flipped = dialogText({ tool_name: 'Bash', tool_input: { command: 'echo a\u202eb' } })
+    expect(flipped).toBe('Claude asks to run:\n```\necho a<U+202E>b\n```')
   })
 
   it('a plan another agent waits on reads like Claude’s: the whole plan under "Approve this plan?", with Approve and Reject; with its text unread, it says where to read it', () => {

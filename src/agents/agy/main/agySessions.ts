@@ -1852,12 +1852,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     )
   }
 
-  endOnTheMachine(host: string, key: string): void {
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
     const id = identityOf(key)?.nativeSessionId
-    if (!id) return
-    void this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) =>
+    if (!id) return false
+    return this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) => {
       this.deps.error(String(error))
-    )
+      return true
+    })
   }
 
   goneFromTheMachine(host: string, key: string): boolean {
@@ -1874,9 +1875,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     name: string,
     title: string | undefined,
     tabId?: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const problem = await this.deps.remote.machine(host).tmux.end(name, tabId)
     if (problem) this.stillRunningOn(host, problem, title)
+    return !!problem
   }
 
   // AGY§11 AGY§12
@@ -1885,7 +1887,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     let reviewing = false
     for (const read of earlierLog.split('\n').map((line) => agyLogLine(line))) {
       if (!read) continue
-      if ('hook' in read && read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+      if ('hook' in read) {
+        this.learnBrain(run, read.hook.input.artifactDirectoryPath)
+        if (read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+      }
       if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
         reviewing = read.title.agentState === 'reviewing'
       last = remoteStatus(run, read) ?? last
@@ -2245,9 +2250,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         seenIds.add(id)
         const existing = run.children?.get(id)
         if (existing) {
-          if (existing.label !== label || existing.state !== nextState) {
-            existing.label = label
+          if (existing.state !== nextState) {
             existing.state = nextState
+            changed = true
+          }
+          // AGY§13
+          if (label !== 'Subagent' && existing.label === 'Subagent') {
+            existing.label = label
             changed = true
           }
           if (nextState === 'working' && run.unattributedBackground) {
@@ -3104,36 +3113,28 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       return
     }
     const { turns, tokens: t } = read
-    const emitTurn = (
-      turn: (typeof turns)[number],
-      extra?: { lastReply?: string; endedAfterTheNextBegan?: true }
-    ): void => {
-      const lastReply = extra?.lastReply
+    const emitTurn = (turn: (typeof turns)[number], lastReply: string): void => {
       this.deps.events(run.tabId, {
         type: 'turn-ended',
         turn,
-        ...(lastReply !== undefined && lastReply !== turn.reply && { lastReply }),
-        ...(extra?.endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+        ...(lastReply !== turn.reply && { lastReply }),
+        ...(nextBegan && { endedAfterTheNextBegan: true })
       })
     }
     if (failed !== undefined) {
       const last = turns.at(-1)
       for (const turn of turns.slice(0, -1))
-        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+        if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
       emitTurn(
         {
           ...(last ?? { said: [], reply: '', at: Date.now() }),
           cutShort: 'failed',
           ...(failed && { error: failed })
         },
-        {
-          lastReply: last ? run.transcript.lastReply(last) : '',
-          ...(nextBegan && { endedAfterTheNextBegan: true })
-        }
+        last ? run.transcript.lastReply(last) : ''
       )
     } else {
-      for (const turn of turns)
-        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+      for (const turn of turns) if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
     }
     const tokens = {
       inTok: t.input,

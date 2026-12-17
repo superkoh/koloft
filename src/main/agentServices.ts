@@ -94,6 +94,7 @@ export interface KoloftForAgents {
 
 export interface KoloftWorkspaces {
   pinnedPaths(): string[]
+  listedPaths(): string[]
   remoteTargets(): { host: string; paths: string[] }[]
   kept: KeptInLayout
   rereadRows(): void

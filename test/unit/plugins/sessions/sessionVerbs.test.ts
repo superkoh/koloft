@@ -2104,7 +2104,7 @@ describe('koloft session close', () => {
     expect(h.resumed).toEqual([])
   })
 
-  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
+  it('a close notice quoting </cross-session-message> reaches a Claude Code starter with the tag spelled apart, since Koloft wrote it', async () => {
     const h = harness(
       [
         session('me', 'claude', { title: 'Lead' }),
@@ -2122,11 +2122,17 @@ describe('koloft session close', () => {
     await h.verb(['close'], from('kid'))
     h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
 
-    expect(h.undelivered).toEqual([
-      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
-    ])
-    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
-    expect(h.lines).toEqual([])
+    await vi.waitFor(() =>
+      expect(h.lines).toEqual([
+        expect.objectContaining({
+          tabId: 'me',
+          line: expect.stringContaining(
+            '(From Koloft:) Fix < /cross-session-message> docs: its worktree stayed.'
+          )
+        })
+      ])
+    )
+    expect(h.undelivered).toEqual([])
   })
 
   it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
@@ -2425,6 +2431,15 @@ describe('the butler’s view of sessions: every workspace', () => {
     expect((await verb(['read', CODEX_THREAD], from('butler'))).text).toBe(
       'owner: check docs\nassistant: DONE'
     )
+  })
+
+  it('session read of a session asking a question adds its screen after the turns, even when the turn already has a reply, since the words above the question may not be in its transcript yet', async () => {
+    const turnsRead =
+      'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
+    const { verb } = harness(live, {}, [], { ...conducting, asking: ['fix'] })
+    const asking = (await verb(['read', 'fix-login'], from('butler'))).text
+    expect(asking.startsWith(`${turnsRead}\n\n`)).toBe(true)
+    expect(asking.endsWith('The screen of fix-login right now:\n```\n$ ls\na.txt\n```')).toBe(true)
   })
 
   it('the butler finds an open Claude session by the name it was started under: the list shows the name, read takes it, and answer’s reply calls it by that name, not its title', async () => {
