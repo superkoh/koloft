@@ -86,6 +86,7 @@ import {
   seedHandedOverOwnerWords
 } from '../../../main/hookFiles'
 import { SHELL_WROTE_FIELD } from '@agents/kit/main/hookScriptParts'
+import { couldNotStopThere } from '@agents/kit/main/stopFailedThere'
 import { shellWrittenFiles } from '../../../main/touchedFiles'
 import {
   acceptCodexHookTrust,
@@ -675,16 +676,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // ADR-0039 CODEX§16
   async endOnTheMachine(host: string, key: string): Promise<boolean> {
+    const problem = await this.stopServerLeftWithNoTab(host, key)
+    if (problem) this.stillRunningOn(host, problem, this.findRow(key)?.title)
+    return !!problem
+  }
+
+  private async stopServerLeftWithNoTab(host: string, key: string): Promise<string | undefined> {
     const tabId = this.serversLeftWithNoTab.get(host)?.get(key)
-    if (!tabId) return false
+    if (!tabId) return undefined
     const r = await this.machine(host).run(stopCodexServerCmd(this.machineDeps().instance, tabId))
-    if (sshLinkBroke(r)) {
-      this.stillRunningOn(host, problemOf(r), this.findRow(key)?.title)
-      return true
-    }
+    if (sshLinkBroke(r)) return problemOf(r)
     this.serversLeftWithNoTab.get(host)?.delete(key)
     this.changed()
-    return false
+    return undefined
   }
 
   goneFromTheMachine(host: string, key: string): boolean {
@@ -1041,7 +1045,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const home = picked.home
     const machine = parseRemoteKey(cwd)?.host
     // CODEX§16
-    if (machine && opts.resumeSessionId) await this.endOnTheMachine(machine, opts.resumeSessionId)
+    if (machine && opts.resumeSessionId) {
+      const problem = await this.stopServerLeftWithNoTab(machine, opts.resumeSessionId)
+      if (problem)
+        throw new Error(
+          couldNotStopThere(machine, problem, this.findRow(opts.resumeSessionId)?.title)
+        )
+    }
     const trustedOnMachine: string[] = []
     const trust = (dir: string, env: NodeJS.ProcessEnv | undefined): void => {
       if (machine) trustedOnMachine.push(barePath(dir))
@@ -1355,7 +1365,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (this.shuttingDown && this.runs.get(tabId)?.observer.turnRunning()) return
         const title = this.shownTitleOf(this.runs.get(tabId)?.info)
         const r = await there.run(stopCodexServerCmd(instance, tabId))
-        const key = this.runs.get(tabId)?.info?.sessionId
+        const run = this.runs.get(tabId)
+        const key = run?.info?.sessionId ?? run?.resumeKey
         if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
           const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()
