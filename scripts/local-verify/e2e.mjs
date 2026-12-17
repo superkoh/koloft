@@ -16,7 +16,11 @@ const TITLE_SEPARATOR = ' › '
 const CASE_ID_HEX_DIGITS = 12
 const SPEC_ARGUMENT = /^(.+\.spec\.ts)(?::(\d+))?$/
 
+const CASE_IDS_JOINED_BY = ','
+
 export const specOfEntry = (entry) => entry.split(CASE_MARK)[0]
+export const isCaseEntry = (entry) => entry.includes(CASE_MARK)
+const idOf = (entry) => entry.slice(entry.indexOf(CASE_MARK) + CASE_MARK.length)
 const inTestDir = (spec) => spec.slice(E2E_DIR.length + 1)
 const caseEntry = (title) => {
   const file = title.split(TITLE_SEPARATOR)[0]
@@ -28,44 +32,46 @@ function escapeForHtmlComment(json) {
   return json.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
 }
 
-function entryLines(entries) {
-  const cases = new Map()
+function bySpec(entries) {
+  const specs = new Map()
   for (const e of entries) {
     const spec = specOfEntry(e)
-    if (!cases.has(spec)) cases.set(spec, 0)
-    if (e !== spec) cases.set(spec, cases.get(spec) + 1)
+    if (!specs.has(spec)) specs.set(spec, { whole: false, ids: [] })
+    if (isCaseEntry(e)) specs.get(spec).ids.push(idOf(e))
+    else specs.get(spec).whole = true
   }
-  return [...cases].map(([spec, n]) =>
-    n === 0 || entries.includes(spec) ? `- \`${spec}\`` : `- \`${spec}\`: ${n} of its cases`
+  return [...specs]
+}
+
+function entryLines(entries) {
+  return bySpec(entries).map(([spec, { whole, ids }]) =>
+    whole ? `- \`${spec}\`` : `- \`${spec}\`: ${ids.length} of its cases`
   )
 }
 
-const CASE_IDS_JOINED_BY = ','
-
 function packEntries(entries) {
-  const ids = new Map()
-  for (const e of entries) {
-    const spec = specOfEntry(e)
-    if (e === spec) continue
-    if (!ids.has(spec)) ids.set(spec, [])
-    ids.get(spec).push(e.slice(spec.length + CASE_MARK.length))
-  }
-  const whole = entries.filter((e) => e === specOfEntry(e))
-  return [
-    ...whole,
-    ...[...ids].map(([spec, list]) => `${spec}${CASE_MARK}${list.join(CASE_IDS_JOINED_BY)}`)
-  ]
+  return bySpec(entries).flatMap(([spec, { whole, ids }]) => [
+    ...(whole ? [spec] : []),
+    ...(ids.length > 0 ? [`${spec}${CASE_MARK}${ids.join(CASE_IDS_JOINED_BY)}`] : [])
+  ])
 }
 
 function unpackEntries(packed) {
-  return packed.flatMap((p) => {
-    const spec = specOfEntry(p)
-    if (p === spec) return [p]
-    return p
-      .slice(spec.length + CASE_MARK.length)
-      .split(CASE_IDS_JOINED_BY)
-      .map((id) => `${spec}${CASE_MARK}${id}`)
-  })
+  return packed.flatMap((p) =>
+    isCaseEntry(p)
+      ? idOf(p)
+          .split(CASE_IDS_JOINED_BY)
+          .map((id) => `${specOfEntry(p)}${CASE_MARK}${id}`)
+      : [p]
+  )
+}
+
+function readJsonFile(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
 }
 
 export function e2eCommentBody({ head, specs, skipped = [], reason, verified = null }) {
@@ -135,21 +141,18 @@ function testsIn(suite, titles = [], lines = []) {
   const tests = []
   const here = suite.title ? [...titles, suite.title] : titles
   const at = [...lines, suite.line]
-  for (const spec of suite.specs ?? [])
+  for (const spec of suite.specs ?? []) {
+    const title = [...here, spec.title].join(TITLE_SEPARATOR)
+    const entry = caseEntry(title)
     for (const t of spec.tests ?? [])
-      tests.push({
-        title: [...here, spec.title].join(TITLE_SEPARATOR),
-        status: t.status,
-        lines: [...at, spec.line]
-      })
+      tests.push({ title, entry, status: t.status, lines: [...at, spec.line] })
+  }
   for (const inner of suite.suites ?? []) tests.push(...testsIn(inner, here, at))
   return tests
 }
 
 const covers = (entry, test) =>
-  entry.includes(CASE_MARK)
-    ? caseEntry(test.title) === entry
-    : test.title.startsWith(`${inTestDir(entry)}${TITLE_SEPARATOR}`)
+  isCaseEntry(entry) ? test.entry === entry : specOfEntry(test.entry) === entry
 
 export function e2eRunOutcome(report, specs) {
   if (!report) return { why: 'Playwright wrote no report' }
@@ -160,7 +163,7 @@ export function e2eRunOutcome(report, specs) {
   const ranNothing = specs.filter(
     (s) => !ran.some((t) => covers(s, t) && (t.status === 'expected' || t.status === 'flaky'))
   )
-  const named = (s) => (s.includes(CASE_MARK) ? (ran.find((t) => covers(s, t))?.title ?? s) : s)
+  const named = (s) => (isCaseEntry(s) ? (ran.find((t) => covers(s, t))?.title ?? s) : s)
   if (ranNothing.length > 0) return { why: `no test ran in ${ranNothing.map(named).join(', ')}` }
   const skipped = [...new Set(ran.filter((t) => t.status === 'skipped').map((t) => t.title))]
   return { why: null, skipped }
@@ -174,10 +177,7 @@ async function listCases(dir, args, run) {
       cwd: dir,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
-    let report = null
-    try {
-      report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
-    } catch {}
+    const report = readJsonFile(reportFile)
     if (r.status !== 0 || !report)
       return { why: `listing the e2e cases failed (exit ${r.status}): ${r.stderr?.trim() ?? ''}` }
     return { cases: (report.suites ?? []).flatMap((suite) => testsIn(suite)) }
@@ -212,24 +212,23 @@ export async function resolveE2eEntries(root, given, { run = exec } = {}) {
       continue
     }
     const found = listed.cases.filter(
-      (c) =>
-        c.title.startsWith(`${inTestDir(p.spec)}${TITLE_SEPARATOR}`) && c.lines.includes(p.line)
+      (c) => specOfEntry(c.entry) === p.spec && c.lines.includes(p.line)
     )
     if (found.length === 0) return { why: `No e2e case or group starts at ${p.spec}:${p.line}` }
-    for (const c of found) entries.push(caseEntry(c.title))
+    for (const c of found) entries.push(c.entry)
   }
   return { entries: [...new Set(entries)] }
 }
 
 async function testListLines(dir, specs, run) {
-  const whole = specs.filter((s) => !s.includes(CASE_MARK))
-  const picked = specs.filter((s) => s.includes(CASE_MARK))
+  const whole = specs.filter((s) => !isCaseEntry(s))
+  const picked = specs.filter(isCaseEntry)
   const files = [...new Set(picked.map(specOfEntry))].filter((f) =>
     fs.existsSync(path.join(dir, f))
   )
   const listed = files.length > 0 ? await listCases(dir, files, run) : { cases: [] }
   if (listed.why) return listed
-  const titleOf = new Map(listed.cases.map((c) => [caseEntry(c.title), c.title]))
+  const titleOf = new Map(listed.cases.map((c) => [c.entry, c.title]))
   const found = picked.filter((s) => titleOf.has(s))
   return {
     lines: [...whole.map(inTestDir), ...found.map((s) => titleOf.get(s))],
@@ -238,7 +237,7 @@ async function testListLines(dir, specs, run) {
   }
 }
 
-export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
+export async function runE2eSpecs(dir, specs, { run = exec, own = specs } = {}) {
   if ((await run('npm', ['run', 'build'], { cwd: dir, inherit: true })).status !== 0)
     return { why: 'npm run build failed' }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'local-verify-e2e-'))
@@ -248,8 +247,9 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
     const list = await testListLines(dir, specs, run)
     if (list.why) return list
     const gone = list.gone.map((s) => `${s} (no case here has this id, so it did not run)`)
-    if (list.kept.length === 0)
-      return { why: `no case here has any of the recorded ids: ${list.gone.join(', ')}` }
+    if (own.length > 0 && own.every((s) => list.gone.includes(s)))
+      return { why: `no case here has any of the recorded ids: ${own.join(', ')}` }
+    if (list.kept.length === 0) return { why: null, skipped: gone }
     fs.writeFileSync(testList, `${[...new Set(list.lines)].join('\n')}\n`)
     const playwrightArgs = ['--reporter=list,json', '--test-list', testList]
     const r = await run('npm', ['run', 'test:e2e', '--', ...playwrightArgs], {
@@ -257,11 +257,7 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
-    let report = null
-    try {
-      report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
-    } catch {}
-    const outcome = e2eRunOutcome(report, list.kept)
+    const outcome = e2eRunOutcome(readJsonFile(reportFile), list.kept)
     if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
     return outcome.why ? outcome : { ...outcome, skipped: [...outcome.skipped, ...gone] }
   } finally {

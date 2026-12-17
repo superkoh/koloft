@@ -139,7 +139,7 @@ function declaredNames(node) {
 
 const lineRange = (node) => ({ start: node.loc.start.line, end: node.loc.end.line })
 
-export function outline(src) {
+function outline(src) {
   const ast = parse(src, {
     sourceType: 'module',
     plugins: ['typescript', 'jsx'],
@@ -147,7 +147,6 @@ export function outline(src) {
   })
   const lines = src.split('\n')
   const file = { start: 1, end: lines.length, tests: [], kind: 'file' }
-  const tests = []
   const scopes = [file]
   const decls = []
   const imports = []
@@ -160,7 +159,6 @@ export function outline(src) {
       const kind = testCallKind(node)
       if (kind === 'test') {
         const t = { ...lineRange(node), line: node.callee.loc.start.line }
-        tests.push(t)
         for (const s of stack) s.tests.push(t)
         return
       }
@@ -205,7 +203,7 @@ export function outline(src) {
       if (!inAny(covered, line) && lines[line - 1].trim() !== '') s.glue.push(line)
   }
   const withGlue = kept.filter((s) => s.kind === 'file' || s.glue.length > 0)
-  return { tests, scopes: withGlue, decls, imports, lines }
+  return { tests: file.tests, scopes: withGlue, decls, imports, lines }
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -253,8 +251,10 @@ export function pickCases(src, { added = [], removed = [], words = [] }) {
     if (wholeStatement && !s.glue.includes(from) && !s.glue.includes(to)) continue
     hit(s, `${where} changed`)
   }
+  const wordRes = new Map()
+  const reOf = (n) => wordRes.get(n) ?? wordRes.set(n, wordRe(n)).get(n)
   const mentions = (text) =>
-    words.some((w) => text.includes(w)) || [...names].some((n) => wordRe(n).test(text))
+    words.some((w) => text.includes(w)) || [...names].some((n) => reOf(n).test(text))
   let grew = true
   while (grew) {
     grew = false

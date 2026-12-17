@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { exec, git, isClean } from './exec.mjs'
 import { githubVia } from './github.mjs'
 import { makeBatch } from './batch.mjs'
-import { resolveE2eEntries } from './e2e.mjs'
+import { isCaseEntry, resolveE2eEntries } from './e2e.mjs'
 import { batchCheckout, currentScriptCopy, ensureDeps, refreshScriptCopy } from './home.mjs'
 import { LOCK_KIND, localVerifyFolder, lockHolder, tryLock, unlock } from './lock.mjs'
 import { OUTCOME, outcomeOf, writeHanded } from './queue.mjs'
@@ -105,16 +105,17 @@ async function handIn({ root, prs, base, label, specs, reason, linesReadAt, gith
       stop(`#${n} goes into ${p.baseRefName}, not ${base}. Pass --base ${p.baseRefName}.`)
     if (p.isCrossRepository)
       stop(`#${n} comes from a fork, whose branch the merger cannot push to.`)
-    if (linesReadAt && (await remoteHead(root, p)) !== linesReadAt)
+    const head = linesReadAt ? await remoteHead(root, p) : null
+    if (linesReadAt && head !== linesReadAt)
       stop(
         `--e2e <spec>:<line> reads the lines in this checkout, whose HEAD ${linesReadAt} is not #${n}'s pushed head. Hand it in from #${n}'s own checkout at that head, or give whole spec files.`
       )
-    checked.push(p)
+    checked.push({ ...p, head })
   }
   await github.ensureLabel(label)
   for (const p of checked) {
     if (specs.length > 0 || reason !== null) {
-      const head = await remoteHead(root, p)
+      const head = p.head ?? (await remoteHead(root, p))
       const pr = p.number
       writeHanded(folder, specs.length > 0 ? { pr, head, specs } : { pr, head, reason })
     }
@@ -179,7 +180,7 @@ export async function mergeCommand({ root, prs, base, label, specs, reason, self
   const resolved = specs.length > 0 ? await resolveE2eEntries(root, specs) : { entries: [] }
   if (resolved.why) stop(resolved.why)
   const given = resolved.entries
-  const byLine = specs.some((s) => /:\d+$/.test(s))
+  const byLine = given.some(isCaseEntry)
   const linesReadAt = byLine ? await git(exec, root, ['rev-parse', 'HEAD']) : null
   if (byLine && !(await isClean(exec, root)))
     stop('--e2e <spec>:<line> reads the lines in this checkout, which has uncommitted changes.')

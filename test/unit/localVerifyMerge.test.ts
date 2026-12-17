@@ -45,10 +45,15 @@ const lv = untyped as {
     github: Github
     run: Run
     verifyDir: (d: string) => Promise<Verified>
-    runE2e: (d: string, specs: string[]) => Promise<{ why: string | null }>
+    runE2e?: (d: string, specs: string[]) => Promise<{ why: string | null }>
     log: (s: string) => void
   }) => (o: { id: string }) => Promise<BatchResult>
   pickE2eSpecs: (prs: { e2e: E2e }[]) => string[]
+  resolveE2eEntries: (
+    root: string,
+    given: string[],
+    o: { run: Run }
+  ) => Promise<{ why?: string; entries?: string[] }>
   e2eCommentBody: (r: object) => string
   latestE2eRecord: (
     c: { body: string; author_association: string; created_at: string }[]
@@ -159,8 +164,10 @@ function rig() {
   let duringVerify: () => void = () => {}
   let refuseMerge: (n: number) => string | null = () => null
   let e2eFailure: (d: string) => string | null = () => null
+  let npm: Run | null = null
 
   const run: Run = async (cmd, args, o = {}) => {
+    if (cmd === 'npm' && npm) return npm(cmd, args, o)
     if (cmd === 'gh') {
       const status = args.find((a) => a.includes('/statuses/'))
       if (status) stamps.add(status.split('/statuses/')[1])
@@ -215,7 +222,10 @@ function rig() {
   function commitOn(branch: string, from: string, files: Record<string, string>): string {
     git(work, 'fetch', '-q', 'origin')
     git(work, 'checkout', '-q', '-B', branch, from)
-    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(work, f), text)
+    for (const [f, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(work, f)), { recursive: true })
+      fs.writeFileSync(path.join(work, f), text)
+    }
     git(work, 'add', '-A')
     git(work, 'commit', '-q', '-m', `${branch}: ${Object.keys(files).join(' ')}`)
     git(work, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${branch}`)
@@ -259,10 +269,12 @@ function rig() {
       github,
       run,
       verifyDir,
-      runE2e: async (_d, specs) => {
-        e2eRuns.push(specs)
-        return { why: e2eFailure(_d) }
-      },
+      ...(!npm && {
+        runE2e: async (_d: string, specs: string[]) => {
+          e2eRuns.push(specs)
+          return { why: e2eFailure(_d) }
+        }
+      }),
       log: (s) => logs.push(s)
     })({ id: `batch-${Date.now()}` })
   }
@@ -296,6 +308,7 @@ function rig() {
     onDuringVerify: (f: typeof duringVerify) => (duringVerify = f),
     onMerge: (f: typeof refuseMerge) => (refuseMerge = f),
     onE2e: (f: typeof e2eFailure) => (e2eFailure = f),
+    runsTheRealE2eWith: (f: Run) => (npm = f),
     file: (rev: string, f: string) =>
       spawnSync('git', ['show', `${rev}:${f}`], { cwd: origin, encoding: 'utf8' }).stdout,
     parents: (sha: string) =>
@@ -578,6 +591,99 @@ describe('which e2e specs a batch runs', () => {
         'test/e2e/z.spec.ts#dddddddddddd'
       ].sort()
     )
+  })
+
+  function playwrightReadingTheCheckout(ran: string[][]): Run {
+    const ok = { status: 0, stdout: '', stderr: '' }
+    const suiteOf = (cwd: string, file: string, keep: (title: string) => boolean) => ({
+      title: file,
+      file,
+      line: 0,
+      specs: fs
+        .readFileSync(path.join(cwd, 'test/e2e', file), 'utf8')
+        .split('\n')
+        .map((title, i) => ({ title, line: i + 1, tests: [{ status: 'expected' }] }))
+        .filter((s) => s.title !== '' && keep(`${file} › ${s.title}`))
+    })
+    const there = (cwd: string, file: string): boolean =>
+      fs.existsSync(path.join(cwd, 'test/e2e', file))
+    return async (_cmd, args, o = {}) => {
+      if (!args.includes('test:e2e')) return ok
+      const cwd = o.cwd!
+      const out = (o.env as { PLAYWRIGHT_JSON_OUTPUT_NAME: string }).PLAYWRIGHT_JSON_OUTPUT_NAME
+      if (args.includes('--list')) {
+        const files = args
+          .filter((a) => /\.spec\.ts(:\d+)?$/.test(a))
+          .map((a) => path.basename(a.replace(/:\d+$/, '')))
+          .filter((f) => there(cwd, f))
+        fs.writeFileSync(
+          out,
+          JSON.stringify({ suites: files.map((f) => suiteOf(cwd, f, () => true)) })
+        )
+        return ok
+      }
+      const list = fs
+        .readFileSync(args[args.indexOf('--test-list') + 1], 'utf8')
+        .split('\n')
+        .filter((l) => l !== '')
+      ran.push(list)
+      const files = [...new Set(list.map((l) => l.split(' › ')[0]))].filter((f) => there(cwd, f))
+      const keep = (title: string): boolean =>
+        list.includes(title) || list.includes(title.split(' › ')[0])
+      fs.writeFileSync(out, JSON.stringify({ suites: files.map((f) => suiteOf(cwd, f, keep)) }))
+      return ok
+    }
+  }
+
+  async function caseId(file: string, title: string): Promise<string> {
+    const root = tmp('koloft-lvmerge-ids-')
+    fs.mkdirSync(path.join(root, 'test/e2e'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'test/e2e', file), `${title}\n`)
+    const resolved = await lv.resolveE2eEntries(root, [`${path.join(root, 'test/e2e', file)}:1`], {
+      run: playwrightReadingTheCheckout([])
+    })
+    return resolved.entries![0]
+  }
+
+  it.each([
+    ['with its own picked case, which runs', true],
+    ['with no picked case of its own', false]
+  ])(
+    'merges an innocent PR %s in a split half, dropping the cases it inherited from a PR its checkout lacks',
+    async (_, hasOwnCase) => {
+      const r = rig()
+      const ran: string[][] = []
+      r.runsTheRealE2eWith(playwrightReadingTheCheckout(ran))
+      const guilty = r.openPr(1, { 'test/e2e/one.spec.ts': 'one case\n', 'broken.txt': 'x\n' })
+      const inheritedId = await caseId('one.spec.ts', 'one case')
+      lv.writeHanded(r.folder, { pr: 1, head: guilty, specs: [inheritedId] })
+      if (hasOwnCase) {
+        const innocent = r.openPr(2, { 'test/e2e/two.spec.ts': 'two case\n' })
+        lv.writeHanded(r.folder, {
+          pr: 2,
+          head: innocent,
+          specs: [await caseId('two.spec.ts', 'two case')]
+        })
+      } else r.openPr(2, { 'b.txt': 'b\n' })
+      const result = await r.runBatch()
+      expect(result).toMatchObject({ merged: [2], rejected: [1] })
+      expect(ran).toEqual(hasOwnCase ? [['two.spec.ts › two case']] : [])
+      expect(r.logs.some((l) => /skipped/.test(l) && l.includes(inheritedId))).toBe(true)
+    }
+  )
+
+  it('does not merge a PR none of whose own picked cases is in its checkout any more', async () => {
+    const r = rig()
+    const ran: string[][] = []
+    r.runsTheRealE2eWith(playwrightReadingTheCheckout(ran))
+    const head = r.openPr(1, { 'test/e2e/one.spec.ts': 'one case renamed\n' })
+    const goneId = await caseId('one.spec.ts', 'one case')
+    lv.writeHanded(r.folder, { pr: 1, head, specs: [goneId] })
+    const result = await r.runBatch()
+    expect(result.merged).toEqual([])
+    expect(result.rejected).toEqual([1])
+    expect(ran).toEqual([])
+    expect(r.comments.find((c) => c.pr === 1)!.body).toContain(goneId)
   })
 
   it('does not count two cases of one file recorded by one PR as two PRs touching it', () => {

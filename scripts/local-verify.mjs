@@ -10,7 +10,7 @@ import {
   runE2eSpecs,
   recordCoversVerify,
   resolveE2eEntries,
-  specOfEntry,
+  isCaseEntry,
   verifiedRecordOf
 } from './local-verify/e2e.mjs'
 import { stopRunningScripts } from './dev-checks.mjs'
@@ -194,7 +194,7 @@ async function recordE2e(root, given) {
   })
   const skippedNote =
     outcome.skipped.length > 0 ? `, ${outcome.skipped.length} test(s) skipped and listed` : ''
-  const cases = specs.filter((s) => s !== specOfEntry(s)).length
+  const cases = specs.filter(isCaseEntry).length
   const what = `${specs.length - cases} whole e2e spec(s) and ${cases} picked case(s)`
   console.log(`Recorded ${what} passing on ${head}${skippedNote}: ${url}`)
   if (!verified) return
