@@ -1362,11 +1362,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
       stopServer: async () => {
-        if (this.shuttingDown && this.runs.get(tabId)?.observer.turnRunning()) return
-        const title = this.shownTitleOf(this.runs.get(tabId)?.info)
-        const r = await there.run(stopCodexServerCmd(instance, tabId))
         const run = this.runs.get(tabId)
+        if (this.shuttingDown && run?.observer.turnRunning()) return
+        const title = this.shownTitleOf(run?.info)
         const key = run?.info?.sessionId ?? run?.resumeKey
+        const r = await there.run(stopCodexServerCmd(instance, tabId))
         if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
           const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()
