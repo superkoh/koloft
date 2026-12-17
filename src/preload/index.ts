@@ -23,6 +23,7 @@ import type {
   WorkspaceRows
 } from '@shared/types'
 import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type { LaunchNotice } from '@shared/pickAgain'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -119,6 +120,11 @@ const api: KoloftApi = {
       const handler = (_e: unknown, text: string): void => cb(text)
       ipcRenderer.on(CH.toast.show, handler)
       return () => ipcRenderer.removeListener(CH.toast.show, handler)
+    },
+    onNotice: (cb) => {
+      const handler = (_e: unknown, notice: LaunchNotice): void => cb(notice)
+      ipcRenderer.on(CH.toast.notice, handler)
+      return () => ipcRenderer.removeListener(CH.toast.notice, handler)
     }
   },
   machine: {
@@ -184,6 +190,10 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.usage.changed, handler)
       return () => ipcRenderer.removeListener(CH.usage.changed, handler)
     }
+  },
+  models: {
+    choices: (backend, waitForTheAccounts) =>
+      ipcRenderer.invoke(CH.models.choices, backend, waitForTheAccounts)
   },
   accounts: {
     list: () => ipcRenderer.invoke(CH.accounts.list),

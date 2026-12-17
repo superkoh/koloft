@@ -536,6 +536,7 @@ interface Tracked {
   reportedAt: number
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
+  notedOnceItRan: Map<string, (result: ToolResultBlock) => void>
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
   procsAt: number
@@ -667,6 +668,7 @@ export class SessionTracker extends EventEmitter<{
       reportedAt: 0,
       wakeups: [],
       openTools: new Map(),
+      notedOnceItRan: new Map(),
       procs: null,
       shellActivity: new Map(),
       procsAt: 0,
@@ -1443,6 +1445,7 @@ export class SessionTracker extends EventEmitter<{
     t.ledger = new BackgroundLedger()
     t.teammateActiveMs = 0
     t.openTools = new Map()
+    t.notedOnceItRan = new Map()
     t.lastBgActivityTs = 0
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
@@ -1855,6 +1858,9 @@ export class SessionTracker extends EventEmitter<{
     if (!Array.isArray(content)) return
     for (const b of content) {
       if (b?.type !== 'tool_result') continue
+      const noteIt = t.notedOnceItRan.get(b.tool_use_id)
+      t.notedOnceItRan.delete(b.tool_use_id)
+      noteIt?.(b)
       const open = t.openTools.get(b.tool_use_id)
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
@@ -1994,16 +2000,25 @@ export class SessionTracker extends EventEmitter<{
         }
         const labelField = TASK_LABEL_FIELD[b.name]
         const label = labelField ? b.input?.[labelField] : undefined
-        if (typeof label === 'string') {
-          t.ledger.noteToolLabel(b.id, label)
-          if (b.name === 'Bash' && liveNow && BASH_WRITES.test(label)) t.liveWrites++
-        }
+        if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+        const shellWrites =
+          b.name === 'Bash' && liveNow && typeof label === 'string' && BASH_WRITES.test(label)
         // CC§2
         const raw = toolFilePath(b.input)
         const fp = raw ? this.resolvePath(t, raw) : null
-        if (!fp) continue
+        if (!fp && !shellWrites) continue
         const at = isFinite(recTs) ? recTs : Date.now()
-        if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
+        const noteIt = (result?: ToolResultBlock): void => {
+          if (shellWrites && !(result && neverRan(result))) t.liveWrites++
+          if (result?.is_error === true || !fp) return
+          if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
+        }
+        if (typeof b.id !== 'string') noteIt()
+        else {
+          if (t.notedOnceItRan.size >= UNACKED_TOOL_CAP)
+            t.notedOnceItRan.delete(t.notedOnceItRan.keys().next().value as string)
+          t.notedOnceItRan.set(b.id, noteIt)
+        }
       }
     }
     return activity
