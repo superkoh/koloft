@@ -388,7 +388,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
   `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
-  looks again, and only then opens its room on Discord), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  looks again, and only then opens its room on Discord), `KOLOFT_HELD_ASKS_CHECK_MS` (how
+  often a Discord card held while the owner was at the Mac is checked again),
+  `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and
@@ -410,9 +412,9 @@ first of these that can do it; only a step none of them can do goes to the owner
    a 0600 file in the sandbox's home, is never printed, and goes with `stop`. Local
    Claude tabs run there; local Codex tabs only when `start`'s `codex` says `lent:` (a
    Codex login is lent only while sharing it cannot sign the installed Koloft out,
-   CODEX§15); a remote Claude tab with `--remote`; a remote
-   Codex tab there is not set up, as the lab machine has no CA certificates, so Codex on
-   it cannot reach OpenAI (CODEX§16). `--discord` puts it on the real Discord as the dev
+   CODEX§15); a remote Claude tab with `--remote`; a remote Codex tab there is not
+   probed yet (the lab machine reaches OpenAI, CODEX§16; E-SSH-24, E-SSH-25).
+   `--discord` puts it on the real Discord as the dev
    build's test bot, so the owner's only step is a press on the phone. Drive it with
    `npm run handtest -- drive <home> <script.ts>`: the script, kept in your scratch folder,
    default-exports a function of test/handtest/driver.ts's `Driver`, and what it returns

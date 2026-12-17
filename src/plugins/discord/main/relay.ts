@@ -47,7 +47,9 @@ const THE_TURN_IT_ANSWERED_GOES_ON: ReadonlySet<string> = new Set([
   ANSWER_NOT_TAKEN,
   NO_TAKEN_WORDS_NOT_SENT
 ])
-export const HELD_ASKS_CHECKED_EVERY_MS = 30_000
+export const HELD_ASKS_CHECKED_EVERY_MS =
+  (process.env.KOLOFT_TEST_BACKGROUND === '1' && Number(process.env.KOLOFT_HELD_ASKS_CHECK_MS)) ||
+  30_000
 
 export interface Destination extends Recipient {
   channelId: string
