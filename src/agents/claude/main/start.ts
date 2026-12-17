@@ -101,11 +101,11 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: agent.id,
-      oneShotTarget: async () => {
+      oneShotTarget: async (model) => {
         const env = await pickedAccountEnv()
         if (!env) return null
         const binary = pty.shimDir ? path.join(pty.shimDir, 'claude') : 'claude'
-        return { binary, env, done: leavesNothingToCleanUp }
+        return { binary, env, model, done: leavesNothingToCleanUp }
       },
       catalog: claudeCatalog,
       tools: claudeTools,

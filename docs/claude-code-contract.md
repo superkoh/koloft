@@ -3234,7 +3234,7 @@ other bullets of §9 were not re-measured on this build.
   (seconds): `haiku` no effort 3.2–3.7, `haiku` `xhigh` 4.0–4.7, `haiku` `max` 11.8 /
   18.9 / 24.8, `sonnet` `max` 4.7–5.3, `opus` `max` 7.4–10.0, `fable` `max` 3.7–4.1. A
   short prompt, one run each: `haiku`, `sonnet`, `opus`, `fable` at `low` or `high`
-  2.5–3.3 s. So a small job is offered no `max`. One 4.1 KB turn judgement
+  2.5–3.3 s. So a small job runs on a small model with no `max`. One 4.1 KB turn judgement
   (`--output-format json`, `total_cost_usd`): `haiku` 1879 input tokens, all one-hour
   cache writes, $0.00048; `sonnet` at `medium` 1858, $0.0086.
 - **On Koloft's own picks the one-shot answers well inside 15 s, so it gets no second
@@ -3250,17 +3250,14 @@ other bullets of §9 were not re-measured on this build.
   asked for in 3.9–6.6 s, median 5.5 s. The job that picks a turn's documents was not
   timed. Against that, Codex's routing one-shot (`gpt-6-luna`, codex-cli 0.162.0,
   2026-10-19 and 20) was cut off at 15 s on 2–4 of 24 lines (CODEX§15). So a Claude
-  one-shot waits 15 s once, with no second run beside it. A bigger model or effort the
-  owner saves for a job was not timed here beyond the `max` runs above; it gets the same
-  15 s.
+  one-shot waits 15 s once, with no second run beside it.
 - **A model the account cannot use ends the one-shot at once, the reason on stdout.**
   Same day and build, `--model no-such-model`: exit 1 after 1.8 s, stdout `There's an
   issue with the selected model (no-such-model). It may not exist or you may not have
   access to it. Run --model to pick a different model.`, and on stderr `Claude Code
   doesn't recognize the model "no-such-model"…` and `[claude-code:unrecognized_model]
-  {…}`. Assist reads "issue with the selected model" as that refusal and, when the
-  model came from Koloft's own table, runs once more on `haiku` inside the same wait;
-  any other failure is not run again.
+  {…}`. Assist does not run it again on another model: any failed one-shot hands the job
+  to the next agent.
 - **Assist's one-shot deletes no old transcript.** With `cleanupPeriodDays: 365` in
   the user settings and transcripts 45 and 400 days old under `~/.claude/projects/`,
   Assist's exact argv (`--setting-sources ''` among it), signed in and not, left every
@@ -3598,8 +3595,8 @@ other bullets of §9 were not re-measured on this build.
   code 0. With `projects` a plain file, or a writable folder, neither build warned. With
   `--no-session-persistence` (Koloft's one-shot, `CLAUDE_ONE_SHOT`) neither build warned
   on the read-only folder. Koloft's one-shot answer is read from stdout
-  (`answerFrom(stdout)`); the warning text does not match `saysItHasNoSuchModel`
-  (`/issue with the selected model/`), read from the code, not run.
+  (`answerFrom(stdout)`), so the warning on stderr does not reach it (read from the code,
+  not run).
 - **Auto mode's billing notice behind a gateway does not wait under `-p`.** 2026-12-10,
   CC 2.1.340 and 2.1.341 darwin-arm64, the setup of the §12 bullet on that notice: the
   notice went to stderr and the debug log said "no dialog surface to warn on, continuing

@@ -92,15 +92,11 @@ export const claudeOneShot: AgentOneShot = {
   argv: (job, launch) => CLAUDE_ONE_SHOT(job.system, launch),
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
-  // CC§9
-  saysItHasNoSuchModel: /issue with the selected model/,
   stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
 export const claudeCatalog: AgentCatalog = {
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
-  // CC§31
-  listedModels: async () => undefined,
   // CC§31
   listedModelsOf: async () => undefined,
   oneShot: claudeOneShot,

@@ -28,7 +28,6 @@ import {
   startSessionIn,
   terminalText,
   wsGroup,
-  picksFor,
   type ClaudeCall
 } from './helpers/p1'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
@@ -420,9 +419,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         const parentTab = await startRemoteTab(page, env, backend)
         await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(1)
         expect(prompts()[0]).toContain('ENDING A TURN')
-        expect(
-          await koloftInSession(page, parentTab, `session new ${picksFor(backend)} -- say hi`)
-        ).toBe('0')
+        expect(await koloftInSession(page, parentTab, 'session new -- say hi')).toBe('0')
         await expect.poll(() => prompts().length, { timeout: 90_000 }).toBe(2)
         expect(prompts()[1]).toContain('HELPERS')
         expect(prompts()[1]).not.toContain('ENDING A TURN')
@@ -452,7 +449,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           await koloftInSession(
             page,
             parentTab,
-            `session new ${picksFor(backend)} --name "Kid on the machine" -- report back when done`
+            'session new --name "Kid on the machine" -- report back when done'
           )
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
