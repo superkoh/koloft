@@ -26,7 +26,7 @@ import {
   MARK_OUTPUT_START,
   afterOutputStart,
   beforeOutputEnd,
-  linesBeforeThePrompt,
+  plainLinesBeforeThePrompt,
   outputStartCarry,
   plainTerminalTail
 } from '../../../main/signInOutput'
@@ -54,7 +54,7 @@ interface LoginWatch {
   done: boolean
   giveUp: NodeJS.Timeout
   installing: boolean
-  beforeOutput?: { carry: string; printed: string; typedFirst: string }
+  beforeOutput?: { carry: string; printed: string; typed: string[] }
 }
 const LOGIN_TIMEOUT_MS = 10 * 60_000
 const LOGIN_TIMED_OUT = 'Sign-in timed out'
@@ -63,7 +63,7 @@ const INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS = 30 * 60_
 const INSTALL_STALLED = `The Claude Code install did not finish: it printed nothing for ${INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS / 60_000} minutes`
 const INSTALL_FAILED = 'Installing Claude Code failed'
 const ENDED_WITH_NO_TOKEN = 'setup-token exited without printing a token'
-const SHELL_HUNG_FIRST = 'Sign-in timed out: the shell hung before setup-token started'
+const NEVER_STARTED = 'Sign-in timed out: the shell never started setup-token'
 const SHELL_ENDED_FIRST = 'The shell ended before setup-token started'
 const LOGIN_BUF_MAX = 8192
 const LOGIN_PTY_COLS_WIDER_THAN_TOKEN = 800
@@ -353,10 +353,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       clearTimeout(w.giveUp)
     } else endLoginWatch(tabId, w)
     const early = !w.installing && w.beforeOutput
-    const said = !early ? why : why === LOGIN_TIMED_OUT ? SHELL_HUNG_FIRST : SHELL_ENDED_FIRST
-    const tail = plainTerminalTail(
-      early ? linesBeforeThePrompt(early.printed, early.typedFirst) : w.buf
-    )
+    const said = !early ? why : why === LOGIN_TIMED_OUT ? NEVER_STARTED : SHELL_ENDED_FIRST
+    const tail = early
+      ? plainLinesBeforeThePrompt(early.printed, early.typed)
+      : plainTerminalTail(w.buf)
     sendLoginProgress(
       {
         phase: 'failed',
@@ -428,7 +428,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           )
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
       installing: installFirst,
-      beforeOutput: { carry: '', printed: '', typedFirst: setupCommand ?? launchCommand }
+      beforeOutput: { carry: '', printed: '', typed: [setupCommand ?? '', launchCommand] }
     })
     signInsWithoutATab.opened(handle.id, {
       said: (data) => feedLoginWatcher(handle.id, data),

@@ -23,11 +23,17 @@ export function beforeOutputEnd(printed: string): string | null {
 
 // PLATFORM§2
 const LINE_EDITOR_STARTS_READING = /\x1b\[\?(?:2004|1034)h/
+const DRAWN_BY_A_LINE_EDITOR = /[\x00-\x08\x0b-\x1f\x7f]/
 
-export function linesBeforeThePrompt(printed: string, typedFirst: string): string {
-  const ends = [printed.search(LINE_EDITOR_STARTS_READING), printed.indexOf(typedFirst)]
-  const upTo = printed.slice(0, Math.min(printed.length, ...ends.filter((at) => at >= 0)))
-  return upTo.slice(0, upTo.lastIndexOf('\n') + 1)
+export function plainLinesBeforeThePrompt(printed: string, typed: readonly string[]): string {
+  const reads = printed.search(LINE_EDITOR_STARTS_READING)
+  return (reads < 0 ? printed : printed.slice(0, reads))
+    .split('\n')
+    .slice(0, -1)
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim() && !DRAWN_BY_A_LINE_EDITOR.test(line) && !typed.includes(line))
+    .slice(-TAIL_LINES)
+    .join('\n')
 }
 
 export function outputStartCarry(seen: string): string {

@@ -1325,7 +1325,7 @@ test('guided login: a hidden shell whose rc file fails and exits before setup-to
   }
 })
 
-test('guided login: a hidden shell whose rc file hangs says at the time limit that the shell hung before setup-token started and shows the rc file’s line, not the lines Koloft typed', async ({
+test('guided login: a hidden shell whose rc file hangs says at the time limit that the shell never started setup-token and shows the rc file’s line, not the lines Koloft typed', async ({
   env
 }) => {
   test.setTimeout(120_000)
@@ -1348,10 +1348,9 @@ test('guided login: a hidden shell whose rc file hangs says at the time limit th
     await page.locator('.acct-add-actions button', { hasText: 'Sign in' }).click()
 
     await expect(page.locator('.acct-login-state.bad .acct-login-tail')).toHaveText(
-      [
-        'Sign-in timed out: the shell hung before setup-token started',
-        'zshrc: loading plugins'
-      ].join('\n'),
+      ['Sign-in timed out: the shell never started setup-token', 'zshrc: loading plugins'].join(
+        '\n'
+      ),
       { timeout: 45_000 }
     )
   } finally {

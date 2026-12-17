@@ -34,6 +34,10 @@ const SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER =
   'export PATH="/Users/someone/Library/Application Support/koloft-dev/shim:$PATH"; hash -r 2>/dev/null; clear'
 const PROMPT_WITH_USER_AND_MAC_NAME = 'someone@Some-Mac ~ % '
 const LONGER_THAN_THE_SIGN_IN_WAITS_MS = 11 * 60_000
+const ENDED_FIRST = 'The shell ended before setup-token started'
+const NEVER_STARTED = 'Sign-in timed out: the shell never started setup-token'
+const zshDrawsItsPrompt = (prompt: string): string =>
+  `\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${' '.repeat(79)}\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${prompt}`
 
 function signInsWithFakeTerminals(
   availability: () => Promise<{ available: boolean }> = async () => ({ available: true })
@@ -149,12 +153,21 @@ describe('Claude guided sign-in whose hidden shell never starts setup-token', ()
     said.get('login-1')!('zshrc: something broke\r\n')
     ended.get('login-1')!()
 
-    expect(failureShown()).toBe(
-      ['The shell ended before setup-token started', 'zshrc: something broke'].join('\n')
-    )
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: something broke'].join('\n'))
   })
 
-  it('a shell whose rc file hangs says at the time limit that the shell hung before setup-token started, and shows what the rc file printed but not the lines Koloft typed, which the terminal echoed raw', async () => {
+  it('a slow rc file that prints its error only after Koloft typed its lines, then exits, still shows that error, without the typed lines the terminal echoed raw before it', async () => {
+    const { accounts, said, ended, typed, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'slow-rc', false)
+    const { setupCommand, launchCommand } = typed.get('login-1')!
+    said.get('login-1')!(`${setupCommand}\r\n${launchCommand}\r\n`)
+    said.get('login-1')!('zshrc: late error\r\n')
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: late error'].join('\n'))
+  })
+
+  it('a shell whose rc file hangs says at the time limit that the shell never started setup-token, and shows what the rc file printed but not the lines Koloft typed, which the terminal echoed raw', async () => {
     vi.useFakeTimers()
     try {
       const { accounts, said, typed, failureShown } = signInsWithFakeTerminals()
@@ -163,12 +176,7 @@ describe('Claude guided sign-in whose hidden shell never starts setup-token', ()
       said.get('login-1')!(`zshrc: loading plugins\r\n${setupCommand}\r\n${launchCommand}\r\n`)
       vi.advanceTimersByTime(LONGER_THAN_THE_SIGN_IN_WAITS_MS)
 
-      expect(failureShown()).toBe(
-        [
-          'Sign-in timed out: the shell hung before setup-token started',
-          'zshrc: loading plugins'
-        ].join('\n')
-      )
+      expect(failureShown()).toBe([NEVER_STARTED, 'zshrc: loading plugins'].join('\n'))
     } finally {
       vi.useRealTimers()
     }
@@ -180,13 +188,57 @@ describe('Claude guided sign-in whose hidden shell never starts setup-token', ()
     const { setupCommand } = typed.get('login-1')!
     const [firstWord, ...rest] = setupCommand!.split(' ')
     said.get('login-1')!(
-      `zshrc: hello\r\n\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${' '.repeat(79)}\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${PROMPT_WITH_USER_AND_MAC_NAME}\x1b[K\x1b[?2004h`
+      `zshrc: hello\r\n${zshDrawsItsPrompt(PROMPT_WITH_USER_AND_MAC_NAME)}\x1b[K\x1b[?2004h`
     )
     said.get('login-1')!(`\x1b[32m${firstWord}\x1b[39m ${rest.join(' ')}\x1b[?2004l\r\r\n`)
     ended.get('login-1')!()
 
-    expect(failureShown()).toBe(
-      ['The shell ended before setup-token started', 'zshrc: hello'].join('\n')
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: hello'].join('\n'))
+  })
+
+  it('a zsh with bracketed paste turned off, whose line editor never announces it reads, shows the rc file’s lines at the time limit but not its prompt nor the typed line it redrew in place', async () => {
+    vi.useFakeTimers()
+    try {
+      const { accounts, said, typed, failureShown } = signInsWithFakeTerminals()
+      await accounts.signIn('oauth', 'no-bracketed-paste', false)
+      const { setupCommand } = typed.get('login-1')!
+      const wrapsAt = setupCommand!.indexOf('2>/d') + '2>/d'.length
+      said.get('login-1')!(
+        `zshrc: hello\r\n${zshDrawsItsPrompt(PROMPT_WITH_USER_AND_MAC_NAME)}\x1b[Ke\x08${setupCommand!.slice(0, wrapsAt)} \r\x1b[Ke\r${setupCommand!.slice(wrapsAt)}\r\r\n\x1b[3J\x1b[H\x1b[2J${zshDrawsItsPrompt(PROMPT_WITH_USER_AND_MAC_NAME)}\x1b[K`
+      )
+      vi.advanceTimersByTime(LONGER_THAN_THE_SIGN_IN_WAITS_MS)
+
+      expect(failureShown()).toBe([NEVER_STARTED, 'zshrc: hello'].join('\n'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a zsh whose prompt takes two lines shows the rc file’s lines but never the prompt’s top line', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'two-line-prompt', false)
+    said.get('login-1')!(
+      `zshrc: hello\r\n${zshDrawsItsPrompt('top-line someone\r\n> ')}\x1b[K\x1b[?2004h`
     )
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: hello'].join('\n'))
+  })
+
+  it('a bash login shell shows the notice it printed before its line editor started, but never its prompt nor the typed line', async () => {
+    const { accounts, said, ended, typed, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'bash', false)
+    const { setupCommand } = typed.get('login-1')!
+    const notice = [
+      'The default interactive shell is now zsh.',
+      'To update your account to use zsh, please run `chsh -s /bin/zsh`.',
+      'For more details, please visit https://support.apple.com/kb/HT208050.'
+    ]
+    said.get('login-1')!(
+      `\r\n${notice.join('\r\n')}\r\n\x1b[?1034hSome-Mac:~ someone$ ${setupCommand}\r\n`
+    )
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, ...notice].join('\n'))
   })
 })
