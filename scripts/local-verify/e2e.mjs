@@ -219,7 +219,8 @@ export async function runE2eSpecs(dir, specs, { run = exec } = {}) {
     const list = await testListLines(dir, specs, run)
     if (list.why) return list
     const gone = list.gone.map((s) => `${s} (no case here has this id, so it did not run)`)
-    if (list.kept.length === 0) return { why: null, skipped: gone }
+    if (list.kept.length === 0)
+      return { why: `no case here has any of the recorded ids: ${list.gone.join(', ')}` }
     fs.writeFileSync(testList, `${[...new Set(list.lines)].join('\n')}\n`)
     const playwrightArgs = ['--reporter=list,json', '--test-list', testList]
     const r = await run('npm', ['run', 'test:e2e', '--', ...playwrightArgs], {

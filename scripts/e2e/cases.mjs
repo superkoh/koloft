@@ -28,9 +28,17 @@ const DECLARATIONS = new Set([
   'TSEnumDeclaration'
 ])
 
-const DEFINES_A_TEST = /^\s*(test|it)(\.(only|skip|fixme|fail|slow))?\(\s*['"`]/m
-const DEFINES_A_NAME =
-  /^\s*(export\s+)?(import|const|let|var|(async\s+)?function|class|type|interface|enum)\s/m
+const STARTS_A_TEST_OR_A_NAME =
+  /^((test|it)(\.(only|skip|fixme|fail|slow))?\(\s*['"`]|(export\s+)?(import|const|let|var|(async\s+)?function|class|type|interface|enum)\s|[})\]]|\/\/|\/\*)/
+
+function removesWholeTestsOrNames(text) {
+  const lines = text.split('\n').filter((l) => l.trim())
+  const indent = (l) => l.length - l.trimStart().length
+  const outer = Math.min(...lines.map(indent))
+  return lines
+    .filter((l) => indent(l) === outer)
+    .every((l) => STARTS_A_TEST_OR_A_NAME.test(l.trimStart()))
+}
 
 export function changedLines(diffText) {
   const out = new Map()
@@ -220,7 +228,7 @@ export function pickCases(src, { added = [], removed = [], words = [] }) {
       .map((r) => ({
         from: Math.max(1, r.at - 1),
         to: Math.min(r.at, o.lines.length),
-        wholeStatement: DEFINES_A_TEST.test(r.text) || DEFINES_A_NAME.test(r.text)
+        wholeStatement: removesWholeTestsOrNames(r.text)
       }))
   ]
   const picked = new Map()

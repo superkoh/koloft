@@ -59,35 +59,25 @@ function report(spec, result) {
 
 function byEdits(base) {
   const from = git(['merge-base', 'HEAD', base]).trim()
-  const diff = git([
-    'diff',
-    '--no-renames',
-    '--no-ext-diff',
-    '--no-color',
-    '--src-prefix=a/',
-    '--dst-prefix=b/',
-    from,
-    '--',
-    E2E_DIR
-  ])
-  const changed = changedLines(diff)
-  for (const file of git(['ls-files', '--others', '--exclude-standard', '--', E2E_DIR])
-    .split('\n')
-    .filter(Boolean)) {
-    const count = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').length
-    changed.set(file, {
-      added: new Set(Array.from({ length: count }, (_, i) => i + 1)),
-      removed: []
-    })
-  }
+  const diffArgs = ['--no-renames', '--no-ext-diff', '--no-color', '--diff-filter=d', from]
+  const changed = changedLines(
+    git(['diff', ...diffArgs, '--src-prefix=a/', '--dst-prefix=b/', '--', E2E_DIR])
+  )
+  const lines = (args) => git(args).split('\n').filter(Boolean)
+  const files = [
+    ...lines(['diff', '--name-only', ...diffArgs, '--', E2E_DIR]),
+    ...lines(['ls-files', '--others', '--exclude-standard', '--', E2E_DIR])
+  ]
   const others = []
-  for (const [file, lines] of changed) {
+  for (const file of files) {
     if (!SPEC.test(file)) {
       const shown = file.includes('-snapshots/') ? `${path.dirname(file)}/` : file
       if (!others.includes(shown)) others.push(shown)
       continue
     }
-    report(file, pickCases(fs.readFileSync(path.join(ROOT, file), 'utf8'), lines))
+    const src = fs.readFileSync(path.join(ROOT, file), 'utf8')
+    const everyLine = { added: src.split('\n').map((_, i) => i + 1), removed: [] }
+    report(file, pickCases(src, changed.get(file) ?? everyLine))
   }
   if (others.length > 0)
     console.error(
