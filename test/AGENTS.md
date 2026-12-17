@@ -67,6 +67,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   block with the app down instead (workbench-layout
   `unseedWorkbenchDefaultWhileAppDown`) — a seeded `false` would pass against a build
   that still ships it open.
+- In the test VM a spec's cases are spread over several workers and run at the same time
+  as each other (the entry runs that half with `--fully-parallel`, as many at once as the
+  VM's size allows); on this Mac, and on a machine without the VM, a file's cases run in
+  order in one worker. So a case never counts on another case of its file having run
+  first; cases that must run in order in one worker go in a describe with
+  `test.describe.configure({ mode: 'default' })`.
 - The `app`/`page` fixtures launch before the test body runs. Main reads its launch
   env, its Chromium args and layout.json/userData once at startup, so a case that
   needs `env.launchEnv`, `env.extraArgs`, a seeder (`seedWorkbench*`, `seedJsonl`,
