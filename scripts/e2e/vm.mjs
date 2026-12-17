@@ -38,8 +38,8 @@ const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
 const STOPPED_FILE = 'stopped'
 const SECONDS_A_STOPPED_RUN_GETS_TO_END = 120
-const PKILL_SIGNALLED = 0
-const PKILL_FOUND_NONE = 1
+const MATCHED = 0
+const NONE_MATCHED = 1
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
@@ -296,10 +296,12 @@ export function idleCopies({ folder, oldestFirst, inUse, leased }) {
   return copiesIn(folder, oldestFirst).filter(unusedIn([inUse, ...leased].join('\n')))
 }
 
+const runFolders = () => (fs.existsSync(RUNS) ? fs.readdirSync(RUNS) : [])
+
+const guestRunPattern = (runId) => quote(`run[s]/${runId}/`)
+
 function liveRuns() {
-  if (!fs.existsSync(RUNS)) return []
-  return fs
-    .readdirSync(RUNS)
+  return runFolders()
     .map((runId) => {
       const holder = lockHolder(path.join(RUNS, runId, LEASE_FILE))
       return holder && { ...holder, runId }
@@ -335,45 +337,41 @@ function stopRunLeftBehind(ip, runId) {
   const runDir = path.join(RUNS, runId)
   const stoppedAt = fs.statSync(path.join(runDir, STOPPED_FILE), { throwIfNoEntry: false })?.mtimeMs
   if (stoppedAt && Date.now() - stoppedAt < SECONDS_A_STOPPED_RUN_GETS_TO_END * 1000) return
-  const pattern = quote(`run[s]/${runId}/`)
-  const killEveryProcessUnderIt = `tree=$(pgrep -f ${pattern}) || exit ${PKILL_FOUND_NONE}
+  const pattern = guestRunPattern(runId)
+  const killEveryProcessUnderIt = `tree=$(pgrep -f ${pattern}) || exit ${NONE_MATCHED}
 next=$tree
 while [ -n "$next" ]; do next=$(for p in $next; do pgrep -P $p; done); tree="$tree $next"; done
-sudo kill -KILL $tree 2>/dev/null; exit ${PKILL_SIGNALLED}`
-  const sent = ssh(
-    ip,
-    KIT,
-    stoppedAt ? `/bin/sh -c ${quote(killEveryProcessUnderIt)}` : `pkill -INT -f ${pattern}`
-  )
-  if (sent.status !== PKILL_SIGNALLED && sent.status !== PKILL_FOUND_NONE) return
+sudo kill -KILL $tree 2>/dev/null; exit ${MATCHED}`
+  const [command, said] = stoppedAt
+    ? [
+        `/bin/sh -c ${quote(killEveryProcessUnderIt)}`,
+        `killed the tests run ${runId} left in ${VM_NAME}, still running ${SECONDS_A_STOPPED_RUN_GETS_TO_END} s after being told to stop`
+      ]
+    : [
+        `pkill -INT -f ${pattern}`,
+        `told the tests run ${runId} left in ${VM_NAME} to stop, as its run on this Mac ended`
+      ]
+  const sent = ssh(ip, KIT, command)
+  if (sent.status !== MATCHED && sent.status !== NONE_MATCHED) return
   markStopped(runDir)
-  console.log(
-    stoppedAt
-      ? `e2e: killed the tests run ${runId} left in ${VM_NAME}, still running ${SECONDS_A_STOPPED_RUN_GETS_TO_END} s after being told to stop`
-      : `e2e: told the tests run ${runId} left in ${VM_NAME} to stop, as its run on this Mac ended`
-  )
+  console.log(`e2e: ${said}`)
 }
 
 function stopRunsLeftBehind(ip, live) {
-  const r = ssh(ip, KIT, 'ps -axww -o command=', { maxBuffer: PROCESS_LIST_MAX_BYTES })
-  if (r.status !== 0) return []
-  const folders = fs.existsSync(RUNS) ? fs.readdirSync(RUNS) : []
+  const r = ssh(ip, KIT, `ps -axww -o command= | grep ${quote('run[s]/')}`)
+  if (r.status !== MATCHED && r.status !== NONE_MATCHED) return []
+  const folders = runFolders()
   const fromAnEntryThatKeepsNoLease = (runId) =>
     [LEASE_FILE, STOPPED_FILE].every((file) => !fs.existsSync(path.join(RUNS, runId, file)))
-  const olderEntry = folders.filter(fromAnEntryThatKeepsNoLease)
+  const olderEntry = new Set(folders.filter(fromAnEntryThatKeepsNoLease))
   const leftBehind = runsLeftBehind({
     processes: r.stdout,
     liveRunIds: live.map((run) => run.runId)
   })
-  for (const runId of folders) {
-    if (
-      !live.some((run) => run.runId === runId) &&
-      !olderEntry.includes(runId) &&
-      !leftBehind.some((run) => run.runId === runId)
-    )
-      fs.rmSync(path.join(RUNS, runId), { recursive: true, force: true })
-  }
-  for (const { runId } of leftBehind) if (!olderEntry.includes(runId)) stopRunLeftBehind(ip, runId)
+  const kept = new Set([...[...live, ...leftBehind].map((run) => run.runId), ...olderEntry])
+  for (const runId of folders)
+    if (!kept.has(runId)) fs.rmSync(path.join(RUNS, runId), { recursive: true, force: true })
+  for (const { runId } of leftBehind) if (!olderEntry.has(runId)) stopRunLeftBehind(ip, runId)
   return leftBehind
 }
 
@@ -434,7 +432,7 @@ const othersIn = (runs) =>
   runs
     .map((run) =>
       run.leftBehind
-        ? `run ${run.runId}, with no live run on this Mac counting it: ${run.workers}`
+        ? `run ${run.runId}, with no live run on this Mac counting it: ${testsHeldBy(run)}`
         : `pid ${run.pid} in ${run.copy}: ${run.waitingSince ? 'waiting' : testsHeldBy(run)}`
     )
     .join(', ')
@@ -469,8 +467,14 @@ async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, te
     })
     const theirs = `other runs in it hold ${taken} (${othersIn(others)})`
     if (workers > 0) {
+      const againstAsked =
+        asked === null
+          ? ''
+          : workers === asked
+            ? ', as --workers asks'
+            : `, not the ${asked} --workers asks, which never fit beside other runs`
       console.log(
-        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${asked === null ? '' : workers === asked ? ', as --workers asks' : `, not the ${asked} --workers asks, which never fit beside other runs`}${others.length > 0 ? `; ${theirs}` : ''}`
+        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${againstAsked}${others.length > 0 ? `; ${theirs}` : ''}`
       )
       return workers
     }
@@ -656,7 +660,7 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
   )
   let guestRunStillGoing = false
   child.on('exit', () => {
-    guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${quote(`run[s]/${runId}/`)}`).status !== 1
+    guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${guestRunPattern(runId)}`).status !== NONE_MATCHED
     if (!guestRunStillGoing) writeLease(lease, holder)
   })
   return {
@@ -664,7 +668,7 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     report: path.join(runDir, 'report.json'),
     stop: () => {
       markStopped(runDir)
-      return ssh(ip, KIT, `pkill -INT -f ${quote(`runs/${runId}/`)}`)
+      return ssh(ip, KIT, `pkill -INT -f ${guestRunPattern(runId)}`)
     },
     collectOutput: () => {
       fs.mkdirSync(output, { recursive: true })
