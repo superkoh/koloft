@@ -135,10 +135,9 @@ function headOf({ id, method }: Record<string, unknown>): CodexFrameHead {
   return typeof id === 'string' || typeof id === 'number' ? { replyTo: id } : {}
 }
 
-async function processRows(): Promise<ProcessRow[]> {
-  const table = await sharedProcessTable.fresh()
-  if (!table) throw new Error('Could not read the process table')
-  return table.rows
+interface OwnedProcess {
+  pid: number
+  inRootGroup: boolean
 }
 
 const processObservers = new Set<(rows: ProcessRow[]) => void>()
@@ -285,19 +284,19 @@ class CodexProcess implements CodexUpstream {
     this.unwatch?.()
     const root = this.child.pid
     if (!root) return
-    const findOwned = async (): Promise<ProcessRow[]> => this.ownedProcesses(await processRows())
     // CODEX§5
-    let alive = await findOwned()
+    let alive = await this.ownedNow(root, this.lastSampled(root))
     this.child.stdin.end()
     for (const phase of ['SIGTERM', 'SIGKILL'] as const) {
+      if (phase === 'SIGKILL' && alive.length) alive = await this.ownedNow(root, alive)
       if (alive.length) {
-        if (alive.some((row) => row.pgid === root)) signal(-root, phase)
-        for (const row of alive) if (row.pgid !== root) signal(row.pid, phase)
+        if (alive.some((one) => one.inRootGroup)) signal(-root, phase)
+        for (const one of alive) if (!one.inRootGroup) signal(one.pid, phase)
       }
       const deadline = Date.now() + (phase === 'SIGTERM' ? 1200 : 2000)
       while (alive.length && Date.now() < deadline) {
         await sleep(40)
-        alive = await findOwned()
+        alive = alive.filter((one) => this.stillRuns(root, one.pid))
       }
       if (!alive.length) {
         this.child.stdout.destroy()
@@ -306,6 +305,31 @@ class CodexProcess implements CodexUpstream {
       }
     }
     throw new Error('Could not confirm that the Codex run stopped')
+  }
+
+  private async ownedNow(root: number, unread: OwnedProcess[]): Promise<OwnedProcess[]> {
+    const table = await sharedProcessTable.fresh()
+    if (!table) return unread
+    return this.ownedProcesses(table.rows).map((row) => ({
+      pid: row.pid,
+      inRootGroup: row.pgid === root
+    }))
+  }
+
+  private lastSampled(root: number): OwnedProcess[] {
+    const pids = new Set(this.owned.keys())
+    if (!this.exited) pids.add(root)
+    return [...pids].map((pid) => ({ pid, inRootGroup: pid === root }))
+  }
+
+  private stillRuns(root: number, pid: number): boolean {
+    if (pid === root) return !this.exited
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EPERM'
+    }
   }
 
   private ownedProcesses(rows: ProcessRow[]): ProcessRow[] {

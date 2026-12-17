@@ -3,7 +3,8 @@ import {
   expect,
   type ElectronApplication,
   type Locator,
-  type Page
+  type Page,
+  type TestInfo
 } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import fs from 'fs'
@@ -24,10 +25,7 @@ export const test = base.extend<Fixtures>({
   env: async ({}, use, testInfo) => {
     const env = setupE2EEnv()
     await use(env)
-    const sshLog = path.join(env.home, 'fake-ssh', 'log')
-    if (testInfo.status !== testInfo.expectedStatus && fs.existsSync(sshLog)) {
-      fs.copyFileSync(sshLog, testInfo.outputPath('fake-ssh-log.jsonl'))
-    }
+    if (testInfo.status !== testInfo.expectedStatus) keepWhatTheFakesWrote(env, testInfo)
     env.cleanup()
   },
   app: async ({ env }, use) => {
@@ -43,6 +41,23 @@ export const test = base.extend<Fixtures>({
 })
 
 export { expect }
+
+const A_FAKES_LOG = /^fake-.+\.jsonl$/
+
+function keepWhatTheFakesWrote(env: E2EEnv, testInfo: TestInfo): void {
+  const sshLog = path.join(env.home, 'fake-ssh', 'log')
+  if (fs.existsSync(sshLog)) fs.copyFileSync(sshLog, testInfo.outputPath('fake-ssh-log.jsonl'))
+  const machine = path.join(env.home, 'fake-ssh', 'machine')
+  for (const [home, prefix] of [
+    [env.home, ''],
+    [machine, 'machine-']
+  ] as const) {
+    if (!fs.existsSync(home)) continue
+    for (const name of fs.readdirSync(home))
+      if (A_FAKES_LOG.test(name))
+        fs.copyFileSync(path.join(home, name), testInfo.outputPath(prefix + name))
+  }
+}
 
 export async function quitAndClose(app: ElectronApplication): Promise<void> {
   const win = app.windows()[0]
