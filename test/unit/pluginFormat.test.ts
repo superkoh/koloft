@@ -28,9 +28,9 @@ interface Probe {
   probe: true
 }
 
-type V6SmallJobKind = 'smallAndQuick' | 'picksFromAList'
+type V7SmallJobKind = 'smallAndQuick' | 'picksFromAList'
 
-type V6UiPlace =
+type V7UiPlace =
   | 'sidebar-head'
   | 'sidebar-row'
   | 'centre-page'
@@ -39,15 +39,15 @@ type V6UiPlace =
   | 'palette-item'
   | 'settings-page'
 
-interface V6TextBlock {
+interface V7TextBlock {
   slot: string
   text: string
   when?: string
   whenAgentFlag?: keyof AgentFlags
 }
 
-interface V6Manifest {
-  formatVersion: 6
+interface V7Manifest {
+  formatVersion: 7
   id: string
   name: string
   does: string
@@ -55,7 +55,7 @@ interface V6Manifest {
   needs: readonly string[]
   kind?: 'connector'
   offUntilSetUp?: string
-  text?: readonly V6TextBlock[]
+  text?: readonly V7TextBlock[]
   slotsEachAgentFills?: readonly string[]
   slotsAnyAgentAddsTo?: readonly string[]
   skills?: readonly { name: string; group: string }[]
@@ -64,7 +64,7 @@ interface V6Manifest {
   moments?: { announces?: readonly string[]; listens?: readonly string[] }
   settings?: { page?: { label: string; words: readonly string[] }; keys: readonly string[] }
   ui?: readonly (
-    | { place: Exclude<V6UiPlace, 'palette-item'>; id: string }
+    | { place: Exclude<V7UiPlace, 'palette-item'>; id: string }
     | {
         place: 'palette-item'
         id: string
@@ -74,7 +74,7 @@ interface V6Manifest {
       }
   )[]
   hints?: readonly string[]
-  assistJobs?: readonly { id: string; name: string; does: string; kind: V6SmallJobKind }[]
+  assistJobs?: readonly { id: string; kind: V7SmallJobKind }[]
   mcpServers?: readonly { name: string; command: string; args: readonly string[] }[]
   hookMomentRules?: readonly (
     | {
@@ -91,21 +91,21 @@ interface V6Manifest {
   )[]
 }
 
-interface V6Reply {
+interface V7Reply {
   text: string
   exit: number
 }
 
-interface V6Caller {
+interface V7Caller {
   tabId: string
   cwd: string
   session: SessionInfo
   stillWaiting?(): boolean
 }
 
-type V6Verb = (args: string[], caller: V6Caller) => V6Reply | Promise<V6Reply>
+type V7Verb = (args: string[], caller: V7Caller) => V7Reply | Promise<V7Reply>
 
-interface V6MainIpc {
+interface V7MainIpc {
   handle<A extends unknown[]>(channel: string, handler: (...args: A) => unknown): void
   on<A extends unknown[]>(channel: string, listener: (...args: A) => void): void
   onEvent<A extends unknown[]>(
@@ -115,52 +115,52 @@ interface V6MainIpc {
   push(channel: string, ...args: unknown[]): boolean
 }
 
-interface V6PreloadIpc {
+interface V7PreloadIpc {
   invoke<T>(channel: string, ...args: unknown[]): Promise<T>
   send(channel: string, ...args: unknown[]): void
   sendSync<T>(channel: string, ...args: unknown[]): T
   listen<A extends unknown[]>(channel: string, listener: (...args: A) => void): () => void
 }
 
-type V6HandOver = (raw: unknown) => readonly unknown[]
+type V7HandOver = (raw: unknown) => readonly unknown[]
 
-interface V6SettingKey<T> {
+interface V7SettingKey<T> {
   default: T
   clean: (raw: unknown, handed: readonly unknown[]) => T
   keptOnReset?: true
   writtenByMainOnly?: true
-  retires?: Readonly<Record<string, V6HandOver>>
-  handsTo?: Readonly<Record<string, V6HandOver>>
+  retires?: Readonly<Record<string, V7HandOver>>
+  handsTo?: Readonly<Record<string, V7HandOver>>
 }
 
-interface V6Slot<T> {
+interface V7Slot<T> {
   name: string
   filledWith?: T
 }
 
-interface V6SlotFill {
-  slot: V6Slot<unknown>
+interface V7SlotFill {
+  slot: V7Slot<unknown>
   value: unknown
 }
 
-interface V6Moment<T> {
+interface V7Moment<T> {
   readonly name: string
   readonly carries?: T
   readonly heardWhileOff?: true
 }
 
-interface V6PromptContext {
+interface V7PromptContext {
   agent?: BackendId
   facts?: readonly string[]
   values?: Readonly<Record<string, string>>
 }
 
-interface V6PromptState {
+interface V7PromptState {
   on: Readonly<Record<string, boolean>>
   facts: readonly string[]
 }
 
-interface V6TabEnded {
+interface V7TabEnded {
   exitCode: number
   signal?: number
   unexpected?: true
@@ -171,70 +171,70 @@ interface V6TabEnded {
   left?: { treeRoot?: string; sessionId?: string }
 }
 
-type V6RunState = 'working' | 'waiting' | 'approval' | 'idle'
+type V7RunState = 'working' | 'waiting' | 'approval' | 'idle'
 
-interface V6PluginCore {
-  commands: { register: (handlers: Readonly<Record<string, V6Verb>>) => void }
+interface V7PluginCore {
+  commands: { register: (handlers: Readonly<Record<string, V7Verb>>) => void }
   moments: {
     listen: <T>(
       pluginId: string,
-      moment: V6Moment<T>,
+      moment: V7Moment<T>,
       hear: (moment: T) => unknown,
       afterPlugins?: readonly string[],
       heardWhileOff?: boolean
     ) => () => void
-    announce: <T>(moment: V6Moment<T>, m: T) => Promise<string[]>
+    announce: <T>(moment: V7Moment<T>, m: T) => Promise<string[]>
   }
-  ipc: V6MainIpc
+  ipc: V7MainIpc
 }
 
 interface PinnedFormats {
-  6: {
-    start: (core: V6PluginCore, deps: Probe) => Probe
+  7: {
+    start: (core: V7PluginCore, deps: Probe) => Probe
     buildLater: (deps: Probe) => Probe
     stopOnQuit: () => void
-    manifest: V6Manifest
-    register: (handlers: Readonly<Record<string, V6Verb>>) => void
-    answered: (text: string) => V6Reply
-    refused: (text: string, exit?: number) => V6Reply
-    mainIpc: V6MainIpc
-    preloadIpc: V6PreloadIpc
-    settingKey: V6SettingKey<Probe>
-    settingKeys: Readonly<Record<string, V6SettingKey<unknown>>>
-    setting: <T>(key: V6SettingKey<T>) => V6SettingKey<T>
+    manifest: V7Manifest
+    register: (handlers: Readonly<Record<string, V7Verb>>) => void
+    answered: (text: string) => V7Reply
+    refused: (text: string, exit?: number) => V7Reply
+    mainIpc: V7MainIpc
+    preloadIpc: V7PreloadIpc
+    settingKey: V7SettingKey<Probe>
+    settingKeys: Readonly<Record<string, V7SettingKey<unknown>>>
+    setting: <T>(key: V7SettingKey<T>) => V7SettingKey<T>
     pluginUi: {
       parts?: Readonly<Record<string, ComponentType>>
-      fills?: readonly V6SlotFill[]
+      fills?: readonly V7SlotFill[]
     }
-    slot: <T>(name: string) => V6Slot<T>
-    fill: <T>(into: V6Slot<T>, value: T) => V6SlotFill
-    moment: V6Moment<Probe>
+    slot: <T>(name: string) => V7Slot<T>
+    fill: <T>(into: V7Slot<T>, value: T) => V7SlotFill
+    moment: V7Moment<Probe>
     hears: (moment: Probe) => unknown
     listen: <T>(
       pluginId: string,
-      moment: V6Moment<T>,
+      moment: V7Moment<T>,
       hear: (moment: T) => unknown,
       afterPlugins?: readonly string[],
       heardWhileOff?: boolean
     ) => () => void
-    announce: <T>(moment: V6Moment<T>, m: T) => Promise<string[]>
-    promptContext: V6PromptContext
-    composePrompt: (slot: string, context?: V6PromptContext) => string
-    fillSlots: (text: string, context?: V6PromptContext) => string
+    announce: <T>(moment: V7Moment<T>, m: T) => Promise<string[]>
+    promptContext: V7PromptContext
+    composePrompt: (slot: string, context?: V7PromptContext) => string
+    fillSlots: (text: string, context?: V7PromptContext) => string
     fillsGained: (
       slots: readonly string[],
-      was: V6PromptState,
-      now: V6PromptState,
+      was: V7PromptState,
+      now: V7PromptState,
       values: Readonly<Record<string, string>> | undefined,
       agent?: BackendId
     ) => string[]
-    pluginStateOf: (id: string) => { on: boolean; offBecause?: V6Manifest }
+    pluginStateOf: (id: string) => { on: boolean; offBecause?: V7Manifest }
     carries: {
       FILE_OPENED: { tabId: string; target: string; view?: 'render' | 'diff' | 'source' }
       SESSION_STARTING: { helper: boolean }
       SESSION_STARTED: { by: string; tabId: string; workspace: string; name?: string }
-      TAB_EXITED: V6TabEnded
-      TAB_TORN_DOWN: V6TabEnded
+      TAB_EXITED: V7TabEnded
+      TAB_TORN_DOWN: V7TabEnded
       TAB_FORGOTTEN: string
       TURN_STARTED: string
       TURN_ENDED: {
@@ -251,7 +251,7 @@ interface PinnedFormats {
       }
       QUESTION_ASKED: { tabId: string; id: string }
       SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }
-      STATE_CHANGED: { tabId: string; prev: V6RunState | undefined; next: V6RunState }
+      STATE_CHANGED: { tabId: string; prev: V7RunState | undefined; next: V7RunState }
       TOOL_DONE: {
         tabId: string
         call: { name: string; input: Record<string, unknown> }
@@ -315,7 +315,7 @@ type WhatEachMomentCarries = {
 const HEARD_WHILE_OFF = true
 
 const PINNED_MOMENT_NAMES: Record<keyof PinnedFormats, Pinned['heardWhileOff']> = {
-  6: {
+  7: {
     'file-opened': false,
     'session-starting': false,
     'session-started': false,

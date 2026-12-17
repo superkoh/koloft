@@ -1470,42 +1470,38 @@ describe('U-TAB-*: the tab script on the machine', () => {
       )
       b.run()
       expect(fs.readFileSync(path.join(b.logs, 'start'), 'utf8')).toBe('START TEXTSTART TEXT')
-      expect(fs.readdirSync(b.tabs).filter((n) => n.includes('start'))).toEqual([])
+      expect(fs.readdirSync(b.tabs).filter((n) => n.includes('.start.'))).toEqual([])
       expect(fs.existsSync(path.join(b.tabs, 'T.exit'))).toBe(!hangsUp)
     }
   )
 
-  const claudeTabWithOwnerTextAndProjectPrompt = (): TabSpec =>
+  const claudeTabWithOwnerText = (): TabSpec =>
     spec({
       program: claudeTabProgram(
         { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp' },
         {
           settings: { hooks: {} },
           agentPlugin: true,
-          projectPrompt: 'PROJECT RULES',
           ownerText: 'OWNER WORDS',
           claudeArgs: ['--session-id', 'sess1']
         }
       )
     })
 
-  const claudeReadingItsPromptTwice = (b: Box, meanwhile: string): void => {
+  const claudeKeepingItsOwnerText = (b: Box, meanwhile: string): void => {
     onAMachineWherePython3CannotRun(b)
     fs.writeFileSync(
       path.join(b.home, '.local', 'bin', 'claude'),
       `#!/bin/sh
 L=${JSON.stringify(b.logs)}
 ls -A "$HOME/.koloft/tabs" > "$L/while-running"
-p=""; o=""; prev=""
+o=""; prev=""
 for a in "$@"; do
-  [ "$prev" = --append-system-prompt-file ] && p="$a"
   [ "$prev" = --append-system-prompt ] && o="$a"
   prev="$a"
 done
 printf '%s' "$o" > "$L/owner"
-cat "$p" > "$L/prompt"
 ${meanwhile}
-cat "$p" >> "$L/prompt"
 `,
       { mode: 0o755 }
     )
@@ -1516,34 +1512,27 @@ cat "$p" >> "$L/prompt"
     { how: 'exits on its own', hangsUp: false },
     { how: 'is hung up on, as when Koloft ends its tmux session', hangsUp: true }
   ])(
-    "a Claude Code tab's owner text is gone from the machine once claude has it, and its project prompt stays readable for as long as claude runs and is gone once it $how, while its settings stay for a session claude moves to the background",
+    "a Claude Code tab's owner text is gone from the machine once claude has it, no prompt file of the tab's own is pushed, and its settings stay after claude $how, for a session claude moves to the background",
     ({ hangsUp }) => {
-      const b = box(claudeTabWithOwnerTextAndProjectPrompt())
-      claudeReadingItsPromptTwice(b, hangsUp ? 'kill -HUP $PPID\nsleep 1' : '')
+      const b = box(claudeTabWithOwnerText())
+      claudeKeepingItsOwnerText(b, hangsUp ? 'kill -HUP $PPID\nsleep 1' : '')
       b.run()
       expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe('OWNER WORDS')
-      expect(fs.readFileSync(path.join(b.logs, 'prompt'), 'utf8')).toBe(
-        'PROJECT RULESPROJECT RULES'
-      )
       const whileRunning = fs.readFileSync(path.join(b.logs, 'while-running'), 'utf8').split('\n')
       expect(whileRunning).toContain('T.json')
-      expect(whileRunning).not.toContain('T.owner.md')
+      expect(whileRunning.filter((n) => /prompt|owner/.test(n))).toEqual([])
       expect(fs.readdirSync(b.tabs).filter((n) => /prompt|owner/.test(n))).toEqual([])
       expect(fs.existsSync(path.join(b.tabs, 'T.json'))).toBe(true)
       expect(fs.existsSync(path.join(b.tabs, 'T.exit'))).toBe(!hangsUp)
     }
   )
 
-  it("when the same Claude Code tab starts again while its old claude still runs, the old one's end leaves the new launch's project prompt and owner text in place", () => {
-    const b = box(claudeTabWithOwnerTextAndProjectPrompt())
+  it("when the same Claude Code tab starts again while its old claude still runs, the old one's end leaves the new launch's owner text in place", () => {
+    const b = box(claudeTabWithOwnerText())
     const tabs = JSON.stringify(path.join(b.home, '.koloft', 'tabs'))
-    claudeReadingItsPromptTwice(
-      b,
-      `printf 'NEW RULES' > ${tabs}/T.prompt.md\nprintf 'NEW WORDS' > ${tabs}/T.owner.md`
-    )
+    claudeKeepingItsOwnerText(b, `printf 'NEW WORDS' > ${tabs}/T.owner.md`)
     b.run()
-    expect(fs.readFileSync(path.join(b.logs, 'prompt'), 'utf8')).toBe('PROJECT RULESPROJECT RULES')
-    expect(fs.readFileSync(path.join(b.tabs, 'T.prompt.md'), 'utf8')).toBe('NEW RULES')
+    expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe('OWNER WORDS')
     expect(fs.readFileSync(path.join(b.tabs, 'T.owner.md'), 'utf8')).toBe('NEW WORDS')
   })
 
@@ -1654,6 +1643,32 @@ cat "$p" >> "$L/prompt"
     expect(reconnected.status).toBe(3)
     expect(attaches()).toBe(attachedBefore)
   })
+
+  // ADR-0044
+  it.each([
+    { how: 'exited on its own', killed: false },
+    { how: 'was killed before it could write its code, as by a reboot', killed: true }
+  ])(
+    'a tab never taken back whose agent $how while its link was down, and whose name another tab’s session took since, does not reconnect to that session, and its close leaves that session running',
+    ({ killed }) => {
+      const b = box(spec(), { claudeExit: 3 })
+      expect(b.run().status).toBe(3)
+      if (killed) fs.rmSync(path.join(b.tabs, 'T.exit'))
+      liveThere(b)
+      resumedInTabX(b, 'k-sess1')
+      const attaches = (): number => b.tmux().filter((a) => a === 'attach').length
+      const attachedBefore = attaches()
+      const reconnected = b.run('attach')
+      if (!killed) expect(reconnected.status).toBe(3)
+      expect(attaches()).toBe(attachedBefore)
+      const kill = spawnSync('/bin/sh', ['-c', killSessionCmd('k-sess1', undefined, 'T')], {
+        encoding: 'utf8',
+        env: { HOME: b.home, PATH: '/usr/bin:/bin' }
+      })
+      expect(kill.stdout).toMatch(new RegExp(`\\n${LEFT_TO_ANOTHER_TAB}k-sess1\\n$`))
+      expect(sessionsLeft(b)).toEqual(['k-sess1'])
+    }
+  )
 
   // ADR-0044
   it('closing a tab, after its agent renamed its tmux session and before Koloft learned the new name, ends that session even where tmux does not say which tab started it', () => {

@@ -6,17 +6,29 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { addKeychainEntry, seedSettings, type E2EEnv } from './helpers/env'
 import { closeSettings, openConnectorsPane, openSettings } from './helpers/extensions'
 import { startFakeForge } from './helpers/fakeForge'
+import { startIn } from './helpers/instructions'
 import {
   agentShell,
   gitInit,
   openMenu,
   sendShortcut,
   startSessionIn,
+  terminalText,
   waitBooted,
   wsRows
 } from './helpers/p1'
+import {
+  OTHER_AGENTS_ON_THE_MACHINE,
+  REMOTE_WS_NAME,
+  addRemoteWorkspace,
+  killFakeRemote,
+  launchWithRemote,
+  remoteKey
+} from './helpers/remote'
+import { koloftInSession } from './helpers/remoteTab'
 import type { ConnectorStoreFile } from '../../src/core/connector'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
+import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 
 const STEP_TIMEOUT_MS = 25_000
 
@@ -77,6 +89,8 @@ function seedTestConnector(env: E2EEnv, healthFile: string): void {
 }
 
 test.describe('Settings ▸ Connectors, Git platform preservation, and expired-account Inbox cards', () => {
+  test.afterEach(({ env }) => killFakeRemote(env))
+
   test('Accounts links to Connectors, Plugins hides GitHub, all 7 Git platforms stay available, and turning GitHub off keeps terminal git push/pull working', async ({
     env
   }) => {
@@ -252,6 +266,43 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Remove workspace' }).click()
       await expect.poll(() => readConnectorStore(env).bindings[wsAReal]).toBeUndefined()
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test("an account other than the default picked in a remote workspace row's Connectors… is kept under that workspace's ssh:// key, and a Claude Code, Codex or Antigravity session on the machine that reads through the connector reads as that account, not the default", async ({
+    env
+  }) => {
+    test.setTimeout(400_000)
+    const healthFile = path.join(env.home, 'connector-health.json')
+    fs.writeFileSync(healthFile, JSON.stringify({ 'acc-work': 'ok', 'acc-personal': 'ok' }))
+    seedTestConnector(env, healthFile)
+    seedSettings(env, { hintsOff: true })
+    for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
+
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await openMenu(page, page.locator('.ws-head', { hasText: REMOTE_WS_NAME }))
+      await page.locator('.menu .mi', { hasText: 'Connectors…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Workspace connectors' })
+      await expect(dialog).toBeVisible()
+      await dialog.getByRole('button', { name: 'personal@acme.test', exact: true }).click()
+      await expect
+        .poll(() => readConnectorStore(env).bindings[remoteKey(env)]?.[TEST_CONNECTOR_ID])
+        .toBe('acc-personal')
+      await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+      await expect(dialog).toHaveCount(0)
+
+      for (const backend of SESSION_BACKENDS) {
+        const tab = await startIn(page, REMOTE_WS_NAME, backend)
+        await expect(
+          wsRows(page, REMOTE_WS_NAME).and(page.locator(`[data-tab-id="${tab}"]`))
+        ).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        expect(await koloftInSession(page, tab, 'test-connector read'), backend).toBe('0')
+        expect(await terminalText(page, tab), backend).toContain('Read as personal@acme.test')
+      }
     } finally {
       await quitAndClose(app)
     }

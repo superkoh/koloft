@@ -4,13 +4,12 @@ import type { Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import {
   agyApiCalls,
+  agySessionCalls,
   installAgy,
-  installCodex,
   seedSettings,
   trustInAgy,
   type E2EEnv
 } from './helpers/env'
-import { codexCalls, startCodex } from './helpers/codex'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   centerTerm,
@@ -28,87 +27,57 @@ import {
   wsRows
 } from './helpers/p1'
 import {
-  OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_HOST,
-  REMOTE_WS_NAME,
   addRemoteWorkspace,
   agyReady,
   installFakeRemote,
-  installRemoteAgy,
   killFakeRemote,
+  machineHome,
   machineAgyApiCalls,
   machineAgyCalls
 } from './helpers/remote'
-import type { BackendId } from '../../src/shared/types'
+import { EVERY_KIND_OF_TAB, aliveSessions } from './helpers/sessionKinds'
 import { identityOf } from '../../src/shared/sessionBackend'
 import { SHOW_PLAN_AGAIN } from '../../src/plugins/sessions/shared/nudgeWords'
 
 const MESSAGE_DELIVERED_MS = 90_000
 const EXIT_CASE_MS = 240_000
+const EXIT_SEEN_MS = 60_000
 
 const fileText = (file: string): string =>
   fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
 
 const squeezed = (text: string): string => text.replace(/\s+/g, '')
 
-const remoteAgy = OTHER_AGENTS_ON_THE_MACHINE.find((a) => a.label === 'Antigravity')!
-
-interface ExitMenuKind {
-  name: string
-  backend: BackendId
-  remote: boolean
-  install: (env: E2EEnv) => void
-  start: (page: Page, env: E2EEnv) => Promise<void>
-  launches: (env: E2EEnv) => { pid: number; cwd: string }[]
-  heard: (env: E2EEnv) => string
+const WHAT_EACH_KIND_HEARD: Record<string, (env: E2EEnv) => string> = {
+  'local Claude Code': (env) =>
+    fileText(path.join(env.home, 'fake-claude-peer.jsonl')) + JSON.stringify(readCalls(env)),
+  'local Codex': (env) => fileText(path.join(env.home, 'fake-codex-wire.jsonl')),
+  'local Antigravity': (env) =>
+    JSON.stringify(agyApiCalls(env)) + JSON.stringify(agySessionCalls(env)),
+  'remote Claude Code': (env) =>
+    fileText(path.join(machineHome(env), 'fake-claude-peer.jsonl')) +
+    JSON.stringify(readCalls(env)),
+  'remote Codex': (env) => fileText(path.join(machineHome(env), 'fake-codex-wire.jsonl')),
+  'remote Antigravity': (env) =>
+    JSON.stringify(machineAgyApiCalls(env)) + JSON.stringify(machineAgyCalls(env))
 }
 
-const KINDS: ExitMenuKind[] = [
-  {
-    name: 'local Claude Code',
-    backend: 'claude',
-    remote: false,
-    install: () => {},
-    start: async (page) => {
-      await startSessionIn(page, 'ws-a')
-      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/st-waiting/, { timeout: 30_000 })
-    },
-    launches: readCalls,
-    heard: (env) =>
-      fileText(path.join(env.home, 'fake-claude-peer.jsonl')) + JSON.stringify(readCalls(env))
-  },
-  {
-    name: 'local Codex',
-    backend: 'codex',
-    remote: false,
-    install: (env) => installCodex(env),
-    start: async (page, env) => {
-      await startCodex(page, env)
+const KINDS_THAT_ALSO_WAIT_FOR_THE_RING = new Set([
+  'local Codex',
+  'local Antigravity',
+  'remote Codex'
+])
+
+const KINDS = EVERY_KIND_OF_TAB.map((kind) => ({
+  ...kind,
+  start: async (page: Page, env: E2EEnv) => {
+    await kind.start(page, env)
+    if (KINDS_THAT_ALSO_WAIT_FOR_THE_RING.has(kind.name))
       await expect.poll(() => pendingAttention(page), { timeout: 10_000 }).toHaveLength(1)
-    },
-    launches: codexCalls,
-    heard: (env) => fileText(path.join(env.home, 'fake-codex-wire.jsonl'))
   },
-  {
-    name: 'remote Antigravity',
-    backend: 'agy',
-    remote: true,
-    install: (env) => {
-      installAgy(env)
-      installRemoteAgy(env)
-    },
-    start: async (page) => {
-      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
-      await remoteAgy.bound!(page)
-    },
-    launches: machineAgyCalls,
-    heard: (env) => JSON.stringify(machineAgyApiCalls(env)) + JSON.stringify(machineAgyCalls(env))
-  }
-]
-
-async function aliveSessions(page: Page) {
-  return (await page.evaluate(() => window.api.sessions.list())).filter((s) => s.alive)
-}
+  heard: WHAT_EACH_KIND_HEARD[kind.name]
+}))
 
 test.describe('unexpected-exit sidebar context menu', () => {
   test.describe.configure({ mode: 'parallel' })
@@ -116,13 +85,13 @@ test.describe('unexpected-exit sidebar context menu', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const kind of KINDS)
-    test(`${kind.name}: unexpected exit shows the 4-item menu; Start again carries on, and Hand to a new session starts the same backend in the same workspace and clears the exit mark`, async ({
+    test(`${kind.name}: unexpected exit shows the 4-item menu with ⌘W beside Close for good, and a tip saying ⌘W closes it for good; Start again carries on, and Hand to a new session starts the same backend in the same workspace and clears the exit mark`, async ({
       env
     }) => {
       seedSettings(env, { hintsOff: true })
       kind.install(env)
       if (kind.remote) installFakeRemote(env)
-      const ws = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+      const { ws } = kind
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
@@ -134,23 +103,25 @@ test.describe('unexpected-exit sidebar context menu', () => {
         const row = wsRows(page, ws).first()
         killSession(kind.launches(env)[0].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
-          timeout: 30_000
+          timeout: EXIT_SEEN_MS
         })
         await expect
           .poll(async () => (await pendingAttention(page)).some((e) => e.kind === 'exited'), {
-            timeout: 30_000
+            timeout: EXIT_SEEN_MS
           })
           .toBe(true)
         await expect
           .poll(async () => (await page.evaluate(() => window.api.inbox.list())).cards.length)
           .toBe(0)
 
+        await page.mouse.move(0, 0)
+        await expect(row).toHaveAttribute('title', /⌘W closes it for good$/)
         await openMenu(page, row)
         expect(await menuItemTexts(page)).toEqual([
           'Start again⇧⌘R',
           'Hand to a new session',
-          'Close⌘W',
-          'Close for good'
+          'Close',
+          'Close for good⌘W'
         ])
         await page.locator('.menu .mi', { hasText: /^Start again/ }).click()
 
@@ -162,11 +133,11 @@ test.describe('unexpected-exit sidebar context menu', () => {
 
         killSession(kind.launches(env)[1].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
-          timeout: 30_000
+          timeout: EXIT_SEEN_MS
         })
         await expect
           .poll(async () => (await pendingAttention(page)).some((e) => e.kind === 'exited'), {
-            timeout: 30_000
+            timeout: EXIT_SEEN_MS
           })
           .toBe(true)
         await expect
