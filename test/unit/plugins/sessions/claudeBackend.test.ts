@@ -637,6 +637,15 @@ describe.each([
     expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
   })
 
+  it('leaves a folder git found already at the path, made by someone else and with no .git in it, alone with what is in it', async () => {
+    const theirs = path.join(worktreePath, 'someone-elses.txt')
+    fs.mkdirSync(worktreePath, { recursive: true })
+    fs.writeFileSync(theirs, 'not made by Koloft\n')
+
+    expect(await rebuild()).toBe(false)
+    expect(fs.readFileSync(theirs, 'utf8')).toBe('not made by Koloft\n')
+  })
+
   it('leaves a folder that has a .git in it, and the files in it, alone', async () => {
     execFileSync('git', [
       '-C',

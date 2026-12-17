@@ -245,8 +245,9 @@ export async function rebuildWorktree(
   const args = branchLives
     ? ['worktree', 'add', spec.worktreePath, spec.branch]
     : ['worktree', 'add', '-b', spec.branch, spec.worktreePath, spec.baseRef]
-  if ((await host.gitRun(at, args)).code !== 0) {
-    await dropAHalfMadeWorktree(spec.worktreePath, machine)
+  const added = await host.gitRun(at, args)
+  if (added.code !== 0) {
+    await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
     return false
   }
   await copyWorktreeIncludes(root, spec.worktreePath, machine)

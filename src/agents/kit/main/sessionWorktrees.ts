@@ -357,7 +357,7 @@ export class SessionWorktrees {
           : ['worktree', 'add', '-b', branch, tree, resource.originalHeadCommit]
         : ['worktree', 'add', '--detach', tree, resource.originalHeadCommit]
       await io.git(root, args).catch(async (error: unknown) => {
-        await dropAHalfMadeWorktree(resource.worktreePath, io.machine)
+        await dropAHalfMadeWorktree(resource.worktreePath, String(error), io.machine)
         throw error
       })
       await copyWorktreeIncludes(root, resource.worktreePath, io.machine)
