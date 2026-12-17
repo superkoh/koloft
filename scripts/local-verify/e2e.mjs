@@ -40,9 +40,37 @@ function entryLines(entries) {
   )
 }
 
+const CASE_IDS_JOINED_BY = ','
+
+function packEntries(entries) {
+  const ids = new Map()
+  for (const e of entries) {
+    const spec = specOfEntry(e)
+    if (e === spec) continue
+    if (!ids.has(spec)) ids.set(spec, [])
+    ids.get(spec).push(e.slice(spec.length + CASE_MARK.length))
+  }
+  const whole = entries.filter((e) => e === specOfEntry(e))
+  return [
+    ...whole,
+    ...[...ids].map(([spec, list]) => `${spec}${CASE_MARK}${list.join(CASE_IDS_JOINED_BY)}`)
+  ]
+}
+
+function unpackEntries(packed) {
+  return packed.flatMap((p) => {
+    const spec = specOfEntry(p)
+    if (p === spec) return [p]
+    return p
+      .slice(spec.length + CASE_MARK.length)
+      .split(CASE_IDS_JOINED_BY)
+      .map((id) => `${spec}${CASE_MARK}${id}`)
+  })
+}
+
 export function e2eCommentBody({ head, specs, skipped = [], reason, verified = null }) {
   const record = {
-    ...(specs ? { head, specs, skipped } : { head, reason }),
+    ...(specs ? { head, specs: packEntries(specs), skipped } : { head, reason }),
     ...(verified && { verified })
   }
   const lines = specs
@@ -97,6 +125,7 @@ export function latestE2eRecord(comments) {
       continue
     }
     if (!isRecord(record)) continue
+    if (record.specs) record.specs = unpackEntries(record.specs)
     if (!latest || c.created_at >= latest.at) latest = { ...record, at: c.created_at }
   }
   return latest
@@ -286,7 +315,7 @@ export async function postE2eRecord({
   const counted = await readE2eRecord({ pr, cwd, run })
   if (
     counted?.head !== head ||
-    JSON.stringify(counted.specs) !== JSON.stringify(specs) ||
+    JSON.stringify(counted.specs?.toSorted()) !== JSON.stringify(specs?.toSorted()) ||
     JSON.stringify(counted.verified ?? null) !== JSON.stringify(verified ?? null)
   )
     throw new Error(

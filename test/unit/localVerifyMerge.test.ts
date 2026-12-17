@@ -559,6 +559,36 @@ describe('which e2e specs a batch runs', () => {
     ).toEqual(['test/e2e/b.spec.ts', 'test/e2e/d.spec.ts', 'test/e2e/e.spec.ts'])
   })
 
+  it('runs the union of what every PR recorded of a spec file two PRs touched, whole or by cases, and nothing of a file one PR alone touched', () => {
+    const x = (id: string): string => `test/e2e/x.spec.ts#${id}`
+    const picked = lv.pickE2eSpecs([
+      pr([x('aaaaaaaaaaaa'), x('bbbbbbbbbbbb'), 'test/e2e/w.spec.ts#111111111111']),
+      pr([x('cccccccccccc'), 'test/e2e/w.spec.ts#222222222222']),
+      pr(['test/e2e/z.spec.ts']),
+      pr(['test/e2e/z.spec.ts#dddddddddddd', 'test/e2e/v.spec.ts#eeeeeeeeeeee'])
+    ])
+    expect(picked.slice().sort()).toEqual(
+      [
+        x('aaaaaaaaaaaa'),
+        x('bbbbbbbbbbbb'),
+        x('cccccccccccc'),
+        'test/e2e/w.spec.ts#111111111111',
+        'test/e2e/w.spec.ts#222222222222',
+        'test/e2e/z.spec.ts',
+        'test/e2e/z.spec.ts#dddddddddddd'
+      ].sort()
+    )
+  })
+
+  it('does not count two cases of one file recorded by one PR as two PRs touching it', () => {
+    expect(
+      lv.pickE2eSpecs([
+        pr(['test/e2e/x.spec.ts#aaaaaaaaaaaa', 'test/e2e/x.spec.ts#bbbbbbbbbbbb']),
+        pr(['test/e2e/y.spec.ts'])
+      ])
+    ).toEqual([])
+  })
+
   it('sends back a PR with no e2e record, and runs the list handed in with --merge for one', async () => {
     const r = rig()
     r.openPr(1, { 'a.txt': 'a\n' })
@@ -773,6 +803,86 @@ describe('scripts/local-verify.mjs', () => {
     const refused = runCli(r.dir, ...args)
     expect(refused.status).toBe(1)
     expect(refused.stderr).toMatch(said)
+  })
+
+  const CLI_GIVES_UP_MS = 60_000
+
+  function caseByLineRig() {
+    const r = rig()
+    const pushedHead = r.openPr(1, { 'a.txt': 'a\n' })
+    git(r.dir, 'fetch', '-q', 'origin')
+    git(r.dir, 'checkout', '-q', '-B', 'pr-1', 'origin/pr-1')
+    const bin = tmp('koloft-lvmerge-bin-')
+    const listing = path.join(bin, 'listing.json')
+    fs.writeFileSync(
+      listing,
+      JSON.stringify({
+        suites: [
+          {
+            title: 'x.spec.ts',
+            file: 'x.spec.ts',
+            line: 0,
+            specs: [{ title: 'starts a session', line: 3, tests: [{ status: 'expected' }] }]
+          }
+        ]
+      })
+    )
+    fs.writeFileSync(
+      path.join(bin, 'npm'),
+      `#!/bin/sh\ncase " $* " in *" --list "*) cat "${listing}" > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; exit 0 ;; esac\nPATH="\${PATH#*:}" exec npm "$@"\n`,
+      { mode: 0o755 }
+    )
+    const pr = {
+      number: 1,
+      state: 'OPEN',
+      headRefOid: pushedHead,
+      headRefName: 'pr-1',
+      baseRefName: 'main',
+      isCrossRepository: false,
+      mergeCommit: null,
+      labels: []
+    }
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      `#!/bin/sh\nif [ "$1" = pr ] && [ "$2" = view ]; then printf '%s\\n' '${JSON.stringify(pr)}'; exit 0; fi\necho "the test's gh fakes only pr view: $*" >&2\nexit 1\n`,
+      { mode: 0o755 }
+    )
+    fs.mkdirSync(path.join(r.dir, 'test/e2e'), { recursive: true })
+    fs.writeFileSync(path.join(r.dir, 'test/e2e/x.spec.ts'), "test('starts a session')\n")
+    const merge = (): ReturnType<typeof spawnSync> =>
+      spawnSync(process.execPath, [cli, '--merge', '1', '--e2e', 'test/e2e/x.spec.ts:3'], {
+        cwd: r.dir,
+        encoding: 'utf8',
+        timeout: CLI_GIVES_UP_MS,
+        env: { ...process.env, ...GIT_ENV, PATH: `${bin}:${process.env.PATH}` }
+      })
+    return { r, merge }
+  }
+
+  it("takes --merge with --e2e <spec>:<line> from the PR's own clean checkout at its pushed head, on to handing it in", () => {
+    const { r, merge } = caseByLineRig()
+    git(r.dir, 'add', '-A')
+    git(r.dir, 'commit', '-q', '-m', 'the spec')
+    git(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/pr-1')
+    const ran = merge()
+    expect(ran.stderr).not.toMatch(/uncommitted|pushed head|No such spec|No e2e case/)
+    expect(ran.stderr).toMatch(/the test's gh fakes only pr view/)
+  })
+
+  it('refuses --merge with --e2e <spec>:<line> from a checkout with uncommitted changes', () => {
+    const { merge } = caseByLineRig()
+    const refused = merge()
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/uncommitted/)
+  })
+
+  it("refuses --merge with --e2e <spec>:<line> from a checkout whose HEAD is not the PR's pushed head", () => {
+    const { r, merge } = caseByLineRig()
+    git(r.dir, 'add', '-A')
+    git(r.dir, 'commit', '-q', '-m', 'not pushed')
+    const refused = merge()
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/not #1's pushed head/)
   })
 })
 
