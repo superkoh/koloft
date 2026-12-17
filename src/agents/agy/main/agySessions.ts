@@ -9,7 +9,8 @@ import {
   type BackendSessionInfo,
   type BackgroundItem,
   type CreateTabOptions,
-  type LaunchPermission
+  type LaunchPermission,
+  type ModelOnAccounts
 } from '@shared/types'
 import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
@@ -192,7 +193,12 @@ export interface AgySessionDeps extends StoredSessionDeps {
   ownersGemini(): string
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
   docsWritingOn(): boolean
-  pickHome(resumeSessionId?: string, onlyAsking?: boolean, model?: string): AgyHomePick | undefined
+  pickHome(
+    resumeSessionId?: string,
+    onlyAsking?: boolean,
+    model?: string,
+    onAccounts?: ModelOnAccounts
+  ): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
@@ -996,7 +1002,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
-    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model)
+    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model, opts.modelOnAccounts)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
     return {
@@ -1846,12 +1852,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     )
   }
 
-  endOnTheMachine(host: string, key: string): void {
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
     const id = identityOf(key)?.nativeSessionId
-    if (!id) return
-    void this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) =>
+    if (!id) return false
+    return this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) => {
       this.deps.error(String(error))
-    )
+      return true
+    })
   }
 
   goneFromTheMachine(host: string, key: string): boolean {
@@ -1868,9 +1875,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     name: string,
     title: string | undefined,
     tabId?: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const problem = await this.deps.remote.machine(host).tmux.end(name, tabId)
     if (problem) this.stillRunningOn(host, problem, title)
+    return !!problem
   }
 
   // AGY§11 AGY§12

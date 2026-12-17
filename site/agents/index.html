@@ -200,18 +200,22 @@
           </li>
           <li>
             <code>koloft session new</code> — start a session of the same kind (a Claude session
-            starts Claude, and so on), or the kind <code class="nowrap">--backend</code> picks, on
-            the model and effort the agent picks for the task with
-            <code class="nowrap">--model</code> and <code class="nowrap">--effort</code> (by the
-            rules you wrote in the folder's
-            <a href="../sessions/#session-defaults">Session defaults…</a>, or else by Koloft's own
-            pick for a very simple, normal or very hard task; a task the agent is unsure about
-            counts as normal, and Koloft's own pick never names the agent's strongest model, such as
-            Claude's <code>fable</code>; the agent is told to pick it only when you or the project's
-            instructions name it); in its own git worktree with <code class="nowrap">-w</code>; a
-            worktree name already in use gets <code class="nowrap">-2</code> after it. When your
-            butler (see below) starts one in a folder git tracks and leaves out
-            <code class="nowrap">-w</code>, Koloft still makes a worktree (see
+            starts Claude, and so on), or the kind <code class="nowrap">--backend</code> picks. It
+            starts on your default: the folder's
+            <a href="../sessions/#session-defaults">Session defaults…</a> (for a helper of your
+            butler, the butler's own model), then
+            <a href="../sessions/#default-model">Settings ▸ Sessions ▸ Default model</a>, then the
+            agent's own model. The agent adds <code class="nowrap">--model</code> or
+            <code class="nowrap">--effort</code> only when you (in a message or in your
+            <a href="../sessions/#instructions">instructions</a>) or the project's files name a
+            model or effort. When none of your accounts can run that model or effort, nothing starts
+            and Koloft tells the agent why; the agent tells you, and does not pick another itself.
+            It can start one in its own git worktree with <code class="nowrap">-w</code>; a worktree
+            name already in use gets <code class="nowrap">-2</code> after it. Before your butler
+            (see below) starts one in a project's folder, it is told to read that folder's
+            instructions, and the ones for every workspace unless the folder leaves them out, and to
+            start it on the model or effort they name. When it starts one in a folder git tracks and
+            leaves out <code class="nowrap">-w</code>, Koloft still makes a worktree (see
             <a href="../sessions/#worktrees">worktree sessions</a> for how it is named). The new
             session's row hangs under the session that started it (see
             <a href="../sessions/#session-tree">sessions an agent starts</a>). A session it starts
@@ -443,7 +447,7 @@
           </li>
           <li>
             Todo needs GitHub, so turning GitHub off turns Todo off too. Then the refusal reads
-            <code>koloft: Todo is off because GitHub is turned off in Settings ▸ Plugins.</code>
+            <code>koloft: Todo is off because GitHub is turned off in Settings ▸ Connectors.</code>
           </li>
           <li>
             Discord off: the bot goes offline (it stays in your server), a card still open there
