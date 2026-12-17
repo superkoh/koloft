@@ -2620,6 +2620,101 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     )
   })
 
+  // CODEX§15 CODEX§16 CODEX§17
+  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md and the owner's own developer instructions, with Koloft's after the owner's (opt-in, spends nothing)", async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of the real codex binary on this Mac)'
+    )
+    test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 300_000)
+    const binary = path.join(env.fakeBin, 'codex')
+    fs.symlinkSync(REAL_CODEX, binary)
+    env.launchEnv.KOLOFT_CODEX_CMD = binary
+    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
+    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
+    fs.writeFileSync(
+      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
+      NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
+    )
+    addCodexAccount(env, A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN)
+    const ownersRule = 'End every reply with the word MARIGOLD-FROM-AGENTS-MD.'
+    const ownersInstructions =
+      'Call the owner captain, said the developer_instructions of the machine owner.'
+    const kolofts = 'You are running inside Koloft'
+    const prompt = 'say hello'
+    const turns = '/home/kuser/stand-in-model.jsonl'
+    const config = Buffer.from(
+      `developer_instructions = ${JSON.stringify(ownersInstructions)}\n${STAND_IN_MODEL_CONFIG}`
+    ).toString('base64')
+    const rules = Buffer.from(`# Rules\n${ownersRule}\n`).toString('base64')
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, { timeout: BACKGROUND_CONNECT_MS })
+        await newSessionInWith(page, 'kt-key', 'Codex')
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).toHaveLength(1)
+        const [tabId] = await termIds(page)
+        const bound = async (): Promise<boolean> =>
+          (await page.evaluate(() => window.api.sessions.list())).some(
+            (s) => s.tabId === tabId && s.alive && !!s.sessionId
+          )
+        await expect
+          .poll(
+            async () => {
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
+                await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+              return bound()
+            },
+            { timeout: A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS }
+          )
+          .toBe(true)
+        const whatTheModelGot = (): string[] =>
+          runOnTarget(lab, 'kuser', `cat ${turns}.messages.jsonl 2>/dev/null || true`)
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => {
+              const r = JSON.parse(line) as {
+                instructions: string
+                messages: { role: string; text: string }[]
+              }
+              return [r.instructions, ...r.messages.map((m) => m.text)].join('\n')
+            })
+            .filter((all) => all.includes(prompt))
+        await page.evaluate(([id, text]) => window.api.terminal.write(id, text), [tabId, prompt])
+        for (let i = 0; i < ENTERS_BEFORE_GIVING_UP && !whatTheModelGot().length; i++) {
+          await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
+          await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
+          await expect
+            .poll(() => whatTheModelGot().length, { timeout: 15_000 })
+            .toBeGreaterThan(0)
+            .catch(() => {})
+        }
+        await expect
+          .poll(() => whatTheModelGot().length, {
+            timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBeGreaterThan(0)
+        const got = whatTheModelGot()[0]
+        expect(got).toContain(ownersRule)
+        expect(got).toContain(ownersInstructions)
+        expect(got).toContain(kolofts)
+        expect(got.indexOf(ownersInstructions)).toBeLessThan(got.indexOf(kolofts))
+      },
+      (lab) => {
+        startFakeResponsesOnTarget(lab, '', turns)
+        runOnTarget(
+          lab,
+          'kuser',
+          `mkdir -p .codex && echo ${config} | base64 -d > .codex/config.toml && ` +
+            `echo ${rules} | base64 -d > .codex/AGENTS.md`
+        )
+      }
+    )
+  })
+
   // ADR-0055 CODEX§26 PLATFORM§33
   test('E-SSH-58: a REAL Codex in its own sandbox on a machine behind the jump host (a stand-in model, a made-up API key, no real account) drives its Workbench browser past one command with the playwright-cli Koloft fetches there, as Koloft’s rule runs each playwright-cli command outside that sandbox, and a command inside the sandbox reads the page snapshot it left under ~/.koloft there, not in the project; with the browser open, playwright-cli piped or redirected inside the sandbox still snapshots, evaluates and screenshots, the picture written under ~/.koloft from outside the sandbox, while an open mixed with another command runs inside the sandbox, where Koloft’s playwright-cli refuses it before it can close the browser already open and says to run open on its own; in a thread started without the rule, every open is refused that way and no browser is open; and the address goes once browser control is switched off (opt-in, spends nothing)', async ({
     env

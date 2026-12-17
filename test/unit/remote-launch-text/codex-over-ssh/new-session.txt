@@ -34,6 +34,28 @@ PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
 H="$HOME/.koloft/codex-home"
 mkdir -p "$H" "$HOME/.koloft/cx/table-instance" && chmod 700 "$H" "$HOME/.koloft/cx/table-instance" || exit 3
 rm -f "$HOME/.koloft/codex-home/auth.json"
+o="$HOME/.codex" k="$HOME/.koloft/codex-home"
+for f in "$k/AGENTS.md" "$k/config.toml"; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+if [ -f "$o/AGENTS.md" ] || [ -f "$o/config.toml" ]; then mkdir -p "$k" && chmod 700 "$k"; fi
+if [ -f "$o/AGENTS.md" ] && [ ! -e "$k/AGENTS.md" ] && [ ! -L "$k/AGENTS.md" ]; then ln -s "$o/AGENTS.md" "$k/AGENTS.md"; fi
+if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ -w "$o" ] && [ ! -L "$k/config.toml" ]; then
+  m="$k/config.toml.moving.$$"
+  mv "$k/config.toml" "$m" 2>/dev/null
+  if [ -L "$m" ]; then
+    rm -f "$m"
+  elif [ -f "$m" ]; then
+    if awk 'FILENAME == ARGV[1] { t = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", t); have[t] = 1; next }
+{ t = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", t) }
+t ~ /^\[/ { keep = t ~ /^\[projects\./ && !(t in have); if (keep) have[t] = 1 }
+keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { echo; cat "$m.projects"; } >> "$o/config.toml"; }; then
+      mv "$m" "$k/config.toml.before-shared"
+    else
+      mv "$m" "$k/config.toml"
+    fi
+    rm -f "$m.projects"
+  fi
+  [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
+fi
 rm -f "$H/rules/koloft-browser.rules"
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; { diff -r "$M/agent-plugin/skills/koloft" "$H/skills/koloft" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft.new-$$" && cp -R "$M/agent-plugin/skills/koloft" "$H/skills/koloft.new-$$" && rm -rf "$H/skills/koloft" && mv "$H/skills/koloft.new-$$" "$H/skills/koloft"; }; }
 cd '/home/me/proj' || exit 3
