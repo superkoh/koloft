@@ -14,13 +14,15 @@ const LISTED: Partial<Record<BackendId, ModelChoices>> = {
     models: [
       { id: 'sol', label: 'Sol', efforts: ['low', 'high'] },
       { id: 'luna', label: 'Luna', efforts: ['low', 'high'] }
-    ]
+    ],
+    everyAccountListed: true
   },
   agy: {
     models: [
       { id: 'neon', label: 'Neon', efforts: ['low', 'high'] },
       { id: 'carbon', label: 'Carbon', efforts: ['low', 'medium', 'high', 'xhigh'] }
-    ]
+    ],
+    everyAccountListed: true
   }
 }
 
@@ -88,12 +90,15 @@ function api(path: string): unknown {
 }
 ;(window as unknown as { api: unknown }).api = api('')
 
-const { render, cleanup, fireEvent, screen, waitFor } = await import('@testing-library/react')
+const { render, cleanup, fireEvent, screen, waitFor, act } = await import('@testing-library/react')
 const { useStore } = await import('../../src/renderer/src/store')
 const { DEFAULT_SETTINGS } = await import('../../src/shared/settingsOps')
 const { SessionDefaultsDialog } =
   await import('../../src/renderer/src/components/SessionDefaultsDialog')
 const { CronJobsDialog } = await import('../../src/plugins/scheduled-tasks/renderer/CronJobsDialog')
+const { JobsDialog } = await import('../../src/plugins/scheduled-tasks/renderer/JobsDialog')
+const { feedCron, closeScheduledJobs } =
+  await import('../../src/plugins/scheduled-tasks/renderer/state')
 
 useStore.setState({
   settings: {
@@ -179,5 +184,23 @@ describe('a scheduled job’s Thinking chips, the lit one and what Save stores a
     fireEvent.click(screen.getByRole('button', { name: 'Save job' }))
     await waitFor(() => expect(savedJobs).toHaveLength(1))
     expect(savedJobs[0].effort).toBe('xhigh')
+  })
+})
+
+describe('Pick again on a scheduled task whose own model no account has', () => {
+  it('opens that task’s edit form in its workspace', async () => {
+    const off = feedCron(Promise.resolve())
+    try {
+      render(<JobsDialog />)
+      act(() =>
+        useStore.getState().openModelSetting({ at: 'task', workspace: '/ws/app', jobId: '2' })
+      )
+      expect(await screen.findByDisplayValue('Job 2')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Save job' })).toBeTruthy()
+      expect(useStore.getState().pickAgain).toBeNull()
+    } finally {
+      off()
+      act(() => closeScheduledJobs())
+    }
   })
 })

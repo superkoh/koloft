@@ -6,7 +6,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
+    ```
     {}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
@@ -35,7 +37,9 @@ the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest
 the session row's small line: Wants to use: ExitPlanMode
 Discord card: body:
     Claude asks to use ExitPlanMode:
+    ```
     {}
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 this ask's id: Claude Code's hook reported an ask (id 1)

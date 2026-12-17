@@ -20,7 +20,6 @@ import {
   centerTerm,
   closeActiveTab,
   newSessionInWith,
-  picksFor,
   processAlive,
   readCalls,
   resumedId,
@@ -116,10 +115,30 @@ async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
 
 const KEYS_READ_APART_MS = 300
 
-async function toldTwiceAndNotAgain(told: () => number, notedCount: () => number): Promise<void> {
+const LONG_ENOUGH_FOR_TWO_MORE_NUDGES_AFTER_IT_IS_LEFT_ALONE_MS = 2 * LEFT_ALONE_FOR_MS + 1_000
+
+const TOLD_TO_ASK = {
+  told: 'told to ask the owner',
+  leftAlone: 'not told: it-answered-a-nudge-without-asking'
+}
+const TOLD_TO_REPORT = {
+  told: 'told to report to its starter',
+  leftAlone: 'not told: it-answered-a-nudge-without-reporting'
+}
+
+async function toldTwiceAndNotAgain(
+  told: () => number,
+  env: E2EEnv,
+  sessionId: string,
+  nudge: typeof TOLD_TO_ASK
+): Promise<void> {
+  const notedCount = (): number => timesNoted(env, sessionId, nudge.told)
   await expect.poll(notedCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
   expect(told()).toBeGreaterThan(0)
-  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS))
+  await expect
+    .poll(() => notedOf(env, sessionId)(nudge.leftAlone), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+    .toBe(true)
+  await new Promise((r) => setTimeout(r, LONG_ENOUGH_FOR_TWO_MORE_NUDGES_AFTER_IT_IS_LEFT_ALONE_MS))
   expect(notedCount()).toBe(2)
 }
 
@@ -313,7 +332,9 @@ test.describe(() => {
         await doesATurnThatEndsAsUsual(page, tabId)
         await toldTwiceAndNotAgain(
           () => timesToldToAsk(backend, env.home),
-          () => timesNoted(env, sessionId, 'told to ask the owner')
+          env,
+          sessionId,
+          TOLD_TO_ASK
         )
       } finally {
         await quitAndClose(app)
@@ -602,7 +623,9 @@ test.describe(() => {
         await doesATurnThatEndsAsUsual(page, tabId)
         await toldTwiceAndNotAgain(
           () => timesToldToAsk(backend, machineHome(env)),
-          () => timesNoted(env, sessionId, 'told to ask the owner')
+          env,
+          sessionId,
+          TOLD_TO_ASK
         )
       } finally {
         await quitAndClose(app)
@@ -750,7 +773,7 @@ test.describe(() => {
           await koloftInSession(
             page,
             starterTab,
-            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+            `session new --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
@@ -761,7 +784,9 @@ test.describe(() => {
         await doesATurnThatEndsAsUsual(page, helperTab)
         await toldTwiceAndNotAgain(
           () => timesTold(kind.backend, home, { report: 'to-its-starter', starterSessionId }),
-          () => timesNoted(env, helperSessionId, 'told to report to its starter')
+          env,
+          helperSessionId,
+          TOLD_TO_REPORT
         )
         await expect(starterRow).toHaveClass(/\bactive\b/)
         const noted = notedOf(env, helperSessionId)
@@ -799,7 +824,7 @@ test.describe(() => {
           await koloftInSession(
             page,
             starterTab,
-            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+            `session new --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
@@ -852,7 +877,7 @@ test.describe(() => {
           await koloftInSession(
             page,
             starterTab,
-            `session new ${picksFor(kind.backend)} --backend ${kind.backend}${where} -- help me`
+            `session new --backend ${kind.backend}${where} -- help me`
           )
         ).toBe('0')
         const helperTab = await helperStartedBy(page, starterTab, kind.backend)
@@ -1403,7 +1428,9 @@ test.describe(() => {
         await row.click()
         await toldTwiceAndNotAgain(
           () => timesToldToAsk(kind.backend, home),
-          () => timesNoted(env, sessionId, 'told to ask the owner')
+          env,
+          sessionId,
+          TOLD_TO_ASK
         )
         expect(timesNoted(env, sessionId, 'woke without having asked')).toBe(1)
       } finally {
@@ -1708,13 +1735,9 @@ test.describe(() => {
         if (helperBindsLate)
           fs.writeFileSync(helperBindsLate, A_HELPER_BINDS_AFTER_ITS_STARTERS_OWN_TURN_MS)
 
-        expect(
-          await koloftInSession(
-            page,
-            tabId,
-            `session new ${picksFor('claude')} --backend claude -- help me`
-          )
-        ).toBe('0')
+        expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
+          '0'
+        )
         if (helperBindsLate) {
           await expect
             .poll(() => markAt(page, tabId), { timeout: 30_000 })
@@ -1770,13 +1793,9 @@ test.describe(() => {
         const report = `/run koloft session send ${starterSessionId} ${WHAT_A_HELPER_SENDS_BACK}`
         inEveryHome(A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK, `/later ${report}`)
 
-        expect(
-          await koloftInSession(
-            page,
-            tabId,
-            `session new ${picksFor('claude')} --backend claude -- help me`
-          )
-        ).toBe('0')
+        expect(await koloftInSession(page, tabId, 'session new --backend claude -- help me')).toBe(
+          '0'
+        )
         const helper = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"] + .ws-subtabs > .ws-tab`)
         await expect(helper).toHaveCount(1, { timeout: 90_000 })
         const helperTab = (await helper.getAttribute('data-tab-id'))!
