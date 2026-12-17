@@ -151,14 +151,16 @@
     </p>
     <p>
       Each frame is the window drawn with the app's own compiled CSS, in a 1440 × 900 window. Click
-      a frame to open it full size.
+      a frame to open it full size. Left out of the frames, as they do not change: the title-bar
+      buttons, the workspace row's button, the icons along the bottom, and the Notes island. The
+      session text in frame B stands in for a real agent screen.
     </p>
 
     <h2>Where the person learns it</h2>
     <div class="row">
       <div class="opt rec">
         <h3>A · Ask once, before the first session starts <small>recommended</small></h3>
-        <div class="shot"><iframe src="frame.html?v=a" title="A"></iframe></div>
+        <div class="shot"><iframe loading="eager" src="frame.html?v=a" title="A"></iframe></div>
         <ul>
           <li>
             The person starts or resumes a session from anywhere in the window: the
@@ -167,6 +169,12 @@
             launches, once Koloft knows it can start (an account is there, a remote machine is
             reachable), this small question opens. It is the question the Assist setup asks today,
             word for word.
+          </li>
+          <li>
+            Inferred, not checked: that one question can sit in front of all those entries (the
+            butler row, ⌘P handing to the butler and Inbox buttons launch from a different part of
+            the app than the others), and that it can wait until Koloft knows the launch will go
+            ahead. Both get checked first when building.
           </li>
           <li>
             Not asked when a sleeping tab is woken or a tab is restarted: that session already ran.
@@ -188,7 +196,7 @@
       </div>
       <div class="opt">
         <h3>B · A bar on top of the first session, after it starts</h3>
-        <div class="shot"><iframe src="frame.html?v=b" title="B"></iframe></div>
+        <div class="shot"><iframe loading="eager" src="frame.html?v=b" title="B"></iframe></div>
         <ul>
           <li>
             The first session starts at once; a one-line bar above it says so, with the agent's own
@@ -204,7 +212,7 @@
       </div>
       <div class="opt">
         <h3>C · A line on the empty workspace page</h3>
-        <div class="shot"><iframe src="frame.html?v=c" title="C"></iframe></div>
+        <div class="shot"><iframe loading="eager" src="frame.html?v=c" title="C"></iframe></div>
         <ul>
           <li>
             Under <b>New session</b> on the page a workspace shows when no session is open, the same
@@ -228,29 +236,41 @@
       <div class="opt">
         <h3>Claude Code</h3>
         <div class="shot">
-          <iframe src="frame.html?v=a&amp;a=claude" title="A, Claude Code"></iframe>
+          <iframe loading="eager" src="frame.html?v=a&amp;a=claude" title="A, Claude Code"></iframe>
         </div>
       </div>
       <div class="opt">
         <h3>Codex</h3>
-        <div class="shot"><iframe src="frame.html?v=a&amp;a=codex" title="A, Codex"></iframe></div>
+        <div class="shot">
+          <iframe loading="eager" src="frame.html?v=a&amp;a=codex" title="A, Codex"></iframe>
+        </div>
       </div>
       <div class="opt">
         <h3>Antigravity</h3>
         <div class="shot">
-          <iframe src="frame.html?v=a&amp;a=agy" title="A, Antigravity"></iframe>
+          <iframe loading="eager" src="frame.html?v=a&amp;a=agy" title="A, Antigravity"></iframe>
         </div>
       </div>
     </div>
 
     <h2>Option A, step by step</h2>
-    <div class="flow">
-      person starts or resumes a session from the window │ ├─ switch off, or already answered yes
-      ──► session starts, as today │ └─ switch on and never answered │ ▼ "Before your first session"
-      │ ┌─────────┼──────────────────┐ ▼ ▼ ▼ Yes, don't No, ask me first Esc / click outside ask
-      (switch goes off) (nothing saved, │ │ no session) ▼ ▼ session starts, the way picked; never
-      asked again
-    </div>
+    <pre class="flow">
+person starts or resumes a session from the window
+        │
+        ├─ switch off, or already answered yes ──► session starts, as today
+        │
+        └─ switch on and never answered
+                 │
+                 ▼
+          "Before your first session"
+                 │
+       ┌─────────┼──────────────────┐
+       ▼         ▼                  ▼
+   Yes, don't   No, ask me first   Esc / click outside
+   ask          (switch goes off)  (nothing saved,
+       │         │                  no session)
+       ▼         ▼
+   session starts, the way picked; never asked again</pre>
     <p>
       Not asked: tabs Koloft reopens by itself when it starts, a sleeping tab woken up, a tab
       restarted, and sessions started without the person at the window (by another session with
@@ -310,7 +330,7 @@
           read the switch today: one Koloft first started keeps the way it started (so one started
           while skipping keeps skipping, even after "No"), and one started in the terminal keeps its
           own setting. So on a Codex resume the answer reaches the next new Codex session, not the
-          one being resumed. Changing that is its own issue, not part of this one.
+          one being resumed.
         </td>
         <td>Same as this Mac.</td>
       </tr>
