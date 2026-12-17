@@ -756,7 +756,7 @@ test.describe('pool surfaces: the aggregate is the mean of exactly the measured 
   })
 })
 
-test('E4c: once no account has fable allowance left, a session that koloft session new starts on fable runs on opus at max, and the reply says so', async ({
+test('E4c: once no account has fable allowance left, a session that koloft session new starts on fable still runs on fable at the effort asked, the reply names no other model, and its terminal warns that fable is now billed to usage credits', async ({
   env
 }) => {
   test.setTimeout(150_000)
@@ -779,12 +779,20 @@ test('E4c: once no account has fable allowance left, a session that koloft sessi
       tab,
       'koloft session new --model fable --effort high -- go'
     )
-    expect(reply.trimEnd()).toMatch(
-      /\S No Claude account has fable allowance left, so it runs on --model opus --effort max\.$/
-    )
+    expect(reply).not.toMatch(/opus|allowance/i)
     const kid = (await waitForCalls(env, 2, 60_000))[1]
-    expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('opus')
-    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('max')
+    expect(kid.argv[kid.argv.indexOf('--model') + 1]).toBe('fable')
+    expect(kid.argv[kid.argv.indexOf('--effort') + 1]).toBe('high')
+    const kidRow = wsRows(page, 'ws-a').and(
+      page.locator(`[data-tab-id]:not([data-tab-id="${tab}"])`)
+    )
+    await expect(kidRow).toHaveCount(1, { timeout: 60_000 })
+    const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+    await expect
+      .poll(async () => (await terminalText(page, kidTab)).replace(/\s+/g, ''), {
+        timeout: 30_000
+      })
+      .toContain('runningfablenowwillbebilledtousagecredits')
   } finally {
     await app.close().catch(() => {})
     await mock.close()

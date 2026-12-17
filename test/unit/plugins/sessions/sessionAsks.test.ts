@@ -15,6 +15,7 @@ import {
 import { pendingAskOf } from '../../../../src/agents/kit/main/keyAnswers'
 import {
   ANSWER_ON_ITS_WAY,
+  asksWhatKoloftCannotSee,
   inputNotProbed,
   NO_LONGER_OPEN,
   PICKS_MAY_STILL_BE_TICKED,
@@ -200,7 +201,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
     toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
-    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
 
@@ -213,10 +214,12 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     drop(hookFile(MANAGED, 'ask', '1'), BASH)
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
     drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    await vi.waitFor(() =>
+      expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
+    )
     claude.answeredOnScreen(MANAGED)
     expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
-    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make')
+    expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
 
@@ -230,7 +233,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
     claude.dialogDrawn(MANAGED)
     drop(hookFile(MANAGED, 'ask', '2'), { tool_name: 'Bash', tool_input: { command: 'make' } })
-    await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: make'))
+    await vi.waitFor(() =>
+      expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
+    )
     claude.answeredOnScreen(MANAGED)
     expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '2'), 'utf8'))).toEqual({})
     expect(dialogOf(asks, MANAGED)).toBeUndefined()
@@ -253,7 +258,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     )
     try {
       drop(hookFile(MANAGED, 'ask', '4'), { tool_name: 'Bash', tool_input: { command: 'pwd' } })
-      await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run: pwd'))
+      await vi.waitFor(() =>
+        expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\npwd\n```')
+      )
       expect(fs.existsSync(hookFile(MANAGED, 'answer', '4'))).toBe(false)
     } finally {
       vi.mocked(Date.now).mockRestore()
@@ -473,6 +480,122 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
       expect(dialogOf(asks, MANAGED)).toBeDefined()
       asks.dialogGone(MANAGED, false)
       expect(await no).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  function answeredByKeysItCannotSeeClose(more: Parameters<typeof setup>[0] = {}) {
+    let status: SessionStatus = 'approval'
+    const s = setup({ status: () => status, showsDialogsClosing: () => false, ...more })
+    s.session.takesKeys = false
+    return { ...s, setStatus: (next: SessionStatus) => void (status = next) }
+  }
+
+  for (const [after, end, then] of [
+    [
+      'its dialog closes and a later approval shows that Koloft cannot read',
+      (asks: SessionAsks, setStatus: (s: SessionStatus) => void) => {
+        setStatus('waiting')
+        asks.dialogGone(MANAGED, false)
+        setStatus('approval')
+      },
+      asksWhatKoloftCannotSee()
+    ],
+    [
+      'a new dialog shows, which takes an answer as usual',
+      (asks: SessionAsks) => onAsk(asks, MANAGED, BASH),
+      undefined
+    ],
+    [
+      'a new dialog shows and goes as its command runs, answered at the Mac',
+      (asks: SessionAsks) => {
+        onAsk(asks, MANAGED, BASH)
+        toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
+      },
+      asksWhatKoloftCannotSee()
+    ],
+    [
+      'the tab is forgotten',
+      (asks: SessionAsks) => asks.forget(MANAGED),
+      asksWhatKoloftCannotSee()
+    ],
+    [
+      'the wait for the first to be taken runs out',
+      () => vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS),
+      asksWhatKoloftCannotSee()
+    ]
+  ] as const)
+    // CC§12 CC§14
+    it(`a second yes to a Claude approval answered by keys whose closing Koloft cannot see is told the first is on its way and presses nothing, the first still counting as taken; once ${after}, an answer is judged as before`, async () => {
+      vi.useFakeTimers()
+      try {
+        const { asks, writes, setStatus } = answeredByKeysItCannotSeeClose()
+        onAsk(asks, MANAGED, BASH)
+        const first = asks.answerSession(MANAGED, 'yes')
+        expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+        expect(await first).toBeUndefined()
+        expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+        expect(writes.map((w) => w.data)).toEqual(['1'])
+
+        await end(asks, setStatus)
+        expect(await asks.answerSession(MANAGED, 'yes')).toBe(then)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+  // CC§12 CC§14
+  it('an answer to a Claude approval whose keys never went in is not on its way: the next answer to it is told Koloft cannot read it, whether the typing was stopped or broke', async () => {
+    for (const type of [
+      async () => false,
+      async () => {
+        throw new Error('the terminal is gone')
+      }
+    ]) {
+      const { asks, writes } = answeredByKeysItCannotSeeClose({ type })
+      onAsk(asks, MANAGED, BASH)
+      await asks.answerSession(MANAGED, 'yes').catch(() => undefined)
+      expect(await asks.answerSession(MANAGED, 'yes')).toBe(asksWhatKoloftCannotSee())
+      expect(writes).toEqual([])
+    }
+  })
+
+  // CC§12 CC§14
+  it('an answer from the card of an older Claude approval, while Koloft’s keys for the newer one are on their way, is told what it was told before, not that an answer is on its way; one from the newer card is told to wait', async () => {
+    const { asks } = answeredByKeysItCannotSeeClose()
+    onAsk(asks, MANAGED, BASH)
+    const older = asks.askNow(MANAGED)!.id
+    onAsk(asks, MANAGED, { ...BASH, tool_input: { command: 'rm -rf dist', description: 'Clean' } })
+    const newer = asks.askNow(MANAGED)!.id
+    expect(newer).not.toBe(older)
+    expect(await asks.answerSession(MANAGED, 'yes', { askId: newer })).toBeUndefined()
+
+    expect(await asks.answerSession(MANAGED, 'yes', { askId: older })).toBe(
+      asksWhatKoloftCannotSee()
+    )
+    expect(await asks.answerSession(MANAGED, 'yes', { askId: newer })).toBe(ANSWER_ON_ITS_WAY)
+  })
+
+  // CC§12 CC§14
+  it('a second answer to a Claude approval answered by keys whose closing Koloft cannot see is told the first is on its way for as long as its keys take to go in, and the short wait counts from when they did', async () => {
+    vi.useFakeTimers()
+    try {
+      const typing = A_TAKEN_ANSWER_SHOWS_WITHIN_MS + 1000
+      const { asks } = answeredByKeysItCannotSeeClose({
+        type: () => new Promise((r) => setTimeout(() => r(true), typing))
+      })
+      onAsk(asks, MANAGED, BASH)
+      const first = asks.answerSession(MANAGED, 'yes')
+      await vi.advanceTimersByTimeAsync(typing - 1)
+      expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await first).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS - 1)
+      expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await asks.answerSession(MANAGED, 'yes')).toBe(asksWhatKoloftCannotSee())
     } finally {
       vi.useRealTimers()
     }

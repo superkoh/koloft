@@ -11,7 +11,6 @@ import {
   INCLUDED_ENV,
   newSessionInWith,
   openWorktreeSession,
-  picksFor,
   resumedId,
   runIn,
   closeActiveTab,
@@ -181,13 +180,9 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
       await expect(parentRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const parentTab = (await parentRow.getAttribute('data-tab-id'))!
 
-      expect(
-        await koloftInSession(
-          page,
-          parentTab,
-          `session new ${picksFor('claude')} -w kid --name kid -- hello`
-        )
-      ).toBe('0')
+      expect(await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')).toBe(
+        '0'
+      )
       const kidTree = path.join(ws, '.claude', 'worktrees', 'kid-2')
       await expect.poll(() => fs.existsSync(kidTree), { timeout: 60_000 }).toBe(true)
       const calls = await waitForCalls(env, 2, 60_000)
@@ -220,11 +215,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         const parentTab = (await parentRow.getAttribute('data-tab-id'))!
 
         expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new ${picksFor(backend)} -w kid --name kid -- hello`
-          )
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
         ).toBe('0')
         const kidRow = wsGroup(page, 'ws-a').locator(
           `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
@@ -281,11 +272,7 @@ test.describe('a session on this Mac starts a child in a worktree of its own wit
         const parentTab = (await parentRow.getAttribute('data-tab-id'))!
 
         expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new ${picksFor(backend)} -w kid --name kid -- hello`
-          )
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
         ).toBe('0')
         const kidRow = wsGroup(page, 'ws-a').locator(
           `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`

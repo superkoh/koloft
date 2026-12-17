@@ -37,7 +37,6 @@ import {
 const OLDER_A_HELPER_HAS_IT =
   '(From Koloft: the owner asked for something, and Koloft hands it to a helper of yours, which has the request and reports back to you. Nothing is needed from you now.)'
 import { ownerSays } from '../../../../src/shared/agentGuide'
-import type { PickFacts } from '../../../../src/shared/sessionPicks'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { NO_TAKEN_WORDS_NOT_SENT } from '../../../../src/plugins/sessions/main/dialog'
 import { withHandover } from '../../../../src/core/handOver'
@@ -49,7 +48,7 @@ import { AGENT_SHIM_WAITS_MS } from '../../../../src/core/command'
 import type {
   BackendId,
   CreateTabOptions,
-  CronEffort,
+  OwnPick,
   SessionInfo,
   SessionRow,
   WorkspaceRows
@@ -93,6 +92,12 @@ function session(
 
 type Launch = CreateTabOptions & { kind: BackendId }
 
+interface PickAsked {
+  backend: BackendId
+  named: OwnPick
+  from: Parameters<SessionVerbDeps['pickFor']>[2]
+}
+
 interface Conducting {
   scopes?: Record<string, string>
   sidebar?: WorkspaceRows[]
@@ -121,11 +126,12 @@ interface Conducting {
   noUsableAccount?: BackendId[]
   notInstalled?: BackendId[]
   pinnedWorkspaces?: PinnedWorkspace[]
-  pickFacts?: PickFacts
+  pickFor?: SessionVerbDeps['pickFor']
   rooms?: Record<string, string>
   answeringDiscord?: string[]
   asksANudgesQuestion?: string[]
   unreachable?: string[]
+  ownersModelSettingRefuses?: string
 }
 
 function harness(
@@ -158,6 +164,7 @@ function harness(
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
+  launchedForTheOwner: Launch[]
   queued: { tabId: string; text: string; clientId?: string }[]
   closed: string[]
   closeFails: ((text: string) => void)[]
@@ -176,6 +183,7 @@ function harness(
   tells: ((said: string) => void)[]
   undelivered: { callerTab: string; name: string; why: string }[]
   startedSessions: StartedSessions
+  picksAsked: PickAsked[]
   closeTab: (tabId: string) => void
   moveTab: (oldTabId: string, newTabId: string) => void
 } {
@@ -185,6 +193,7 @@ function harness(
   const tells: ((said: string) => void)[] = []
   const undelivered: { callerTab: string; name: string; why: string }[] = []
   const launched: Launch[] = []
+  const launchedForTheOwner: Launch[] = []
   const queued: { tabId: string; text: string; clientId?: string }[] = []
   const closed: string[] = []
   const closeFails: ((text: string) => void)[] = []
@@ -198,6 +207,7 @@ function harness(
   const closedFrom: ModeClass[] = []
   const leftWithoutItsQuestion: string[] = []
   const reportedToStarter: string[] = []
+  const picksAsked: PickAsked[] = []
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-started-'))
   const startedSessions = new StartedSessions(() => path.join(dir, 'started-sessions.json'))
   const moments = new Moments(PLUGINS)
@@ -237,13 +247,25 @@ function harness(
             ? { id, available: false, reason: `${id} is not installed` }
             : { id, available: true }
         ),
-      pickFacts: async () =>
-        conducting.pickFacts ?? {
-          standInForTheStrongestModel: null,
-          listed: [{ id: 'any', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }]
-        },
+      pickFor: async (backend, named, pickedFrom) => {
+        picksAsked.push({ backend, named, from: pickedFrom })
+        return (
+          (await conducting.pickFor?.(backend, named, pickedFrom)) ?? {
+            ok: true,
+            pick: named,
+            onAccounts: {}
+          }
+        )
+      },
       launch: async (spec) => {
         launched.push(spec)
+        openTabs.add('new-tab')
+        return 'new-tab'
+      },
+      launchForTheOwner: async (spec) => {
+        if (conducting.ownersModelSettingRefuses)
+          throw new Error(conducting.ownersModelSettingRefuses)
+        launchedForTheOwner.push(spec)
         openTabs.add('new-tab')
         return 'new-tab'
       },
@@ -377,6 +399,7 @@ function harness(
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
+    launchedForTheOwner,
     queued,
     closed,
     closeFails,
@@ -395,6 +418,7 @@ function harness(
     tells,
     undelivered,
     startedSessions,
+    picksAsked,
     closeTab: (tabId) => {
       openTabs.delete(tabId)
       inner.tabClosed(tabId)
@@ -594,179 +618,107 @@ describe('koloft session list', () => {
   })
 })
 
-describe('koloft session new: the starter picks the model and effort', () => {
-  it('starts nothing without them, and names the three kinds of task with the pick for each, for the agent it would start', async () => {
-    const { verb, launched } = harness([session('me', 'claude')])
-    for (const args of [
-      ['new', '--', 'go'],
-      ['new', '--model', 'opus', '--', 'go'],
-      ['new', '--effort', 'high', '--', 'go']
-    ]) {
-      const reply = await verb(args, from('me'))
-      expect(reply.exit).toBe(EXIT_USAGE)
-      expect(reply.text).toContain(
-        'Claude: very simple: --model sonnet --effort low; normal: --model opus --effort high; very hard: --model opus --effort max'
-      )
-    }
-    const codex = await verb(['new', '--backend', 'codex', '--', 'go'], from('me'))
-    expect(codex.text).toContain('very hard: --model sol --effort max')
+describe('koloft session new: the model and effort it starts on', () => {
+  it('needs no --model or --effort: without them Koloft is asked for the model by the layers of the workspace the session starts in, and the session starts on what Koloft found, on the accounts that have it', async () => {
+    const { verb, launched, picksAsked } = harness([session('me', 'codex')], {}, [], {
+      pickFor: async () => ({
+        ok: true,
+        pick: { model: 'gpt-6.1-sol', effort: 'high' },
+        onAccounts: { work: 'gpt-6.1-sol' }
+      })
+    })
+    expect((await verb(['new', '--', 'go'], from('me'))).exit).toBe(0)
+    expect(picksAsked).toEqual([
+      { backend: 'codex', named: {}, from: { at: 'workspace', workspace: WS } }
+    ])
+    expect(launched[0]).toMatchObject({
+      kind: 'codex',
+      model: 'gpt-6.1-sol',
+      effort: 'high',
+      modelOnAccounts: { work: 'gpt-6.1-sol' }
+    })
+  })
+
+  it('starts on the agent’s own default, naming no model or effort, when no layer sets one', async () => {
+    const { verb, launched } = harness([session('me', 'claude')], {}, [], {
+      pickFor: async () => ({ ok: true, pick: {}, onAccounts: {} })
+    })
+    expect((await verb(['new', '--', 'go'], from('me'))).exit).toBe(0)
+    expect(launched[0].model).toBeUndefined()
+    expect(launched[0].effort).toBeUndefined()
+  })
+
+  it('hands a model or effort named on the command line to Koloft as named for this session, and starts on what Koloft made of it', async () => {
+    const { verb, launched, picksAsked } = harness([session('me', 'codex')], {}, [], {
+      pickFor: async (_backend, named) => ({
+        ok: true,
+        pick: { ...named, model: 'gpt-6.1-sol' },
+        onAccounts: {}
+      })
+    })
+    await verb(['new', '--model', 'sol', '--effort', 'medium', '--', 'go'], from('me'))
+    await verb(['new', '--effort', 'low', '--', 'go'], from('me'))
+    expect(picksAsked.map((p) => p.named)).toEqual([
+      { model: 'sol', effort: 'medium' },
+      { effort: 'low' }
+    ])
+    expect(launched[0]).toMatchObject({ model: 'gpt-6.1-sol', effort: 'medium' })
+  })
+
+  it('asks for the layers of the workspace --workspace names, not the caller’s', async () => {
+    const { verb, picksAsked } = harness([session('me', 'claude')])
+    await verb(['new', '--workspace', OTHER_WS, '--', 'go'], from('me'))
+    expect(picksAsked[0].from).toEqual({ at: 'workspace', workspace: OTHER_WS })
+  })
+
+  it('starts nothing when no account can run the model or effort, and tells the starter why, not to pick another itself, and to tell the owner', async () => {
+    const why = 'No Codex account has GPT-6-Nova (named for this session)'
+    const { verb, launched } = harness([session('me', 'codex')], {}, [], {
+      pickFor: async () => ({ ok: false, why })
+    })
+    const reply = await verb(['new', '--model', 'nova', '--', 'go'], from('me'))
+    expect(reply.exit).not.toBe(0)
+    expect(reply.text).toContain(why)
+    expect(reply.text).toContain('Do not pick another --model or --effort yourself')
+    expect(reply.text).toContain('tell the owner')
     expect(launched).toEqual([])
   })
 
-  it('hands the picked model and effort to the new session', async () => {
-    const { verb, launched } = harness([session('me', 'claude')])
-    await verb(['new', '--model', 'opus', '--effort', 'xhigh', '--', 'go'], from('me'))
-    expect(launched[0]).toMatchObject({ kind: 'claude', model: 'opus', effort: 'xhigh' })
-  })
-
-  it('starts a Claude task that names fable on fable while an account has fable allowance left, and on opus at xhigh, saying so, once none has', async () => {
-    const hard = ['new', '--model', 'fable', '--effort', 'high', '--', 'go']
-    const withFable = harness([session('me', 'claude')])
-    const kept = await withFable.verb(hard, from('me'))
-    expect(withFable.launched[0]).toMatchObject({ model: 'fable', effort: 'high' })
-    expect(kept.text).not.toContain('opus')
-    const without = harness([session('me', 'claude')], {}, [], {
-      pickFacts: { standInForTheStrongestModel: { model: 'opus', effort: 'xhigh' } }
-    })
-    const swapped = await without.verb(hard, from('me'))
-    expect(swapped.exit).toBe(0)
-    expect(without.launched[0]).toMatchObject({ model: 'opus', effort: 'xhigh' })
-    expect(swapped.text).toMatch(
-      /\S No Claude account has fable allowance left, so it runs on --model opus --effort xhigh\.$/
-    )
-  })
-
-  it('starts a Codex model named by its family on the newest version the account lists', async () => {
-    const { verb, launched } = harness([session('me', 'codex')], {}, [], {
-      pickFacts: {
-        standInForTheStrongestModel: null,
-        listed: [
-          { id: 'gpt-6-sol', efforts: ['low', 'medium', 'high'] },
-          { id: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high'] },
-          { id: 'gpt-6-luna', efforts: ['low'] }
-        ]
-      }
-    })
-    expect(
-      (await verb(['new', '--model', 'sol', '--effort', 'medium', '--', 'go'], from('me'))).exit
-    ).toBe(0)
-    expect(launched[0]).toMatchObject({ kind: 'codex', model: 'gpt-6.1-sol', effort: 'medium' })
-    const tooMuch = await verb(
-      ['new', '--model', 'luna', '--effort', 'high', '--', 'go'],
-      from('me')
-    )
-    expect(tooMuch.exit).toBe(EXIT_USAGE)
-    expect(tooMuch.text).toContain('gpt-6-luna does not take --effort high; it takes low')
-    const unknown = await verb(
-      ['new', '--model', 'nova', '--effort', 'low', '--', 'go'],
-      from('me')
-    )
-    expect(unknown.text).toContain('Codex has no model "nova" for this account')
-    expect(launched).toHaveLength(1)
-    const noAstra = await verb(
-      ['new', '--model', 'astra', '--effort', 'max', '--', 'go'],
-      from('me')
-    )
-    expect(noAstra.exit).toBe(0)
-    expect(launched[1]).toMatchObject({ model: 'gpt-6.1-sol', effort: 'high' })
-    expect(noAstra.text).toContain(
-      'This account has no astra model, so it runs on gpt-6.1-sol at high.'
-    )
-  })
-
-  it('starts an Antigravity task that names carbon on hydrogen, saying so, when the account lists no carbon, and an xhigh neon task on hydrogen at high', async () => {
-    const hard = ['new', '--model', 'carbon', '--effort', 'high', '--', 'go']
-    const hydrogen = { id: 'gemini-4-hydrogen', efforts: ['low', 'medium', 'high'] as const }
-    const carbon = { id: 'gemini-4-carbon', efforts: ['low', 'medium', 'high'] as const }
-    const has = harness([session('me', 'agy')], {}, [], {
-      pickFacts: {
-        standInForTheStrongestModel: null,
-        listed: [
-          { ...hydrogen, efforts: [...hydrogen.efforts] },
-          { ...carbon, efforts: [...carbon.efforts] }
-        ]
-      }
-    })
-    await has.verb(hard, from('me'))
-    expect(has.launched[0]).toMatchObject({ model: 'gemini-4-carbon', effort: 'high' })
-    const lacks = harness([session('me', 'agy')], {}, [], {
-      pickFacts: {
-        standInForTheStrongestModel: null,
-        listed: [{ ...hydrogen, efforts: [...hydrogen.efforts] }]
-      }
-    })
-    const reply = await lacks.verb(hard, from('me'))
-    expect(lacks.launched[0]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
-    expect(reply.text).toContain(
-      'This account has no carbon model, so it runs on gemini-4-hydrogen.'
-    )
-    const extraHigh = await lacks.verb(
-      ['new', '--model', 'neon', '--effort', 'xhigh', '--', 'go'],
-      from('me')
-    )
-    expect(extraHigh.exit).toBe(0)
-    expect(lacks.launched[1]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'high' })
-    expect(extraHigh.text).toContain(
-      'This account has no neon model, so it runs on gemini-4-hydrogen at high.'
-    )
-  })
-
-  it('falls back to the models Koloft last knew when the account’s list cannot be read', async () => {
-    const { verb, launched } = harness([session('me', 'codex')], {}, [], {
-      pickFacts: { standInForTheStrongestModel: null }
-    })
-    expect(
-      (await verb(['new', '--model', 'luna', '--effort', 'low', '--', 'go'], from('me'))).exit
-    ).toBe(0)
-    expect(launched[0]).toMatchObject({ model: 'gpt-6-luna', effort: 'low' })
-  })
-
-  it('takes an Antigravity id that names its own effort, and says the list could not be read, not that the account lacks the model, when it could not', async () => {
-    const listed = [{ id: 'gemini-4-argon', efforts: ['low', 'medium', 'high'] as CronEffort[] }]
-    const has = harness([session('me', 'agy')], {}, [], {
-      pickFacts: { standInForTheStrongestModel: null, listed }
-    })
-    await has.verb(
-      ['new', '--model', 'gemini-4-argon-high', '--effort', 'high', '--', 'go'],
-      from('me')
-    )
-    expect(has.launched[0]).toMatchObject({ model: 'gemini-4-argon', effort: 'high' })
-    const unread = harness([session('me', 'agy')], {}, [], {
-      pickFacts: { standInForTheStrongestModel: null }
-    })
-    const reply = await unread.verb(
-      ['new', '--model', 'carbon', '--effort', 'high', '--', 'go'],
-      from('me')
-    )
-    expect(reply.text).toContain("Koloft could not read this account's models")
-    expect(reply.text).not.toContain('has no carbon')
-  })
-
-  it('refuses another agent’s family name, so a Claude session cannot start Claude on astra', async () => {
-    const { verb, launched } = harness([session('me', 'claude')])
-    const reply = await verb(
-      ['new', '--model', 'astra', '--effort', 'high', '--', 'go'],
-      from('me')
-    )
+  it('refuses another agent’s family name as a wrong command, so a Claude session cannot start Claude on astra, and lets it name its own or leave --model out, with no word of the owner', async () => {
+    const { verb, launched, picksAsked } = harness([session('me', 'claude')])
+    const reply = await verb(['new', '--model', 'astra', '--', 'go'], from('me'))
     expect(reply.exit).toBe(EXIT_USAGE)
     expect(reply.text).toContain("astra is one of Codex's models")
-    const hydrogen = await verb(
-      ['new', '--model', 'hydrogen', '--effort', 'medium', '--', 'go'],
-      from('me')
-    )
+    expect(reply.text).toContain("Name one of Claude's, or leave --model out")
+    expect(reply.text).not.toMatch(/owner/)
+    const hydrogen = await verb(['new', '--model', 'hydrogen', '--', 'go'], from('me'))
+    expect(hydrogen.exit).toBe(EXIT_USAGE)
     expect(hydrogen.text).toContain("hydrogen is one of Antigravity's models")
     expect(launched).toEqual([])
+    expect(picksAsked).toEqual([])
   })
 
-  it('refuses a model named for another agent, so a Claude caller cannot start Codex on opus', async () => {
+  it('refuses a model named for another agent as a wrong command, so a Claude caller cannot start Codex on opus', async () => {
     const { verb, launched } = harness([session('me', 'claude')])
     const reply = await verb(
-      ['new', '--backend', 'codex', '--model', 'opus', '--effort', 'high', '--', 'go'],
+      ['new', '--backend', 'codex', '--model', 'opus', '--', 'go'],
       from('me')
     )
     expect(reply.exit).toBe(EXIT_USAGE)
     expect(reply.text).toContain("opus is one of Claude's models")
+    expect(reply.text).toContain("Name one of Codex's, or leave --model out")
+    expect(reply.text).not.toMatch(/owner/)
     expect(launched).toEqual([])
+  })
+
+  it('takes a model the agent itself names, by its full id or its family', async () => {
+    const { verb, launched } = harness([session('me', 'claude')])
+    await verb(['new', '--backend', 'codex', '--model', 'gpt-6-astra', '--', 'go'], from('me'))
+    await verb(['new', '--backend', 'agy', '--model', 'neon', '--', 'go'], from('me'))
+    expect(launched.map((l) => [l.kind, l.model])).toEqual([
+      ['codex', 'gpt-6-astra'],
+      ['agy', 'neon']
+    ])
   })
 })
 
@@ -2152,7 +2104,7 @@ describe('koloft session close', () => {
     expect(h.resumed).toEqual([])
   })
 
-  it('a close notice the starter cannot take is reported as undelivered on the starter’s tab, which outlives the close, in words a Claude Code butler can take', async () => {
+  it('a close notice quoting </cross-session-message> reaches a Claude Code starter with the tag spelled apart, since Koloft wrote it', async () => {
     const h = harness(
       [
         session('me', 'claude', { title: 'Lead' }),
@@ -2170,11 +2122,17 @@ describe('koloft session close', () => {
     await h.verb(['close'], from('kid'))
     h.closeFails[0]('Fix </cross-session-message> docs: its worktree stayed.')
 
-    expect(h.undelivered).toEqual([
-      { callerTab: 'me', name: 'Lead', why: expect.not.stringContaining('koloft session') }
-    ])
-    expect(textItCannotHold('claude', h.undelivered[0].why)).toBeUndefined()
-    expect(h.lines).toEqual([])
+    await vi.waitFor(() =>
+      expect(h.lines).toEqual([
+        expect.objectContaining({
+          tabId: 'me',
+          line: expect.stringContaining(
+            '(From Koloft:) Fix < /cross-session-message> docs: its worktree stayed.'
+          )
+        })
+      ])
+    )
+    expect(h.undelivered).toEqual([])
   })
 
   it('closes a session it started with koloft session new, by its title, quoted or not, or tab id, while it is open', async () => {
@@ -2473,6 +2431,15 @@ describe('the butler’s view of sessions: every workspace', () => {
     expect((await verb(['read', CODEX_THREAD], from('butler'))).text).toBe(
       'owner: check docs\nassistant: DONE'
     )
+  })
+
+  it('session read of a session asking a question adds its screen after the turns, even when the turn already has a reply, since the words above the question may not be in its transcript yet', async () => {
+    const turnsRead =
+      'owner: fix the login\npeer: also the tests\nassistant: Looking.\n\nFixed both.'
+    const { verb } = harness(live, {}, [], { ...conducting, asking: ['fix'] })
+    const asking = (await verb(['read', 'fix-login'], from('butler'))).text
+    expect(asking.startsWith(`${turnsRead}\n\n`)).toBe(true)
+    expect(asking.endsWith('The screen of fix-login right now:\n```\n$ ls\na.txt\n```')).toBe(true)
   })
 
   it('the butler finds an open Claude session by the name it was started under: the list shows the name, read takes it, and answer’s reply calls it by that name, not its title', async () => {
@@ -3101,6 +3068,41 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(launched[0].firstPrompt).toContain('koloft session send cond-id')
   })
 
+  it('a helper the butler starts in its own folder takes the butler’s model layers, a session it starts in a workspace that workspace’s, and a helper handed over from ⌘P or Discord only Koloft’s', async () => {
+    const h = harness(live, { 'cond-id': 'Alfred' }, [], conducting())
+    await h.verb(['new', '--', 'look into it'], from('butler'))
+    await h.verb(['new', '--workspace', WS, '--', 'fix it'], from('butler'))
+    await h.startHelper(live[0], {
+      prompt: 'Sort the inbox.',
+      ownerWords: 'sort it',
+      backend: 'codex'
+    })
+    expect(h.picksAsked).toEqual([
+      { backend: 'claude', named: {}, from: { at: 'butler' } },
+      { backend: 'claude', named: {}, from: { at: 'workspace', workspace: WS } },
+      { backend: 'codex', named: {}, from: { at: 'koloft' } }
+    ])
+  })
+
+  it('a helper handed over from ⌘P or Discord whose model no account can run starts nothing, and the hand-over is told why', async () => {
+    const why = 'No Codex account has GPT-6-Nova (set in: Koloft settings)'
+    const h = harness(
+      live,
+      { 'cond-id': 'Alfred' },
+      [],
+      conducting({
+        pickFor: async () => ({ ok: false, why })
+      })
+    )
+    const started = await h.startHelper(live[0], {
+      prompt: 'Sort the inbox.',
+      ownerWords: 'sort it',
+      backend: 'codex'
+    })
+    expect(started).toEqual({ ok: false, error: why })
+    expect(h.launched).toEqual([])
+  })
+
   it('a helper the butler starts in its own folder, by koloft session new or from ⌘P, is told the butler’s goals, a blank line, then the handover, in its first prompt or, for Codex, in its role, and its folder is trusted; a helper there that starts another is told none and trusts nothing', async () => {
     const helper = session('helper', 'claude', { sessionId: 'helper-id', cwd: BUTLER_FOLDER })
     const h = harness([...live, helper], { 'cond-id': 'Alfred' }, [], conducting())
@@ -3669,7 +3671,8 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res1 = await hDefault.startFromInbox({ workspace: WS, task: 'Check PR' }, 'bypass')
     expect(res1).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Codex' })
-    expect(hDefault.launched[0]).toMatchObject({
+    expect(hDefault.launched).toEqual([])
+    expect(hDefault.launchedForTheOwner[0]).toMatchObject({
       kind: 'codex',
       cwd: WS,
       permission: 'bypass',
@@ -3687,7 +3690,7 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res2 = await hFallback.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res2).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
-    expect(hFallback.launched[0].kind).toBe('claude')
+    expect(hFallback.launchedForTheOwner[0].kind).toBe('claude')
 
     const hNoAcct = harness([], {}, [], {
       noUsableAccount: ['claude', 'codex'],
@@ -3698,7 +3701,7 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res3 = await hNoAcct.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res3).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Antigravity' })
-    expect(hNoAcct.launched[0].kind).toBe('agy')
+    expect(hNoAcct.launchedForTheOwner[0].kind).toBe('agy')
 
     const hNotInstalled = harness([], {}, [], {
       notInstalled: ['codex'],
@@ -3709,7 +3712,7 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     })
     const res4 = await hNotInstalled.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')
     expect(res4).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
-    expect(hNotInstalled.launched[0].kind).toBe('claude')
+    expect(hNotInstalled.launchedForTheOwner[0].kind).toBe('claude')
   })
 
   it('validates pinned workspace, worktree under pinned workspace (local and remote), path normalization, and explicit backend availability', async () => {
@@ -3756,21 +3759,38 @@ describe('startFromInbox (exit 1 & default agent X8)', () => {
     expect(
       await h.startFromInbox({ workspace: `${WS}/`, task: 'Trailing slash' }, 'default')
     ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'Claude' })
-    expect(h.launched[0]).toMatchObject({ cwd: WS, trustFolder: true })
+    expect(h.launchedForTheOwner[0]).toMatchObject({ cwd: WS, trustFolder: true })
 
     const localWt = `${WS}/.claude/worktrees/pr-42`
     expect(
       await h.startFromInbox({ workspace: localWt, name: 'PR 42', task: 'Review' }, 'default')
     ).toEqual({ ok: true, sessionRef: 'new-tab', title: 'PR 42' })
-    expect(h.launched[1]).toMatchObject({ cwd: localWt, trustFolder: false })
+    expect(h.launchedForTheOwner[1]).toMatchObject({ cwd: localWt, trustFolder: false })
 
     const remoteWt = 'ssh://devbox/home/me/app/.claude/worktrees/pr-9/'
     expect(
       await h.startFromInbox({ workspace: remoteWt, task: 'Remote' }, 'default')
     ).toMatchObject({ ok: true, sessionRef: 'new-tab' })
-    expect(h.launched[2]).toMatchObject({
+    expect(h.launchedForTheOwner[2]).toMatchObject({
       cwd: 'ssh://devbox/home/me/app/.claude/worktrees/pr-9',
       trustFolder: false
     })
+  })
+
+  it('opens no session when the owner’s saved model for it is on no account, and answers the card with that reason', async () => {
+    const why = 'No Codex account has Sol (set in: workspace a)'
+    const h = harness([], {}, [], {
+      ownersModelSettingRefuses: why,
+      sessionMethods: {
+        defaultBackend: 'codex',
+        enabled: { claude: true, codex: true, agy: true }
+      }
+    })
+    expect(await h.startFromInbox({ workspace: WS, task: 'Check PR' }, 'default')).toEqual({
+      ok: false,
+      why
+    })
+    expect(h.launched).toEqual([])
+    expect(h.launchedForTheOwner).toEqual([])
   })
 })
