@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import type {
   AccountStatus,
   GitAccount,
@@ -167,6 +167,8 @@ export interface GitAccountServiceDeps {
   runOnMachine: MachineRun
 }
 
+type Scope = Pick<GitMachine, 'accounts' | 'picks'>
+
 interface GcmRun {
   run: GcmSignIn
   account: GcmAccount
@@ -177,7 +179,7 @@ interface GcmRun {
 export class GitAccountService {
   private keys: GitRepoKeys
   private readonly master: string
-  private scopes = new Map<string | undefined, Pick<GitMachine, 'accounts' | 'picks'>>()
+  private scopes = new Map<string | undefined, Scope>()
   private onMachine: GitMachineAccounts
   private signingFor: string | undefined
   private checkingMachine: object | null = null
@@ -262,12 +264,10 @@ export class GitAccountService {
   private reload(): string {
     this.scopes = new Map([
       [undefined, { accounts: listGitAccounts(), picks: listGitPicks() }],
-      ...Object.entries(listGitMachines()).map(
-        ([m, { accounts, picks }]): [string, Pick<GitMachine, 'accounts' | 'picks'>] => [
-          m,
-          { accounts, picks: picks.map((p) => ({ ...p, repo: formatRemoteKey(m, p.repo) })) }
-        ]
-      )
+      ...Object.entries(listGitMachines()).map(([m, { accounts, picks }]): [string, Scope] => [
+        m,
+        { accounts, picks: picks.map((p) => ({ ...p, repo: formatRemoteKey(m, p.repo) })) }
+      ])
     ])
     const texts = new Map<string, string>()
     for (const p of this.picksIn()) {
@@ -290,11 +290,6 @@ export class GitAccountService {
 
   private machineOf(repo: string | null): string | undefined {
     return repo ? parseRemoteKey(repo)?.host : undefined
-  }
-
-  private stored(repo: string): [key: string, machine: string | undefined] {
-    const at = parseRemoteKey(repo)
-    return at ? [at.path, at.host] : [repo, undefined]
   }
 
   private accountsIn(machine?: string): GitAccount[] {
@@ -511,7 +506,8 @@ export class GitAccountService {
       s.accounts.map((a) => ({
         ...a,
         usedBy: usedBy(a, machine),
-        ...(machine ? { machine } : this.offline.has(a.id) && { checkError: 'offline' as const })
+        ...(machine && { machine }),
+        ...(!machine && this.offline.has(a.id) && { checkError: 'offline' as const })
       }))
     )
   }
@@ -540,7 +536,7 @@ export class GitAccountService {
   }
 
   pickableOnMachine(wsPath: string): boolean {
-    const machine = parseRemoteKey(wsPath)?.host
+    const machine = this.machineOf(wsPath)
     return !!machine && this.accountsIn(machine).length > 0
   }
 
@@ -599,7 +595,7 @@ export class GitAccountService {
     slug: string | undefined,
     workspaces: string[]
   ): Promise<NodeJS.ProcessEnv | undefined> {
-    for (const ws of slug ? workspaces.filter((w) => !parseRemoteKey(w)) : []) {
+    for (const ws of slug ? workspaces.filter((w) => !this.machineOf(w)) : []) {
       const picked = this.pickFor(this.keys.known(ws))
       const repo = picked && (await this.d.repoOf(ws))
       if (repo && `${repo.owner}/${repo.name}` === slug) return this.envFor(picked)
@@ -860,7 +856,7 @@ export class GitAccountService {
   }
 
   private async syncMachineNow(machine: string): Promise<boolean> {
-    const picks = this.picksIn(machine).map((p) => ({ ...p, repo: this.stored(p.repo)[0] }))
+    const picks = this.picksIn(machine).map((p) => ({ ...p, repo: barePath(p.repo) }))
     const hostname = (dest: string, port?: string): Promise<string | null> =>
       this.sshHostname(dest, port, (args) => this.onMachine.clueSsh(machine, args), machine)
     const listed = await this.onMachine.remoteUrlsOfEach(
@@ -883,8 +879,8 @@ export class GitAccountService {
   async pick(wsPath: string, id: string | null): Promise<void> {
     const repo = await this.keys.resolve(wsPath)
     if (!repo) return
-    const [key, machine] = this.stored(repo)
-    setGitPick(key, id, machine)
+    const machine = this.machineOf(repo)
+    setGitPick(barePath(repo), id, machine)
     this.keys.set(wsPath, repo)
     if (machine) return void (await this.changedOn(machine))
     this.orgBlocked.delete(repo)
@@ -959,8 +955,8 @@ export class GitAccountService {
   async suggest(wsPath: string, network: boolean): Promise<GitAccountSuggestion> {
     const repo = await this.keys.resolve(wsPath)
     if (!repo) return { kind: 'off' }
-    const [key, machine] = this.stored(repo)
-    const dismissed = suggestionDismissed(key, machine)
+    const machine = this.machineOf(repo)
+    const dismissed = suggestionDismissed(barePath(repo), machine)
     const cached = this.found.get(wsPath)
     const ask = network && !dismissed
     const dir = parseRemoteKey(wsPath)
@@ -976,11 +972,11 @@ export class GitAccountService {
 
   async dismiss(wsPath: string): Promise<void> {
     const repo = await this.keys.resolve(wsPath)
-    if (repo) dismissSuggestion(...this.stored(repo))
+    if (repo) dismissSuggestion(barePath(repo), this.machineOf(repo))
   }
 
   async autoPickNewWorkspace(wsPath: string): Promise<void> {
-    const machine = parseRemoteKey(wsPath)?.host
+    const machine = this.machineOf(wsPath)
     if (this.accountsIn(machine).length === 0) return
     const repo = await this.keys.resolve(wsPath)
     if (!repo || this.pickFor(repo)) return
