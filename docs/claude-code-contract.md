@@ -2686,7 +2686,7 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   entry built as `{id, schedule: <cron expression>, recurring (false for a one-shot
   wakeup whose cron encodes its single fire time), prompt}`, the prompt capped at 1000
   characters with a `… [+N chars]` marker. No duration or next-fire time is in it. A
-  recurring `CronCreate` was not run live.
+  recurring `CronCreate` was run live on 2.1.346 (the `/clear` entry below).
 - **A subagent's own background shell is in its `SubagentStop` list, not in the main
   session's `Stop` list.** Measured 2026-10-08 on CC 2.1.294 (`claude -p`, temp HOME,
   both hooks saving their input): a subagent that started `sleep 120` with
@@ -3132,6 +3132,31 @@ inferred, not checked.
   the tab is already bound to the new id. 2.1.318's early PostToolUseFailure came while
   the tab was still bound to the old id, so Koloft dropped that one `shell-after`
   report.
+- **`/clear` carries the session's crons and wakeups into the new conversation, and
+  they fire there, under the NEW session id.** Measured 2026-12-14 on CC 2.1.346 and
+  2.1.293 (the oldest Koloft supports), darwin-arm64: interactive TUI in a Python pty,
+  scratch `HOME` and `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a fake key, a local fake
+  Messages API that answered the first prompt with one scheduling tool call and the
+  scheduled prompt with one `Bash` call, hooks on every event saving their input. Then
+  `/clear`, and a wait. Four runs: `ScheduleWakeup` (`delaySeconds: 60`) on each build,
+  a one-shot `CronCreate` and a recurring `CronCreate` (`*/1 * * * *`) on 2.1.346. In
+  each, the `Stop` before `/clear` listed the job in `session_crons`, and after
+  `SessionEnd reason=clear` and the `clear` SessionStart the job still fired:
+  `UserPromptSubmit` with the scheduled prompt, then `PreToolUse`, `PostToolUse` and
+  `Stop`, every one with the new id and none with the old. The recurring one fired
+  again a minute later, still with the new id, and the new id's `Stop` listed it under
+  its old cron id. The turn ran in the conversation on screen, right under `/clear` (2.1.346 shows
+  `∷ Claude resuming /loop wakeup (…)` for a wakeup), the model got the `/clear`
+  record and the scheduled prompt as its messages, and the new id's transcript opens
+  with an `attachment` of type `session_cron_carry` holding the job (the string is
+  also in the darwin-arm64 2.1.293 and 2.1.340 binaries and the linux-arm64 2.1.346
+  one). So after `/clear` no scheduled turn runs for the conversation the tab left, and
+  a hook a carried job fires hands the tab's note to the conversation on screen. The
+  scheduled prompt reaches `UserPromptSubmit` as a plain `prompt`, with no field that
+  tells it from typed text (CC§27). Not probed: `/new`, an in-TUI `/resume` switch, a
+  durable cron, and a live run of the Linux build (remote tabs), inferred, not checked,
+  to behave the same from the string alone. A `/fork` or background copy (§5) is a
+  different case this does not cover.
 - **On 2.1.351 a line typed while a command with a long `sleep` runs moves the command to
   the background; other commands still make the line wait.** 2026-12-17, darwin-arm64,
   the TUI in a python pty, bypass mode, a throwaway `HOME`, a stand-in Messages API whose
@@ -3163,9 +3188,11 @@ Stop records in Koloft's run-state logs cross-checked
 against their transcripts, `lsof`/`ps` on live sessions, and a headless probe
 (`printf <prompt> | claude -p --settings <stop-hook settings> --allowedTools Bash`;
 the prompt must ride stdin or `--allowedTools` swallows it). Koloft dependents: the
-`bgl` list in `src/plugins/sessions/main/hooks.ts`'s injected script, `src/agents/claude/main/taskProcs.ts`,
-`judgeReported` and the server test (`IDLE_SERVER_CPU_MS_PER_MINUTE`,
-`SERVER_QUIET_WINDOW_MS`) in `src/agents/claude/main/sessionTracker.ts`.
+`bgl` list and the `session_crons` read in `src/agents/claude/main/claudeHooks.ts`'s
+`HOOK_SCRIPT`, `src/agents/claude/main/taskProcs.ts`, and in
+`src/agents/claude/main/sessionTracker.ts` `judgeReported`, the server test
+(`IDLE_SERVER_CPU_MS_PER_MINUTE`, `SERVER_QUIET_WINDOW_MS`), `setSessionCrons` and the
+`wakeups` a `clear` SessionStart keeps.
 
 ## §9 Launch flags for a run nobody is watching
 
