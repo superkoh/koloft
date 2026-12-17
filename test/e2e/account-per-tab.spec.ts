@@ -35,7 +35,6 @@ import {
   openMenu,
   openSessionTerminal,
   panelTerm,
-  picksFor,
   runIn,
   sendShortcut,
   switchToRow,
@@ -368,11 +367,7 @@ test.describe('which account each kind of tab starts on, with which environment 
         page,
         () => titleCalls(env),
         () =>
-          runIn(
-            page,
-            centerTerm(page),
-            `/koloft session new ${picksFor('claude')} --backend claude -- Tidy up the notes`
-          )
+          runIn(page, centerTerm(page), '/koloft session new --backend claude -- Tidy up the notes')
       )
       t.cell('Assist’s one-shot claude -p (the title of a new session)', [
         '  its account environment:',
