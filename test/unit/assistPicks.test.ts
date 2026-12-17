@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  assistBackendsFor,
-  assistEfforts,
-  assistLaunchOn,
-  assistRunsOn,
-  withAssistPick
+  butlerBackend,
+  butlerBackends,
+  butlerPickOn,
+  withButlerPick
 } from '../../src/shared/assistPicks'
-import { CRON_EFFORTS, type AssistSetting } from '../../src/shared/types'
+import type { AssistSetting, SessionMethods } from '../../src/shared/types'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { meta } from './helpers/accounts'
 
@@ -18,19 +17,24 @@ const withAccounts = (assist: AssistSetting, ...accounts: ReturnType<typeof meta
   accounts
 })
 
-describe('which tool Assist runs on when the owner never chose one', () => {
-  it('is the tool of the account added first that can still be used, and the default method only when no account can', () => {
+const off = (backend: keyof SessionMethods['enabled']): SessionMethods => ({
+  defaultBackend: 'codex',
+  enabled: { ...METHODS.enabled, [backend]: false }
+})
+
+describe('which agent the butler runs on when the owner never picked one', () => {
+  it('is the agent of the account added first that can still be used, and the default agent only when no account can', () => {
     const codexFirst = [
       meta({ name: 'late', kind: 'oauth', addedAt: 30 }),
       meta({ name: 'early', kind: 'codex-home', addedAt: 10 }),
       meta({ name: 'gone', kind: 'agy-home', addedAt: 1, status: 'expired' }),
       meta({ name: 'off', kind: 'oauth', addedAt: 2, enabled: false })
     ]
-    expect(assistRunsOn(withAccounts({}, ...codexFirst))).toBe('codex')
-    expect(assistRunsOn(withAccounts({}))).toBe(METHODS.defaultBackend)
+    expect(butlerBackend(withAccounts({}, ...codexFirst))).toBe('codex')
+    expect(butlerBackend(withAccounts({}))).toBe(METHODS.defaultBackend)
   })
 
-  it('skips a tool switched off in Settings ▸ Sessions, and takes records with no date in the order they were added', () => {
+  it('skips an agent switched off in Settings ▸ Sessions, and takes records with no date in the order they were added', () => {
     const s = {
       assist: {},
       sessionMethods: { ...METHODS, enabled: { ...METHODS.enabled, agy: false } },
@@ -40,97 +44,40 @@ describe('which tool Assist runs on when the owner never chose one', () => {
         meta({ name: 'z', kind: 'oauth', addedAt: 0 })
       ]
     }
-    expect(assistRunsOn(s)).toBe('codex')
+    expect(butlerBackend(s)).toBe('codex')
   })
+})
 
-  it('is the owner’s choice once there is one, and a job with its own tool tries that first, then that choice, then the rest by account age', () => {
+describe('the agent the owner picked for the butler', () => {
+  it('is the one it runs on, whatever agent has the oldest account, and is tried first, then the rest by account age', () => {
     const s = withAccounts(
-      { backend: 'claude', rows: { route: { backend: 'agy' } } },
+      { butler: { backend: 'agy' } },
       meta({ kind: 'codex-home', addedAt: 1 }),
       meta({ kind: 'oauth', addedAt: 2 })
     )
-    expect(assistRunsOn(s)).toBe('claude')
-    expect(assistBackendsFor('route', s)).toEqual(['agy', 'claude', 'codex'])
-    expect(assistBackendsFor('title', s)).toEqual(['claude', 'codex', 'agy'])
+    expect(butlerBackend(s)).toBe('agy')
+    expect(butlerBackends(s)).toEqual(['agy', 'codex', 'claude'])
+  })
+
+  it('while it is turned off in Settings ▸ Sessions, gives way to the default agent, and is the butler’s again once it is back on', () => {
+    const assist: AssistSetting = { butler: { backend: 'claude', model: 'opus' } }
+    expect(butlerBackend({ assist, sessionMethods: off('claude'), accounts: [] })).toBe('codex')
+    expect(butlerBackend({ assist, sessionMethods: METHODS, accounts: [] })).toBe('claude')
   })
 })
 
-describe('the model and thinking a job runs with', () => {
-  const on = (assist: AssistSetting) => withAccounts(assist)
-
-  it('come from Koloft’s table for that job and tool while the job has no pick', () => {
-    expect(assistLaunchOn('route', 'codex', on({ backend: 'codex' }))).toEqual({
-      model: 'gpt-6.1-sol',
-      effort: 'low',
-      modelFromTheTable: true,
-      effortFromTheTable: true
-    })
-    expect(assistLaunchOn('title', 'claude', on({}))).toMatchObject({ model: 'haiku' })
-    expect(assistLaunchOn('butler', 'claude', on({}))).toEqual({
-      modelFromTheTable: true,
-      effortFromTheTable: true
-    })
+describe('the butler’s own model and thinking', () => {
+  it('apply only on the agent the pick names, so a butler moved to the default agent starts on that agent’s defaults', () => {
+    const assist: AssistSetting = { butler: { backend: 'claude', model: 'opus', effort: 'high' } }
+    expect(butlerPickOn('claude', { assist })).toEqual(assist.butler)
+    expect(butlerPickOn('codex', { assist })).toBeUndefined()
+    expect(butlerPickOn('claude', { assist: {} })).toBeUndefined()
   })
 
-  it('take the job’s own model and thinking each on its own, and only on the tool the pick names, even after Assist moves to another tool', () => {
-    const rows = {
-      title: { backend: 'claude' as const, model: 'opus' },
-      route: { backend: 'claude' as const, effort: 'high' as const }
-    }
-    for (const backend of ['claude', 'codex'] as const) {
-      const s = on({ backend, rows })
-      expect(assistLaunchOn('title', 'claude', s)).toEqual({
-        model: 'opus',
-        modelFromTheTable: false,
-        effortFromTheTable: true
-      })
-      expect(assistLaunchOn('route', 'claude', s)).toEqual({
-        model: 'sonnet',
-        effort: 'high',
-        modelFromTheTable: true,
-        effortFromTheTable: false
-      })
-      expect(assistLaunchOn('route', 'codex', s)).toMatchObject({
-        model: 'gpt-6.1-sol',
-        effort: 'low',
-        modelFromTheTable: true
-      })
-      expect(assistBackendsFor('title', s)[0]).toBe('claude')
-    }
-  })
-
-  // AGY§21
-  it('drop a thinking level the model does not take', () => {
-    const s = on({ rows: { title: { backend: 'agy', model: 'gemini-3.1-pro', effort: 'medium' } } })
-    expect(assistLaunchOn('title', 'agy', s)).toEqual({
-      model: 'gemini-3.1-pro',
-      modelFromTheTable: false,
-      effortFromTheTable: false
+  it('are saved as the butler’s pick, and a pick emptied back to Default leaves no record', () => {
+    expect(withButlerPick({ backend: 'codex', model: 'gpt-6.1-sol', effort: 'max' })).toEqual({
+      butler: { backend: 'codex', model: 'gpt-6.1-sol', effort: 'max' }
     })
-  })
-
-  it('keep the thinking level picked for an Antigravity model named by its short name, which the account lists with that level', () => {
-    const s = on({ rows: { title: { backend: 'agy', model: 'neon', effort: 'medium' } } })
-    expect(assistLaunchOn('title', 'agy', s)).toMatchObject({ model: 'neon', effort: 'medium' })
-  })
-
-  it('offer a small job every level the model takes but Max, and the butler all of them', () => {
-    expect(assistEfforts('title', CRON_EFFORTS)).toEqual(['low', 'medium', 'high', 'xhigh'])
-    expect(assistEfforts('butler', CRON_EFFORTS)).toEqual(CRON_EFFORTS)
-    expect(assistEfforts('title', ['low', 'high'])).toEqual(['low', 'high'])
-  })
-})
-
-describe('saving a job’s pick', () => {
-  it('keeps the other jobs’ picks, and a pick emptied back to Default leaves no record', () => {
-    const picked = withAssistPick({ backend: 'codex' }, 'title', {
-      model: 'opus',
-      backend: 'claude'
-    })
-    expect(picked).toEqual({
-      backend: 'codex',
-      rows: { title: { model: 'opus', backend: 'claude' } }
-    })
-    expect(withAssistPick(picked, 'title', undefined)).toEqual({ backend: 'codex' })
+    expect(withButlerPick(undefined)).toEqual({})
   })
 })

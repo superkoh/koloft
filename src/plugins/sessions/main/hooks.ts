@@ -3,7 +3,13 @@ import fs from 'fs'
 import path from 'path'
 import type { SentNote } from '@core/agent/sessionBackends'
 import { openingsKoloftMustHaveSent } from '@core/hookMoments'
-import { sentIdsFile, sentWordsFile, sentWordsLine } from '../../../main/hookFiles'
+import {
+  SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
+  sentIdsFile,
+  sentWordsFile,
+  sentWordsLine
+} from '../../../main/hookFiles'
 
 export interface HookDirs {
   hookDir: string
@@ -67,8 +73,16 @@ export function opensAsOnlyKoloftSends(text: string): boolean {
 }
 
 export function noteSent(regDir: string, tabId: string, note: SentNote): void {
-  if ('id' in note) fs.appendFileSync(sentIdsFile(regDir, tabId), `${note.id}\n`)
-  else fs.appendFileSync(sentWordsFile(regDir, tabId), sentWordsLine(note.words))
+  const [file, line] =
+    'id' in note
+      ? [sentIdsFile(regDir, tabId), `${note.id}\n`]
+      : [sentWordsFile(regDir, tabId), sentWordsLine(note.words)]
+  fs.appendFileSync(file, line)
+  const lines = fs.readFileSync(file, 'utf8').split('\n').slice(0, -1)
+  if (lines.length <= SENT_NOTES_TRIMMED_ONCE_PAST) return
+  const kept = lines.slice(-SENT_NOTES_KEPT_PER_TAB)
+  fs.writeFileSync(`${file}.new`, kept.map((l) => `${l}\n`).join(''))
+  fs.renameSync(`${file}.new`, file)
 }
 
 export function forgetAssistMarkers(regDir: string, tabId: string): void {
