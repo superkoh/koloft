@@ -13,7 +13,7 @@ useAskTable()
 
 describe(REFUSALS_NO_SITUATION_SHOWS, () => {
   it(
-    'a Discord or Inbox card of an ask that is gone cannot answer the same ask asked again',
+    'a Discord card of an ask that is gone cannot answer the same ask asked again',
     pinAnOldCardAfterTheSameAskAgain,
     A_REFUSALS_TAKE_UP_TO_MS
   )

@@ -285,6 +285,41 @@ describe('session backend boundary', () => {
     expect(create.mock.calls.map(([o]) => o.quietTurnEnds)).toEqual([true, false, true, true])
   })
 
+  it('while the owner has turned off sessions asking what’s next, a session of any agent the owner starts or resumes is not told to end its turns asking, and once it is back on the next one is', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const started = { ok: true as const, id: 'tab', cwd: '/repo' }
+    const create = vi.fn(async (_: CreateTabOptions) => started)
+    const resume = vi.fn(async (_: SessionResumeRequest) => started)
+    for (const backend of SESSION_BACKENDS)
+      registry.register({ ...stubBackend(backend), create, resume })
+    let ownerWants = false
+    registry.ownerWantsWhatIsNextAsked = () => ownerWants
+    const startsAndResumesEach = async (): Promise<void> => {
+      for (const backend of SESSION_BACKENDS) {
+        const owners = sessionKey({ backendId: backend, sourceId: 'local', nativeSessionId: 'o' })
+        await registry.create({ kind: backend, cwd: '/repo' })
+        await registry.create({ kind: backend, cwd: '/repo', resumeSessionId: owners })
+        await registry.resume({ sessionId: owners, cwd: '/repo' })
+      }
+    }
+    const told = (quiet: boolean) => ({
+      create: Array(2 * SESSION_BACKENDS.length).fill(quiet),
+      resume: Array(SESSION_BACKENDS.length).fill(quiet)
+    })
+    const quietTurnEndsHandedOver = () => ({
+      create: create.mock.calls.map(([o]) => o.quietTurnEnds),
+      resume: resume.mock.calls.map(([r]) => r.quietTurnEnds)
+    })
+    await startsAndResumesEach()
+    expect(quietTurnEndsHandedOver()).toEqual(told(true))
+
+    create.mockClear()
+    resume.mockClear()
+    ownerWants = true
+    await startsAndResumesEach()
+    expect(quietTurnEndsHandedOver()).toEqual(told(false))
+  })
+
   it('asks whether a panel is open only of the agent that lists a session in that tab, with the screen it was handed, and cannot say for a tab whose session is not listed yet', async () => {
     const registry = new SessionBackends(lifecycle())
     const asked: string[] = []
@@ -593,6 +628,28 @@ describe("the owner's words an agent's hooks quote", () => {
     })
     expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[0], 't1')).toEqual({ words: 'said in t1' })
     expect(registry.ownerWordsItQuotes(SESSION_BACKENDS[1], 't1')).toBeNull()
+  })
+})
+
+describe('ending a session on its machine with no tab', () => {
+  it("answers what the session's own agent answers about whether it told the owner why, and an agent whose sessions could not load told nobody", async () => {
+    const registry = new SessionBackends(lifecycle())
+    const ends: [string, string][] = []
+    registry.register({
+      ...stubBackend(SESSION_BACKENDS[0]),
+      endOnTheMachine: async (host, key) => {
+        ends.push([host, key])
+        return true
+      }
+    })
+    const keyOf = (backendId: BackendId): string =>
+      sessionKey({ backendId, sourceId: 'local', nativeSessionId: 'running-there' })
+
+    await expect(registry.endOnTheMachine('devbox', keyOf(SESSION_BACKENDS[0]))).resolves.toBe(true)
+    expect(ends).toEqual([['devbox', keyOf(SESSION_BACKENDS[0])]])
+    await expect(registry.endOnTheMachine('devbox', keyOf(SESSION_BACKENDS[1]))).resolves.toBe(
+      false
+    )
   })
 })
 

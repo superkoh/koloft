@@ -12,6 +12,7 @@ import { butlerLetsGoOfEndedTabs } from '../../src/plugins/butler/main/sessionHo
 import { followEachRun } from '../../src/plugins/scheduled-tasks/main/sessionHooks'
 import {
   closeRoomsOfEndedTabs,
+  whoNeedsTheAwayOwnerGetsARoom,
   type EndedTabParts
 } from '../../src/plugins/discord/main/sessionHooks'
 import { forgetSecretAsksOfEndedTabs } from '../../src/plugins/passwords/main/sessionHooks'
@@ -33,10 +34,11 @@ function wired(over: Partial<EndedTabParts> = {}): { moments: Moments; calls: st
     asks: () => ({ forget: say('asks.forget') }),
     instructionAsks: () => ({ forget: say('instructionAsks.forget') })
   })
-  butlerLetsGoOfEndedTabs(moments, {
-    butler: () => ({ onPtyExit: say('butler.onPtyExit') }),
-    digest: () => ({ forget: say('digest.forget') })
-  })
+  butlerLetsGoOfEndedTabs(moments, () => ({ onPtyExit: say('butler.onPtyExit') }))
+  whoNeedsTheAwayOwnerGetsARoom(moments, () => ({
+    marked: () => {},
+    tabExited: say('awayRooms.tabExited')
+  }))
   followEachRun(
     moments,
     () => ({
@@ -72,7 +74,7 @@ const exitOf = (over: Partial<TabEnded> = {}): TabEnded => ({
 })
 
 describe('what each plugin lets go of when a tab ends', () => {
-  it('an exit makes the nudger, what the session was asking, its ask to change the instructions, the butler digest, each Discord part and a password ask forget the tab, and a closed tab closes its room only after its password ask cards have ended', () => {
+  it('an exit makes the nudger, what the session was asking, its ask to change the instructions, each Discord part and a password ask forget the tab, what tells an away owner hears of it before its room lets go, and a closed tab closes its room only after its password ask cards have ended', () => {
     const { moments, calls } = wired()
     void moments.announce(TAB_EXITED, exitOf())
     expect(calls).toEqual([
@@ -82,7 +84,7 @@ describe('what each plugin lets go of when a tab ends', () => {
       'replies.tabClosed t1',
       'asks.forget t1',
       'instructionAsks.forget t1',
-      'digest.forget t1',
+      'awayRooms.tabExited t1',
       'typing.forget t1',
       'relay.forget t1',
       'buttons.forget t1',

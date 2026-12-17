@@ -8,7 +8,7 @@ import type { BackendId } from '../../src/shared/types'
 import { centerTerm, runIn, startSessionIn, switchToRow, waitBooted, wsRows } from './helpers/p1'
 import { BROWSER, cdpEndpointOf, connectCdp, guestByUrl, guestContents } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer, type FixtureServer } from './helpers/fixtureServer'
-import { wbFrozenTabs, wbTabByTitle } from './helpers/workbench'
+import { showCategory, wbFrozenTabs, wbTabByTitle } from './helpers/workbench'
 import { REMOTE_WS_NAME, killFakeRemote, launchWithRemote, machineHome } from './helpers/remote'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 
@@ -160,6 +160,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
       agent = await connectCdp(page, await cdpEndpointOf(env))
       const driven = await agent.contexts()[0].newPage()
       await driven.goto(pageNamed('driven'))
+      await showCategory(page, 'web')
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
 
       await startSessionIn(page, 'ws-a')

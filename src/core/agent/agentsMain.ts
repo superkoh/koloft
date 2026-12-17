@@ -2,6 +2,7 @@
 import type {
   AccountAddResult,
   McpServer,
+  ModelOnAccounts,
   SignInNews,
   SignInProgress,
   SignInStart
@@ -16,7 +17,6 @@ import {
   type AccountKindId,
   type AgentId
 } from './registry'
-import type { ModelPick } from './manifest'
 import type { AgentUsage } from './usage'
 import type { AgentSearch } from './search'
 
@@ -24,6 +24,7 @@ export interface OneShotTarget {
   binary: string
   env: NodeJS.ProcessEnv
   args?: string[]
+  model: string | undefined
   done(): void
 }
 
@@ -31,14 +32,13 @@ export interface AgentOneShot {
   argv(job: AssistJob, launch: ModelAndEffort): string[]
   stdin(job: AssistJob): string
   answerFrom(stdout: string): string | null
-  saysItHasNoSuchModel: RegExp
   stdoutSaysItsModelIsAtCapacity: RegExp
 }
 
 export interface AgentCatalog {
   moreSkillFoldersEveryAccountReadsOnThisMac(): readonly string[]
   mcpServersOn(folders: readonly string[]): Promise<McpServer[]>
-  listedModels(): Promise<ListedModel[] | undefined>
+  listedModelsOf(account: string): Promise<ListedModel[] | undefined>
   oneShot: AgentOneShot
 }
 
@@ -104,14 +104,16 @@ export interface AgentAccounts {
   cancelSignIn(kind: AccountKindId, name: string): void
   act(kind: AccountKindId, name: string, action: string): Promise<string>
   takeWhyAStartFoundNoAccount(tabId: string): string | undefined
-  standInForTheStrongestModel(): ModelPick | null
 }
 
 type SignInListener = (news: SignInNews, heldFailureChanged: boolean) => void
 
 export interface AgentMain {
   id: AgentId
-  oneShotTarget(model: string | undefined): Promise<OneShotTarget | null>
+  oneShotTarget(
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null>
   catalog: AgentCatalog
   tools: AgentTools
   machinePackage: AgentMachinePackage
@@ -173,16 +175,20 @@ export class AgentsMain {
     return why
   }
 
-  async oneShotTarget(id: AgentId, model: string | undefined): Promise<OneShotTarget | null> {
-    return (await this.built.get(id)?.oneShotTarget(model)) ?? null
+  async oneShotTarget(
+    id: AgentId,
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null> {
+    return (await this.built.get(id)?.oneShotTarget(model, onAccounts)) ?? null
   }
 
   oneShot(id: AgentId): AgentOneShot | undefined {
     return this.built.get(id)?.catalog.oneShot
   }
 
-  async listedModels(id: AgentId): Promise<ListedModel[] | undefined> {
-    return this.built.get(id)?.catalog.listedModels()
+  async listedModelsOf(id: AgentId, account: string): Promise<ListedModel[] | undefined> {
+    return this.built.get(id)?.catalog.listedModelsOf(account)
   }
 
   moreSkillFoldersEveryAccountReadsOnThisMac(id: AgentId): readonly string[] {
@@ -234,10 +240,6 @@ export class AgentsMain {
   async pickForThisStart(id: AgentId | undefined, ask: StartAsk): Promise<object> {
     const agent = id && this.built.get(id)
     return agent ? agent.accounts.pickForThisStart(ask) : {}
-  }
-
-  standInForTheStrongestModel(id: AgentId): ModelPick | null {
-    return this.built.get(id)?.accounts.standInForTheStrongestModel() ?? null
   }
 
   async probeAllAccounts(): Promise<void> {

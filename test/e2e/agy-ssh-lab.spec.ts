@@ -771,7 +771,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§8
-  test('E-SSH-A14: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
+  test('E-SSH-A19: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
     env
   }) => {
     await withLab(
@@ -1093,6 +1093,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           await expect
             .poll(() => commandOutputsOn(lab), { timeout: A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS })
             .toContainEqual(expect.stringContaining(`Page Title: ${title}`))
+          await page.locator(BROWSER.railWeb).click()
           await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
           const opened = commandOutputsOn(lab).find((out) => out.includes(`Page Title: ${title}`))!
           expect(/\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]).toContain(
@@ -1126,7 +1127,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§26
-  test('E-SSH-A17: on a machine whose ~/.gemini settings have permissions of their own, a command a REAL agy there was told to always allow (Persist to settings.json) in one tab runs with no ask in the next tab, and the owner’s own rule is still there (downloads agy, spends nothing)', async ({
+  test('E-SSH-A20: on a machine whose ~/.gemini settings have permissions of their own, a command a REAL agy there was told to always allow (Persist to settings.json) in one tab runs with no ask in the next tab, and the owner’s own rule is still there (downloads agy, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
