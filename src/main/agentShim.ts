@@ -193,11 +193,10 @@ export function writeAgentShim(
   backend: BackendId,
   cannotWriteTheRequest: string,
   writeSudoShims: WriteSudoShims,
-  rules?: string,
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): void {
   const guide = path.join(shimDir, 'koloft-guide.txt')
-  fs.writeFileSync(guide, agentGuide(rules) + '\n')
+  fs.writeFileSync(guide, agentGuide() + '\n')
   fs.writeFileSync(
     path.join(shimDir, 'koloft'),
     folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest, plugins),

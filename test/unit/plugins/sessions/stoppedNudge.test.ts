@@ -32,7 +32,8 @@ function world({ lastRunOwed = [] as string[] } = {}) {
       closesItselfWhenDone: false,
       replyWentElsewhere: false,
       replyWentToItsOpenStarter: false,
-      openStarter: undefined
+      openStarter: undefined,
+      ownerTurnedWhatIsNextAsksOff: false
     } as StoppedSession,
     takesWhatItIsTold: true
   }
@@ -502,6 +503,110 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     state.status.set('t1', 'waiting')
     after(QUIET)
     expect(told).toEqual([])
+  })
+})
+
+describe('StoppedNudge — the owner turned off sessions asking what’s next', () => {
+  it('a session left alone after a turn is not told to ask the owner while the switch is off, whether it was off when the session stopped or turned off while its wait ran, and is not told later either; turned back on, its next turn is told as before', () => {
+    for (const turnedOff of ['before it stopped', 'while its wait ran'] as const) {
+      const { state, told, after, stoppedQuietly } = world()
+      if (turnedOff === 'before it stopped') state.stopped.ownerTurnedWhatIsNextAsksOff = true
+      stoppedQuietly()
+      after(QUIET - 1)
+      state.stopped.ownerTurnedWhatIsNextAsksOff = true
+      after(1)
+      after(10 * QUIET)
+      expect(told).toEqual([])
+
+      state.stopped.ownerTurnedWhatIsNextAsksOff = false
+      after(10 * QUIET)
+      expect(told).toEqual([])
+
+      stoppedQuietly()
+      after(QUIET)
+      expect(told).toEqual([['t1', ASK_THE_OWNER]])
+    }
+  })
+
+  it('a session owed a nudge, from before a Koloft restart or from a tab that went away in this run, is not told once woken while the switch is off, and is no longer owed', () => {
+    const restarted = world({ lastRunOwed: ['sid-1'] })
+    restarted.state.stopped.ownerTurnedWhatIsNextAsksOff = true
+    restarted.state.sessionId.set('t2', 'sid-1')
+    restarted.state.status.set('t2', 'waiting')
+    restarted.nudge.sessionBound('t2', 'sid-1')
+    restarted.after(10 * QUIET)
+    expect(restarted.told).toEqual([])
+    expect(restarted.state.owed).toEqual([])
+
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    state.sessionId.set('t1', 'sid-1')
+    stoppedQuietly('t1')
+    state.status.delete('t1')
+    nudge.forget('t1')
+    expect(state.owed).toEqual(['sid-1'])
+    state.stopped.ownerTurnedWhatIsNextAsksOff = true
+    state.sessionId.set('t2', 'sid-1')
+    state.status.set('t2', 'waiting')
+    nudge.sessionBound('t2', 'sid-1')
+    after(10 * QUIET)
+    expect(told).toEqual([])
+    expect(state.owed).toEqual([])
+  })
+
+  it('with the switch off, a session another open session started is still told to report to that session', () => {
+    const { state, told, after, stoppedQuietly } = world()
+    state.stopped.ownerTurnedWhatIsNextAsksOff = true
+    state.stopped.openStarter = 'starter-id'
+    stoppedQuietly()
+    after(QUIET)
+    expect(told).toEqual([['t1', { report: 'to-its-starter', starterSessionId: 'starter-id' }]])
+  })
+
+  it('with the switch off, Koloft still has a session ask again the question or show again the plan the owner asked to see again', () => {
+    const { state, told, nudge } = world()
+    state.stopped.ownerTurnedWhatIsNextAsksOff = true
+    nudge.askAgain('t1', { kind: 'questions', question: 'Ship it?\n- Yes\n- No', itsOwn: true })
+    nudge.askAgain('t1', { kind: 'plan', plan: '1. Migrate DB' })
+    expect(told).toEqual([
+      ['t1', { ask: 'again', question: 'Ship it?\n- Yes\n- No' }],
+      ['t1', { ask: 'show-plan-again', plan: '1. Migrate DB' }]
+    ])
+  })
+
+  it('with the switch off, a scheduled run held open is still told to ask the owner about what keeps it from closing, and again once the reason changes', () => {
+    const { state, told, nudge, after, stoppedQuietly, askedAQuestion } = world()
+    state.stopped.ownerTurnedWhatIsNextAsksOff = true
+    state.stopped.notClosedBecause = 'Changes not committed'
+    stoppedQuietly()
+    after(QUIET)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+
+    state.stopped.notClosedBecause = 'Commits on no other branch and no remote branch'
+    nudge.turnStarted('t1')
+    askedAQuestion()
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET)
+    expect(told).toEqual([
+      ['t1', { ask: 'about-not-closing', why: 'Changes not committed' }],
+      ['t1', { ask: 'about-not-closing', why: 'Commits on no other branch and no remote branch' }]
+    ])
+  })
+
+  it('with the switch off, a scheduled run held open that was told why it cannot close, and later stops again for the same reason, is not told to ask the owner what comes next', () => {
+    const { state, told, nudge, after, stoppedQuietly, askedAQuestion } = world()
+    state.stopped.ownerTurnedWhatIsNextAsksOff = true
+    state.stopped.notClosedBecause = 'Changes not committed'
+    stoppedQuietly()
+    after(QUIET)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
+
+    nudge.turnStarted('t1')
+    askedAQuestion()
+    nudge.didSomething('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(10 * QUIET)
+    expect(told).toEqual([['t1', { ask: 'about-not-closing', why: 'Changes not committed' }]])
   })
 })
 
