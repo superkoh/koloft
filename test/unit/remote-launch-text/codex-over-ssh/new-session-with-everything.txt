@@ -105,6 +105,215 @@ done
 exit 0
 
 === run over ssh, in this order ===
+sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
+set -- '999.0.0'
+export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -z "$LC_ALL$LC_CTYPE" ]; then
+  case "$(locale charmap 2>/dev/null)" in
+  ANSI_X3.4-1968|US-ASCII)
+    koloft_u=$(locale -a 2>/dev/null | awk '{ l = tolower($0) }
+      l ~ /^c\.utf-?8$/ && c == "" { c = $0 }
+      l ~ /^en_us\.utf-?8$/ && e == "" { e = $0 }
+      l ~ /\.utf-?8$/ && u == "" { u = $0 }
+      END { print (c != "" ? c : (e != "" ? e : u)) }')
+    if [ -n "$koloft_u" ]; then
+      case "${LANG:-C}" in
+      C|POSIX) LC_CTYPE=$koloft_u; export LC_CTYPE ;;
+      *) LANG=$koloft_u; export LANG ;;
+      esac
+    fi
+    unset koloft_u ;;
+  esac
+fi
+koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
+[ -f "$HOME/.codex/config.toml" ] || exit 0
+export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -z "$LC_ALL$LC_CTYPE" ]; then
+  case "$(locale charmap 2>/dev/null)" in
+  ANSI_X3.4-1968|US-ASCII)
+    koloft_u=$(locale -a 2>/dev/null | awk '{ l = tolower($0) }
+      l ~ /^c\.utf-?8$/ && c == "" { c = $0 }
+      l ~ /^en_us\.utf-?8$/ && e == "" { e = $0 }
+      l ~ /\.utf-?8$/ && u == "" { u = $0 }
+      END { print (c != "" ? c : (e != "" ? e : u)) }')
+    if [ -n "$koloft_u" ]; then
+      case "${LANG:-C}" in
+      C|POSIX) LC_CTYPE=$koloft_u; export LC_CTYPE ;;
+      *) LANG=$koloft_u; export LANG ;;
+      esac
+    fi
+    unset koloft_u ;;
+  esac
+fi
+koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
+PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
+command -v codex >/dev/null 2>&1 && exit 0
+#!/bin/sh
+export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -z "$LC_ALL$LC_CTYPE" ]; then
+  case "$(locale charmap 2>/dev/null)" in
+  ANSI_X3.4-1968|US-ASCII)
+    koloft_u=$(locale -a 2>/dev/null | awk '{ l = tolower($0) }
+      l ~ /^c\.utf-?8$/ && c == "" { c = $0 }
+      l ~ /^en_us\.utf-?8$/ && e == "" { e = $0 }
+      l ~ /\.utf-?8$/ && u == "" { u = $0 }
+      END { print (c != "" ? c : (e != "" ? e : u)) }')
+    if [ -n "$koloft_u" ]; then
+      case "${LANG:-C}" in
+      C|POSIX) LC_CTYPE=$koloft_u; export LC_CTYPE ;;
+      *) LANG=$koloft_u; export LANG ;;
+      esac
+    fi
+    unset koloft_u ;;
+  esac
+fi
+koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
+PATH="$HOME/.koloft/codex-cli/bin:$PATH"; export PATH
+want="$1"
+say() { printf '[Koloft] %s\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+fetch() { if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -qO "$2" "$1"; fi; }
+fetch_checked() {
+  fetch "$1/$2" "$4/$2" || return 1
+  fetch "$1/$3" "$4/sums.txt" || return 1
+  grep " $2$" "$4/sums.txt" > "$4/sum.txt" || return 1
+  ( cd "$4" && if have sha256sum; then sha256sum -c sum.txt; else shasum -a 256 -c sum.txt; fi ) >/dev/null 2>&1 \
+    || { say "the $5 download failed its checksum"; return 1; }
+}
+
+pm=""
+for c in apt-get dnf yum apk brew; do
+  if have "$c"; then pm="$c"; break; fi
+done
+
+apt_updated=0
+apt_update() {
+  [ "$pm" = apt-get ] && [ "$apt_updated" = 0 ] || return 0
+  apt_updated=1
+  eval "$1 apt-get update"
+}
+install_pkg() {
+  if [ -z "$pm" ]; then say "no package manager found; please install $1 yourself"; return 1; fi
+  case "$pm" in
+    brew) cmd="brew install $1" ;;
+    apt-get) cmd="apt-get install -y $1" ;;
+    dnf|yum) cmd="$pm install -y $1" ;;
+    apk) cmd="apk add $1" ;;
+  esac
+  if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then
+    say "installing $1 ($pm)"
+    apt_update ""
+    DEBIAN_FRONTEND=noninteractive $cmd
+    return $?
+  fi
+  if sudo -n true >/dev/null 2>&1; then
+    say "installing $1 (sudo $pm)"
+    apt_update "sudo -n"
+    sudo -n env DEBIAN_FRONTEND=noninteractive $cmd
+    return $?
+  fi
+  say "installing $1 needs this machine's sudo password — type it below (sudo allows three tries)"
+  sudo_p="sudo -p '[Koloft] sudo password for %u: '"
+  apt_update "$sudo_p"
+  if eval "$sudo_p env DEBIAN_FRONTEND=noninteractive $cmd"; then return 0; fi
+  say "$1 is missing and installing it needs your password. Run this on the machine, then start the session again:"
+  printf '  sudo %s\n' "$cmd"
+  return 1
+}
+have bash || install_pkg bash || exit 4
+ca_ok() {
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do [ -s "$f" ] && return 0; done
+  return 1
+}
+if ! ca_ok; then
+  install_pkg ca-certificates && ca_ok || {
+    say "this machine has no CA certificates (the ca-certificates package), so Codex cannot reach OpenAI from here — it would only say \"workspace routing discovery failed\". Install ca-certificates there, then start the session again."
+    exit 4
+  }
+fi
+if ! have bwrap && [ "$(uname -s)" = Linux ] && { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; }; then
+  install_pkg bubblewrap || :
+fi
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && ! grep -rqs /usr/bin/bwrap /etc/apparmor.d; then
+  say "this machine's AppArmor blocks the sandbox Codex runs commands in (kernel.apparmor_restrict_unprivileged_userns = 1 and no AppArmor profile for /usr/bin/bwrap), so each command Codex runs there fails with \"bwrap: loopback\". To fix it, load an AppArmor profile that allows userns for /usr/bin/bwrap on the machine (needs root), then start the session again."
+fi
+GH_VERSION=2.102.0
+gh_platform() {
+  case "$(uname -s)" in Linux) gh_os=linux; gh_ext=tar.gz ;; Darwin) gh_os=macOS; gh_ext=zip ;; *) return 1 ;; esac
+  case "$(uname -m)" in x86_64|amd64) gh_arch=amd64 ;; aarch64|arm64) gh_arch=arm64 ;; *) return 1 ;; esac
+}
+install_gh() {
+  name="gh_${GH_VERSION}_${gh_os}_${gh_arch}"
+  base="https://github.com/cli/cli/releases/download/v$GH_VERSION"
+  tmp="$HOME/.koloft/gh.tmp.$$"
+  rm -rf "$tmp" && mkdir -p "$tmp" || return 1
+  fetch_checked "$base" "$name.$gh_ext" "gh_${GH_VERSION}_checksums.txt" "$tmp" gh || return 1
+  if [ "$gh_ext" = zip ]; then unzip -q "$tmp/$name.zip" -d "$tmp" || return 1
+  else tar xzf "$tmp/$name.tar.gz" -C "$tmp" || return 1; fi
+  mkdir -p "$HOME/.local/bin" && mv "$tmp/$name/bin/gh" "$HOME/.local/bin/gh" || return 1
+  rm -rf "$tmp"
+}
+gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
+if ! have gh && [ -z "$(find "$gh_failed" -mmin -1440 2>/dev/null)" ]; then
+  have curl || have wget || { { [ "$(id -u)" = 0 ] || sudo -n true >/dev/null 2>&1; } && install_pkg curl; } || :
+  say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
+  gh_platform && install_gh || {
+    rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
+    say "gh could not be installed: sessions on this machine have no gh (Koloft tries again in a day)"
+  }
+fi
+[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
+NODE_VERSION=22.12.0
+node_ok() {
+  have node || return 1
+  v="$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
+  [ "${v:-0}" -ge 20 ] 2>/dev/null
+}
+node_platform() {
+  os="$(uname -s | tr 'A-Z' 'a-z')"
+  arch="$(uname -m)"
+  case "$arch" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) say "no node build for $arch"; return 1 ;; esac
+  case "$os" in linux|darwin) ;; *) say "no node build for $os"; return 1 ;; esac
+  if [ "$os" = linux ] && ldd --version 2>&1 | grep -qi musl; then say "musl libc: the official node build does not run here"; return 1; fi
+  ext=tar.gz
+  have xz && ext=tar.xz
+  return 0
+}
+install_node() {
+  base="$1"
+  name="$2"
+  tmp="$HOME/.koloft/node.tmp.$$"
+  rm -rf "$tmp" && mkdir -p "$tmp/x" || return 1
+  fetch_checked "$base" "$name.$ext" SHASUMS256.txt "$tmp" node || return 1
+  tar xf "$tmp/$name.$ext" -C "$tmp/x" || return 1
+  rm -rf "$HOME/.koloft/node" && mv "$tmp/x/$name" "$HOME/.koloft/node" || return 1
+  rm -rf "$tmp"
+}
+node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
+no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
+if ! node_ok && [ ! -f "$no_build_runs" ]; then
+  say "installing node $NODE_VERSION for Codex (about 30 MB, once)"
+  if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
+    rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: Codex cannot be installed on this machine"
+  elif node_runs; then
+    :
+  elif [ "$os-$arch" = linux-x64 ] \
+    && say "the official node build does not run here (its C library is too old); trying the build for older Linux" \
+    && install_node "https://unofficial-builds.nodejs.org/download/release/v$NODE_VERSION" "node-v$NODE_VERSION-linux-x64-glibc-217" \
+    && node_runs; then
+    :
+  else
+    rm -rf "$HOME/.koloft/node" "$HOME/.koloft/node.tmp.$$"; : > "$no_build_runs"
+    say "node $NODE_VERSION does not run on this machine (its C library is too old): Codex cannot be installed on this machine"
+  fi
+fi
+have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
+say "installing Codex $want on this machine (once per Codex version)"
+npm install -g --prefix "$HOME/.koloft/codex-cli" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
+[ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] || { say "Codex $want did not install; see the output above"; exit 4; }
+exit 0
+
+--- the next one ---
 sh -c 'eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
 set -- 
 export PATH="$HOME/.local/bin:$HOME/.koloft/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
