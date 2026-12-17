@@ -1927,8 +1927,8 @@ const defaultModelReadAt = new Map<BackendId, number>()
 
 async function readTheDefaultModel(backend: BackendId): Promise<void> {
   const lists = await modelsOfTheAccounts.ofEachAccount(backend, false)
-  const models = lists.find((l) => l.listed?.length)?.listed
-  if (models) tellANewDefaultModel(backend, models)
+  const models = lists[0]?.listed
+  if (models?.length) tellANewDefaultModel(backend, models)
   else defaultModelReadAt.delete(backend)
 }
 
