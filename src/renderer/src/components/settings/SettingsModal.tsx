@@ -5,6 +5,7 @@ import {
   IconAppearance,
   IconAssist,
   IconClose,
+  IconCopyLink,
   IconExtensions,
   IconInfo,
   IconNotifications,
@@ -18,6 +19,7 @@ import { clearHistory } from '../../browserHistory'
 import { useStore } from '../../store'
 import { EscScope } from './escScope'
 import { AccountsPane } from './AccountsPane'
+import { ConnectorsPane } from './ConnectorsPane'
 import { UsagePane } from './UsagePane'
 import { SessionsPane } from './SessionsPane'
 import { AppearancePane } from './AppearancePane'
@@ -82,6 +84,7 @@ const PANE_PARTS: Record<AppPaneId, PaneParts> = {
   welcome: { Icon: IconAiStart, Pane: WelcomePane },
   sessions: { Icon: IconTerminal, Pane: SessionsPane },
   accounts: { Icon: IconAccounts, Pane: AccountsPane },
+  connectors: { Icon: IconCopyLink, Pane: ConnectorsPane },
   usage: { Icon: IconUsage, Pane: UsagePane },
   appearance: { Icon: IconAppearance, Pane: AppearancePane },
   shortcuts: { Icon: IconShortcuts, Pane: ShortcutsPane },
@@ -101,6 +104,7 @@ function paneToOpen(asked: string | null): string {
 
 export function SettingsModal(): JSX.Element | null {
   const open = useStore((s) => s.settingsOpen)
+  const settingsNavSeq = useStore((s) => s.settingsNavSeq)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const loginLive = useStore((s) => {
     const phase = s.accountLogin?.progress?.phase
@@ -119,6 +123,10 @@ export function SettingsModal(): JSX.Element | null {
   useEffect(() => {
     if (!open) return
     setPane(paneToOpen(useStore.getState().settingsPane))
+  }, [open, settingsNavSeq])
+
+  useEffect(() => {
+    if (!open) return
     void window.api.accounts.probe()
   }, [open])
 

@@ -92,8 +92,7 @@ import {
   wsGroup,
   wsMenuTexts,
   wsRows,
-  type ClaudeCall,
-  picksFor
+  type ClaudeCall
 } from './helpers/p1'
 import {
   HAVE_LINUX_CLAUDE,
@@ -336,7 +335,7 @@ async function refusedSessionNewOnKtKey(
   await runIn(
     page,
     centerTerm(page),
-    `/koloft session new ${picksFor(backend)} --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+    `/koloft session new --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
   )
   await expect.poll(reply, { timeout: 60_000 }).toMatch(/koloft exit=\d+/)
   const refused = /\nkoloft: (\S[^\n]*)\n[^\n]*koloft exit=1/.exec(await reply())
@@ -1421,7 +1420,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await addMachine(page, 'kt-key', 'kuser')
         fake.say(
           DISCORD_OWNER,
-          `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
+          `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
         )
         const room = (): FakeThread | undefined =>
           fake.threads.find((t) => t.parent_id === DISCORD_CHANNEL)
@@ -1540,11 +1539,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await expect
         .poll(() => mirroredSaidFiles(env).join('\n'), { timeout: 30_000 })
         .toContain(OWNER_LAST_WORDS)
-      await runIn(
-        page,
-        centerTerm(page),
-        `/koloft session new ${picksFor('claude')} -w lab-child -- "/answer hi"`
-      )
+      await runIn(page, centerTerm(page), '/koloft session new -w lab-child -- "/answer hi"')
       await expect(centerTerm(page)).toContainText('koloft exit=0', {
         timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
       })
@@ -1584,7 +1579,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await runIn(
         page,
         centerTerm(page),
-        `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+        `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
       )
       await expect(centerTerm(page)).toContainText('koloft exit=0', { timeout: 30_000 })
       await expect(wsRows(page, 'kt-key')).toHaveCount(1, { timeout: 90_000 })

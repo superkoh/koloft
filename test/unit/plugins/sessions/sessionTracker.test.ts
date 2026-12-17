@@ -125,7 +125,20 @@ describe('SessionTracker — file extraction from tool_use', () => {
         },
         timestamp: new Date().toISOString(),
         cwd
-      }) + '\n'
+      }) +
+      '\n' +
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'b' + command.length, is_error: false, content: '' }
+          ]
+        },
+        timestamp: new Date().toISOString(),
+        cwd
+      }) +
+      '\n'
     fs.appendFileSync(file, bash('npm test > /dev/null 2>&1') + bash("printf 'hi\\n' >> hello.js"))
     const s3 = await waitFor(tracker, (x) => x.tabId === 'tabA' && (x.liveWrites ?? 0) > 1)
     expect(s3.liveWrites).toBe(2)
@@ -141,6 +154,194 @@ describe('SessionTracker — file extraction from tool_use', () => {
     expect(s4.liveWrites).toBe(3)
     expect(s4.files.find((f) => f.label === 'made.txt')?.access).toBe('wrote')
   })
+
+  // CC§2
+  const SKIPPED_AFTER_A_QUESTION =
+    '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]'
+  const TURNED_DOWN =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+  const PUT_OFF_WITH_ESC =
+    "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+  type Result = { isError: boolean; text: string; toolUseResult?: string }
+  const ran: Result = { isError: false, text: 'File created successfully' }
+  const skipped: Result = {
+    isError: true,
+    text: SKIPPED_AFTER_A_QUESTION,
+    toolUseResult: SKIPPED_AFTER_A_QUESTION
+  }
+  const turnedDown: Result = {
+    isError: true,
+    text: TURNED_DOWN,
+    toolUseResult: 'User rejected tool use'
+  }
+  const writeA = { name: 'Write', input: { file_path: 'a.ts', content: 'x\ny\n' } }
+  const outcomes = [
+    {
+      outcome: 'were skipped after an answered question',
+      fileTool: writeA,
+      fileResult: skipped,
+      bashResult: skipped,
+      fileWritten: false,
+      liveWrites: 1
+    },
+    {
+      outcome: 'were turned down by the person',
+      fileTool: writeA,
+      fileResult: turnedDown,
+      bashResult: turnedDown,
+      fileWritten: false,
+      liveWrites: 1
+    },
+    {
+      outcome: 'ran',
+      fileTool: writeA,
+      fileResult: ran,
+      bashResult: { isError: false, text: '' },
+      fileWritten: true,
+      liveWrites: 3
+    },
+    {
+      outcome: 'were put off with Esc (the file tool) and ran but failed (the touch)',
+      fileTool: writeA,
+      fileResult: { isError: true, text: PUT_OFF_WITH_ESC },
+      bashResult: { isError: true, text: 'Exit code 1\ntouch: x: Permission denied' },
+      fileWritten: false,
+      liveWrites: 2
+    },
+    {
+      outcome: 'failed on their own (an Edit whose old text is not there) and ran (the touch)',
+      fileTool: {
+        name: 'Edit',
+        input: { file_path: 'a.ts', old_string: 'gone', new_string: 'new' }
+      },
+      fileResult: {
+        isError: true,
+        text: '<tool_use_error>String to replace not found in file.\nString: gone</tool_use_error>'
+      },
+      bashResult: { isError: false, text: '' },
+      fileWritten: false,
+      liveWrites: 2
+    }
+  ]
+
+  const toolResult = (id: string, r: Result, cwd: string, timestamp: string): unknown => ({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, is_error: r.isError, content: r.text }]
+    },
+    ...(r.toolUseResult ? { toolUseResult: r.toolUseResult, toolDenialKind: 'cancelled' } : {}),
+    cwd,
+    timestamp
+  })
+
+  const questionThenWriteAndTouch = (
+    o: (typeof outcomes)[number],
+    cwd: string,
+    timestamp: string
+  ): unknown[] => [
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'q1',
+            name: 'AskUserQuestion',
+            input: {
+              questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]
+            }
+          },
+          { type: 'tool_use', id: 'w1', ...o.fileTool },
+          { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'touch x' } }
+        ]
+      },
+      cwd,
+      timestamp
+    },
+    toolResult(
+      'q1',
+      { isError: false, text: 'User has answered your questions: "Which?"="B".' },
+      cwd,
+      timestamp
+    ),
+    toolResult('w1', o.fileResult, cwd, timestamp),
+    toolResult('b1', o.bashResult, cwd, timestamp),
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'm1',
+            name: 'Write',
+            input: { file_path: 'marker.ts', content: 'm\n' }
+          }
+        ]
+      },
+      cwd,
+      timestamp
+    },
+    toolResult('m1', ran, cwd, timestamp)
+  ]
+
+  it.each(outcomes)(
+    'a file tool and a touch read live after the bind, that $outcome: the file is written only when its tool ran, and the touch counts unless it never ran',
+    async (o) => {
+      const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
+      const tab = 'tabLive-' + o.outcome
+      const tracker = newTracker()
+      tracker.track(tab, cwd)
+      const file = writeJsonl(cwd, SID, [
+        { type: 'user', message: { role: 'user', content: 'ask me, then write' }, cwd }
+      ])
+      tracker.bindSession(tab, file, SID, cwd)
+      await waitFor(tracker, (x) => x.tabId === tab)
+      const now = new Date().toISOString()
+      fs.appendFileSync(
+        file,
+        questionThenWriteAndTouch(o, cwd, now)
+          .map((l) => JSON.stringify(l))
+          .join('\n') + '\n'
+      )
+      const s = await waitFor(
+        tracker,
+        (x) =>
+          x.tabId === tab &&
+          x.files.some((f) => f.label === 'marker.ts' && f.access === 'wrote') &&
+          (x.liveWrites ?? 0) > 0
+      )
+      expect(s.files.find((f) => f.label === 'a.ts')?.access === 'wrote').toBe(o.fileWritten)
+      expect(s.liveWrites).toBe(o.liveWrites)
+    }
+  )
+
+  it.each(outcomes)(
+    'a file tool in the history on disk at bind, that $outcome, is listed as written only when it ran',
+    async (o) => {
+      const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
+      const tab = 'tabHistory-' + o.outcome
+      const tracker = newTracker()
+      tracker.track(tab, cwd)
+      const then = new Date(Date.now() - 60_000).toISOString()
+      const file = writeJsonl(cwd, SID, [
+        {
+          type: 'user',
+          message: { role: 'user', content: 'ask me, then write' },
+          cwd,
+          timestamp: then
+        },
+        ...questionThenWriteAndTouch(o, cwd, then)
+      ])
+      tracker.bindSession(tab, file, SID, cwd)
+      const s = await waitFor(
+        tracker,
+        (x) =>
+          x.tabId === tab && x.files.some((f) => f.label === 'marker.ts' && f.access === 'wrote')
+      )
+      expect(s.files.find((f) => f.label === 'a.ts')?.access === 'wrote').toBe(o.fileWritten)
+    }
+  )
 })
 
 describe('SessionTracker — title resolution priority', () => {
