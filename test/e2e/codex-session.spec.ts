@@ -68,6 +68,7 @@ import {
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  modelPicks,
   startCodex,
   toolApprovalAnswers,
   type CodexCall,
@@ -284,6 +285,24 @@ test.describe('Codex sessions through the real method chooser, process transport
         sessionId: before.sessionId
       })
       await expect(codexRows(page)).toHaveCount(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14
+  test('a Codex tab whose start stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts and binds', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const started = await startCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
     } finally {
       await quitAndClose(app)
     }
@@ -2348,13 +2367,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill(TASK)
-      await dlg.locator('.chip', { hasText: /^GPT-6-Luna$/ }).click()
+      await dlg.locator('.chip', { hasText: /^Luna$/ }).click()
       await dlg.locator('.chip', { hasText: /^High$/ }).click()
       await expect(dlg.locator('.chip', { hasText: 'Opus' })).toHaveCount(0)
+      await expect(dlg.locator('.chip', { hasText: /^(GPT-|Other…)/ })).toHaveCount(0)
       await expect(dlg.locator('.chip.on', { hasText: 'Same as my other sessions' })).toHaveCount(1)
       await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
-      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · gpt-6-luna · high`)
+      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · luna · high`)
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)

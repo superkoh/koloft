@@ -1,6 +1,7 @@
 import { identityOf } from '@shared/sessionBackend'
 import {
   PLACEHOLDER_TITLES,
+  sessionsAskingTheOwner,
   type AttentionEvent,
   type AttentionKind,
   type BackendId,
@@ -12,6 +13,11 @@ const SESSION_OF_NO_KNOWN_AGENT = 'A session'
 export interface RouteDecision {
   os: boolean
   sound: boolean
+}
+
+export interface HighCardRouteDecision {
+  os: boolean
+  discord: boolean
 }
 
 const NONE: RouteDecision = { os: false, sound: false }
@@ -31,6 +37,28 @@ function categoryEnabled(kind: AttentionKind, s: Settings): boolean {
 export function dockBadgeText(pendingCount: number, dockBadgeEnabled: boolean): string {
   if (!dockBadgeEnabled || pendingCount <= 0) return ''
   return String(pendingCount)
+}
+
+export function dockBadgeTextFor(
+  pending: AttentionEvent[],
+  openHighInboxCards: number,
+  dockBadgeEnabled: boolean
+): string {
+  return dockBadgeText(
+    sessionsAskingTheOwner(pending).length + Math.max(0, openHighInboxCards),
+    dockBadgeEnabled
+  )
+}
+
+export function routeHighInboxCard(
+  windowFocused: boolean,
+  ownerAway: boolean,
+  hasDiscordButler: boolean
+): HighCardRouteDecision {
+  return {
+    os: !windowFocused,
+    discord: ownerAway && hasDiscordButler
+  }
 }
 
 export function notificationTitle(

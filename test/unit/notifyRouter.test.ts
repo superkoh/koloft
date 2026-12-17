@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { route, dockBadgeText, notificationTitle } from '../../src/main/notifyRouter'
+import {
+  route,
+  routeHighInboxCard,
+  dockBadgeText,
+  dockBadgeTextFor,
+  notificationTitle
+} from '../../src/main/notifyRouter'
 import {
   PLACEHOLDER_TITLES,
   type AttentionEvent,
@@ -125,5 +131,35 @@ describe('dockBadgeText — the badge decision', () => {
 
   it('disabled actively clears (a stale count must not survive the toggle)', () => {
     expect(dockBadgeText(5, false)).toBe('')
+  })
+
+  it('adds open High inbox cards to sessions asking the owner while ignoring finished-turn notices', () => {
+    const pending: AttentionEvent[] = [
+      ev('approval'),
+      { ...ev('turn-done'), tabId: 'tab-B' },
+      { ...ev('turn-done'), tabId: 'tab-C', wasAsking: true }
+    ]
+    expect(dockBadgeTextFor(pending, 2, true)).toBe('4')
+    expect(dockBadgeTextFor([ev('turn-done')], 1, true)).toBe('1')
+    expect(dockBadgeTextFor([ev('turn-done')], 0, true)).toBe('')
+    expect(dockBadgeTextFor(pending, 2, false)).toBe('')
+  })
+})
+
+describe('routeHighInboxCard — High-card outlet routing matrix', () => {
+  it('stays silent on OS and Discord when the window is focused and the owner is at the Mac', () => {
+    expect(routeHighInboxCard(true, false, true)).toEqual({ os: false, discord: false })
+  })
+
+  it('posts only an OS notification when Koloft is in the background while the owner is at the Mac', () => {
+    expect(routeHighInboxCard(false, false, true)).toEqual({ os: true, discord: false })
+  })
+
+  it('posts to OS and Discord when the owner is away and a Discord butler channel is bound', () => {
+    expect(routeHighInboxCard(false, true, true)).toEqual({ os: true, discord: true })
+  })
+
+  it('posts only to OS when the owner is away without a Discord butler channel', () => {
+    expect(routeHighInboxCard(false, true, false)).toEqual({ os: true, discord: false })
   })
 })

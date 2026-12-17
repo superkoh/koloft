@@ -51,3 +51,8 @@ export const pushChanged =
   (ipc: MainIpc) =>
   (snapshot: InboxSnapshot): boolean =>
     ipc.push(CHANNELS.changed, snapshot)
+
+export const pushFocus =
+  (ipc: MainIpc) =>
+  (cardId: string): boolean =>
+    ipc.push(CHANNELS.focus, cardId)
