@@ -44,6 +44,7 @@ import {
   startCodex,
   type CodexWireLine
 } from './helpers/codex'
+import { showCategory } from './helpers/workbench'
 
 const ROOM_FOR_A_WRONG_FORCE_CLOSE_MODAL_MS = 1500
 const WAITING_TO_IDLE_MS = 1000
@@ -682,6 +683,7 @@ test.describe('every other kind of session tab is re-adopted by a reload just as
         await expect
           .poll(() => terminalText(page, shellId), { timeout: 25_000 })
           .toContain(`REL10_${pid}`)
+        await showCategory(page, 'terminal')
         await page.locator('.wb-panel .wb-tab:not(.pinned)').last().click()
         await runIn(page, panelTerm(page), 'echo REL10_AFTER_$$')
         await expect

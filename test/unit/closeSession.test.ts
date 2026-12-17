@@ -151,6 +151,47 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
     ).toBeNull()
   })
 
+  it('allows an unexpectedly ended agent tab with a session id to close for good without restarting it, while still excluding scheduled runs, the butler and plain ended tabs', () => {
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-ended',
+          ended: { note: 'exit 1', unexpected: true, row: { title: 'Fix auth' } }
+        },
+        []
+      )
+    ).toEqual({
+      tabId: 't1',
+      sessionId: 'sid-ended',
+      title: 'Fix auth'
+    })
+    expect(
+      fullCloseTarget({ ...tab('t1'), ended: { note: 'exit 1', unexpected: true } }, [])
+    ).toBeNull()
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-cron',
+          jobId: 'j1',
+          ended: { note: 'exit 1', unexpected: true }
+        },
+        []
+      )
+    ).toBeNull()
+    expect(
+      fullCloseTarget(
+        {
+          ...tab('t1'),
+          sessionId: 'sid-butler',
+          ended: { note: 'exit 1', unexpected: true, overseer: true }
+        },
+        []
+      )
+    ).toBeNull()
+  })
+
   it('leaves to a plain tab close: no tab, a shell tab, a launch not bound yet, an ended tab, a scheduled run, the butler', () => {
     expect(fullCloseTarget(undefined, [sess('t1')])).toBeNull()
     expect(fullCloseTarget(tab('t1', 'shell'), [sess('t1')])).toBeNull()

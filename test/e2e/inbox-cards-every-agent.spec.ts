@@ -1,38 +1,62 @@
 import fs from 'fs'
-import path from 'path'
 import type { Page } from '@playwright/test'
-import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { installAgentFor } from './helpers/env'
+import { codexCalls } from './helpers/codex'
+import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   newSessionInWith,
+  readCalls,
   runIn,
+  startSessionIn,
   waitBooted,
-  wsRows
+  wsRows,
+  type AgentName
 } from './helpers/p1'
-import { agyReady, killFakeRemote, launchWithRemote, machineHome } from './helpers/remote'
+import {
+  REMOTE_WS_NAME,
+  addRemoteWorkspace,
+  agyReady,
+  killFakeRemote,
+  launchWithRemote,
+  machineAgyCalls,
+  remoteDir
+} from './helpers/remote'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 
-const ANSWER_WAITS_FOR_THE_UNDO_MS = 20_000
 const A_CARD_SHOWS_WITHIN_MS = 30_000
+const A_STARTED_AGENT_LOGS_ITS_LAUNCH_WITHIN_MS = 90_000
 const A_LOCAL_AGENT_CASE_TAKES_MS = 150_000
 const A_REMOTE_AGENT_CASE_TAKES_MS = 240_000
 
-const WHAT_EACH_AGENT_WAS_TOLD: Record<BackendId, string> = {
-  claude: 'fake-claude-peer.jsonl',
-  codex: 'fake-codex-wire.jsonl',
-  agy: 'fake-agy-api.jsonl'
+const OWNERS_DEFAULT_WHEN_THE_CARD_COMES_FROM: Record<BackendId, BackendId> = {
+  claude: 'codex',
+  codex: 'agy',
+  agy: 'claude'
 }
 
-function toldTo(backend: BackendId, home: string): string {
-  const file = path.join(home, WHAT_EACH_AGENT_WAS_TOLD[backend])
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+const LAUNCH_FOLDERS: Record<BackendId, (env: E2EEnv, remote: boolean) => string[]> = {
+  claude: (env) => readCalls(env).map((c) => c.cwd),
+  codex: (env) => codexCalls(env).map((c) => c.effectiveCwd),
+  agy: (env, remote) => (remote ? machineAgyCalls(env) : agySessionCalls(env)).map((c) => c.cwd)
 }
 
-async function startLocalTab(page: Page, agent: 'Codex' | 'Antigravity'): Promise<string> {
+const agentName = (backend: BackendId): AgentName => BACKEND_LABEL[backend] as AgentName
+
+function seedOwnersDefault(env: E2EEnv, backend: BackendId): void {
+  seedSettings(env, { sessionMethods: { defaultBackend: backend } })
+}
+
+async function startLocalTab(page: Page, agent: AgentName): Promise<string> {
+  if (agent === 'Claude') {
+    await startSessionIn(page, 'ws-a', { method: 'Claude' })
+    const row = wsRows(page, 'ws-a').first()
+    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+    return (await row.getAttribute('data-tab-id'))!
+  }
   const row = wsRows(page, 'ws-a').first()
   await newSessionInWith(page, 'ws-a', agent)
   if (agent === 'Antigravity') {
@@ -44,21 +68,31 @@ async function startLocalTab(page: Page, agent: 'Codex' | 'Antigravity'): Promis
   return (await row.getAttribute('data-tab-id'))!
 }
 
-const CARD = JSON.stringify({
+async function startTabOnTheMachine(page: Page, env: E2EEnv, backend: BackendId): Promise<string> {
+  if (backend !== 'claude') return startRemoteTab(page, env, backend)
+  await addRemoteWorkspace(page, env)
+  await startSessionIn(page, REMOTE_WS_NAME, { remote: true, method: 'Claude' })
+  const row = wsRows(page, REMOTE_WS_NAME).first()
+  await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+  return (await row.getAttribute('data-tab-id'))!
+}
+
+const CARD_V1 = JSON.stringify({
   title: 'Pull request 8 is ready to merge',
   level: 'high',
-  blocks: [{ type: 'input', id: 'note', placeholder: 'Anything to add?' }],
   actions: [
     {
       id: 'merge',
       label: 'Merge it',
       style: 'main',
-      takes: ['note'],
-      run: { type: 'session', session: 'card', message: 'Merge it. {answer:note}' },
-      then: { done: { state: 'in-progress', status: 'Merging' } },
-      lets: ['closed']
+      run: { type: 'new-session', name: 'Merge PR 8', task: 'Merge pull request 8.' }
     }
   ]
+})
+
+const CARD_V2 = JSON.stringify({
+  title: 'Pull request 8 updated',
+  level: 'normal'
 })
 
 function inboxCard(page: Page, title: string) {
@@ -67,49 +101,95 @@ function inboxCard(page: Page, title: string) {
   })
 }
 
-async function postPressAndMove(page: Page, tabId: string, told: () => string): Promise<void> {
-  expect(await koloftInSession(page, tabId, `inbox add pr-8 -- '${CARD}'`)).toBe('0')
-  await page.locator('.ibx-entry').click()
-  const shown = inboxCard(page, 'Pull request 8 is ready to merge')
-  await expect(shown.locator('.ibx-lvp')).toHaveText('High', { timeout: A_CARD_SHOWS_WITHIN_MS })
-  await shown.locator('.ibx-input').fill('squash please')
-  await shown.locator('.ibx-btn', { hasText: 'Merge it' }).click()
-  await expect
-    .poll(told, { timeout: ANSWER_WAITS_FOR_THE_UNDO_MS })
-    .toMatch(
-      /From Inbox: the owner pressed “Merge it” on card pr-8[\s\S]*Merge it\. «squash please»/
-    )
-  await expect(shown).toHaveCount(0)
-  await page.locator('.ibx-seg button[data-tab="in-progress"]').click()
-  await expect(inboxCard(page, 'Pull request 8')).toBeVisible()
+interface CardWorkspace {
+  name: string
+  dir: string
+  remote: boolean
+}
 
-  expect(await koloftInSession(page, tabId, `inbox move pr-8 closed -- "Merged"`)).toBe('0')
-  await expect(inboxCard(page, 'Pull request 8')).toHaveCount(0)
+async function exerciseInboxCommands(
+  page: Page,
+  env: E2EEnv,
+  tabId: string,
+  ws: CardWorkspace,
+  ownersDefault: BackendId
+): Promise<void> {
+  expect(await koloftInSession(page, tabId, `inbox post pr-8 -- '${CARD_V1}'`)).toBe('0')
+  expect(await koloftInSession(page, tabId, `inbox post pr-9 -- '${CARD_V2}'`)).toBe('0')
+  expect(await koloftInSession(page, tabId, `inbox list needs-you`)).toBe('0')
+  expect(await koloftInSession(page, tabId, `inbox move pr-8 in-progress`)).not.toBe('0')
+
+  await page.locator('.ibx-entry').click()
+  const pr8 = inboxCard(page, 'Pull request 8 is ready to merge')
+  await expect(pr8.locator('.ibx-lvp')).toHaveText('High', { timeout: A_CARD_SHOWS_WITHIN_MS })
+
+  const rowsBefore = await wsRows(page, ws.name).count()
+  const launchesBefore = Object.fromEntries(
+    SESSION_BACKENDS.map((b) => [b, LAUNCH_FOLDERS[b](env, ws.remote).length])
+  ) as Record<BackendId, number>
+  await pr8.locator('.ibx-btn', { hasText: 'Merge it' }).click()
+  await expect(pr8).toHaveCount(0, { timeout: A_CARD_SHOWS_WITHIN_MS })
+  await expect(wsRows(page, ws.name)).toHaveCount(rowsBefore + 1, {
+    timeout: A_CARD_SHOWS_WITHIN_MS
+  })
+  await expect
+    .poll(() => LAUNCH_FOLDERS[ownersDefault](env, ws.remote).length, {
+      timeout: A_STARTED_AGENT_LOGS_ITS_LAUNCH_WITHIN_MS
+    })
+    .toBe(launchesBefore[ownersDefault] + 1)
+  const launchedIn = LAUNCH_FOLDERS[ownersDefault](env, ws.remote)[launchesBefore[ownersDefault]]
+  expect(fs.realpathSync(launchedIn)).toBe(fs.realpathSync(ws.dir))
+  for (const other of SESSION_BACKENDS.filter((b) => b !== ownersDefault))
+    expect(
+      LAUNCH_FOLDERS[other](env, ws.remote),
+      `${BACKEND_LABEL[other]} started nothing`
+    ).toHaveLength(launchesBefore[other])
+
   await page.locator('.ibx-seg button[data-tab="closed"]').click()
-  await expect(inboxCard(page, 'Pull request 8').locator('.ibx-dstat')).toContainText('Merged')
+  await expect(
+    inboxCard(page, 'Pull request 8 is ready to merge').locator('.ibx-dstat')
+  ).toContainText('Handed to “Merge PR 8”')
+
+  expect(await koloftInSession(page, tabId, `inbox close pr-9 -- "Done elsewhere"`)).toBe('0')
+  await expect(inboxCard(page, 'Pull request 8 updated').locator('.ibx-dstat')).toContainText(
+    'Done elsewhere',
+    { timeout: A_CARD_SHOWS_WITHIN_MS }
+  )
+
+  expect(await koloftInSession(page, tabId, `inbox delete pr-9`)).toBe('0')
+  await expect(inboxCard(page, 'Pull request 8 updated')).toHaveCount(0, {
+    timeout: A_CARD_SHOWS_WITHIN_MS
+  })
 }
 
 test.describe(() => {
   test.setTimeout(A_LOCAL_AGENT_CASE_TAKES_MS)
 
-  for (const [agent, backend] of [
-    ['Codex', 'codex'],
-    ['Antigravity', 'agy']
-  ] as const)
-    test(`a card a ${backend} session posts with koloft inbox add has a button that sends the owner’s words back to that session, and koloft inbox move from the session moves the card to Done`, async ({
+  for (const backend of SESSION_BACKENDS as readonly BackendId[]) {
+    const ownersDefault = OWNERS_DEFAULT_WHEN_THE_CARD_COMES_FROM[backend]
+    test(`a local ${backend} session uses koloft inbox post/list/close/delete, rejects legacy move, and pressing a card button that names no agent starts a ${ownersDefault} session, the owner’s default, in ws-a at once`, async ({
       env
     }) => {
-      installAgentFor(env, agent, env.workspaces.a)
+      installAgentFor(env, agentName(backend), env.workspaces.a)
+      installAgentFor(env, agentName(ownersDefault), env.workspaces.a)
+      seedOwnersDefault(env, ownersDefault)
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        const tabId = await startLocalTab(page, agent)
-        await postPressAndMove(page, tabId, () => toldTo(backend, env.home))
+        const tabId = await startLocalTab(page, agentName(backend))
+        await exerciseInboxCommands(
+          page,
+          env,
+          tabId,
+          { name: 'ws-a', dir: env.workspaces.a, remote: false },
+          ownersDefault
+        )
       } finally {
         await quitAndClose(app)
       }
     })
+  }
 })
 
 test.describe(() => {
@@ -117,17 +197,27 @@ test.describe(() => {
   test.setTimeout(A_REMOTE_AGENT_CASE_TAKES_MS)
   test.afterEach(({ env }) => killFakeRemote(env))
 
-  for (const backend of SESSION_BACKENDS)
-    test(`a card a ${backend} session on another machine posts with koloft inbox add has a button that sends the owner’s words back to that session on the machine, and koloft inbox move from it moves the card to Done`, async ({
+  for (const backend of SESSION_BACKENDS as readonly BackendId[]) {
+    const ownersDefault = OWNERS_DEFAULT_WHEN_THE_CARD_COMES_FROM[backend]
+    test(`a remote ${backend} session uses koloft inbox post/list/close/delete, rejects legacy move, and pressing a card button that names no agent starts a ${ownersDefault} session, the owner’s default, in that remote workspace`, async ({
       env
     }) => {
       installOnTheMachine(env, backend)
+      installOnTheMachine(env, ownersDefault)
+      seedOwnersDefault(env, ownersDefault)
       const { app, page } = await launchWithRemote(env)
       try {
-        const tabId = await startRemoteTab(page, env, backend)
-        await postPressAndMove(page, tabId, () => toldTo(backend, machineHome(env)))
+        const tabId = await startTabOnTheMachine(page, env, backend)
+        await exerciseInboxCommands(
+          page,
+          env,
+          tabId,
+          { name: REMOTE_WS_NAME, dir: remoteDir(env), remote: true },
+          ownersDefault
+        )
       } finally {
         await quitAndClose(app)
       }
     })
+  }
 })

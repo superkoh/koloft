@@ -32,7 +32,8 @@ below names a tool only one agent has, use your own agent's from this table:
 | Ask the owner one question | AskUserQuestion | `request_user_input` | `ask_question` |
 | Hand a helper a search or a read | Agent, Workflow | `spawn_agent` | `invoke_subagent`, `run_workflow` |
 | Work that needs its own worktree, or that the owner watches | `koloft session new` | `koloft session new` | `koloft session new` |
-| The Fable check of what the owner decides on | Agent, `model: 'fable'` | `koloft session new --backend claude --model fable --effort high` | the same as Codex |
+| Write a change's tests | Agent | `spawn_agent` | `invoke_subagent` |
+| The independent check of what the owner decides on | Agent | `koloft session new` | the same as Codex |
 | Leave a worktree once its PR merged | ExitWorktree | not yourself: end the hand-back with "the worktree is still here — say close and I close it", then `koloft session close` as your very last step | the same as Codex |
 | Wait for background work | Monitor | wait in the foreground (`node scripts/local-verify.mjs --merge <n>`) | the same as Codex |
 | The cleanup pass over a finished diff | `/simplify` | go over the diff for reuse, simpler code, speed, and whether each piece sits at the right level | the same as Codex |
@@ -197,6 +198,14 @@ Working principles:
   implementation (mock everything, assert the mock was called), or to pin an
   arbitrary cosmetic value (a pixel size, a colour, a line of copy) — a value a
   written design rule names (V0 in `test/AGENTS.md`) is not arbitrary.
+- The agent that writes the code never designs or writes its tests. Every test case,
+  new or changed, at every layer, comes from a separate agent (the table at the top)
+  briefed with the requirement — what the owner or the issue asked for, who does what
+  and what they see — never with the coding agent's list of cases. It reads the code
+  only to find where a test can reach it, and writes in the worktree, test files only.
+  A test that disagrees with the code, or that a review faults, goes back to it with
+  why: the coding agent fixes code, never a test. An agent that wrote none of the
+  code under test writes the tests itself.
 - Run only what the change can break, and say which ran and why those. Unit layer:
   `npm run test:unit:changed` picks the files by import graph. E2E layer: no tool
   picks, so the agent making the change picks the specs itself, never the owner.
@@ -214,8 +223,8 @@ Working principles:
   `npm test` runs only when someone asks for it, never as a reflex before a merge or
   after a rebase.
 - A plan, design or audit report the owner will decide on — more than a screen, not
-  the pick inside one question — goes to the owner only after an independent `fable`
-  agent has checked it against the code and you have fixed what it found; the
+  the pick inside one question — goes to the owner only after an independent agent
+  has checked it against the code and you have fixed what it found; the
   hand-back says it was checked. An agent that cannot launch agents says its report
   is unreviewed.
 - Finish the code, then review, then test. While writing code, only the fast checks
@@ -292,23 +301,12 @@ Working principles:
   stop every Monitor and wake-up you armed, so the report stays the last message.
   Remove an agent's worktree with `git worktree remove -f -f <path>` (locked while
   its agent lives).
-- When work is split across agents or a Workflow: every step goes to the "normal"
-  model (Claude Code `model: 'opus'`; Codex and Antigravity as `koloft help` names it) —
-  writing code, running tests, reading and searching code,
-  design drafts, review along the way. Only the independent check of what the owner
-  will decide on (the plan, design or audit report above) goes to Claude's `fable`
-  (the table at the top): a Fable agent costs about 2.5 times an Opus one. In Claude
-  Code its brief opens with the line
-  `Never consult the advisor tool.`, before the shell-rule block: a helper inherits
-  the session's advisor, which is Fable too, so asking it re-reads the whole check at
-  full Fable price; without the line 3 of 3 Fable checks asked it, with it 0 of 3.
-  Fan out by slices of work, never one agent per
-  finding — a handful per phase — and say how many before launching. In Claude Code,
-  every brief and every Workflow step prompt starts with the shell-rule block below,
-  word for word (a Fable check's right after its advisor line):
-  an Explore agent never sees this file, and agents whose brief lacked the block
+- When work is split across agents or a Workflow: fan out by slices of work, never one
+  agent per finding — a handful per phase — and say how many before launching. In
+  Claude Code, every brief and every Workflow step prompt starts with the shell-rule
+  block below, word for word: an Explore agent never sees this file, and agents whose brief lacked the block
   were refused 2–3 times as often. An agent
-  writes only patches or code, in a scratch folder of its own.
+  writes only patches or code, in a scratch folder of its own, the test agent aside.
 - Hand-testing on a real machine is driven one case at a time through
   your question tool (the table at the top), never as a wall of text. The steps to carry out go inside the
   question; the options are the outcomes to choose between (what passed, what broke,

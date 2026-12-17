@@ -16,10 +16,11 @@ import {
   countGitSpawns,
   installGitSpawnLog,
   openFileTab,
+  showCategory,
   waitGitQuiet,
   WORKBENCH
 } from './helpers/workbench'
-import { openTabs, pinnedTab } from './helpers/browser'
+import { openTabs, changesButton } from './helpers/browser'
 import type { E2EEnv } from './helpers/env'
 
 function committedRepo(dir: string): void {
@@ -285,9 +286,10 @@ test.describe('artifact rendering in a Workbench `file` tab, driven through the 
     })
     await expect.poll(() => codeBody.evaluate((el) => el.scrollTop)).toBe(1200)
 
-    await pinnedTab(page).click()
+    await changesButton(page).click()
     await expect(codeBody).toBeHidden()
 
+    await showCategory(page, 'files')
     await openTabs(page).first().click()
     await expect(artifactTitle(page)).toHaveText('long.txt', { timeout: 15_000 })
     await expect.poll(() => codeBody.evaluate((el) => el.scrollTop)).toBe(1200)

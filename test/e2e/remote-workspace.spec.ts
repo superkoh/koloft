@@ -110,7 +110,10 @@ import {
   showBrowse,
   showChanges,
   shownPaths,
-  wbActiveTab
+  wbActiveTab,
+  filesHalf,
+  showCategory,
+  shownCategory
 } from './helpers/workbench'
 
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
@@ -383,10 +386,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         timeout: 30_000
       })
 
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
       await expect(page.locator('.wb-panel .cv-row[data-path="tracked.txt"]')).toBeVisible({
         timeout: 30_000
       })
@@ -623,6 +623,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await waitForCalls(env, 1)
       await openSessionTerminal(app, page)
       await runIn(page, panelTerm(page), 'koloft open report.html')
+      await expect(page.locator(`${BROWSER.railWeb} .wb-rb-dot`)).toHaveCount(1, {
+        timeout: 60_000
+      })
+      await showCategory(page, 'web')
       const tab = page.locator(BROWSER.tabOpen, { hasText: 'report.html' })
       await expect(tab).toHaveCount(1, { timeout: 60_000 })
       await tab.click()
@@ -710,10 +714,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await wsRows(page, REMOTE_WS_NAME).first().click()
       await expect(auxIcon(page, 'Workbench')).toHaveCount(1)
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
       const row = page.locator('.wb-panel .cv-row[data-path="tracked.txt"]')
       await expect(row).toBeVisible({ timeout: 30_000 })
 
@@ -751,10 +752,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await wsRows(page, REMOTE_WS_NAME).first().click()
       await expect(auxIcon(page, 'Workbench')).toHaveCount(1)
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
 
       const expand = page.locator('.wb-panel .cv-blk[data-path="tracked.txt"] .cv-exp:not(.cv-cmt)')
       await expect(expand).toBeVisible({ timeout: 30_000 })
@@ -857,10 +855,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         (await boundSessionId(page, tabId)) ?? ''
       )
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
       await expect(page.locator('.wb-panel .cv-blk[data-path="tracked.txt"] .cv-cmt')).toBeVisible({
         timeout: 30_000
       })
@@ -1276,7 +1271,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-25: a page on the machine opens as a web page in a web tab, with the stylesheet and picture next to it, from a Browse row and from a markdown link', async ({
+  test('E-RW-25: a page on the machine opens as a web page in a web tab, with the stylesheet and picture next to it, from a Browse row and from a markdown link, whose Back to source returns to Browse and to that markdown file', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1325,12 +1320,25 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         .click({ timeout: 30_000 })
       await expect(wbActiveTab(page)).toContainText('from a link', { timeout: 30_000 })
       await shownWhole('linked.html')
+
+      await showBrowse(page)
+      await browseRow(page, `${remoteKey(env)}/style.css`).click()
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('style.css', {
+        timeout: 30_000
+      })
+      await showCategory(page, 'web')
+      await expect(wbActiveTab(page)).toContainText('from a link', { timeout: 30_000 })
+      await page.locator('.wb-panel .wb-backlink button').click({ timeout: 30_000 })
+      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('files')
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('doc.md', {
+        timeout: 30_000
+      })
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('E-RW-57: a picture on the machine shows in the Workbench — inside a markdown file there, opened on its own, and zoomed — read from the machine over ssh', async ({
+  test('E-RW-57: a picture on the machine shows in the Workbench — inside a markdown file there, opened on its own, and zoomed until another file opens in the reading area — read from the machine over ssh', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1358,7 +1366,15 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       const own = artifactBody(page).locator('.img-wrap img')
       await shown(own)
       await own.click()
-      await shown(page.locator('.wb-zoom img'))
+      const zoomed = page.locator('.wb-panel .wb-zoom')
+      await shown(zoomed.locator('img'))
+
+      await browseRow(page, `${remoteKey(env)}/doc.md`).click()
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('doc.md', {
+        timeout: 30_000
+      })
+      await shown(artifactBody(page).locator('.md-body img'))
+      await expect(zoomed).toHaveCount(0)
 
       expect(sshCommands(env, 'end').some((c) => c.includes(pic))).toBe(true)
     } finally {
@@ -1927,6 +1943,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       )
       expect(await unwrapped('command -v claude')).toMatch(/\.koloft\/m-[0-9a-f]+\/bin\/claude/)
       expect(await unwrapped(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)
+      await showCategory(page, 'web')
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
 
       const macFile = path.join(env.home, 'only-on-the-mac.html')
