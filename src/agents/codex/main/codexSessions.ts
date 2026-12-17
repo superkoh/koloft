@@ -697,12 +697,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => ({}))
   }
 
-  // CODEX§16
+  // CODEX§16 CODEX§28
   private machineConfigAt(
     machine: string,
     cwd: string
   ): Promise<Record<string, unknown> | undefined> {
-    return this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+    const readConfig = (): Promise<unknown> =>
+      this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+    return readConfig()
+      .catch(readConfig)
       .then((read) => record(record(read).config))
       .catch(() => undefined)
   }

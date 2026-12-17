@@ -153,16 +153,23 @@ const OWNERS_CODEX_HOME = '$HOME/.codex'
 const READ_THE_OWNERS_OWN_CODEX_FILES = `o="${OWNERS_CODEX_HOME}" k="${REMOTE_CODEX_HOME}"
 if [ -f "$o/AGENTS.md" ] || [ -f "$o/config.toml" ]; then mkdir -p "$k" && chmod 700 "$k"; fi
 if [ -f "$o/AGENTS.md" ] && [ ! -e "$k/AGENTS.md" ] && [ ! -L "$k/AGENTS.md" ]; then ln -s "$o/AGENTS.md" "$k/AGENTS.md"; fi
-if [ -f "$o/config.toml" ] && [ ! -L "$k/config.toml" ]; then
-  if [ -f "$k/config.toml" ]; then
-    awk 'NR == FNR { t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t); have[t] = 1; next }
+if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ ! -L "$k/config.toml" ]; then
+  m="$k/config.toml.moving.$$"
+  mv "$k/config.toml" "$m" 2>/dev/null
+  if [ -L "$m" ]; then
+    rm -f "$m"
+  elif [ -f "$m" ]; then
+    if awk 'FILENAME == ARGV[1] { t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t); have[t] = 1; next }
 { t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t) }
 t ~ /^\\[/ { keep = t ~ /^\\[projects\\./ && !(t in have); if (keep) have[t] = 1 }
-keep' "$o/config.toml" "$k/config.toml" > "$k/projects.koloft.$$" && [ -s "$k/projects.koloft.$$" ] && { echo; cat "$k/projects.koloft.$$"; } >> "$o/config.toml"
-    rm -f "$k/projects.koloft.$$"
-    mv "$k/config.toml" "$k/config.toml.before-shared"
+keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { echo; cat "$m.projects"; } >> "$o/config.toml"; }; then
+      mv "$m" "$k/config.toml.before-shared"
+    else
+      mv "$m" "$k/config.toml"
+    fi
+    rm -f "$m.projects"
   fi
-  ln -s "$o/config.toml" "$k/config.toml"
+  [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi`
 
 // CODEX§16 PLATFORM§33
@@ -192,9 +199,10 @@ export const codexMachinePackage: AgentMachinePackage = {
   ensureOnTheMachine: null
 }
 
-const SET_CONFIG_TABLE_LINE = `set_table_line() {
+const SET_CONFIG_TABLE_LINE = `set_table_line() (
+  umask 077
   koloft_config="$H/config.toml"
-  [ -L "$koloft_config" ] && koloft_config=$(readlink -f "$koloft_config")
+  [ -L "$koloft_config" ] && koloft_config=$(realpath "$koloft_config" 2>/dev/null || readlink -f "$koloft_config" 2>/dev/null || printf '%s' "$koloft_config")
   koloft_tmp="$koloft_config.koloft.$$"
   touch "$koloft_config" && h="$1" l="$2" k="$3" awk '
 NR == 1 && /\\r$/ { e = "\\r" }
@@ -208,7 +216,7 @@ s && t ~ ENVIRON["k"] { next }
 { print }
 END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$koloft_config" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$koloft_config" || mv "$koloft_tmp" "$koloft_config"; }
   rm -f "$koloft_tmp"
-}
+)
 `
 
 const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
