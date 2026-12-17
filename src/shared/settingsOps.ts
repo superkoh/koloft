@@ -6,9 +6,13 @@ import {
   type Settings
 } from './types'
 import { sanitizeGitAccounts, sanitizeGitMachines, sanitizeGitPicks } from './gitAccountOps'
-import { assistOnMethodsThatAreOn, sanitizeAssist } from './assistPicks'
+import { sanitizeAssist } from './assistPicks'
 import { backendIdOf, normalizeSessionMethods } from './sessionBackend'
-import { sanitizeSessionDefaults } from './sessionDefaults'
+import {
+  KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH,
+  cleanPicks,
+  sanitizeSessionDefaults
+} from './sessionDefaults'
 import { stringsIn, textsIn } from './workbenchState'
 import { registerSettings } from '@core/settings'
 import { AGENT_SETTING_DEFAULTS, AGENT_SETTINGS_KEPT_ON_RESET } from '@core/agent/registry'
@@ -38,6 +42,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
+  'koloftPicks',
   'everyWorkspaceInstructions'
 ]
 
@@ -83,9 +88,13 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.pluginsOn = cleanSwitches(PLUGINS, merged.pluginsOn)
   Object.assign(merged, PLUGIN_KEYS.clean(doc))
   const pickedAssistBefore = backendIdOf((doc.assist as { backend?: unknown } | null)?.backend)
-  merged.assist = assistOnMethodsThatAreOn(sanitizeAssist(merged.assist), merged.sessionMethods)
+  merged.assist = sanitizeAssist(merged.assist)
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
+  merged.koloftPicks =
+    'koloftPicks' in doc || Object.keys(doc).length === 0
+      ? cleanPicks(doc.koloftPicks)
+      : KOLOFT_PICKS_AN_UPGRADE_STARTS_WITH
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)
   merged.workbenchWidth = sanitizeWorkbenchWidth(
     'workbenchWidth' in doc

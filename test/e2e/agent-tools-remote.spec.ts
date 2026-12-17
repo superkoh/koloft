@@ -28,7 +28,6 @@ import {
   startSessionIn,
   terminalText,
   wsGroup,
-  picksFor,
   type ClaudeCall
 } from './helpers/p1'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
@@ -251,7 +250,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
   })
 
   for (const backend of SESSION_BACKENDS)
-    test(`with GitHub turned off in Settings ▸ Plugins, a new ${backend} session on the machine gets a koloft help and a koloft skill with no koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
+    test(`with GitHub turned off in Settings ▸ Connectors, a new ${backend} session on the machine gets a koloft help and a koloft skill with no koloft gh, and koloft gh and koloft todo are refused with the reason`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -264,7 +263,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         expect(await koloftInSession(page, tab, 'gh auth status')).not.toBe('0')
         expect(await koloftInSession(page, tab, 'todo')).not.toBe('0')
         const said = await terminalText(page, tab)
-        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Plugins.')
+        expect(said).toContain('koloft: GitHub is turned off in Settings ▸ Connectors.')
         expect(said).toContain('koloft: Todo is off because GitHub is turned off')
         expect(await koloftInSession(page, tab, 'help')).toBe('0')
         const help = await terminalText(page, tab)
@@ -420,9 +419,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         const parentTab = await startRemoteTab(page, env, backend)
         await expect.poll(() => prompts().length, { timeout: 60_000 }).toBe(1)
         expect(prompts()[0]).toContain('ENDING A TURN')
-        expect(
-          await koloftInSession(page, parentTab, `session new ${picksFor(backend)} -- say hi`)
-        ).toBe('0')
+        expect(await koloftInSession(page, parentTab, 'session new -- say hi')).toBe('0')
         await expect.poll(() => prompts().length, { timeout: 90_000 }).toBe(2)
         expect(prompts()[1]).toContain('HELPERS')
         expect(prompts()[1]).not.toContain('ENDING A TURN')
@@ -452,7 +449,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           await koloftInSession(
             page,
             parentTab,
-            `session new ${picksFor(backend)} --name "Kid on the machine" -- report back when done`
+            'session new --name "Kid on the machine" -- report back when done'
           )
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
