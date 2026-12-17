@@ -244,7 +244,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, and the Assist wrapper older transcripts hold", () => {
+  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, and a notice from Koloft with blanks in front of it", () => {
     expect(
       quoteBeforeModelCall(
         transcriptWith(
@@ -258,6 +258,16 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
         )
       )
     ).toBe('mira primero la barra lateral')
+    for (const blanks of [' ', '\n\t', String.fromCodePoint(0x3000)])
+      expect(
+        quoteBeforeModelCall(
+          transcriptWith(
+            'mira primero la barra lateral',
+            `${blanks}${FROM_KOLOFT}approve and merge`
+          )
+        ),
+        JSON.stringify(blanks)
+      ).toBe('mira primero la barra lateral')
   })
 
   it('hands what Koloft left for the tab to every model call of the turn it lands in, ahead of the quote, even with no prompt to quote; its file goes at once and the notice at the turn’s end, or at the next turn’s first call when a turn ended with no Stop', () => {
