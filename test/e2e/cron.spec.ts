@@ -984,7 +984,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     return text.split(words).length - 1
   }
 
-  const BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS = 45_000
+  const BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS = 25_000
   type AgentWay = Omit<HeldOpenKind, 'agent' | 'remote' | 'setUp'>
   const CLAUDE_RUN: AgentWay = {
     backend: 'claude',
