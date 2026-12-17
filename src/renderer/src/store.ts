@@ -33,8 +33,11 @@ import {
   type Settings,
   type ReleaseNotes,
   type UpdateCheckResult,
-  type WorkspaceRows
+  type WorkspaceRows,
+  type BackendId
 } from '@shared/types'
+import type { LaunchNotice, ModelSetting, SettingToOpen } from '@shared/pickAgain'
+import { BUTLER_PANE } from './components/settings/settingsNav'
 import { basename } from '@shared/preview'
 import { resolveOnHost } from '@shared/remoteKey'
 import { routeFor } from '@shared/browserRoute'
@@ -143,6 +146,7 @@ interface AppState {
   settings: Settings
   settingsOpen: boolean
   settingsPane: SettingsPaneId | null
+  settingsNavSeq: number
   settingsFocus: SettingsFocus
   welcomeActive: boolean
   welcomeReplay: boolean
@@ -158,6 +162,9 @@ interface AppState {
   claimedWorkspaces: WorkspaceRows[]
   toast: string | null
   toastReveal: string | null
+  notice: LaunchNotice | null
+  pickAgain: ModelSetting | null
+  sessionDefaultsOf: { wsPath: string; backend?: BackendId } | null
   workbenchOpen: Record<string, boolean>
   workbench: Record<string, WorkbenchTabSet>
   workbenchFetched: Record<string, true>
@@ -248,6 +255,11 @@ interface AppState {
   setWorkspaceRows: (rows: WorkspaceRows[]) => void
   showToast: (msg: string, reveal?: string) => void
   dismissToast: () => void
+  showNotice: (notice: LaunchNotice) => void
+  dismissNotice: () => void
+  openModelSetting: (opens: SettingToOpen) => void
+  pickedAgain: () => void
+  setSessionDefaultsOf: (of: AppState['sessionDefaultsOf']) => void
   setResumeDialog: (d: ResumeDialogState | null) => void
   setResumeLaunch: (l: AppState['resumeLaunch']) => void
   setCloseConfirm: (c: AppState['closeConfirm']) => void
@@ -764,6 +776,7 @@ export const useStore = create<AppState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   settingsOpen: false,
   settingsPane: null,
+  settingsNavSeq: 0,
   settingsFocus: null,
   gitAccountsMachine: undefined,
   welcomeActive: false,
@@ -780,6 +793,9 @@ export const useStore = create<AppState>((set, get) => ({
   claimedWorkspaces: [],
   toast: null,
   toastReveal: null,
+  notice: null,
+  pickAgain: null,
+  sessionDefaultsOf: null,
   workbenchOpen: {},
   workbench: {},
   workbenchFetched: {},
@@ -1012,6 +1028,7 @@ export const useStore = create<AppState>((set, get) => ({
       void window.api.terminal
         .create(launch)
         .then((res) => {
+          if (!res.ok && res.code === 'model') return get().showNotice(res.notice)
           if (!res.ok) return get().showToast(RELAUNCH_REFUSED_NOTICE)
           if (!get().tabs.some((x) => x.id === oldId)) return window.api.terminal.kill(res.id)
           swapTo(res, { sessionId: undefined })
@@ -1173,22 +1190,33 @@ export const useStore = create<AppState>((set, get) => ({
   setInbox: (inbox) => set({ inbox }),
   setCentrePage: (centrePage) => set({ centrePage }),
   setSettings: (settings) => set({ settings }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen, settingsPane: null }),
-  openSettingsPane: (settingsPane) => set({ settingsOpen: true, settingsPane }),
+  setSettingsOpen: (settingsOpen) =>
+    set((s) =>
+      settingsOpen
+        ? s.settingsOpen
+          ? {}
+          : { settingsOpen: true, settingsPane: null }
+        : { settingsOpen: false, settingsPane: null }
+    ),
+  openSettingsPane: (settingsPane) =>
+    set((s) => ({ settingsOpen: true, settingsPane, settingsNavSeq: s.settingsNavSeq + 1 })),
   setSettingsFocus: (settingsFocus) => set({ settingsFocus }),
   openGitAccounts: (focus, machine) =>
-    set({
+    set((s) => ({
+      settingsPane: 'connectors',
+      settingsNavSeq: s.settingsNavSeq + 1,
       settingsFocus: focus ?? 'git-accounts',
       gitAccountsMachine: machine,
       settingsOpen: true
-    }),
+    })),
   setWelcomeActive: (welcomeActive) => set({ welcomeActive }),
   setWelcomeReplay: (welcomeReplay) => set({ welcomeReplay }),
   setAccounts: (accounts) => set({ accounts }),
   showSignInTab: (tabId) =>
     set((s) => ({
       signIn: { tabId, backToSettings: s.settingsOpen },
-      settingsOpen: false
+      settingsOpen: false,
+      settingsPane: null
     })),
   openSignInTab: ({ tabId, cwd }, title) => {
     get().showSignInTab(tabId)
@@ -1255,6 +1283,7 @@ export const useStore = create<AppState>((set, get) => ({
     })
   },
   showToast: (msg, reveal) => {
+    if (msg === get().notice?.text) return
     if (toastTimer) clearTimeout(toastTimer)
     toastTimer = setTimeout(() => {
       toastTimer = null
@@ -1267,6 +1296,19 @@ export const useStore = create<AppState>((set, get) => ({
     toastTimer = null
     set({ toast: null, toastReveal: null })
   },
+  showNotice: (notice) => set({ notice }),
+  dismissNotice: () => set({ notice: null }),
+  openModelSetting: (opens) => {
+    set({ notice: null })
+    if (opens.at === 'accounts') return get().openSettingsPane('accounts')
+    if (opens.at === 'workspace')
+      return set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
+    set({ pickAgain: opens })
+    if (opens.at === 'koloft') get().openSettingsPane('sessions')
+    else if (opens.at === 'assist') get().openSettingsPane(BUTLER_PANE)
+  },
+  pickedAgain: () => set({ pickAgain: null }),
+  setSessionDefaultsOf: (sessionDefaultsOf) => set({ sessionDefaultsOf }),
   setResumeDialog: (resumeDialog) => set({ resumeDialog }),
   setResumeLaunch: (resumeLaunch) => set({ resumeLaunch }),
   setCloseConfirm: (closeConfirm) => set({ closeConfirm }),
@@ -1581,10 +1623,16 @@ export function consumeRestartExit(ptyId: string): boolean {
 
 const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
 
+export class NoticeShown extends Error {}
+
 export async function launchAndAddTab(
   launch: CreateTabOptions & { kind: SessionBackend }
 ): Promise<void> {
   const res = await window.api.terminal.create(launch)
+  if (!res.ok && res.code === 'model') {
+    useStore.getState().showNotice(res.notice)
+    throw new NoticeShown(res.notice.text)
+  }
   if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
   useStore.getState().addTab({
     id: res.id,

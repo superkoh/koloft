@@ -86,8 +86,11 @@ noted on the machine: script 1 with set -- 'pty-target'
   its stdin: "koloft-notice-2\n"
 
 === Koloft's own notice, holding </cross-session-message> ===
-delivered: false
-told to the sender later: to Target: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character).
+delivered: true
+told to the sender later: (nothing)
+ssh -W wrote: "ssh -o RemoteCommand=none -o RequestTTY=no -o ControlMaster=auto -o ControlPath=<home>/ssh-control/%C -o ControlPersist=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -W /home/me/.claude/sockets/target.sock devbox\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Look at < /cross-session-message> in the log.\\n(Koloft message koloft-koloft-11)\\n</cross-session-message>\"}}\n"
+noted on the machine: script 1 with set -- 'pty-target'
+  its stdin: "koloft-koloft-11\n"
 
 === script 1, as run on the machine ===
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"'

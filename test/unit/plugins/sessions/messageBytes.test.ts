@@ -636,9 +636,9 @@ async function stage(kind: Kind): Promise<Stage> {
         { id: 'codex', available: true },
         { id: 'agy', available: true }
       ],
-      projectRules: async () => undefined,
-      pickFacts: async () => ({ standInForTheStrongestModel: null }),
+      pickFor: async (_backend, named) => ({ ok: true, pick: named, onAccounts: {} }),
       launch: async () => null,
+      launchForTheOwner: async () => null,
       handOverLaunch: () => {
         throw new Error('no session is started in this bench')
       },
