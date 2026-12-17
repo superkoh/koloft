@@ -102,7 +102,9 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
-const A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS = 15_000
+const A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS = 5_000
+const KOLOFT_LOOKS_AGAIN_LONG_AFTER_AN_ANSWER_CLEARS_MS =
+  3 * A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS
 const A_LOOK_THAT_FOUND_A_QUESTION_OPENS_ITS_ROOM_WITHIN_MS = 3_000
 const LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY = '⌨️ **Alfred** ran /koloft diff '
 const ASKS_WHICH_COLOUR = {
@@ -466,7 +468,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }) => {
       const looksAgainAfterMs =
         news === 'answers'
-          ? A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS
+          ? KOLOFT_LOOKS_AGAIN_LONG_AFTER_AN_ANSWER_CLEARS_MS
           : KOLOFT_LOOKS_AGAIN_AFTER_MS
       env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(looksAgainAfterMs)
       if (remote) test.setTimeout(REMOTE_ANSWER_CASE_MS)
