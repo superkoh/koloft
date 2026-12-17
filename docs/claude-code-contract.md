@@ -3027,7 +3027,13 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   its callback answered wrongly), so Koloft shows such a session working while it waits
   on the person. A 403 with a static `Authorization` header failed at once on both builds
   with no box. The "needs additional permissions … Re-authenticate now?" box for a
-  signed-in server was not reached.
+  signed-in server was not reached. A `PermissionRequest` hook answering it the way
+  Koloft's `ask` hook does (`allow`, the `tool_input` with `answers`, `hookAnswer` in
+  `claudeAsks.ts`) closed it with no key on 2.1.351, one run each: `Not now` gave
+  `PostToolUseFailure` 0.05 s later, then `Stop`, 7501 `done`, and no
+  `permission_prompt`; `Sign in with browser` started the sign-in (`/register`, then
+  `BROWSER` with the address) and then fired no hook for the 75 s watched, 7501 `working`,
+  the tool neither failed nor retried; Esc then showed "Interrupted" and no `Stop` in 15 s.
 
 **How a background task shows up in the transcript.** Checked "against real
 transcripts and the CLI's own result schemas" on claude 2.1.222; the forked-skill
