@@ -44,6 +44,7 @@ import {
   type Destination,
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
+import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
@@ -1757,6 +1758,83 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(relay.reaches(TAB)).toBe(false)
   })
 
+  it('a slash command from Discord that fails after a room was opened for its tab takes back only its own mark: the room’s mark stays, and the next finished turn’s reply is posted', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup(
+      {},
+      [],
+      { ownerAway: () => false },
+      { typeCommand: () => new Promise<void>((_, reject) => (fail = reject)) }
+    )
+    relay.onMessage(message('613', OWNER, '/compact'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.roomOpened(TAB)
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('613'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Room is open.')
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
+  it('a Discord message that fails after a room was opened for its tab takes back only its own mark: the room’s mark stays for the next turn, and once that turn ends the failed message leaves no mark behind', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: () => new Promise<void>((_, reject) => (fail = reject))
+    })
+    relay.onMessage(message('609', OWNER, 'hello'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.roomOpened(TAB)
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('609'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Room is open.')
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
+  it('a Discord message delivered while a room opens for its tab keeps answering in Discord past the room’s turn, until the turn holding its words ends', async () => {
+    const { relay, posts, bodies } = setup({}, [], { ownerAway: () => false })
+    relay.onMessage(message('610', OWNER, 'hello'))
+    relay.roomOpened(TAB)
+    await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] hello']))
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Hello back.', '[Discord] hello'))
+    expect(relay.reaches(TAB)).toBe(false)
+    expect(posts.map((p) => p.text)).toEqual(['Room is open.', 'Hello back.'])
+  })
+
+  // CC§14
+  it('a question answered from Discord while a Discord message is still being handed over keeps its turn answering in Discord when that message then fails', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, asks, posts, reactions, asksChanged } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: (_tab: string, line: string) =>
+        line.includes('first')
+          ? new Promise<void>((_, reject) => (fail = reject))
+          : Promise.resolve()
+    })
+    const askFile = hookFile(TAB, 'ask')
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    relay.onMessage(message('611', OWNER, 'first'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    drop(askFile, QUESTION)
+    await vi.waitFor(() => expect(asksChanged).toContain(TAB))
+    relay.onMessage(message('612', OWNER, '2'))
+    await vi.waitFor(() => expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(true))
+    await vi.waitFor(() => expect(reactions).toContain('612 +✅'))
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('611'))
+    expect(relay.reaches(TAB)).toBe(true)
+    fs.rmSync(askFile)
+    relay.turnEnded(TAB, turn('Picked B.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Picked B.')
+    expect(relay.reaches(TAB)).toBe(false)
+    watcher()
+  })
+
   it('a Claude question held at the Mac is posted from what is still open when the owner leaves', () => {
     let away = false
     const { relay, asks, posts } = setup({}, [], { ownerAway: () => away })
@@ -1940,5 +2018,47 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
       '⚠ Turn failed: API Error: Request rejected (429)',
       'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
     ])
+  })
+})
+
+describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
+  it('posts a buttonless card and ignores the bot message in both live onMessage and restart catchUp without interfering with later owner messages', async () => {
+    const botCardMessage: DiscordMessage = {
+      id: '9001',
+      channelId: CHANNEL,
+      authorId: 'bot-900',
+      bot: true,
+      content: '**Inbox · High** · Scheduled tasks',
+      attachments: []
+    }
+    const ownerLater: DiscordMessage = message('9002', OWNER, 'handle this')
+    const { relay, posts, sent, last } = setup({ lastMessageId: '9000' }, [botCardMessage])
+
+    await relay.card(
+      CHANNEL,
+      inboxHighCard(
+        {
+          sourceName: 'Scheduled tasks',
+          title: 'Scheduled task “Nightly report” could not start',
+          where: { workspace: 'koloft' }
+        },
+        'Assist'
+      )
+    )
+    expect(posts).toHaveLength(1)
+    expect(posts[0].text).toContain('**Inbox · High** · Scheduled tasks')
+
+    relay.onMessage(botCardMessage)
+    await relay.catchUp()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent).toEqual([])
+    expect(posts).toHaveLength(1)
+    expect(last).toEqual(['9001'])
+
+    const withOwner = setup({ lastMessageId: '9000' }, [botCardMessage, ownerLater])
+    await withOwner.relay.catchUp()
+    expect(withOwner.posts).toEqual([{ text: OFFLINE_REPLY, replyTo: '9002' }])
+    expect(withOwner.last).toEqual(['9002'])
+    expect(withOwner.sent).toEqual([])
   })
 })

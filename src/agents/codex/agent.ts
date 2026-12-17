@@ -9,9 +9,6 @@ import { permissionFlags, PERMISSIONS } from './shared/permissions'
 // CODEX§21
 const CLOSE_PAGER = 'q'
 
-// CODEX§15
-const MODEL_EVERY_ACCOUNT_TAKES = 'gpt-6-luna'
-
 export const agent = {
   id: 'codex',
   name: 'Codex',
@@ -79,8 +76,6 @@ export const agent = {
   },
   // CODEX§10
   envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
-  modelEveryAccountTakes: MODEL_EVERY_ACCOUNT_TAKES,
-  strongestModelFamily: 'astra',
   // CODEX§14
   namedModels: [
     { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' },
@@ -88,14 +83,10 @@ export const agent = {
     { id: 'gpt-6-luna', label: 'GPT-6-Luna' }
   ],
   // CODEX§14
-  picksByTaskTier: {
-    'very simple': { model: 'luna', effort: 'low' },
-    normal: { model: 'sol', effort: 'high' },
-    'very hard': { model: 'sol', effort: 'max' }
-  },
+  brandWordStartingItsModelIds: 'gpt',
   // CODEX§15
   smallJobModels: {
-    smallAndQuick: { model: MODEL_EVERY_ACCOUNT_TAKES, effort: 'low' },
+    smallAndQuick: { model: 'gpt-6-luna', effort: 'low' },
     picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' }
   },
   ownSettings: {},

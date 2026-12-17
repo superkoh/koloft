@@ -11,6 +11,7 @@ import {
   trustInAgy
 } from './helpers/env'
 import { startCodex } from './helpers/codex'
+import { closeSettings, openSettings } from './helpers/extensions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   type AgentName,
@@ -75,6 +76,7 @@ async function agentOpen(page: Page, target: string): Promise<void> {
 
 const leaveTimeToCollapseBeforeOpenLands = 'sleep 3; '
 const WAITING_TO_IDLE_MS = 1000
+const MENU_COMMAND_SETTLE_MS = 1500
 const IDLE_TO_SLEEP_MS = 3000
 
 const serverWithPidFile = (env: E2EEnv, port: number, pidFile: string): string =>
@@ -636,7 +638,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
 })
 
 test.describe('Workbench commands and the panel’s first mount', () => {
-  test('a panel command picked while no panel is mounted (View ▸ Close Browser Tab on the welcome screen) does not replay when the panel first mounts', async ({
+  test('a panel command sent while no panel is mounted (View ▸ Close Workbench Tab’s, greyed for the owner on the welcome screen) does not replay when the panel first mounts', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -720,6 +722,112 @@ test.describe('Workbench commands and the panel’s first mount', () => {
       await expect(wbTabs(page)).toHaveCount(1)
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  test('View ▸ Close Workbench Tab is greyed on Changes, on the pinned Browse tab and with the panel shut, and lit on a tab it can close, which it closes', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    seedWorkbenchDefault(env, false)
+    const app = await launchApp(env)
+    const closeLit = (): Promise<boolean | undefined> =>
+      app.evaluate(
+        ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('browser-close-tab')?.enabled
+      )
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await startSessionIn(page, 'ws-a')
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes', {
+        timeout: 20_000
+      })
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await showCategory(page, 'changes')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await showFilesTab(page)
+      await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await clickAppMenuItem(app, page, 'browser-close-tab')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect.poll(() => layoutState(page), { timeout: 20_000 }).toBe('T1')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('with a dialog open, View ▸ New Tab and Close Workbench Tab do nothing, as ⌘1 to ⌘4 do', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await startSessionIn(page, 'ws-a')
+    await showCategory(page, 'web')
+    await expect(wbTabs(page)).toHaveCount(1)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+    await expect(wbTabs(page)).toHaveCount(1)
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await expect(wbTabs(page)).toHaveCount(2)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+    await expect(wbTabs(page)).toHaveCount(2)
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await expect(wbTabs(page)).toHaveCount(1)
+  })
+
+  test('⌘T opens no tab while a web page’s own dialog holds the caret in the panel', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    const srv = await startEchoServer()
+    try {
+      const url = srv.page('/asks', '<!doctype html><html><head><title>Asks</title></head></html>')
+      await startSessionIn(page, 'ws-a')
+      await agentOpen(page, url)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      const guest = await guestByUrl(app, '/asks')
+
+      void guest.evaluate(() => prompt('your name?')).catch(() => {})
+      const modal = page.locator(BROWSER.modal)
+      await modal.locator('.bmodal-field').click()
+      await expect(modal.locator('.bmodal-field')).toBeFocused()
+      await newTab(page)
+      await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+      await expect(wbTabs(page)).toHaveCount(1)
+
+      await modal.locator('.btn-primary').first().click()
+      await expect(modal).toHaveCount(0, { timeout: 20_000 })
+      await focusPanel(page)
+      await newTab(page)
+      await expect(wbTabs(page)).toHaveCount(2)
+    } finally {
+      await srv.close()
     }
   })
 })

@@ -10,11 +10,11 @@ import {
   HAND_BACK_LINE_ERE,
   hookField,
   inASingleQuotedSedProgram,
-  insideAJsonString,
   JSON_STRING_BODY,
   KEEP_GOING_FOR_THE_NOTICE_FN,
   LANGUAGE_FNS,
   NAME_THE_TMUX_SESSION_FN,
+  NOT_VISIBLE_ASCII_ERE,
   QUOTED_NOTE_BYTES,
   QUOTED_PROMPT_BYTES,
   RESULT_GOES_BACK_ERE,
@@ -51,7 +51,10 @@ const NOT_THE_OWNERS_WORDS = [
   ...openingsThatAreNotTheOwnersWords(),
   ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
 ]
-  .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
+  .map(
+    (opening) =>
+      `-e '"content":"<USER_REQUEST>\\\\n${NOT_VISIBLE_ASCII_ERE}*${inASingleQuotedSedProgram(opening)}'`
+  )
   .join(' ')
 
 // ADR-0031 AGY§8
@@ -128,7 +131,7 @@ case "$event" in
   SessionStart) [ -f "$${AGY_START_ENV}" ] && cat "$${AGY_START_ENV}" ;;
   PreInvocation)
     tp="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"transcriptPath" *: *"\\([^"]*\\)".*/\\1/p')"
-    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F ${NOT_THE_OWNERS_WORDS} | tail -n ${OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE} | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
+    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | LC_ALL=C grep -v -E ${NOT_THE_OWNERS_WORDS} | tail -n ${OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE} | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
       oldest=""
       while IFS= read -r line; do
         q="$(printf '%s\\n' "$line" | ${QUOTE_OF_AN_OWNERS_INPUT})"

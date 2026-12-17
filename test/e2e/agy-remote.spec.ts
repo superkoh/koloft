@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process'
-import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
+import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { agyConversationNamesHeartbeat } from '../../src/agents/agy/main/agyMirror'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { barePath } from '../../src/shared/remoteKey'
@@ -218,7 +218,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   test.setTimeout(240_000)
 
   // AGY§4 AGY§11 AGY§12 AGY§31
-  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill, the machine user's own ~/.gemini/config/skills named in its skills.json and readable with no ask, and the API key, the account named above agy's screen; its row binds, takes agy's title and goes working then done", async ({
+  test("an Antigravity session in a remote workspace runs agy in tmux on that machine, on the account's own folder there linked to the machine's ~/.gemini with Koloft's scripts, the koloft skill, the machine user's own ~/.gemini/config/skills named in its skills.json and readable with no ask, and the API key, the account named above agy's screen; an agy too old to take Koloft's API token from its environment gets it as a flag; its row binds, takes agy's title and goes working then done", async ({
     env
   }) => {
     setUp(env)
@@ -229,6 +229,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       path.join(machineHome(env), 'fake-agy-delay'),
       TURN_LONGER_THAN_A_MIRROR_PULL_MS
     )
+    fs.writeFileSync(path.join(machineHome(env), 'fake-agy-version'), MIN_AGY_VERSION)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -238,6 +239,8 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       const [call] = machineAgyCalls(env)
       expect(call.argv[0]).toBe(`--gemini_dir=${accountFolder(env)}`)
       expect(call.env.GEMINI_API_KEY).toBe(true)
+      expect(call.env.ANTIGRAVITY_SERVER_CSRF_TOKEN).toBe(false)
+      expect(call.argv.filter((a) => a.startsWith('--csrf_token='))).toHaveLength(1)
       expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
       const settings = JSON.parse(
         fs.readFileSync(path.join(accountFolder(env), 'antigravity-cli', 'settings.json'), 'utf8')
@@ -1387,7 +1390,6 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     env
   }) => {
     setUp(env)
-    fs.writeFileSync(path.join(machineHome(env), 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
