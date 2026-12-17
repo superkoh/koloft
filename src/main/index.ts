@@ -238,7 +238,7 @@ import {
 import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shared/pastedPictures'
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
 import { pidAlive } from './leftovers'
-import { startToolShim } from './toolShim'
+import { rewriteSudoShimsOfOpenToolShims, startToolShim } from './toolShim'
 import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
 import { reachesThisMacsServer } from '@core/thisMacsServers'
@@ -541,6 +541,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     attention.onExited(tabId, subject)
   },
   asked: (tabId, id) => announceNow(QUESTION_ASKED, { tabId, id }),
+  promptBeforeBind: (tabId, shown) => sendToRenderer(CH.tab.promptBeforeBind, tabId, shown),
   clearAttention: (tabId, boundTo) => attention.clear(tabId, boundTo),
   open: (tabId, target) => {
     if (path.isAbsolute(target) && !fs.existsSync(target)) return
@@ -2774,6 +2775,7 @@ app.whenReady().then(() => {
     connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
+      rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
       if (agentToolsPlugin) agentToolsPlugin = writeAgentPlugin(app.getPath('userData'), agentsMain)
     } catch (err) {
       console.error('[koloft] could not rewrite what a plugin switch changed:', err)
@@ -3136,6 +3138,7 @@ app.whenReady().then(() => {
   for (const agent of startedAgents)
     agent.workspacesBuilt({
       pinnedPaths: () => workspaces.pinnedPathList(),
+      listedPaths: () => workspaces.listedPathList(),
       remoteTargets: () => workspaces.remoteTargets(),
       kept: workspaces.keptInLayout,
       rereadRows: () => workspaces.refresh(),
@@ -4314,7 +4317,7 @@ async function endAndRemove(
   if (liveTabId) {
     await killTabPty(liveTabId)
   } else if (runningWithNoTabOn) {
-    sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
+    void sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
     tell(`${target.title} was opened again, so Koloft did not close it.`)
     return false
@@ -5566,9 +5569,11 @@ const startedPlugins: PluginsStarted = startPlugins(
         killTab: (tabId) => killTabPty(tabId),
         endOnTheMachine: async (id) => {
           const host = workspaceMgr?.machineRunningWithNoTab(id)
-          if (!host || !machineReach.connected(host)) return false
-          sessionBackends.endOnTheMachine(host, id)
-          return (await sessionBackends.waitGoneFromTheMachine(host, id, machineReach)) === 'gone'
+          if (!host || !machineReach.connected(host)) return { ok: false, ownerToldWhy: false }
+          if (await sessionBackends.endOnTheMachine(host, id))
+            return { ok: false, ownerToldWhy: true }
+          const gone = await sessionBackends.waitGoneFromTheMachine(host, id, machineReach)
+          return { ok: gone === 'gone', ownerToldWhy: false }
         },
         closingLoses: async (id, tabId) => {
           const found = closableInTab(id, tabId)

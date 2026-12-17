@@ -38,7 +38,7 @@ import { execFileSync } from 'child_process'
 import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
-import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/main/codexMinimum'
+import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
 import { keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
@@ -246,6 +246,7 @@ beforeEach(() => {
       nextId: vi.fn(() => 'pty-reserved'),
       create: vi.fn(() => ({ id: `pty-${++tab}` })),
       kill: vi.fn(),
+      write: vi.fn(),
       clearResumeIntent: vi.fn()
     } as unknown as CodexSessionDeps['pty'],
     runtime: new SessionRuntime(),
@@ -289,6 +290,12 @@ afterEach(async () => {
 })
 
 describe('CodexSessions', () => {
+  it('Force Close of a Codex session on a machine with no tab shows the owner nothing of its own, so it answers that nobody was told anything and the sidebar may still warn', async () => {
+    const backend = storedBackend(sessions, {} as never, {} as never, () => false)
+
+    await expect(backend.endOnTheMachine('devbox', codexSessionKey(A))).resolves.toBe(false)
+  })
+
   it('moves binding and membership ownership to the native switched checkout', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
@@ -300,6 +307,23 @@ describe('CodexSessions', () => {
     })
     expect(sessions.list()[0]).toMatchObject({ sessionId: codexSessionKey(B), cwd: other })
     expect(sessions.rows(repo).map((row) => row.id)).toEqual([codexSessionKey(A)])
+  })
+
+  // CODEX§14
+  it('picks "1. Try new model" once when a Codex tab stops before its thread opens at the question about a retiring model, and presses nothing for the same rows once the thread is open', async () => {
+    const question = fs.readFileSync(
+      path.join(__dirname, '../../../e2e/fixtures/codex-model-retirement-question.bin'),
+      'utf8'
+    )
+    const asking = await sessions.launch({ kind: 'codex', cwd: repo, firstPrompt: 'hello' })
+    sessions.terminalSaid(asking.id, question)
+    sessions.terminalSaid(asking.id, question)
+    expect(vi.mocked(deps.pty.write).mock.calls).toEqual([[asking.id, '1']])
+
+    const open = await sessions.launch({ kind: 'codex', cwd: other })
+    bind(1, B, other)
+    sessions.terminalSaid(open.id, question)
+    expect(deps.pty.write).toHaveBeenCalledTimes(1)
   })
 
   it('starts the Codex TUI with its update notice turned off, so nothing covers a new session', async () => {
@@ -1817,6 +1841,22 @@ describe('CodexSessions', () => {
     )
     expect(hint).toContain('ROLE-TEXT')
     expect(hint).not.toContain('HELPERS')
+  })
+
+  // CODEX§17
+  it("the owner's own developer_instructions, as Codex reads them for the tab's folder, come first in the ones Koloft hands the app-server, since Koloft's would otherwise replace them", async () => {
+    deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
+    mocks.request.mockImplementation(async (method: string) =>
+      method === 'config/read' ? { config: { developer_instructions: 'OWNER-OTTER' } } : {}
+    )
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+    const hint = transports[0].options.configOverrides!.find((c) =>
+      c.startsWith('developer_instructions=')
+    )!
+    const handed = JSON.parse(hint.slice('developer_instructions='.length)) as string
+    expect(handed.startsWith('OWNER-OTTER\n\n')).toBe(true)
+    expect(handed).toContain('koloft help')
   })
 
   // ADR-0031

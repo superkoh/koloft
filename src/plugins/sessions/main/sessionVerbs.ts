@@ -41,7 +41,12 @@ import {
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
-import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
+import {
+  asItsAgentTakesIt,
+  cannotHoldRefusal,
+  textItCannotHold,
+  withoutBlankEdges
+} from './messageText'
 import { saidNoWithoutTheWords } from './dialog'
 import type { AnswerReader, SaysWords } from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
@@ -903,9 +908,17 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const { ref, last } = args.value
   const found = await findRow(d, 'read', ref)
   if (!found.ok) return refused(found.error)
-  const { row, title } = found.value
+  const { row, title, live } = found.value
   const turns = await d.readTurns(row.id, last)
-  return answered(turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`)
+  const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
+  if (!live || !d.asking(live.tabId)) return answered(said)
+  // CC§2
+  const screen = formatScreen(title, await d.screen(live.tabId))
+  return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
+}
+
+function waitsWithWordsOnScreen(name: string): string {
+  return `${name} is waiting for an answer now. Its screen shows what it asks and the words just above it.`
 }
 
 async function anySessionToClose(
@@ -1032,6 +1045,8 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
+const NOT_VISIBLE_ASCII_IN_FRONT = /^[^!-~]+/
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
@@ -1041,7 +1056,11 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
   ]
   const words = turns
     .flatMap((t) => t.said)
-    .filter((l) => l.who === 'owner' && !notTheOwners.some((o) => l.text.startsWith(o)))
+    .filter(
+      (l) =>
+        l.who === 'owner' &&
+        !notTheOwners.some((o) => l.text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '').startsWith(o))
+    )
     .map((l) => d.ownersWords(l.text).trim())
     .findLast(Boolean)
   return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
@@ -1427,12 +1446,7 @@ export function sessionVerb(
     const session = d.allSessions().find((s) => s.tabId === tabId)
     if (!session) return false
     const to = openTarget(session)
-    const said = `${FROM_KOLOFT}${text}`
-    const cannotHold = textItCannotHold(to.backend, said)
-    if (cannotHold) {
-      d.undelivered(tabId, to, cannotHoldRefusal(cannotHold))
-      return false
-    }
+    const said = asItsAgentTakesIt(to.backend, `${FROM_KOLOFT}${text}`)
     try {
       await onItsWayTo(tabId, () =>
         sendInto(
@@ -1675,7 +1689,12 @@ export function sessionVerb(
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
         if (starter?.tabId && !starter.overseer)
-          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`, starter.tabId)
+          deliverOrReport(
+            caller,
+            starter,
+            asItsAgentTakesIt(starter.backend, `${FROM_KOLOFT}${text}`),
+            starter.tabId
+          )
       })
       return answered(
         [

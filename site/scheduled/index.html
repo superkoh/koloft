@@ -517,6 +517,13 @@
           <a href="../remote/">remote folder</a>.
         </p>
         <p>
+          Koloft may also fail to check whether the run can close at all. After three checks in a
+          row fail, it says so once: a message pops up, and the run's line reads "Done — not closed:
+          could not check whether it can close — …" with the error. The run is told too, with the
+          same kind of message as above. While the run sits still, Koloft checks again each minute.
+          Once its turn is over, a check works and nothing else holds it, the run closes.
+        </p>
+        <p>
           If you quit Koloft while a run that had started working is open and awake (not asleep),
           its tab comes back when Koloft opens. It still counts as the job's open run, so the next
           time is skipped until it closes. A run that only a session it started kept open is the one
