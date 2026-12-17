@@ -147,6 +147,24 @@ const LOGIN_KEPT_IN_MEMORY_ONLY = 'cli_auth_credentials_store="ephemeral"'
 // ADR-0039 CODEX§16
 const REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT = `rm -f "${REMOTE_CODEX_HOME}/auth.json"`
 
+const OWNERS_CODEX_HOME = '$HOME/.codex'
+
+// CODEX§15 CODEX§16
+const READ_THE_OWNERS_OWN_CODEX_FILES = `o="${OWNERS_CODEX_HOME}" k="${REMOTE_CODEX_HOME}"
+if [ -f "$o/AGENTS.md" ] || [ -f "$o/config.toml" ]; then mkdir -p "$k" && chmod 700 "$k"; fi
+if [ -f "$o/AGENTS.md" ] && [ ! -e "$k/AGENTS.md" ] && [ ! -L "$k/AGENTS.md" ]; then ln -s "$o/AGENTS.md" "$k/AGENTS.md"; fi
+if [ -f "$o/config.toml" ] && [ ! -L "$k/config.toml" ]; then
+  if [ -f "$k/config.toml" ]; then
+    awk 'NR == FNR { t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t); have[t] = 1; next }
+{ t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t) }
+t ~ /^\\[/ { keep = t ~ /^\\[projects\\./ && !(t in have); if (keep) have[t] = 1 }
+keep' "$o/config.toml" "$k/config.toml" > "$k/projects.koloft.$$" && [ -s "$k/projects.koloft.$$" ] && { echo; cat "$k/projects.koloft.$$"; } >> "$o/config.toml"
+    rm -f "$k/projects.koloft.$$"
+    mv "$k/config.toml" "$k/config.toml.before-shared"
+  fi
+  ln -s "$o/config.toml" "$k/config.toml"
+fi`
+
 // CODEX§16 PLATFORM§33
 const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = `login_path=$(bash -lc 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
 [ -n "$login_path" ] && PATH="$PATH:$login_path"`
@@ -175,8 +193,10 @@ export const codexMachinePackage: AgentMachinePackage = {
 }
 
 const SET_CONFIG_TABLE_LINE = `set_table_line() {
-  koloft_tmp="$H/config.toml.koloft.$$"
-  touch "$H/config.toml" && h="$1" l="$2" k="$3" awk '
+  koloft_config="$H/config.toml"
+  [ -L "$koloft_config" ] && koloft_config=$(readlink -f "$koloft_config")
+  koloft_tmp="$koloft_config.koloft.$$"
+  touch "$koloft_config" && h="$1" l="$2" k="$3" awk '
 NR == 1 && /\\r$/ { e = "\\r" }
 { t = $0; sub(/^[ \\t]+/, "", t); sub(/[ \\t\\r]+$/, "", t) }
 t ~ /^\\[/ { s = 0; d = 0 }
@@ -186,7 +206,7 @@ t == ENVIRON["h"] && ENVIRON["k"] == "" { f = 1; print; next }
 t == ENVIRON["h"] { print ENVIRON["h"] e; print ENVIRON["l"] e; s = 1; f = 1; next }
 s && t ~ ENVIRON["k"] { next }
 { print }
-END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$H/config.toml" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$H/config.toml" || mv "$koloft_tmp" "$H/config.toml"; }
+END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$koloft_config" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$koloft_config" || mv "$koloft_tmp" "$koloft_config"; }
   rm -f "$koloft_tmp"
 }
 `
@@ -242,6 +262,7 @@ ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
 mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.instance)}" || exit 3
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
+${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
@@ -347,7 +368,7 @@ export function machineAppServerCmd(instance: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
-      `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n` +
+      `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n` +
       `stop_one ${SIDE_SERVER}\necho $$ > "$D/${SIDE_SERVER}.pid"\n` +
       `${CODEX_FIRST_ON_PATH}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\n` +
       'exec codex app-server --stdio -c check_for_update_on_startup=false'

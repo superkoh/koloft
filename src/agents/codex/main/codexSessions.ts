@@ -697,6 +697,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => ({}))
   }
 
+  // CODEX§16
+  private machineConfigAt(
+    machine: string,
+    cwd: string
+  ): Promise<Record<string, unknown> | undefined> {
+    return this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+      .then((read) => record(record(read).config))
+      .catch(() => undefined)
+  }
+
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
     const readConfig = (): Promise<unknown> =>
       this.withRpc(home, (rpc) => rpc.request('config/read', { cwd }))
@@ -1053,9 +1063,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
-    // CODEX§17
+    // CODEX§16 CODEX§17
     const config =
-      !machine && (endpoint || instructions.length) ? await this.configAt(home, cwd) : undefined
+      endpoint || instructions.length
+        ? machine
+          ? await this.machineConfigAt(machine, barePath(cwd))
+          : await this.configAt(home, cwd)
+        : undefined
     const browser = endpoint && config ? this.browserOverrides(config) : []
     this.assertStarting()
     let bound: CodexRun | undefined
