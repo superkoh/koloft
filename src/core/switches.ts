@@ -64,7 +64,7 @@ export const pluginStateOf = (id: string): PluginState => known[id] ?? ON
 export const switchesThatAct = (): Record<string, boolean> =>
   Object.fromEntries(Object.entries(known).map(([id, state]) => [id, state.on]))
 
-const pageOfSwitch = (plugin: PluginManifest): string =>
+export const pageOfSwitch = (plugin: PluginManifest): string =>
   plugin.kind === 'connector' ? 'Settings ▸ Connectors' : 'Settings ▸ Plugins'
 
 export function turnedOffLine(plugin: PluginManifest): string | undefined {

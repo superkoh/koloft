@@ -23,6 +23,8 @@ import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
 import { realpathSafe } from '../../../../src/main/projectInfo'
 import { TODO_NEWS } from '../../../../src/plugins/todo/api'
 import { FROM_KOLOFT } from '../../../../src/plugins/sessions/shared/messageOpenings'
+import { PLUGINS } from '../../../../src/plugins/list'
+import { pageOfSwitch } from '../../../../src/core/switches'
 
 const DEADLINE_MS = 1000
 const CLAUDE_KEY = 's1'
@@ -61,10 +63,9 @@ let passwordsOn: boolean
 let noticeLands: Promise<void>
 let news: ButlerDeps['news']
 let discordOn: boolean | undefined
-const PLUGIN_NAMES: Record<string, string> = {
-  todo: 'Todo',
-  passwords: 'Passwords and sign-in',
-  discord: 'Discord'
+const switchTurned = (id: string, on: boolean): { name: string; on: boolean; page: string } => {
+  const plugin = PLUGINS.find((p) => p.id === id)!
+  return { name: plugin.name, on, page: pageOfSwitch(plugin) }
 }
 
 function make(): Butler {
@@ -123,7 +124,7 @@ function make(): Butler {
     }),
     pluginsNews: (changed, lines) =>
       pluginsChangedNews(
-        Object.entries(changed).map(([id, on]) => ({ name: PLUGIN_NAMES[id], on })),
+        Object.entries(changed).map(([id, on]) => switchTurned(id, on)),
         lines
       ),
     showsPromptBeforeBind: (tabId) => promptShown.has(tabId),
@@ -412,7 +413,7 @@ describe('the butler', () => {
     await fresh.open()
     expect(notices).toHaveLength(1)
     expect(notices[0].startsWith(`${FROM_KOLOFT}${TODO_NEWS.text()} `)).toBe(true)
-    expect(notices[0]).toContain(': Todo is now on. ')
+    expect(notices[0]).toContain(': Todo is now on in Settings ▸ Plugins. ')
     expect(notices[0]).toContain('koloft todo file <workspace> <file>')
     expect(notices[0].split('run koloft todo and do what it prints')).toHaveLength(2)
   })
@@ -461,10 +462,7 @@ describe('the butler', () => {
 
   it('what it is told when the owner changed plugins since its conversation began, pinned', () =>
     expect(
-      pluginsChangedNews([
-        { name: 'Todo', on: false },
-        { name: 'Passwords and sign-in', on: true }
-      ])
+      pluginsChangedNews([switchTurned('todo', false), switchTurned('passwords', true)])
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed.txt'))
 
   // CC§23 CODEX§17 AGY§8
@@ -484,7 +482,7 @@ describe('the butler', () => {
       })
     )
     expect(notices).toEqual([
-      `${FROM_KOLOFT}The owner changed Settings ▸ Plugins after this conversation began: Todo is now off, Passwords and sign-in is now off. A plugin that is off takes away its commands and what your instructions say about it; run koloft help to see what you can use now. There is nothing to answer now.`
+      `${FROM_KOLOFT}The owner changed a switch in Settings after this conversation began: Todo is now off in Settings ▸ Plugins, Passwords and sign-in is now off in Settings ▸ Plugins. A plugin that is off takes away its commands and what your instructions say about it; run koloft help to see what you can use now. There is nothing to answer now.`
     ])
     c.whatItKnowsMayHaveChanged()
     expect(notices).toHaveLength(1)
@@ -497,7 +495,9 @@ describe('the butler', () => {
     transcripts.add(CLAUDE_KEY)
     expect(await c.open()).toEqual({ ok: true, tabId: `tab-resumed-${CLAUDE_KEY}` })
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain('after this conversation began: Todo is now on. ')
+    expect(notices[1]).toContain(
+      'after this conversation began: Todo is now on in Settings ▸ Plugins. '
+    )
   })
 
   it('a switch flipped while a new conversation is still starting is told once it binds, measured against what it was started with', async () => {
@@ -513,7 +513,7 @@ describe('the butler', () => {
     expect(notices).toEqual([])
     c.onBound(opened.tabId, CLAUDE_KEY)
     await vi.waitFor(() => expect(notices).toHaveLength(1))
-    expect(notices[0]).toContain(': Todo is now off. ')
+    expect(notices[0]).toContain(': Todo is now off in Settings ▸ Plugins. ')
   })
 
   it('a message that does not get through, because the butler closed or the hand-over failed, is told again at its next resume', async () => {
@@ -541,7 +541,7 @@ describe('the butler', () => {
     transcripts.add(CLAUDE_KEY)
     await c.open()
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain(': Todo is now off. ')
+    expect(notices[1]).toContain(': Todo is now off in Settings ▸ Plugins. ')
   })
 
   it('a change made while a message is on its way waits for it; when that message fails, both changes are told together in the next message, and when that fails too, at the next resume', async () => {
@@ -562,7 +562,9 @@ describe('the butler', () => {
     noticeLands = new Promise((resolve) => (landSecond = resolve))
     landFirst()
     await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices[1]).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    expect(notices[1]).toContain(
+      ': Todo is now off in Settings ▸ Plugins, Passwords and sign-in is now off in Settings ▸ Plugins. '
+    )
     landSecond()
     await vi.waitFor(() =>
       expect(session.pluginsSeen).toEqual({
@@ -577,7 +579,9 @@ describe('the butler', () => {
     noticeArrives = true
     transcripts.add(CLAUDE_KEY)
     await c.open()
-    expect(notices.at(-1)).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    expect(notices.at(-1)).toContain(
+      ': Todo is now off in Settings ▸ Plugins, Passwords and sign-in is now off in Settings ▸ Plugins. '
+    )
   })
 
   it('only one message is on its way to the butler at a time: a change made meanwhile is sent once that message is in, telling only what the butler has not heard yet', async () => {
@@ -595,7 +599,7 @@ describe('the butler', () => {
 
     land()
     await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices[1]).toContain(': Passwords and sign-in is now off. ')
+    expect(notices[1]).toContain(': Passwords and sign-in is now off in Settings ▸ Plugins. ')
     expect(notices[1]).not.toContain('Todo is now')
     await vi.waitFor(() =>
       expect(session.pluginsSeen).toEqual({
@@ -658,7 +662,7 @@ describe('the butler', () => {
     const back = await c.open()
     if (!back.ok) throw new Error(back.error)
     expect(notices.slice(toldBefore)).toHaveLength(1)
-    expect(notices.at(-1)).toContain(': Todo is now off. ')
+    expect(notices.at(-1)).toContain(': Todo is now off in Settings ▸ Plugins. ')
   })
 
   it('a conversation from before Koloft kept what it knows of the plugins is told nothing of a switch at its first resume, only of later ones', async () => {
@@ -673,14 +677,14 @@ describe('the butler', () => {
     passwordsOn = true
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(1))
-    expect(notices[0]).toContain(': Passwords and sign-in is now on. ')
+    expect(notices[0]).toContain(': Passwords and sign-in is now on in Settings ▸ Plugins. ')
   })
 
   it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came or went with no switch turned, pinned', async () => {
     const off = { on: { github: false }, facts: [] }
     const on = { on: { github: true }, facts: [] }
     await expect(
-      pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, 'claude', off, on))
+      pluginsChangedNews([switchTurned('github', true)], butlerLinesGained(name, 'claude', off, on))
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed-with-lines.txt')
     await expect(linesCameNews(discordLines())).toMatchFileSnapshot(
       '../../prompt-text/butler/lines-came.txt'
@@ -715,7 +719,7 @@ describe('the butler', () => {
     await vi.waitFor(() => expect(notices).toHaveLength(1))
     expect(notices[0]).toBe(
       `${FROM_KOLOFT}${pluginsChangedNews(
-        [{ name: 'Todo', on: true }],
+        [switchTurned('todo', true)],
         butlerLinesGained(
           name,
           'claude',
@@ -808,7 +812,7 @@ describe('the butler', () => {
     facts = []
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(1))
-    expect(notices[0]).toBe(`${FROM_KOLOFT}${pluginsChangedNews([{ name: 'Discord', on: false }])}`)
+    expect(notices[0]).toBe(`${FROM_KOLOFT}${pluginsChangedNews([switchTurned('discord', false)])}`)
   })
 
   it('a conversation whose channel was unbound is not told Discord’s sentences when Discord is switched off and on again, only once a channel is bound again', async () => {
