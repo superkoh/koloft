@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
-import { CSRF_ENV_TAKEN_SINCE } from '../../src/agents/agy/main/agyApi'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
@@ -91,6 +90,10 @@ const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
 const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
+const ASKS_NAMED_ALIKE_SINCE = '1.5.24'
+const ONLY_ANTIGRAVITY_ON = {
+  sessionMethods: { defaultBackend: 'agy', enabled: { claude: false, codex: false, agy: true } }
+}
 
 const accountHome = (env: E2EEnv): string => path.join(env.userData, 'agy-homes', E2E_AGY_ACCOUNT)
 const ownersApp = (env: E2EEnv): string => path.join(ownersGemini(env), 'antigravity-cli')
@@ -225,7 +228,6 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     env
   }) => {
     const PROMPT = 'Tidy the agy readme'
-    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), CSRF_ENV_TAKEN_SINCE)
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, assist: { backend: 'claude' } })
@@ -411,7 +413,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const history = page.getByRole('dialog', { name: 'Restore session · ws-a', exact: true })
       await history.getByRole('button').filter({ hasText: 'first topic' }).click()
       await expect.poll(() => sessionCalls(env).length).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${old.id}`
       ])
@@ -537,6 +539,64 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
+  // AGY§14 AGY§26
+  test('on agy 1.5.24, whose asks to create and to edit a file send the same status message, answering no with koloft session answer while agy’s local API refuses the answer still says no by keys: a file outside the workspace is not made though that ask’s second choice is “always allow”, an edit leaves the file as it was, and a command does not run', async ({
+    env
+  }) => {
+    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), ASKS_NAMED_ALIKE_SINCE)
+    fs.writeFileSync(path.join(env.home, 'fake-agy-api-answers-fail'), '')
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const outside = path.join(env.workspaces.a, '..', 'agy-outside-new.txt')
+    const edited = path.join(env.workspaces.a, 'agy-edit-me.txt')
+    const ran = path.join(env.workspaces.a, 'agy-ran.txt')
+    fs.writeFileSync(edited, 'kept as it was\n')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+      const row = agyRows(page)
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const refused = (): unknown[] =>
+        apiCalls(env)
+          .filter((c) => c.method === 'HandleCascadeUserInteraction')
+          .map((c) => (c.body as { interaction?: unknown }).interaction)
+
+      const asks = [
+        '/write ../agy-outside-new.txt',
+        '/edit agy-edit-me.txt',
+        '/bash touch agy-ran.txt'
+      ]
+      for (const [i, line] of asks.entries()) {
+        await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line])
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        expect(await koloftInSession(page, helperTab, `session answer ${id} no`)).toBe('0')
+        await expect.poll(() => refused().length).toBe(i + 1)
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      }
+      expect(refused()).toEqual(
+        asks.map(() => expect.objectContaining({ permission: { allow: false } }))
+      )
+      expect(fs.existsSync(outside)).toBe(false)
+      expect(fs.readFileSync(edited, 'utf8')).toBe('kept as it was\n')
+      expect(fs.existsSync(ran)).toBe(false)
+      const screen = await terminalText(page, tabId)
+      expect(screen.split('Interrupted').length - 1).toBe(asks.length)
+      expect(screen).not.toContain('Denied:')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // AGY§10
   test('Esc on a command ask in an Antigravity tab takes its row off waiting for approval at once, and Esc in the middle of a turn, which ends it with no done and no Stop, takes it off working at once', async ({
     env
@@ -579,7 +639,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§16
-  test('a session that agy started with koloft session new --name keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({
+  test('a session that agy starts with koloft session new naming a model no account has starts nothing, and the refusal says to tell the owner, not to pick another; one started with --name and no model keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({
     env
   }) => {
     installAgy(env)
@@ -592,17 +652,35 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await startAgy(page, env)
       await runIn(page, centerTerm(page), 'plan the work')
       const parent = await agyConversationOnceFirstTurnEnded(page)
+      const kidRow = wsGroup(page, 'ws-a').locator(
+        `.ws-tab[data-tab-id="${parent.tabId}"] + .ws-subtabs > .ws-tab`
+      )
+      const parentScreen = async (): Promise<string> =>
+        (await terminalText(page, parent.tabId)).replace(/\s+/g, '')
+      const agySessionsBefore = sessionCalls(env).length
 
       await page.evaluate(
         (t) =>
           window.api.terminal.write(
             t,
-            '!koloft session new --model gemini-3.8-flash --effort low --name kid-agy -- report back when done\r'
+            '/koloft session new --model carbon --name kid-agy -- report back when done\r'
           ),
         parent.tabId
       )
-      const kidRow = wsGroup(page, 'ws-a').locator(
-        `.ws-tab[data-tab-id="${parent.tabId}"] + .ws-subtabs > .ws-tab`
+      await expect.poll(parentScreen, { timeout: 30_000 }).toMatch(/koloftexit=[1-9]/)
+      expect(await parentScreen()).toContain(
+        'Donotpickanother--modelor--effortyourself:stopandtelltheowner'
+      )
+      await expect(kidRow).toHaveCount(0)
+      expect(sessionCalls(env)).toHaveLength(agySessionsBefore)
+
+      await page.evaluate(
+        (t) =>
+          window.api.terminal.write(
+            t,
+            '!koloft session new --name kid-agy -- report back when done\r'
+          ),
+        parent.tabId
       )
       await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       const kidTab = (await kidRow.getAttribute('data-tab-id'))!
@@ -872,7 +950,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(mask).toBeVisible({ timeout: 20_000 })
       await expect(mask).not.toContainText('Claude')
       await expect.poll(() => sessionCalls(env).length).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -912,7 +990,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       page = await app.firstWindow()
       await waitBooted(page)
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -986,7 +1064,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
 
       await ordinary.click()
       await expect.poll(() => sessionCalls(env).length).toBe(3)
-      expect(sessionCalls(env)[2].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[2].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1028,7 +1106,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       page = await app.firstWindow()
       await waitBooted(page)
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1059,7 +1137,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await chooseBackend(page, 'Antigravity')
       await expect.poll(() => sessionCalls(env).length).toBe(1)
       const [call] = sessionCalls(env)
-      expect(call.argv.slice(2)).toEqual(['--dangerously-skip-permissions'])
+      expect(call.argv.slice(1)).toEqual(['--dangerously-skip-permissions'])
       expect(fs.realpathSync(call.cwd)).not.toBe(fs.realpathSync(env.workspaces.a))
       expect(path.basename(call.cwd)).toBe('agy-tree')
       await runIn(page, centerTerm(page), 'work in the tree')
@@ -1157,7 +1235,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await agyRows(page).click()
       await expect.poll(() => sessionCalls(env).length).toBe(2)
       expect(sessionCalls(env)[1].cwd).toBe(first.cwd)
-      expect(sessionCalls(env)[1].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[1].argv.slice(1)).toEqual([
         '--dangerously-skip-permissions',
         `--conversation=${id}`
       ])
@@ -1213,7 +1291,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('a scheduled job set to run in Antigravity offers agy’s models by name and only the thinking levels the picked model takes, showing Same as usual while the model would refuse the picked level and the level again once a model takes it, and starts agy with that level on Neon, saying so, as the account has no Carbon, on "Same as my other sessions", which with Skip permission prompts on skips agy\'s asks; its task, which starts with /, is typed once agy is ready instead of given with -i, and the run finishes', async ({
+  test('a scheduled job set to run in Antigravity offers the models the account lists by their short names and only the thinking levels the picked model takes, showing Same as usual while the model would refuse the picked level and the level again once a model takes it, and starts agy with that level on the newest model of the picked name, on "Same as my other sessions", which with Skip permission prompts on skips agy\'s asks; its task, which starts with /, is typed once agy is ready instead of given with -i, and the run finishes', async ({
     env
   }) => {
     const TASK = '/daily-report now'
@@ -1237,30 +1315,35 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         hasText: /^(Same as usual|Low|Medium|High|Extra high|Max)$/
       })
 
+      const models = dlg.locator('.chip', {
+        hasText: /^(Neon|Hydrogen|Argon|Flash|Pro|Carbon|Other…|Gemini .*)$/
+      })
+
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'High'])
-      await chip('Gemini 4 Hydrogen').click()
+      await expect(models).toHaveText(['Neon', 'Hydrogen', 'Argon', 'Flash', 'Pro'])
+      await chip('Hydrogen').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High', 'Extra high'])
       await chip('Extra high').click()
-      await chip('Gemini 4 Carbon').click()
+      await expect(dlg.locator('.chip.on', { hasText: /^Extra high$/ })).toHaveCount(1)
+      await chip('Argon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High'])
       await expect(dlg.locator('.chip.on', { hasText: /^Same as usual$/ })).toHaveCount(1)
-      await chip('Gemini 4 Neon').click()
+      await chip('Neon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High', 'Extra high'])
       await expect(dlg.locator('.chip.on', { hasText: /^Extra high$/ })).toHaveCount(1)
       await chip('Medium').click()
-      await chip('Gemini 4 Carbon').click()
+      await chip('Argon').click()
       await expect(thinking).toHaveText(['Same as usual', 'Low', 'Medium', 'High'])
+      await expect(dlg.locator('.chip.on', { hasText: /^Medium$/ })).toHaveCount(1)
+      await chip('Neon').click()
       await expect(dlg.locator('.chip.on', { hasText: /^Medium$/ })).toHaveCount(1)
       await expect(dlg.locator('.chip.on', { hasText: 'Same as my other sessions' })).toHaveCount(1)
       await dlg.locator('.modal-foot .btn-primary').click()
-      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · gemini-4-carbon · medium`)
+      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · neon · medium`)
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
-      await expect(page.locator('.toast-msg')).toContainText(
-        'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
-      )
 
       await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(1)
-      expect(sessionCalls(env)[0].argv.slice(2)).toEqual([
+      expect(sessionCalls(env)[0].argv.slice(1)).toEqual([
         '--model',
         'gemini-4-neon',
         '--effort',
@@ -1335,7 +1418,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const enable = page.getByRole('switch', { name: 'Enable Antigravity', exact: true })
       await expect(enable).toBeChecked()
       await expect(page.locator('.set-row', { has: enable }).locator('.set-lab')).toContainText(
-        '1.4.0 · found'
+        '1.5.10 · found'
       )
 
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
@@ -1688,12 +1771,13 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§20
-  test('Assist set to Antigravity routes a ⌘P start with agy -p in a throwaway Gemini folder, which it removes after, and leaves no Antigravity row in the sidebar', async ({
+  test('with Antigravity the only agent switched on, a ⌘P start is routed by agy -p on its small fixed model in a throwaway Gemini folder, which it removes after, and the sidebar gains only the session it starts, on the account’s own folder', async ({
     env
   }) => {
     const PROMPT = 'Fix the flaky login test'
     installAgy(env)
-    seedSettings(env, { hintsOff: true, assist: { backend: 'agy' } })
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, ...ONLY_ANTIGRAVITY_ON })
     fs.writeFileSync(
       path.join(env.home, 'fake-agy-assist-reply'),
       JSON.stringify({ workspace: 1, worktree: 'main', title: 'Flaky login', why: 'ws-a.' })
@@ -1708,7 +1792,9 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await askBox.fill(PROMPT)
       await page.keyboard.press('Enter')
 
-      await expect.poll(() => readAllCalls(env).length, { timeout: 40_000 }).toBe(1)
+      await expect.poll(() => sessionCalls(env).length, { timeout: 40_000 }).toBe(1)
+      expect(sessionCalls(env)[0].geminiDir).toBe(accountHome(env))
+      expect(readAllCalls(env)).toHaveLength(0)
       const shots = path.join(env.userData, 'agy-one-shots')
       const oneShots = agyCalls(env).filter(
         (c) => c.argv.includes('-p') && !c.argv.includes('/usage')
@@ -1728,12 +1814,11 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         expect(shot.env.GEMINI_API_KEY).toBe(true)
       }
       expect(oneShots.some((c) => c.argv[2].includes(PROMPT))).toBe(true)
-      expect(sessionCalls(env)).toHaveLength(0)
       await expect.poll(() => fs.readdirSync(shots)).toEqual([])
       await expect(wsRows(page, 'ws-a')).toHaveCount(1)
       await expect(
         wsRows(page, 'ws-a').getByRole('img', { name: 'Antigravity', exact: true })
-      ).toHaveCount(0)
+      ).toHaveCount(1)
     } finally {
       await quitAndClose(app)
     }
@@ -1771,7 +1856,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     env
   }) => {
     installAgy(env)
-    seedSettings(env, { hintsOff: true, assist: { backend: 'agy' } })
+    seedSettings(env, { hintsOff: true, ...ONLY_ANTIGRAVITY_ON })
     fs.writeFileSync(
       path.join(env.home, 'fake-agy-assist-reply'),
       JSON.stringify({ workspace: 1, worktree: 'main', title: 'Flaky login', why: 'ws-a.' })
@@ -1801,66 +1886,6 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       expect(fs.existsSync(shots)).toBe(false)
     } finally {
       if (pid) killSession(pid, env)
-    }
-  })
-
-  // AGY§21
-  test('an Assist job set to Gemini 4 Carbon runs agy -p on Neon when the account has no Carbon, and says so once', async ({
-    env
-  }) => {
-    const PROMPT = 'Fix the flaky login test'
-    const NOTE =
-      'Koloft Assist: This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
-    installAgy(env)
-    seedSettings(env, {
-      hintsOff: true,
-      assist: {
-        backend: 'agy',
-        rows: { route: { backend: 'agy', model: 'gemini-4-carbon', effort: 'medium' } }
-      }
-    })
-    fs.writeFileSync(
-      path.join(env.home, 'fake-agy-assist-reply'),
-      JSON.stringify({ workspace: 1, worktree: 'main', title: 'Flaky login', why: 'ws-a.' })
-    )
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      const note = page.locator('.toast-msg', { hasText: NOTE })
-      const ranOn = (model: string): string[][] =>
-        agyCalls(env)
-          .filter((c) => c.argv[1] === '-p' && c.argv.includes(model))
-          .map((c) => c.argv.slice(5))
-      const ask = async (): Promise<void> => {
-        await sendShortcut(app, 'shortcut:command-palette')
-        const askBox = page.locator('.modal.palette').getByRole('textbox', { name: 'Ask or jump' })
-        await expect(askBox).toBeFocused()
-        await askBox.fill(PROMPT)
-        await page.keyboard.press('Enter')
-      }
-      await ask()
-      await expect(note).toBeVisible({ timeout: 40_000 })
-      await expect.poll(() => readAllCalls(env).length, { timeout: 40_000 }).toBe(1)
-      expect(ranOn('gemini-4-neon')).toEqual([['--model', 'gemini-4-neon', '--effort', 'medium']])
-      expect(ranOn('gemini-4-carbon')).toEqual([])
-      await expect(note).toHaveCount(0)
-
-      await ask()
-      let saidAgain = false
-      await expect
-        .poll(
-          async () => {
-            saidAgain ||= (await note.count()) > 0
-            return readAllCalls(env).length
-          },
-          { timeout: 40_000 }
-        )
-        .toBe(2)
-      expect(ranOn('gemini-4-neon')).toHaveLength(2)
-      expect(saidAgain).toBe(false)
-    } finally {
-      await quitAndClose(app)
     }
   })
 

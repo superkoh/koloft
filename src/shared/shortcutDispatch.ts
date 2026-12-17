@@ -1,9 +1,5 @@
-import type {
-  BrowserCommand,
-  ShowCategoryShortcut,
-  WindowCommand,
-  WorkbenchShortcut
-} from './types'
+import type { BrowserCommand, WindowCommand, WorkbenchShortcut } from './types'
+import { COMMAND_OF_DIGIT } from './workbenchCategories'
 
 export type PaneCommand = Exclude<BrowserCommand, 'toggle-browser' | 'toggle-focus-mode'>
 
@@ -42,13 +38,6 @@ export interface GuestKeyInput {
 
 export type GuestForwardedCommand = PaneCommand | 'find' | WorkbenchShortcut
 
-const SHOW_CATEGORY_KEYS: Record<string, ShowCategoryShortcut> = {
-  '1': 'show-changes',
-  '2': 'show-files',
-  '3': 'show-web',
-  '4': 'show-terminal'
-}
-
 // PLATFORM§7
 export function guestShortcut(input: GuestKeyInput): GuestForwardedCommand | null {
   if (!input.meta && !input.control) return null
@@ -63,7 +52,7 @@ export function guestShortcut(input: GuestKeyInput): GuestForwardedCommand | nul
   if (key === 'l') return 'browser-focus-address'
   if (key === 'w') return 'browser-close-tab'
   if (key === 'f') return 'find'
-  return (input.meta && SHOW_CATEGORY_KEYS[key]) || null
+  return (input.meta && COMMAND_OF_DIGIT.get(key)) || null
 }
 
 // PLATFORM§7

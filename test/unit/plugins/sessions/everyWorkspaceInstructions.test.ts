@@ -15,8 +15,7 @@ import {
 import { everyWorkspacePart } from '../../../../src/plugins/sessions/main/everyWorkspaceInstructions'
 import {
   EVERY_WORKSPACE_TEXT_MAX_BYTES,
-  WORKSPACE_TEXT_MAX_BYTES,
-  workspaceTextBytes
+  WORKSPACE_TEXT_MAX_BYTES
 } from '../../../../src/plugins/sessions/shared/workspaceInstructions'
 import { sanitizeLoadedSettings } from '../../../../src/shared/settingsOps'
 import type { SessionDefaults } from '../../../../src/shared/types'
@@ -73,7 +72,7 @@ describe('what a new session gets of the instructions the owner wrote', () => {
 
 describe('how long the instructions for every workspace may be', () => {
   it('a Codex session with both blocks at their limits stays within the length seen reaching the model whole', () => {
-    const own = textOfBytes('中', WORKSPACE_TEXT_MAX_BYTES - workspaceTextBytes('', ''))
+    const own = textOfBytes('中', WORKSPACE_TEXT_MAX_BYTES)
     const shared = textOfBytes('中', EVERY_WORKSPACE_TEXT_MAX_BYTES)
     const text = [
       koloftPrompt('codex'),

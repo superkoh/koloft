@@ -79,6 +79,7 @@ import { freshnessShown } from '@shared/freshnessOps'
 import { behindBadge } from '../freshnessView'
 import { rowSelector } from '../hints'
 import { FreshnessPopover } from './FreshnessPopover'
+import { useHasConnectorAccounts } from './WorkspaceConnectorsPicker'
 import { basename } from '@shared/preview'
 import { hostOf, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
 import { remoteDotTitle, workspaceMenuCount } from '../remoteWorkspace'
@@ -125,12 +126,16 @@ function handEndedSessionToNew(
     .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
 }
 
-const ENDED_ROW_TIP = 'Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it'
+const endedRowTip = (cmdWClosesForGood: boolean): string =>
+  `Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it${cmdWClosesForGood ? ' for good' : ''}`
 
 const GIB = 2 ** 30
 const SMALLEST_MEMORY_SHOWN_GB = 0.05
 const SLOWED_TITLE =
   'Memory is critical: the builds and tests this session runs are slowed until you open it. The agent itself is not slowed.'
+
+const ROW_MENU = 'sidebar-row'
+const PARKED_CARD = 'sidebar-parked'
 
 const gbLabel = (bytes: number): string => `≈${(bytes / GIB).toFixed(1)} GB`
 
@@ -368,6 +373,7 @@ const SessionRowView = memo(function SessionRowView({
             className={'ws-tab-parked' + (badgeRunning ? ' bg-run' : '')}
             title={badgeLines}
             aria-label={badgeHeading}
+            data-menu={PARKED_CARD}
             onClick={(e) => actions.openParked(e, id)}
           >
             {badgeText}
@@ -553,6 +559,8 @@ function SidebarFloating({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onWorkspaceConnectors,
+  hasConnectorAccounts,
   onRemoveWorkspace
 }: {
   ctl: RefObject<FloatingCtl | null>
@@ -561,6 +569,8 @@ function SidebarFloating({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
+  hasConnectorAccounts: boolean
   onRemoveWorkspace: (wsPath: string) => void
 }): JSX.Element {
   const rows = useStore((s) => s.workspaceRows)
@@ -602,8 +612,8 @@ function SidebarFloating({
     if (sidebarHidden) closeAll()
   }, [sidebarHidden])
 
-  useDismissOnOutside(!!menu, setMenu)
-  useDismissOnOutside(!!parkedPop, setParkedPop)
+  useDismissOnOutside(!!menu, setMenu, ROW_MENU)
+  useDismissOnOutside(!!parkedPop, setParkedPop, PARKED_CARD)
 
   const tabIdFor = (sessionId: string): string | undefined =>
     liveTabOf(sessionId, sessions, storeTabs)
@@ -639,7 +649,7 @@ function SidebarFloating({
     if (t.kind === 'workspace')
       return workspaceMenuCount(
         { missing: t.missing, isGit: t.isGit },
-        fillsOf(WORKSPACE_MENU).length
+        fillsOf(WORKSPACE_MENU).length + (hasConnectorAccounts ? 1 : 0)
       )
     const ended = endedTabOf(t.row, storeTabs, sessions)
     if (ended) {
@@ -845,6 +855,17 @@ function SidebarFloating({
               >
                 Session defaults…
               </div>
+              {hasConnectorAccounts && (
+                <div
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    onWorkspaceConnectors(target.wsPath)
+                  }}
+                >
+                  Connectors…
+                </div>
+              )}
               {fillsOf(WORKSPACE_MENU).map((entry) => (
                 <div
                   key={entry.label}
@@ -909,7 +930,7 @@ function SidebarFloating({
               requestCloseTab(ended.id)
             }}
           >
-            Close<span className="k">⌘W</span>
+            Close{!canCloseForGood && <span className="k">⌘W</span>}
           </div>
           {canCloseForGood && (
             <div
@@ -919,7 +940,7 @@ function SidebarFloating({
                 requestCloseSession(ended.id)
               }}
             >
-              Close for good
+              Close for good<span className="k">⌘W</span>
             </div>
           )}
         </div>
@@ -1014,6 +1035,7 @@ function SidebarFloating({
     return (
       <div
         className="tbu-pop parked"
+        data-menu={PARKED_CARD}
         style={{ left: parkedPop.left, top: parkedPop.top }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1088,7 +1110,9 @@ function SidebarFloating({
 
   return (
     <>
-      {renderMenu()}
+      <div data-menu={ROW_MENU} style={{ display: 'contents' }}>
+        {renderMenu()}
+      </div>
       {renderFresh()}
       {renderParked()}
     </>
@@ -1100,14 +1124,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   launchable,
   onNewWorktreeSession,
   onRestoreSession,
-  onSessionDefaults
+  onSessionDefaults,
+  onWorkspaceConnectors
 }: {
   onNewSession: (wsPath: string, backend?: BackendId) => void
   launchable: Record<HostId, LaunchMenu>
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onWorkspaceConnectors: (wsPath: string) => void
 }): JSX.Element {
+  const hasConnectorAccounts = useHasConnectorAccounts()
   const listedRows = useStore((s) => s.workspaceRows)
   const welcomeActive = useStore((s) => s.welcomeActive)
   const listedClaimed = useStore((s) => s.claimedWorkspaces)
@@ -1398,7 +1425,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             tabId={tabId}
             tooltip={
               ended
-                ? ENDED_ROW_TIP
+                ? endedRowTip(fullCloseTarget(ended, sessions) !== null)
                 : running || row.pending
                   ? undefined
                   : relTime(row.mtime, now.getTime()) +
@@ -1538,6 +1565,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onNewWorktreeSession={onNewWorktreeSession}
             onRestoreSession={onRestoreSession}
             onSessionDefaults={onSessionDefaults}
+            onWorkspaceConnectors={onWorkspaceConnectors}
+            hasConnectorAccounts={hasConnectorAccounts}
             onRemoveWorkspace={(path) => void removeWorkspace(path)}
           />
 

@@ -3,11 +3,13 @@ import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
-import type {
-  BackendSessionInfo,
-  BackendSessionRow,
-  CreateTabOptions,
-  LaunchPermission
+import {
+  isPlaceholderSessionTitle,
+  type BackendSessionInfo,
+  type BackendSessionRow,
+  type CreateTabOptions,
+  type LaunchPermission,
+  type ModelOnAccounts
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -349,7 +351,10 @@ function shellWritesFrom(file: string, pulled: () => Promise<void>): () => Promi
 
 export interface CodexSessionDeps extends StoredSessionDeps {
   machine?: CodexMachineDeps
-  pickHome(resumeSessionId?: string): { account: string; home: string; notice?: string } | undefined
+  pickHome(
+    resumeSessionId?: string,
+    onAccounts?: ModelOnAccounts
+  ): { account: string; home: string; notice?: string } | undefined
   homeOf(sessionId: string): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
   replyLanguageScript(): string
@@ -665,7 +670,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return []
   }
 
-  endOnTheMachine(): void {}
+  async endOnTheMachine(): Promise<boolean> {
+    return false
+  }
 
   goneFromTheMachine(): boolean {
     return true
@@ -786,7 +793,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   async relistMachine(machine: string, onlyIfReadBefore = false): Promise<boolean> {
-    if (onlyIfReadBefore && !this.machineHistory.has(machine)) return true
+    if (
+      onlyIfReadBefore &&
+      !this.machineHistory.has(machine) &&
+      !this.hasAnUnnamedSessionOn(machine)
+    )
+      return true
     await this.machineHistory.get(machine)?.reading?.catch(() => undefined)
     if (this.shuttingDown) return true
     return this.refreshMachineHistory(machine, true).then(
@@ -797,6 +809,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         return true
       }
     )
+  }
+
+  private hasAnUnnamedSessionOn(machine: string): boolean {
+    return this.store
+      .listMembers()
+      .some((m) => hostOfKey(m.key) === machine && isPlaceholderSessionTitle(m.title))
   }
 
   private async readMachineHistory(machine: string): Promise<void> {
@@ -990,7 +1008,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   protected prepare(opts: CreateTabOptions): CodexLaunch {
     // CODEX§15 CODEX§18 ADR-0030
-    const picked = this.deps.pickHome(opts.resumeSessionId)
+    const picked = this.deps.pickHome(opts.resumeSessionId, opts.modelOnAccounts)
     if (!picked) throw new Error(this.deps.noAccountMessage('codex'))
     if (picked.notice) this.deps.error(picked.notice)
     return { picked, binary: this.binary!, processEnv: this.processEnv }
@@ -1004,7 +1022,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     ctx: StartContext,
     { picked, binary, processEnv }: CodexLaunch
   ): Promise<CodexRun> {
-    const { opts, cwd, resource, freshWorktree, workspace, rules } = ctx
+    const { opts, cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
     const machine = parseRemoteKey(cwd)?.host
     const trustedOnMachine: string[] = []
@@ -1067,8 +1085,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       : this.startOpenShim(
           process.env.ZDOTDIR,
           (target) => observe({ type: 'open', target }),
-          agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
-          rules
+          agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
         )
     const env = openShim
       ? {
@@ -1094,7 +1111,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         : undefined
     )
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     )
@@ -1357,8 +1374,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private startOpenShim(
     userZdotdir: string | undefined,
     open: (target: string) => void,
-    agent?: (dir: string, name: string, raw: unknown) => void,
-    rules?: string
+    agent?: (dir: string, name: string, raw: unknown) => void
   ): { shimDir: string; zdotDir: string; release(): void } {
     const { shim, release } = this.deps.startToolShim(
       {
@@ -1372,8 +1388,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         cannotWriteTheRequest: CODEX_SANDBOX_IS_READ_ONLY,
         userZdotdir,
         open,
-        agent,
-        rules
+        agent
       }
     )
     return { shimDir: shim.shimDir, zdotDir: shim.zdotDir, release }

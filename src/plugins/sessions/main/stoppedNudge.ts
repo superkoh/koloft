@@ -29,6 +29,7 @@ export interface StoppedSession {
   replyWentElsewhere: boolean
   replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
+  ownerTurnedWhatIsNextAsksOff: boolean
 }
 
 type WhyNotNudged =
@@ -292,10 +293,6 @@ export class StoppedNudge {
     this.reportedInItsTurn.add(tabId)
   }
 
-  inANudgedTurn(tabId: string): boolean {
-    return this.startedByANudge.has(tabId)
-  }
-
   onlyAnswersANudge(tabId: string): boolean {
     if (!this.startedByANudge.has(tabId) || this.askedInItsTurn.has(tabId)) return false
     return this.toldToReport.has(tabId) || !this.workedInItsTurn.has(tabId)
@@ -427,13 +424,10 @@ export class StoppedNudge {
     this.owe(this.sessionOf(tabId))
   }
 
-  willNudge(tabId: string): boolean {
-    if (this.toldJustNow(tabId)) return true
-    return this.quietSince.has(tabId) && !this.whyHeld(tabId) && !!this.nudgeOf(tabId)
-  }
-
-  waitedBeforeNudge(tabId: string): boolean {
-    return this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)
+  keptAwakeForItsNudge(tabId: string): boolean {
+    return (
+      (this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)) || this.toldJustNow(tabId)
+    )
   }
 
   forget(tabId: string, dropOwed = false): void {
@@ -443,7 +437,7 @@ export class StoppedNudge {
     if (dropOwed) this.clearOwed(sessionId)
   }
 
-  private whyHeld(tabId: string, status = this.d.statusOf(tabId)): WhyHeld | null {
+  private whyHeld(tabId: string, status: SessionStatus): WhyHeld | null {
     if (status !== 'waiting' && status !== 'idle') return 'working-or-asking'
     if (this.d.ownerHasUnsentWords(tabId)) return 'owner-has-unsent-words'
     if (this.d.aMessageIsOnItsWay(tabId)) return 'a-message-is-on-its-way'
@@ -496,6 +490,11 @@ export class StoppedNudge {
         continue
       }
       const nudge = nudgeFor(stopped, this.alreadyToldNotClosed(tabId))
+      if ('ask' in nudge && nudge.ask === 'the-owner' && stopped.ownerTurnedWhatIsNextAsksOff) {
+        this.clearOwedForTab(tabId)
+        this.d.note(tabId, 'not told: owner-turned-what-is-next-asks-off')
+        continue
+      }
       this.d.note(tabId, whatWasTold(nudge))
       void this.tell(tabId, nudge).then((arrived) => {
         if (!arrived) this.d.note(tabId, 'the nudge did not arrive')
@@ -511,11 +510,6 @@ export class StoppedNudge {
 
   private alreadyToldNotClosed(tabId: string): string | undefined {
     return this.nudgedWithoutDoingIt.has(tabId) ? undefined : this.toldNotClosed.get(tabId)
-  }
-
-  private nudgeOf(tabId: string): Nudge | null {
-    const stopped = this.d.stopped(tabId)
-    return whyNotNudged(stopped) ? null : nudgeFor(stopped, this.alreadyToldNotClosed(tabId))
   }
 
   private tell(tabId: string, nudge: Nudge): Promise<boolean> {

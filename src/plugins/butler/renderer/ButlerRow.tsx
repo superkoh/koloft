@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { IconAssist, IconClose } from '@renderer/icons'
 import { butlerName, butlerTitle, renamedButler } from '../shared/names'
 import { attentionReason } from '@shared/types'
-import { assistBackendsFor, assistRowBackend } from '@shared/assistPicks'
+import { butlerBackend, butlerBackends } from '@shared/assistPicks'
 import { butlerStart } from '@shared/butlerStart'
 import { settingsPaneName } from '@shared/settingsPanes'
 import { useInstalledBackends } from '@renderer/useInstalledBackends'
@@ -51,7 +51,7 @@ export function ButlerRow(): JSX.Element {
   const where = fills.map((f) => f.where).join('')
   const children = useButlerFolderRows()
   const setUp = useStore(butlerSetUp)
-  const backend = useStore((s) => assistRowBackend('butler', assistInputs(s)))
+  const backend = useStore((s) => butlerBackend(assistInputs(s)))
   const name = useStore((s) => s.settings.butler.name)
   const butlerKeys = useStore((s) => s.settings.butlerSession.sessionIds)
   const sessions = useStore((s) => s.sessions)
@@ -62,7 +62,7 @@ export function ButlerRow(): JSX.Element {
   const opened = useButler((s) => s.openedTab)
   const askToSetUp = (): void => useButler.setState({ setUpAsked: true })
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null)
-  useDismissOnOutside(!!menu, setMenu)
+  useDismissOnOutside(!!menu, setMenu, 'butler-row')
 
   const tabId = butlerTabOf(sessions, opened, tabs)
   const sess = tabId ? sessions.find((s) => s.tabId === tabId) : undefined
@@ -159,7 +159,7 @@ export function ButlerRow(): JSX.Element {
       {/* ADR-0013 */}
       {createPortal(
         menu && (
-          <div className="menu" style={{ left: menu.left, top: menu.top }}>
+          <div className="menu" data-menu="butler-row" style={{ left: menu.left, top: menu.top }}>
             {menuItems}
           </div>
         ),
@@ -178,7 +178,7 @@ function WhyButlerCannotStart(): JSX.Element | null {
   const { installed } = useInstalledBackends()
   if (!accounts || !installed) return null
   const start = butlerStart(
-    assistBackendsFor('butler', { assist, sessionMethods, accounts }),
+    butlerBackends({ assist, sessionMethods, accounts }),
     { enabled: sessionMethods.enabled, installed, accounts },
     name
   )
