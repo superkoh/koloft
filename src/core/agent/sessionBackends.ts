@@ -117,7 +117,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   machineOfTab(tabId: string): string | undefined
   machinesWithTabs(): string[]
   sessionsRunningOnTheMachine(workspace: string): string[]
-  endOnTheMachine(host: string, key: string): void
+  endOnTheMachine(host: string, key: string): Promise<boolean>
   goneFromTheMachine(host: string, key: string): boolean
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined>
   stopBackground(tabId: string, itemId: string): Promise<string | null>
@@ -141,6 +141,7 @@ export interface SessionLifecycle {
   open(tabId: string, target: string): void
   turnEnded(tabId: string, turn: Turn, endedAfterTheNextBegan: boolean, lastReply?: string): void
   asked(tabId: string, id: string): void
+  promptBeforeBind(tabId: string, shown: boolean): void
 }
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
@@ -154,6 +155,7 @@ export class SessionBackends {
   private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
   isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
   endsItsTurnsQuietly: (sessionId: string) => boolean = () => false
+  ownerWantsWhatIsNextAsked: () => boolean = () => true
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
@@ -197,6 +199,8 @@ export class SessionBackends {
         )
       case 'asked':
         return this.lifecycle.asked(tabId, String(++this.questionsAsked))
+      case 'prompt-before-bind':
+        return this.lifecycle.promptBeforeBind(tabId, event.shown)
       case 'prompt':
         this.lifecycle.prompted(tabId)
         break
@@ -255,7 +259,10 @@ export class SessionBackends {
   }
 
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds = request.quietTurnEnds || this.endsItsTurnsQuietly(request.sessionId)
+    const quietTurnEnds =
+      request.quietTurnEnds ||
+      !this.ownerWantsWhatIsNextAsked() ||
+      this.endsItsTurnsQuietly(request.sessionId)
     return (
       this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
@@ -482,8 +489,8 @@ export class SessionBackends {
     return this.builtInListOrder().flatMap((b) => b.sessionsRunningOnTheMachine(workspace))
   }
 
-  endOnTheMachine(host: string, key: string): void {
-    this.ownerOfSession(key)?.endOnTheMachine(host, key)
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
+    return (await this.ownerOfSession(key)?.endOnTheMachine(host, key)) ?? false
   }
 
   async waitGoneFromTheMachine(
@@ -544,6 +551,7 @@ export class SessionBackends {
     const quietTurnEnds =
       options.quietTurnEnds ||
       options.scheduled ||
+      !this.ownerWantsWhatIsNextAsked() ||
       (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
     const backend = this.get(options.kind)
     const launch = { ...options, quietTurnEnds }

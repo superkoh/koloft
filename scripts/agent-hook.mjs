@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { needsInstall, worktreeOf } from './worktree-deps-state.mjs'
+import { MAY_HAVE_UNQUOTED_GLOB } from './unquoted-globs.mjs'
 
 // ADR-0053 CODEX§27 AGY§12
 
@@ -54,7 +55,8 @@ function shellCommand() {
 
 function beforeShellCommand() {
   const command = shellCommand()
-  if (typeof command !== 'string' || !COULD_PUSH.test(command)) return
+  if (typeof command !== 'string') return
+  if (!COULD_PUSH.test(command) && !MAY_HAVE_UNQUOTED_GLOB.test(command)) return
   const r = runScript('push-checks.mjs', [], { cwd, tool_input: { command } })
   if (r.status === 2) {
     const reason = r.stderr.trim()

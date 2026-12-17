@@ -5,6 +5,7 @@ import { shq } from '@shared/shellQuote'
 import {
   CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
   JSON_STRING_BODY,
+  NOT_VISIBLE_ASCII_ERE,
   languageFns,
   type ArmBodies,
   messageArms,
@@ -53,7 +54,7 @@ export const SENT_TO_A_SESSION_EVENT = 'sent'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-// CC§1
+// CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
 SECONDS=0
 reg="$1"; tab="$2"; event="$3"
@@ -299,11 +300,11 @@ case "$event" in
         *'"prompt":"<cross-session-message from-mode=\\"'*)
           [ -n "$id" ] && grep -qxF "$id" "$reg/$tab${SENT_IDS_SUFFIX}" 2>/dev/null && sent=1 ;;
       esac
-      case "$(prompt_body | LC_ALL=C sed -E -e 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
+      case "$(prompt_body | LC_ALL=C sed -E -e 's/^(${NOT_VISIBLE_ASCII_ERE}*<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n)+//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('        ', ARMS)}
         *)
-          case "$input" in
-            *'"prompt":"<cross-session-message '*|*'"prompt":"<task-notification>'*|*'"prompt":"<agent-message '*) ;;
+          case "$(prompt_body | LC_ALL=C sed -E ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
+            '<cross-session-message '*|'<task-notification>'*|'<agent-message '*) ;;
             *)
               ${QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS}
               [ -f "$reg/$tab.conductor" ] && : > "$reg/$tab.typed"
