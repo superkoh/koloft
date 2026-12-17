@@ -177,11 +177,15 @@ export class Rooms {
   async closed(tabId: string): Promise<void> {
     const room = this.ofTab(tabId)
     this.forget(tabId)
-    if (!room || room.closed) return
+    if (!room || room.closed || this.heldByAnyTab(room)) return
     const { threadId } = room
     this.change(threadId, { putDown: true, closed: true })
     await this.d.link.postWithoutPush(threadId, CLOSED_IN_ROOM).catch(() => undefined)
     await this.d.link.archiveThread(threadId).catch(() => undefined)
+  }
+
+  private heldByAnyTab(room: SessionRoom): boolean {
+    return [...this.keyOfTab.values()].some((key) => room.keys.includes(key))
   }
 
   stopped(tabId: string): void {

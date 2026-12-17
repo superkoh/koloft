@@ -1,6 +1,6 @@
 # Koloft plugin format
 
-Format version 5. Only plugins built into Koloft exist.
+Format version 7. Only plugins built into Koloft exist.
 
 This page says what a Koloft plugin is, what its manifest (the plain-data file that says what
 the plugin is and what it owns) contains, and how a plugin's code plugs into Koloft. It is
@@ -180,7 +180,7 @@ the types a plugin registers with.
 | `src/core/pluginStart.ts` | `PluginCore`, what a start function is handed; `PluginStart`, the type of a start function; and `startPlugins`, which calls them ([Starting](#starting)) |
 | `src/core/switches.ts` | `pluginStates`, `pluginStateOf` and `turnedOffLine`: which plugins are on ([Switches](#switches)) |
 | `src/core/hints.ts` | `HINT_IDS`, `hintOn` and `tipNumber`: the app's tips and the plugins' ([Tips](#tips)) |
-| `src/core/assistModels.ts` | the `ModelAndEffort` type, the model every account of an agent takes (`EVERY_ACCOUNT_TAKES`, built from the agents' manifests), and the `AssistJob` and `Assist` types, so a plugin can take Assist as a function |
+| `src/core/assistModels.ts` | the `ModelAndEffort` type, and the `AssistJob` and `Assist` types, so a plugin can take Assist as a function |
 | `src/core/presence.ts` | `OwnerPresence`: where the owner is. `where()` answers `at-the-mac` or `away`. A plugin asks it and never works this out itself |
 | `src/core/ownerWaits.ts` | `OwnerWaits`: a plugin marks a session as waiting on the owner, and clears that mark, with no other way to reach the attention marks |
 | `src/core/ownerInstructions.ts` | the versions of the owner's Instructions, the edits an agent may propose to them, and the one way a list of versions is saved under a byte limit, by the owner or by an agent the owner agreed with |
@@ -255,7 +255,7 @@ export const plugin: PluginManifest = {
 
 | Field | Type | Meaning |
 |---|---|---|
-| `formatVersion` | the number `6` | the format version this manifest is written for |
+| `formatVersion` | the number `7` | the format version this manifest is written for |
 | `id` | string | the plugin's id; equal to its folder name |
 | `name` | string | the name a person sees, such as `Passwords and sign-in` |
 | `does` | string | one line a person reads in Settings ▸ Plugins and at the top of the plugin's page; `{{butler-name}}` stands for the butler's name |
@@ -269,7 +269,7 @@ The unit test `test/unit/pluginList.test.ts` holds these rules:
 - Each plugin comes after every plugin it needs on the list. So no plugin needs itself, no
   two plugins need each other, and every id in `needs` is on the list.
 - A mandatory plugin needs only mandatory plugins.
-- No two Assist jobs share an id, and none is `butler`.
+- No two Assist jobs share an id.
 
 There is no other naming rule for an id.
 
@@ -291,7 +291,7 @@ what reads the field today.
 | `settings` | `{ page?: { label, words }, keys }` | the setting keys it owns, and its settings page if it has one ([Settings](#settings)) | `registerSettings`, `settingsPages` |
 | `ui` | list of entries | its UI entries ([UI entries and slots](#ui-entries-and-slots)) | `placeUi`, `settingsPages`, `PALETTE_FEATURES` |
 | `hints` | list of strings | the ids of its tips ([Tips](#tips)) | `HINT_IDS`, `hintOn` |
-| `assistJobs` | list of `{ id, name, does, kind }` | its Assist jobs ([Assist jobs](#assist-jobs)) | `ASSIST_JOBS` |
+| `assistJobs` | list of `{ id, kind }` | its Assist jobs ([Assist jobs](#assist-jobs)) | `ASSIST_JOBS` |
 | `skills` | list of `{ name, group }` | the whole skills the plugin owns. `name` is the skill's own name and the name of its folder. `group` is the name of the package the skill is handed to an agent in; an agent that lists skills by package shows the skill as `group:name`. Sessions core lists `koloft` in the group `koloft` (the skill that holds the `koloft` guide), Docs writing lists `koloft-docs` in the group `koloft-docs` (Koloft's skill for writing documents) | no code yet: `src/main/agentPlugin.ts` still writes both skills from names of its own, and the unit test `test/unit/agentPlugin.test.ts` holds that they are the names listed here |
 | `mcpServers` | list of `{ name, command, args }` | MCP servers the plugin adds to sessions; a place kept for later, which no step plans to fill yet | nothing; no manifest fills it |
 | `hookMomentRules` | list of rules, each `{ moment: 'message-arrives', match: { isExactly }, countsAs: 'not-the-owners-words' }` or `{ moment: 'message-arrives', match: { opensWith }, ifNotSentByKoloft, countsAs }` | what the agents' hook scripts do when a message reaches a session: a message that is exactly some text is let through and is not the owner's words; a message that opens with some text must have been sent by Koloft (`ifNotSentByKoloft` is the sentence added when it was not), and counts as the owner's words without its opening, or not as the owner's words (`countsAs`). No opening may be the start of another one. Each agent's hook script is built from every plugin's rules, whole-message rules first, then in list order, whether the plugin is on or off; an agent without a moment uses only the part it can (Antigravity has no "a message arrives" moment, so it checks no proof and only skips the messages that are not the owner's words) | `messageArrivesRules`, `openingsKoloftMustHaveSent` in `src/core/hookMoments.ts` |
@@ -372,7 +372,7 @@ A text is put together for one of two kinds of reader. The caller says which by 
 
 | Reader | Examples | What the text may take |
 |---|---|---|
-| one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`); the butler's role and the sentences it is told later (`fillsGained`), for the agent it runs on | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`, `session-model-tiers`) |
+| one agent the caller knows (`agent` given) | the prompt every session gets (`koloftPrompt`); the butler's role and the sentences it is told later (`fillsGained`), for the agent it runs on | all of the below, and what belongs to that agent: its words for a slot each agent fills, a block picked by its flag, and the values its caller gives (`question-tool`) |
 | every agent alike (no `agent`) | the guide `koloft help` prints, the `koloft` skill, the method `koloft todo` prints, the prompt of a helper the butler starts (given no facts) | what is the same for every agent, and what is gathered from the whole list of agents: a slot any agent adds to, names picked by a flag. Taking what belongs to the agent reading it throws |
 
 A place left empty on purpose is written out, never left to a missing entry: an agent with
@@ -549,10 +549,8 @@ These are the slots, values, facts and agent flags in use today:
 | value | `lines-gained` | the butler's code; `butler-lines-gained` filled, or empty |
 | value | `lines` | the butler's code; the sentences its conversation does not have yet, from `fillsGained` over every slot the `butler` block names (today `owners-ai-itself-koloft`, `owners-ai-folder-koloft`, `owners-ai-koloft`) |
 | value | `the-question` | Sessions core; "it" or "this one" in `session-answered-by-keys` |
-| value | `koloft-help-pick-model` | the caller; how to pick a session's model and effort in `koloft help` |
 | value | `question-tool` | Sessions core's `koloftPrompt`; the name of the question tool of the agent reading the session prompt, from its manifest. Discord's `koloft discord setup` gives it too, once for each agent |
 | value | `session-name` | Sessions core's `koloft session new`; the name of the session it started |
-| value | `session-model-tiers` | Sessions core's `koloftPrompt`; the model and effort that agent uses for each kind of task |
 | agent flag | `passedOnMessageShowsAsFromAnotherSession` | each agent's manifest; a message another program passes into the session shows there as a message from another session |
 | agent flag | `commandsItRunsCanHaveATerminalOfTheirOwn` | each agent's manifest; a command the model runs can have a terminal of its own, which is not the owner's. Passwords and sign-in names these agents in its sentence on when sudo asks |
 | agent flag | `runsCommandsInASandboxWhereSudoCannotStart` | each agent's manifest; unless told otherwise the agent runs the model's commands in a sandbox, and sudo cannot start in it. Passwords and sign-in names these agents in its sentence on the sandbox |
@@ -704,7 +702,7 @@ plugin in its own `needs`.
 the butler's and Discord's setting types for the app's `Settings` shape.
 
 Every plugin has its own page under Settings ▸ Plugins: its switch (or "Always on"), then its
-Assist jobs, then its settings page if it has one. A plugin names its settings page in two
+settings page if it has one. A plugin names its settings page in two
 places: `settings.page` gives the page's label and the extra words ⌘P also finds it by; a
 `ui` entry with place `settings-page` gives its id and its part. ⌘P lists it as
 `Settings ▸ Plugins ▸ <label>`. `settingsPages` reads the pages from the manifests, returns
@@ -790,16 +788,12 @@ How the window reads a slot while some plugins are off is in [Switches](#switche
 An Assist job is a small AI task Koloft runs on its own. A plugin lists its jobs in
 `assistJobs`. Each job is:
 
-- `id`: the job's id. The owner's pick for the job (which agent, model and thinking) is saved
-  under it, so an id never changes once a job has shipped. The id `butler` is taken by the
-  butler's own row.
-- `name`: the job's row title on its plugin's page in Settings ▸ Plugins.
-- `does`: the line under that title, saying what the job does.
+- `id`: the job's id, which the code that runs the job asks Assist with.
 - `kind`: which kind of small job this is. A plugin names no agent and no model: it picks one
   of the kinds below, and each agent's manifest says, in `smallJobModels`, the model and
-  thinking (`{ model?, effort? }`) it does that kind of job with. A job runs with those while
-  the owner has not picked a model for it. A model left out means that agent's own model, and
-  a thinking left out its own thinking.
+  thinking (`{ model?, effort? }`) it does that kind of job with. A model left out means that
+  agent's own model, and a thinking left out its own thinking. The owner picks nothing for a
+  job: it has no row in Settings.
 
 The kinds are named after the job, not after a model, and each was tuned for the jobs that
 use it; they are not a ladder from low to high. A job that fits none gets a new kind, which
@@ -818,8 +812,6 @@ import type { PluginAssistJob } from '@core/plugin'
 export const ASSIST_JOBS = [
   {
     id: 'route',
-    name: 'Route what you type in ⌘P',
-    does: 'Finds the workspace, session or feature your words are for.',
     kind: 'picksFromAList'
   }
 ] as const satisfies readonly PluginAssistJob[]
@@ -828,24 +820,25 @@ export type ButlerAssistJobId = (typeof ASSIST_JOBS)[number]['id']
 ```
 
 `ASSIST_JOBS` in `src/core/assistJobs.ts` takes every plugin's jobs in the order of
-`src/plugins/list.ts`, and within one plugin in the order of its list. A job is changed on its
-plugin's page in Settings ▸ Plugins, under "Small jobs"; Settings ▸ Assist shows an overview
-row per job in the same order, naming its plugin. `assistJobDefaults(job, agent)` there gives
-what a job runs with on an agent: that agent's `smallJobModels` entry for the job's `kind`.
+`src/plugins/list.ts`, and within one plugin in the order of its list. `assistJobDefaults(job,
+agent)` there gives what a job runs with on an agent: that agent's `smallJobModels` entry for
+the job's `kind`.
 
 The manifest says only what a job is. The code that runs a job takes Assist typed to its
 plugin's ids (`Assist<ButlerAssistJobId>`) and asks it with the job's `id`, so a misspelled or
-renamed id fails the typecheck. Assist runs the job with the owner's pick for that id, or else
-with what the agent's manifest says for the job's `kind`.
+renamed id fails the typecheck. Assist tries the agents in the order of `src/agents/list.ts`,
+each with what its manifest says for the job's `kind`. It skips an agent that is off, has no
+account that can run it, fails, or gives no answer within 15 s, and gives up after 30 s
+in all; then the job is done without AI. It never shows the owner a notice.
 
 These are the jobs today:
 
-| Id | Plugin | Row title |
+| Id | Plugin | What it does |
 |---|---|---|
-| `title` | Sessions core | Name a new session |
-| `handover` | Sessions core | Translate a handover |
-| `docs` | Workbench | Pick the documents to show |
-| `route` | Butler | Route what you type in ⌘P |
+| `title` | Sessions core | names a new session |
+| `handover` | Sessions core | translates a handover |
+| `docs` | Workbench | picks the documents to show |
+| `route` | Butler | routes what the owner types in ⌘P |
 
 ### Tips
 
@@ -1164,7 +1157,9 @@ either:
 
 ## Format version
 
-`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `6`. Version 6 added `turn-failed` as a
+`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `7`. Version 7 took out a small job's
+`name` and `does`, and the prompt values `session-model-tiers` and `koloft-help-pick-model`.
+Version 6 added `turn-failed` as a
 kind of `attention-changed` mark (with an optional `error` line), and an optional `error` line
 on `turn-ended`'s turn. Version 5 took out the `judgesAReply`
 kind of small job, `turn-ended` now also carries `onlyAnsweredANudge`, and a mark of

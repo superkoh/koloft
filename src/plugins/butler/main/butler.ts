@@ -42,7 +42,6 @@ export type AssistBackendPick = {
   because?: string
   model?: string
   effort?: CronEffort
-  modelNote?: string
 }
 export type AssistBackendChoice = AssistBackendPick | { error: string }
 
@@ -258,9 +257,7 @@ export class Butler {
       : last !== undefined && !resumable
         ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
         : choice.because
-    const modelNote =
-      choice.modelNote && (says ? choice.modelNote : `${launch.title}: ${choice.modelNote}`)
-    if (says || modelNote) this.d.toast([says, modelNote].filter(Boolean).join(' '))
+    if (says) this.d.toast(says)
     let tabId: string | null
     let started = false
     const launchedWith = this.knownNow()

@@ -3,7 +3,7 @@ import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
-import { terminalText, waitBooted, waitConductorStarted, picksFor } from './helpers/p1'
+import { terminalText, waitBooted, waitConductorStarted } from './helpers/p1'
 import {
   OPEN_A_FORM,
   startFakeDiscord,
@@ -35,6 +35,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const PNG_HEIGHT_AT = 20
 const PLAN_PAGE_HEIGHT_PX = 2000
 const PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS = 12_000
+const A_HELD_CARD_IS_CHECKED_AGAIN_QUICKLY_IN_TESTS_MS = 500
 
 const isPng = (data: Buffer): boolean =>
   data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
@@ -59,6 +60,7 @@ async function connected(
   env: E2EEnv,
   fake: FakeDiscord
 ): Promise<{ app: ElectronApplication; page: Page }> {
+  env.launchEnv.KOLOFT_HELD_ASKS_CHECK_MS = String(A_HELD_CARD_IS_CHECKED_AGAIN_QUICKLY_IN_TESTS_MS)
   const app = await launchApp(env)
   const page = await app.firstWindow()
   await waitBooted(page)
@@ -73,10 +75,7 @@ async function roomOfANewSession(
   workspace: string,
   backend: BackendId = 'claude'
 ): Promise<{ room: FakeThread; session: SessionInfo }> {
-  fake.say(
-    OWNER,
-    `/koloft session new ${picksFor(backend)} --workspace ${workspace} --backend ${backend} -- warm up`
-  )
+  fake.say(OWNER, `/koloft session new --workspace ${workspace} --backend ${backend} -- warm up`)
   await expect
     .poll(() => fake.threads.filter((t) => t.parent_id === CHANNEL).length, {
       timeout: STARTS_AND_ANSWERS_MS
