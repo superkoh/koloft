@@ -11,6 +11,13 @@ export const END_TMUX_OF_A_SESSION_WITH_NO_TRANSCRIPT_SH = `for f in "$HOME/${RE
 tmux -L koloft kill-session -t "$2" 2>/dev/null
 exit 0`
 
+// CC§2
+const A_LONG_FOLDER_NAME_KEEPS_ITS_FIRST_CHARS = 200
+
+function folderNameStartOf(workspacePath: string): string {
+  return encodeCwd(workspacePath).slice(0, A_LONG_FOLDER_NAME_KEEPS_ITS_FIRST_CHARS)
+}
+
 export function mirrorProjectsRoot(userData: string, host: string): string {
   return path.join(remoteBase(userData, host), PROJECTS_MIRROR)
 }
@@ -40,7 +47,7 @@ export function claudeRecordsFolder(landing: string): FolderSplitByWorkspace {
     from: REMOTE_CLAUDE_PROJECTS,
     to: path.join(landing, PROJECTS_MIRROR),
     holds: 'records',
-    subfolderOf: encodeCwd,
+    subfolderOf: folderNameStartOf,
     flagsFor: projectFlags
   }
 }

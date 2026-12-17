@@ -40,18 +40,20 @@ describe('sanitizeDiscord', () => {
     })
   })
 
-  it('keeps which thread each session’s room is, every id it went by, where it read up to and whether Koloft put it down, across a restart', () => {
+  it('keeps which thread each session’s room is, every id it went by, where it read up to, whether Koloft put it down and whether it closed it, across a restart', () => {
     const room = { threadId: '70', keys: ['a', 'b'], name: 'Fix login', lastMessageId: '71' }
+    const closed = { ...room, threadId: '74', putDown: true as const, closed: true as const }
     expect(
       sanitizeDiscord({
         rooms: [
           room,
           { ...room, threadId: '72', putDown: true },
           { threadId: '73', keys: [], name: 'no session' },
-          { threadId: 'x', keys: ['c'], name: 'bad id' }
+          { threadId: 'x', keys: ['c'], name: 'bad id' },
+          closed
         ]
       })
-    ).toEqual({ rooms: [room, { ...room, threadId: '72', putDown: true }] })
+    ).toEqual({ rooms: [room, { ...room, threadId: '72', putDown: true }, closed] })
   })
 
   it('drops a channel with no name', () => {
