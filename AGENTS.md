@@ -207,16 +207,17 @@ Working principles:
   why: the coding agent fixes code, never a test. An agent that wrote none of the
   code under test writes the tests itself.
 - Run only what the change can break, and say which ran and why those. Unit layer:
-  `npm run test:unit:changed` picks the files by import graph. E2E layer: no tool
-  picks, so the agent making the change picks the specs itself, never the owner.
-  First choose candidates by flow name from `test/e2e` (spec names are flow names;
-  its test titles say what it covers), then grep `test/e2e` for the
+  `npm run test:unit:changed` picks the files by import graph. E2E layer: you pick
+  cases, never the owner, never a whole spec. For spec edits, run at least what `node
+  scripts/e2e-cases.mjs` prints. For `src/`, a helper, a fake
+  agent or code every case runs: pick specs by flow name, grep `test/e2e` for the
   identifiers you touched — component names, `.wb-*` selectors, IPC channel names —
-  and for every string or constant value your diff removed or changed (a label, a
-  refusal line, a launch flag), to catch the rest. A picked spec runs as a whole
-  file, never one case of it. A spec file your diff edits is run too, whatever it
+  and every string or constant your diff removed or changed (a label, a refusal
+  line, a launch flag); run the cases using one (`e2e-cases.mjs --uses`), plus a
+  main-path case per kind of tab it reaches. A case runs whatever it
   needs — a real agent, the Docker lab; one you could not run goes under "did not
-  run" with the command that failed. A change to a wide fan-out file (types.ts,
+  run" with the command that failed. What-ran names each spec's cases; the nightly
+  full run catches the rest. A change to a wide fan-out file (types.ts,
   store.ts, App.tsx, preload, main index.ts) is still picked by the flows whose
   state or IPC it touched, never by falling back to the whole suite. There is no
   full-suite gate:
@@ -244,7 +245,7 @@ Working principles:
   committed, one second round may run on the new diff and its real findings are fixed
   too; there is never a third round — what is still open after two goes to `Out of
   scope`. Only then open the PR and run the e2e flows, once, with `node
-  scripts/local-verify.mjs --e2e <spec…>`: it builds, runs them and records them on the
+  scripts/local-verify.mjs --e2e <spec:line…>`: it builds, runs them and records them on the
   PR (`--no-e2e "<reason>"` when no flow fits) — in a Workflow too, whose step agents run
   only the fast checks. A commit that lands after a test round throws that round away.
   Playwright never builds: a bare `npm run test:e2e -- <spec…>` after a `src/` change or
