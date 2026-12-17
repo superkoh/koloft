@@ -23,6 +23,7 @@ export interface CodexProcessOptions {
   sessionEnv?: Record<string, string>
   configOverrides?: readonly string[]
   args?: string[]
+  started?: (child: ChildProcessWithoutNullStreams) => void
   timeoutMs?: number
   maxFrameBytes?: number
 }
@@ -198,6 +199,7 @@ class CodexProcess implements CodexUpstream {
       detached: true,
       stdio: 'pipe'
     })
+    options.started?.(this.child)
     this.ready = new Promise((resolve, reject) => {
       this.child.once('spawn', () => {
         this.unwatch = watchProcesses((rows) => {

@@ -14,7 +14,8 @@ import {
   problemOf,
   runSsh,
   runSshBytes,
-  sshOptions
+  sshOptions,
+  writeToMachineSocket
 } from '../../src/main/remote/ssh'
 import { remoteAnswerCommand, remoteShCommand } from '../../src/main/remote/install'
 
@@ -120,6 +121,24 @@ describe('when the shared connection to a machine has no room for another comman
     await runSsh('full-box', 'true', opts)
     await runSsh('full-box', 'true', opts)
     expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
+  })
+
+  // PLATFORM§33 CC§13
+  it("a message for a session's socket on the machine moves the machine as any background command does, and back once the connection of its own cannot be made", async () => {
+    const opts = { controlDir: tmp }
+    const deliver = (): Promise<void> =>
+      writeToMachineSocket('socket-box', '/tmp/session.sock', '{"type":"message"}\n', opts)
+    sshThat(
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
+    )
+    await expect(deliver()).rejects.toThrow()
+    sshThat('exit 0')
+    await deliver()
+    sshThat('echo "Permission denied (publickey,password)." >&2; exit 255')
+    await expect(deliver()).rejects.toThrow()
+    sshThat('exit 0')
+    await deliver()
+    expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill', '%C'])
   })
 
   describe('only a command started since the machine last moved can move it again', () => {

@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { pipeline, Transform, type Readable, type TransformCallback } from 'stream'
@@ -245,25 +245,29 @@ export function listenOverSsh(
   onEnd: () => void
 ): () => void {
   const sent = markedFirst(remoteCmd)
-  const movesAtStart = movesOf(host)
   const child = spawn('ssh', ['-n', ...backgroundOptions(host, opts.controlDir), host, sent], {
     stdio: ['ignore', 'pipe', 'pipe']
   })
-  let stderr = ''
+  noteMasterRoomWhenItEnds(host, child)
   let answering = false
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (answering) onLine(line)
     else answering = line.endsWith(ANSWER_STARTS)
   })
-  child.stderr
-    .setEncoding('utf8')
-    .on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_KEPT)))
   child.on('error', () => {})
-  child.on('close', (code) => {
-    noteMasterRoom(host, movesAtStart, { code, stderr })
-    onEnd()
-  })
+  child.on('close', onEnd)
   return () => child.kill()
+}
+
+// PLATFORM§33
+export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): void {
+  const movesAtStart = movesOf(host)
+  if (child.spawnargs.some((a) => a.endsWith(`/${SPILL_MASTER}`)) !== onSpill(movesAtStart)) return
+  let stderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
+  })
+  child.on('close', (code) => noteMasterRoom(host, movesAtStart, { code, stderr }))
 }
 
 // PLATFORM§33 CC§13
@@ -273,11 +277,13 @@ export async function writeToMachineSocket(
   data: string,
   opts: { controlDir: string }
 ): Promise<void> {
+  const movesAtStart = movesOf(host)
   const r = await runBytes(
     'ssh',
     [...backgroundOptions(host, opts.controlDir), '-W', socketPath, host],
     { timeoutMs: 10_000, maxBuffer: 1024 * 1024, input: Buffer.from(data) }
   )
+  noteMasterRoom(host, movesAtStart, r)
   if (r.code !== 0)
     throw new Error(
       `the session on ${host} did not take the message (${r.stderr.trim() || `ssh exited with ${r.code}`}).`
