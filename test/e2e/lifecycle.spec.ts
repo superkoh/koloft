@@ -14,7 +14,7 @@ import {
   gitInit,
   gitWorktreeAdd,
   killSession,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   layoutOnDisk,
   menuItemTexts,
   newSessionInWith,
@@ -44,10 +44,17 @@ import {
   installStallingGit,
   persistedTabsOnDisk,
   sessionWorkbenchOnDisk,
+  showCategory,
+  shownCategory,
   wbTabs
 } from './helpers/workbench'
 import { agyReady, killFakeRemote, launchWithRemote, REMOTE_WS_NAME } from './helpers/remote'
-import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, startRemoteTab } from './helpers/remoteTab'
+import {
+  EVERY_TAB_KIND_BUT_LOCAL_CLAUDE,
+  kindName,
+  startRemoteTab,
+  type TabKind
+} from './helpers/remoteTab'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 
@@ -130,7 +137,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     killSession(hard.pid, env)
     await expect(hardRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
     await closeKeptTab(page, hardRow)
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
 
     await switchToRow(page, gracefulRow)
     await runIn(page, centerTerm(page), '/open http://127.0.0.1:1/graceful')
@@ -159,7 +166,11 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     await snap(page, 'T-LIFE-04')
 
     await startSession(page, env, { title: 'After the exit' })
+    await expect.poll(() => shownCategory(page)).toBe('changes')
+    await expect(wbTabs(page)).toHaveCount(0)
+    await showCategory(page, 'web')
     await expect(wbTabs(page)).toHaveCount(1)
+    expect(await wbTabs(page).first().getAttribute('title')).toBeNull()
   })
 
   test('a /exit-ed session comes back through Restore session…, resuming the same id', async ({
@@ -294,7 +305,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     expect(layoutOnDisk(env).members).toContain(call.sessionId)
   })
 
-  test('T-LIFE-05: a session that dies keeps its tab selected and says killed by signal in a toast and on its row; ⌘W then lands on the butler and leaves a cold, unselected row', async ({
+  test('T-LIFE-05: a session that dies keeps its tab selected and says killed by signal in a toast and on its row; ⌘W then selects its workspace row and leaves a cold, unselected row', async ({
     app,
     page,
     env
@@ -315,7 +326,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     await snap(page, 'T-LIFE-05')
 
     await sendShortcut(app, 'shortcut:close-tab')
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
     await expect(row).toHaveClass(/\bcold\b/, { timeout: 40_000 })
     await expect(row).not.toHaveClass(/\bactive\b/)
     await expect(row.locator('.ws-tab-sub')).toHaveText('main')
@@ -726,6 +737,36 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       }
     })
   }
+
+  test.describe('Closing the session on screen, on every kind of session tab', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    const localClaude: TabKind = { backend: 'claude', remote: false, install: () => {} }
+    for (const kind of [localClaude, ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE])
+      test(`a ${kindName(kind)} session closed with ⌘W while on screen selects the row of its workspace, not the other session still open`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = kind.remote ? await launchWithRemote(env) : await launchBooted(env)
+        const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
+        try {
+          if (kind.remote) await startRemoteTab(page, env, kind.backend)
+          else if (kind.backend === 'claude') await startSessionIn(page, 'ws-a')
+          else await startLocalTab(page, kind.backend)
+          const closing = wsRows(page, wsName).first()
+          await startSessionIn(page, 'ws-b')
+          await switchToRow(page, closing)
+
+          await sendShortcut(app, 'shortcut:close-tab')
+
+          await landsOnTheWorkspaceRow(page, wsName)
+          await expect(wsRows(page, 'ws-b').first()).not.toHaveClass(/\bactive\b/)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+  })
 
   test.describe('T-LIFE-09 on every other kind of session tab', () => {
     test.afterEach(({ env }) => killFakeRemote(env))

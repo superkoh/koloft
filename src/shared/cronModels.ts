@@ -15,20 +15,3 @@ export function namedModel(backend: BackendId, id: string | undefined): NamedMod
 export function effortsFor(backend: BackendId, model: string | undefined): readonly CronEffort[] {
   return agentManifest(backend).pureFunctions.effortsAModelTakes(model)
 }
-
-export function effortNotTaken(
-  backend: BackendId,
-  model: string | undefined,
-  effort: CronEffort | undefined
-): string | null {
-  if (!effort || takenEffort(backend, model, effort)) return null
-  return `${model ?? 'the default model'} does not take --effort ${effort}; it takes ${effortsFor(backend, model).join(', ')}.`
-}
-
-export function takenEffort(
-  backend: BackendId,
-  model: string | undefined,
-  effort: CronEffort | undefined
-): CronEffort | undefined {
-  return effort && effortsFor(backend, model).includes(effort) ? effort : undefined
-}

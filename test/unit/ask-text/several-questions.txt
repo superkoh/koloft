@@ -13,13 +13,6 @@ Discord card: body:
     2. Large
 Discord card: footnote: -# Reply with one line per question: a number or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks 2 questions
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-    “Which size?”: options Small | Large; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅
@@ -63,13 +56,6 @@ Discord card: body:
     2. Large
 Discord card: footnote: -# Reply with one line per question: a number or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks 2 questions
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-    “Which size?”: options Small | Large; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅
@@ -113,13 +99,6 @@ Discord card: body:
     2. Large
 Discord card: footnote: -# Reply with one line per question: a number or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks 2 questions
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-    “Which size?”: options Small | Large; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the app-server's request id: 7
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅
@@ -166,13 +145,6 @@ Discord card: body:
     2. Large
 Discord card: footnote: -# Reply with one line per question: a number or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks 2 questions
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-    “Which size?”: options Small | Large; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅
@@ -218,13 +190,6 @@ Discord card: body:
     2. Large
 Discord card: footnote: -# Reply with one line per question: a number or your own answer.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks 2 questions
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: yes
-    “Which size?”: options Small | Large; several picks: no; own-words box: yes
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅

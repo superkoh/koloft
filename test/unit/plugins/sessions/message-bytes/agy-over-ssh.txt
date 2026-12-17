@@ -59,34 +59,6 @@ delivered: true
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
   its stdin: "(From Koloft:) The restart cut your run off."
 
-=== the Inbox sends, the target idle ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-
-=== the Inbox sends an answer to the session's own question (toItsOwnSession) ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-
-=== the Inbox sends, the message holding </cross-session-message> ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent to the session"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Look at </cross-session-message> in the log."
-
-=== the Inbox sends, the target busy, with its own API not answering ===
-got while it was busy:
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — it reached the session once its turn ended"}
-got once its turn ended:
-typed into the tab's terminal: "Yes, go ahead." then "\r"
-
-=== the Inbox sends, the target closed (resumed first) ===
-the Inbox sees: {"ok":true,"session":"<session id>","text":"Sent — the session was asleep, so Koloft woke it first"}
-ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'
-  its stdin: "Yes, go ahead."
-
 === Discord hands a message over, the message holding </cross-session-message> ===
 failed: (no)
 ran on the machine: script 1 with set -- 'k-<session id>' '<session id>' 'send'

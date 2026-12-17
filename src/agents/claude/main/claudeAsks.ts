@@ -286,6 +286,7 @@ export class ClaudeAsks implements AgentAsks {
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
   private askFilesRaised = new Map<string, string>()
   private drawnDialog = new Map<string, { hook?: string; answeredAt?: number }>()
+  private unwatchedKeysSent = new Map<string, { at: number; id: string }>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -408,6 +409,7 @@ export class ClaudeAsks implements AgentAsks {
     const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at }
     if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
+    this.unwatchedKeysSent.delete(tab)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
     for (const l of this.listeners) l.changed(tab)
     const pending = this.pending(ask)
@@ -451,10 +453,14 @@ export class ClaudeAsks implements AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome> {
     const ask = this.openAsk(tab)
-    if (!ask)
-      return {
-        refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
-      }
+    if (!ask) {
+      const waits = s.status() === 'approval' || s.awaitsInput()
+      const sent = this.unwatchedKeysSent.get(tab)
+      const sentToThisAsk = sent && (askId === undefined || askId === sent.id)
+      if (waits && sentToThisAsk && Date.now() - sent.at < A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+        return { refused: 'on-its-way' }
+      return { refused: waits ? 'cannot-read-it' : 'no-ask' }
+    }
     if (askId !== undefined && ask.id !== askId) return { refused: 'not-this-ask' }
     if (ask.hook) {
       const held = hookAnswer(ask.payload, reply)
@@ -474,8 +480,16 @@ export class ClaudeAsks implements AgentAsks {
     if (takesSeveralPicks(ask.payload) && ownerTouchedIt)
       return { refused: 'started-in-the-terminal' }
     ask.keysSent = true
-    if (watch) ask.typedAt = Date.now()
-    else this.asks.delete(tab)
+    const unwatched = watch ? undefined : { at: Infinity, id: ask.id }
+    if (unwatched) {
+      this.asks.delete(tab)
+      this.unwatchedKeysSent.set(tab, unwatched)
+    } else ask.typedAt = Date.now()
+    const typingFailed = (): void => {
+      ask.typedAt = undefined
+      if (unwatched && this.unwatchedKeysSent.get(tab) === unwatched)
+        this.unwatchedKeysSent.delete(tab)
+    }
     s.answered(reply)
     const startedAt = Date.now()
     const stillWanted = watch
@@ -485,17 +499,20 @@ export class ClaudeAsks implements AgentAsks {
     try {
       if (!(await s.type(keys.keys, stillWanted))) {
         const open = this.asks.get(tab) === ask
-        ask.typedAt = undefined
+        typingFailed()
         s.answered('')
         return { refused: open ? 'started-in-the-terminal' : 'no-ask' }
       }
     } catch (error) {
-      ask.typedAt = undefined
+      typingFailed()
       throw error
     } finally {
       ask.typing = false
     }
-    if (!watch) return { taken: 'now' }
+    if (unwatched) {
+      unwatched.at = Date.now()
+      return { taken: 'now' }
+    }
     ask.typedAt = Date.now()
     return ask.payload.tool_name === 'AskUserQuestion'
       ? { taken: 'watch' }
@@ -555,6 +572,7 @@ export class ClaudeAsks implements AgentAsks {
 
   askGone(tab: string, closed: boolean): void {
     this.given.delete(tab)
+    this.unwatchedKeysSent.delete(tab)
     const ask = this.asks.get(tab)
     if (ask && !ask.hook && (closed || ask.typedAt !== undefined)) this.asks.delete(tab)
   }
@@ -564,6 +582,7 @@ export class ClaudeAsks implements AgentAsks {
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
     this.drawnDialog.delete(tab)
+    this.unwatchedKeysSent.delete(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
   }
 

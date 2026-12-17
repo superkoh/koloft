@@ -123,7 +123,7 @@ test.describe('Workbench · Commit… and Push for any git repository: a branch 
       await gitButton(page).click()
       await expect(gitMenuItem(page, 'Push')).toHaveAttribute('title', /feature\/login/)
       await gitMenuItem(page, 'Push').click()
-      await expect(gitButton(page)).toHaveText('Pushing…')
+      await expect(gitButton(page)).toHaveAttribute('aria-label', /^Pushing .+…$/)
       await gitButton(page).click()
       await expect(gitMenuItem(page, 'Pushing…')).toHaveClass(/\bdisabled\b/)
       await snap(page, 'GE1-pushing')

@@ -40,6 +40,16 @@ function runnerWith(jobs: CronJob[]): CronRunner {
     store: { load: () => ({ jobs, notes: {} }), save: () => {} },
     isPinned: (p: string) => p === HERE || p === ELSEWHERE,
     gitDirExists: () => false,
+    inbox: {
+      register: () => ({
+        post: () => ({ status: 'created' as const, id: 'c1', warnings: [] }),
+        withdraw: () => false,
+        remove: () => false,
+        list: () => [],
+        markSynced: () => {},
+        unregister: () => {}
+      })
+    },
     push: () => {}
   } as unknown as RunnerDeps
   return new CronRunner(deps)
@@ -240,33 +250,23 @@ describe('koloft cron: changing tasks', () => {
     expect('autoClose' in c.runner.state().jobs[0]).toBe(false)
   })
 
-  it('refuses an --effort the Antigravity model would exit on and names the levels it takes, while an edit that leaves --effort out of an older such task still goes through', async () => {
+  it('saves an --effort as given, never refusing or dropping one, as the run checks it against the accounts’ lists', async () => {
     const c = cron([job({ backend: 'agy', effort: 'xhigh' })], { backend: 'agy' })
     expect(
-      await c.run('add', '--name', 'n2', '--daily', '04:00', '--effort', 'medium', '--', 'Go')
-    ).toEqual({
-      text: 'koloft cron: the default model does not take --effort medium; it takes low, high.',
-      exit: 1
-    })
-    expect(
-      await c.run('edit', 'nightly', '--model', 'gemini-4-argon-low', '--effort', 'high')
-    ).toEqual({
-      text: 'koloft cron: gemini-4-argon-low does not take --effort high; it takes low.',
-      exit: 1
-    })
+      (await c.run('add', '--name', 'n2', '--daily', '04:00', '--effort', 'medium', '--', 'Go'))
+        .exit
+    ).toBe(0)
+    expect(c.runner.state().jobs.find((j) => j.name === 'n2')).toMatchObject({ effort: 'medium' })
     expect((await c.run('edit', 'nightly', '--name', 'renamed')).exit).toBe(0)
-    expect(c.runner.state().jobs[0]).toMatchObject({ name: 'renamed', backend: 'agy' })
-    expect('effort' in c.runner.state().jobs[0]).toBe(false)
+    expect(c.runner.state().jobs[0]).toMatchObject({ name: 'renamed', effort: 'xhigh' })
+    expect(
+      (await c.run('edit', 'renamed', '--model', 'gemini-4-argon-low', '--effort', 'high')).exit
+    ).toBe(0)
+    expect(c.runner.state().jobs[0]).toMatchObject({ model: 'gemini-4-argon-low', effort: 'high' })
   })
 
-  it('takes xhigh for Gemini 4 Neon, and reads an id ending -xhigh as that one level', async () => {
+  it('takes xhigh for Gemini 4 Neon', async () => {
     const c = cron([job({ backend: 'agy' })], { backend: 'agy' })
-    expect(
-      await c.run('edit', 'nightly', '--model', 'gemini-4-neon-xhigh', '--effort', 'high')
-    ).toEqual({
-      text: 'koloft cron: gemini-4-neon-xhigh does not take --effort high; it takes xhigh.',
-      exit: 1
-    })
     expect(
       (await c.run('edit', 'nightly', '--model', 'gemini-4-neon', '--effort', 'xhigh')).exit
     ).toBe(0)
@@ -365,14 +365,15 @@ describe('koloft cron: changing tasks', () => {
     expect((await c.run('show', 'Nightly', 'tests')).text).toMatch(/^2\. Nightly tests\nId: j2/)
   })
 
-  it('run refused for want of an account answers with the reason the account check gave', async () => {
+  it.each([
+    ['for want of an account', 'no-account', 'the reason the account check gave'],
+    ['because no account has its model', 'model', 'No Codex account has Luna (set in: this task)']
+  ] as const)('run refused %s answers with the real reason', async (_case, reason, why) => {
     const c = cron([job()])
-    const why = 'the reason the account check gave'
-    vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: false, reason: 'no-account', why })
-    expect(await c.run('run', '1')).toMatchObject({
-      exit: 1,
-      text: `koloft cron: nightly did not start: ${why}`
-    })
+    vi.spyOn(c.runner, 'runNow').mockResolvedValue({ ok: false, reason, why })
+    const reply = await c.run('run', '1')
+    expect(reply).toMatchObject({ exit: 1, text: `koloft cron: nightly did not start: ${why}` })
+    expect(reply.text).not.toContain('exited before it started')
   })
 
   it('a bad command line exits with the usage code', async () => {

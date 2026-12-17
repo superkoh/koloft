@@ -25,6 +25,8 @@ import {
   wsRows
 } from './helpers/p1'
 import { reel, refreshSiteAppCss, typeSlow } from './helpers/siteFilm'
+import { BROWSER } from './helpers/browser'
+import { WORKBENCH, showCategory } from './helpers/workbench'
 
 test.skip(
   !process.env.KOLOFT_SITE_RECORD,
@@ -381,6 +383,11 @@ test('browser: a real claude opens a page in its own Workbench, clicks Refresh a
     film.rollInBackground(600)
     await ask(page, `open ${demo.url} in the browser and tell me when the next high tide is`)
     await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+    const pageInBackgroundOrLanded = page.locator(
+      `${BROWSER.railWeb} .wb-rb-dot, ${WORKBENCH.panel}[data-category="web"]`
+    )
+    await expect(pageInBackgroundOrLanded.first()).toBeAttached({ timeout: 300_000 })
+    await showCategory(page, 'web')
     const webTab = page.locator('.wb-panel .wb-tab:not(.pinned)', { hasText: 'Tidewatch' })
     await expect(webTab).toBeVisible({ timeout: 300_000 })
     film.mark('page')

@@ -9,7 +9,8 @@ import {
   isAggregateDiff,
   waitGitQuiet,
   workbenchIcon,
-  workbenchPanel
+  workbenchPanel,
+  filesHalf
 } from './helpers/workbench'
 
 const LOOSE_STALL_CEILING_FOR_SHARED_RUNNERS_MS = 20_000
@@ -29,13 +30,9 @@ test.describe('Workbench Changes cost: the first screenful of a large change set
     await startSessionIn(page, 'ws-a')
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
 
-    const pinned = page.locator(WORKBENCH.tabFiles)
     if (!(await workbenchPanel(page).isVisible())) await workbenchIcon(page).click()
-    if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
 
-    const changes = page
-      .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-      .filter({ hasText: 'Changes' })
+    const changes = filesHalf(page, 'Changes')
     await expect(changes).toBeVisible({ timeout: 20_000 })
     const t0 = Date.now()
     if ((await changes.getAttribute('aria-pressed')) !== 'true') await changes.click()
@@ -110,8 +107,6 @@ test.describe('Workbench Changes cost: the first screenful of a large change set
     const panel = workbenchPanel(page)
     if (!(await panel.isVisible())) await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
-    const pinned = page.locator(WORKBENCH.tabFiles)
-    if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
     await expect(page.locator(`${WORKBENCH.panel} .fv`)).toHaveAttribute('data-view', 'changes', {
       timeout: 20_000
     })

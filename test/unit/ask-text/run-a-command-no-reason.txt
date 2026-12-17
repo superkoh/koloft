@@ -10,11 +10,6 @@ Discord card: body:
     ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: npm test
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the hook's own process id, only in the name of its file claude-tab.<pid>.ask.json; the "someone asked" moment is never announced for it
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -52,11 +47,6 @@ Discord card: body:
     ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: npm test
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: Claude Code's hook reported an ask (id 1)
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -95,11 +85,6 @@ Discord card: body:
     ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: npm test
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the app-server's request id: 7
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -141,11 +126,6 @@ Discord card: body:
     ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: npm test
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes
@@ -185,11 +165,6 @@ Discord card: body:
     ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
-Inbox card: title: “Fix the docs” wants to run a command
-Inbox card: quote: Command: npm test
-Inbox card: questions: (nothing)
-Inbox card: text: (nothing)
-Inbox card: buttons: Allow | Deny
 this ask's id: the ids it had, in turn: hook:<when it was read>
 --- pressed the Discord card's first button, "Yes" ---
 the card now says: -# ✅ Yes

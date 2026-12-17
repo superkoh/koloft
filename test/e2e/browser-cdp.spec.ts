@@ -29,10 +29,11 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  pinnedTab,
+  changesButton,
   tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
+import { showCategory } from './helpers/workbench'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 import { CH } from '../../src/shared/ipcChannels'
 
@@ -149,8 +150,12 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
       await expect(globeIcon(page)).not.toHaveClass(/\bon\b/)
 
       await openBrowser(page)
+      await expect(changesButton(page)).toHaveClass(/\bon\b/)
+      await expect(page.locator(`${BROWSER.railWeb} .wb-rb-dot`)).toHaveCount(1, {
+        timeout: 30_000
+      })
+      await showCategory(page, 'web')
       await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
-      await expect(pinnedTab(page)).toHaveClass(/\bon\b/)
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(2, { timeout: 30_000 })
       await expect(page.locator(BROWSER.drivenBadge)).toBeVisible()
 
@@ -393,6 +398,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           })
 
         const modal = page.locator(BROWSER.modal)
+        await showCategory(page, 'web')
         await openTabs(page).filter({ hasText: /Ask/ }).click()
         await expect(modal).toBeVisible({ timeout: 30_000 })
         await expect(modal).toContainText('proceed?')
@@ -425,6 +431,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         const asks = await context.newPage()
         await asks.goto(server.page('/asks', '<title>Asks</title><body>asks</body>'))
         await openBrowser(page)
+        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
         await tabByTitle(page, /Asks/).click()
 
@@ -466,6 +473,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.goto(first)
 
         await openBrowser(page)
+        await showCategory(page, 'web')
         await tabByTitle(page, 'Watched').click()
         await expect(activeTab(page)).toContainText('Watched', { timeout: 30_000 })
         await expect.poll(() => addressValue(page), { timeout: 30_000 }).toContain('/watched')

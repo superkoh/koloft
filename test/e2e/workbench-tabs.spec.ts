@@ -11,6 +11,7 @@ import {
   trustInAgy
 } from './helpers/env'
 import { startCodex } from './helpers/codex'
+import { closeSettings, openSettings } from './helpers/extensions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   type AgentName,
@@ -21,7 +22,7 @@ import {
   gitCommitAll,
   gitInit,
   killSession,
-  landsOnTheButler,
+  landsOnTheWorkspaceRow,
   listeningPortsOf,
   openSessionTerminal,
   panelTerm,
@@ -51,7 +52,10 @@ import {
   wbTabTitles,
   wbTabs,
   wbUnreadTabs,
-  workbenchPanel
+  workbenchPanel,
+  filesHalf,
+  showCategory,
+  showFilesTab
 } from './helpers/workbench'
 
 async function focusPanel(page: Page): Promise<void> {
@@ -72,6 +76,7 @@ async function agentOpen(page: Page, target: string): Promise<void> {
 
 const leaveTimeToCollapseBeforeOpenLands = 'sleep 3; '
 const WAITING_TO_IDLE_MS = 1000
+const MENU_COMMAND_SETTLE_MS = 1500
 const IDLE_TO_SLEEP_MS = 3000
 
 const serverWithPidFile = (env: E2EEnv, port: number, pidFile: string): string =>
@@ -84,12 +89,14 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     const srv = await startEchoServer()
     try {
       await startSessionIn(page, 'ws-a')
-      await expect(wbTabs(page)).toHaveCount(1)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
+      await expect(wbTabs(page)).toHaveCount(0)
 
       await agentOpen(page, srv.url('/alpha'))
       await agentOpen(page, srv.url('/beta'))
 
-      await expect(wbTabs(page)).toHaveCount(3)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+      await expect(wbTabs(page)).toHaveCount(2)
       await expect(wbActiveTab(page)).toHaveAttribute('title', /\/beta$/)
       await expect(wbUnreadTabs(page)).toHaveCount(0)
       await expect.poll(() => srv.count('/beta'), { timeout: 20_000 }).toBe(1)
@@ -99,7 +106,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     }
   })
 
-  test('a click on the pinned Changes tab leaves the caret in the session terminal, so the next typed line reaches the session, while a click on a web tab takes it to the panel', async ({
+  test('a click on the rail’s Changes button leaves the caret in the session terminal, so the next typed line reaches the session, while a click on a web tab takes it to the panel', async ({
     page
   }) => {
     await startSessionIn(page, 'ws-a')
@@ -107,14 +114,17 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await expect(wbActiveTab(page)).toHaveText(/alpha/)
     expect(await focusOwner(page)).toBe('tui')
 
-    await wbTabs(page).nth(0).click()
-    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+    await filesHalf(page, 'Changes').click()
+    await expect(filesHalf(page, 'Changes')).toHaveAttribute('aria-pressed', 'true')
     expect(await focusOwner(page)).toBe('tui')
     await page.keyboard.type('/answer looks good')
     await page.keyboard.press('Enter')
     await expect(centerTerm(page)).toContainText('answered: looks good', { timeout: 30_000 })
 
-    await wbTabs(page).nth(1).click()
+    await showCategory(page, 'web')
+    await centerTerm(page).click()
+    expect(await focusOwner(page)).toBe('tui')
+    await wbTabs(page).nth(0).click()
     await expect(wbActiveTab(page)).toHaveText(/alpha/)
     expect(await focusOwner(page)).toBe('panel')
   })
@@ -136,7 +146,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
 
       await page.locator(WORKBENCH.previewDiff).click()
       await expect.poll(() => layoutState(page)).toBe('T2')
-      await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+      await expect(filesHalf(page, 'Changes')).toHaveAttribute('aria-pressed', 'true')
       expect(await focusOwner(page)).toBe('tui')
       await page.keyboard.type('/answer looks good')
       await page.keyboard.press('Enter')
@@ -153,7 +163,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     }
   })
 
-  test('a click on a view switch inside the Changes tab (Diff / Source, Changes / Browse) leaves the caret in the session terminal, so the next typed line reaches the session', async ({
+  test('a click on a view switch (Diff / Source, the rail’s Changes / Files) leaves the caret in the session terminal, so the next typed line reaches the session', async ({
     page,
     env
   }) => {
@@ -161,7 +171,8 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     gitCommitAll(env.workspaces.a)
     fs.appendFileSync(path.join(env.workspaces.a, 'docs', 'page.html'), '<!-- edited -->\n')
     await startSessionIn(page, 'ws-a')
-    await wbTabs(page).nth(0).click()
+    await filesHalf(page, 'Changes').click()
+    await expect(filesHalf(page, 'Changes')).toHaveAttribute('aria-pressed', 'true')
     expect(await focusOwner(page)).toBe('tui')
 
     const blockSource = page
@@ -171,9 +182,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await expect(blockSource).toHaveAttribute('aria-pressed', 'true')
     expect(await focusOwner(page)).toBe('tui')
 
-    const browse = page.locator(`${WORKBENCH.panel} .seg[aria-label="Files view"] button`, {
-      hasText: 'Browse'
-    })
+    const browse = filesHalf(page, 'Browse')
     await browse.click()
     await expect(browse).toHaveAttribute('aria-pressed', 'true')
     expect(await focusOwner(page)).toBe('tui')
@@ -200,12 +209,13 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await agentOpen(page, 'http://127.0.0.1:1/alpha')
     await expect(wbActiveTab(page)).toHaveText(/alpha/)
 
-    await wbTabs(page).nth(0).click()
-    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+    await filesHalf(page, 'Changes').click()
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
 
     await agentOpen(page, 'http://127.0.0.1:1/alpha')
 
-    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(wbActiveTab(page)).toHaveText(/alpha/)
     await expect(wbUnreadTabs(page)).toHaveCount(0)
   })
@@ -266,7 +276,6 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     test.setTimeout(180_000)
     await startSessionIn(page, 'ws-a')
     await openSessionTerminal(app, page)
-    const before = await wbTabs(page).count()
     await clickAppMenuItem(app, page, 'toggle-browser')
     await expect(workbenchPanel(page)).toBeHidden()
 
@@ -277,18 +286,20 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await agentOpen(page, abs)
 
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 30_000 })
-    await expect(wbTabs(page)).toHaveCount(before)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse')
     await expect(page.locator('.wb-panel .fv-artifact-hd .wb-title')).toContainText(rel)
 
-    await wbTabs(page).last().click()
+    await showCategory(page, 'terminal')
     await expect(panelTerm(page)).toBeVisible()
     await runIn(page, panelTerm(page), `${leaveTimeToCollapseBeforeOpenLands}open ${abs}`)
     await clickAppMenuItem(app, page, 'toggle-browser')
     await expect(workbenchPanel(page)).toBeHidden()
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 30_000 })
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
     await expect(wbActiveTab(page)).toHaveClass(/pinned/)
-    await expect(wbTabs(page)).toHaveCount(before)
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse')
     await expect(page.locator('.wb-panel .fv-artifact-hd .wb-title')).toContainText(rel)
   })
@@ -309,7 +320,8 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await expect(workbenchPanel(page)).toBeHidden()
 
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 30_000 })
-    await expect(wbTabs(page)).toHaveCount(3)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(wbActiveTab(page)).not.toHaveClass(/pinned/)
     await expect(wbUnreadTabs(page)).toHaveCount(0)
   })
@@ -319,27 +331,36 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await agentOpen(page, 'http://127.0.0.1:1/a')
     await agentOpen(page, 'http://127.0.0.1:1/b')
     await agentOpen(page, 'http://127.0.0.1:1/c')
-    await expect(wbTabs(page)).toHaveCount(4)
+    await expect(wbTabs(page)).toHaveCount(3)
 
-    await expect(wbTabs(page).nth(0)).toHaveClass(/pinned/)
+    await showFilesTab(page)
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(wbTabs(page).nth(0).locator('.x')).toHaveCount(0)
 
-    await wbTabs(page).nth(0).click()
     await focusPanel(page)
     await closeTab(app)
-    await expect(wbTabs(page)).toHaveCount(4)
+    await expect(wbTabs(page)).toHaveCount(1)
+    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
     await expect(workbenchPanel(page)).toBeVisible()
 
-    await wbTabs(page).nth(2).click()
+    await showCategory(page, 'web')
+    await expect(wbTabs(page)).toHaveCount(3)
+    await wbTabs(page).nth(1).click()
     await focusPanel(page)
     await closeTab(app)
-    await expect(wbTabs(page)).toHaveCount(3)
+    await expect(wbTabs(page)).toHaveCount(2)
     await expect(wbActiveTab(page)).toHaveText(/c/)
 
     await focusPanel(page)
     await closeTab(app)
-    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(wbActiveTab(page)).toHaveText(/a/)
+
+    await focusPanel(page)
+    await closeTab(app)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+    await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'browse')
   })
 
   test('WB-K01: with the panel unfocused ⌘W is still the session’s, not the panel’s', async ({
@@ -348,14 +369,14 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
   }) => {
     await startSessionIn(page, 'ws-a')
     await agentOpen(page, 'http://127.0.0.1:1/a')
-    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(wbTabs(page)).toHaveCount(1)
     await expect(centerTerm(page)).toBeVisible()
 
     await centerTerm(page).click()
     await closeTab(app)
 
     await expect(wsRows(page, 'ws-a')).toHaveClass(/\bcold\b/, { timeout: 20_000 })
-    await landsOnTheButler(page)
+    await landsOnTheWorkspaceRow(page, 'ws-a')
   })
 
   test('WB-K01b: with the panel focused the same ⌘W closes a tab and spares the session', async ({
@@ -364,13 +385,14 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
   }) => {
     await startSessionIn(page, 'ws-a')
     await agentOpen(page, 'http://127.0.0.1:1/a')
-    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(wbTabs(page)).toHaveCount(1)
 
-    await wbTabs(page).nth(1).click()
+    await wbTabs(page).nth(0).click()
     await focusPanel(page)
     await closeTab(app)
 
-    await expect(wbTabs(page)).toHaveCount(1)
+    await expect(page.locator(BROWSER.tabOpen)).toHaveCount(0)
+    await expect(workbenchPanel(page)).not.toHaveAttribute('data-category', 'web')
     await expect(centerTerm(page)).toBeVisible()
   })
 
@@ -386,23 +408,14 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     fs.writeFileSync(tsFile, 'export const a = 1\n')
     fs.writeFileSync(htmlFile, '<!doctype html><title>K02</title><p>hi\n')
 
-    await focusPanel(page)
-    await newTab(page)
-    const menu = page.locator('.wb-newmenu')
-    await expect(menu).toBeVisible()
-    await expect(menu.locator('button.mi')).toHaveCount(3)
-    await expect(menu).toContainText('New web tab')
-    await expect(menu).toContainText('Open file…')
-    await expect(menu).toContainText(/terminal/i)
-    await page.keyboard.press('Escape')
-
+    await showFilesTab(page)
     answerFileDialog(env, tsFile)
     await focusPanel(page)
     await newTab(page)
-    await menu.locator('.mi', { hasText: 'Open file…' }).click()
     await expect(wbTabs(page)).toHaveCount(2)
     await expect(wbActiveTab(page)).toHaveText(/k02\.ts/)
     await expect.poll(() => pendingFileDialogAnswers(env)).toEqual([])
+    await expect(page.locator(WORKBENCH.newMenu)).toHaveCount(0)
 
     cancelFileDialog(env)
     await focusPanel(page)
@@ -412,7 +425,12 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     answerFileDialog(env, htmlFile)
     await focusPanel(page)
     await newTab(page)
-    await expect(wbTabs(page)).toHaveCount(3)
+    await expect(page.locator('.wb-panel')).toHaveAttribute('data-kind', 'web')
+    await expect(wbTabs(page)).toHaveCount(1)
+
+    await focusPanel(page)
+    await newTab(page)
+    await expect(wbTabs(page)).toHaveCount(2)
     await expect(page.locator('.wb-panel')).toHaveAttribute('data-kind', 'web')
   })
 
@@ -422,30 +440,29 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await startSessionIn(page, 'ws-a')
     await agentOpen(page, 'http://127.0.0.1:1/a')
     await agentOpen(page, 'http://127.0.0.1:1/b')
-    await expect(wbTabs(page)).toHaveCount(3)
-    expect((await wbTabTitles(page)).slice(1)).toEqual(['127.0.0.1:1/a', '127.0.0.1:1/b'])
+    await expect(wbTabs(page)).toHaveCount(2)
+    expect(await wbTabTitles(page)).toEqual(['127.0.0.1:1/a', '127.0.0.1:1/b'])
 
-    const from = wbTabs(page).nth(2)
-    const to = wbTabs(page).nth(1)
+    const from = wbTabs(page).nth(1)
+    const to = wbTabs(page).nth(0)
     await from.dragTo(to)
 
-    await expect
-      .poll(async () => (await wbTabTitles(page)).slice(1))
-      .toEqual(['127.0.0.1:1/b', '127.0.0.1:1/a'])
-    await expect(wbTabs(page).nth(0)).toHaveClass(/pinned/)
+    await expect.poll(() => wbTabTitles(page)).toEqual(['127.0.0.1:1/b', '127.0.0.1:1/a'])
   })
 
   test('WB-T25: a terminal tab drags like the rest', async ({ app, page }) => {
     test.setTimeout(120_000)
     await startSessionIn(page, 'ws-a')
-    await agentOpen(page, 'http://127.0.0.1:1/a')
-    await expect(wbTabs(page)).toHaveCount(2)
     await openSessionTerminal(app, page)
-    await expect(wbTabs(page)).toHaveCount(3)
-    expect((await wbTabTitles(page))[1]).toBe('127.0.0.1:1/a')
+    await openSessionTerminal(app, page)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'terminal')
+    await expect(wbTabs(page)).toHaveCount(2)
+    const tabIds = (): Promise<string[]> =>
+      wbTabs(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.wbTabId ?? ''))
+    const [first, second] = await tabIds()
 
-    await wbTabs(page).nth(2).dragTo(wbTabs(page).nth(1))
-    await expect.poll(async () => (await wbTabTitles(page))[2]).toBe('127.0.0.1:1/a')
+    await wbTabs(page).nth(1).dragTo(wbTabs(page).nth(0))
+    await expect.poll(tabIds).toEqual([second, first])
   })
 
   test.describe('the panel belongs to the conversation tab, not to the Claude session id', () => {
@@ -548,7 +565,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
     await startSessionIn(page, 'ws-a')
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
     await newWebTab(page)
-    await expect(wbTabs(page)).toHaveCount(2, { timeout: 20_000 })
+    await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
 
     expect(await appRegion(page, WORKBENCH.tabStrip)).not.toBe('drag')
     const shape = await page.evaluate((sel) => {
@@ -582,18 +599,20 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
         `<!doctype html><html><head><title>${longTitle}</title></head><body>late</body></html>`
       )
       await startSessionIn(page, 'ws-a')
+      await agentOpen(page, 'http://127.0.0.1:1/first')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
       await runIn(page, centerTerm(page), `/open-later ${url}`)
       await expect(centerTerm(page)).toContainText('armed open', { timeout: 30_000 })
-      const files = page.locator(WORKBENCH.tabFiles)
-      await files.hover()
+      const first = wbTabs(page).nth(0)
+      await first.hover()
 
       fs.writeFileSync(path.join(env.home, 'go-open'), '')
       const webTab = wbTabs(page).nth(1)
       await expect(webTab.locator(WORKBENCH.tabLabel)).toHaveText(longTitle, { timeout: 30_000 })
       const guest = await guestByUrl(app, '/late-title')
 
-      await files.click()
-      await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+      await first.click()
+      await expect(first).toHaveClass(/\bon\b/)
       const held = (await webTab.boundingBox())!
       const aim = { x: held.x + held.width / 2, y: held.y + held.height / 2 }
       await page.mouse.move(aim.x, aim.y)
@@ -619,7 +638,7 @@ test.describe('Workbench tab lifecycle: an open forks by target (a web url lands
 })
 
 test.describe('Workbench commands and the panel’s first mount', () => {
-  test('a panel command picked while no panel is mounted (View ▸ Close Browser Tab on the welcome screen) does not replay when the panel first mounts', async ({
+  test('a panel command sent while no panel is mounted (View ▸ Close Workbench Tab’s, greyed for the owner on the welcome screen) does not replay when the panel first mounts', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -638,7 +657,8 @@ test.describe('Workbench commands and the panel’s first mount', () => {
       await openSessionTerminal(app, page)
       await page.waitForTimeout(1500)
       await expect(page.locator('.wb-panel .wb-term')).toHaveCount(1)
-      await expect(wbTabs(page)).toHaveCount(2)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'terminal')
+      await expect(wbTabs(page)).toHaveCount(1)
       await expect(wbActiveTab(page)).not.toHaveClass(/pinned/)
     } finally {
       await quitAndClose(app)
@@ -665,12 +685,16 @@ test.describe('Workbench commands and the panel’s first mount', () => {
     }
   })
 
-  test('the pre-armed View ▸ New Browser Tab opens the ＋ menu on the first mount of a panel that was never shown', async ({
+  test('View ▸ New Tab and ⌘T do nothing while the panel sits on Changes, a never-shown panel included, and the row is greyed there and lit on Web pages', async ({
     env
   }) => {
     test.setTimeout(120_000)
     seedWorkbenchDefault(env, false)
     const app = await launchApp(env)
+    const newTabLit = (): Promise<boolean | undefined> =>
+      app.evaluate(
+        ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('browser-new-tab')?.enabled
+      )
     try {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
@@ -678,10 +702,132 @@ test.describe('Workbench commands and the panel’s first mount', () => {
       await expect(page.locator(WORKBENCH.column)).toHaveCount(0)
 
       await clickAppMenuItem(app, page, 'browser-new-tab')
+      await clickAppMenuItem(app, page, 'toggle-browser')
       await expect(workbenchPanel(page)).toBeVisible({ timeout: 20_000 })
-      await expect(page.locator(WORKBENCH.newMenu)).toBeVisible()
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
+      expect(await newTabLit()).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(newTabLit, { timeout: 10_000 }).toBe(true)
+
+      await showCategory(page, 'changes')
+      await expect.poll(newTabLit, { timeout: 10_000 }).toBe(false)
+      await focusPanel(page)
+      await newTab(page)
+      await clickAppMenuItem(app, page, 'browser-new-tab')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes')
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  test('View ▸ Close Workbench Tab is greyed on Changes, on the pinned Browse tab and with the panel shut, and lit on a tab it can close, which it closes', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    seedWorkbenchDefault(env, false)
+    const app = await launchApp(env)
+    const closeLit = (): Promise<boolean | undefined> =>
+      app.evaluate(
+        ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('browser-close-tab')?.enabled
+      )
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await startSessionIn(page, 'ws-a')
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'changes', {
+        timeout: 20_000
+      })
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await showCategory(page, 'changes')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await showFilesTab(page)
+      await expect(wbActiveTab(page)).toHaveClass(/pinned/)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await clickAppMenuItem(app, page, 'browser-close-tab')
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'files')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+
+      await showCategory(page, 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(true)
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect.poll(() => layoutState(page), { timeout: 20_000 }).toBe('T1')
+      await expect.poll(closeLit, { timeout: 10_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('with a dialog open, View ▸ New Tab and Close Workbench Tab do nothing, as ⌘1 to ⌘4 do', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await startSessionIn(page, 'ws-a')
+    await showCategory(page, 'web')
+    await expect(wbTabs(page)).toHaveCount(1)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+    await expect(wbTabs(page)).toHaveCount(1)
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await expect(wbTabs(page)).toHaveCount(2)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+    await expect(wbTabs(page)).toHaveCount(2)
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await expect(wbTabs(page)).toHaveCount(1)
+  })
+
+  test('⌘T opens no tab while a web page’s own dialog holds the caret in the panel', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    const srv = await startEchoServer()
+    try {
+      const url = srv.page('/asks', '<!doctype html><html><head><title>Asks</title></head></html>')
+      await startSessionIn(page, 'ws-a')
+      await agentOpen(page, url)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-category', 'web')
+      await expect(wbTabs(page)).toHaveCount(1)
+      const guest = await guestByUrl(app, '/asks')
+
+      void guest.evaluate(() => prompt('your name?')).catch(() => {})
+      const modal = page.locator(BROWSER.modal)
+      await modal.locator('.bmodal-field').click()
+      await expect(modal.locator('.bmodal-field')).toBeFocused()
+      await newTab(page)
+      await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+      await expect(wbTabs(page)).toHaveCount(1)
+
+      await modal.locator('.btn-primary').first().click()
+      await expect(modal).toHaveCount(0, { timeout: 20_000 })
+      await focusPanel(page)
+      await newTab(page)
+      await expect(wbTabs(page)).toHaveCount(2)
+    } finally {
+      await srv.close()
     }
   })
 })
@@ -693,6 +839,7 @@ const answers = (port: number): Promise<boolean> =>
   )
 
 async function newTabMenuPorts(page: Page): Promise<Locator> {
+  await showCategory(page, 'web')
   await page.locator(BROWSER.newTab).click()
   const menu = page.locator(WORKBENCH.newMenu)
   await expect(menu.locator('.mi.head')).toBeVisible({ timeout: 15_000 })
