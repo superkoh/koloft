@@ -133,20 +133,25 @@ const openingsCutFromTheOwnersWords = (): string[] =>
     .filter((r) => r.countsAs === 'the-owners-words-after-the-opening')
     .map(textOf)
 
+const KOLOFTS_MESSAGE_WRAPPER = '<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n'
+
 const cutTheOpening = (opening: string): string[] => [
-  `-e 's/^<cross-session-message from-mode=\\\\"[a-z]+\\\\">\\\\n${inASingleQuotedSedProgram(opening)}//'`,
+  `-e 's/^${KOLOFTS_MESSAGE_WRAPPER}${inASingleQuotedSedProgram(opening)}//'`,
   `-e 's/^${inASingleQuotedSedProgram(opening)}//'`,
-  `-e 's/^${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
+  `-e 's/^(${KOLOFTS_MESSAGE_WRAPPER})?${inASingleQuotedSedProgram(opening.trimEnd())}$//'`
 ]
 
 export const CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS = openingsCutFromTheOwnersWords()
-  .map((opening) => `s/^${inASingleQuotedSedProgram(opening)}//`)
+  .flatMap((opening) => [
+    `s/^${inASingleQuotedSedProgram(opening)}//`,
+    `s/^${inASingleQuotedSedProgram(opening.trimEnd())}$//`
+  ])
   .join('; ')
 
 const QUOTE_PROMPT_SED = [
   `-e '${CUT_AN_ENGLISH_HANDOVER}'`,
-  ...openingsCutFromTheOwnersWords().flatMap(cutTheOpening),
-  `-e 's/\\\\n\\(Koloft message [A-Za-z0-9-]+\\)\\\\n<\\/cross-session-message>$//'`
+  `-e 's/\\\\n\\(Koloft message [A-Za-z0-9-]+\\)\\\\n<\\/cross-session-message>$//'`,
+  ...openingsCutFromTheOwnersWords().flatMap(cutTheOpening)
 ].join(' \\\n      ')
 
 export interface ArmBodies {
@@ -162,15 +167,24 @@ function armBody(rule: HookMomentRule, bodies: ArmBodies): string {
     : bodies.theOwnersWordsAfterTheOpening(flag)
 }
 
+const inACasePattern = (text: string): string => shq(insideAJsonString(text))
+
+const anOpeningAloneOrOnItsOwnLine = (opening: string): string[] => {
+  const alone = opening.trimEnd()
+  return alone === opening ? [] : [inACasePattern(alone), `${inACasePattern(`${alone}\n`)}*`]
+}
+
 export function messageArms(indent: string, bodies: ArmBodies): string {
   const arms: { patterns: string[]; body: string }[] = []
   for (const rule of messageArrivesRules()) {
-    const text = shq(insideAJsonString(textOf(rule)))
-    const pattern = isAnOpeningRule(rule) ? `${text}*` : text
+    const text = inACasePattern(textOf(rule))
+    const patterns = isAnOpeningRule(rule)
+      ? [`${text}*`, ...anOpeningAloneOrOnItsOwnLine(textOf(rule))]
+      : [text]
     const said = armBody(rule, bodies)
     const last = arms.at(-1)
-    if (last?.body === said) last.patterns.push(pattern)
-    else arms.push({ patterns: [pattern], body: said })
+    if (last?.body === said) last.patterns.push(...patterns)
+    else arms.push({ patterns, body: said })
   }
   return arms.map((arm) => `${indent}${arm.patterns.join('|')})${arm.body}`).join('\n')
 }
