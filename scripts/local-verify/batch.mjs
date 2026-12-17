@@ -3,7 +3,7 @@ import { exec, git } from './exec.mjs'
 import { verify, formatVerify, checksRanInFull, UNIT_RAN_IN_FULL } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
-import { e2eRecordHolds, recordCoversVerify, runE2eSpecs } from './e2e.mjs'
+import { e2eRecordHolds, recordCoversVerify, runE2eSpecs, specOfEntry } from './e2e.mjs'
 import { isAlive } from '../worktree-deps-state.mjs'
 import { OUTCOME, dropHanded, readHanded, recordResult, writeHanded } from './queue.mjs'
 
@@ -33,9 +33,12 @@ export function openBatches(ledger) {
 export function pickE2eSpecs(prs) {
   const recordedBy = new Map()
   for (const p of prs)
-    for (const s of new Set(p.e2e.specs)) recordedBy.set(s, (recordedBy.get(s) ?? 0) + 1)
-  const specs = new Set([...recordedBy].filter(([, n]) => n >= 2).map(([s]) => s))
-  for (const p of prs) if (p.e2e.mustRun) for (const s of p.e2e.specs) specs.add(s)
+    for (const s of new Set(p.e2e.specs.map(specOfEntry)))
+      recordedBy.set(s, (recordedBy.get(s) ?? 0) + 1)
+  const specs = new Set()
+  for (const p of prs)
+    for (const s of p.e2e.specs)
+      if (p.e2e.mustRun || recordedBy.get(specOfEntry(s)) >= 2) specs.add(s)
   return [...specs].sort()
 }
 
@@ -70,7 +73,7 @@ export function makeBatch({
   github,
   run = exec,
   verifyDir = (d) => verify(d, { run }),
-  runE2e = (d, specs) => runE2eSpecs(d, specs, { run }),
+  runE2e = (d, specs, own) => runE2eSpecs(d, specs, { run, own }),
   ensureDeps = async () => {},
   log = console.log,
   now = () => new Date(),
@@ -282,10 +285,12 @@ export function makeBatch({
           }
         ]
       }
-    const specs = [...new Set([...pickE2eSpecs(steps), ...inherited])].sort()
+    const own = pickE2eSpecs(steps)
+    const specs = [...new Set([...own, ...inherited])].sort()
     if (result.ok && specs.length > 0) {
       log(`Running e2e: ${specs.join(' ')}`)
-      const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs))
+      const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own))
+      for (const s of e2e.skipped ?? []) log(`  skipped: ${s}`)
       result = {
         ...result,
         ok: !e2e.why,

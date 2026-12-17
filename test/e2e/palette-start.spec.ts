@@ -670,7 +670,7 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
         await page.evaluate(
           (b) =>
             window.api.settings.set({
-              assist: { backend: b },
+              assist: { butler: { backend: b } },
               sessionMethods: {
                 defaultBackend: b,
                 enabled: { claude: true, codex: true, agy: true }

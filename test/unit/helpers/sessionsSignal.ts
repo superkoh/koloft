@@ -249,6 +249,7 @@ export async function theSessionsOfTheApp() {
     projectsRoot: path.join(world.home, '.claude', 'projects'),
     remoteProjectsRoot: (host) => path.join(world.home, 'mirror', host),
     pinnedPaths: () => manager!.pinnedPathList(),
+    listedPaths: () => manager!.listedPathList(),
     remoteTargets: () => manager!.remoteTargets(),
     kept: { list: () => [], add: () => {}, remove: () => {}, keepOnly: () => {} },
     rereadRows: () => manager!.refresh(),

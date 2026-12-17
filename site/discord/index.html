@@ -195,12 +195,12 @@ your Mac
             <picture>
               <source
                 media="(max-width: 760px)"
-                srcset="../img/r-discord-settings-phone4.webp"
+                srcset="../img/r-discord-settings-phone5.webp"
                 width="790"
                 height="1236"
               />
               <img
-                src="../img/r-discord-settings5.webp"
+                src="../img/r-discord-settings6.webp"
                 width="1322"
                 height="886"
                 loading="lazy"
@@ -397,9 +397,12 @@ your Mac
             <code>🧹 Started over: it is a new conversation now, in this same room.</code>
           </li>
           <li>
-            When the session closes, the room says <code>⏹ Closed.</code> and folds away. Write in
-            it and the session starts again and gets your words. If the session stops by surprise,
-            the room says <code>⚠ It stopped unexpectedly.</code>
+            When the session closes, the room says <code>⏹ Closed.</code> and folds away, even if it
+            had already folded away because you pressed a key at the Mac. That line does not ring
+            your phone. If you resumed its talk from before <code>/clear</code> in a second tab, the
+            room stays open until the last of those tabs closes. Write in the room and the session
+            starts again and gets your words. If the session stops by surprise, the room says
+            <code>⚠ It stopped unexpectedly.</code>
           </li>
           <li>
             If its turn stops on an error, such as a rate limit, the room gets anything it said
@@ -594,6 +597,15 @@ your Mac
                   While you are away, for a session with no room that stopped by surprise or waits
                   for you at the Mac: one line in your butler's channel with its name, and what it
                   asked when Koloft knows it.
+                </td>
+              </tr>
+              <tr>
+                <td>Inbox alerts</td>
+                <td>
+                  While you are away, for each High card that comes into your
+                  <a href="../sessions/#inbox">Inbox</a>: a red card with no buttons in your
+                  butler's channel, with where it came from and its title. It does not wake your
+                  butler.
                 </td>
               </tr>
               <tr>
