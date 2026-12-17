@@ -677,6 +677,51 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     ])
   })
 
+  it('a refusal while a launched run that never started still waits on its trust check to write its "did not start" line starts a new line and toast, and that line is still written once the check settles', async () => {
+    let resolveTrust!: (trusted: boolean) => void
+    const h = makeHarness([makeJob(HOURLY)], {
+      bootTime: at(10, 30),
+      bindDeadlineMs: 5 * SEC,
+      trusted: () => new Promise<boolean>((r) => (resolveTrust = r))
+    })
+    h.flags.account = false
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+
+    h.flags.account = true
+    await h.tick(at(12, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    await h.fireTimers(at(12, 0, 25))
+    expect(h.runner.state().live).toEqual([])
+
+    h.flags.account = false
+    await h.tick(at(13, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
+      { dueAt: at(11, 0), state: 'failed', note: ACCOUNT_CHECK_REASON }
+    ])
+    expect(couldNotStart(h.toasts)).toEqual(
+      Array(2).fill(`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`)
+    )
+
+    resolveTrust(true)
+    await flush()
+    expect(h.jobs[0].history.map((l) => [l.dueAt, l.state, l.note, l.count])).toEqual(
+      expect.arrayContaining([
+        [at(13, 0), 'failed', ACCOUNT_CHECK_REASON, undefined],
+        [at(12, 0), 'failed', 'Claude did not start', undefined],
+        [at(11, 0), 'failed', ACCOUNT_CHECK_REASON, undefined]
+      ])
+    )
+    expect(h.jobs[0].history).toHaveLength(3)
+    expect(couldNotStart(h.toasts)).toEqual([
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      '⏰ Nightly report could not start: Claude did not start'
+    ])
+  })
+
   it('editing a task that stays on withdraws its open card as "Task changed", so the next refusal for the same reason starts a new line, toast and card, and later ones fold into that line', async () => {
     const MISSING = 'the folder is missing'
     const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
@@ -3912,6 +3957,58 @@ describe('CronRunner — a run whose model no account can run', () => {
       { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
     ])
     expect(h.highNotices).toHaveLength(1)
+  })
+
+  it('#1357: the same model refusal at every due folds into one History line with its count and time range and toasts once, while its card counts every one; each Run now refused for it still gets its own line and its own notice', async () => {
+    const refused = LAYERS[0]
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+    await h.tick(T0 + 30 * MIN)
+
+    const folded = {
+      dueAt: T0 + 10 * MIN,
+      state: 'failed',
+      note: refused.text,
+      count: 3,
+      until: T0 + 30 * MIN
+    }
+    expect(h.jobs[0].history).toEqual([folded])
+    expect(histText(h.jobs[0].history[0])).toBe(`Could not start 3 times — ${refused.text}`)
+    expect(histWhen(h.jobs[0].history[0], new Date(T0 + 31 * MIN))).toBe(
+      'today 10:10 → today 10:30'
+    )
+    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${refused.text}`])
+    const open = (): ReturnType<Inbox['all']> =>
+      h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open()).toHaveLength(1)
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 3 times in a row: ${refused.text}.` }
+    ])
+    expect(h.highNotices).toHaveLength(1)
+
+    h.setClock(T0 + 31 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
+    h.setClock(T0 + 32 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
+
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: T0 + 32 * MIN, state: 'failed', note: refused.text, manual: true },
+      { dueAt: T0 + 31 * MIN, state: 'failed', note: refused.text, manual: true },
+      folded
+    ])
+    expect(h.notices).toEqual([
+      { text: expect.stringContaining(refused.text), opens: refused.opens },
+      { text: expect.stringContaining(refused.text), opens: refused.opens }
+    ])
+    expect(h.toasts).toHaveLength(1)
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 3 times in a row: ${refused.text}.` }
+    ])
   })
 
   it('shows a run started by hand as a notice that opens the setting, not as a toast, posts no card, and gives the caller the real reason', async () => {
