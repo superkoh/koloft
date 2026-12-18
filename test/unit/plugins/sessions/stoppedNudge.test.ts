@@ -15,13 +15,14 @@ const QUIET = NUDGED_AFTER_QUIET_MS
 const ASK_THE_OWNER: Nudge = { ask: 'the-owner' }
 const A_NORMAL_TURN = {}
 
-function world({ lastRunOwed = [] as string[] } = {}) {
+function world({ lastRunOwed = [] as string[], lastRunRepliedToItsStarter = [] as string[] } = {}) {
   const state = {
     now: 1_000,
     status: new Map<string, SessionStatus | undefined>([['t1', 'waiting']]),
     sessionId: new Map<string, string>(),
     alreadyAsking: false,
     owed: [...lastRunOwed],
+    repliedToItsStarter: [...lastRunRepliedToItsStarter],
     unsentWords: false,
     promptSentAt: undefined as number | undefined,
     koloftSpokeAt: undefined as number | undefined,
@@ -34,6 +35,7 @@ function world({ lastRunOwed = [] as string[] } = {}) {
       replyWentElsewhere: false,
       replyWentToItsOpenStarter: false,
       openStarter: undefined,
+      itsStarterMayStillHaveATab: false,
       ownerTurnedWhatIsNextAsksOff: false
     } as StoppedSession,
     takesWhatItIsTold: true
@@ -47,8 +49,9 @@ function world({ lastRunOwed = [] as string[] } = {}) {
       statusOf: (tabId) => state.status.get(tabId),
       sessionIdOf: (tabId) => state.sessionId.get(tabId),
       alreadyAsking: () => state.alreadyAsking,
-      onOwedChanged: (ids) => {
+      onOwedChanged: (ids, repliedToItsStarter) => {
         state.owed = ids
+        state.repliedToItsStarter = repliedToItsStarter
       },
       ownerHasUnsentWords: () => state.unsentWords,
       ownerSentAPromptAt: () => state.promptSentAt,
@@ -63,7 +66,8 @@ function world({ lastRunOwed = [] as string[] } = {}) {
       },
       note: (_tabId, what) => void noted.push(what)
     },
-    lastRunOwed
+    lastRunOwed,
+    lastRunRepliedToItsStarter
   )
   const after = (ms: number): void => {
     state.now += ms
@@ -83,6 +87,25 @@ function world({ lastRunOwed = [] as string[] } = {}) {
     await Promise.resolve()
   }
   return { state, told, noted, nudge, after, stoppedQuietly, askedAQuestion, theTellAnswered }
+}
+
+const REPORT_TO_ITS_STARTER: Nudge = { report: 'to-its-starter', starterSessionId: 'starter-id' }
+
+function restartedFrom(
+  before: ReturnType<typeof world>,
+  tabId: string,
+  sessionId: string
+): ReturnType<typeof world> {
+  const restarted = world({
+    lastRunOwed: before.state.owed,
+    lastRunRepliedToItsStarter: before.state.repliedToItsStarter
+  })
+  restarted.state.sessionId.set(tabId, sessionId)
+  restarted.state.status.set(tabId, 'waiting')
+  restarted.state.stopped.openStarter = 'starter-id'
+  restarted.state.stopped.itsStarterMayStillHaveATab = true
+  restarted.nudge.sessionBound(tabId, sessionId)
+  return restarted
 }
 
 const question = (text: string, id = text): PendingAsk => ({
@@ -1063,6 +1086,103 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     expect(restarted.state.owed).toEqual([])
     restarted.after(10 * QUIET)
     expect(restarted.told).toHaveLength(1)
+  })
+
+  it('a helper whose reply was already with its open starter is, after a Koloft restart and again after the next, neither told to report nor to ask the owner while that starter is open, and asks the owner itself within one wait of the starter being gone', () => {
+    const first = world()
+    first.state.sessionId.set('t1', 'helper-id')
+    first.state.stopped.openStarter = 'starter-id'
+    first.state.stopped.itsStarterMayStillHaveATab = true
+    first.state.stopped.replyWentToItsOpenStarter = true
+    first.stoppedQuietly('t1')
+    first.nudge.settleOwed('t1')
+    first.after(QUIET)
+    expect(first.told).toEqual([])
+    expect(first.state.owed).toEqual(['helper-id'])
+    expect(first.state.repliedToItsStarter).toEqual(['helper-id'])
+
+    const second = restartedFrom(first, 't2', 'helper-id')
+    for (let wait = 0; wait < 10; wait++) second.after(QUIET)
+    expect(second.told).toEqual([])
+    expect(second.noted).toContain('not told: its-reply-went-to-its-open-starter')
+    expect(second.noted).not.toContain('told to report to its starter')
+
+    second.state.sessionId.set('t3', 'other-id')
+    second.state.status.set('t3', 'waiting')
+    second.stoppedQuietly('t3')
+    expect(second.state.owed).toEqual(['helper-id', 'other-id'])
+
+    const third = restartedFrom(second, 't4', 'helper-id')
+    for (let wait = 0; wait < 10; wait++) third.after(QUIET)
+    expect(third.told).toEqual([])
+
+    third.state.stopped.openStarter = undefined
+    for (let wait = 0; wait < 10; wait++) third.after(QUIET)
+    expect(third.told).toEqual([])
+
+    third.state.stopped.itsStarterMayStillHaveATab = false
+    third.after(QUIET)
+    expect(third.told).toEqual([['t4', ASK_THE_OWNER]])
+  })
+
+  it('a helper whose reply was with its starter, whose starter comes back asleep or is still being reopened after a Koloft restart, is neither told to report nor to ask the owner until that starter has no tab for good, and then asks the owner itself', () => {
+    const first = world()
+    first.state.sessionId.set('t1', 'helper-id')
+    first.state.stopped.openStarter = 'starter-id'
+    first.state.stopped.itsStarterMayStillHaveATab = true
+    first.state.stopped.replyWentToItsOpenStarter = true
+    first.stoppedQuietly('t1')
+    first.nudge.settleOwed('t1')
+
+    const restarted = restartedFrom(first, 't2', 'helper-id')
+    restarted.state.stopped.openStarter = undefined
+    for (let wait = 0; wait < 10; wait++) restarted.after(QUIET)
+    expect(restarted.told).toEqual([])
+
+    restarted.state.stopped.itsStarterMayStillHaveATab = false
+    restarted.after(QUIET)
+    expect(restarted.told).toEqual([['t2', ASK_THE_OWNER]])
+  })
+
+  it('a helper the owner typed into that stopped without reporting is still told to report to its starter after a Koloft restart, and so is one whose reply was with its starter until the owner typed into it after a restart, across the next restart', () => {
+    const typedBefore = world()
+    typedBefore.state.sessionId.set('t1', 'helper-id')
+    typedBefore.state.stopped.openStarter = 'starter-id'
+    typedBefore.state.stopped.itsStarterMayStillHaveATab = true
+    typedBefore.state.stopped.replyWentToItsOpenStarter = true
+    typedBefore.stoppedQuietly('t1')
+    typedBefore.nudge.settleOwed('t1')
+    expect(typedBefore.state.repliedToItsStarter).toEqual(['helper-id'])
+    typedBefore.state.stopped.replyWentToItsOpenStarter = false
+    typedBefore.stoppedQuietly('t1')
+    typedBefore.nudge.settleOwed('t1')
+    expect(typedBefore.told).toEqual([])
+    expect(typedBefore.state.owed).toEqual(['helper-id'])
+    expect(typedBefore.state.repliedToItsStarter).toEqual([])
+
+    const afterIt = restartedFrom(typedBefore, 't2', 'helper-id')
+    afterIt.after(QUIET)
+    expect(afterIt.told).toEqual([['t2', REPORT_TO_ITS_STARTER]])
+
+    const replied = world()
+    replied.state.sessionId.set('t1', 'helper-id')
+    replied.state.stopped.openStarter = 'starter-id'
+    replied.state.stopped.itsStarterMayStillHaveATab = true
+    replied.state.stopped.replyWentToItsOpenStarter = true
+    replied.stoppedQuietly('t1')
+    replied.nudge.settleOwed('t1')
+
+    const typedAfter = restartedFrom(replied, 't2', 'helper-id')
+    typedAfter.after(QUIET)
+    expect(typedAfter.told).toEqual([])
+    typedAfter.stoppedQuietly('t2')
+    typedAfter.nudge.settleOwed('t2')
+    expect(typedAfter.state.owed).toEqual(['helper-id'])
+    expect(typedAfter.state.repliedToItsStarter).toEqual([])
+
+    const next = restartedFrom(typedAfter, 't3', 'helper-id')
+    next.after(QUIET)
+    expect(next.told).toEqual([['t3', REPORT_TO_ITS_STARTER]])
   })
 
   it('still picks up a woken session when its waiting status arrives after bound', () => {

@@ -752,6 +752,29 @@ test.describe(() => {
 })
 
 const A_STARTER_AND_ITS_HELPER_CASE_TAKES_MS = 360_000
+const A_STARTER_AND_TWO_HELPERS_ACROSS_A_RESTART_TAKES_MS = 600_000
+const A_HELPER_STARTS_WITHIN_MS = 90_000
+const A_REOPENED_TAB_BINDS_WITHIN_MS = 90_000
+
+async function helperStartedAfter(
+  page: Page,
+  known: string[],
+  backend: BackendId
+): Promise<string> {
+  const helper = async () =>
+    (await page.evaluate(() => window.api.sessions.list())).find(
+      (s) => s.alive && !known.includes(s.tabId) && s.backendId === backend
+    )
+  await expect
+    .poll(async () => (await helper())?.turnOver, { timeout: A_HELPER_STARTS_WITHIN_MS })
+    .toBe(true)
+  return (await helper())!.tabId
+}
+
+const isOpenAgain = async (page: Page, sessionId: string): Promise<boolean> =>
+  (await page.evaluate(() => window.api.sessions.list())).some(
+    (s) => s.alive && s.sessionId === sessionId
+  )
 
 test.describe(() => {
   test.describe.configure({ mode: 'parallel' })
@@ -912,6 +935,99 @@ test.describe(() => {
           .toBeGreaterThan(0)
       } finally {
         await quitAndClose(app)
+      }
+    })
+
+  for (const kind of EVERY_TAB_KIND)
+    test(`a ${kindName(kind)} session another session started, whose reply was with that session when Koloft quit, is neither told to report again nor to ask the owner once Koloft reopens with both open, while one the owner had typed into and that stopped without reporting is told to report`, async ({
+      env
+    }) => {
+      test.setTimeout(A_STARTER_AND_TWO_HELPERS_ACROSS_A_RESTART_TAKES_MS)
+      kind.install(env)
+      seedSettings(env, { hintsOff: true })
+      const home = kind.remote ? machineHome(env) : env.home
+      let starter = ''
+      let replied = ''
+      let typedInto = ''
+
+      const first = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await first.firstWindow()
+        await waitBooted(page)
+        await startSessionIn(page, 'ws-a', kind.backend === 'claude' ? {} : { method: 'Claude' })
+        const starterRow = wsRows(page, 'ws-a').first()
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const starterTab = (await starterRow.getAttribute('data-tab-id'))!
+        starter = (await sessionAsMainSeesIt(page, starterTab))!.sessionId
+        if (kind.remote) expect((await addRemoteWorkspace(page, env)).code).toBe('added')
+        const where = kind.remote ? ` --workspace ${remoteKey(env)}` : ''
+        const startsAHelper = `session new --backend ${kind.backend}${where} -- help me`
+        const saved = (): SavedPendingNudges => savedPendingNudges(env)
+
+        expect(await koloftInSession(page, starterTab, startsAHelper)).toBe('0')
+        const repliedTab = await helperStartedBy(page, starterTab, kind.backend)
+        replied = (await sessionAsMainSeesIt(page, repliedTab))!.sessionId
+        await expect
+          .poll(() => saved().repliedToItsStarter, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toContain(replied)
+        await expect(starterRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+
+        expect(await koloftInSession(page, starterTab, startsAHelper)).toBe('0')
+        const typedIntoTab = await helperStartedAfter(page, [starterTab, repliedTab], kind.backend)
+        typedInto = (await sessionAsMainSeesIt(page, typedIntoTab))!.sessionId
+        await expect
+          .poll(() => saved().repliedToItsStarter, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+          .toContain(typedInto)
+        await doesATurnThatEndsAsUsual(page, typedIntoTab)
+        await expect
+          .poll(
+            () =>
+              saved().owed.includes(typedInto) && !saved().repliedToItsStarter.includes(typedInto),
+            { timeout: A_NUDGE_ARRIVES_WITHIN_MS }
+          )
+          .toBe(true)
+        expect(saved().owed).toContain(replied)
+        expect(saved().repliedToItsStarter).toContain(replied)
+      } finally {
+        await quitAndClose(first)
+      }
+
+      for (const each of new Set([env.home, home]))
+        fs.writeFileSync(path.join(each, 'fake-claude-resume-runs-no-turn'), '')
+      const toldToReportBefore = timesNoted(env, replied, TOLD_TO_REPORT.told)
+      const toldToAskBefore = timesNoted(env, replied, TOLD_TO_ASK.told)
+      const leftAloneBefore = timesNoted(
+        env,
+        replied,
+        'not told: its-reply-went-to-its-open-starter'
+      )
+      const typedIntoToldBefore = timesNoted(env, typedInto, TOLD_TO_REPORT.told)
+      nudgesAfter(env)
+      const second = kind.remote ? (await launchWithRemote(env)).app : await launchApp(env)
+      try {
+        const page = await second.firstWindow()
+        await waitBooted(page)
+        for (const reopened of [starter, replied, typedInto])
+          await expect
+            .poll(() => isOpenAgain(page, reopened), { timeout: A_REOPENED_TAB_BINDS_WITHIN_MS })
+            .toBe(true)
+        await expect
+          .poll(() => timesNoted(env, replied, 'not told: its-reply-went-to-its-open-starter'), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBeGreaterThan(leftAloneBefore)
+        await expect
+          .poll(() => timesNoted(env, typedInto, TOLD_TO_REPORT.told), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBeGreaterThan(typedIntoToldBefore)
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(timesNoted(env, replied, TOLD_TO_REPORT.told)).toBe(toldToReportBefore)
+        expect(timesNoted(env, replied, TOLD_TO_ASK.told)).toBe(toldToAskBefore)
+      } finally {
+        await quitAndClose(second)
       }
     })
 })
@@ -1363,12 +1479,20 @@ const A_WAKE_THEN_ASK_CASE_TAKES_MS = 300_000
 const NO_NUDGE_BEFORE_SLEEP_MS = 600_000
 const NO_SLEEP_AFTER_RESTART_MS = 600_000
 
-function savedPendingNudges(env: E2EEnv): string[] {
+interface SavedPendingNudges {
+  owed: string[]
+  repliedToItsStarter: string[]
+}
+
+function savedPendingNudges(env: E2EEnv): SavedPendingNudges {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(env.userData, 'pending-nudges.json'), 'utf8'))
-    return Array.isArray(raw) ? raw : []
+    return {
+      owed: Array.isArray(raw?.owed) ? raw.owed : [],
+      repliedToItsStarter: Array.isArray(raw?.repliedToItsStarter) ? raw.repliedToItsStarter : []
+    }
   } catch {
-    return []
+    return { owed: [], repliedToItsStarter: [] }
   }
 }
 
@@ -1404,7 +1528,9 @@ test.describe(() => {
           })
           .toBeTruthy()
         sessionId = (await sessionAsMainSeesIt(page, tabId))!.sessionId
-        await expect.poll(() => savedPendingNudges(env), { timeout: 60_000 }).toContain(sessionId)
+        await expect
+          .poll(() => savedPendingNudges(env).owed, { timeout: 60_000 })
+          .toContain(sessionId)
 
         await startSessionIn(page, otherWs, kind.backend === 'claude' ? {} : { method: 'Claude' })
         const otherTab = (await wsRows(page, otherWs).first().getAttribute('data-tab-id'))!
