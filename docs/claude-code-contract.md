@@ -7542,8 +7542,8 @@ allowed, the same reply, one run each: with the stand-in address alone, and with
 at about 64 s with the same empty `PostToolUse`, and ended as a `<task-notification>`
 turn at about 80 s. So the move needs no server flag; that a tab on Anthropic's own
 address with a subscription moves too is inferred, not checked. Only this one command
-was run, a `sleep` behind an `echo` (§8: a command starting `sleep <n>` is refused and a
-`perl` wait is not, so other waits were not covered). Such a move
+was run, a `sleep` behind an `echo`; other waits (a leading `sleep`, not refused since
+2.1.349, §8; a `perl` wait) were not tried. Such a move
 reaches Koloft as the paragraph above says:
 `backgroundLedger.ts` takes the `backgroundTaskId`, and a file the command writes after
 the move does not reach the session's written files.
