@@ -4,6 +4,7 @@ import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
 import { promisify } from 'util'
 import { setTimeout as wait } from 'timers/promises'
+import { errorText } from '@core/errorText'
 import {
   PLACEHOLDER_TITLES,
   type BackendSessionInfo,
@@ -351,6 +352,13 @@ interface AgyRun extends StoredRun {
   transcript?: TranscriptFollower
   writeStepsListed?: Set<number>
   lastLiveWrite?: string
+}
+
+function typedInstead(tabId: string, why: string): false {
+  console.error(
+    `[koloft] Antigravity tab ${tabId} takes a message in its terminal, not through its API: ${why}`
+  )
+  return false
 }
 
 function sinceThePrompt(held: ProgramStatus[], arrived: ProgramStatus[]): ProgramStatus[] {
@@ -3299,9 +3307,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (!run.api) throw new Error('its local API is not known')
       return run.api.rename(id, title)
     }
-    const machine = this.deps.remote.machine(run.remote.host)
-    if (!(await agyRename(machine, run.remote.tmuxName, id, title)))
-      throw new Error(`its API on ${run.remote.host} did not take it`)
+    return agyRename(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, title)
   }
 
   // AGY§8
@@ -3718,19 +3724,24 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (!run.api) throw new Error('its local API is not known')
       return run.api.cancelStep(id, step)
     }
-    const machine = this.deps.remote.machine(run.remote.host)
-    if (!(await agyCancelStep(machine, run.remote.tmuxName, id, step)))
-      throw new Error(`its API on ${run.remote.host} did not take it`)
+    return agyCancelStep(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, step)
   }
 
   // AGY§16 AGY§29
   async deliver(tabId: string, text: string): Promise<boolean> {
     const run = this.runs.get(tabId)
     const id = run?.info?.nativeSessionId
-    if (!run || !id) return false
-    const sent = run.remote
+    if (!run) return typedInstead(tabId, 'its tab is not running')
+    if (!id) return typedInstead(tabId, 'it is not bound to a conversation yet')
+    const sending = run.remote
       ? agySend(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, text)
       : run.api?.send(id, text)
-    return (await sent?.catch(() => false)) ?? false
+    if (!sending) return typedInstead(tabId, 'its local API is not known')
+    try {
+      await sending
+      return true
+    } catch (error) {
+      return typedInstead(tabId, errorText(error))
+    }
   }
 }

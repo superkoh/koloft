@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, onTestFinished, vi } from 'vitest'
 import fs from 'fs'
+import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { pathToFileURL } from 'url'
@@ -14,6 +15,10 @@ import { PROGRAM_STATUS_REPLY } from '../../../../src/main/programStatus'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
+
+const overSsh = vi.hoisted(() => ({
+  send: vi.fn(async (..._args: unknown[]): Promise<void> => undefined)
+}))
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
   resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
@@ -43,7 +48,7 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
     )
   },
   agyConversations: async () => machine.rows as SummaryRow[],
-  agySend: async () => false,
+  agySend: (...args: unknown[]) => overSsh.send(...args),
   agyBackgroundTasks: async () => {
     throw new Error('agy API not found')
   }
@@ -87,10 +92,24 @@ import {
   boundTab,
   writesBeforeTheResume,
   storedMember,
+  server,
   useAgySessions
 } from '../../helpers/agySessions'
 
 useAgySessions()
+
+function koloftLogLinesAbout(): (tabId: string) => string[] {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => spy.mockRestore())
+  return (tabId) =>
+    spy.mock.calls.map((args) => args.map(String).join(' ')).filter((l) => l.includes(tabId))
+}
+
+const tokenOf = (tabId: string): string =>
+  created
+    .find((c) => c.id === tabId)!
+    .argv.find((a) => a.startsWith('--csrf_token='))!
+    .slice('--csrf_token='.length)
 
 describe('AgySessions launch', () => {
   it("starts agy on the account's own folder with a token for its API, the model and effort it was given, and the first prompt typed in", async () => {
@@ -1335,6 +1354,47 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     fake.apiAnswers = false
     expect(await sessions.deliver(id, 'again')).toBe(false)
   })
+
+  it("a message agy's API does not take leaves one line in Koloft's log naming the tab and what the API answered, never the message or the tab's API token, and a message it takes leaves none", async () => {
+    const linesAbout = koloftLogLinesAbout()
+    fake.trajectory = waitingStep({})
+    const id = await boundTab()
+    expect(await sessions.deliver(id, 'the private words')).toBe(false)
+    const [line, ...more] = linesAbout(id)
+    expect(more).toEqual([])
+    expect(line).toMatch(/^\[koloft\]/)
+    expect(line).toMatch(
+      new RegExp(`\\b${(server.address() as AddressInfo).port}\\b.*\\b503\\b.*\\bdown\\b`)
+    )
+    expect(line).not.toContain('the private words')
+    expect(line).not.toContain(tokenOf(id))
+
+    fake.apiAnswers = true
+    expect(await sessions.deliver(id, 'the private words')).toBe(true)
+    expect(linesAbout(id)).toEqual([line])
+  })
+
+  it("says a different why in Koloft's log for a tab Koloft does not run, a tab with no conversation yet, and a conversation with no settings to send a message with", async () => {
+    const linesAbout = koloftLogLinesAbout()
+    expect(await sessions.deliver('pty-nobody', 'x')).toBe(false)
+    const { id } = await launch()
+    expect(await sessions.deliver(id, 'x')).toBe(false)
+    title(id, { conversation_id: A, model: { id: 'gemini-3.1-pro-low' } })
+    say(id, state('idle'))
+    expect(sessions.list()[0]?.nativeSessionId).toBe(A)
+    fake.apiAnswers = true
+    fake.trajectory = { trajectoryId: 't9', steps: [{ plannerResponse: {} }] }
+    expect(await sessions.deliver(id, 'x')).toBe(false)
+    expect(sent('SendUserCascadeMessage')).toEqual([])
+
+    const nobody = linesAbout('pty-nobody')
+    const tab = linesAbout(id)
+    expect(nobody).toHaveLength(1)
+    expect(tab).toHaveLength(2)
+    expect([...nobody, ...tab].every((l) => l.startsWith('[koloft]'))).toBe(true)
+    const whys = [nobody[0].split('pty-nobody')[1], ...tab.map((l) => l.split(id)[1])]
+    expect(new Set(whys).size).toBe(3)
+  })
 })
 
 describe('AgySessions search (AGY§8)', () => {
@@ -1385,6 +1445,32 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     agent_state: agentState,
     ...(taskCount ? { task_count: taskCount } : {}),
     ...(agentState === 'tool_use' ? { tool_confirmation_pending: true } : {})
+  })
+
+  it("a message the machine's agy API does not take leaves one line in Koloft's log naming the tab and why, never the message, and one it takes leaves none", async () => {
+    const linesAbout = koloftLogLinesAbout()
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [titleSays('idle')])
+    await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(A))
+
+    expect(await sessions.deliver(id, 'the private words')).toBe(true)
+    expect(overSsh.send).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.any(String),
+      A,
+      'the private words'
+    )
+    expect(linesAbout(id)).toEqual([])
+
+    overSsh.send.mockRejectedValueOnce(
+      new Error('ssh: connect to host 10.0.0.9: Connection refused')
+    )
+    expect(await sessions.deliver(id, 'the private words')).toBe(false)
+
+    const [line, ...more] = linesAbout(id)
+    expect(more).toEqual([])
+    expect(line).toMatch(/^\[koloft\].*Connection refused/)
+    expect(line).not.toContain('the private words')
   })
 
   // AGY§13

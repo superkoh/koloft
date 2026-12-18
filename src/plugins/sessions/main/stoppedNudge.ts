@@ -28,6 +28,7 @@ export interface StoppedSession {
   replyWentElsewhere: boolean
   replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
+  itsStarterMayStillHaveATab: boolean
   ownerTurnedWhatIsNextAsksOff: boolean
 }
 
@@ -80,7 +81,7 @@ export interface StoppedNudgeDeps {
   statusOf(tabId: string): SessionStatus | undefined
   sessionIdOf(tabId: string): string | undefined
   alreadyAsking(tabId: string): boolean
-  onOwedChanged(sessionIds: string[]): void
+  onOwedChanged(sessionIds: string[], repliedToItsStarter: string[]): void
   ownerHasUnsentWords(tabId: string): boolean
   ownerSentAPromptAt(tabId: string): number | undefined
   koloftSpokeToItAt(tabId: string): number | undefined
@@ -113,18 +114,49 @@ export class StoppedNudge {
   private toldNotClosed = new Map<string, string>()
   private owedSessions = new Set<string>()
   private owedOfLastRun = new Set<string>()
+  private repliedToItsStarter = new Set<string>()
   private sessionByTab = new Map<string, string>()
   private awaitingQuietOnBind = new Set<string>()
   private closedQuestionForAMessage = new Set<string>()
 
   constructor(
     private readonly d: StoppedNudgeDeps,
-    lastRunOwed: Iterable<string> = []
+    lastRunOwed: Iterable<string> = [],
+    lastRunRepliedToItsStarter: Iterable<string> = []
   ) {
     for (const id of lastRunOwed) {
       this.owedSessions.add(id)
       this.owedOfLastRun.add(id)
     }
+    for (const id of lastRunRepliedToItsStarter)
+      if (this.owedSessions.has(id)) this.repliedToItsStarter.add(id)
+  }
+
+  private owedChanged(): void {
+    this.d.onOwedChanged([...this.owedSessions], [...this.repliedToItsStarter])
+  }
+
+  private stopped(tabId: string): StoppedSession {
+    const s = this.d.stopped(tabId)
+    const sessionId = this.sessionOf(tabId)
+    if (!sessionId || !this.owedSessions.has(sessionId)) return s
+    if (s.replyWentToItsOpenStarter) {
+      if (!this.repliedToItsStarter.has(sessionId)) {
+        this.repliedToItsStarter.add(sessionId)
+        this.owedChanged()
+      }
+      return s
+    }
+    const repliedBeforeKoloftRestarted =
+      this.owedOfLastRun.has(sessionId) && this.repliedToItsStarter.has(sessionId)
+    return repliedBeforeKoloftRestarted && s.itsStarterMayStillHaveATab
+      ? { ...s, replyWentToItsOpenStarter: true }
+      : s
+  }
+
+  private notRepliedToItsStarterYet(tabId: string): void {
+    const sessionId = this.sessionOf(tabId)
+    if (sessionId && this.repliedToItsStarter.delete(sessionId)) this.owedChanged()
   }
 
   private sessionOf(tabId: string): string | undefined {
@@ -140,13 +172,14 @@ export class StoppedNudge {
     const added = !this.owedSessions.has(sessionId)
     this.owedSessions.add(sessionId)
     this.owedOfLastRun.delete(sessionId)
-    if (added) this.d.onOwedChanged([...this.owedSessions])
+    if (added) this.owedChanged()
   }
 
   private clearOwed(sessionId: string | undefined): void {
     if (!sessionId) return
     this.owedOfLastRun.delete(sessionId)
-    if (this.owedSessions.delete(sessionId)) this.d.onOwedChanged([...this.owedSessions])
+    this.repliedToItsStarter.delete(sessionId)
+    if (this.owedSessions.delete(sessionId)) this.owedChanged()
   }
 
   private clearOwedForTab(tabId: string): void {
@@ -159,7 +192,7 @@ export class StoppedNudge {
     if (this.quietSince.has(tabId) || this.toldJustNow(tabId) || this.startedByANudge.has(tabId))
       return
     if (this.d.alreadyAsking(tabId)) return this.clearOwed(sessionId)
-    const why = whyNotNudged(this.d.stopped(tabId))
+    const why = whyNotNudged(this.stopped(tabId))
     if (why && !mayChangeLater(why)) return this.clearOwed(sessionId)
     const status = this.d.statusOf(tabId)
     if (status !== 'waiting' && status !== 'idle') {
@@ -305,6 +338,7 @@ export class StoppedNudge {
   ): { onlyAnsweredANudge: boolean } {
     if (this.toldJustNow(tabId)) this.startedByANudge.add(tabId)
     this.toldAt.delete(tabId)
+    this.notRepliedToItsStarterYet(tabId)
     const onlyAnsweredANudge = this.onlyAnswersANudge(tabId)
     const inNudgedReportTurn = this.startedByANudge.has(tabId) && this.toldToReport.has(tabId)
     const reported = this.reportedInItsTurn.delete(tabId)
@@ -344,7 +378,7 @@ export class StoppedNudge {
 
   settleOwed(tabId: string): void {
     if (!this.quietSince.has(tabId)) return
-    const why = whyNotNudged(this.d.stopped(tabId))
+    const why = whyNotNudged(this.stopped(tabId))
     if (why && !mayChangeLater(why)) this.clearOwedForTab(tabId)
   }
 
@@ -387,9 +421,10 @@ export class StoppedNudge {
     for (const id of [...this.owedOfLastRun]) {
       if (stillThere(id)) continue
       this.owedOfLastRun.delete(id)
+      this.repliedToItsStarter.delete(id)
       if (this.owedSessions.delete(id)) changed = true
     }
-    if (changed) this.d.onOwedChanged([...this.owedSessions])
+    if (changed) this.owedChanged()
   }
 
   questionClosedForAMessage(tabId: string): void {
@@ -462,7 +497,7 @@ export class StoppedNudge {
         this.d.koloftSpokeToItAt(tabId) ?? since
       )
       if (now - leftAloneSince < this.d.quietMs) continue
-      const stopped = this.d.stopped(tabId)
+      const stopped = this.stopped(tabId)
       const why = whyNotNudged(stopped)
       if (why && mayChangeLater(why)) {
         this.lookedAtOncePerWait.add(tabId)
