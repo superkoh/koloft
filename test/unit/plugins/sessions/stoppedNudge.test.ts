@@ -26,6 +26,7 @@ function world({ lastRunOwed = [] as string[] } = {}) {
     promptSentAt: undefined as number | undefined,
     koloftSpokeAt: undefined as number | undefined,
     waitsOnAnother: false,
+    waitsOnAnyOtherWork: false,
     messageOnItsWay: false,
     stopped: {
       koloftsOwn: false,
@@ -54,6 +55,7 @@ function world({ lastRunOwed = [] as string[] } = {}) {
       koloftSpokeToItAt: () => state.koloftSpokeAt,
       aMessageIsOnItsWay: () => state.messageOnItsWay,
       waitsOnAnother: () => state.waitsOnAnother,
+      waitsOnAnyOtherWork: () => state.waitsOnAnyOtherWork,
       stopped: () => state.stopped,
       tell: async (tabId, n) => {
         told.push([tabId, n])
@@ -118,7 +120,7 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('the wait is counted from zero again after the owner had unsent words in its box, a message from another session was on its way to it, it waited on other work, it was asking, or it was working', () => {
+  it('the wait is counted from zero again after the owner had unsent words in its box, a message from another session was on its way to it, it waited on a background watch of its own, it was asking, or it was working', () => {
     for (const hold of [
       (s: ReturnType<typeof world>['state']) => {
         s.unsentWords = true
@@ -155,7 +157,7 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     }
   })
 
-  it('a session whose helper stopped without waking it is counted from the moment it waits on nothing, though its own turn ended long before', () => {
+  it('a session whose own background watch ended without waking it is counted from the moment it waits on nothing, though its own turn ended long before', () => {
     const { state, told, after, stoppedQuietly } = world()
     state.waitsOnAnother = true
     stoppedQuietly()
@@ -234,8 +236,8 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(told).toEqual([])
   })
 
-  it('a scheduled run held open that answered without asking is retried once with the same not-closing reason and then stops; once it asks, the next quiet wait asks what comes next instead', () => {
-    const { state, told, nudge, after, stoppedQuietly, askedAQuestion } = world()
+  it('a scheduled run held open that answered the not-closing nudge without asking is not told again; its next turn of its own that stops quietly asks what comes next instead of the same reason, and once it asks, the next quiet wait asks what comes next again', () => {
+    const { state, told, noted, nudge, after, stoppedQuietly, askedAQuestion } = world()
     state.stopped.notClosedBecause = '1 session it started is still open'
     stoppedQuietly()
     after(QUIET)
@@ -245,27 +247,21 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
 
     nudge.turnStarted('t1')
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
-    after(QUIET)
-    expect(told).toEqual([
-      ['t1', { ask: 'about-not-closing', why: '1 session it started is still open' }],
-      ['t1', { ask: 'about-not-closing', why: '1 session it started is still open' }]
-    ])
-
-    nudge.turnStarted('t1')
-    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
     after(10 * QUIET)
-    expect(told).toHaveLength(2)
+    expect(told).toHaveLength(1)
+    expect(noted).toContain('not told: it-answered-a-nudge-without-asking')
 
     nudge.turnStarted('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
     after(QUIET)
-    expect(told[2]).toEqual(['t1', ASK_THE_OWNER])
+    expect(told[1]).toEqual(['t1', ASK_THE_OWNER])
 
     nudge.turnStarted('t1')
     expect(askedAQuestion()).toBe(true)
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
     after(QUIET)
-    expect(told[3]).toEqual(['t1', ASK_THE_OWNER])
+    expect(told[2]).toEqual(['t1', ASK_THE_OWNER])
+    expect(told).toHaveLength(3)
   })
 
   it('a scheduled run held open is not asked about the same reason again after doing more work: it asks what comes next instead, and asks about not closing again only if the reason changes or the first nudge did not arrive', async () => {
@@ -461,14 +457,58 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(noted).toContain('not told: it-reported-to-its-starter')
   })
 
-  it('a nudged turn that went and worked instead of asking is a reply like any other, and is told again once it stops', () => {
+  it('a nudged turn that did work instead of asking, such as a helper’s report folded into it, while nothing else runs, is a turn like any other and is told again once it stops', () => {
     const { told, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
     nudge.didSomething('t1')
-    expect(nudge.onlyAnswersANudge('t1')).toBe(false)
-    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET - 1)
+    expect(told).toHaveLength(1)
+    after(1)
+    expect(told).toEqual([
+      ['t1', ASK_THE_OWNER],
+      ['t1', ASK_THE_OWNER]
+    ])
+  })
+
+  it('a nudged turn that ends without asking while other work it waits on still runs, such as a session it started, is held while that work runs, worked in the turn or not, and is told once more once that work stops', () => {
+    for (const worked of [false, true]) {
+      const { state, told, noted, nudge, after, stoppedQuietly } = world()
+      stoppedQuietly()
+      after(QUIET)
+      nudge.turnStarted('t1')
+      if (worked) nudge.didSomething('t1')
+      state.waitsOnAnyOtherWork = true
+      nudge.turnEnded('t1', A_NORMAL_TURN)
+      after(10 * QUIET)
+      expect(told).toHaveLength(1)
+      expect(noted).toContain('held: waits-on-other-work')
+
+      state.waitsOnAnyOtherWork = false
+      after(QUIET - 1)
+      expect(told).toHaveLength(1)
+      after(1)
+      expect(told).toEqual([
+        ['t1', ASK_THE_OWNER],
+        ['t1', ASK_THE_OWNER]
+      ])
+    }
+  })
+
+  it('a session that chose to wait on other work after a nudge and then starts a turn of its own is no longer held by that choice: left alone after it, it is told though the other work still runs', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    state.waitsOnAnyOtherWork = true
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
+
+    nudge.turnStarted('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
     after(QUIET)
     expect(told).toHaveLength(2)
   })
@@ -611,10 +651,24 @@ describe('StoppedNudge — the owner turned off sessions asking what’s next', 
 })
 
 describe('what a stopped session is told', () => {
-  it('to ask the owner with the question tool its own agent has, in the owner’s language, with no closing or deleting option first', () => {
+  it('to first decide whether the owner needs to hear from it: ask nothing only when the owner said they will come back once something is done or it only waits on work it started; ask for a go-ahead it stopped for; ask now about what waits on the owner’s decision, such as a pull request ready to merge, even while other work runs; otherwise ask what comes next, with the question tool its own agent has, in the owner’s language, with no closing or deleting option first', () => {
     const words = nudgeWords(ASK_THE_OWNER, 'ask_the_person')
-    expect(words).toContain('Ask the owner what comes next with ask_the_person')
-    expect(words).toContain("in the owner's language")
+    expect(words).toContain('First decide whether the owner needs to hear from you now')
+    expect(words).toContain(
+      'Ask nothing, and end with one short line, only when the owner said they will come back to you once something is done'
+    )
+    expect(words).toContain(
+      'or when you only wait on work you started (another session, a background command) and nothing needs the owner'
+    )
+    expect(words).toContain(
+      "If you stopped for the owner's go-ahead, ask for it with ask_the_person"
+    )
+    expect(words).toContain('a pull request ready to merge')
+    expect(words).toContain(
+      'ask about it now with ask_the_person, even while other work still runs'
+    )
+    expect(words).toContain('Otherwise ask the owner what comes next with ask_the_person')
+    expect(words).toContain("Ask in the owner's language")
     expect(words).toContain('Never put closing or deleting as the first option')
   })
 
@@ -648,24 +702,22 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     return w
   }
 
-  it('a nudged turn in which the session asks nothing only answered the nudge: it is told one more time, and after a second time without asking it is left alone', () => {
+  it('a nudged turn in which the session neither asks nor works only answered the nudge, as when it decided the owner will come back to it: it is not told again, not even a second time', () => {
     const { told, noted, nudge, after } = nudged()
     expect(nudge.onlyAnswersANudge('t1')).toBe(true)
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
-    after(QUIET - 1)
-    expect(told).toHaveLength(1)
-    after(1)
-    expect(told).toHaveLength(2)
-
-    nudge.turnStarted('t1')
-    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
     after(10 * QUIET)
-    expect(told).toHaveLength(2)
+    expect(told).toEqual([['t1', ASK_THE_OWNER]])
     expect(noted).toContain('not told: it-answered-a-nudge-without-asking')
   })
 
-  it('a session that starts asking again on the second nudge, or starts a new turn of its own, gets its two tries back next time it stops', () => {
+  it('a session that only answered a nudge is told again once a later turn of its own stops quietly, and again only once per such turn', () => {
     const { told, nudge, after, askedAQuestion } = nudged()
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(10 * QUIET)
+    expect(told).toHaveLength(1)
+
+    nudge.turnStarted('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
     after(QUIET)
     expect(told).toHaveLength(2)
@@ -678,13 +730,8 @@ describe('StoppedNudge — the turn a nudge starts', () => {
 
     nudge.turnStarted('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
-    after(QUIET)
-    expect(told).toHaveLength(4)
-
-    nudge.turnStarted('t1')
-    nudge.turnEnded('t1', A_NORMAL_TURN)
     after(10 * QUIET)
-    expect(told).toHaveLength(4)
+    expect(told).toHaveLength(3)
   })
 
   it('a nudged turn in which the session asked and then did something is a turn like any other: its reply counts, and left alone again it is told again', () => {
@@ -805,16 +852,13 @@ describe('StoppedNudge — the turn a nudge starts', () => {
     expect(w.nudge.onlyAnswersANudge('t1')).toBe(false)
   })
 
-  it('a turn that ends right after the nudge with no start seen is still the nudge’s, so a session that never asks is told at most twice and not in a loop', () => {
+  it('a turn that ends right after the nudge with no start seen is still the nudge’s, so a session that does not ask is told once and not in a loop', () => {
     const { told, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()
     after(QUIET)
     expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
-    after(QUIET)
-    expect(told).toHaveLength(2)
-    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: true })
     after(10 * QUIET)
-    expect(told).toHaveLength(2)
+    expect(told).toHaveLength(1)
   })
 
   it('a turn that starts after the owner sent a prompt of their own in the tab is the owner’s, however soon after the nudge', () => {
@@ -1016,14 +1060,9 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
 
     restarted.nudge.turnStarted('t2')
     restarted.nudge.turnEnded('t2', A_NORMAL_TURN)
-    restarted.after(QUIET)
-    expect(restarted.told).toHaveLength(2)
-
-    restarted.nudge.turnStarted('t2')
-    restarted.nudge.turnEnded('t2', A_NORMAL_TURN)
     expect(restarted.state.owed).toEqual([])
     restarted.after(10 * QUIET)
-    expect(restarted.told).toHaveLength(2)
+    expect(restarted.told).toHaveLength(1)
   })
 
   it('still picks up a woken session when its waiting status arrives after bound', () => {

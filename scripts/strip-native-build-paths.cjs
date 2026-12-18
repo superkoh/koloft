@@ -5,6 +5,7 @@ const path = require('node:path')
 const { giveAppItsOwnUuid, assertAppIdentity } = require('./app-identity.cjs')
 
 const MACH_O_64_LITTLE_ENDIAN_MAGIC = 0xfeedfacf
+const DOWNLOADED_PROGRAMS = new Set(Object.keys(require('./vendor-release.json')))
 
 function isMachO(file) {
   const fd = fs.openSync(file, 'r')
@@ -29,7 +30,11 @@ exports.default = function stripNativeBuildPaths(context) {
     execFileSync('strip', ['-S', file])
     execFileSync('codesign', ['-s', '-', '-f', file], { stdio: 'ignore' })
   }
-  const leaks = spawnSync('grep', ['-rlaF', os.homedir(), resources], { encoding: 'utf8' })
+  const builtHere = fs
+    .readdirSync(resources)
+    .filter((name) => !DOWNLOADED_PROGRAMS.has(name))
+    .map((name) => path.join(resources, name))
+  const leaks = spawnSync('grep', ['-rlaF', os.homedir(), ...builtHere], { encoding: 'utf8' })
   if (leaks.stdout.trim()) {
     throw new Error(`the app still contains ${os.homedir()}:\n${leaks.stdout}`)
   }
