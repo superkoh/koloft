@@ -121,9 +121,9 @@ const LONGER_THAN_OLD_15S_RESUME_DEADLINE_MS = 16_000
 const SLOW_VERSION_PROBE_MS = 10_000
 const LAUNCH_MUST_NOT_WAIT_FOR_PROBE_MS = 4000
 const CODEX_TRANSPORT_STOP_WORST_CASE_MS = 4000
-const PS_SLOW_BUT_IN_TIME_S = 4.5
+const PS_SLOW_BUT_IN_TIME_S = 3
 const PS_PAST_ITS_LIMIT_S = 7
-const SOONER_THAN_TWO_PS_READS_OF_4_5_S_MS = 7500
+const ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS = 5000
 const WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS = 30_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
@@ -192,11 +192,12 @@ async function closeACodexTabWhilePsTakes(env: E2EEnv, seconds: number): Promise
     const page = await app.firstWindow()
     await waitBooted(page)
     await startCodex(page, env)
-    const [server] = fakeCodexLog<{ pid: number; tabId: string | null }>(
-      env,
-      'fake-codex-server-calls.jsonl'
-    ).filter((call) => call.tabId)
-    expect(processAlive(server.pid)).toBe(true)
+    const servingTheTab = (): number[] =>
+      fakeCodexLog<{ pid: number; tabId: string | null }>(env, 'fake-codex-server-calls.jsonl')
+        .filter((call) => call.tabId && processAlive(call.pid))
+        .map((call) => call.pid)
+    await expect.poll(servingTheTab).toHaveLength(1)
+    const [server] = servingTheTab()
     fs.writeFileSync(
       slowPs,
       `#!/bin/sh\necho slow >> '${slowReads}'\nsleep ${seconds}\nexec /bin/ps "$@"\n`,
@@ -218,7 +219,7 @@ async function closeACodexTabWhilePsTakes(env: E2EEnv, seconds: number): Promise
     const msToCold = Date.now() - closedAt
     expect(saidItFailed).toBe(false)
     expect(fs.readFileSync(slowReads, 'utf8')).toContain('slow')
-    await expect.poll(() => processAlive(server.pid)).toBe(false)
+    await expect.poll(() => processAlive(server)).toBe(false)
     return msToCold
   } finally {
     fs.rmSync(slowPs, { force: true })
@@ -1524,11 +1525,11 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('closing a local Codex tab on a Mac so busy that ps takes 4.5 s to answer takes its row cold sooner than two such reads would, says nothing failed, and stops its app-server', async ({
+  test('closing a local Codex tab on a Mac so busy that ps takes 3 s to answer takes its row cold after one such read, sooner than two would take, says nothing failed, and stops its app-server', async ({
     env
   }) => {
     const msToCold = await closeACodexTabWhilePsTakes(env, PS_SLOW_BUT_IN_TIME_S)
-    expect(msToCold).toBeLessThan(SOONER_THAN_TWO_PS_READS_OF_4_5_S_MS)
+    expect(msToCold).toBeLessThan(ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS)
   })
 
   test('closing a local Codex tab on a Mac so busy that ps takes 7 s, past the 5 s Koloft gives one read, still takes its row cold, says nothing failed, and stops its app-server', async ({

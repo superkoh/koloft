@@ -349,8 +349,16 @@ require(${JSON.stringify(binary)});
       aProcessSampleSees(tree.child),
       new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
     ])
-    const unreadable = vi.spyOn(sharedProcessTable, 'fresh').mockResolvedValue(null)
-    cleanups.push(async () => unreadable.mockRestore())
+    const psThatFails = path.join(directory, 'ps-that-fails')
+    await fs.mkdir(psThatFails)
+    await fs.writeFile(path.join(psThatFails, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const pathBefore = process.env.PATH
+    const psAnswersAgain = (): void => {
+      process.env.PATH = pathBefore
+    }
+    process.env.PATH = `${psThatFails}:${pathBefore}`
+    cleanups.push(async () => psAnswersAgain())
+    expect(await sharedProcessTable.fresh()).toBeNull()
     const signalsToTheChild: (string | number | undefined)[] = []
     const realKill = process.kill.bind(process)
     const killing = vi.spyOn(process, 'kill').mockImplementation((pid, sig) => {
@@ -364,6 +372,7 @@ require(${JSON.stringify(binary)});
     }
     expect(processAlive(tree.pid)).toBe(false)
     expect(signalsToTheChild).toEqual([])
+    psAnswersAgain()
     await vi.waitFor(() => expect(processAlive(tree.child)).toBe(false), {
       timeout: TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS,
       interval: 100
@@ -373,11 +382,15 @@ require(${JSON.stringify(binary)});
   it('a stop of an app-server whose processes all stay in its own group reads the process list once, so a slow ps delays it by one read, not one per check that it ended', async () => {
     const client = rpc()
     await client.request('thread/list')
-    const readNow = sharedProcessTable.fresh
-    const reading = vi.spyOn(sharedProcessTable, 'fresh').mockImplementation(() => readNow())
-    cleanups.push(async () => reading.mockRestore())
+    const readFromNow = sharedProcessTable.fresh
+    const readStartedByNow = sharedProcessTable.startedByNow
+    const reads = [
+      vi.spyOn(sharedProcessTable, 'fresh').mockImplementation(() => readFromNow()),
+      vi.spyOn(sharedProcessTable, 'startedByNow').mockImplementation(() => readStartedByNow())
+    ]
+    cleanups.push(async () => reads.forEach((read) => read.mockRestore()))
     await client.close()
-    expect(reading).toHaveBeenCalledTimes(1)
+    expect(reads.reduce((sum, read) => sum + read.mock.calls.length, 0)).toBe(1)
   })
 })
 
