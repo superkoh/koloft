@@ -2110,6 +2110,7 @@ const sessionDeps: SessionVerbDeps = {
   get startedSessions() {
     return startedSessions
   },
+  starterTurnsFile: () => path.join(app.getPath('userData'), 'starter-turns.json'),
   closable: closableSessions,
   whatIsLeft: (target, waitUntil) => whatClosingWouldLose(target, undefined, waitUntil),
   closeSoon: (inOrder, tellStarter) =>
