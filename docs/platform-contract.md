@@ -4966,6 +4966,29 @@ Koloft dependents: the script that stops a Claude Code background command
   misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
   `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
   `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **The image's 50 GB disk leaves too little room to install the Command Line Tools
+  during the guest's first minute, and `softwareupdate -i` exits 0 when the install
+  fails.** A fresh clone has 10.4-10.6 GiB free at boot. For about a minute it dips to
+  8.2-8.8 GiB (about 1.6 GiB taken and then given back on its own, plus a 1 GiB swap
+  file a 4 GB VM makes under the first boot's load), then settles near 12 GiB. An install
+  that started in the dip failed with `PKInstallErrorDomain Code=107` "There is not
+  enough space available on "Macintosh HD" … An additional 144.9 MB is required" in
+  `/var/log/install.log`; `softwareupdate -i` printed "Error installing updates." and
+  exited 0. One that started after the dip, with about 12 GiB free, installed. With a
+  file filling the disk to 1.9 GiB free, `softwareupdate -i` refuses before downloading,
+  printing "Not enough free disk space: a total of 9.57 GB is required." on stderr; with
+  9.0 GiB free the install worked. `tart set
+  --disk-size` on the stopped clone grows it with nothing to do in the guest: at the
+  next boot the system container is 54.1 GB for 60 and 74.1 GB for 80, with 39.9 GiB
+  free at 80 (the Recovery partition stays at the end of the disk; `diskutil
+  eraseVolume free free disk0s3` is refused outside the Recovery OS and is not needed).
+  A clone set to 60 before its first boot, made through the e2e entry at 4096 MB,
+  installed the tools and passed a spec, and then had 16.5 GiB free with the tools and
+  one worktree's copy in it. `tart set --disk-size` can only grow a disk (its help).
+  (2026-12-18, tart 2.43.0, guest macOS 27.2 26B123, Command Line Tools for Xcode 27.3;
+  clones set to 4096 MB and 8 CPUs; 4 runs through the e2e entry on the 50 GB disk (3 failed), 2 with its steps
+  typed over SSH, 2 through the entry on a grown disk and 3 with a filler file; `df -k /`
+  and `sysctl vm.swapusage` read every 3 s.)
 - **A shared file the host replaces stays "No such file" in the guest.** Once the guest
   has looked a path up, a host-side delete-and-write of that name (`npm run build`
   rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at

@@ -53,6 +53,7 @@ const SCREEN = '1920x1200'
 const SHARE_OF_THIS_MACS_CPUS = 1 / 2
 const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
+const DISK_GB = 60
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
 const WORKTREES = '.claude/worktrees'
@@ -110,7 +111,11 @@ if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
   [ -n "$label" ] && softwareupdate -i "$label" >/dev/null
   rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 fi
-/usr/bin/xcrun --find git >/dev/null
+if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
+  echo "the Command Line Tools did not install (softwareupdate listed: \${label:-no Command Line Tools})" >&2
+  grep 'Install Failed' /var/log/install.log | tail -1 >&2
+  exit 1
+fi
 sudo -u ${GUEST_LOGIN} defaults write com.apple.CrashReporter DialogType none
 `
 }
@@ -173,11 +178,19 @@ async function closingSettled(stop) {
   throw new Error(`${VM_NAME} was shutting down and did not stop in ${SHUTDOWN_WAIT_SECONDS} s`)
 }
 
+// PLATFORM§85
 function create() {
   console.log(
     `e2e: creating the test VM ${VM_NAME} from ${BASE_IMAGE}, once (tart downloads the image first if this Mac does not have it, about 30 GB)`
   )
   tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
+  try {
+    const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
+    if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
+  } catch (error) {
+    spawnSync('tart', ['delete', VM_NAME], { stdio: 'ignore' })
+    throw error
+  }
 }
 
 function shareOfThisMac() {
