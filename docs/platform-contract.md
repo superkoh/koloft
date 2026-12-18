@@ -3523,7 +3523,7 @@ Gateway (the live connection that pushes events):
   headless Chrome's CDP endpoint, outside and inside `codex app-server`'s `command/exec`
   (Codex CLI 0.162.0).
 
-Koloft dependents: none since the packaged app's `RunAsNode` fuse went off (§91);
+Koloft dependents: none since the packaged app's `RunAsNode` fuse went off (§92);
 playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap applies.
 
 ## §43 Node `fs.renameSync` onto a symbolic link
@@ -5188,7 +5188,26 @@ refused or its reader killed. Measured 2026-12-10.
 Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items in
 `src/main/accounts.ts` (ADR-0001).
 
-## §91 Electron fuses on a packaged app
+## §91 Whether a process group still has a process, without reading the process list
+
+- **`process.kill(-pgid, 0)` answers whether any process of that group is left, at the
+  cost of one system call.** A group led by a child Node spawned with `detached: true`
+  (so its pid is its group id) read "there" while its leader and a second member ran,
+  still "there" once the leader was killed and reaped while the member lived, and `ESRCH`
+  only once the member was killed too. A leader killed but not yet reaped (a zombie)
+  still counts: the group read "there" in the same tick as the kill and `ESRCH` once
+  Node's event loop had run and reaped it.
+- **A group's id is not given to a new process while the group has any member**
+  (POSIX: a process group ID is not reused until the group's lifetime ends), so a signal
+  sent to `-pgid` while that check says "there" cannot reach a stranger.
+- Measured 2026-12-17 on macOS 27.2.1 (arm64), Node 24.22.3, with a script that spawned
+  and killed the processes and called `process.kill(…, 0)`.
+
+Koloft dependents: `src/agents/codex/main/codexTransport.ts` waits for a stopping Codex
+app-server's group with this check instead of reading the whole process list again, and
+signals `-pgid` only while the check says the group is there.
+
+## §92 Electron fuses on a packaged app
 
 - **With `RunAsNode` off, `ELECTRON_RUN_AS_NODE=1` starts the app itself.** The binary
   ignores the variable and boots as usual, with the script path as one more argument; it
