@@ -4988,7 +4988,8 @@ Koloft dependents: the script that stops a Claude Code background command
   write into it.** A worktree copy made at `<main copy>/.claude/worktrees/<name>` with only
   `<name>` handed to the login user left `.claude` and `.claude/worktrees` as `root:admin`;
   the next copy of the main checkout then failed with `.claude/.cc-writes/: mkpathat:
-  Permission denied`. rsync fixes the mode of a folder its user owns before writing into
+  Permission denied`; the same happened to `.local-verify` above the merge script's batch
+  checkout (`.local-verify: utimensat: Permission denied`). rsync fixes the mode of a folder its user owns before writing into
   it, but not of one it does not own; `--exclude=/.claude` makes it leave that folder and
   everything under it alone, `--delete` included. (2026-12-17, read with `ls -l` in the
   guest after a failed `make-dmg.sh` run; the exclude checked with `/usr/bin/rsync` on

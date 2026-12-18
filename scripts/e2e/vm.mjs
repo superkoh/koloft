@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { BATCH_CHECKOUT_FOLDER } from '../local-verify/home.mjs'
 import { lockHolder, tryLock, unlock } from '../local-verify/lock.mjs'
 import { worktreeOf } from '../worktree-deps-state.mjs'
 import {
@@ -55,7 +56,13 @@ const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
 const WORKTREES = '.claude/worktrees'
-const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', '/.claude', '/dist']
+const NOT_COPIED_INTO_THE_VM = [
+  '/.git',
+  '/test-results',
+  '/.claude',
+  `/${BATCH_CHECKOUT_FOLDER}`,
+  '/dist'
+]
 const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
 const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
