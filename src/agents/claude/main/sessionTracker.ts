@@ -222,11 +222,15 @@ const UNACKED_TOOL_CAP = 64
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
 
+function stoppedWhileRunning(record: TranscriptRecord): boolean {
+  return record.toolCallEnded === 'stopped_during_run'
+}
+
 function neverRan(result: ToolResultBlock, record: TranscriptRecord): boolean {
   const content = result.content
   return (
     result.is_error === true &&
-    record.toolCallEnded !== 'stopped_during_run' &&
+    !stoppedWhileRunning(record) &&
     typeof content === 'string' &&
     NEVER_RAN.some((start) => content.startsWith(start))
   )
@@ -2053,7 +2057,7 @@ export class SessionTracker extends EventEmitter<{
         const at = isFinite(recTs) ? recTs : Date.now()
         const noteIt = (result?: ToolResultBlock, record?: TranscriptRecord): void => {
           if (shellWrites && !(result && record && neverRan(result, record))) t.liveWrites++
-          if (result?.is_error === true || !fp) return
+          if (!fp || (result?.is_error === true && !(record && stoppedWhileRunning(record)))) return
           if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
         }
         if (typeof b.id !== 'string') noteIt()
