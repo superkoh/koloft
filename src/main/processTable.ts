@@ -20,6 +20,7 @@ export interface ProcessTable {
 
 export interface ProcessTables {
   fresh(): Promise<ProcessTable | null>
+  startedByNow(): Promise<ProcessTable | null>
   eachRound(periodMs: number): Promise<ProcessTable | null>
 }
 
@@ -123,7 +124,11 @@ export function processTables(ps: () => Promise<string | null> = readPs): Proces
   }
   const recent = async (maxAgeMs: number): Promise<ProcessTable | null> =>
     latest && Date.now() - latest.at < maxAgeMs ? latest : (reading ?? start())
-  return { fresh, eachRound: (periodMs) => recent(newEachRound(periodMs)) }
+  return {
+    fresh,
+    startedByNow: () => reading ?? start(),
+    eachRound: (periodMs) => recent(newEachRound(periodMs))
+  }
 }
 
 export const sharedProcessTable = processTables()
