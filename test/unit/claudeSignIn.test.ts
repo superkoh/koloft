@@ -1,5 +1,6 @@
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
+import os from 'os'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -24,18 +25,27 @@ import {
 } from '../../src/agents/claude/main/claudeAccounts'
 import { probeAccount, type ProbeResult } from '../../src/agents/claude/main/claudeAccountProbe'
 import { keychainWrite } from '../../src/main/accounts'
+import { installThen } from '../../src/main/toolInstall'
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 afterEach(() => vi.clearAllMocks())
 
 const SIGN_IN_OUTPUT_STARTS = '\x1b]7600;koloft-sign-in\x07'
+const LAUNCH_LINE_STARTED = '\x1b]7600;koloft-sign-in-launched\x07'
+const INSTALL_ENDED = '\x1b]7600;koloft-install-ended\x07'
 const TOKEN = `sk-ant-oat01-${'a'.repeat(40)}`
-const SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER =
-  'export PATH="/Users/someone/Library/Application Support/koloft-dev/shim:$PATH"; hash -r 2>/dev/null; clear'
+const THE_USER = 'someone'
+const THIS_MAC = 'Some-Mac.local'
+const THE_USERS_HOME = '/Users/someone'
+const SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER = `export PATH="${THE_USERS_HOME}/Library/Application Support/koloft-dev/shim:$PATH"; hash -r 2>/dev/null; clear`
 const PROMPT_WITH_USER_AND_MAC_NAME = 'someone@Some-Mac ~ % '
 const LONGER_THAN_THE_SIGN_IN_WAITS_MS = 11 * 60_000
+const LONGER_THAN_AN_INSTALL_MAY_PRINT_NOTHING_MS = 31 * 60_000
+const OUTPUT_THE_FAILURE_BOX_READS_BACK = 8 * 1024
 const ENDED_FIRST = 'The shell ended before setup-token started'
 const NEVER_STARTED = 'Sign-in timed out: the shell never started setup-token'
+const INSTALL_FAILED = 'Installing Claude Code failed'
+const CLAUDE_CODE_MISSING = async () => ({ available: false })
 const zshDrawsItsPrompt = (prompt: string): string =>
   `\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${' '.repeat(79)}\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${prompt}`
 
@@ -67,6 +77,9 @@ function signInsWithFakeTerminals(
     },
     cronTestMs: (_name: string, dflt: number) => dflt,
     setupLine: () => SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER,
+    installThen,
+    installStarted: () => {},
+    installTabOf: () => null,
     signInsWithoutATab: {
       opened: (
         id: string,
@@ -147,6 +160,13 @@ describe('Claude guided sign-in', () => {
 })
 
 describe('Claude guided sign-in whose hidden shell never starts setup-token', () => {
+  beforeEach(() => {
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), username: THE_USER })
+    vi.spyOn(os, 'hostname').mockReturnValue(THIS_MAC)
+    vi.spyOn(os, 'homedir').mockReturnValue(THE_USERS_HOME)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
   it('a shell whose rc file fails and exits first says the shell ended before setup-token started, and shows what the rc file printed', async () => {
     const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
     await accounts.signIn('oauth', 'broken-rc', false)
@@ -240,5 +260,184 @@ describe('Claude guided sign-in whose hidden shell never starts setup-token', ()
     ended.get('login-1')!()
 
     expect(failureShown()).toBe([ENDED_FIRST, ...notice].join('\n'))
+  })
+
+  it('an rc error line printed in colour shows as plain text, not dropped', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'coloured-rc', false)
+    said.get('login-1')!('\x1b[1;31mzshrc: plugin not found\x1b[0m\r\n')
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: plugin not found'].join('\n'))
+  })
+
+  it('a typed line glued onto an rc line that had not ended yet is never shown, and the rc error printed after it still is', async () => {
+    const { accounts, said, ended, typed, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'glued-rc', false)
+    const { setupCommand, launchCommand } = typed.get('login-1')!
+    said.get('login-1')!(`Loading plugins...${setupCommand}\r\n${launchCommand}\r\n`)
+    said.get('login-1')!('zshrc: late error\r\n')
+    ended.get('login-1')!()
+
+    expect(
+      failureShown()!
+        .split('\n')
+        .filter((line) => line !== 'Loading plugins...')
+    ).toEqual([ENDED_FIRST, 'zshrc: late error'])
+  })
+
+  it('an rc line naming the user or the Mac is not shown, and the home folder in an rc line shows as ~', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'names-in-rc', false)
+    said.get('login-1')!(
+      [
+        `zshrc: no such file: ${THE_USERS_HOME}/.oh-my-zsh/oh-my-zsh.sh`,
+        `Welcome back, ${THE_USER}`,
+        'Some-Mac is low on disk space',
+        'zshrc: something broke',
+        ''
+      ].join('\r\n')
+    )
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe(
+      [
+        ENDED_FIRST,
+        'zshrc: no such file: ~/.oh-my-zsh/oh-my-zsh.sh',
+        'zshrc: something broke'
+      ].join('\n')
+    )
+  })
+
+  it('a line editor’s reading signal split across two chunks of output still counts: what the shell printed after it is not shown', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'split-signal', false)
+    said.get('login-1')!(
+      `zshrc: hello\r\n${zshDrawsItsPrompt(PROMPT_WITH_USER_AND_MAC_NAME)}\x1b[K\x1b[?20`
+    )
+    said.get('login-1')!('04h')
+    said.get('login-1')!('\r\nzsh: printed after its prompt\r\n')
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: hello'].join('\n'))
+  })
+
+  it('a shell that reached its prompt and then printed more than 8 KB before the time limit still shows only the rc file’s lines from before its prompt', async () => {
+    vi.useFakeTimers()
+    try {
+      const { accounts, said, failureShown } = signInsWithFakeTerminals()
+      await accounts.signIn('oauth', 'long-wait', false)
+      said.get('login-1')!(
+        `zshrc: hello\r\n${zshDrawsItsPrompt(PROMPT_WITH_USER_AND_MAC_NAME)}\x1b[K\x1b[?2004h`
+      )
+      const afterItsPrompt = 'zsh: printed after its prompt\r\n'
+      said.get('login-1')!(
+        afterItsPrompt.repeat(
+          Math.ceil((2 * OUTPUT_THE_FAILURE_BOX_READS_BACK) / afterItsPrompt.length)
+        )
+      )
+      vi.advanceTimersByTime(LONGER_THAN_THE_SIGN_IN_WAITS_MS)
+
+      expect(failureShown()).toBe([NEVER_STARTED, 'zshrc: hello'].join('\n'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a shell that printed more than 8 KB never shows the broken first line its kept output starts with, such as the tail of a window title that held the user and Mac name', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals()
+    await accounts.signIn('oauth', 'over-8-kb', false)
+    const title = `\x1b]0;${THE_USER}@Some-Mac: ~\x07`
+    const keptFromInsideTheTitle = title.length - title.indexOf('me-Mac')
+    const lastLine = 'zshrc: something broke'
+    const longLine = 'zshrc: '.padEnd(
+      OUTPUT_THE_FAILURE_BOX_READS_BACK -
+        keptFromInsideTheTitle -
+        '\r\n'.length -
+        '\r\n'.length -
+        `${lastLine}\r\n`.length,
+      'x'
+    )
+    said.get('login-1')!(`${title}\r\n${longLine}\r\n${lastLine}\r\n`)
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, longLine, lastLine].join('\n'))
+  })
+})
+
+describe('Claude guided sign-in that installs Claude Code first, whose hidden shell never starts setup-token', () => {
+  beforeEach(() => {
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), username: THE_USER })
+    vi.spyOn(os, 'hostname').mockReturnValue(THIS_MAC)
+    vi.spyOn(os, 'homedir').mockReturnValue(THE_USERS_HOME)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('a shell whose rc file fails and exits before the install started says the shell ended before setup-token started, and shows what the rc file printed', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals(CLAUDE_CODE_MISSING)
+    await accounts.signIn('oauth', 'broken-rc', false)
+    said.get('login-1')!('zshrc: something broke\r\n')
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: something broke'].join('\n'))
+  })
+
+  it('a shell whose rc file hangs before the install started says at the time limit that the shell never started setup-token, and shows what the rc file printed but not the lines Koloft typed', async () => {
+    vi.useFakeTimers()
+    try {
+      const { accounts, said, typed, failureShown } = signInsWithFakeTerminals(CLAUDE_CODE_MISSING)
+      await accounts.signIn('oauth', 'hung-rc', false)
+      const { setupCommand, launchCommand } = typed.get('login-1')!
+      said.get('login-1')!(`zshrc: loading plugins\r\n${setupCommand}\r\n${launchCommand}\r\n`)
+      vi.advanceTimersByTime(LONGER_THAN_AN_INSTALL_MAY_PRINT_NOTHING_MS)
+
+      expect(failureShown()).toBe([NEVER_STARTED, 'zshrc: loading plugins'].join('\n'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('an install that fails shows the installer’s own lines, home folder as ~, but not the rc file’s lines or prompt from before it started, nor what the shell printed after it ended', async () => {
+    const { accounts, said, ended, failureShown } = signInsWithFakeTerminals(CLAUDE_CODE_MISSING)
+    await accounts.signIn('oauth', 'install-fails', false)
+    said.get('login-1')!(
+      `zshrc: hello\r\n${zshDrawsItsPrompt(PROMPT_WITH_USER_AND_MAC_NAME)}\x1b[K\x1b[?2004h`
+    )
+    said.get('login-1')!(
+      [
+        `${LAUNCH_LINE_STARTED}Installing Claude Code native build latest...`,
+        'curl: (6) Could not resolve host: downloads.claude.ai',
+        `Install log: ${THE_USERS_HOME}/.claude/install.log`,
+        `${INSTALL_ENDED}zsh: printed after the install`,
+        ''
+      ].join('\r\n')
+    )
+    ended.get('login-1')!()
+
+    expect(failureShown()).toBe(
+      [
+        INSTALL_FAILED,
+        'Installing Claude Code native build latest...',
+        'curl: (6) Could not resolve host: downloads.claude.ai',
+        'Install log: ~/.claude/install.log'
+      ].join('\n')
+    )
+  })
+
+  it('an install that falls silent says so in its own words and shows the installer’s lines, not the rc file’s lines from before it started', async () => {
+    vi.useFakeTimers()
+    try {
+      const { accounts, said, failureShown } = signInsWithFakeTerminals(CLAUDE_CODE_MISSING)
+      await accounts.signIn('oauth', 'install-silent', false)
+      said.get('login-1')!('zshrc: hello\r\n')
+      said.get('login-1')!(`${LAUNCH_LINE_STARTED}Downloading Claude Code...\r\n`)
+      vi.advanceTimersByTime(LONGER_THAN_AN_INSTALL_MAY_PRINT_NOTHING_MS)
+
+      const [message, ...lines] = failureShown()!.split('\n')
+      expect(message).toMatch(/^The Claude Code install did not finish/)
+      expect(lines).toEqual(['Downloading Claude Code...'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
