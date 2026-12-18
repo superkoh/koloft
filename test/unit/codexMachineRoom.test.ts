@@ -75,6 +75,19 @@ const LINK_THAT_EXITS_AS_A_BROKEN_LINK_WHEN_STOPPED = [
   "trap 'exit 255' TERM",
   'while :; do /bin/sleep 0.05; done'
 ].join('; ')
+const LINK_THAT_SENDS_A_FRAME_CODEX_NEVER_SENDS_AND_STAYS_UP = [
+  'echo koloft-answer-starts-here',
+  "trap 'exit 255' TERM",
+  "echo '[]'",
+  'while :; do /bin/sleep 0.05; done'
+].join('; ')
+const linkThatStaysConnectingUntilItBreaks = (breakNow: string): string =>
+  [
+    'echo koloft-answer-starts-here',
+    "trap 'exit 255' TERM",
+    `while [ ! -f ${JSON.stringify(breakNow)} ]; do /bin/sleep 0.05; done`,
+    'exit 255'
+  ].join('; ')
 
 interface SshLine {
   onSpill: boolean
@@ -305,6 +318,33 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       await vi.waitFor(() => expect(appServer.got).toHaveLength(1), { timeout: 5000 })
       tui.terminate()
       await line.closed
+      expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
+    })
+
+    // CODEX§34
+    it("a remote Codex tab's line still connecting when the Codex screen leaves stays the tab's line, and breaking later on its own moves the machine back", async () => {
+      const breakNow = path.join(world.home, 'link-breaks-now')
+      sshWhoseSharedConnectionIsFull(linkThatStaysConnectingUntilItBreaks(breakNow))
+      const machine = 'codex-tab-screen-left-early-box'
+      const said = vi.spyOn(console, 'error')
+      const tui = await openTabAndSayHello(machine)
+      const line = await theLineOnTheSecondConnection()
+      tui.terminate()
+      await vi.waitFor(() =>
+        expect(said.mock.calls.some(([text]) => /Codex screen left/.test(String(text)))).toBe(true)
+      )
+      said.mockRestore()
+      fs.writeFileSync(breakNow, '')
+      await line.closed
+      expect(nextBackgroundCommandUses(machine)).toBe('%C')
+    })
+
+    it('the line Koloft asks about Codex sessions on, dropped by Koloft for a frame Codex never sends while its ssh is still up, leaves the machine there', async () => {
+      sshWhoseSharedConnectionIsFull(LINK_THAT_SENDS_A_FRAME_CODEX_NEVER_SENDS_AND_STAYS_UP)
+      const machine = 'codex-side-line-bad-frame-box'
+      await (
+        await askUntilALineRidesTheSecondConnection(machine)
+      ).closed
       expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
     })
   })

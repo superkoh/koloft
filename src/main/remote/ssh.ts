@@ -267,7 +267,9 @@ const endedByKoloft = new WeakSet<ChildProcess>()
 
 // PLATFORM§33
 export function markEndedByKoloft(ssh: ChildProcess): void {
-  endedByKoloft.add(ssh)
+  const stillRunning =
+    ssh.exitCode === null && ssh.signalCode === null && !ssh.stdout?.readableEnded
+  if (stillRunning) endedByKoloft.add(ssh)
 }
 
 // PLATFORM§33

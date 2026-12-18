@@ -490,7 +490,6 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.queue = []
     this.queuedBytes = 0
     this.promptsNotAnswered.clear()
-    if (this.child) markEndedByKoloft(this.child)
     this.ws?.terminate()
   }
 
@@ -696,6 +695,7 @@ export class MachineCodexUpstream implements CodexUpstream {
       if (lost) return
       lost = true
       ws.terminate()
+      markEndedByKoloft(child)
       child.kill('SIGTERM')
       if (this.ws === ws) this.ws = undefined
       this.connecting = false

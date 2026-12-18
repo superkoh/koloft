@@ -272,7 +272,7 @@ class CodexProcess implements CodexUpstream {
   }
 
   stop(): Promise<void> {
-    if (!this.failed) markEndedByKoloft(this.child)
+    markEndedByKoloft(this.child)
     if (!this.stopping)
       this.stopping = this.stopOwnedProcesses().catch((error) => {
         this.stopping = undefined
