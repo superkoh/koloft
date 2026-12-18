@@ -1135,7 +1135,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
 
   for (const kind of HELD_OPEN_NUDGE_KINDS) {
-    test(`${onKind(kind)}: a "Close it" run held open by uncommitted changes is told at most twice to ask the owner about them with its own question tool`, async ({
+    test(`${onKind(kind)}: a "Close it" run held open by uncommitted changes is told to ask the owner about them with its own question tool, and once it only answers with words it is not told again`, async ({
       env
     }) => {
       test.setTimeout(kind.remote ? 300_000 : 180_000)
@@ -1158,10 +1158,20 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
           .toBe('Done — not closed: Changes not committed')
-        await expect.poll(notedCount, { timeout: 60_000 }).toBe(2)
+        await expect.poll(notedCount, { timeout: 60_000 }).toBe(1)
         expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBeGreaterThan(0)
+        await expect
+          .poll(
+            () =>
+              nudgeLines(env).some((l) =>
+                l.endsWith('not told: it-answered-a-nudge-without-asking')
+              ),
+            { timeout: 60_000 }
+          )
+          .toBe(true)
         await page.waitForTimeout(3 * NUDGE_AFTER_MS)
-        expect(notedCount()).toBe(2)
+        expect(notedCount()).toBe(1)
+        expect(timesNudgedAtAll(env)).toBe(1)
       } finally {
         await quitAndClose(app)
         if (kind.remote) killFakeRemote(env)

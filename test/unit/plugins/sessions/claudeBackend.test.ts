@@ -21,11 +21,20 @@ import { GithubRepos } from '../../../../src/main/githubRepos'
 import { gitOnPath, realGit, restorePath, seedRepo } from '../../helpers/gitShim'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
-import { START_IN_STATUS_LOG } from '../../../../src/agents/claude/main/claudeHooks'
+import {
+  FROM_SESSION_FIELD,
+  SENT_TO_A_SESSION_EVENT,
+  START_IN_STATUS_LOG,
+  TO_SESSION_FIELD
+} from '../../../../src/agents/claude/main/claudeHooks'
 import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent/sessionBackends'
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
+import {
+  SHELL_WROTE_EVENT,
+  SHELL_WROTE_FIELD
+} from '../../../../src/agents/kit/main/hookScriptParts'
 function fakeTracker(): ClaudeBackendDeps['tracker'] {
   const tracked = new Map<string, { sessionId: string }>()
   return {
@@ -44,13 +53,17 @@ const NOTES_LONG_SETTLED_BEFORE_THE_WATCH_MS = 1500
 const tabId = 'pty-x-1'
 const sessionId = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
 
-function backendWithDirs(): {
+function backendWithDirs(
+  otherTabs: { tabId: string; sessionId: string; alive: boolean }[] = [],
+  more: Partial<ClaudeBackendDeps> = {}
+): {
   backend: ClaudeBackend
   events: unknown[]
   agentExits(): void
   writeHookStart(): void
   writeTurn(): void
   writePrompt(): void
+  writeLine(report: object): void
   writeShimRegistration(): void
   watch(): void
 } {
@@ -63,9 +76,10 @@ function backendWithDirs(): {
   const pty = { alive: true }
   const backend = new ClaudeBackend({
     pty: { get: () => pty, pidOf: () => 4242, clearResumeIntent: () => {} },
-    tracker: fakeTracker(),
+    tracker: { ...fakeTracker(), list: () => otherTabs },
     store: () => null,
-    events: (id: string, event: unknown) => events.push([id, event])
+    events: (id: string, event: unknown) => events.push([id, event]),
+    ...more
   } as unknown as ClaudeBackendDeps)
   const statusLog = path.join(hookRegDir, `${tabId}.status.jsonl`)
   const logLine = (report: object): void =>
@@ -90,6 +104,7 @@ function backendWithDirs(): {
       logLine({ event: 'stop' })
     },
     writePrompt: () => logLine({ event: 'prompt' }),
+    writeLine: logLine,
     writeShimRegistration: () =>
       fs.writeFileSync(
         path.join(shimRegDir, `${sessionId}.json`),
@@ -112,29 +127,52 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   boundTo: Map<string, string>
   binds: [string, string][]
   events: unknown[]
+  trackerHeard: [string, string, unknown][]
+  writeTranscript(sid: string, records: object[]): void
   appendLog(name: string, lines: unknown[]): void
+  attachAnotherTab(tabId: string, tmuxName: string, sid: string): void
+  closeTab(tabId: string): void
 } {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-machine-'))
+  const transcripts = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-transcripts-'))
+  const tabs = { ...MACHINE_TABS }
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const binds: [string, string][] = []
   const events: unknown[] = []
+  const trackerHeard: [string, string, unknown][] = []
+  const heard =
+    (method: string) =>
+    (id: string, what: unknown): void =>
+      void trackerHeard.push([method, id, what])
   for (const id of attachedToARunningClaude) markAttached(id, true)
   const backend = new ClaudeBackend({
     pty: {
-      get: (id: string) => (MACHINE_TABS[id] ? { alive: true } : undefined),
+      get: (id: string) => (tabs[id] ? { alive: true } : undefined),
       clearResumeIntent: () => {}
     },
     tracker: {
-      infoOf: (id: string) => (boundTo.has(id) ? { sessionId: boundTo.get(id) } : undefined),
+      infoOf: (id: string) =>
+        boundTo.has(id)
+          ? {
+              sessionId: boundTo.get(id),
+              jsonlPath: path.join(transcripts, `${boundTo.get(id)}.jsonl`),
+              cwd: '/work'
+            }
+          : undefined,
       bindSession: (id: string, _transcript: string, sid: string) => {
         boundTo.set(id, sid)
         binds.push([id, sid])
       },
-      remoteOf: (id: string) => MACHINE_TABS[id],
+      remoteOf: (id: string) => tabs[id],
       setRemoteTmuxName: () => {},
-      list: () => Object.keys(MACHINE_TABS).map((tabId) => ({ tabId, alive: true }))
+      setSessionCrons: heard('setSessionCrons'),
+      noteShellWrites: heard('noteShellWrites'),
+      rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
+      list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
+    hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
+    machines: { newInTheMirrorSince: () => 0 },
     sessionRebound: () => {},
     store: () => ({
       onSessionStart: () => {},
@@ -150,17 +188,33 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
     boundTo,
     binds,
     events,
+    trackerHeard,
+    writeTranscript: (sid, records) =>
+      fs.writeFileSync(
+        path.join(transcripts, `${sid}.jsonl`),
+        records.map((r) => `${JSON.stringify(r)}\n`).join('')
+      ),
     appendLog: (name, lines) =>
       fs.appendFileSync(
         path.join(mirrorDir, name),
         lines.map((l) => `${JSON.stringify(l)}\n`).join('')
-      )
+      ),
+    attachAnotherTab: (tabId, tmuxName, sid) => {
+      boundTo.set(tabId, sid)
+      markAttached(tabId, true)
+      tabs[tabId] = { host: 'devbox', tmuxName }
+    },
+    closeTab: (tabId) => {
+      delete tabs[tabId]
+    }
   }
 }
 
+const A_TAB_ATTACHED_LATER = 'pty-d'
+
 describe('ClaudeBackend: the hook mirror of a session on a remote machine', () => {
   afterEach(() => {
-    for (const id of Object.keys(MACHINE_TABS)) markAttached(id, false)
+    for (const id of [...Object.keys(MACHINE_TABS), A_TAB_ATTACHED_LATER]) markAttached(id, false)
   })
 
   // CC§1
@@ -204,7 +258,307 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       ['pty-a', { type: 'bound', key: 'sid-old' }]
     ])
   })
+
+  it('reports no turn that ended before Koloft quit again once it attaches to the claude still running there, yet follows its /clear and handles what it writes after that as it comes', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('notify', 'sid-of-pty-a', { message: 'Claude needs your permission to use Bash' }),
+      ...endedTurn('sid-of-pty-a', 'stop-failed'),
+      lastRun('compacting', 'sid-of-pty-a', { trigger: 'auto' }),
+      lastRun('compacted', 'sid-of-pty-a'),
+      { ...lastRun('start', 'sid-new'), source: 'clear' },
+      lastRun('prompt', 'sid-new'),
+      lastRun('ask', 'sid-new', { ask: AN_OPEN_QUESTION }),
+      lastRun('stop', 'sid-new')
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
+    m.appendLog('pty-gone.status.jsonl', endedTurn('sid-new', 'stop'))
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
+  })
+
+  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('ask', 'sid-of-pty-a', { ask: AN_OPEN_QUESTION })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+    expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
+  })
+
+  it('reports no turn that ended before Koloft quit again even when the log of the claude still running there is longer than one read of it', async () => {
+    const m = machineBackend(['pty-a'])
+    const turnsOfALongDay = Array.from({ length: TURNS_IN_A_LOG_LONGER_THAN_ONE_READ }, () =>
+      endedTurn('sid-of-pty-a', 'stop', { message: A_LONG_PROMPT })
+    ).flat()
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...turnsOfALongDay,
+      { ...lastRun('start', 'sid-new'), source: 'clear' }
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+  })
+
+  it('reports no turn that ended before Koloft quit again even when its first read of the log of the claude still running there stops partway because the file could not be opened for a moment', async () => {
+    const m = machineBackend(['pty-a'])
+    const realOpen = fs.promises.open.bind(fs.promises)
+    let opensOfTheLog = 0
+    const open = vi
+      .spyOn(fs.promises, 'open')
+      .mockImplementation(((file: fs.PathLike, ...rest: [string?]) =>
+        String(file).endsWith('pty-gone.status.jsonl') && ++opensOfTheLog === 2
+          ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+          : realOpen(file, ...rest)) as typeof fs.promises.open)
+    try {
+      const turnsOfALongDay = Array.from({ length: TURNS_IN_A_LOG_LONGER_THAN_ONE_READ }, () =>
+        endedTurn('sid-of-pty-a', 'stop', { message: A_LONG_PROMPT })
+      ).flat()
+      m.appendLog('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        ...turnsOfALongDay,
+        { ...lastRun('start', 'sid-new'), source: 'clear' }
+      ])
+      await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 10_000 })
+      expect(opensOfTheLog).toBeGreaterThan(2)
+      expect(turnsOf(m.events, 'pty-a')).toEqual([])
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('treats a tab that attaches to the claude still running there only after Koloft first read its log as if it had attached first: no ended turn again, the session the log last started, its open turn and question once, and what comes after live', async () => {
+    const m = machineBackend()
+    const statsOfTheLog = statsOf('pty-gone.status.jsonl')
+    try {
+      m.appendLog('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        ...endedTurn('sid-of-pty-a', 'stop'),
+        { ...lastRun('start', 'sid-new'), source: 'clear' },
+        ...endedTurn('sid-new', 'stop'),
+        lastRun('prompt', 'sid-new'),
+        lastRun('ask', 'sid-new', { ask: AN_OPEN_QUESTION })
+      ])
+      await vi.waitFor(() => expect(statsOfTheLog()).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+      expect(m.events).toEqual([])
+      markAttached('pty-a', true)
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+        timeout: 5000
+      })
+      expect(m.boundTo.get('pty-a')).toBe('sid-new')
+      m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-new')])
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), {
+        timeout: 5000
+      })
+      expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked', 'stop'])
+    } finally {
+      vi.mocked(fs.promises.stat).mockRestore()
+    }
+  })
+
+  it('gives a tab that attaches again later in the same run to the claude still running there the same catch-up, and does not report again to the first tab what it already reported live', async () => {
+    const m = machineBackend(['pty-a'])
+    const statsOfTheLog = statsOf('pty-gone.status.jsonl')
+    try {
+      m.appendLog('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        ...endedTurn('sid-of-pty-a', 'stop')
+      ])
+      await vi.waitFor(() => expect(statsOfTheLog()).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+      m.appendLog('pty-gone.status.jsonl', [
+        lastRun('prompt', 'sid-of-pty-a'),
+        lastRun('ask', 'sid-of-pty-a', { ask: AN_OPEN_QUESTION })
+      ])
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+        timeout: 5000
+      })
+      m.closeTab('pty-a')
+      m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sa', 'sid-of-pty-a')
+      await vi.waitFor(() => expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toContain('asked'), {
+        timeout: 5000
+      })
+      m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
+      await vi.waitFor(() => expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toContain('stop'), {
+        timeout: 5000
+      })
+      expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toEqual(['prompt', 'asked', 'stop'])
+      expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+    } finally {
+      vi.mocked(fs.promises.stat).mockRestore()
+    }
+  })
+
+  it('reports the first turn of a tab Koloft started afresh on the machine in this run even when it lands in the first read of its log', async () => {
+    const m = machineBackend()
+    const fresh = (event: string): object => ({
+      tabId: 'pty-a',
+      event,
+      sessionId: 'sid-of-pty-a',
+      message: '',
+      tmux: 'k-sa'
+    })
+    m.appendLog('pty-a.status.jsonl', [
+      { ...fresh('start'), source: 'startup' },
+      fresh('prompt'),
+      fresh('stop')
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
+  })
+
+  // CC§2
+  it('takes a turn the owner stopped with Esc, which leaves a prompt and no stop, as over once a later turn starts, so of the log of the claude still running there only the turn open at its end is reported once Koloft attaches to it', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a'),
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('ask', 'sid-of-pty-a', { ask: A_QUESTION_THE_OWNER_LEFT_WITH_ESC }),
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('ask', 'sid-of-pty-a', { ask: AN_OPEN_QUESTION })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+    expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
+  })
+
+  // CC§8
+  it('still remembers the files a shell command wrote and the session crons from the turns of the claude still running there that ended before Koloft quit, without reporting those turns again', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a'),
+      {
+        tabId: 'pty-gone',
+        event: SHELL_WROTE_EVENT,
+        sessionId: 'sid-of-pty-a',
+        tmux: 'k-sa',
+        [SHELL_WROTE_FIELD]: ['/work/out.txt']
+      },
+      lastRun('stop', 'sid-of-pty-a', { crons: [A_SESSION_CRON] })
+    ])
+    await vi.waitFor(
+      () => expect(m.trackerHeard).toContainEqual(['setSessionCrons', 'pty-a', [A_SESSION_CRON]]),
+      { timeout: 5000 }
+    )
+    expect(m.trackerHeard).toContainEqual(['noteShellWrites', 'pty-a', ['/work/out.txt']])
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+  })
+
+  // CC§5
+  it('follows a conversation the claude still running there moved to a new session id with no start line before Koloft quit, without reporting its ended turns again', async () => {
+    const m = machineBackend(['pty-a'])
+    m.writeTranscript('sid-of-pty-a', [
+      { type: 'user', sessionId: 'sid-of-pty-a' },
+      { type: 'continued-in', continuedInSessionId: 'sid-moved' }
+    ])
+    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      ...endedTurn('sid-moved', 'stop')
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-moved'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+  })
+
+  // CC§5
+  it('lets the lines another session wrote into the log of the claude still running there neither end nor open its own turn, and reports none of them, once Koloft attaches to it', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('prompt', 'sid-forked'),
+      lastRun('ask', 'sid-of-pty-a', { ask: AN_OPEN_QUESTION }),
+      lastRun('stop', 'sid-forked'),
+      lastRun('prompt', 'sid-forked')
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+  })
+
+  // CC§8
+  it('remembers the background tasks the last stop of the claude still running there listed as still running, without reporting that turn as ended again, once Koloft attaches to it', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('stop', 'sid-of-pty-a', { bgl: 'b0:local_bash' }),
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:local_bash,a2:subagent' })
+    ])
+    const tasksLeft = (): unknown[] =>
+      m.trackerHeard.filter(([method]) => method === 'rememberTasksItsLastTurnLeft')
+    await vi.waitFor(() => expect(tasksLeft()).not.toEqual([]), { timeout: 5000 })
+    expect(tasksLeft()).toEqual([
+      [
+        'rememberTasksItsLastTurnLeft',
+        'pty-a',
+        [
+          { id: 'b1', type: 'local_bash' },
+          { id: 'a2', type: 'subagent' }
+        ]
+      ]
+    ])
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+  })
 })
+
+const A_QUESTION_THE_OWNER_LEFT_WITH_ESC = {
+  tool_name: 'AskUserQuestion',
+  tool_input: { questions: [{ question: 'Which branch?', options: [{ label: 'main' }] }] }
+}
+const A_SESSION_CRON = {
+  id: 'c1',
+  schedule: '*/5 * * * *',
+  prompt: 'check the build',
+  recurring: true
+}
+
+const AN_OPEN_QUESTION = {
+  tool_name: 'AskUserQuestion',
+  tool_input: { questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }] }] }
+}
+const A_LONG_PROMPT = 'x'.repeat(2000)
+const TURNS_IN_A_LOG_LONGER_THAN_ONE_READ = 200
+
+function lastRun(event: string, sid: string, more: object = {}): object {
+  return { tabId: 'pty-gone', event, sessionId: sid, message: '', tmux: 'k-sa', ...more }
+}
+
+function statsOf(logName: string): () => number {
+  const realStat = fs.promises.stat.bind(fs.promises)
+  let stats = 0
+  vi.spyOn(fs.promises, 'stat').mockImplementation(((file: fs.PathLike) => {
+    if (String(file).endsWith(logName)) stats++
+    return realStat(file)
+  }) as typeof fs.promises.stat)
+  return () => stats
+}
+
+function endedTurn(sid: string, end: 'stop' | 'stop-failed', prompt: object = {}): object[] {
+  return [lastRun('prompt', sid, prompt), lastRun(end, sid)]
+}
+
+function turnsOf(events: unknown[], tab: string): string[] {
+  return (events as [string, { type: string }][])
+    .filter(([id, e]) => id === tab && e.type !== 'bound')
+    .map(([, e]) => e.type)
+}
 
 // ADR-0031
 describe('ClaudeBackend: the owner’s words its hooks quote', () => {
@@ -342,6 +696,34 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
+  })
+})
+
+// CC§13
+describe('ClaudeBackend: a message one Claude Code session sent another with its own tool', () => {
+  it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds is passed on nowhere', async () => {
+    const passedOn: { as: string; tab: string; from: string }[] = []
+    const t = backendWithDirs([{ tabId: 'pty-starter', sessionId: 'sid-starter', alive: true }], {
+      messaged: (tab: string, from: string) => void passedOn.push({ as: 'messaged', tab, from }),
+      sentItself: (tab: string, from: string) => void passedOn.push({ as: 'sentItself', tab, from })
+    })
+    t.watch()
+    t.writeShimRegistration()
+    t.writeHookStart()
+    await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
+      timeout: 5000
+    })
+    for (const to of ['sid-nobody', 'sid-starter'])
+      t.writeLine({ event: SENT_TO_A_SESSION_EVENT, [TO_SESSION_FIELD]: to })
+    t.writeLine({ event: 'prompt', [FROM_SESSION_FIELD]: 'sid-starter' })
+    await vi.waitFor(
+      () =>
+        expect(passedOn).toEqual([
+          { as: 'sentItself', tab: 'pty-starter', from: sessionId },
+          { as: 'messaged', tab: tabId, from: 'sid-starter' }
+        ]),
+      { timeout: 5000 }
+    )
   })
 })
 

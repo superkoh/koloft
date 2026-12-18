@@ -6,6 +6,7 @@ import {
   ACCOUNT_NAME_RE,
   connectorKeychainService,
   gitKeychainService,
+  keepsSecretInKeychain,
   keychainNamespace,
   keychainService,
   type AccountKind,
@@ -13,6 +14,7 @@ import {
   type AccountStatus
 } from '@shared/types'
 import { loadSettings, saveSettings } from './settings'
+import { sealedDelete, sealedRead, sealedWrite } from './sealedSecrets'
 
 function serviceForAppNameAtCall(kind: AccountKind): string {
   return keychainService(app.getName(), kind)
@@ -35,11 +37,13 @@ function readFixture(file: string): FixtureShape {
 }
 
 const SECURITY_ITEM_NOT_FOUND = 44
+const SECURITY_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS = 3_000
 
 // ADR-0001
 function execSecurity(args: string[]): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
-    execFile('security', args, { timeout: 10_000 }, (err, stdout) => {
+    const timeout = SECURITY_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS
+    execFile('security', args, { timeout }, (err, stdout) => {
       let code = 0
       if (err) {
         const raw = (err as { code?: unknown }).code
@@ -72,9 +76,84 @@ export function discordTokenWrite(token: string): Promise<boolean> {
   return writeSecret(discordBotService(), DISCORD_BOT_ACCOUNT, token)
 }
 
+const workOnEntry = new Map<string, Promise<unknown>>()
+
+function oneAtATime<T>(service: string, name: string, work: () => Promise<T>): Promise<T> {
+  const key = `${service}\0${name}`
+  const run = (workOnEntry.get(key) ?? Promise.resolve()).then(work, work)
+  const settled = run.catch(() => {})
+  workOnEntry.set(key, settled)
+  void settled.then(() => {
+    if (workOnEntry.get(key) === settled) workOnEntry.delete(key)
+  })
+  return run
+}
+
 async function readSecret(service: string, name: string): Promise<string | null> {
   const fixture = testKeychainFile()
   if (fixture) return readFixture(fixture)[service]?.[name] ?? null
+  return oneAtATime(service, name, async () => {
+    const legacy = await legacyRead(service, name)
+    if (legacy !== null) {
+      void oneAtATime(service, name, () => moveLegacySecret(service, name))
+      return legacy
+    }
+    const sealed = await sealedRead(service, name)
+    return sealed === 'none' || sealed === 'unreadable' ? null : sealed.found
+  })
+}
+
+async function moveIntoSealedStore(service: string, name: string, secret: string): Promise<void> {
+  // ADR-0004
+  if ((await legacyRead(service, name)) !== secret) return
+  if (!(await sealedWrite(service, name, secret))) return
+  const back = await sealedRead(service, name)
+  if (back === 'none' || back === 'unreadable' || back.found !== secret) {
+    await sealedDelete(service, name)
+    return
+  }
+  await legacyDelete(service, name)
+}
+
+// ADR-0001
+async function moveLegacySecret(service: string, name: string): Promise<string | null> {
+  const legacy = await legacyRead(service, name)
+  if (legacy === null) return null
+  const sealed = await sealedRead(service, name)
+  if (sealed !== 'none' && sealed !== 'unreadable' && sealed.found === legacy) {
+    await legacyDelete(service, name)
+  } else {
+    await moveIntoSealedStore(service, name, legacy)
+  }
+  return legacy
+}
+
+// ADR-0001
+export async function moveLegacySecrets(
+  gitAccounts: { host: string; login: string }[],
+  connectorAccounts: { connectorId: string; id: string }[]
+): Promise<void> {
+  if (testKeychainFile()) return
+  const entries: [string, string][] = [
+    ...listAccounts()
+      .filter((a) => keepsSecretInKeychain(a.kind))
+      .map((a): [string, string] => [serviceForAppNameAtCall(a.kind), a.name]),
+    ...gitAccounts.map((a): [string, string] => [
+      gitKeychainService(app.getName(), a.host),
+      a.login
+    ]),
+    ...connectorAccounts.map((a): [string, string] => [
+      connectorKeychainService(app.getName(), a.connectorId),
+      a.id
+    ]),
+    [discordBotService(), DISCORD_BOT_ACCOUNT]
+  ]
+  for (const [service, name] of entries) {
+    await oneAtATime(service, name, () => moveLegacySecret(service, name))
+  }
+}
+
+async function legacyRead(service: string, name: string): Promise<string | null> {
   const { code, stdout } = await execSecurity([
     'find-generic-password',
     '-s',
@@ -100,17 +179,11 @@ async function writeSecret(service: string, name: string, secret: string): Promi
       return false
     }
   }
-  const { code } = await execSecurity([
-    'add-generic-password',
-    '-s',
+  return oneAtATime(
     service,
-    '-a',
     name,
-    '-w',
-    secret,
-    '-U'
-  ])
-  return code === 0
+    async () => (await sealedWrite(service, name, secret)) && (await legacyDelete(service, name))
+  )
 }
 
 async function deleteSecret(service: string, name: string): Promise<boolean> {
@@ -126,6 +199,13 @@ async function deleteSecret(service: string, name: string): Promise<boolean> {
       return false
     }
   }
+  return oneAtATime(service, name, async () => {
+    const sealedGone = await sealedDelete(service, name)
+    return (await legacyDelete(service, name)) && sealedGone
+  })
+}
+
+async function legacyDelete(service: string, name: string): Promise<boolean> {
   const { code } = await execSecurity(['delete-generic-password', '-s', service, '-a', name])
   // PLATFORM§3
   return code === 0 || code === SECURITY_ITEM_NOT_FOUND

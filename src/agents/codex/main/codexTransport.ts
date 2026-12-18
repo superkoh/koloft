@@ -8,7 +8,7 @@ import path from 'path'
 import type { Duplex } from 'stream'
 import WebSocket, { WebSocketServer } from 'ws'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
-import { SHORT_TMP_DIR, ownedByThisRun } from '../../../main/leftovers'
+import { SHORT_TMP_DIR, ownedByThisRun, pidAlive } from '../../../main/leftovers'
 import { answerStreamOf } from '../../../main/remote/ssh'
 import { sharedProcessTable, type ProcessRow } from '../../../main/processTable'
 import { envMs } from '@core/agent/sessionRuntime'
@@ -136,10 +136,12 @@ function headOf({ id, method }: Record<string, unknown>): CodexFrameHead {
   return typeof id === 'string' || typeof id === 'number' ? { replyTo: id } : {}
 }
 
-async function processRows(): Promise<ProcessRow[]> {
-  const table = await sharedProcessTable.fresh()
-  if (!table) throw new Error('Could not read the process table')
-  return table.rows
+const SIGTERM_GRACE_MS = 1200
+const SIGKILL_GRACE_MS = 2000
+const LAST_STOP_ROUND = 2
+
+function outsideGroup(root: number, owned: ProcessRow[]): number[] {
+  return owned.filter((row) => row.pgid !== root).map((row) => row.pid)
 }
 
 const processObservers = new Set<(rows: ProcessRow[]) => void>()
@@ -287,30 +289,67 @@ class CodexProcess implements CodexUpstream {
     this.unwatch?.()
     const root = this.child.pid
     if (!root) return
-    const findOwned = async (): Promise<ProcessRow[]> => this.ownedProcesses(await processRows())
-    // CODEX§5
-    let alive = await findOwned()
+    // CODEX§5 PLATFORM§91
+    const before = await sharedProcessTable.startedByNow()
+    const ownedBefore = before ? this.ownedProcesses(before.rows) : []
+    let outsideTheGroup = outsideGroup(root, ownedBefore)
+    let groupLastSeen = ownedBefore.some((row) => row.pgid === root)
+    const allInTheGroup = !!before && !outsideTheGroup.length
     this.child.stdin.end()
-    for (const phase of ['SIGTERM', 'SIGKILL'] as const) {
-      if (alive.length) {
-        if (alive.some((row) => row.pgid === root)) signal(-root, phase)
-        for (const row of alive) if (row.pgid !== root) signal(row.pid, phase)
+    const termed = new Set<number>()
+    for (let round = 0; round <= LAST_STOP_ROUND; round++) {
+      let termedNow = false
+      if ((!this.exited || groupLastSeen) && pidAlive(-root)) {
+        signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
+        termedNow ||= round === 0
       }
-      const deadline = Date.now() + (phase === 'SIGTERM' ? 1200 : 2000)
-      while (alive.length && Date.now() < deadline) {
-        await sleep(40)
-        alive = await findOwned()
+      for (const pid of outsideTheGroup) {
+        signal(pid, termed.has(pid) ? 'SIGKILL' : 'SIGTERM')
+        termedNow ||= !termed.has(pid)
+        termed.add(pid)
       }
-      if (!alive.length) {
-        this.child.stdout.destroy()
-        this.child.stderr.destroy()
-        return
+      const ended = (): boolean =>
+        this.exited && !pidAlive(-root) && !outsideTheGroup.some(pidAlive)
+      const deadline = Date.now() + (termedNow ? SIGTERM_GRACE_MS : SIGKILL_GRACE_MS)
+      while (!ended() && Date.now() < deadline) await sleep(40)
+      if (allInTheGroup) {
+        if (ended()) return this.closePipes()
+        continue
       }
+      const table = await sharedProcessTable.fresh()
+      const left = table ? this.ownedProcesses(table.rows) : undefined
+      if (left && !left.length) return this.closePipes()
+      if (!left && ended()) {
+        this.endLeftoversOnceASampleSeesThem()
+        return this.closePipes()
+      }
+      outsideTheGroup = left ? outsideGroup(root, left) : []
+      groupLastSeen = !!left?.some((row) => row.pgid === root)
     }
     throw new Error('Could not confirm that the Codex run stopped')
   }
 
-  private ownedProcesses(rows: ProcessRow[]): ProcessRow[] {
+  private closePipes(): void {
+    this.child.stdout.destroy()
+    this.child.stderr.destroy()
+  }
+
+  private endLeftoversOnceASampleSeesThem(): void {
+    const termed = new Set<number>()
+    this.unwatch = watchProcesses((rows) => {
+      const left = this.ownedProcesses(rows, false)
+      if (!left.length) return this.unwatch?.()
+      for (const row of left)
+        try {
+          signal(row.pid, termed.has(row.pid) ? 'SIGKILL' : 'SIGTERM')
+          termed.add(row.pid)
+        } catch (error) {
+          console.error(`[koloft] Could not end process ${row.pid} a Codex run left: ${error}`)
+        }
+    })
+  }
+
+  private ownedProcesses(rows: ProcessRow[], takesInItsGroup = true): ProcessRow[] {
     const root = this.child.pid
     if (!root) return []
     const current = new Map(rows.map((row) => [row.pid, row]))
@@ -318,7 +357,7 @@ class CodexProcess implements CodexUpstream {
       if (current.get(pid)?.started !== started) this.owned.delete(pid)
     }
     for (const row of rows) {
-      if (row.pgid === root || (!this.exited && row.pid === root))
+      if ((takesInItsGroup && row.pgid === root) || (!this.exited && row.pid === root))
         this.owned.set(row.pid, row.started)
     }
     let changed = true

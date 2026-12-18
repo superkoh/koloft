@@ -123,6 +123,7 @@ import { rootsWithClaude } from './claudeLiveness'
 import { sharedProcessTable } from '../../../main/processTable'
 import {
   findTranscript,
+  parseReportedTasks,
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns
@@ -218,6 +219,26 @@ const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
+type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
+type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
+
+// CC§2
+function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
+  openTurnFrom: number
+  lastStop?: StatusLine
+} {
+  let openTurnFrom = -1
+  let lastStop: StatusLine | undefined
+  linesOfItsSession.forEach((line, i) => {
+    if (line.event === 'prompt') openTurnFrom = i
+    else if (line.event === 'stop' || line.event === 'stop-failed') {
+      openTurnFrom = -1
+      lastStop = line
+    }
+  })
+  return { openTurnFrom, lastStop }
+}
+
 function startTakenFromTheStatusLog(note: unknown): boolean {
   const n = note as { event?: string; [START_IN_STATUS_LOG]?: unknown } | null
   return n?.event === 'start' && n[START_IN_STATUS_LOG] === true
@@ -286,6 +307,9 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
+  private statusLogsHeld = new Map<string, { upTo: number; reports: StatusLine[] }>()
+  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
+  private statusLogCaughtUpFor = new Map<string, string>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -983,6 +1007,9 @@ export class ClaudeBackend implements SessionBackend {
     fs.rmSync(full, { force: true })
     this.statusLogCursors.delete(full)
     this.statusLogDraining.delete(full)
+    this.statusLogsHeld.delete(full)
+    this.statusLogWriters.delete(full)
+    this.statusLogCaughtUpFor.delete(full)
   }
 
   private beforeItsShimRegistration(statusLog: string): boolean {
@@ -1005,28 +1032,94 @@ export class ClaudeBackend implements SessionBackend {
           return
         }
         let cur = this.statusLogCursors.get(full)
+        const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
         if (!cur) {
           cur = { offset: 0, tail: [] }
           this.statusLogCursors.set(full, cur)
         }
-        if (size < cur.offset) {
+        if (size < cur.offset || readAgainFromItsStart) {
           cur.offset = 0
           cur.tail = []
+          if (readAgainFromItsStart || this.statusLogsHeld.has(full))
+            this.statusLogsHeld.set(full, { upTo: size, reports: [] })
         }
         if (size <= cur.offset) return
-        const lines = await readAppendedLines(full, size, cur)
+        const held = this.statusLogsHeld.get(full)
+        const lines = await readAppendedLines(full, held ? held.upTo : size, cur)
         if (!lines) return
-        for (const line of lines) {
-          if (!line) continue
+        const reports = lines.flatMap((line): StatusLine[] => {
           try {
-            this.handleStatusRegistration(JSON.parse(line))
-          } catch {}
+            return line ? [JSON.parse(line)] : []
+          } catch {
+            return []
+          }
+        })
+        const last = reports.at(-1)
+        if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
+        if (!held) this.handleStatusLines(reports)
+        else {
+          held.reports.push(...reports)
+          if (cur.offset >= held.upTo) {
+            this.statusLogsHeld.delete(full)
+            this.handleStatusLinesHeldUntilRead(full, held.reports)
+          }
         }
         again = true
       }
     } finally {
       this.statusLogDraining.set(full, false)
     }
+  }
+
+  private handleStatusLines(reports: StatusLine[]): void {
+    for (const report of reports) this.handleStatusLine(report)
+  }
+
+  private handleStatusLine(report: StatusLine, part: PartOfAStatusLine = 'all'): void {
+    try {
+      this.handleStatusRegistration(report, part)
+    } catch {}
+  }
+
+  private itsClaudeWasAttachedToSinceItsLastRead(full: string): boolean {
+    if (this.statusLogsHeld.has(full)) return false
+    const writer = this.statusLogWriters.get(full)
+    const tab = writer && this.liveTabFor(writer)
+    return !!tab && tab !== writer.tabId && this.statusLogCaughtUpFor.get(full) !== tab
+  }
+
+  private handleStatusLinesHeldUntilRead(full: string, reports: StatusLine[]): void {
+    const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
+    const others: StatusLine[] = []
+    for (const report of reports) {
+      const tab = this.liveTabFor(report)
+      if (!tab || tab === report.tabId) {
+        others.push(report)
+        continue
+      }
+      const itsLines = ofAClaudeThatOutlivedLastRun.get(tab) ?? []
+      itsLines.push(report)
+      ofAClaudeThatOutlivedLastRun.set(tab, itsLines)
+    }
+    this.handleStatusLines(others)
+    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun) {
+      this.statusLogCaughtUpFor.set(full, tabId)
+      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines)
+    }
+  }
+
+  private catchUpWithWhatItDidBeforeThisRun(tabId: string, lines: StatusLine[]): void {
+    const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
+    for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    const sessionId = this.sessionIdOf(tabId)
+    const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
+    const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    if (openTurnFrom >= 0) {
+      for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
+      return
+    }
+    const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
+    if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
@@ -1049,12 +1142,9 @@ export class ClaudeBackend implements SessionBackend {
     return undefined
   }
 
-  private handleStatusRegistration(raw: unknown): void {
-    const obj = raw as HookReport & {
-      tabId?: string
+  private handleStatusRegistration(raw: unknown, part: PartOfAStatusLine): void {
+    const obj = raw as StatusLine & {
       message?: string
-      bgl?: string
-      crons?: unknown
       ask?: unknown
       trigger?: string
       wrote?: unknown
@@ -1063,16 +1153,24 @@ export class ClaudeBackend implements SessionBackend {
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
     // CC§1
     if (obj.event === 'start') {
+      if (part !== 'all') return
       if (obj.source !== 'compact' && obj.sessionId === this.sessionIdOf(obj.tabId)) return
       return this.handleHookRegistration(obj)
     }
     // CC§5
-    if (!ownsHookReport(obj, this.sessionIdOf(obj.tabId)) && !this.followMovedConversation(obj)) {
+    if (
+      !ownsHookReport(obj, this.sessionIdOf(obj.tabId)) &&
+      (part === 'itsEvent' || !this.followMovedConversation(obj))
+    ) {
       return
     }
-    // CC§8
-    if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
-    if (obj.event === SHELL_WROTE_EVENT) return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+    if (part !== 'itsEvent') {
+      // CC§8
+      if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
+      if (obj.event === SHELL_WROTE_EVENT)
+        return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+    }
+    if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
@@ -1090,7 +1188,6 @@ export class ClaudeBackend implements SessionBackend {
       return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
     if (!target) return
-    this.d.messaged(target.tabId, report.sessionId)
     this.d.sentItself(target.tabId, report.sessionId)
   }
 

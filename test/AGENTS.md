@@ -67,6 +67,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   block with the app down instead (workbench-layout
   `unseedWorkbenchDefaultWhileAppDown`) — a seeded `false` would pass against a build
   that still ships it open.
+- In the test VM a spec's cases are spread over several workers and run at the same time
+  as each other (the entry runs that half with `--fully-parallel`, as many at once as the
+  VM's size allows); on this Mac, and on a machine without the VM, a file's cases run in
+  order in one worker. So a case never counts on another case of its file having run
+  first; cases that must run in order in one worker go in a describe with
+  `test.describe.configure({ mode: 'default' })`.
 - The `app`/`page` fixtures launch before the test body runs. Main reads its launch
   env, its Chromium args and layout.json/userData once at startup, so a case that
   needs `env.launchEnv`, `env.extraArgs`, a seeder (`seedWorkbench*`, `seedJsonl`,
@@ -408,7 +414,9 @@ A hand test is a case no suite answers. Split it into steps, and give each step 
 first of these that can do it; only a step none of them can do goes to the owner:
 
 1. The hand-test sandbox, `npm run handtest` (test/handtest/sandbox.ts; its usage text
-   says how). It lends a Claude account from the installed Koloft: the token goes into
+   says how). It runs on a Claude token from the test-only Keychain item
+   `test-koloft-claude-oauth`, which no Koloft build reads (an app's own sign-ins are
+   sealed and open to it alone, ADR-0001): the token goes into
    a 0600 file in the sandbox's home, is never printed, and goes with `stop`. Local
    Claude tabs run there; local Codex tabs only when `start`'s `codex` says `lent:` (a
    Codex login is lent only while sharing it cannot sign the installed Koloft out,

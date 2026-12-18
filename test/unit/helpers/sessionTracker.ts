@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, afterEach } from 'vitest'
+import { beforeAll, afterAll, afterEach, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -96,12 +96,100 @@ export function repoWithWorktree(name: string): { repo: string; wt: string } {
 
 export const SID = '11111111-1111-4111-8111-111111111111'
 
-export function useSessionTrackers(): void {
+export const A_TASK_NOTIFICATION = {
+  type: 'user',
+  isSidechain: false,
+  origin: { kind: 'task-notification' },
+  message: { role: 'user', content: '<task-notification><status>completed</status>' }
+}
+
+export const at = (s: number): string => new Date(Date.UTC(2026, 9, 3, 4, 29, s)).toISOString()
+export const human = (text: string, s: number): unknown => ({
+  type: 'user',
+  origin: { kind: 'human' },
+  isSidechain: false,
+  timestamp: at(s),
+  message: { role: 'user', content: text }
+})
+export const said = (block: unknown, s: number, over: object = {}): unknown => ({
+  type: 'assistant',
+  isSidechain: false,
+  timestamp: at(s),
+  message: { role: 'assistant', content: [block] },
+  ...over
+})
+export const text = (t: string): unknown => ({ type: 'text', text: t })
+
+export const turnsEnded = (tracker: SessionTracker): { said: string[]; reply: string }[] => {
+  const ended: { said: string[]; reply: string }[] = []
+  tracker.on('turn-ended', (e) =>
+    ended.push({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply })
+  )
+  return ended
+}
+
+export const appendLive = (file: string, ...lines: unknown[]): void =>
+  fs.appendFileSync(
+    file,
+    lines
+      .map((l) => JSON.stringify({ ...(l as object), timestamp: new Date().toISOString() }))
+      .join('\n') + '\n'
+  )
+
+export const toolCallAndItsResult = (id: string): unknown[] => [
+  said({ type: 'tool_use', id, name: 'Bash', input: { command: 'cat build.log' } }, 0),
+  {
+    type: 'user',
+    isSidechain: false,
+    message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result' }] }
+  }
+]
+
+export async function taskTurnUpToItsStop(
+  tracker: SessionTracker,
+  tab: string,
+  file: string,
+  id: string
+): Promise<void> {
+  tracker.receive(tab, { type: 'prompt' })
+  appendLive(file, A_TASK_NOTIFICATION, ...toolCallAndItsResult(id))
+  await waitFor(tracker, (x) => x.tabId === tab && x.status === 'working')
+  tracker.receive(tab, { type: 'stop' })
+  await waitFor(tracker, (x) => x.tabId === tab && x.status !== 'working')
+}
+
+export async function taskTurnsWhoseOnlyWordsLandAfterTheirStop(
+  tracker: SessionTracker,
+  tab: string,
+  file: string,
+  lateMs: number
+): Promise<void> {
+  const ended = turnsEnded(tracker)
+  const taskTurn = async (id: string, words: string): Promise<void> => {
+    await taskTurnUpToItsStop(tracker, tab, file, id)
+    await new Promise((r) => setTimeout(r, lateMs))
+    appendLive(file, said(text(words), 0))
+  }
+  const untilEnded = { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS }
+
+  await taskTurn('toolu_task1', 'The build passed.')
+  await expect.poll(() => ended, untilEnded).toEqual([{ said: [], reply: 'The build passed.' }])
+
+  await taskTurn('toolu_task2', 'The tests passed.')
+  await expect
+    .poll(() => ended, untilEnded)
+    .toEqual([
+      { said: [], reply: 'The build passed.' },
+      { said: [], reply: 'The tests passed.' }
+    ])
+}
+
+export function useSessionTrackers(turnTextWaitMs = TURN_TEXT_WAIT_SHORTENED_MS): void {
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-tracker-home-'))
     process.env.HOME = home
     process.env.KOLOFT_RELOCATE_SETTLE_MS = RELOCATE_SETTLE_STRETCHED_PAST_THE_500MS_FILE_POLL_MS
-    process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(TURN_TEXT_WAIT_SHORTENED_MS)
+    process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(turnTextWaitMs)
     process.env.KOLOFT_APPEND_READ_CHUNK_BYTES = READ_PIECE_SMALLER_THAN_ONE_RECORD_BYTES
     projectsRoot = path.join(home, '.claude', 'projects')
     ;({
