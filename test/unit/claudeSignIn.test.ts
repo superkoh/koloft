@@ -271,7 +271,7 @@ describe('Claude guided sign-in whose hidden shell never starts setup-token', ()
     expect(failureShown()).toBe([ENDED_FIRST, 'zshrc: plugin not found'].join('\n'))
   })
 
-  it('a typed line glued onto an rc line that had not ended yet is never shown, and the rc error printed after it still is', async () => {
+  it('a typed line glued onto an rc line that had not ended yet is cut out of it, the rc text before it still shown, and the rc error printed after it too', async () => {
     const { accounts, said, ended, typed, failureShown } = signInsWithFakeTerminals()
     await accounts.signIn('oauth', 'glued-rc', false)
     const { setupCommand, launchCommand } = typed.get('login-1')!
@@ -279,11 +279,23 @@ describe('Claude guided sign-in whose hidden shell never starts setup-token', ()
     said.get('login-1')!('zshrc: late error\r\n')
     ended.get('login-1')!()
 
-    expect(
-      failureShown()!
-        .split('\n')
-        .filter((line) => line !== 'Loading plugins...')
-    ).toEqual([ENDED_FIRST, 'zshrc: late error'])
+    expect(failureShown()).toBe([ENDED_FIRST, 'Loading plugins...', 'zshrc: late error'].join('\n'))
+  })
+
+  it('a shell that never reached its prompt shows at the time limit the rc file’s last line, though the rc hung before ending it', async () => {
+    vi.useFakeTimers()
+    try {
+      const { accounts, said, failureShown } = signInsWithFakeTerminals()
+      await accounts.signIn('oauth', 'hung-mid-line', false)
+      said.get('login-1')!('zshrc: loading\r\nUpdating plugins...')
+      vi.advanceTimersByTime(LONGER_THAN_THE_SIGN_IN_WAITS_MS)
+
+      expect(failureShown()).toBe(
+        [NEVER_STARTED, 'zshrc: loading', 'Updating plugins...'].join('\n')
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('an rc line naming the user or the Mac is not shown, and the home folder in an rc line shows as ~', async () => {
