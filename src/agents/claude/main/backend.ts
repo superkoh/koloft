@@ -678,9 +678,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   transcriptExists(key: string): boolean {
-    const listed = this.d.store()?.transcriptFileOf(key)
-    if (listed && fs.existsSync(listed)) return true
-    return this.d.tracker.transcriptExists(key) || !!this.storedTranscript(key)
+    return !!this.storedTranscript(key)
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
@@ -695,6 +693,11 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private storedTranscript(key: string): string | null {
+    const known = [
+      this.d.tracker.list().find((s) => s.alive && s.sessionId === key)?.jsonlPath,
+      this.d.store()?.transcriptFileOf(key)
+    ].find((file) => file && fs.existsSync(file))
+    if (known) return known
     const remote = parseRemoteKey(this.homeOf(key) ?? '')
     const root = remote ? mirrorProjectsRoot(this.d.userData(), remote.host) : PROJECTS_ROOT
     return findTranscript(root, key)

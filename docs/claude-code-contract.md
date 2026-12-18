@@ -668,6 +668,20 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   (an `ai-title` and a `worktree-state`) at the old one. A reader that keeps watching the
   old path does not freeze in that shape — it re-reads a shorter file and zeroes the
   session's spend.
+- **With one id in two buckets, `--resume <id>` reads the copy in the bucket of the
+  folder it starts in, whichever is larger or newer; from any other folder it finds
+  neither.** Measured 2026-12-18 on CC 2.1.352, `claude -p` with a stand-in Messages API
+  and a scratch `CLAUDE_CONFIG_DIR`, one run per case: folder A's copy held three turns
+  (173 KB, an hour old), folder B's one turn (147 KB, newest). Resumed in A, the model was
+  sent A's three turns and the reply went into A's file; resumed in B, B's one turn, into
+  B's file; resumed in a third folder C, it printed `No conversation found with session
+  ID: <id>` and exited 1. The control, the same build with B's copy deleted, resumed from
+  C with A's turns. A resume never makes a second copy: one started in A and resumed from
+  B appended to A's file, same inode, and B's bucket was never made. So which copy is
+  "the" session is decided by where the resume starts: Koloft starts it from the copy its
+  session list picked (the newest by mtime; the row's `cwd`, or that copy's bucket folder
+  for a worktree session), and reads that same copy for the session's turns. Census the same day: 0 ids in two buckets among 4,723 transcripts in
+  1,805 buckets on one Mac.
 - **A subagent cannot enter a worktree** (2 probe runs): asking it to create one is
   refused — "EnterWorktree from a session with a pinned working directory requires
   `path`" — and entering an existing one by path failed too; the parent transcripts
