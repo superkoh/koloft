@@ -176,7 +176,12 @@ function create() {
     `e2e: creating the test VM ${VM_NAME} from ${BASE_IMAGE}, once (tart downloads the image first if this Mac does not have it, about 30 GB)`
   )
   tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
-  tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
+  try {
+    tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
+  } catch (error) {
+    spawnSync('tart', ['delete', VM_NAME], { stdio: 'ignore' })
+    throw error
+  }
 }
 
 function shareOfThisMac() {
