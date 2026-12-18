@@ -64,6 +64,9 @@ const NOT_COPIED_INTO_THE_VM = [
   `/${BATCH_CHECKOUT_FOLDER}`,
   '/dist'
 ]
+const PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM = '/release/mac-arm64'
+// PLATFORM§85
+const NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY = ['/release/*', '/release-beta']
 const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
 const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
@@ -283,18 +286,17 @@ export async function ensureVm(stop) {
   })
 }
 
-function rsync(from, to) {
+const LEFT_OUT = NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`)
+const RULES_OF_THE_COPY_INTO_THE_VM = [
+  `--include=${PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM}`,
+  ...LEFT_OUT,
+  ...NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY.map((p) => `--filter=-s ${p}`)
+]
+
+function rsync(from, to, rules = RULES_OF_THE_COPY_INTO_THE_VM) {
   return spawnSync(
     RSYNC,
-    [
-      '-a',
-      '--delete',
-      ...NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`),
-      '-e',
-      ['ssh', ...SSH_OPTIONS].join(' '),
-      from,
-      to
-    ],
+    ['-a', '--delete', ...rules, '-e', ['ssh', ...SSH_OPTIONS].join(' '), from, to],
     { env: sshEnv(KIT), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' }
   )
 }
@@ -706,7 +708,7 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     },
     collectOutput: () => {
       fs.mkdirSync(output, { recursive: true })
-      rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
+      rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`, LEFT_OUT)
     },
     forget: () => guestRunStillGoing || forget()
   }
