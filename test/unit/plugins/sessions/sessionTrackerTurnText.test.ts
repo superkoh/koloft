@@ -27,6 +27,16 @@ import {
   makeWorkspace,
   writeJsonl,
   waitFor,
+  at,
+  human,
+  said,
+  text,
+  turnsEnded,
+  A_TASK_NOTIFICATION,
+  appendLive,
+  toolCallAndItsResult,
+  taskTurnUpToItsStop,
+  taskTurnsWhoseOnlyWordsLandAfterTheirStop,
   useSessionTrackers
 } from '../../helpers/sessionTracker'
 
@@ -34,22 +44,6 @@ useSessionTrackers()
 
 // CC§2 CC§13
 describe('SessionTracker — what each turn said: the owner, another session, and the reply', () => {
-  const at = (s: number): string => new Date(Date.UTC(2026, 9, 3, 4, 29, s)).toISOString()
-  const human = (text: string, s: number): unknown => ({
-    type: 'user',
-    origin: { kind: 'human' },
-    isSidechain: false,
-    timestamp: at(s),
-    message: { role: 'user', content: text }
-  })
-  const said = (block: unknown, s: number, over: object = {}): unknown => ({
-    type: 'assistant',
-    isSidechain: false,
-    timestamp: at(s),
-    message: { role: 'assistant', content: [block] },
-    ...over
-  })
-  const text = (t: string): unknown => ({ type: 'text', text: t })
   const UPDATES = { thinkingDisplay: 'updates' }
   const bash = { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 15' } }
   const toolResult = (s: number): unknown => ({
@@ -724,14 +718,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
   )
 
-  const turnsEnded = (tracker: SessionTracker): { said: string[]; reply: string }[] => {
-    const ended: { said: string[]; reply: string }[] = []
-    tracker.on('turn-ended', (e) =>
-      ended.push({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply })
-    )
-    return ended
-  }
-
   // CC§2
   it('a Stop of a quick turn sent after one the owner stopped with Esc ends that quick turn with its own lines, never the Esc-stopped one, when the next line’s prompt hook comes right after that Stop and the quick turn’s lines land in the same read', async () => {
     const cwd = makeWorkspace({})
@@ -882,15 +868,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       'a slash command’s echo',
       { type: 'user', isSidechain: false, message: { role: 'user', content: '/ask Which size?' } }
     ],
-    [
-      'a task notification',
-      {
-        type: 'user',
-        isSidechain: false,
-        origin: { kind: 'task-notification' },
-        message: { role: 'user', content: '<task-notification><status>completed</status>' }
-      }
-    ]
+    ['a task notification', A_TASK_NOTIFICATION]
   ]
   promptsThatOpenNoLine.forEach(([name, prompt], p) =>
     it(`${name} after a turn whose Stop came while it waited for its last words ends that turn, so the next turn’s reply is a turn of its own`, async () => {
@@ -922,82 +900,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
     ['about a second', ABOUT_A_SECOND_MS]
   ]
-  const lastWordsLateWithinTheTurnTextWait: [string, number][] = [
-    ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
-    ['a third of the wait for a turn’s last words', TURN_TEXT_WAIT_SHORTENED_MS / 3]
-  ]
-
-  const appendLive = (file: string, ...lines: unknown[]): void =>
-    fs.appendFileSync(
-      file,
-      lines
-        .map((l) => JSON.stringify({ ...(l as object), timestamp: new Date().toISOString() }))
-        .join('\n') + '\n'
-    )
-  const toolCallAndItsResult = (id: string): unknown[] => [
-    said({ type: 'tool_use', id, name: 'Bash', input: { command: 'cat build.log' } }, 0),
-    {
-      type: 'user',
-      isSidechain: false,
-      message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result' }] }
-    }
-  ]
-
-  async function taskTurnUpToItsStop(
-    tracker: SessionTracker,
-    tab: string,
-    file: string,
-    id: string
-  ): Promise<void> {
-    tracker.receive(tab, { type: 'prompt' })
-    appendLive(file, promptsThatOpenNoLine[1][1], ...toolCallAndItsResult(id))
-    await waitFor(tracker, (x) => x.tabId === tab && x.status === 'working')
-    tracker.receive(tab, { type: 'stop' })
-    await waitFor(tracker, (x) => x.tabId === tab && x.status !== 'working')
-  }
-
-  async function taskTurnsWhoseOnlyWordsLandAfterTheirStop(
-    tracker: SessionTracker,
-    tab: string,
-    file: string,
-    lateMs: number
-  ): Promise<void> {
-    const ended = turnsEnded(tracker)
-    const taskTurn = async (id: string, words: string): Promise<void> => {
-      await taskTurnUpToItsStop(tracker, tab, file, id)
-      await new Promise((r) => setTimeout(r, lateMs))
-      appendLive(file, said(text(words), 0))
-    }
-
-    await taskTurn('toolu_task1', 'The build passed.')
-    await expect
-      .poll(() => ended, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
-      .toEqual([{ said: [], reply: 'The build passed.' }])
-
-    await taskTurn('toolu_task2', 'The tests passed.')
-    await expect
-      .poll(() => ended, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
-      .toEqual([
-        { said: [], reply: 'The build passed.' },
-        { said: [], reply: 'The tests passed.' }
-      ])
-  }
-
-  // CC§2 CC§8
-  lastWordsLateWithinTheTurnTextWait.forEach(([late, lateMs], n) =>
-    it(`a turn Claude Code opens for a finished background task, whose only words land ${late} after its Stop, ends once with them as its reply, and the next such turn ends with its own`, async () => {
-      const cwd = makeWorkspace({})
-      const tracker = newTracker()
-      const tab = `tabTaskLate${n}`
-      tracker.track(tab, cwd)
-      const sid = `52410000-000${n}-4000-8222-222222222222`
-      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
-      tracker.bindSession(tab, file, sid, cwd)
-      await waitFor(tracker, (x) => x.tabId === tab && x.title === 'earlier question')
-      await taskTurnsWhoseOnlyWordsLandAfterTheirStop(tracker, tab, file, lateMs)
-    })
-  )
-
   const THE_OWNER_TYPES_A_MOMENT_LATER_MS = 300
   const ITS_NEXT_TOOL_CALL_COMES_LATER_MS = 1200
 
