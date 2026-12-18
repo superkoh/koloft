@@ -1909,7 +1909,9 @@ function tellANewDefaultModel(backend: BackendId, lists: readonly ListOfAnAccoun
     if (!after) return
     if (after.cards.length) {
       if (!koloftInboxCards) return
-      for (const card of after.cards) koloftInboxCards.post(card)
+      const movedAt = Date.now()
+      for (const card of after.cards)
+        koloftInboxCards.post({ ...card, key: `${card.key}:${movedAt}` })
     }
     commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
   } catch (error) {

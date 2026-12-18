@@ -32,16 +32,17 @@ const factsOf = (card: InboxCardInput | undefined): string[] =>
 const textOf = (card: InboxCardInput | undefined): string =>
   (card?.blocks ?? []).flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
 
+const cardOn = (cards: InboxCardInput[], account: string): InboxCardInput | undefined =>
+  cards.find((c) => textOf(c).includes(account))
+
 const SOL_PRICED = /gpt-6\.2-sol\b.*\$2\b.*\$0\.10\b.*\$10\b/
 const ASTRA_PRICED = /gpt-6\.3-astra\b.*\$8\b.*\$0\.40\b.*\$40\b/
 
-describe('telling the owner once when a Codex account marks a default model it never marked before', () => {
-  it('an account that marks a new default posts one card: its title names the new model, Before is that account’s last default and Now the new one, each priced in, cached and out per million tokens, the text names the account, and its link opens Settings ▸ Sessions ▸ Default model at the Codex row', () => {
-    const seen = { team: ['gpt-6.1-sol', 'gpt-6.2-sol'] }
+describe('telling the owner when a Codex account’s default model is not the one it showed last', () => {
+  it('an account that shows a new default posts one card: its title names the new model, Before is the model that account showed last and Now the new one, each priced in, cached and out per million tokens, the text names the account, and its link opens Settings ▸ Sessions ▸ Default model at the Codex row; the account then holds only the default it just showed', () => {
+    const seen = { team: ['gpt-6.2-sol'] }
     const after = afterTheAccountsModelListsRead('codex', seen, [marking('team', 'gpt-6.3-astra')])
-    expect(seenAfter(seen, after)).toEqual({
-      team: ['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.3-astra']
-    })
+    expect(seenAfter(seen, after)).toEqual({ team: ['gpt-6.3-astra'] })
     const cards = cardsOf(after)
     expect(cards).toHaveLength(1)
     expect(cards[0].title).toBe("Codex's default model is now gpt-6.3-astra")
@@ -75,13 +76,13 @@ describe('telling the owner once when a Codex account marks a default model it n
     expect(textOf(cards[0])).toContain('team')
     expect(textOf(cards[0])).not.toContain('solo')
     expect(seenAfter(seen, after)).toEqual({
-      team: ['gpt-6.1-sol', 'gpt-6.3-astra'],
+      team: ['gpt-6.3-astra'],
       solo: ['gpt-6.2-sol']
     })
   })
 
-  it('an account that moves to a default only another account had marked still gets its card, since it never marked that default itself', () => {
-    const seen = { team: ['gpt-6.2-sol', 'gpt-6.3-astra'], solo: ['gpt-6.2-sol'] }
+  it('an account that moves to a default another account already shows still gets its card, since it never showed that default itself', () => {
+    const seen = { team: ['gpt-6.3-astra'], solo: ['gpt-6.2-sol'] }
     const after = afterTheAccountsModelListsRead('codex', seen, [
       marking('team', 'gpt-6.3-astra'),
       marking('solo', 'gpt-6.3-astra')
@@ -134,20 +135,25 @@ describe('telling the owner once when a Codex account marks a default model it n
     }
   })
 
-  it('two accounts that both move to the same new default post one card naming both', () => {
-    const seen = { team: ['gpt-6.2-sol'], solo: ['gpt-6.2-sol'] }
+  it('two accounts that move to the same new default in one read post a card each, each naming only its own account and its own Before', () => {
+    const seen = { team: ['gpt-6.2-sol'], solo: ['gpt-6.1-sol'] }
     const after = afterTheAccountsModelListsRead('codex', seen, [
       marking('team', 'gpt-6.3-astra'),
       marking('solo', 'gpt-6.3-astra')
     ])
     const cards = cardsOf(after)
-    expect(cards).toHaveLength(1)
-    expect(cards[0].title).toContain('gpt-6.3-astra')
-    expect(textOf(cards[0])).toContain('team')
-    expect(textOf(cards[0])).toContain('solo')
+    expect(cards).toHaveLength(2)
+    const team = cardOn(cards, 'team')
+    const solo = cardOn(cards, 'solo')
+    expect(team?.title).toContain('gpt-6.3-astra')
+    expect(solo?.title).toContain('gpt-6.3-astra')
+    expect(textOf(team)).not.toContain('solo')
+    expect(textOf(solo)).not.toContain('team')
+    expect(factsOf(team)[0]).toMatch(/gpt-6\.2-sol\b/)
+    expect(factsOf(solo)[0]).toMatch(/gpt-6\.1-sol\b/)
     expect(seenAfter(seen, after)).toEqual({
-      team: ['gpt-6.2-sol', 'gpt-6.3-astra'],
-      solo: ['gpt-6.2-sol', 'gpt-6.3-astra']
+      team: ['gpt-6.3-astra'],
+      solo: ['gpt-6.3-astra']
     })
   })
 
@@ -168,14 +174,28 @@ describe('telling the owner once when a Codex account marks a default model it n
     expect(textOf(nova)).toContain('solo')
   })
 
-  it('an account going back to a default it marked before posts no card', () => {
-    const seen = { team: ['gpt-6.2-sol', 'gpt-6.3-astra'] }
-    const after = afterTheAccountsModelListsRead('codex', seen, [marking('team', 'gpt-6.2-sol')])
-    expect(cardsOf(after)).toEqual([])
-    expect(seenAfter(seen, after)).toEqual(seen)
+  it('an account whose default goes away and then back is told both times, Before being the model it showed last each time', () => {
+    let seen: DefaultsSeenOnEachAccount | undefined = { team: ['gpt-6.2-sol'] }
+
+    const away = afterTheAccountsModelListsRead('codex', seen, [marking('team', 'gpt-6.3-astra')])
+    expect(cardsOf(away)).toHaveLength(1)
+    expect(factsOf(cardsOf(away)[0])).toEqual([
+      expect.stringMatching(/^Before: gpt-6\.2-sol\b/),
+      expect.stringMatching(/^Now: gpt-6\.3-astra\b/)
+    ])
+    seen = seenAfter(seen, away)
+
+    const back = afterTheAccountsModelListsRead('codex', seen, [marking('team', 'gpt-6.2-sol')])
+    expect(cardsOf(back)).toHaveLength(1)
+    expect(cardsOf(back)[0].title).toBe("Codex's default model is now gpt-6.2-sol")
+    expect(factsOf(cardsOf(back)[0])).toEqual([
+      expect.stringMatching(/^Before: gpt-6\.3-astra\b/),
+      expect.stringMatching(/^Now: gpt-6\.2-sol\b/)
+    ])
+    expect(seenAfter(seen, back)).toEqual({ team: ['gpt-6.2-sol'] })
   })
 
-  it('a list that marks no default, or an account whose list could not be read, posts no card and leaves that account unremembered', () => {
+  it('a list that marks no default, or an account whose list could not be read, posts no card and leaves that account as it was', () => {
     const seen = { team: ['gpt-6.2-sol'] }
     const after = afterTheAccountsModelListsRead('codex', seen, [
       { account: 'team', listed: [{ id: 'gpt-6.3-astra', efforts }] },
@@ -201,7 +221,7 @@ describe('telling the owner once when a Codex account marks a default model it n
   })
 })
 
-describe('the default-model card in the Inbox', () => {
+describe('the default-model cards in the Inbox', () => {
   function inboxHost(): InboxHost {
     return {
       now: () => 1_000_000,
@@ -211,7 +231,37 @@ describe('the default-model card in the Inbox', () => {
     }
   }
 
-  it('once dismissed, the card for a model never comes back, not even after a restart when another account moves to that model', () => {
+  const openCards = (inbox: Inbox) => inbox.snapshot().cards.filter((c) => c.state !== 'closed')
+
+  it('a card still open for one account stays as it is when another account moves to the same model in a later read: both are open, each naming its own account', () => {
+    const inbox = new Inbox(inboxHost(), null)
+    const koloft = inbox.register({ id: 'koloft', name: 'Koloft' })
+    const seen = { team: ['gpt-6.2-sol'], solo: ['gpt-6.1-sol'] }
+
+    const first = afterTheAccountsModelListsRead('codex', seen, [
+      marking('team', 'gpt-6.3-astra'),
+      marking('solo', 'gpt-6.1-sol')
+    ])
+    expect(cardsOf(first)).toHaveLength(1)
+    expect(koloft.post(cardsOf(first)[0]).status).toBe('created')
+
+    const later = afterTheAccountsModelListsRead('codex', seenAfter(seen, first), [
+      marking('team', 'gpt-6.3-astra'),
+      marking('solo', 'gpt-6.3-astra')
+    ])
+    expect(cardsOf(later)).toHaveLength(1)
+    expect(koloft.post(cardsOf(later)[0]).status).toBe('created')
+
+    const open = openCards(inbox)
+    expect(open).toHaveLength(2)
+    const texts = open.map((c) => textOf(c))
+    expect(texts.filter((t) => t.includes('team') && !t.includes('solo'))).toHaveLength(1)
+    expect(texts.filter((t) => t.includes('solo') && !t.includes('team'))).toHaveLength(1)
+    const soloCard = open.find((c) => textOf(c).includes('solo'))
+    expect(factsOf(soloCard)[0]).toMatch(/gpt-6\.1-sol\b/)
+  })
+
+  it('a dismissed card for one account does not stop another account’s card for the same model, even after a restart, and the dismissed account is not told again while its default stays', () => {
     const inbox = new Inbox(inboxHost(), null)
     const koloft = inbox.register({ id: 'koloft', name: 'Koloft' })
     const seen = { team: ['gpt-6.2-sol'], solo: ['gpt-6.2-sol'] }
@@ -220,12 +270,11 @@ describe('the default-model card in the Inbox', () => {
       marking('team', 'gpt-6.3-astra'),
       marking('solo', 'gpt-6.2-sol')
     ])
-    expect(cardsOf(first)).toHaveLength(1)
     const posted = koloft.post(cardsOf(first)[0])
     expect(posted.status).toBe('created')
     if (posted.status !== 'created') return
     inbox.dismiss(posted.id)
-    expect(inbox.snapshot().cards.filter((c) => c.state !== 'closed')).toEqual([])
+    expect(openCards(inbox)).toEqual([])
 
     const reopened = new Inbox(inboxHost(), inbox.savedState())
     const koloftAgain = reopened.register({ id: 'koloft', name: 'Koloft' })
@@ -233,16 +282,19 @@ describe('the default-model card in the Inbox', () => {
       marking('team', 'gpt-6.3-astra'),
       marking('solo', 'gpt-6.3-astra')
     ])
-    expect(cardsOf(later)).toHaveLength(1)
-    expect(koloftAgain.post(cardsOf(later)[0]).status).toBe('settled')
-    expect(reopened.snapshot().cards.filter((c) => c.state !== 'closed')).toEqual([])
+    const cards = cardsOf(later)
+    expect(cards).toHaveLength(1)
+    expect(textOf(cards[0])).toContain('solo')
+    expect(textOf(cards[0])).not.toContain('team')
+    expect(koloftAgain.post(cards[0]).status).toBe('created')
+    expect(openCards(reopened)).toHaveLength(1)
   })
 })
 
 describe('an owner upgrading from a Koloft that kept no record of default models', () => {
   const account = (name: string, kind: string) => ({ name, kind, enabled: true, addedAt: 1 })
 
-  it('is told once about gpt-6.3-astra on a Codex account they already had, against gpt-6.2-sol with both prices, and told nothing about one still on gpt-6.1-sol or one added after the upgrade', () => {
+  it('is told once about gpt-6.3-astra on a Codex account they already had, against gpt-6.2-sol with both prices, and told nothing about one still on gpt-6.1-sol or one added after the upgrade; each then holds only the default it showed', () => {
     const upgraded = sanitizeLoadedSettings({
       accounts: [account('team', 'codex-home'), account('solo', 'codex-home')]
     })
@@ -261,14 +313,36 @@ describe('an owner upgrading from a Koloft that kept no record of default models
     expect(textOf(cards[0])).toContain('team')
     expect(textOf(cards[0])).not.toContain('solo')
     expect(textOf(cards[0])).not.toContain('added-later')
+    expect(seenAfter(seen, after)).toEqual({
+      team: ['gpt-6.3-astra'],
+      solo: ['gpt-6.1-sol'],
+      'added-later': ['gpt-6.3-astra']
+    })
   })
 
-  it('is told nothing on a Codex account still on gpt-6.2-sol', () => {
+  it('is told nothing on a Codex account still on gpt-6.2-sol, which then holds only gpt-6.2-sol', () => {
     const upgraded = sanitizeLoadedSettings({ accounts: [account('team', 'codex-home')] })
-    const after = afterTheAccountsModelListsRead('codex', upgraded.defaultModelsSeen.codex, [
+    const seen = upgraded.defaultModelsSeen.codex
+    const after = afterTheAccountsModelListsRead('codex', seen, [marking('team', 'gpt-6.2-sol')])
+    expect(cardsOf(after)).toEqual([])
+    expect(seenAfter(seen, after)).toEqual({ team: ['gpt-6.2-sol'] })
+  })
+
+  it('is told nothing on a Codex account first read on gpt-6.1-sol, and told when it later moves to gpt-6.2-sol, Before being gpt-6.1-sol', () => {
+    const upgraded = sanitizeLoadedSettings({ accounts: [account('team', 'codex-home')] })
+    const seen = upgraded.defaultModelsSeen.codex
+    const first = afterTheAccountsModelListsRead('codex', seen, [marking('team', 'gpt-6.1-sol')])
+    expect(cardsOf(first)).toEqual([])
+
+    const later = afterTheAccountsModelListsRead('codex', seenAfter(seen, first), [
       marking('team', 'gpt-6.2-sol')
     ])
-    expect(cardsOf(after)).toEqual([])
+    const cards = cardsOf(later)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].title).toBe("Codex's default model is now gpt-6.2-sol")
+    const [before, now] = factsOf(cards[0])
+    expect(before).toMatch(/^Before: gpt-6\.1-sol\b/)
+    expect(now).toMatch(SOL_PRICED)
   })
 
   it('with no Codex account at the upgrade, is told nothing about the first Codex account added after it', () => {

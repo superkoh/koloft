@@ -105,9 +105,7 @@ test.describe(() => {
       await expect(card).toContainText(/Before: gpt-6\.2-sol\b.*\$2\b.*\$0\.10\b.*\$10\b/)
       await expect(card).toContainText(/Now: gpt-6\.3-astra\b.*\$8\b.*\$0\.40\b.*\$40\b/)
       await expect(card).toContainText(E2E_CODEX_ACCOUNT)
-      await expect
-        .poll(() => savedSeen(env))
-        .toEqual({ codex: { [E2E_CODEX_ACCOUNT]: [...EARLIER, NOW] } })
+      await expect.poll(() => savedSeen(env)).toEqual({ codex: { [E2E_CODEX_ACCOUNT]: [NOW] } })
 
       await card.locator('.ibx-link', { hasText: 'Pick a default model' }).click()
       await expect(page.locator('.set-grp', { hasText: /^Default model$/ })).toBeVisible()
@@ -134,7 +132,7 @@ test.describe(() => {
       await page.waitForTimeout(KOLOFT_TAKES_A_MODEL_LIST_IN_MS)
       await openInbox(page)
       await expect(defaultModelCard(page)).toHaveCount(0)
-      expect(savedSeen(env)).toEqual({ codex: { [E2E_CODEX_ACCOUNT]: [...EARLIER, NOW] } })
+      expect(savedSeen(env)).toEqual({ codex: { [E2E_CODEX_ACCOUNT]: [NOW] } })
     } finally {
       await quitAndClose(app)
     }
@@ -162,7 +160,7 @@ test.describe(() => {
       await expect
         .poll(() => savedSeen(env))
         .toEqual({
-          codex: { [E2E_CODEX_ACCOUNT]: [...EARLIER, NOW], [ACCOUNT_ADDED_LATER]: [NOW] }
+          codex: { [E2E_CODEX_ACCOUNT]: [NOW], [ACCOUNT_ADDED_LATER]: [NOW] }
         })
     } finally {
       await quitAndClose(app)
