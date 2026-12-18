@@ -63,6 +63,7 @@ import { app } from 'electron'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { rereadSettingsOnNextLoad } from '../../src/main/settings'
 import {
+  connectorSecretRead,
   discordTokenRead,
   gitTokenRead,
   keychainDelete,
@@ -152,7 +153,7 @@ describe('a secret Koloft stores is sealed by Koloft itself, never written throu
       status: 'ok',
       addedAt: 1
     })
-    const moving = moveLegacySecrets([])
+    const moving = moveLegacySecrets([], [])
     const writing = keychainWrite('oauth', 'bravo', 'signed-in-again')
     await Promise.all([moving, writing])
     expect(await writing).toBe(true)
@@ -175,7 +176,7 @@ describe('a secret Koloft stores is sealed by Koloft itself, never written throu
       await sealedWrite(OAUTH, 'bravo', 'written-by-the-other-run')
       store.legacy.delete(`${OAUTH}|bravo`)
     }
-    await moveLegacySecrets([])
+    await moveLegacySecrets([], [])
     store.beforeFind = undefined
     expect(await keychainRead('oauth', 'bravo')).toBe('written-by-the-other-run')
   })
@@ -258,7 +259,7 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
     expect(olderEntry('bravo')).toBe('from-before')
     store.lock.legacyDelete = false
-    await moveLegacySecrets([])
+    await moveLegacySecrets([], [])
     expect(olderEntry('bravo')).toBeUndefined()
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
   })
@@ -288,11 +289,18 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     store.legacy.set(`${OAUTH}|off`, 'tok-off')
     store.legacy.set(`${gitKeychainService('koloft', 'github.com')}|carol`, 'gho-carol')
     store.legacy.set('koloft-discord-bot|bot', 'bot-token')
-    await moveLegacySecrets([{ host: 'github.com', login: 'carol' }])
+    await moveLegacySecrets([{ host: 'github.com', login: 'carol' }], [])
     expect(store.legacy.size).toBe(0)
     expect(await keychainRead('oauth', 'on')).toBe('tok-on')
     expect(await keychainRead('oauth', 'off')).toBe('tok-off')
     expect(await gitTokenRead('github.com', 'carol')).toBe('gho-carol')
     expect(await discordTokenRead()).toBe('bot-token')
+  })
+
+  it('at start, a connector account key an older Koloft left moves, read or not: its old item is removed and the key reads the same afterwards', async () => {
+    store.legacy.set('koloft-connector-gmail|acct-1', '{"refresh":"r-1"}')
+    await moveLegacySecrets([], [{ connectorId: 'Gmail', id: 'acct-1' }])
+    expect(store.legacy.size).toBe(0)
+    expect(await connectorSecretRead('Gmail', 'acct-1')).toBe('{"refresh":"r-1"}')
   })
 })
