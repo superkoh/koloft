@@ -1903,19 +1903,18 @@ const modelsOfTheAccounts = accountModels({
 let koloftInboxCards: InboxSourceHandle | null = null
 
 function tellANewDefaultModel(backend: BackendId, lists: readonly ListOfAnAccount[]): void {
-  try {
-    const seen = loadSettings().defaultModelsSeen
-    const after = afterTheAccountsModelListsRead(backend, seen[backend], lists)
-    if (!after) return
-    if (after.cards.length) {
-      if (!koloftInboxCards) return
-      const movedAt = Date.now()
-      for (const card of after.cards)
-        koloftInboxCards.post({ ...card, key: `${card.key}:${movedAt}` })
+  const seen = loadSettings().defaultModelsSeen
+  const after = afterTheAccountsModelListsRead(backend, seen[backend], lists)
+  const inbox = koloftInboxCards
+  if (!after || (after.cards.length && !inbox)) return
+  commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
+  const movedAt = Date.now()
+  for (const card of after.cards) {
+    try {
+      inbox?.post({ ...card, key: `${card.key}:${movedAt}` })
+    } catch (error) {
+      console.error('[koloft] could not tell a new default model:', error)
     }
-    commitSettings({ defaultModelsSeen: { ...seen, [backend]: after.seen } })
-  } catch (error) {
-    console.error('[koloft] could not tell a new default model:', error)
   }
 }
 
