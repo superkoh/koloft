@@ -212,28 +212,59 @@ describe('U-OB-03: sanitizeLoadedSettings and the onboarding keys', () => {
 })
 
 describe('sanitizeLoadedSettings and the default models Koloft has seen', () => {
-  it('an upgrade counts the defaults an agent had before as seen only for an agent it has an account of, so its current one is told once and an agent never used is told nothing', () => {
-    const account = (name: string, kind: string) => ({ name, kind, enabled: true, addedAt: 1 })
+  const account = (name: string, kind: string) => ({ name, kind, enabled: true, addedAt: 1 })
+  const EARLIER = ['gpt-6.1-sol', 'gpt-6.2-sol']
+  const savedAndLoaded = (settings: Settings, more: Partial<Settings> = {}): Settings =>
+    sanitizeLoadedSettings(JSON.parse(JSON.stringify({ ...settings, ...more })))
+
+  it('an upgrade counts gpt-6.1-sol and gpt-6.2-sol as seen on every Codex account it already has, each on its own, and seeds nothing for an agent it has no account of', () => {
     expect(
-      sanitizeLoadedSettings({ accounts: [account('work', 'codex-home'), account('me', 'oauth')] })
-        .defaultModelsSeen
-    ).toEqual({ codex: ['gpt-6.1-sol', 'gpt-6.2-sol'] })
+      sanitizeLoadedSettings({
+        accounts: [
+          account('work', 'codex-home'),
+          account('home', 'codex-home'),
+          account('me', 'oauth')
+        ]
+      }).defaultModelsSeen
+    ).toEqual({ codex: { work: EARLIER, home: EARLIER } })
     expect(
       sanitizeLoadedSettings({ accounts: [account('me', 'oauth')] }).defaultModelsSeen
     ).toEqual({})
   })
 
-  it('a first run has seen none, and a saved list is kept with what is not a list of names dropped', () => {
+  it('an account added after the upgrade is not counted as having seen the earlier defaults once the upgraded settings were saved, nor is the first one added after an upgrade with no Codex account', () => {
+    const upgraded = sanitizeLoadedSettings({ accounts: [account('work', 'codex-home')] })
+    const withOneMore = savedAndLoaded(upgraded, {
+      accounts: [...upgraded.accounts, account('later', 'codex-home')] as Settings['accounts']
+    })
+    expect(withOneMore.defaultModelsSeen).toEqual({ codex: { work: EARLIER } })
+
+    const withoutCodex = sanitizeLoadedSettings({ accounts: [account('me', 'oauth')] })
+    const firstCodex = savedAndLoaded(withoutCodex, {
+      accounts: [...withoutCodex.accounts, account('later', 'codex-home')] as Settings['accounts']
+    })
+    expect(firstCodex.defaultModelsSeen).toEqual({})
+  })
+
+  it('a first run has seen none, and a saved record is kept account by account with what is not a list of names dropped', () => {
     expect(sanitizeLoadedSettings({}).defaultModelsSeen).toEqual({})
+    expect(DEFAULT_SETTINGS.defaultModelsSeen).toEqual({})
     expect(
       sanitizeLoadedSettings({
-        defaultModelsSeen: { codex: ['gpt-6.3-astra', 7], nobody: ['x'], agy: 'gemini' }
+        accounts: [account('work', 'codex-home'), account('home', 'codex-home')],
+        defaultModelsSeen: {
+          codex: { work: ['gpt-6.3-astra', 7], home: 'gpt-6.2-sol' },
+          nobody: { work: ['x'] },
+          agy: 'gemini'
+        }
       }).defaultModelsSeen
-    ).toEqual({ codex: ['gpt-6.3-astra'] })
+    ).toEqual({ codex: { work: ['gpt-6.3-astra'] } })
   })
 
   it('only the main process writes it, and About ▸ Reset leaves it alone', () => {
-    expect(sanitizeSettingsPatch({ defaultModelsSeen: { codex: [] } })).toEqual({})
+    expect(
+      sanitizeSettingsPatch({ defaultModelsSeen: { codex: { work: ['gpt-6.3-astra'] } } })
+    ).toEqual({})
     expect(buildResetPatch()).not.toHaveProperty('defaultModelsSeen')
   })
 })
