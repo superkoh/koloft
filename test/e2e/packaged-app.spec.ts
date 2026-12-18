@@ -13,6 +13,7 @@ import {
 import { portFreeOnTheMac, startEchoServer } from './helpers/fixtureServer'
 
 const REPO_ROOT = path.join(__dirname, '..', '..')
+const ELECTRON_BUILDER_CLI = path.join(REPO_ROOT, 'node_modules', 'electron-builder', 'cli.js')
 const PACKAGED_BUILD_APIKEY_SVC = 'koloft-anthropic-api'
 const PACKING_TAKES_UP_TO_MS = 10 * 60_000
 const BOOTS_WITHIN_MS = 30_000
@@ -34,9 +35,9 @@ let koloftApp: string
 function packTheApp(): string {
   packedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-packaged-'))
   execFileSync(
-    'npx',
+    process.execPath,
     [
-      'electron-builder',
+      ELECTRON_BUILDER_CLI,
       '--mac',
       '--arm64',
       '--dir',
