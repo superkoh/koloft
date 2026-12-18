@@ -436,16 +436,15 @@ export function lastTurnsOfLines(
     const obj = parseRecord(line)
     if (obj && aTaskNotificationOpensATurn(obj)) {
       endTheTurnItsRecordsEnded(log, ended)
-      const before = log.open()
       log.promptWithNoLine(recordTime(obj))
-      if (log.open() !== before) started++
     }
     for (const piece of claudeTurnPieces(obj)) {
       if (piece === 'tool') continue
       endTheTurnItsRecordsEnded(log, ended)
       const before = log.open()
+      const itSaidNothingYet = !!before && saidNothing(before)
       log.add(piece.line, piece.midTurn)
-      if (log.open() !== before) started++
+      if (log.open() !== before || itSaidNothingYet) started++
     }
     // CC§34
     if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {

@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
+import { MAX_READ_TURNS } from '@shared/turns'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -20,6 +21,7 @@ import {
   home,
   projectsRoot,
   TURN_TEXT_WAIT_SHORTENED_MS,
+  HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS,
   newTracker,
   runtimeOf,
   makeWorkspace,
@@ -210,8 +212,11 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     const tracker = newTracker()
     tracker.track(`tab-${sid}`, cwd)
     tracker.bindSession(`tab-${sid}`, file, sid, cwd)
-    await expect.poll(() => tracker.turnsOf(sid, 20)?.length).toBeGreaterThan(0)
-    return { readBack, caughtUp: shape(tracker.turnsOf(sid, 20)!) }
+    const caughtUp = (): unknown => shape(tracker.turnsOf(sid, 20) ?? [])
+    await expect
+      .poll(caughtUp, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS })
+      .toEqual(readBack)
+    return { readBack, caughtUp: caughtUp() }
   }
 
   // CC§2
@@ -275,6 +280,35 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ]
     expect(readBack).toEqual(turns)
     expect(caughtUp).toEqual(turns)
+  })
+
+  const MORE_TASK_WAKEUPS_THAN_TURNS_KEPT = MAX_READ_TURNS + 5
+
+  // CC§2 CC§8
+  it('a session woken by more background-task notices in a row than the turns kept, each answered only with tool calls, still reads back and catches up the owner’s earlier turns', async () => {
+    const ownerTurns: [string[], string][] = [
+      [['build the app'], 'Building it.'],
+      [['run the tests'], 'Tests are running in the background.']
+    ]
+    const silentTaskTurns = Array.from({ length: MORE_TASK_WAKEUPS_THAN_TURNS_KEPT }, (_, i) => [
+      taskNotice,
+      reply({ type: 'tool_use', id: `toolu_wake${i}`, name: 'Bash', input: { command: 'true' } }),
+      user([{ type: 'tool_result', tool_use_id: `toolu_wake${i}`, content: '' }]),
+      turnEnd(40)
+    ]).flat()
+    const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
+      '6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c',
+      [
+        ...ownerTurns.flatMap(([[said], words]) => [
+          user(said, { origin: { kind: 'human' } }),
+          reply(text(words)),
+          turnEnd(900)
+        ]),
+        ...silentTaskTurns
+      ]
+    )
+    expect(readBack).toEqual(ownerTurns)
+    expect(caughtUp).toEqual(ownerTurns)
   })
 
   // CC§2

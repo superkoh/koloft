@@ -126,6 +126,8 @@ export class TurnLog {
 
   private start(): Turn {
     const turn: Turn = { said: [], reply: '', at: 0 }
+    const latest = this.turns[this.turns.length - 1]
+    if (latest && saidNothing(latest)) this.turns.pop()
     this.turns.push(turn)
     if (this.turns.length > MAX_READ_TURNS) this.turns.shift()
     return turn
