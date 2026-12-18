@@ -1,4 +1,6 @@
+import os from 'os'
 import { stripTerminalCodes } from '@core/terminalCodes'
+import { INSTALL_ENDED_SEEN } from './toolInstall'
 
 const OUTPUT_START = ']7600;koloft-sign-in'
 const OUTPUT_START_SEEN = `\x1b${OUTPUT_START}\x07`
@@ -6,6 +8,12 @@ export const MARK_OUTPUT_START = `printf '\\033${OUTPUT_START}\\007'`
 const OUTPUT_END = ']7600;koloft-sign-in-end'
 const OUTPUT_END_SEEN = `\x1b${OUTPUT_END}\x07`
 export const MARK_OUTPUT_END = `printf '\\033${OUTPUT_END}\\007'`
+const LAUNCHED = ']7600;koloft-sign-in-launched'
+const LAUNCHED_SEEN = `\x1b${LAUNCHED}\x07`
+export const MARK_LAUNCHED = `printf '\\033${LAUNCHED}\\007'`
+// PLATFORM§2
+const LINE_EDITOR_STARTS_READING = ['\x1b[?2004h', '\x1b[?1034h']
+const LONGEST_MARK = Math.max(LAUNCHED_SEEN.length, INSTALL_ENDED_SEEN.length)
 const OSC_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
 const CONTROL_BUT_TAB = /[\x00-\x08\x0b-\x1f\x7f]/g
 const KEPT_OUTPUT_MAX = 8192
@@ -19,21 +27,6 @@ export function afterOutputStart(seen: string): string | null {
 export function beforeOutputEnd(printed: string): string | null {
   const at = printed.indexOf(OUTPUT_END_SEEN)
   return at < 0 ? null : printed.slice(0, at)
-}
-
-// PLATFORM§2
-const LINE_EDITOR_STARTS_READING = /\x1b\[\?(?:2004|1034)h/
-const DRAWN_BY_A_LINE_EDITOR = /[\x00-\x08\x0b-\x1f\x7f]/
-
-export function plainLinesBeforeThePrompt(printed: string, typed: readonly string[]): string {
-  const reads = printed.search(LINE_EDITOR_STARTS_READING)
-  return (reads < 0 ? printed : printed.slice(0, reads))
-    .split('\n')
-    .slice(0, -1)
-    .map((line) => line.replace(/\r$/, ''))
-    .filter((line) => line.trim() && !DRAWN_BY_A_LINE_EDITOR.test(line) && !typed.includes(line))
-    .slice(-TAIL_LINES)
-    .join('\n')
 }
 
 export function outputStartCarry(seen: string): string {
@@ -64,12 +57,110 @@ export class SignInOutput {
   }
 }
 
-export function plainTerminalTail(printed: string): string {
+function screenLines(printed: string): string[] {
   return stripTerminalCodes(printed.replace(OSC_SEQUENCE, ''))
     .replace(/\r+\n/g, '\n')
     .split('\n')
     .map((line) => line.slice(line.lastIndexOf('\r') + 1).replace(CONTROL_BUT_TAB, ''))
+}
+
+export function plainTerminalTail(printed: string): string {
+  return screenLines(printed)
     .filter((line) => line.trim())
     .slice(-TAIL_LINES)
     .join('\n')
+}
+
+class KeptOutput {
+  text = ''
+  private cut = false
+
+  add(data: string): number {
+    const searchFrom = Math.max(0, this.text.length - LONGEST_MARK)
+    this.text += data
+    return searchFrom
+  }
+
+  endAt(at: number): string {
+    const rest = this.text.slice(at)
+    this.text = this.text.slice(0, at)
+    return rest
+  }
+
+  keepTail(): void {
+    if (this.text.length <= KEPT_OUTPUT_MAX) return
+    this.text = this.text.slice(-KEPT_OUTPUT_MAX)
+    this.cut = true
+  }
+
+  wholeLines(): string[] {
+    const lines = screenLines(this.text)
+    return this.cut ? lines.slice(1) : lines
+  }
+}
+
+function namesTheUserOrThisMac(): RegExp {
+  const host = os.hostname()
+  const names = [os.userInfo().username, host, host.split('.')[0]]
+    .filter(Boolean)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return new RegExp(`(?:^|[^\\w-])(?:${names.join('|')})(?![\\w-])`, 'i')
+}
+
+function safeToShow(lines: string[]): string {
+  const home = os.homedir()
+  const names = namesTheUserOrThisMac()
+  return lines
+    .map((line) => line.split(home).join('~'))
+    .filter((line) => line.trim() && !names.test(line))
+    .slice(-TAIL_LINES)
+    .join('\n')
+}
+
+export class ShellBeforeSignIn {
+  private readonly shell = new KeptOutput()
+  private reachedItsPrompt = false
+  private install: KeptOutput | null = null
+  private installEnded = false
+
+  constructor(private readonly typed: readonly string[]) {}
+
+  get launched(): boolean {
+    return this.install !== null
+  }
+
+  feed(data: string): void {
+    if (this.install) {
+      if (this.installEnded) return
+      const from = this.install.add(data)
+      const at = this.install.text.indexOf(INSTALL_ENDED_SEEN, from)
+      if (at >= 0) {
+        this.install.endAt(at)
+        this.installEnded = true
+      } else this.install.keepTail()
+      return
+    }
+    const from = this.shell.add(data)
+    const at = this.shell.text.indexOf(LAUNCHED_SEEN, from)
+    const before = at < 0 ? this.shell.text : this.shell.text.slice(0, at)
+    if (LINE_EDITOR_STARTS_READING.some((signal) => before.includes(signal, from)))
+      this.reachedItsPrompt = true
+    if (at < 0) return this.shell.keepTail()
+    const rest = this.shell.endAt(at).slice(LAUNCHED_SEEN.length)
+    this.install = new KeptOutput()
+    this.feed(rest)
+  }
+
+  tail(): string {
+    if (this.install) return safeToShow(this.install.wholeLines())
+    if (this.reachedItsPrompt) return ''
+    const lines = this.shell.wholeLines()
+    lines.pop()
+    return safeToShow(
+      lines.filter(
+        (line) =>
+          !this.typed.some((typed) => line.includes(typed) || typed.includes(line.trim()))
+      )
+    )
+  }
 }
