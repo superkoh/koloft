@@ -3,8 +3,8 @@
 **Constraint**: an item `security add-generic-password` writes trusts `/usr/bin/security`,
 so any program the same user runs reads it with one `security find-generic-password -w`
 and no prompt (PLATFORM§3, PLATFORM§90). Every sign-in Koloft keeps (Claude accounts, an
-Antigravity key, git tokens, connector keys, the Discord bot token) sat in such items, and the bash shim
-read them that same way. Each build (installed, dev, beta) also needs its own store, so a
+Antigravity key, git tokens, connector keys, the Discord bot token) sat in such items,
+and the bash shim read them that same way. Each build (installed, dev, beta) also needs its own store, so a
 test build never overwrites what the shipped app uses. Upgrading must sign nobody out.
 **Decision**: Koloft's main process seals each secret with Electron `safeStorage`, whose
 key is one login-Keychain item that trusts Koloft's own signature, and keeps the sealed
