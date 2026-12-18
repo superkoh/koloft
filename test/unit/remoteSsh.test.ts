@@ -8,6 +8,7 @@ import { once } from 'events'
 import { PassThrough } from 'stream'
 import {
   answerStreamOf,
+  backgroundOptions,
   defaultControlDir,
   ensureControlDir,
   listenOverSsh,
@@ -152,7 +153,9 @@ describe('when the shared connection to a machine has no room for another comman
     const opts = { controlDir: tmp }
     const refusal =
       'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
-    beforeEach(() =>
+    const breakNow = path.join(tmp, 'stream-break-now')
+    beforeEach(() => {
+      fs.rmSync(breakNow, { force: true })
       sshThat(
         [
           'case "$*" in',
@@ -164,11 +167,16 @@ describe('when the shared connection to a machine has no room for another comman
           "trap 'exit 255' TERM",
           'echo koloft-answer-starts-here',
           'echo listening',
-          'case "$*" in *drops*) exit 255;; esac',
+          'case "$*" in',
+          '  *drops*) exit 255;;',
+          `  *breaks-later*) while [ ! -f ${JSON.stringify(breakNow)} ]; do /bin/sleep 0.05; done; exit 255;;`,
+          'esac',
           'while :; do /bin/sleep 0.05; done'
         ].join('\n')
       )
-    )
+    })
+    const nextBackgroundCommandUses = (host: string): string =>
+      /ControlPath=\S+\/(%C\S*)/.exec(backgroundOptions(host, tmp).join(' '))?.[1] ?? ''
     const listen = async (
       host: string,
       cmd: string
@@ -209,6 +217,18 @@ describe('when the shared connection to a machine has no room for another comman
       await stream.ended
       await runSsh(host, 'true', opts)
       expect(socketsUsed()).toEqual(['%C', '%C-spill'])
+    })
+
+    // PLATFORM§33
+    it('one refused by a full shared connection that then goes on over a connection of its own moves the machine at once, while it still runs, and its own later break does not move the machine back', async () => {
+      const host = 'stream-turned-away-runs-on-box'
+      const stream = await listen(host, 'refused-listen-breaks-later')
+      await vi.waitFor(() => expect(nextBackgroundCommandUses(host)).toBe('%C-spill'))
+      await runSsh(host, 'true', opts)
+      fs.writeFileSync(breakNow, '')
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill'])
     })
   })
 

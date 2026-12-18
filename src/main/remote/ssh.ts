@@ -279,6 +279,7 @@ export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): voi
   let stderr = ''
   child.stderr?.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
+    if (refusedByAFullMaster({ stderr })) noteMasterRoom(host, movesAtStart, { code: null, stderr })
   })
   child.on('close', (code) =>
     noteMasterRoom(host, movesAtStart, { code, stderr }, endedByKoloft.has(child))
