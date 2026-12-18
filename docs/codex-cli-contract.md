@@ -3300,6 +3300,19 @@ probed: a real `consume` — every try spends one of the owner's resets, so Kolo
 it only on a walled account and only the fake codex has run it; whether
 `nothingToReset` leaves the credit unspent is inferred from its description.
 
+**`rateLimitReachedType` is not only a time window, and a window's `resetsAt` may be
+null.** 2026-12-18, `codex app-server generate-json-schema` of 0.177.3 and of 0.179.0
+(`npm pack @openai/codex@0.179.0-darwin-arm64`), `RateLimitSnapshot` in
+`codex_app_server_protocol.v2.schemas.json`, the same on both: `rateLimitReachedType` is
+null or one of `rate_limit_reached`, `workspace_owner_credits_depleted`,
+`workspace_member_credits_depleted`, `workspace_owner_usage_limit_reached`,
+`workspace_member_usage_limit_reached`; a `RateLimitWindow` requires only `usedPercent`,
+and its `resetsAt` and `windowDurationMins` are nullable. The snapshot also has
+`spendControlReached` (nullable boolean) and `individualLimit`. Read from the schema; no
+account was seen at any of these limits. So an account can be refused with no window at
+100% and no time it comes back; Koloft stores a null `resetsAt` as 0 and sets `reached`
+for any of the five values (issue #2758).
+
 **A `codex login` stopped part way leaves the home signed out.** Checked 2026-10-28 with
 Codex CLI 0.165.0 (Linux, `node:22-bookworm` Docker image, no account): `codex login` and
 `codex login --device-auth`, each in an empty `CODEX_HOME` under `script`, were sent SIGHUP
