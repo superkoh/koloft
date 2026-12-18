@@ -22,6 +22,9 @@ const A_REFUSED_START_ENDS_WITHIN_MS = 15_000
 const QUITS_WITHIN_MS = 10_000
 const AN_EVERY_MINUTE_JOB_FIRES_WITHIN_MS = 75_000
 const A_CLICK_LANDS_WITHIN_MS = 60_000
+const A_SESSION_DRAWS_AND_CLICKS_WITHIN_MS =
+  BOOTS_WITHIN_MS + AN_EVERY_MINUTE_JOB_FIRES_WITHIN_MS + A_CLICK_LANDS_WITHIN_MS
+const SETTING_UP_A_CASE_TAKES_UP_TO_MS = 15_000
 const POLL_MS = 200
 const SWITCHES_THAT_WOULD_RUN_ANOTHER_PROGRAM = [
   'gpu-launcher',
@@ -309,7 +312,9 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
 test('the packaged Koloft.app starts a session that draws its status line and clicks a Workbench page with playwright-cli on the Node it ships', async ({
   env
 }) => {
-  test.setTimeout(BOOTS_WITHIN_MS + AN_EVERY_MINUTE_JOB_FIRES_WITHIN_MS + A_CLICK_LANDS_WITHIN_MS)
+  test.setTimeout(
+    SETTING_UP_A_CASE_TAKES_UP_TO_MS + A_SESSION_DRAWS_AND_CLICKS_WITHIN_MS + QUITS_WITHIN_MS
+  )
   const server = await startEchoServer()
   const url = server.page(
     '/smoke',
@@ -336,9 +341,9 @@ test('the packaged Koloft.app starts a session that draws its status line and cl
     expect(
       await until(
         () => fs.existsSync(statusLine) && server.count('/clicked') > 0,
-        BOOTS_WITHIN_MS + AN_EVERY_MINUTE_JOB_FIRES_WITHIN_MS + A_CLICK_LANDS_WITHIN_MS
+        A_SESSION_DRAWS_AND_CLICKS_WITHIN_MS
       ),
-      `${run.output()}\n${fs.readFileSync(path.join(env.home, 'click.log'), { encoding: 'utf8', flag: 'a+' })}`
+      `status line drawn: ${fs.existsSync(statusLine)}, page clicked: ${server.count('/clicked') > 0}\n${run.output()}\n${fs.readFileSync(path.join(env.home, 'click.log'), { encoding: 'utf8', flag: 'a+' })}`
     ).toBe(true)
     expect(fs.readFileSync(statusLine, 'utf8').trim()).not.toBe('')
   } finally {
