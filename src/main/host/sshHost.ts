@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -55,6 +56,7 @@ import {
   backgroundOptions,
   ensureControlDir,
   machineOutOfReach,
+  noteMasterRoomWhenItEnds,
   problemOf,
   sshLinkBroke,
   sshOptions,
@@ -1049,6 +1051,10 @@ exit ${CALLER_GONE_EXIT}`,
     const { controlDir } = this.deps.tabs
     ensureControlDir(controlDir)
     return background ? backgroundOptions(this.machine, controlDir) : sshOptions(controlDir, false)
+  }
+
+  noteRoomWhenItEnds(backgroundSsh: ChildProcess): void {
+    noteMasterRoomWhenItEnds(this.machine, backgroundSsh)
   }
 
   packageName(): string {
