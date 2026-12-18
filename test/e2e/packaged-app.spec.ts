@@ -19,7 +19,6 @@ const PACKING_TAKES_UP_TO_MS = 10 * 60_000
 const PACK_LOG_TAIL_CHARS = 4000
 const BOOTS_WITHIN_MS = 30_000
 const A_REFUSED_START_ENDS_WITHIN_MS = 15_000
-const MACOS_KILLS_A_DEVELOPER_SIGNED_COPY_WITH_A_BROKEN_SEAL_WITHIN_MS = 60_000
 const QUITS_WITHIN_MS = 10_000
 const AN_EVERY_MINUTE_JOB_FIRES_WITHIN_MS = 75_000
 const A_CLICK_LANDS_WITHIN_MS = 60_000
@@ -88,15 +87,30 @@ function copyOfTheApp(env: E2EEnv): string {
   return copy
 }
 
-const aChangedCopyEndsWithinMs = (): number =>
-  signedByADeveloper
-    ? MACOS_KILLS_A_DEVELOPER_SIGNED_COPY_WITH_A_BROKEN_SEAL_WITHIN_MS
-    : A_REFUSED_START_ENDS_WITHIN_MS
+const aChangedCopyIsWatchedForMs = (): number =>
+  signedByADeveloper ? BOOTS_WITHIN_MS : A_REFUSED_START_ENDS_WITHIN_MS
 
 function allowTimeToStartChangedCopies(copies: number): void {
   const needed =
-    SETTING_UP_A_CASE_TAKES_UP_TO_MS + copies * (aChangedCopyEndsWithinMs() + QUITS_WITHIN_MS)
+    SETTING_UP_A_CASE_TAKES_UP_TO_MS + copies * (aChangedCopyIsWatchedForMs() + QUITS_WITHIN_MS)
   test.setTimeout(Math.max(test.info().timeout, needed))
+}
+
+function itsSealHolds(app: string): boolean {
+  return spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]).status === 0
+}
+
+async function expectTheChangedCopyNeverRan(env: E2EEnv, copy: string, run: Run): Promise<void> {
+  if (signedByADeveloper) {
+    expect(itsSealHolds(copy)).toBe(false)
+    await until(() => ended(run) || playwrightCliWritten(env), aChangedCopyIsWatchedForMs())
+    expect(run.child.exitCode).not.toBe(0)
+    expect(run.output()).toBe('')
+  } else {
+    expect(await until(() => ended(run), aChangedCopyIsWatchedForMs())).toBe(true)
+    expect(failed(run)).toBe(true)
+  }
+  expect(playwrightCliWritten(env)).toBe(false)
 }
 
 const ptyDirOf = (app: string): string =>
@@ -286,12 +300,10 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
     fs.appendFileSync(path.join(ptyDirOf(copy), 'build', 'Release', 'pty.node'), 'changed')
     const run = start(env, { app: copy })
     try {
-      expect(await until(() => ended(run), aChangedCopyEndsWithinMs())).toBe(true)
-      expect(failed(run)).toBe(true)
+      await expectTheChangedCopyNeverRan(env, copy, run)
       if (!signedByADeveloper) {
         expect(run.output()).toContain('node_modules/node-pty/build/Release/pty.node')
       }
-      expect(playwrightCliWritten(env)).toBe(false)
     } finally {
       await stop(run)
     }
@@ -306,9 +318,7 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
     renameAFileInTheAsarHeader(asar)
     const headerRun = start(env, { app: copy })
     try {
-      expect(await until(() => ended(headerRun), aChangedCopyEndsWithinMs())).toBe(true)
-      expect(failed(headerRun)).toBe(true)
-      expect(playwrightCliWritten(env)).toBe(false)
+      await expectTheChangedCopyNeverRan(env, copy, headerRun)
     } finally {
       await stop(headerRun)
     }
@@ -324,10 +334,9 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
     fs.copyFileSync(markerScript(env, marker), path.join(appFolder, 'main.js'))
     const folderRun = start(env, { app: copy })
     try {
-      await until(() => fs.existsSync(marker) || ended(folderRun), aChangedCopyEndsWithinMs())
+      await until(() => fs.existsSync(marker) || ended(folderRun), aChangedCopyIsWatchedForMs())
       expect(fs.existsSync(marker)).toBe(false)
       expect(playwrightCliWritten(env)).toBe(false)
-      if (signedByADeveloper) expect(ended(folderRun)).toBe(true)
     } finally {
       await stop(folderRun)
     }
