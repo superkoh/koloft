@@ -834,8 +834,7 @@ export class GitAccountService {
       if (forgot.ok) await this.dropOnMachine(machine, a)
       return forgot
     }
-    if (a.gcmNamespace) await this.gcm.erase(a)
-    else if (!(await gitTokenDelete(a.host, a.login)))
+    if (!(await (a.gcmNamespace ? this.gcm.erase(a) : gitTokenDelete(a.host, a.login))))
       return { ok: false, problem: 'the Keychain did not delete its token' }
     for (const f of [this.keyPath(a.id), `${this.keyPath(a.id)}.pub`]) fs.rmSync(f, { force: true })
     this.publicKeys.delete(a.id)
