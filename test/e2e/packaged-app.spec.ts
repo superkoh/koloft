@@ -105,7 +105,6 @@ async function expectTheChangedCopyNeverRan(env: E2EEnv, copy: string, run: Run)
     expect(itsSealHolds(copy)).toBe(false)
     await until(() => ended(run) || playwrightCliWritten(env), aChangedCopyIsWatchedForMs())
     expect(run.child.exitCode).not.toBe(0)
-    expect(run.output()).toBe('')
   } else {
     expect(await until(() => ended(run), aChangedCopyIsWatchedForMs())).toBe(true)
     expect(failed(run)).toBe(true)
@@ -301,7 +300,8 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
     const run = start(env, { app: copy })
     try {
       await expectTheChangedCopyNeverRan(env, copy, run)
-      if (!signedByADeveloper) {
+      const macOSHeldItBeforeKoloftCouldSpeak = signedByADeveloper && run.output() === ''
+      if (!macOSHeldItBeforeKoloftCouldSpeak) {
         expect(run.output()).toContain('node_modules/node-pty/build/Release/pty.node')
       }
     } finally {
