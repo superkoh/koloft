@@ -722,55 +722,65 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     ])
   })
 
-  it('a run that never started whose trust check fails, as on a remote Antigravity machine whose link broke, gets the plain "did not start" line, toast and card, and later refusals still fold into one line', async () => {
-    const h = makeHarness(
-      [makeJob({ ...HOURLY, backend: 'agy', workspacePath: 'ssh://devbox/home/me/app' })],
-      {
-        bootTime: at(10, 30),
-        bindDeadlineMs: 5 * SEC,
-        trusted: () => Promise.reject(new Error('ssh: connection to devbox closed'))
+  it.each<{ how: string; trusted: RunnerDeps['trusted'] }>([
+    {
+      how: 'rejects, as on a remote Antigravity machine whose link broke',
+      trusted: () => Promise.reject(new Error('ssh: connection to devbox closed'))
+    },
+    {
+      how: 'throws at once, as when the agent is no longer there to ask',
+      trusted: () => {
+        throw new Error('the agent is no longer available')
       }
-    )
-    h.runner.start()
-    await h.tick(at(11, 0, 20))
-    expect(h.launch).toHaveBeenCalledTimes(1)
-    await h.fireTimers(at(11, 0, 25))
-    await flush()
+    }
+  ])(
+    'a run that never started whose trust check $how gets the plain "did not start" line, toast and card, and later refusals still fold into one line',
+    async ({ trusted }) => {
+      const h = makeHarness(
+        [makeJob({ ...HOURLY, backend: 'agy', workspacePath: 'ssh://devbox/home/me/app' })],
+        { bootTime: at(10, 30), bindDeadlineMs: 5 * SEC, trusted }
+      )
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      expect(h.launch).toHaveBeenCalledTimes(1)
+      await h.fireTimers(at(11, 0, 25))
+      await flush()
 
-    expect(h.runner.state().live).toEqual([])
-    expect(h.jobs[0].history).toEqual([
-      expect.objectContaining({
-        dueAt: at(11, 0),
+      expect(h.runner.state().live).toEqual([])
+      expect(h.jobs[0].history).toEqual([
+        expect.objectContaining({
+          dueAt: at(11, 0),
+          state: 'failed',
+          note: 'Antigravity did not start'
+        })
+      ])
+      expect(couldNotStart(h.toasts)).toEqual([
+        '⏰ Nightly report could not start: Antigravity did not start'
+      ])
+      const open = (): ReturnType<Inbox['all']> =>
+        h.inbox.all().filter((c) => c.state === 'needs-you')
+      expect(open()).toHaveLength(1)
+      expect(open()[0].key).toBe(`failed:j1:${at(11, 0)}`)
+      expect(open()[0].blocks).toEqual([{ type: 'text', text: 'Antigravity did not start' }])
+
+      h.flags.account = false
+      await h.tick(at(12, 0, 20))
+      await h.tick(at(13, 0, 20))
+      expect(h.launch).toHaveBeenCalledTimes(1)
+      expect(h.jobs[0].history[0]).toEqual({
+        dueAt: at(12, 0),
         state: 'failed',
-        note: 'Antigravity did not start'
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: at(13, 0)
       })
-    ])
-    expect(couldNotStart(h.toasts)).toEqual([
-      '⏰ Nightly report could not start: Antigravity did not start'
-    ])
-    const open = (): ReturnType<Inbox['all']> =>
-      h.inbox.all().filter((c) => c.state === 'needs-you')
-    expect(open()).toHaveLength(1)
-    expect(open()[0].key).toBe(`failed:j1:${at(11, 0)}`)
-    expect(open()[0].blocks).toEqual([{ type: 'text', text: 'Antigravity did not start' }])
-
-    h.flags.account = false
-    await h.tick(at(12, 0, 20))
-    await h.tick(at(13, 0, 20))
-    expect(h.launch).toHaveBeenCalledTimes(1)
-    expect(h.jobs[0].history[0]).toEqual({
-      dueAt: at(12, 0),
-      state: 'failed',
-      note: ACCOUNT_CHECK_REASON,
-      count: 2,
-      until: at(13, 0)
-    })
-    expect(h.jobs[0].history).toHaveLength(2)
-    expect(couldNotStart(h.toasts)).toEqual([
-      '⏰ Nightly report could not start: Antigravity did not start',
-      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`
-    ])
-  })
+      expect(h.jobs[0].history).toHaveLength(2)
+      expect(couldNotStart(h.toasts)).toEqual([
+        '⏰ Nightly report could not start: Antigravity did not start',
+        `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`
+      ])
+    }
+  )
 
   it('editing a task that stays on withdraws its open card as "Task changed", so the next refusal for the same reason starts a new line, toast and card, and later ones fold into that line', async () => {
     const MISSING = 'the folder is missing'
