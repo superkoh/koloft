@@ -198,26 +198,31 @@ export async function resolveE2eEntries(root, given, { run = exec } = {}) {
   const atLines = parsed.filter((p) => p.line !== null)
   const listed =
     atLines.length > 0
-      ? await listCases(
-          root,
-          atLines.map((p) => `${p.spec}:${p.line}`),
-          run
-        )
+      ? await listCases(root, [...new Set(atLines.map((p) => p.spec))], run)
       : { cases: [] }
   if (listed.why) return listed
   const entries = []
+  const misses = []
   for (const p of parsed) {
     if (p.line === null) {
       entries.push(p.spec)
       continue
     }
-    const found = listed.cases.filter(
-      (c) => specOfEntry(c.entry) === p.spec && c.lines.includes(p.line)
-    )
-    if (found.length === 0) return { why: `No e2e case or group starts at ${p.spec}:${p.line}` }
+    const inSpec = listed.cases.filter((c) => specOfEntry(c.entry) === p.spec)
+    const found = inSpec.filter((c) => c.lines.includes(p.line))
+    if (found.length === 0) misses.push(noCaseStartsAt(p, inSpec))
     for (const c of found) entries.push(c.entry)
   }
+  if (misses.length > 0) return { why: misses.join('\n') }
   return { entries: [...new Set(entries)] }
+}
+
+function noCaseStartsAt({ spec, line }, casesInSpec) {
+  const starts = [...new Set(casesInSpec.flatMap((c) => c.lines))].filter((l) => l > 0)
+  const before = Math.max(...starts.filter((l) => l < line))
+  const after = Math.min(...starts.filter((l) => l > line))
+  const nearest = [before, after].filter(Number.isFinite).map((l) => `${spec}:${l}`)
+  return `No e2e case or group starts at ${spec}:${line}: give the line where a test or describe call starts${nearest.length > 0 ? ` (nearest: ${nearest.join(', ')})` : ''}, or ${spec} alone to run all of it.`
 }
 
 async function testListLines(dir, specs, run) {
