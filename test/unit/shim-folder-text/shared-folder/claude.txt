@@ -146,28 +146,20 @@ pick_account() {
   [ -n "$pickid" ] || pickid="$$-$(date +%s)"
   preq="$KOLOFT_PICK_DIR/req-$pickid.json"
   pres="$KOLOFT_PICK_DIR/res-$pickid.json"
-  printf '{"tabId":"%s","ts":%s,"backend":"%s"}\n' "$KOLOFT_TAB_ID" "$(date +%s)" "$1" > "$preq" 2>/dev/null
+  ptokf="$KOLOFT_PICK_DIR/tok-$pickid"
+  printf '{"tabId":"%s","pass":"%s","ts":%s,"backend":"%s"}\n' "$KOLOFT_TAB_ID" "$KOLOFT_TAB_PASS" "$(date +%s)" "$1" > "$preq" 2>/dev/null
   pwaits=0
-  while [ ! -f "$pres" ] && [ "$pwaits" -lt 60 ]; do sleep 0.05; pwaits=$((pwaits+1)); done
+  while [ ! -f "$pres" ] && [ "$pwaits" -lt 160 ]; do sleep 0.05; pwaits=$((pwaits+1)); done
   pjson="$(cat "$pres" 2>/dev/null)"
-  rm -f "$preq" "$pres" 2>/dev/null
+  ptok="$(cat "$ptokf" 2>/dev/null)"
+  rm -f "$preq" "$pres" "$ptokf" 2>/dev/null
   pacct="$(pick_field account)"
   if [ -z "$pacct" ]; then
     [ -z "$pjson" ] && refuse "picking an account took too long. Try again."
+    prefused="$(pick_field refused)"
+    [ -n "$prefused" ] && refuse "$prefused"
     refuse "$2"
   fi
-}
-# PLATFORM§3 PLATFORM§2 ADR-0001
-read_keychain() {
-  ptokf="$KOLOFT_PICK_DIR/tok-$pickid"
-  ( umask 077; exec security find-generic-password -s "$1" -a "$2" -w > "$ptokf" 2>/dev/null ) &
-  psec=$!
-  pswait=0
-  while kill -0 "$psec" 2>/dev/null && [ "$pswait" -lt 100 ]; do sleep 0.05; pswait=$((pswait+1)); done
-  kill "$psec" 2>/dev/null
-  wait "$psec" 2>/dev/null
-  ptok="$(cat "$ptokf" 2>/dev/null)"
-  rm -f "$ptokf" 2>/dev/null
 }
 if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
@@ -178,12 +170,8 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   pbase="$(pick_field baseUrl)"
   pmodel="$(pick_field model)"
   pflag="$(printf '%s\n' "$pjson" | sed -n 's/.*"skipFlag":true.*/1/p')"
-  psvc="koloft-dev-claude-oauth"
-  [ "$pkind" = "apikey" ] && psvc="koloft-dev-anthropic-api"
-  [ "$pkind" = "custom" ] && psvc="koloft-dev-custom-endpoint"
-  read_keychain "$psvc" "$pacct"
   [ -n "$ptok" ] ||
-    refuse "could not read the sign-in of $pacct from the Keychain. Try again, or sign it in again in Settings ▸ Accounts."
+    refuse "Koloft could not open the sign-in of $pacct. Try again, or sign it in again in Settings ▸ Accounts."
   if [ "$pkind" = "apikey" ]; then
     export ANTHROPIC_API_KEY="$ptok"
   elif [ "$pkind" = "custom" ]; then
