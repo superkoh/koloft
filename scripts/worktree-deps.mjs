@@ -1,12 +1,14 @@
 import fs from 'node:fs'
 import { spawn } from 'node:child_process'
 import {
+  FETCH_VENDOR,
   LOCK_HEARTBEAT_MS,
   REINSTALL,
   SETUP_STEPS,
   depsState,
   needsInstall,
   readLock,
+  vendorBehind,
   worktreeOf
 } from './worktree-deps-state.mjs'
 
@@ -45,7 +47,8 @@ const cwd = process.argv.includes('--here')
 const w = worktreeOf(cwd)
 const deadLock = readLock(w)?.text
 const state = depsState(w)
-if (!needsInstall(w, state)) process.exit(0)
+const vendorOnly = vendorBehind(w, state)
+if (!needsInstall(w, state) && !vendorOnly) process.exit(0)
 if (state === 'failed') removeLockIfStill(w, deadLock)
 if (!claimInstall(w)) process.exit(0)
 if (state === 'failed') fs.rmSync(w.nodeModules, { recursive: true, force: true })
@@ -53,13 +56,17 @@ if (state === 'failed') fs.rmSync(w.nodeModules, { recursive: true, force: true 
 const out = fs.openSync(w.log, 'w')
 const heartbeat = setInterval(() => stillInstalling(w), LOCK_HEARTBEAT_MS)
 let failedStep
-for (const [cmd, args] of SETUP_STEPS)
+for (const [cmd, args] of vendorOnly ? [FETCH_VENDOR] : SETUP_STEPS)
   if ((await exitCodeOf(cmd, args, w.root, out)) !== 0) {
     failedStep = [cmd, args]
     break
   }
 clearInterval(heartbeat)
-if (failedStep) {
+if (failedStep && vendorOnly)
+  console.error(
+    `Fetching vendor/ failed (log: ${w.log}); a dev build and the tests that run what Koloft ships fail until \`node scripts/fetch-vendor.cjs\` finishes here.`
+  )
+else if (failedStep) {
   fs.rmSync(w.nodeModules, { recursive: true, force: true })
   const said =
     `Installing this worktree's node_modules failed at \`${failedStep[0]} ${failedStep[1].join(' ')}\` (log: ${w.log}). ` +
