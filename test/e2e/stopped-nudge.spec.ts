@@ -1733,7 +1733,7 @@ test.describe(() => {
       }
     })
 
-    test(`a ${kindName(kind)} session whose turn ends while the session it started still works the task it was started with is not held for it: it is told to ask the owner while that session works`, async ({
+    test(`a ${kindName(kind)} session whose turn ends while the session it started still works the task it was started with is not held for it: it is told to ask the owner while that session works, is not told again while it works once it answers without asking, and is told once more once that session stops`, async ({
       env
     }) => {
       nudgesAfter(env)
@@ -1775,10 +1775,31 @@ test.describe(() => {
         const quietBefore = timesNoted(env, sessionId, TOLD_TO_ASK.leftAlone)
         const heldBefore = timesNoted(env, sessionId, 'held: waits-on-other-work')
         await doesATurnThatEndsAsUsual(page, tabId)
-        await isToldOnceAndThenLeftAloneWithoutAsking(env, sessionId, toldBefore, quietBefore)
+        await expect
+          .poll(() => timesNoted(env, sessionId, TOLD_TO_ASK.told), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBe(toldBefore + 1)
+        await expect
+          .poll(() => timesNoted(env, sessionId, 'held: waits-on-other-work'), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBeGreaterThan(heldBefore)
+        await new Promise((r) =>
+          setTimeout(r, LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
+        )
+        expect(timesNoted(env, sessionId, TOLD_TO_ASK.told)).toBe(toldBefore + 1)
+        expect(timesNoted(env, sessionId, TOLD_TO_ASK.leftAlone)).toBe(quietBefore)
         expect(await statusOf(page, helperTab)).toBe('working')
         expect((await sessionAsMainSeesIt(page, helperTab))?.turnOver).not.toBe(true)
-        expect(timesNoted(env, sessionId, 'held: waits-on-other-work')).toBe(heldBefore)
+
+        await typeInto(page, helperTab, '\x1b')
+        await expect.poll(() => statusOf(page, helperTab), { timeout: 60_000 }).not.toBe('working')
+        await expect
+          .poll(() => timesNoted(env, sessionId, TOLD_TO_ASK.told), {
+            timeout: A_NUDGE_ARRIVES_WITHIN_MS
+          })
+          .toBeGreaterThanOrEqual(toldBefore + 2)
       } finally {
         await quitAndClose(app)
       }

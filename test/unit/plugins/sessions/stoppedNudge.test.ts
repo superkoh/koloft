@@ -26,6 +26,7 @@ function world({ lastRunOwed = [] as string[] } = {}) {
     promptSentAt: undefined as number | undefined,
     koloftSpokeAt: undefined as number | undefined,
     waitsOnAnother: false,
+    waitsOnAnyOtherWork: false,
     messageOnItsWay: false,
     stopped: {
       koloftsOwn: false,
@@ -54,6 +55,7 @@ function world({ lastRunOwed = [] as string[] } = {}) {
       koloftSpokeToItAt: () => state.koloftSpokeAt,
       aMessageIsOnItsWay: () => state.messageOnItsWay,
       waitsOnAnother: () => state.waitsOnAnother,
+      waitsOnAnyOtherWork: () => state.waitsOnAnyOtherWork,
       stopped: () => state.stopped,
       tell: async (tabId, n) => {
         told.push([tabId, n])
@@ -455,16 +457,55 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(noted).toContain('not told: it-reported-to-its-starter')
   })
 
-  it('a nudged turn that ran tools, such as a look at its sessions, and ended without asking chose not to ask: it is not told again', () => {
-    const { told, noted, nudge, after, stoppedQuietly } = world()
+  it('a nudged turn that did work instead of asking, such as a helper’s report folded into it, while nothing else runs, is a turn like any other and is told again once it stops', () => {
+    const { told, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
     nudge.didSomething('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(QUIET - 1)
+    expect(told).toHaveLength(1)
+    after(1)
+    expect(told).toEqual([
+      ['t1', ASK_THE_OWNER],
+      ['t1', ASK_THE_OWNER]
+    ])
+  })
+
+  it('a nudged turn that ends without asking while other work it waits on still runs, such as a session it started, is held while that work runs, worked in the turn or not, and is told once more once that work stops', () => {
+    for (const worked of [false, true]) {
+      const { state, told, noted, nudge, after, stoppedQuietly } = world()
+      stoppedQuietly()
+      after(QUIET)
+      nudge.turnStarted('t1')
+      if (worked) nudge.didSomething('t1')
+      state.waitsOnAnyOtherWork = true
+      nudge.turnEnded('t1', A_NORMAL_TURN)
+      after(10 * QUIET)
+      expect(told).toHaveLength(1)
+      expect(noted).toContain('held: waits-on-other-work')
+
+      state.waitsOnAnyOtherWork = false
+      after(QUIET - 1)
+      expect(told).toHaveLength(1)
+      after(1)
+      expect(told).toEqual([
+        ['t1', ASK_THE_OWNER],
+        ['t1', ASK_THE_OWNER]
+      ])
+    }
+  })
+
+  it('a session that chose to wait on other work after a nudge and then starts a turn of its own is no longer held by that choice: left alone after it, it is told though the other work still runs', () => {
+    const { state, told, nudge, after, stoppedQuietly } = world()
+    stoppedQuietly()
+    after(QUIET)
+    nudge.turnStarted('t1')
+    state.waitsOnAnyOtherWork = true
+    nudge.turnEnded('t1', A_NORMAL_TURN)
     after(10 * QUIET)
-    expect(told).toEqual([['t1', ASK_THE_OWNER]])
-    expect(noted).toContain('not told: it-answered-a-nudge-without-asking')
+    expect(told).toHaveLength(1)
 
     nudge.turnStarted('t1')
     nudge.turnEnded('t1', A_NORMAL_TURN)

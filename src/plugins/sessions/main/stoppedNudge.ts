@@ -86,6 +86,7 @@ export interface StoppedNudgeDeps {
   koloftSpokeToItAt(tabId: string): number | undefined
   aMessageIsOnItsWay(tabId: string): boolean
   waitsOnAnother(tabId: string): boolean
+  waitsOnAnyOtherWork(tabId: string): boolean
   stopped(tabId: string): StoppedSession
   tell(tabId: string, nudge: Nudge): Promise<boolean>
   note(tabId: string, what: string): void
@@ -108,6 +109,7 @@ export class StoppedNudge {
   private lastNoted = new Map<string, string>()
   private lookedAtOncePerWait = new Set<string>()
   private waitedOnOtherWork = new Set<string>()
+  private choseToWaitOnOtherWork = new Set<string>()
   private toldNotClosed = new Map<string, string>()
   private owedSessions = new Set<string>()
   private owedOfLastRun = new Set<string>()
@@ -179,6 +181,7 @@ export class StoppedNudge {
     this.toldToReport.delete(tabId)
     this.reportedInItsTurn.delete(tabId)
     this.toldToReportWithoutReporting.delete(tabId)
+    this.choseToWaitOnOtherWork.delete(tabId)
     this.itsAskIsANudges.delete(tabId)
     this.turnSeen.delete(tabId)
     this.toldToAskItsOwnAgain.delete(tabId)
@@ -193,6 +196,7 @@ export class StoppedNudge {
     this.awaitingQuietOnBind.delete(tabId)
     this.turnSeen.add(tabId)
     if (this.wentOnAfterItsQuestion(tabId)) return
+    this.choseToWaitOnOtherWork.delete(tabId)
     const itsNudgeStartedIt = this.toldJustNow(tabId)
     this.toldAt.delete(tabId)
     this.askedInItsTurn.delete(tabId)
@@ -327,9 +331,11 @@ export class StoppedNudge {
         return stopTelling('it-answered-a-nudge-without-reporting')
       this.toldToReportWithoutReporting.add(tabId)
     } else {
-      const choseNotToAsk = this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
-      if (choseNotToAsk) return stopTelling('it-answered-a-nudge-without-asking')
       this.toldToReportWithoutReporting.delete(tabId)
+      const choseNotToAsk = this.startedByANudge.has(tabId) && !this.askedInItsTurn.has(tabId)
+      if (choseNotToAsk && this.d.waitsOnAnyOtherWork(tabId)) this.choseToWaitOnOtherWork.add(tabId)
+      else if (choseNotToAsk && !this.workedInItsTurn.has(tabId))
+        return stopTelling('it-answered-a-nudge-without-asking')
     }
     this.quietSince.set(tabId, this.d.now())
     this.owe(this.sessionOf(tabId))
@@ -422,6 +428,8 @@ export class StoppedNudge {
     if (this.d.ownerHasUnsentWords(tabId)) return 'owner-has-unsent-words'
     if (this.d.aMessageIsOnItsWay(tabId)) return 'a-message-is-on-its-way'
     if (this.d.waitsOnAnother(tabId)) return 'waits-on-other-work'
+    if (this.choseToWaitOnOtherWork.has(tabId) && this.d.waitsOnAnyOtherWork(tabId))
+      return 'waits-on-other-work'
     return null
   }
 
