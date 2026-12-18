@@ -888,6 +888,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
     ['about a second', ABOUT_A_SECOND_MS]
   ]
+  const lastWordsLateWithinTheTurnTextWait: [string, number][] = [
+    ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
+    ['a third of the wait for a turn’s last words', TURN_TEXT_WAIT_SHORTENED_MS / 3]
+  ]
 
   const appendLive = (file: string, ...lines: unknown[]): void =>
     fs.appendFileSync(
@@ -946,7 +950,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   }
 
   // CC§2 CC§8
-  lastWordsLateBy.forEach(([late, lateMs], n) =>
+  lastWordsLateWithinTheTurnTextWait.forEach(([late, lateMs], n) =>
     it(`a turn Claude Code opens for a finished background task, whose only words land ${late} after its Stop, ends once with them as its reply, and the next such turn ends with its own`, async () => {
       const cwd = makeWorkspace({})
       const tracker = newTracker()

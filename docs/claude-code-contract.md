@@ -905,9 +905,7 @@ Unless a bullet below says more, it is inferred, not checked.
   notification (a `user` record with `origin.kind: "task-notification"`, after which
   CC's UserPromptSubmit hook fires with the notification as `prompt`) has no line of its
   own before that final text when the reply starts with tool calls, so its Stop finds no
-  turn to wait on. That the late record lands before the next UserPromptSubmit hook fires
-  is **inferred, not checked** (in these runs the next one came 20 s or more later). The
-  same version against a stand-in Messages API (a python pty, a
+  turn to wait on. The same version against a stand-in Messages API (a python pty, a
   scratch `HOME`, a Stop hook sampling the file from the moment it ran, with thinking
   blocks and PreToolUse/PostToolUse hooks) had the record there at the hook's start in
   22 of 22 turns, so the stand-in does not reach this late write. 2.1.352 sends a
