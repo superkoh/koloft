@@ -1334,6 +1334,22 @@ export class SessionTracker extends EventEmitter<{
     return this.tracked.get(tabId)?.info
   }
 
+  // CC§8
+  async rememberTasksItsLastTurnLeft(tabId: string, list: ReportedTask[]): Promise<void> {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    const seq = t.statusSeq
+    try {
+      await this.parse(t)
+    } catch {}
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    t.reportedAt = Date.now()
+    t.reported = list
+    await this.refreshProcs(t, true)
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    this.applyStatus(t, 'ended', this.judgeReported(t))
+  }
+
   noteShellWrites(tabId: string, wrote: unknown): void {
     const t = this.tracked.get(tabId)
     const files = shellWrittenFiles(wrote)

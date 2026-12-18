@@ -942,10 +942,6 @@ test.describe(() => {
     test(`a ${kindName(kind)} session another session started, whose reply was with that session when Koloft quit, is neither told to report again nor to ask the owner once Koloft reopens with both open, while one the owner had typed into and that stopped without reporting is told to report`, async ({
       env
     }) => {
-      test.fail(
-        kind.remote && kind.backend === 'claude',
-        "#3713: Koloft attaching again to a Claude tab still running on another machine replays its last run's turns as new ones"
-      )
       test.setTimeout(A_STARTER_AND_TWO_HELPERS_ACROSS_A_RESTART_TAKES_MS)
       kind.install(env)
       seedSettings(env, { hintsOff: true })
