@@ -43,7 +43,9 @@ async function callAgyApi(
     input: Buffer.from(text),
     timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
   })
-  return r.code === 0
+  if (r.code === 0) return true
+  console.error(`[koloft] Antigravity's API on ${machine.name} did not ${action}: ${problemOf(r)}`)
+  return false
 }
 
 export const agySend = (
