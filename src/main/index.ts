@@ -621,7 +621,9 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
   waitsOnAnother: (tabId) => {
     const me = sessionOfTab(tabId)
-    return !!me && waitsOnItsOwnBackground(me)
+    if (!me?.sessionId) return false
+    if (sessionCommand.openStarterOf(tabId)) return attention.waitsOnAnother(tabId)
+    return waitsOnItsOwnBackground(me) || sessionCommand.waitsOnOneItDidNotStart(me.sessionId)
   },
   stopped: (tabId) => {
     const notClosedBecause = cronRunner?.whyNotClosed(tabId)

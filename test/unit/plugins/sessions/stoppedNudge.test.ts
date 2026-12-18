@@ -455,14 +455,19 @@ describe('StoppedNudge — a session that stopped and is left alone is told to a
     expect(noted).toContain('not told: it-reported-to-its-starter')
   })
 
-  it('a nudged turn that went and worked instead of asking is a reply like any other, and is told again once it stops', () => {
-    const { told, nudge, after, stoppedQuietly } = world()
+  it('a nudged turn that ran tools, such as a look at its sessions, and ended without asking chose not to ask: it is not told again', () => {
+    const { told, noted, nudge, after, stoppedQuietly } = world()
     stoppedQuietly()
     after(QUIET)
     nudge.turnStarted('t1')
     nudge.didSomething('t1')
-    expect(nudge.onlyAnswersANudge('t1')).toBe(false)
-    expect(nudge.turnEnded('t1', A_NORMAL_TURN)).toEqual({ onlyAnsweredANudge: false })
+    nudge.turnEnded('t1', A_NORMAL_TURN)
+    after(10 * QUIET)
+    expect(told).toEqual([['t1', ASK_THE_OWNER]])
+    expect(noted).toContain('not told: it-answered-a-nudge-without-asking')
+
+    nudge.turnStarted('t1')
+    nudge.turnEnded('t1', A_NORMAL_TURN)
     after(QUIET)
     expect(told).toHaveLength(2)
   })
