@@ -158,8 +158,7 @@ export class ShellBeforeSignIn {
     lines.pop()
     return safeToShow(
       lines.filter(
-        (line) =>
-          !this.typed.some((typed) => line.includes(typed) || typed.includes(line.trim()))
+        (line) => !this.typed.some((typed) => line.includes(typed) || typed.includes(line.trim()))
       )
     )
   }

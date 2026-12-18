@@ -28,10 +28,11 @@ import {
 import { loadSettings } from '../../../main/settings'
 import {
   MARK_OUTPUT_END,
+  MARK_LAUNCHED,
   MARK_OUTPUT_START,
+  ShellBeforeSignIn,
   afterOutputStart,
   beforeOutputEnd,
-  plainLinesBeforeThePrompt,
   outputStartCarry,
   plainTerminalTail
 } from '../../../main/signInOutput'
@@ -59,7 +60,7 @@ interface LoginWatch {
   done: boolean
   giveUp: NodeJS.Timeout
   installing: boolean
-  beforeOutput?: { carry: string; printed: string; typed: string[] }
+  beforeOutput?: { carry: string; shell: ShellBeforeSignIn }
 }
 const LOGIN_TIMEOUT_MS = 10 * 60_000
 const LOGIN_TIMED_OUT = 'Sign-in timed out'
@@ -309,11 +310,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       const rest = afterOutputStart(seen)
       if (rest === null) {
         w.beforeOutput.carry = outputStartCarry(seen)
-        w.beforeOutput.printed = (w.beforeOutput.printed + data).slice(-LOGIN_BUF_MAX)
-        if (w.installing) {
-          w.giveUp.refresh()
-          w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
-        }
+        w.beforeOutput.shell.feed(data)
+        if (w.installing) w.giveUp.refresh()
         return
       }
       if (w.installing) {
@@ -358,11 +356,14 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       w.done = true
       clearTimeout(w.giveUp)
     } else endLoginWatch(tabId, w)
-    const early = !w.installing && w.beforeOutput
-    const said = !early ? why : why === LOGIN_TIMED_OUT ? NEVER_STARTED : SHELL_ENDED_FIRST
-    const tail = early
-      ? plainLinesBeforeThePrompt(early.printed, early.typed)
-      : plainTerminalTail(w.buf)
+    const shell = w.beforeOutput?.shell
+    const said =
+      !shell || shell.launched
+        ? why
+        : why === LOGIN_TIMED_OUT || why === INSTALL_STALLED
+          ? NEVER_STARTED
+          : SHELL_ENDED_FIRST
+    const tail = shell ? shell.tail() : plainTerminalTail(w.buf)
     sendLoginProgress(
       {
         phase: 'failed',
@@ -400,11 +401,11 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   ): string {
     const setupCommand = setupLine()
     const launchCommand = installFirst
-      ? installThen(
+      ? `${MARK_LAUNCHED}; ${installThen(
           'claude',
           (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
           process.env.KOLOFT_TEST_TOOL_INSTALLER
-        )
+        )}`
       : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
     const handle = ptyMgr.create({
       kind: 'shell',
@@ -434,7 +435,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           )
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
       installing: installFirst,
-      beforeOutput: { carry: '', printed: '', typed: [setupCommand ?? '', launchCommand] }
+      beforeOutput: {
+        carry: '',
+        shell: new ShellBeforeSignIn(
+          [setupCommand, launchCommand].filter((line): line is string => !!line)
+        )
+      }
     })
     signInsWithoutATab.opened(handle.id, {
       said: (data) => feedLoginWatcher(handle.id, data),
