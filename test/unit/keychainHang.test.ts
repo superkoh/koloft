@@ -21,8 +21,11 @@ vi.mock('electron', async () => {
 })
 
 import { keychainRead } from '../../src/main/accounts'
+import { sealedWrite } from '../../src/main/sealedSecrets'
+import { keychainService } from '../../src/shared/types'
 
-const SECURITY_CAP_AND_A_SLOW_RUNNER_MS = 14_000
+const SHIMS_WAIT_FOR_ITS_PICK_AND_SECRET_MS = 160 * 50
+const ROOM_THE_SHIM_NEEDS_AFTER_THE_READ_MS = 2_000
 
 let fakeBin: string
 let pathBefore: string | undefined
@@ -45,10 +48,13 @@ afterAll(() => {
 })
 
 describe('a Keychain that never answers', () => {
-  it('a read gives up within its cap and reads as none, leaving no security process behind', async () => {
+  it('a read gives up on the older entry well inside the shim’s wait for its secret, returns the sealed secret, and leaves no security process behind', async () => {
+    await sealedWrite(keychainService('koloft', 'oauth'), 'bravo', 'sealed-one')
     const t0 = Date.now()
-    expect(await keychainRead('oauth', 'bravo')).toBeNull()
-    expect(Date.now() - t0).toBeLessThan(SECURITY_CAP_AND_A_SLOW_RUNNER_MS)
+    expect(await keychainRead('oauth', 'bravo')).toBe('sealed-one')
+    expect(Date.now() - t0).toBeLessThan(
+      SHIMS_WAIT_FOR_ITS_PICK_AND_SECRET_MS - ROOM_THE_SHIM_NEEDS_AFTER_THE_READ_MS
+    )
     const pid = Number(fs.readFileSync(path.join(fakeBin, 'pid'), 'utf8'))
     expect(() => process.kill(pid, 0)).toThrow()
   }, 20_000)
