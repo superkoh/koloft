@@ -52,7 +52,7 @@ function cleanHistory(raw: unknown): HistoryLine[] {
     if (typeof state !== 'string' || !HISTORY_STATES.has(state)) continue
     const line: HistoryLine = { dueAt, state: state as HistoryState }
     if (item.manual === true) line.manual = true
-    if (state === 'skipped' || state === 'missed') {
+    if (state === 'skipped' || state === 'missed' || state === 'failed') {
       const count = item.count
       if (typeof count === 'number' && Number.isInteger(count) && count >= 1) {
         line.count = count

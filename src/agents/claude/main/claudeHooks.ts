@@ -9,6 +9,7 @@ import {
   languageFns,
   type ArmBodies,
   messageArms,
+  NAME_THE_TMUX_SESSION_FN,
   QUOTE_PROMPT_FN,
   QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS,
   REMIND_AFTER_A_TOOL,
@@ -54,7 +55,7 @@ export const SENT_TO_A_SESSION_EVENT = 'sent'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-// CC§1
+// CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
 SECONDS=0
 reg="$1"; tab="$2"; event="$3"
@@ -100,6 +101,7 @@ session_taking_messages() {
 ${QUOTE_PROMPT_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
+${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
 }
@@ -118,11 +120,7 @@ case "$event" in
     if [ "$event" = "start" ] && [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && [ -n "$sid" ]; then
       # ADR-0044
       nf="$HOME/.koloft/tabs/$tab.tmux"
-      was="$(cat "$nf" 2>/dev/null)"
-      printf 'k-%s' "$sid" > "$nf"
-      if ! tmux rename-session -t "$TMUX_PANE" "k-$sid" 2>/dev/null; then
-        if [ -n "$was" ]; then printf '%s' "$was" > "$nf"; else rm -f "$nf"; fi
-      fi
+      name_tmux_session "$nf" "k-$sid" "$(cat "$nf" 2>/dev/null)"
     fi
     logged=""
     [ "$event" = "start" ] && logged=',"${START_IN_STATUS_LOG}":true'
