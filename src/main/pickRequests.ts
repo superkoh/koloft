@@ -34,6 +34,14 @@ function handPickedSecret(pickDir: string, pickId: string, secret: string): void
 }
 
 export function removeSecretsLeftInPicks(pickDir: string): void {
+  removeSecretsOlderThanAShimTakes(pickDir)
+  setTimeout(
+    () => removeSecretsOlderThanAShimTakes(pickDir),
+    2 * A_SHIM_HAS_TAKEN_OR_DROPPED_ITS_SECRET_WITHIN_MS
+  ).unref()
+}
+
+function removeSecretsOlderThanAShimTakes(pickDir: string): void {
   let names: string[]
   try {
     names = fs.readdirSync(pickDir)

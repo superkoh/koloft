@@ -37,15 +37,12 @@ function readFixture(file: string): FixtureShape {
 }
 
 const SECURITY_ITEM_NOT_FOUND = 44
-const SECURITY_GIVES_UP_MS = 10_000
-const OLDER_ENTRY_LOOKUP_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS = 3_000
+const SECURITY_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS = 3_000
 
 // ADR-0001
-function execSecurity(
-  args: string[],
-  timeout = SECURITY_GIVES_UP_MS
-): Promise<{ code: number; stdout: string }> {
+function execSecurity(args: string[]): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
+    const timeout = SECURITY_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS
     execFile('security', args, { timeout }, (err, stdout) => {
       let code = 0
       if (err) {
@@ -96,8 +93,11 @@ async function readSecret(service: string, name: string): Promise<string | null>
   const fixture = testKeychainFile()
   if (fixture) return readFixture(fixture)[service]?.[name] ?? null
   return oneAtATime(service, name, async () => {
-    const legacy = await moveLegacySecret(service, name)
-    if (legacy !== null) return legacy
+    const legacy = await legacyRead(service, name)
+    if (legacy !== null) {
+      void oneAtATime(service, name, () => moveLegacySecret(service, name))
+      return legacy
+    }
     const sealed = await sealedRead(service, name)
     return sealed === 'none' || sealed === 'unreadable' ? null : sealed.found
   })
@@ -154,10 +154,14 @@ export async function moveLegacySecrets(
 }
 
 async function legacyRead(service: string, name: string): Promise<string | null> {
-  const { code, stdout } = await execSecurity(
-    ['find-generic-password', '-s', service, '-a', name, '-w'],
-    OLDER_ENTRY_LOOKUP_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS
-  )
+  const { code, stdout } = await execSecurity([
+    'find-generic-password',
+    '-s',
+    service,
+    '-a',
+    name,
+    '-w'
+  ])
   if (code !== 0) return null
   const secret = stdout.replace(/\n$/, '')
   return secret.length ? secret : null
