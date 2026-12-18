@@ -105,7 +105,8 @@ if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
   rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 fi
 if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
-  echo "the Command Line Tools did not install (softwareupdate listed: \${label:-no Command Line Tools}); macOS's install log says: $(grep 'Install Failed' /var/log/install.log | tail -1)" >&2
+  echo "the Command Line Tools did not install (softwareupdate listed: \${label:-no Command Line Tools})" >&2
+  grep 'Install Failed' /var/log/install.log | tail -1 >&2
   exit 1
 fi
 sudo -u ${GUEST_LOGIN} defaults write com.apple.CrashReporter DialogType none
