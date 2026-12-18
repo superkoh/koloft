@@ -57,7 +57,11 @@ pick_account() {
   pasked="$(date +%s)"
   printf '{"tabId":"%s","pass":"%s","ts":%s,"backend":"%s"}\n' "$KOLOFT_TAB_ID" "$KOLOFT_TAB_PASS" "$pasked" "$1" > "$preq" 2>/dev/null
   plast=$((pasked + 8))
-  while [ ! -f "$pres" ] && [ "$(date +%s)" -le "$plast" ]; do sleep 0.05; done
+  while [ ! -f "$pres" ]; do
+    pnow="$(date +%s)"
+    [ "$pnow" -ge "$pasked" ] && [ "$pnow" -le "$plast" ] || break
+    sleep 0.05
+  done
   pjson="$(cat "$pres" 2>/dev/null)"
   ptok="$(cat "$ptokf" 2>/dev/null)"
   rm -f "$preq" "$pres" "$ptokf" 2>/dev/null
