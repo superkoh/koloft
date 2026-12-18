@@ -4966,6 +4966,22 @@ Koloft dependents: the script that stops a Claude Code background command
   misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
   `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
   `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **The image's 50 GB disk leaves too little room to install the Command Line Tools
+  during the guest's first minute, and `softwareupdate -i` exits 0 when the install
+  fails.** A fresh clone has 10.4-10.6 GiB free at boot. For about a minute it dips to
+  8.6-9.2 GiB (about 1.6 GiB taken and then given back on its own, plus a 1 GiB swap
+  file a 4 GB VM makes under the first boot's load), then settles near 12 GiB. An install
+  that started in the dip failed with `PKInstallErrorDomain Code=107` "There is not
+  enough space available on "Macintosh HD" … An additional 144.9 MB is required" in
+  `/var/log/install.log`; `softwareupdate -i` printed "Error installing updates." and
+  exited 0. One that started after it, with about 12 GiB free, installed. `tart set
+  --disk-size 80` on the stopped clone grows it with nothing to do in the guest: at the
+  next boot the system container is 74.1 GB and 41.8 GiB is free (the Recovery
+  partition stays at the end of the disk; `diskutil eraseVolume free free disk0s3` is
+  refused outside the Recovery OS and is not needed). (2026-12-18, tart 2.43.0, guest
+  macOS 27.2 26B123, Command Line Tools for Xcode 27.3; clones set to 4096 MB and 8
+  CPUs, 4 runs through the e2e entry (3 failed) and 2 with its steps typed over SSH, `df -k /` and
+  `sysctl vm.swapusage` read every 3 s.)
 - **A shared file the host replaces stays "No such file" in the guest.** Once the guest
   has looked a path up, a host-side delete-and-write of that name (`npm run build`
   rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
