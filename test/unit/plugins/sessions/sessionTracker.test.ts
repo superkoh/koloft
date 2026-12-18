@@ -224,9 +224,9 @@ describe('SessionTracker — file extraction from tool_use', () => {
       fileTool: writeA,
       fileResult: stoppedWithEscWhileRunning,
       bashResult: { isError: false, text: '' },
-      fileWritten: true,
+      fileWritten: false,
       touchRan: true,
-      liveWrites: 3
+      liveWrites: 2
     },
     {
       outcome: 'ran',
@@ -243,6 +243,7 @@ describe('SessionTracker — file extraction from tool_use', () => {
       fileResult: { isError: true, text: PUT_OFF_WITH_ESC },
       bashResult: { isError: true, text: 'Exit code 1\ntouch: x: Permission denied' },
       fileWritten: false,
+      wroteLineNotChecked: true,
       touchRan: true,
       liveWrites: 2
     },
@@ -325,7 +326,7 @@ describe('SessionTracker — file extraction from tool_use', () => {
   ]
 
   it.each(outcomes)(
-    'a file tool and a touch read live after the bind, that $outcome: the file is written only when its tool ran and is then said as written, and the touch counts and says the session ran it unless it never ran',
+    'a file tool and a touch read live after the bind, that $outcome: the file is written, and said as written, only when its tool ran, and the touch counts and says the session ran it unless it never ran',
     async (o) => {
       const cwd = makeWorkspace({ 'a.ts': 'old\n', x: '', 'marker.ts': '' })
       const tab = 'tabLive-' + o.outcome
@@ -355,7 +356,7 @@ describe('SessionTracker — file extraction from tool_use', () => {
       expect(s.files.find((f) => f.label === 'a.ts')?.access === 'wrote').toBe(o.fileWritten)
       expect(s.liveWrites).toBe(o.liveWrites)
       expect(did.includes('Ran touch x')).toBe(o.touchRan)
-      if (o.fileWritten) expect(did).toContain('Wrote a.ts')
+      if (!o.wroteLineNotChecked) expect(did.includes('Wrote a.ts')).toBe(o.fileWritten)
     }
   )
 

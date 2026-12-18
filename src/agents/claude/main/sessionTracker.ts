@@ -222,15 +222,15 @@ const UNACKED_TOOL_CAP = 64
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
 
-function stoppedWhileRunning(record: TranscriptRecord): boolean {
-  return record.toolCallEnded === 'stopped_during_run'
+function aCommandStoppedWhileRunning(tool: string, record: TranscriptRecord): boolean {
+  return tool === 'Bash' && record.toolCallEnded === 'stopped_during_run'
 }
 
-function neverRan(result: ToolResultBlock, record: TranscriptRecord): boolean {
+function neverRan(tool: string, result: ToolResultBlock, record: TranscriptRecord): boolean {
   const content = result.content
   return (
     result.is_error === true &&
-    !stoppedWhileRunning(record) &&
+    !aCommandStoppedWhileRunning(tool, record) &&
     typeof content === 'string' &&
     NEVER_RAN.some((start) => content.startsWith(start))
   )
@@ -1906,7 +1906,8 @@ export class SessionTracker extends EventEmitter<{
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
-      const did = main && !neverRan(b, obj) ? claudeToolDid(call.name, call.input) : undefined
+      const did =
+        main && !neverRan(call.name, b, obj) ? claudeToolDid(call.name, call.input) : undefined
       t.info.lastAction = did ?? t.info.lastAction
       if (!t.caughtUp) continue
       if (did) this.emit('did', { tabId: t.info.tabId, what: did })
@@ -2056,8 +2057,8 @@ export class SessionTracker extends EventEmitter<{
         if (!fp && !shellWrites) continue
         const at = isFinite(recTs) ? recTs : Date.now()
         const noteIt = (result?: ToolResultBlock, record?: TranscriptRecord): void => {
-          if (shellWrites && !(result && record && neverRan(result, record))) t.liveWrites++
-          if (!fp || (result?.is_error === true && !(record && stoppedWhileRunning(record)))) return
+          if (shellWrites && !(result && record && neverRan(b.name, result, record))) t.liveWrites++
+          if (result?.is_error === true || !fp) return
           if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
         }
         if (typeof b.id !== 'string') noteIt()
