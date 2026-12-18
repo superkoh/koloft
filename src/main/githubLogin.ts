@@ -5,6 +5,7 @@ import path from 'path'
 import type { GitLoginProgress, GitLoginStart } from '@shared/types'
 import { gitHostOf } from '@shared/gitAccountOps'
 import { githubHostEntry } from './gitClues'
+import { shippedNode } from './shippedFiles'
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const KEYCHAIN_TOOL = '/usr/bin/security'
@@ -113,7 +114,7 @@ interface LoginRun {
 }
 
 function fakeLoginInputs(): Record<string, string> {
-  const out: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' }
+  const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env))
     if (k.startsWith('KOLOFT_FAKE_') && v !== undefined) out[k] = v
   return out
@@ -175,7 +176,7 @@ export class GithubLogin {
       GH_TELEMETRY: '0'
     }
     const child = fake
-      ? spawn(process.execPath, [fake, ...ghLoginArgs(host)], {
+      ? spawn(shippedNode(), [fake, ...ghLoginArgs(host)], {
           env: { ...env, ...fakeLoginInputs() },
           stdio: ['ignore', 'ignore', 'pipe']
         })

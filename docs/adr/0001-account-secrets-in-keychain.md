@@ -34,6 +34,7 @@ Keychain password once its signature changes; Koloft downgraded to a version fro
 this finds no secret and signs every account out; protection is for the secret at rest,
 not once it is in a running agent's environment — and a program that reads a tab's pass
 there (PLATFORM§74) can still ask Koloft for that tab's next picked sign-in, so it is not a
-line against a program already running as the owner. Nor is it while Koloft's own
-executable still runs another's code (a debugger flag, `ELECTRON_RUN_AS_NODE`): a program
-that can start it so can open the sealed secrets as Koloft until those are locked (#3325).
+line against a program already running as the owner. It holds only while Koloft's own
+executable runs no one else's code: the packaged app's fuses turn off the debugger flags
+and `ELECTRON_RUN_AS_NODE` (PLATFORM§92), and a dev build keeps them; test variables that
+name a program for Koloft to run still work in either (#3702).

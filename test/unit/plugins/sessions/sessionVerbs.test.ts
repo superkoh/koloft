@@ -157,6 +157,7 @@ function harness(
   stopWaiting: (tabId: string) => void
   owesItsReply: (tabId: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
+  waitsOnOneItDidNotStart: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
@@ -392,6 +393,7 @@ function harness(
     stopWaiting: inner.stopWaiting,
     owesItsReply: inner.owesItsReply,
     waitsOnAnother: inner.waitsOnAnother,
+    waitsOnOneItDidNotStart: inner.waitsOnOneItDidNotStart,
     turnIsItsStarters: inner.turnIsItsStarters,
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
@@ -1081,6 +1083,31 @@ describe('koloft session send', () => {
     expect(waitsOnAnother(me)).toBe(true)
     turnEnded('cx', 'All green.')
     expect(waitsOnAnother(me)).toBe(false)
+  })
+
+  it('a session it started that still works, on its first task or on a message it sent it later, is waited on but not as one it did not start, while a session it did not start and wrote to is both', async () => {
+    const all = [
+      ...sessions(),
+      session('new-tab', 'claude', { title: 'Check docs', status: 'working' })
+    ]
+    const cx = all.find((s) => s.tabId === 'cx')!
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const { verb, turnEnded, waitsOnAnother, waitsOnOneItDidNotStart } = harness(all)
+
+    expect((await verb(['new', ...PICKED, '--', 'find it'], from('me'))).exit).toBe(0)
+    expect(waitsOnAnother(me)).toBe(true)
+    expect(waitsOnOneItDidNotStart(me)).toBe(false)
+
+    turnEnded('new-tab', 'Found it.')
+    expect((await verb(['send', 'new-tab', 'Look', 'again'], from('me'))).exit).toBe(0)
+    expect(waitsOnAnother(me)).toBe(true)
+    expect(waitsOnOneItDidNotStart(me)).toBe(false)
+
+    cx.status = 'working'
+    expect((await verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    expect(waitsOnOneItDidNotStart(me)).toBe(true)
+    turnEnded('cx', 'All green.')
+    expect(waitsOnOneItDidNotStart(me)).toBe(false)
   })
 
   it('the sender still waits on the session it wrote to after that session’s tab moves to a new id', async () => {

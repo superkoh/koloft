@@ -895,6 +895,21 @@ Unless a bullet below says more, it is inferred, not checked.
   hooks that read the transcript missing the last reply in Claude Desktop; SubagentStop
   hooks now wait for it too". The minimum and 2.1.330 both flush late, so the poll stays;
   that every version between them does too is **inferred, not checked**.
+  **With the real model, 2.1.352 still writes it after the Stop.** 2026-12-18, CC 2.1.352,
+  macOS, the real model through a dev build of Koloft (`npm run handtest`), one session
+  told to start `sleep 12` in the background and, on each task notification, run one Bash
+  command and then say one sentence; Koloft logged, when it handled each Stop, the
+  transcript's size, how far it had read and the turn's text so far: in 9 of 9 turns
+  (1 typed, 8 opened by a `<task-notification>`) the whole file was read and the final
+  text record was not in it, and it landed 120–500 ms later. A turn opened by a task
+  notification (a `user` record with `origin.kind: "task-notification"`, after which
+  CC's UserPromptSubmit hook fires with the notification as `prompt`) has no line of its
+  own before that final text when the reply starts with tool calls, so its Stop finds no
+  turn to wait on. The same version against a stand-in Messages API (a python pty, a
+  scratch `HOME`, a Stop hook sampling the file from the moment it ran, with thinking
+  blocks and PreToolUse/PostToolUse hooks) had the record there at the hook's start in
+  22 of 22 turns, so the stand-in does not reach this late write. 2.1.352 sends a
+  PostToolUse hook's `additionalContext` to the model as a message of role `system`.
 - **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
   closes.** The screen shows the reply and the question, but the message's `assistant`
   records (its `thinking`, its `text` and the `AskUserQuestion` call) are not in the file;

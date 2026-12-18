@@ -597,13 +597,49 @@ describe('e2e cases given as <spec>:<line>', () => {
     return { suites: report.suites.map((s) => walk(s, [])) }
   }
 
+  function listedAsPlaywrightDoes(listing: PlaywrightReport, args: string[]): PlaywrightReport {
+    const asked = new Map<string, number[] | 'whole'>()
+    for (const a of args) {
+      const m = /([^/]+\.spec\.ts)(?::(\d+))?$/.exec(a)
+      if (!m) continue
+      const before = asked.get(m[1])
+      if (!m[2] || before === 'whole') asked.set(m[1], 'whole')
+      else asked.set(m[1], [...(before ?? []), Number(m[2])])
+    }
+    const keep = (s: PlaywrightSuite, lines: number[], under: number[]): PlaywrightSuite => {
+      const at = [...under, s.line ?? 0]
+      return {
+        ...s,
+        specs: (s.specs ?? []).filter((c) => [...at, c.line].some((l) => lines.includes(l!))),
+        suites: (s.suites ?? []).map((inner) => keep(inner, lines, at))
+      }
+    }
+    const count = (s: PlaywrightSuite): number =>
+      (s.specs ?? []).length + (s.suites ?? []).reduce((n, inner) => n + count(inner), 0)
+    return {
+      suites: listing.suites
+        .filter((s) => asked.has(s.title))
+        .map((s) => {
+          const lines = asked.get(s.title)!
+          return lines === 'whole' ? s : keep(s, lines, [])
+        })
+        .filter((s) => count(s) > 0)
+    }
+  }
+
   function playwright(listing: PlaywrightReport, statuses: Statuses = {}) {
     const runs: string[][] = []
     const run: FakeRun = async (_cmd, args, o) => {
       if (!args.includes('test:e2e')) return { status: 0 }
       const out = o.env!.PLAYWRIGHT_JSON_OUTPUT_NAME
       if (args.includes('--list')) {
-        fs.writeFileSync(out, JSON.stringify(listing))
+        const listed = listedAsPlaywrightDoes(listing, args)
+        if (listed.suites.length === 0) {
+          const message = 'Error: No tests found.\nMake sure that arguments are regular expressions'
+          fs.writeFileSync(out, JSON.stringify({ suites: [], errors: [{ message }] }))
+          return { status: 1, stderr: '' }
+        }
+        fs.writeFileSync(out, JSON.stringify(listed))
         return { status: 0 }
       }
       const list = fs
@@ -702,11 +738,28 @@ describe('e2e cases given as <spec>:<line>', () => {
     ])
   })
 
-  it('refuses a line where no case or group starts, naming the spec and the line', async () => {
+  it('refuses a lone line where no case or group starts, naming that spec:line, that a test or describe call must start there, the nearest lines that do, and the spec alone', async () => {
     const dir = root()
     const resolved = await lv.resolveE2eEntries(dir, [arg(dir, 'x.spec.ts:9')], {
       run: playwright(FIRST).run
     })
+    expect(resolved.entries).toBeUndefined()
+    expect(resolved.why).toContain('x.spec.ts:9')
+    expect(resolved.why).toMatch(/describe/)
+    expect(resolved.why).toContain('x.spec.ts:7')
+    expect(resolved.why).toContain('x.spec.ts:11')
+    expect(resolved.why).toMatch(/x\.spec\.ts(?!:\d)/)
+  })
+
+  it('names every given line where no case or group starts, not just the first, even beside a line that does', async () => {
+    const dir = root()
+    const resolved = await lv.resolveE2eEntries(
+      dir,
+      ['x.spec.ts:1', 'x.spec.ts:7', 'x.spec.ts:9'].map((g) => arg(dir, g)),
+      { run: playwright(FIRST).run }
+    )
+    expect(resolved.entries).toBeUndefined()
+    expect(resolved.why).toMatch(/x\.spec\.ts:1\b/)
     expect(resolved.why).toContain('x.spec.ts:9')
   })
 

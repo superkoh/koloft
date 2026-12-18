@@ -1094,6 +1094,7 @@ export function sessionVerb(
   owesItsReply(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
+  waitsOnOneItDidNotStart(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   openStarterOf(tabId: string): string | undefined
   tabOfTheStarterItsReplyWentTo(tabId: string): string | undefined
@@ -1373,16 +1374,20 @@ export function sessionVerb(
     }
   }
 
-  const waitsOnAnother = (sessionId: string): boolean =>
+  const waitsOn = (sessionId: string, counts: (tab: string) => boolean): boolean =>
     d
       .allSessions()
       .some(
         (s) =>
           s.alive &&
           (s.status === 'working' || s.status === 'approval') &&
+          counts(s.tabId) &&
           (repliesOwed.waitsOnSession(s.tabId, sessionId) ||
             !!messagedBy.get(s.tabId)?.has(sessionId))
       )
+  const waitsOnAnother = (sessionId: string): boolean => waitsOn(sessionId, () => true)
+  const waitsOnOneItDidNotStart = (sessionId: string): boolean =>
+    waitsOn(sessionId, (tab) => !startersOfTab(tab).includes(sessionId))
 
   const turnStopped = (tabId: string): void => {
     messagedBy.delete(tabId)
@@ -1938,6 +1943,7 @@ export function sessionVerb(
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
     aMessageIsOnItsWay: (tabId) => onItsWay.has(tabId),
     waitsOnAnother,
+    waitsOnOneItDidNotStart,
     turnIsItsStarters,
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
     tabOfTheStarterItsReplyWentTo: (tabId) => replyHandedToItsStarter.get(tabId),
