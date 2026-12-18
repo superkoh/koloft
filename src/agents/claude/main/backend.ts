@@ -310,6 +310,7 @@ export class ClaudeBackend implements SessionBackend {
   private statusLogsHeld = new Map<string, { upTo: number; reports: StatusLine[] }>()
   private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
   private statusLogCaughtUpFor = new Map<string, string>()
+  private statusLogSizeWhenItsTabAttached = new Map<string, number>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -1010,6 +1011,7 @@ export class ClaudeBackend implements SessionBackend {
     this.statusLogsHeld.delete(full)
     this.statusLogWriters.delete(full)
     this.statusLogCaughtUpFor.delete(full)
+    this.statusLogSizeWhenItsTabAttached.delete(full)
   }
 
   private beforeItsShimRegistration(statusLog: string): boolean {
@@ -1040,8 +1042,10 @@ export class ClaudeBackend implements SessionBackend {
         if (size < cur.offset || readAgainFromItsStart) {
           cur.offset = 0
           cur.tail = []
-          if (readAgainFromItsStart || this.statusLogsHeld.has(full))
-            this.statusLogsHeld.set(full, { upTo: size, reports: [] })
+          if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
+            const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
+            this.statusLogsHeld.set(full, { upTo: Math.min(size, whenItsTabAttached), reports: [] })
+          }
         }
         if (size <= cur.offset) return
         const held = this.statusLogsHeld.get(full)
@@ -1061,6 +1065,7 @@ export class ClaudeBackend implements SessionBackend {
           held.reports.push(...reports)
           if (cur.offset >= held.upTo) {
             this.statusLogsHeld.delete(full)
+            this.statusLogSizeWhenItsTabAttached.delete(full)
             this.handleStatusLinesHeldUntilRead(full, held.reports)
           }
         }
@@ -1086,6 +1091,22 @@ export class ClaudeBackend implements SessionBackend {
     const writer = this.statusLogWriters.get(full)
     const tab = writer && this.liveTabFor(writer)
     return !!tab && tab !== writer.tabId && this.statusLogCaughtUpFor.get(full) !== tab
+  }
+
+  private noteWhereTheStatusLogsStandAsATabAttaches(mirror: string): void {
+    let names: string[]
+    try {
+      names = fs.readdirSync(mirror).filter((name) => name.endsWith(STATUS_LOG_SUFFIX))
+    } catch {
+      return
+    }
+    for (const name of names) {
+      const full = path.join(mirror, name)
+      if (this.statusLogsHeld.has(full)) continue
+      try {
+        this.statusLogSizeWhenItsTabAttached.set(full, fs.statSync(full).size)
+      } catch {}
+    }
   }
 
   private handleStatusLinesHeldUntilRead(full: string, reports: StatusLine[]): void {
@@ -1649,6 +1670,7 @@ export class ClaudeBackend implements SessionBackend {
       tracker.track(handle.id, machine.cwd, machine.tracking)
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
+        this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })

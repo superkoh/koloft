@@ -31,6 +31,16 @@ import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
+import { tmuxSessionName } from '../../../../src/main/remote/launch'
+import type { RemoteTab } from '../../../../src/main/host/host'
+import {
+  claudeBackendIn,
+  MACHINE,
+  makeWorld,
+  ON_THE_MACHINE,
+  recordingPty,
+  recordingSsh
+} from '../../helpers/agentTabs'
 import {
   SHELL_WROTE_EVENT,
   SHELL_WROTE_FIELD
@@ -364,6 +374,72 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     }
   })
 
+  it('reports a turn the claude still running there started and ended after its tab attached, though Koloft first reads its log only once that turn is in it, and still no turn that ended before Koloft quit', async () => {
+    const world = makeWorld()
+    const firstRead = holdFirstReadOf('pty-gone.status.jsonl')
+    try {
+      const mirror = mirrorHookDir(world.userData, MACHINE)
+      const log = path.join(mirror, 'pty-gone.status.jsonl')
+      const itsLines = (...events: string[]): string =>
+        events
+          .map(
+            (event) =>
+              `${JSON.stringify({
+                tabId: 'pty-gone',
+                event,
+                sessionId: STILL_RUNNING_THERE,
+                message: '',
+                tmux: tmuxSessionName(STILL_RUNNING_THERE),
+                ...(event === 'start' && { source: 'startup', [START_IN_STATUS_LOG]: true })
+              })}\n`
+          )
+          .join('')
+      fs.mkdirSync(mirror, { recursive: true })
+      fs.appendFileSync(log, itsLines('start', 'prompt', 'stop'))
+      const events: unknown[] = []
+      let remote: RemoteTab | undefined
+      let bound: string | undefined
+      const recorded = recordingPty('pty-a').pty as object
+      const backend = claudeBackendIn(
+        world,
+        { ...recorded, get: (id: string) => (id === 'pty-a' ? { alive: true } : undefined) },
+        {
+          machine: { run: recordingSsh().run, alive: () => new Set([STILL_RUNNING_THERE]) },
+          remoteTargets: () => [{ host: MACHINE, paths: [] }],
+          tracker: {
+            track: (_id: string, _cwd: string, tracking?: RemoteTab) => void (remote = tracking),
+            bindSession: (_id: string, _transcript: string, sid: string) => void (bound = sid),
+            infoOf: (id: string) => (id === 'pty-a' && bound ? { sessionId: bound } : undefined),
+            remoteOf: (id: string) => (id === 'pty-a' ? remote : undefined),
+            list: () => (remote ? [{ tabId: 'pty-a', alive: true }] : [])
+          } as unknown as Partial<ClaudeBackendDeps['tracker']>,
+          events: (id: string, event: unknown) => void events.push([id, event])
+        }
+      )
+      backend.watchRemoteHookMirrors()
+      const attached = await backend.create({
+        kind: 'claude',
+        cwd: ON_THE_MACHINE,
+        tabId: 'pty-a',
+        resumeSessionId: STILL_RUNNING_THERE
+      })
+      expect(attached.ok).toBe(true)
+      expect(bound).toBe(STILL_RUNNING_THERE)
+      await vi.waitFor(() => expect(firstRead.triesHeldBack()).toBeGreaterThanOrEqual(2), {
+        timeout: 5000
+      })
+      fs.appendFileSync(log, itsLines('prompt', 'stop'))
+      firstRead.letThrough()
+      await vi.waitFor(() => expect(turnsOf(events, 'pty-a')).toContain('stop'), {
+        timeout: 5000
+      })
+      expect(turnsOf(events, 'pty-a')).toEqual(['prompt', 'stop'])
+    } finally {
+      vi.mocked(fs.promises.stat).mockRestore()
+      await world.gone()
+    }
+  })
+
   it('gives a tab that attaches again later in the same run to the claude still running there the same catch-up, and does not report again to the first tab what it already reported live', async () => {
     const m = machineBackend(['pty-a'])
     const statsOfTheLog = statsOf('pty-gone.status.jsonl')
@@ -533,6 +609,7 @@ const AN_OPEN_QUESTION = {
   tool_name: 'AskUserQuestion',
   tool_input: { questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }] }] }
 }
+const STILL_RUNNING_THERE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const A_LONG_PROMPT = 'x'.repeat(2000)
 const TURNS_IN_A_LOG_LONGER_THAN_ONE_READ = 200
 
@@ -548,6 +625,28 @@ function statsOf(logName: string): () => number {
     return realStat(file)
   }) as typeof fs.promises.stat)
   return () => stats
+}
+
+function holdFirstReadOf(logName: string): {
+  triesHeldBack(): number
+  letThrough(): void
+} {
+  const realStat = fs.promises.stat.bind(fs.promises)
+  let held = true
+  let tries = 0
+  vi.spyOn(fs.promises, 'stat').mockImplementation(((file: fs.PathLike) => {
+    if (held && String(file).endsWith(logName)) {
+      tries++
+      return Promise.reject(Object.assign(new Error('not pulled yet'), { code: 'ENOENT' }))
+    }
+    return realStat(file)
+  }) as typeof fs.promises.stat)
+  return {
+    triesHeldBack: () => tries,
+    letThrough: () => {
+      held = false
+    }
+  }
 }
 
 function endedTurn(sid: string, end: 'stop' | 'stop-failed', prompt: object = {}): object[] {

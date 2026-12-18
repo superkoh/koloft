@@ -256,6 +256,7 @@ export interface ClaudeSetup {
   hookSettings?: ClaudeBackendDeps['hookSettings']
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
   messages?: ClaudeBackendDeps['messages']
+  remoteTargets?: ClaudeBackendDeps['remoteTargets']
 }
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
@@ -301,6 +302,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,
+    remoteTargets: c.remoteTargets ?? (() => []),
     setupLine: () => undefined,
     hookSettings: c.hookSettings ?? (() => undefined),
     playwrightMcp: async () => [],
