@@ -124,21 +124,92 @@ describe('when the shared connection to a machine has no room for another comman
   })
 
   // PLATFORM§33 CC§13
-  it("a message for a session's socket on the machine moves the machine as any background command does, and back once the connection of its own cannot be made", async () => {
+  it("a message for a session's socket on the machine rides whichever connection the machine is on, and never moves it either way, since a socket that is not there gets the very words a full connection gives", async () => {
     const opts = { controlDir: tmp }
+    const host = 'socket-box'
     const deliver = (): Promise<void> =>
-      writeToMachineSocket('socket-box', '/tmp/session.sock', '{"type":"message"}\n', opts)
+      writeToMachineSocket(host, '/tmp/session.sock', '{"type":"message"}\n', opts)
+    const noSocketThere =
+      'echo "Stdio forwarding request failed: Session open refused by peer" >&2; exit 255'
+    sshThat(noSocketThere)
+    await expect(deliver()).rejects.toThrow()
+    sshThat('exit 0')
+    await runSsh(host, 'true', opts)
     sshThat(
       'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; exit 255'
     )
-    await expect(deliver()).rejects.toThrow()
+    await runSsh(host, 'true', opts)
     sshThat('exit 0')
     await deliver()
-    sshThat('echo "Permission denied (publickey,password)." >&2; exit 255')
+    sshThat(noSocketThere)
     await expect(deliver()).rejects.toThrow()
     sshThat('exit 0')
-    await deliver()
-    expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill', '%C'])
+    await runSsh(host, 'true', opts)
+    expect(socketsUsed()).toEqual(['%C', '%C', '%C', '%C-spill', '%C-spill', '%C-spill'])
+  })
+
+  describe('a live stream Koloft listens on there', () => {
+    const opts = { controlDir: tmp }
+    const refusal =
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
+    beforeEach(() =>
+      sshThat(
+        [
+          'case "$*" in',
+          `  *move-off*) ${refusal}; exit 255;;`,
+          `  *refused-listen*) ${refusal};;`,
+          '  *listen*) ;;',
+          '  *) exit 0;;',
+          'esac',
+          "trap 'exit 255' TERM",
+          'echo koloft-answer-starts-here',
+          'echo listening',
+          'case "$*" in *drops*) exit 255;; esac',
+          'while :; do /bin/sleep 0.05; done'
+        ].join('\n')
+      )
+    )
+    const listen = async (
+      host: string,
+      cmd: string
+    ): Promise<{ stop: () => void; ended: Promise<void> }> => {
+      let heard!: () => void
+      const listening = new Promise<void>((resolve) => (heard = resolve))
+      let ended!: () => void
+      const end = new Promise<void>((resolve) => (ended = resolve))
+      const stop = listenOverSsh(host, cmd, opts, heard, ended)
+      await listening
+      return { stop, ended: end }
+    }
+
+    // PLATFORM§33
+    it('one Koloft stops while the machine is on the connection of its own leaves the machine there, though ssh then exits as a broken link does', async () => {
+      const host = 'stream-stopped-box'
+      await runSsh(host, 'move-off', opts)
+      const stream = await listen(host, 'listen-stays')
+      stream.stop()
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C-spill'])
+    })
+
+    it('one whose link breaks on its own while the machine is on the connection of its own moves the machine back', async () => {
+      const host = 'stream-broke-box'
+      await runSsh(host, 'move-off', opts)
+      const stream = await listen(host, 'listen-drops')
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C'])
+    })
+
+    it('one refused by a full shared connection moves the machine to a connection of its own, even when Koloft stops it afterwards', async () => {
+      const host = 'stream-turned-away-box'
+      const stream = await listen(host, 'refused-listen-stays')
+      stream.stop()
+      await stream.ended
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C-spill'])
+    })
   })
 
   describe('only a command started since the machine last moved can move it again', () => {
