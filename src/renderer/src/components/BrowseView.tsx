@@ -21,7 +21,9 @@ import type {
 } from '@shared/types'
 import { HIDDEN_BY_DEFAULT_NAMES } from '@shared/types'
 import { basename } from '@shared/preview'
+import { flushSync } from 'react-dom'
 import { installSlideOnHover } from './filesSide'
+import { BrowseRowRun, type RowRuns } from './BrowseRowRun'
 import {
   DIR_PAGE_ROWS,
   NO_MATCHES,
@@ -42,6 +44,7 @@ import {
   pageOfEntries,
   pathsWithTheirFolders,
   persistableExpansion,
+  ROWS_WORTH_DRAWING_ONLY_ON_SCREEN,
   sameEntries,
   scratchpadEntries,
   scratchpadFoldersHiddenWhileEmpty,
@@ -105,6 +108,16 @@ function FileIcon(): JSX.Element {
 }
 
 type SearchMode = 'name' | 'content'
+
+function rowOrder(body: HTMLElement, runs: RowRuns): string[] {
+  const ids: string[] = []
+  for (const el of body.querySelectorAll<HTMLElement>('.ft-node, .bv-run')) {
+    const run = runs.get(el)
+    if (run) ids.push(...run.ids)
+    else if (el.dataset.rowId && !el.closest('.bv-run')) ids.push(el.dataset.rowId)
+  }
+  return ids
+}
 
 const SEC_BOOKMARKS = '__bookmarks__'
 const SEC_RECENTS = '__recents__'
@@ -204,6 +217,11 @@ export function BrowseView({
   const [kbdRow, setKbdRow] = useState<string | null>(null)
 
   const bodyRef = useRef<HTMLDivElement>(null)
+  const runs = useRef<RowRuns>(new Map())
+  const revealInRun = (rowId: string): boolean => {
+    for (const run of runs.current.values()) if (run.reveal(rowId)) return true
+    return false
+  }
   const treeRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = treeRef.current
@@ -656,6 +674,10 @@ export function BrowseView({
         .map((s) => `[data-section="${s}"] .ft-node.active`)
         .join(', ')
     )
+    if (!ownRow && ['tree', 'scratchpad'].some((s) => revealInRun(s + ':' + current))) {
+      revealed.current = current
+      return
+    }
     const treeRowStillComing =
       !ownRow &&
       activeRef.current &&
@@ -668,25 +690,36 @@ export function BrowseView({
 
   const kbdCls = (rowId: string): string => (rowId === kbdRow ? ' kbd-focus' : '')
   useEffect(() => {
-    if (kbdRow)
-      bodyRef.current?.querySelector('.ft-node.kbd-focus')?.scrollIntoView({ block: 'nearest' })
+    if (!kbdRow) return
+    const el = bodyRef.current?.querySelector('.ft-node.kbd-focus')
+    if (el) el.scrollIntoView({ block: 'nearest' })
+    else revealInRun(kbdRow)
   }, [kbdRow])
 
   const onTreeKey = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-    const rows = Array.from(bodyRef.current?.querySelectorAll<HTMLElement>('.ft-node') ?? [])
-    if (!rows.length) return
-    const cur = kbdRow ? rows.findIndex((n) => n.dataset.rowId === kbdRow) : -1
+    const body = bodyRef.current
+    if (!body) return
+    const ids = rowOrder(body, runs.current)
+    if (!ids.length) return
+    const cur = kbdRow ? ids.indexOf(kbdRow) : -1
+    const drawnRow = (): HTMLElement | null => {
+      const id = ids[cur]
+      const find = (): HTMLElement | null =>
+        body.querySelector<HTMLElement>(`.ft-node[data-row-id="${CSS.escape(id)}"]`)
+      if (!find()) flushSync(() => revealInRun(id))
+      return find()
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setKbdRow(rows[Math.min(cur < 0 ? 0 : cur + 1, rows.length - 1)]?.dataset.rowId ?? null)
+      setKbdRow(ids[Math.min(cur < 0 ? 0 : cur + 1, ids.length - 1)] ?? null)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setKbdRow(rows[Math.max(cur < 0 ? 0 : cur - 1, 0)]?.dataset.rowId ?? null)
+      setKbdRow(ids[Math.max(cur < 0 ? 0 : cur - 1, 0)] ?? null)
     } else if (e.key === 'Enter') {
-      if (cur >= 0) rows[cur].click()
+      if (cur >= 0) drawnRow()?.click()
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault()
-      const el = cur >= 0 ? rows[cur] : null
+      const el = cur >= 0 ? drawnRow() : null
       if (el && el.dataset.dir === '1') {
         const open = el.classList.contains('open')
         if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) el.click()
@@ -823,13 +856,40 @@ export function BrowseView({
       setPages((m) => ({ ...m, [dir]: shownPages + 1 }))
       if (kbdRow === moreId && firstHidden) setKbdRow(section + ':' + firstHidden)
     }
+    const rowFor = (e: DirEntry): JSX.Element =>
+      e.isDir
+        ? lazyDir(e.path, e.name, section, e.ignored)
+        : fileRow(e.path, e.name, section, e.ignored ? { ignored: true } : undefined)
+    const drawn: JSX.Element[] = []
+    let stretch: DirEntry[] = []
+    let longStretches = 0
+    const endStretch = (): void => {
+      const one = stretch
+      stretch = []
+      if (one.length < ROWS_WORTH_DRAWING_ONLY_ON_SCREEN) {
+        drawn.push(...one.map(rowFor))
+        return
+      }
+      drawn.push(
+        <BrowseRowRun
+          key={`${section}:${dir}:run${longStretches++}`}
+          ids={one.map((e) => section + ':' + e.path)}
+          row={(i) => rowFor(one[i])}
+          scroller={bodyRef}
+          runs={runs.current}
+        />
+      )
+    }
+    for (const e of rows) {
+      if (e.isDir && expanded.has(e.path)) {
+        endStretch()
+        drawn.push(rowFor(e))
+      } else stretch.push(e)
+    }
+    endStretch()
     return (
       <>
-        {rows.map((e) =>
-          e.isDir
-            ? lazyDir(e.path, e.name, section, e.ignored)
-            : fileRow(e.path, e.name, section, e.ignored ? { ignored: true } : undefined)
-        )}
+        {drawn}
         {notShown > 0 && (
           <div
             key={moreId}
