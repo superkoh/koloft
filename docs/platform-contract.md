@@ -5250,3 +5250,17 @@ signals `-pgid` only while the check says the group is there.
   `@electron/fuses` 1.8.0 on a copy of `node_modules/electron` and on an
   `electron-builder --dir` build; the round-3 identity probes (2026-12-09, a tart VM)
   measured the same for the header and the debugging port.
+
+## §93 `@electron/osx-sign`: an `ignore` given as an array is dropped
+
+- **`signAsync({ ignore: [a, b] })` ignores nothing.** Its option check turns a single
+  `ignore` (a function, string or RegExp) into a one-item list, and turns a list into
+  `undefined`, so every file it walks is signed with `--force`, the listed ones too. A
+  single function is kept and called with each file's absolute path.
+- electron-builder hands a custom `sign` hook one `ignore` function (its own `.kext`,
+  `Contents/PlugIns` and browser-download rules).
+- Measured 2026-12-18 on macOS 27.2 with `@electron/osx-sign` 1.3.3 and electron-builder
+  26.18.0: an `electron-builder --dir` build with a Developer ID identity and
+  `DEBUG=electron-osx-sign*` logged `Signing...` for node-pty's `pty.node` and
+  `spawn-helper` though the hook listed them in an array `ignore`, and no `Skipped...`
+  line at all; their signed bytes then differed from the digests taken before.
