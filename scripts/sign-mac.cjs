@@ -1,7 +1,11 @@
 const { execFile } = require('node:child_process')
 const path = require('node:path')
 const { promisify } = require('node:util')
-const { nativeFilesIn, sealNativeDigests } = require('./native-digests.cjs')
+const {
+  nativeFilesIn,
+  sealNativeDigests,
+  assertNativeDigestsSealed
+} = require('./native-digests.cjs')
 
 const { signAsync } = require('@electron/osx-sign')
 
@@ -63,6 +67,9 @@ exports.default = async function signNativeFilesFirst(given) {
   for (const file of natives)
     await retried(() => promisify(execFile)('codesign', codesignArgs(opts, file)))
   sealNativeDigests(opts.app)
-  const ignore = [opts.ignore ?? []].flat()
-  await retried(() => signAsync({ ...opts, ignore: [...ignore, (f) => natives.includes(f)] }))
+  const ignoredByBuilder = opts.ignore
+  // PLATFORM§93
+  const ignore = (file) => natives.includes(file) || Boolean(ignoredByBuilder?.(file))
+  await retried(() => signAsync({ ...opts, ignore }))
+  assertNativeDigestsSealed(opts.app)
 }
