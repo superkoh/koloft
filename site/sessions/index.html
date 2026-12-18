@@ -522,8 +522,10 @@
             Claude Code and Antigravity sessions are told, in the text Koloft gives them when they
             start, to end every turn that way, also a turn where they only answered a question. They
             do not ask when the turn's message came from Koloft or from a session they did not
-            start, or while a session they started or a background command they ran is still
-            working. Codex sessions are not told this. Nor are a session another session started, a
+            start. While a session they started or a background command they ran is still working,
+            they ask only about something that already waits on you, such as a pull request ready to
+            merge, and otherwise end with their reply alone. Codex sessions are not told this. Nor
+            are a session another session started, a
             <a href="../scheduled/">scheduled</a> run, and your butler.
           </li>
           <li id="what-next-switch">
@@ -541,8 +543,13 @@
           </li>
           <li>
             When a turn ends and the session asks nothing, Koloft sends it a short note five seconds
-            later, starting with <code>(From Koloft:)</code>, that tells it to ask you, even while
-            you are looking at it.
+            later, starting with <code>(From Koloft:)</code>, even while you are looking at it. The
+            note tells it to decide first whether you need to hear from it now. It asks nothing, and
+            ends with one short line, only when you said you will come back to it once something is
+            done (such as "wait until the migration finishes"), or when it only waits on work it
+            started and nothing needs your decision yet. Something that waits on your decision, such
+            as a pull request ready to merge, it asks about at once, even while other work still
+            runs. Otherwise it asks you what comes next.
           </li>
           <li>
             It usually opens that box, and you see what any question brings: the box in its tab, a
@@ -550,9 +557,9 @@
           </li>
           <li>
             A model may answer the note with words only. Then its row gets a ring again (none if you
-            are watching its tab), with no notification, and five seconds later it is told once
-            more. If it answers with words only a second time, it is not told again until you write
-            to it or it starts a turn by itself.
+            are watching its tab), with no notification, and it is not told again until you write to
+            it or it starts a turn by itself. One exception: when it still waits on other work
+            Koloft can see (see below), it is told once more when that work is over.
           </li>
           <li>
             Answer its question, by picking an answer or in your own words, and it goes on. When it
@@ -569,12 +576,15 @@
             The five seconds start over each time you write to it or Koloft types a message into it.
             Nothing is sent while you have typed words in its box and not sent them, while you are
             picking a word in an input method in its tab, while a message is on its way to it, or
-            while it waits on other work Koloft can see, such as a session it started, or one it
-            sent a message to, that is still working or asking you, a background command that still
-            runs or only waits, or a Monitor. Once that other session stops or goes to sleep, the
-            wait is over. A server it left running in the background does not hold the note back.
-            Write to it, or let it start working by itself, and nothing is sent until its next turn
-            ends.
+            while it waits on other work Koloft can see, such as a session it sent a message to (but
+            did not start) that is still working or asking you, a background command that still runs
+            or only waits, or a Monitor. A session it started that is still working holds the note
+            back only when the waiting session was itself started by another session whose tab is
+            still open. Otherwise the note goes out, and if the session then asks nothing, it is
+            held until the session it started stops. Once that other session stops or goes to sleep,
+            the wait is over. A server it left running in the background does not hold the note
+            back. Write to it, or let it start working by itself, and nothing is sent until its next
+            turn ends.
           </li>
           <li>
             When a message from another session comes in while the session shows the question the
