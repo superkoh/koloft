@@ -155,13 +155,11 @@ export class ShellBeforeSignIn {
 
   tail(): string {
     if (this.install) return safeToShow(this.install.wholeLines())
-    const lines = this.linesBeforeItsPrompt ?? this.shell.wholeLines()
+    const lines = this.linesBeforeItsPrompt?.slice(0, -1) ?? this.shell.wholeLines()
     return safeToShow(
       lines
-        .slice(0, -1)
-        .filter(
-          (line) => !this.typed.some((typed) => line.includes(typed) || typed.includes(line.trim()))
-        )
+        .map((line) => this.typed.reduce((left, typed) => left.split(typed).join(''), line))
+        .filter((line) => !this.typed.some((typed) => typed.includes(line.trim())))
     )
   }
 }
