@@ -205,7 +205,7 @@ import { giveWay, readTaggedTable } from './machineTrees'
 import { isRunFolderOf, worktreeHomeOf } from '@shared/cronNames'
 import { GitFreshnessEngine } from './gitFreshness'
 import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
-import { GithubRepos, parseGithubFixture, type GithubReposOptions } from './githubRepos'
+import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
 import { removeStaleLoginDirs } from './githubLogin'
@@ -4934,19 +4934,22 @@ function commitSettings(patch: Partial<Settings>): Settings {
 
 const BAD_GIT_STEP: { ok: false; reason: string } = { ok: false, reason: 'bad request' }
 
-const githubOptions: GithubReposOptions = {
-  fixture: parseGithubFixture(process.env.KOLOFT_GITHUB_FIXTURE),
-  gh: async (args, root) => {
-    await loginEnvReady()
-    return (await gitAccounts?.machineGh(root, args)) ?? runGh(args, await gitAccounts?.ghEnv(root))
-  }
-}
+const githubFixture = parseGithubFixture(process.env.KOLOFT_GITHUB_FIXTURE)
 
 const hosts = new Hosts(
-  localHost(new GithubRepos(githubOptions), {
-    moreSkillFoldersEveryAccountReads: (backend) =>
-      agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
-  }),
+  localHost(
+    new GithubRepos({
+      fixture: githubFixture,
+      gh: async (args, root) => {
+        await loginEnvReady()
+        return runGh(args, await gitAccounts?.ghEnv(root))
+      }
+    }),
+    {
+      moreSkillFoldersEveryAccountReads: (backend) =>
+        agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
+    }
+  ),
   (machine) =>
     new SshHost(machine, {
       run: (cmd, opts) =>
@@ -4976,7 +4979,13 @@ const hosts = new Hosts(
           }
         }
       },
-      github: githubOptions,
+      github: {
+        fixture: githubFixture,
+        gh: async (args, root) => {
+          await loginEnvReady()
+          return (await gitAccounts?.machineGh(root, args)) ?? runGh(args)
+        }
+      },
       tabs: {
         userData: app.getPath('userData'),
         controlDir: remoteControlDir,
