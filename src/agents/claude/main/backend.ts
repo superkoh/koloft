@@ -307,7 +307,9 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
-  private statusLogsHeldWhenFirstRead = new Map<string, { upTo: number; reports: StatusLine[] }>()
+  private statusLogsHeld = new Map<string, { upTo: number; reports: StatusLine[] }>()
+  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
+  private statusLogCaughtUpFor = new Map<string, string>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -1005,7 +1007,9 @@ export class ClaudeBackend implements SessionBackend {
     fs.rmSync(full, { force: true })
     this.statusLogCursors.delete(full)
     this.statusLogDraining.delete(full)
-    this.statusLogsHeldWhenFirstRead.delete(full)
+    this.statusLogsHeld.delete(full)
+    this.statusLogWriters.delete(full)
+    this.statusLogCaughtUpFor.delete(full)
   }
 
   private beforeItsShimRegistration(statusLog: string): boolean {
@@ -1028,19 +1032,19 @@ export class ClaudeBackend implements SessionBackend {
           return
         }
         let cur = this.statusLogCursors.get(full)
+        const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
         if (!cur) {
           cur = { offset: 0, tail: [] }
           this.statusLogCursors.set(full, cur)
-          this.statusLogsHeldWhenFirstRead.set(full, { upTo: size, reports: [] })
         }
-        if (size < cur.offset) {
+        if (size < cur.offset || readAgainFromItsStart) {
           cur.offset = 0
           cur.tail = []
-          if (this.statusLogsHeldWhenFirstRead.has(full))
-            this.statusLogsHeldWhenFirstRead.set(full, { upTo: size, reports: [] })
+          if (readAgainFromItsStart || this.statusLogsHeld.has(full))
+            this.statusLogsHeld.set(full, { upTo: size, reports: [] })
         }
         if (size <= cur.offset) return
-        const held = this.statusLogsHeldWhenFirstRead.get(full)
+        const held = this.statusLogsHeld.get(full)
         const lines = await readAppendedLines(full, held ? held.upTo : size, cur)
         if (!lines) return
         const reports = lines.flatMap((line): StatusLine[] => {
@@ -1050,12 +1054,14 @@ export class ClaudeBackend implements SessionBackend {
             return []
           }
         })
+        const last = reports.at(-1)
+        if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
         if (!held) this.handleStatusLines(reports)
         else {
           held.reports.push(...reports)
           if (cur.offset >= held.upTo) {
-            this.statusLogsHeldWhenFirstRead.delete(full)
-            this.handleStatusLinesHeldWhenFirstRead(held.reports)
+            this.statusLogsHeld.delete(full)
+            this.handleStatusLinesHeldUntilRead(full, held.reports)
           }
         }
         again = true
@@ -1075,7 +1081,14 @@ export class ClaudeBackend implements SessionBackend {
     } catch {}
   }
 
-  private handleStatusLinesHeldWhenFirstRead(reports: StatusLine[]): void {
+  private itsClaudeWasAttachedToSinceItsLastRead(full: string): boolean {
+    if (this.statusLogsHeld.has(full)) return false
+    const writer = this.statusLogWriters.get(full)
+    const tab = writer && this.liveTabFor(writer)
+    return !!tab && tab !== writer.tabId && this.statusLogCaughtUpFor.get(full) !== tab
+  }
+
+  private handleStatusLinesHeldUntilRead(full: string, reports: StatusLine[]): void {
     const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
     const others: StatusLine[] = []
     for (const report of reports) {
@@ -1089,8 +1102,10 @@ export class ClaudeBackend implements SessionBackend {
       ofAClaudeThatOutlivedLastRun.set(tab, itsLines)
     }
     this.handleStatusLines(others)
-    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun)
+    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun) {
+      this.statusLogCaughtUpFor.set(full, tabId)
       this.catchUpWithWhatItDidBeforeThisRun(tabId, lines)
+    }
   }
 
   private catchUpWithWhatItDidBeforeThisRun(tabId: string, lines: StatusLine[]): void {

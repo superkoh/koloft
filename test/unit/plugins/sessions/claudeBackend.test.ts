@@ -130,9 +130,12 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   trackerHeard: [string, string, unknown][]
   writeTranscript(sid: string, records: object[]): void
   appendLog(name: string, lines: unknown[]): void
+  attachAnotherTab(tabId: string, tmuxName: string, sid: string): void
+  closeTab(tabId: string): void
 } {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-machine-'))
   const transcripts = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-transcripts-'))
+  const tabs = { ...MACHINE_TABS }
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const binds: [string, string][] = []
   const events: unknown[] = []
@@ -144,7 +147,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   for (const id of attachedToARunningClaude) markAttached(id, true)
   const backend = new ClaudeBackend({
     pty: {
-      get: (id: string) => (MACHINE_TABS[id] ? { alive: true } : undefined),
+      get: (id: string) => (tabs[id] ? { alive: true } : undefined),
       clearResumeIntent: () => {}
     },
     tracker: {
@@ -160,12 +163,12 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
         boundTo.set(id, sid)
         binds.push([id, sid])
       },
-      remoteOf: (id: string) => MACHINE_TABS[id],
+      remoteOf: (id: string) => tabs[id],
       setRemoteTmuxName: () => {},
       setSessionCrons: heard('setSessionCrons'),
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
-      list: () => Object.keys(MACHINE_TABS).map((tabId) => ({ tabId, alive: true }))
+      list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
@@ -195,13 +198,23 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       fs.appendFileSync(
         path.join(mirrorDir, name),
         lines.map((l) => `${JSON.stringify(l)}\n`).join('')
-      )
+      ),
+    attachAnotherTab: (tabId, tmuxName, sid) => {
+      boundTo.set(tabId, sid)
+      markAttached(tabId, true)
+      tabs[tabId] = { host: 'devbox', tmuxName }
+    },
+    closeTab: (tabId) => {
+      delete tabs[tabId]
+    }
   }
 }
 
+const A_TAB_ATTACHED_LATER = 'pty-d'
+
 describe('ClaudeBackend: the hook mirror of a session on a remote machine', () => {
   afterEach(() => {
-    for (const id of Object.keys(MACHINE_TABS)) markAttached(id, false)
+    for (const id of [...Object.keys(MACHINE_TABS), A_TAB_ATTACHED_LATER]) markAttached(id, false)
   })
 
   // CC§1
@@ -319,6 +332,67 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       expect(turnsOf(m.events, 'pty-a')).toEqual([])
     } finally {
       open.mockRestore()
+    }
+  })
+
+  it('treats a tab that attaches to the claude still running there only after Koloft first read its log as if it had attached first: no ended turn again, the session the log last started, its open turn and question once, and what comes after live', async () => {
+    const m = machineBackend()
+    const statsOfTheLog = statsOf('pty-gone.status.jsonl')
+    try {
+      m.appendLog('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        ...endedTurn('sid-of-pty-a', 'stop'),
+        { ...lastRun('start', 'sid-new'), source: 'clear' },
+        ...endedTurn('sid-new', 'stop'),
+        lastRun('prompt', 'sid-new'),
+        lastRun('ask', 'sid-new', { ask: AN_OPEN_QUESTION })
+      ])
+      await vi.waitFor(() => expect(statsOfTheLog()).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+      expect(m.events).toEqual([])
+      markAttached('pty-a', true)
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+        timeout: 5000
+      })
+      expect(m.boundTo.get('pty-a')).toBe('sid-new')
+      m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-new')])
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), {
+        timeout: 5000
+      })
+      expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked', 'stop'])
+    } finally {
+      vi.mocked(fs.promises.stat).mockRestore()
+    }
+  })
+
+  it('gives a tab that attaches again later in the same run to the claude still running there the same catch-up, and does not report again to the first tab what it already reported live', async () => {
+    const m = machineBackend(['pty-a'])
+    const statsOfTheLog = statsOf('pty-gone.status.jsonl')
+    try {
+      m.appendLog('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        ...endedTurn('sid-of-pty-a', 'stop')
+      ])
+      await vi.waitFor(() => expect(statsOfTheLog()).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+      m.appendLog('pty-gone.status.jsonl', [
+        lastRun('prompt', 'sid-of-pty-a'),
+        lastRun('ask', 'sid-of-pty-a', { ask: AN_OPEN_QUESTION })
+      ])
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+        timeout: 5000
+      })
+      m.closeTab('pty-a')
+      m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sa', 'sid-of-pty-a')
+      await vi.waitFor(() => expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toContain('asked'), {
+        timeout: 5000
+      })
+      m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
+      await vi.waitFor(() => expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toContain('stop'), {
+        timeout: 5000
+      })
+      expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toEqual(['prompt', 'asked', 'stop'])
+      expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+    } finally {
+      vi.mocked(fs.promises.stat).mockRestore()
     }
   })
 
@@ -464,6 +538,16 @@ const TURNS_IN_A_LOG_LONGER_THAN_ONE_READ = 200
 
 function lastRun(event: string, sid: string, more: object = {}): object {
   return { tabId: 'pty-gone', event, sessionId: sid, message: '', tmux: 'k-sa', ...more }
+}
+
+function statsOf(logName: string): () => number {
+  const realStat = fs.promises.stat.bind(fs.promises)
+  let stats = 0
+  vi.spyOn(fs.promises, 'stat').mockImplementation(((file: fs.PathLike) => {
+    if (String(file).endsWith(logName)) stats++
+    return realStat(file)
+  }) as typeof fs.promises.stat)
+  return () => stats
 }
 
 function endedTurn(sid: string, end: 'stop' | 'stop-failed', prompt: object = {}): object[] {
