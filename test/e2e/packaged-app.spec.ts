@@ -16,6 +16,7 @@ const REPO_ROOT = path.join(__dirname, '..', '..')
 const ELECTRON_BUILDER_CLI = path.join(REPO_ROOT, 'node_modules', 'electron-builder', 'cli.js')
 const PACKAGED_BUILD_APIKEY_SVC = 'koloft-anthropic-api'
 const PACKING_TAKES_UP_TO_MS = 10 * 60_000
+const PACK_LOG_TAIL_CHARS = 4000
 const BOOTS_WITHIN_MS = 30_000
 const A_REFUSED_START_ENDS_WITHIN_MS = 15_000
 const QUITS_WITHIN_MS = 10_000
@@ -34,19 +35,28 @@ let koloftApp: string
 
 function packTheApp(): string {
   packedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-packaged-'))
-  execFileSync(
-    process.execPath,
-    [
-      ELECTRON_BUILDER_CLI,
-      '--mac',
-      '--arm64',
-      '--dir',
-      '-c.mac.identity=-',
-      '-c.npmRebuild=false',
-      `-c.directories.output=${packedDir}`
-    ],
-    { cwd: REPO_ROOT, stdio: 'ignore' }
-  )
+  const packLog = path.join(packedDir, 'electron-builder.log')
+  const packLogFd = fs.openSync(packLog, 'w')
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        ELECTRON_BUILDER_CLI,
+        '--mac',
+        '--arm64',
+        '--dir',
+        '-c.mac.identity=-',
+        '-c.npmRebuild=false',
+        `-c.directories.output=${packedDir}`
+      ],
+      { cwd: REPO_ROOT, stdio: ['ignore', packLogFd, packLogFd] }
+    )
+  } catch (error) {
+    const printed = fs.readFileSync(packLog, 'utf8').slice(-PACK_LOG_TAIL_CHARS)
+    throw new Error(`${(error as Error).message}\nelectron-builder printed:\n${printed}`)
+  } finally {
+    fs.closeSync(packLogFd)
+  }
   return path.join(packedDir, 'mac-arm64', 'Koloft.app')
 }
 
