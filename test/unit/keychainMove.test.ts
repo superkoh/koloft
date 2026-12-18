@@ -11,6 +11,7 @@ vi.mock('electron', async () => {
     app: { getPath: () => base, getName: () => 'koloft', isPackaged: false },
     safeStorage: {
       encryptStringAsync: async (text: string) => {
+        await store.sealHeldUntil
         if (store.lock.encrypt) throw new Error('Error while encrypting')
         return Buffer.from(text, 'utf8').reverse()
       },
@@ -27,6 +28,7 @@ const store = vi.hoisted(() => ({
   legacy: new Map<string, string>(),
   calls: [] as string[],
   beforeFind: undefined as undefined | ((nth: number) => Promise<void>),
+  sealHeldUntil: undefined as undefined | Promise<void>,
   lock: { encrypt: false, decrypt: false, decryptGarbles: false, legacyDelete: false }
 }))
 
@@ -81,6 +83,18 @@ const OAUTH = keychainService('koloft', 'oauth')
 const olderEntry = (name: string): string | undefined => store.legacy.get(`${OAUTH}|${name}`)
 const sealedFiles = (): string[] =>
   fs.existsSync(sealedFolder) ? fs.readdirSync(sealedFolder) : []
+const RELEASE_A_HELD_SEAL_ANYWAY_AFTER_MS = 500
+const everyMoveOfBravoDone = async (): Promise<void> => {
+  upsertAccountMeta({
+    name: 'bravo',
+    kind: 'oauth',
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 1
+  })
+  await moveLegacySecrets([], [])
+}
 
 beforeEach(async () => {
   delete process.env.KOLOFT_TEST_BACKGROUND
@@ -92,6 +106,7 @@ beforeEach(async () => {
   store.legacy.clear()
   store.calls.length = 0
   store.beforeFind = undefined
+  store.sealHeldUntil = undefined
   Object.assign(store.lock, {
     encrypt: false,
     decrypt: false,
@@ -141,6 +156,7 @@ describe('a secret Koloft stores is sealed by Koloft itself, never written throu
     store.lock.legacyDelete = true
     expect(await keychainWrite('oauth', 'bravo', 'new')).toBe(false)
     expect(await keychainRead('oauth', 'bravo')).toBe('old')
+    await everyMoveOfBravoDone()
   })
 
   it('a write made while the start-up move works on the same entry is the one kept', async () => {
@@ -195,8 +211,22 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
   it('is read, sealed, read back, and only then removed', async () => {
     store.legacy.set(`${OAUTH}|bravo`, 'from-before')
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
-    expect(olderEntry('bravo')).toBeUndefined()
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+    expect(olderEntry('bravo')).toBeUndefined()
+    expect(sealedFiles()).toHaveLength(1)
+  })
+
+  it('a read hands back the older entry’s secret at once, without waiting for its move, and the move is done before the next read of that entry', async () => {
+    let releaseTheSeal = (): void => {}
+    store.sealHeldUntil = new Promise((resolve) => (releaseTheSeal = resolve))
+    const fallback = setTimeout(() => releaseTheSeal(), RELEASE_A_HELD_SEAL_ANYWAY_AFTER_MS)
+    store.legacy.set(`${OAUTH}|bravo`, 'from-before')
+    expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+    expect(olderEntry('bravo')).toBe('from-before')
+    releaseTheSeal()
+    clearTimeout(fallback)
+    expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+    expect(olderEntry('bravo')).toBeUndefined()
   })
 
   it('the sealed file and its folder reach the disk before the older entry is deleted, so a power cut keeps one of them', async () => {
@@ -219,6 +249,7 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     try {
       store.legacy.set(`${OAUTH}|bravo`, 'from-before')
       expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+      expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
       expect(
         store.calls.filter((c) => ['sync', 'rename', 'delete-generic-password'].includes(c))
       ).toEqual(['sync', 'rename', 'sync', 'delete-generic-password'])
@@ -237,9 +268,11 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
       store.legacy.set(`${OAUTH}|bravo`, 'from-before')
       store.lock[lock] = true
       expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+      await everyMoveOfBravoDone()
       expect(olderEntry('bravo')).toBe('from-before')
       expect(sealedFiles()).toEqual([])
       store.lock[lock] = false
+      expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
       expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
       expect(olderEntry('bravo')).toBeUndefined()
     })
@@ -247,17 +280,11 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
 
   it('when removing the older entry fails, the sealed copy is used and the next start removes it', async () => {
     store.legacy.set(`${OAUTH}|bravo`, 'from-before')
-    upsertAccountMeta({
-      name: 'bravo',
-      kind: 'oauth',
-      enabled: true,
-      fable: 'unknown',
-      status: 'ok',
-      addedAt: 1
-    })
     store.lock.legacyDelete = true
     expect(await keychainRead('oauth', 'bravo')).toBe('from-before')
+    await everyMoveOfBravoDone()
     expect(olderEntry('bravo')).toBe('from-before')
+    expect(sealedFiles()).toHaveLength(1)
     store.lock.legacyDelete = false
     await moveLegacySecrets([], [])
     expect(olderEntry('bravo')).toBeUndefined()
@@ -268,8 +295,8 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     await keychainWrite('oauth', 'bravo', 'sealed-before-downgrade')
     store.legacy.set(`${OAUTH}|bravo`, 'signed-in-on-the-older-build')
     expect(await keychainRead('oauth', 'bravo')).toBe('signed-in-on-the-older-build')
-    expect(olderEntry('bravo')).toBeUndefined()
     expect(await keychainRead('oauth', 'bravo')).toBe('signed-in-on-the-older-build')
+    expect(olderEntry('bravo')).toBeUndefined()
   })
 
   it('at start, every account, git account and bot token an older Koloft left moves, read or not', async () => {

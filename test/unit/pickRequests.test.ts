@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -11,6 +11,7 @@ import { passOf, TAB_PASS_ENV } from '../../src/main/tabPass'
 
 const TAB = 'tab-1'
 const SECRET = 'sk-handed-over'
+const A_MINUTE_MS = 60_000
 let pickDir: string
 let picked: number
 
@@ -83,5 +84,19 @@ describe('a sign-in a shim never took does not stay on disk', () => {
     removeSecretsLeftInPicks(pickDir)
     expect(fs.existsSync(left)).toBe(false)
     expect(fs.existsSync(fresh)).toBe(true)
+  })
+
+  it('one a run that ended just before this start handed over is removed later in this run, not left for a later start', () => {
+    const fromTheRunBefore = path.join(pickDir, `${PICKED_SECRET_FILE_PREFIX}crashed`)
+    fs.writeFileSync(fromTheRunBefore, SECRET, { mode: 0o600 })
+    vi.useFakeTimers()
+    try {
+      removeSecretsLeftInPicks(pickDir)
+      expect(fs.existsSync(fromTheRunBefore)).toBe(true)
+      vi.advanceTimersByTime(A_MINUTE_MS)
+      expect(fs.existsSync(fromTheRunBefore)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
