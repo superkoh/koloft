@@ -341,9 +341,9 @@ Working principles:
     `node node_modules/electron/install.js` once, or the first launch stalls on a
     silent download.
   - `vendor/` (the git, gh, Git Credential Manager and Node Koloft ships) is fetched by
-    the SessionStart hook when it is missing or behind `scripts/vendor-release.json`;
-    elsewhere run `node scripts/fetch-vendor.cjs`, or a dev build stops at launch
-    without Node and `bundled-git-gh.spec.ts` fails without git and gh.
+    the SessionStart hook when missing or behind `scripts/vendor-release.json`; else run
+    `node scripts/fetch-vendor.cjs`, or a dev build stops at launch and
+    `bundled-git-gh.spec.ts` fails.
 - The repo's hooks are Claude Code's `.claude/settings.json`, Codex's
   `.codex/config.toml` and Antigravity's `.agents/hooks.json` (ADR-0053). Codex runs a
   hook only once its line is trusted in that machine's Codex config, and skips an
