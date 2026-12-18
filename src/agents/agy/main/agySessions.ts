@@ -3737,7 +3737,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       ? agySend(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, text)
       : run.api?.send(id, text)
     if (!sending) return typedInstead(tabId, 'its local API is not known')
-    const failed = await sending.then(() => undefined, errorText)
-    return failed === undefined || typedInstead(tabId, failed)
+    try {
+      await sending
+      return true
+    } catch (error) {
+      return typedInstead(tabId, errorText(error))
+    }
   }
 }

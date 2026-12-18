@@ -216,10 +216,7 @@ export class AgyApi {
     return (this.finding ??= (async () => {
       try {
         const refused: string[] = []
-        const ports = await listeningPorts(this.pid).catch((error: unknown) => {
-          throw new Error(`agy API not found: ${errorText(error)}`)
-        })
-        for (const port of ports) {
+        for (const port of await listeningPorts(this.pid)) {
           try {
             await post(port, this.token, 'GetStatus', {})
             this.port = port
@@ -229,7 +226,7 @@ export class AgyApi {
           }
         }
         throw new Error(
-          `agy API not found: ${refused.length ? refused.join('; ') : `process ${this.pid} listens on no TCP port`}`
+          refused.length ? refused.join('; ') : `process ${this.pid} listens on no TCP port`
         )
       } finally {
         this.finding = undefined
@@ -250,7 +247,7 @@ export class AgyApi {
       }
     }
     const port = await this.findPort().catch((error: unknown) => {
-      throw new Error(lost + errorText(error))
+      throw new Error(`${lost}agy API not found: ${errorText(error)}`)
     })
     return post(port, this.token, method, body)
   }
