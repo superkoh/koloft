@@ -8,7 +8,7 @@ import path from 'path'
 import type { Duplex } from 'stream'
 import WebSocket, { WebSocketServer } from 'ws'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
-import { SHORT_TMP_DIR, ownedByThisRun } from '../../../main/leftovers'
+import { SHORT_TMP_DIR, ownedByThisRun, pidAlive } from '../../../main/leftovers'
 import { answerStreamOf } from '../../../main/remote/ssh'
 import { sharedProcessTable, type ProcessRow } from '../../../main/processTable'
 import { envMs } from '@core/agent/sessionRuntime'
@@ -135,9 +135,12 @@ function headOf({ id, method }: Record<string, unknown>): CodexFrameHead {
   return typeof id === 'string' || typeof id === 'number' ? { replyTo: id } : {}
 }
 
-interface OwnedProcess {
-  pid: number
-  inRootGroup: boolean
+const SIGTERM_GRACE_MS = 1200
+const SIGKILL_GRACE_MS = 2000
+const LAST_STOP_ROUND = 2
+
+function outsideGroup(root: number, owned: ProcessRow[]): number[] {
+  return owned.filter((row) => row.pgid !== root).map((row) => row.pid)
 }
 
 const processObservers = new Set<(rows: ProcessRow[]) => void>()
@@ -284,52 +287,61 @@ class CodexProcess implements CodexUpstream {
     this.unwatch?.()
     const root = this.child.pid
     if (!root) return
-    // CODEX§5
-    let alive = await this.ownedNow(root, this.lastSampled(root))
+    // CODEX§5 PLATFORM§89
+    const before = await sharedProcessTable.fresh()
+    let outsideTheGroup = before ? outsideGroup(root, this.ownedProcesses(before.rows)) : []
+    const allInTheGroup = !!before && !outsideTheGroup.length
     this.child.stdin.end()
-    for (const phase of ['SIGTERM', 'SIGKILL'] as const) {
-      if (phase === 'SIGKILL' && alive.length) alive = await this.ownedNow(root, alive)
-      if (alive.length) {
-        if (alive.some((one) => one.inRootGroup)) signal(-root, phase)
-        for (const one of alive) if (!one.inRootGroup) signal(one.pid, phase)
+    const termed = new Set<number>()
+    for (let round = 0; round <= LAST_STOP_ROUND; round++) {
+      let termedNow = false
+      if (pidAlive(-root)) {
+        signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
+        termedNow ||= round === 0
       }
-      const deadline = Date.now() + (phase === 'SIGTERM' ? 1200 : 2000)
-      while (alive.length && Date.now() < deadline) {
-        await sleep(40)
-        alive = alive.filter((one) => this.stillRuns(root, one.pid))
+      for (const pid of outsideTheGroup) {
+        signal(pid, termed.has(pid) ? 'SIGKILL' : 'SIGTERM')
+        termedNow ||= !termed.has(pid)
+        termed.add(pid)
       }
-      if (!alive.length) {
-        this.child.stdout.destroy()
-        this.child.stderr.destroy()
-        return
+      const ended = (): boolean =>
+        this.exited && !pidAlive(-root) && !outsideTheGroup.some(pidAlive)
+      const deadline = Date.now() + (termedNow ? SIGTERM_GRACE_MS : SIGKILL_GRACE_MS)
+      while (!ended() && Date.now() < deadline) await sleep(40)
+      if (allInTheGroup) {
+        if (ended()) return this.closePipes()
+        continue
       }
+      const table = await sharedProcessTable.fresh()
+      const left = table ? this.ownedProcesses(table.rows) : undefined
+      if (left && !left.length) return this.closePipes()
+      if (!left && ended()) {
+        this.endLeftoversOnceASampleSeesThem()
+        return this.closePipes()
+      }
+      if (left) outsideTheGroup = outsideGroup(root, left)
     }
     throw new Error('Could not confirm that the Codex run stopped')
   }
 
-  private async ownedNow(root: number, unread: OwnedProcess[]): Promise<OwnedProcess[]> {
-    const table = await sharedProcessTable.fresh()
-    if (!table) return unread
-    return this.ownedProcesses(table.rows).map((row) => ({
-      pid: row.pid,
-      inRootGroup: row.pgid === root
-    }))
+  private closePipes(): void {
+    this.child.stdout.destroy()
+    this.child.stderr.destroy()
   }
 
-  private lastSampled(root: number): OwnedProcess[] {
-    const pids = new Set(this.owned.keys())
-    if (!this.exited) pids.add(root)
-    return [...pids].map((pid) => ({ pid, inRootGroup: pid === root }))
-  }
-
-  private stillRuns(root: number, pid: number): boolean {
-    if (pid === root) return !this.exited
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'EPERM'
-    }
+  private endLeftoversOnceASampleSeesThem(): void {
+    const termed = new Set<number>()
+    this.unwatch = watchProcesses((rows) => {
+      const left = this.ownedProcesses(rows)
+      if (!left.length) return this.unwatch?.()
+      for (const row of left)
+        try {
+          signal(row.pid, termed.has(row.pid) ? 'SIGKILL' : 'SIGTERM')
+          termed.add(row.pid)
+        } catch (error) {
+          console.error(`[koloft] Could not end process ${row.pid} a Codex run left: ${error}`)
+        }
+    })
   }
 
   private ownedProcesses(rows: ProcessRow[]): ProcessRow[] {
