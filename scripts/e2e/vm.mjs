@@ -62,11 +62,11 @@ const NOT_COPIED_INTO_THE_VM = [
   '/test-results',
   '/.claude',
   `/${BATCH_CHECKOUT_FOLDER}`,
-  '/dist',
-  '/release/*',
-  '/release-beta'
+  '/dist'
 ]
 const PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM = '/release/mac-arm64'
+// PLATFORM§85
+const NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY = ['/release/*', '/release-beta']
 const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
 const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
@@ -294,6 +294,7 @@ function rsync(from, to) {
       '--delete',
       `--include=${PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM}`,
       ...NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`),
+      ...NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY.map((p) => `--filter=-s ${p}`),
       '-e',
       ['ssh', ...SSH_OPTIONS].join(' '),
       from,
