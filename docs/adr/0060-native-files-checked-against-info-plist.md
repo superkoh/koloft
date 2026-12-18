@@ -17,6 +17,11 @@ ships (its scripts, sources and prebuilt binaries) is packed inside `app.asar` o
 out. ccstatusline and playwright-cli stay in `app.asar.unpacked` unchecked: Koloft's own
 process never loads them, and the Node that runs them (ADR-0059) is not Koloft, so a
 changed copy gets nothing its author could not get by running it themselves.
+**Cost taken**: the check reads each file once and node-pty opens it again a moment
+later, so a program running as the owner that can write inside Koloft.app and swaps
+`pty.node` in that gap still gets its code loaded; a swap the check sees shows the owner
+the "cannot start" box. Only library validation (dropping `disable-library-validation`)
+closes the gap, as macOS then checks the file as it maps it.
 **Rejected**: writing the digests into a file inside `app.asar` — the archive is built,
 and its header digest written to `Info.plist`, before any hook runs, so the file would
 have to be patched in place and both digests recomputed. `Info.plist` is what Electron's
