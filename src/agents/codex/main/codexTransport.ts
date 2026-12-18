@@ -287,7 +287,7 @@ class CodexProcess implements CodexUpstream {
     this.unwatch?.()
     const root = this.child.pid
     if (!root) return
-    // CODEX§5 PLATFORM§89
+    // CODEX§5 PLATFORM§90
     const before = await sharedProcessTable.fresh()
     let outsideTheGroup = before ? outsideGroup(root, this.ownedProcesses(before.rows)) : []
     const allInTheGroup = !!before && !outsideTheGroup.length

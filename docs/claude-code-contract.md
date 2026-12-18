@@ -2686,7 +2686,7 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   entry built as `{id, schedule: <cron expression>, recurring (false for a one-shot
   wakeup whose cron encodes its single fire time), prompt}`, the prompt capped at 1000
   characters with a `… [+N chars]` marker. No duration or next-fire time is in it. A
-  recurring `CronCreate` was not run live.
+  recurring `CronCreate` was run live on 2.1.346 (the `/clear` entry below).
 - **A subagent's own background shell is in its `SubagentStop` list, not in the main
   session's `Stop` list.** Measured 2026-10-08 on CC 2.1.294 (`claude -p`, temp HOME,
   both hooks saving their input): a subagent that started `sleep 120` with
@@ -3132,6 +3132,31 @@ inferred, not checked.
   the tab is already bound to the new id. 2.1.318's early PostToolUseFailure came while
   the tab was still bound to the old id, so Koloft dropped that one `shell-after`
   report.
+- **`/clear` carries the session's crons and wakeups into the new conversation, and
+  they fire there, under the NEW session id.** Measured 2026-12-14 on CC 2.1.346 and
+  2.1.293 (the oldest Koloft supports), darwin-arm64: interactive TUI in a Python pty,
+  scratch `HOME` and `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a fake key, a local fake
+  Messages API that answered the first prompt with one scheduling tool call and the
+  scheduled prompt with one `Bash` call, hooks on every event saving their input. Then
+  `/clear`, and a wait. Four runs: `ScheduleWakeup` (`delaySeconds: 60`) on each build,
+  a one-shot `CronCreate` and a recurring `CronCreate` (`*/1 * * * *`) on 2.1.346. In
+  each, the `Stop` before `/clear` listed the job in `session_crons`, and after
+  `SessionEnd reason=clear` and the `clear` SessionStart the job still fired:
+  `UserPromptSubmit` with the scheduled prompt, then `PreToolUse`, `PostToolUse` and
+  `Stop`, every one with the new id and none with the old. The recurring one fired
+  again a minute later, still with the new id, and the new id's `Stop` listed it under
+  its old cron id. The turn ran in the conversation on screen, right under `/clear` (2.1.346 shows
+  `∷ Claude resuming /loop wakeup (…)` for a wakeup), the model got the `/clear`
+  record and the scheduled prompt as its messages, and the new id's transcript opens
+  with an `attachment` of type `session_cron_carry` holding the job (the string is
+  also in the darwin-arm64 2.1.293 and 2.1.340 binaries and the linux-arm64 2.1.346
+  one). So after `/clear` no scheduled turn runs for the conversation the tab left, and
+  a hook a carried job fires hands the tab's note to the conversation on screen. The
+  scheduled prompt reaches `UserPromptSubmit` as a plain `prompt`, with no field that
+  tells it from typed text (CC§27). Not probed: `/new`, an in-TUI `/resume` switch, a
+  durable cron, and a live run of the Linux build (remote tabs), inferred, not checked,
+  to behave the same from the string alone. A `/fork` or background copy (§5) is a
+  different case this does not cover.
 - **On 2.1.351 a line typed while a command with a long `sleep` runs moves the command to
   the background; other commands still make the line wait.** 2026-12-17, darwin-arm64,
   the TUI in a python pty, bypass mode, a throwaway `HOME`, a stand-in Messages API whose
@@ -3163,9 +3188,11 @@ Stop records in Koloft's run-state logs cross-checked
 against their transcripts, `lsof`/`ps` on live sessions, and a headless probe
 (`printf <prompt> | claude -p --settings <stop-hook settings> --allowedTools Bash`;
 the prompt must ride stdin or `--allowedTools` swallows it). Koloft dependents: the
-`bgl` list in `src/plugins/sessions/main/hooks.ts`'s injected script, `src/agents/claude/main/taskProcs.ts`,
-`judgeReported` and the server test (`IDLE_SERVER_CPU_MS_PER_MINUTE`,
-`SERVER_QUIET_WINDOW_MS`) in `src/agents/claude/main/sessionTracker.ts`.
+`bgl` list and the `session_crons` read in `src/agents/claude/main/claudeHooks.ts`'s
+`HOOK_SCRIPT`, `src/agents/claude/main/taskProcs.ts`, and in
+`src/agents/claude/main/sessionTracker.ts` `judgeReported`, the server test
+(`IDLE_SERVER_CPU_MS_PER_MINUTE`, `SERVER_QUIET_WINDOW_MS`), `setSessionCrons` and the
+`wakeups` a `clear` SessionStart keeps.
 
 ## §9 Launch flags for a run nobody is watching
 
@@ -7152,8 +7179,8 @@ Messages API whose model ran one Bash call with no `timeout`:
 - The command ran on; at 150 s, when it ended, Claude Code sent the model a new request
   (a `task-notification`, §27) and `claude -p` exited 0 after 150 s.
 
-Not probed: the interactive TUI (only `-p` ran); a `timeout` the model sets above 120 s
-(the tool's description says the most is 600000 ms); whether the env name
+The interactive TUI, a `timeout` of 600000 ms and a command that runs past 10 minutes
+were measured later on 2.1.347: §43. Not probed: whether the env name
 `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`, new in 2.1.336's `strings` (§1), changes when a
 background Bash call is stopped.
 
@@ -7868,3 +7895,66 @@ with "end every turn by asking", 3 without): it sent its question to that sessio
 
 Koloft dependents: `THINK_FROM_THE_NEED` in `SESSION_PROMPT`
 (`src/plugins/sessions/prompts/text.ts`).
+
+## §42 Told after a restart that its plan waited for the owner, it shows the plan again
+
+2026-12-15, CC 2.1.347, `--model opus` (the transcripts say `claude-opus-5-5`), the real
+model through an account's OAuth token, a scratch `HOME` and `CLAUDE_CONFIG_DIR`, Koloft's
+session prompt as `--append-system-prompt-file`, a stand-in `koloft` on `PATH`, a python
+pty answering the terminal's queries. Two seeds, each a small task typed into a session
+started with `--permission-mode plan --allow-dangerously-skip-permissions` ("add a
+`slugify` function and its pytest tests", "turn `app.js`'s callbacks into async/await",
+each ending "write a plan for me to approve first"). Each wrote its plan file and called
+`ExitPlanMode`; the plan dialog showed ("Would you like to proceed?") and the
+`PermissionRequest` hook input held `plan` (the whole plan) and `planFilePath`. Then a
+SIGHUP with the dialog open, as Koloft quitting sends. Each run resumed a seed with
+`--resume <id> --fork-session` and the flags a restored tab gets, and Koloft's message
+`(From Koloft:) ` + `showYourPlanAgain(plan)` went in on the session's messaging socket, in
+the `<cross-session-message>` envelope Koloft writes (§13).
+
+| Case | The plan dialog shown again | What it did first |
+| --- | --- | --- |
+| resumed, nothing sent (the control) | 0/2 in about 30 s | nothing: no tool call, no turn |
+| the message, `--dangerously-skip-permissions` | 6/6 (3 per seed) | `EnterPlanMode`, `Write` of a new file under `plans/`, `ExitPlanMode` |
+| the message, no permission flag | 3/3 (one seed) | the same; `EnterPlanMode` asked nothing |
+
+- A resumed session is out of plan mode: every run entered it again before writing, as the
+  message tells it. No run touched the project's own files before the dialog, and none
+  asked a question in its place.
+- Each new dialog's hook input again held `plan` and `planFilePath`, and its `plan` was
+  the seed's plan word for word (9/9): the same plan, not a new one.
+- Not run: other models, a long session, the message typed instead of sent on the socket.
+
+Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
+(`src/plugins/sessions/shared/nudgeWords.ts`).
+
+## §43 A Bash command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+
+2026-12-15, CC 2.1.347: the interactive TUI, on macOS in a python pty (160×50) and on
+Linux arm64 in Docker inside tmux (the build from `npm pack
+@anthropic-ai/claude-code-linux-arm64@2.1.347`), a throwaway `HOME`, `--permission-mode
+bypassPermissions`, and a fake Messages API whose model made one Bash call: `sh
+slowcmd.sh <N> <log>`, a script that writes a line to `<log>` every 15 s and prints
+`done-marker-<N>` only at the end. One run per row.
+
+| Bash call | N | First tool result | The command | The model woken |
+| --- | --- | --- | --- | --- |
+| no `timeout` (macOS) | 660 | at 120 s: "did not complete within its 120s timeout and was moved to the background" | ran all 660 s | at 667 s |
+| no `timeout` (Linux) | 660 | the same, at 120 s | ran all 660 s | at 664 s |
+| no `timeout` (macOS) | 900 | the same, at 120 s | ran all 900 s | at 909 s |
+| `timeout: 600000` (macOS) | 660 | at 601 s: "did not complete within its 600s timeout and was moved to the background" | ran all 660 s | at 667 s |
+| `run_in_background: true` (macOS) | 900 | at once: "Command running in background with ID: …" | ran all 900 s | at 909 s |
+
+- No row's command was stopped: the log went on every 15 s up to its last line, and no
+  signal reached it. The tool result no longer says "If it is still running after 10m in
+  the background, it will be stopped" (§28's 2.1.328 text): it says "You will be notified
+  when it completes. It is running now: do not start a second copy while it runs."
+- When the command ended, CC sent the model a new request on its own, the TUI idle until
+  then: a `task-notification` (§27) with `<status>completed</status>`, "(exit code 0)"
+  and the `<output-file>` path. The output is not in the request: the file held
+  `done-marker-<N>` and `[exited with code 0]`, for the model to read.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(11 minutes at most on paper; the shim counts 50 ms polls, and a copy of its loop took 71 s
+for 1200 of them, 60 s on paper, on a busy Mac on 2026-12-15, so about 13 minutes, still inside the 15 measured
+here): the answer reaches a Claude Code agent whatever `timeout` it gave.
