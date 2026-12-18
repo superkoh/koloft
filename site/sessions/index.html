@@ -578,13 +578,13 @@
             picking a word in an input method in its tab, while a message is on its way to it, or
             while it waits on other work Koloft can see, such as a session it sent a message to (but
             did not start) that is still working or asking you, a background command that still runs
-            or only waits, or a Monitor. A session it started that is still working holds the note
-            back only when the waiting session was itself started by another session whose tab is
-            still open. Otherwise the note goes out, and if the session then asks nothing, it is
-            held until the session it started stops. Once that other session stops or goes to sleep,
-            the wait is over. A server it left running in the background does not hold the note
-            back. Write to it, or let it start working by itself, and nothing is sent until its next
-            turn ends.
+            or only waits, or a Monitor. A session it started that is still working or asking you
+            holds the note back only when the waiting session was itself started by another session
+            whose tab is still open. Otherwise the note goes out, and if the session then asks
+            nothing, it is held until the session it started stops. Once that other session stops or
+            goes to sleep, the wait is over. A server it left running in the background does not
+            hold the note back. Write to it, or let it start working by itself, and nothing is sent
+            until its next turn ends.
           </li>
           <li>
             When a message from another session comes in while the session shows the question the
