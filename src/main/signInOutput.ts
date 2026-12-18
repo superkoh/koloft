@@ -93,8 +93,8 @@ class KeptOutput {
     this.cut = true
   }
 
-  wholeLines(): string[] {
-    const lines = screenLines(this.text)
+  wholeLines(upTo = this.text.length): string[] {
+    const lines = screenLines(this.text.slice(0, upTo))
     return this.cut ? lines.slice(1) : lines
   }
 }
@@ -119,7 +119,7 @@ function safeToShow(lines: string[]): string {
 
 export class ShellBeforeSignIn {
   private readonly shell = new KeptOutput()
-  private reachedItsPrompt = false
+  private linesBeforeItsPrompt: string[] | null = null
   private install: KeptOutput | null = null
   private installEnded = false
 
@@ -142,9 +142,13 @@ export class ShellBeforeSignIn {
     }
     const from = this.shell.add(data)
     const at = this.shell.text.indexOf(LAUNCHED_SEEN, from)
-    const before = at < 0 ? this.shell.text : this.shell.text.slice(0, at)
-    if (LINE_EDITOR_STARTS_READING.some((signal) => before.includes(signal, from)))
-      this.reachedItsPrompt = true
+    if (!this.linesBeforeItsPrompt) {
+      const before = at < 0 ? this.shell.text : this.shell.text.slice(0, at)
+      const reads = LINE_EDITOR_STARTS_READING.map((signal) => before.indexOf(signal, from))
+        .filter((found) => found >= 0)
+        .sort((a, b) => a - b)[0]
+      if (reads !== undefined) this.linesBeforeItsPrompt = this.shell.wholeLines(reads)
+    }
     if (at < 0) return this.shell.keepTail()
     const rest = this.shell.endAt(at).slice(LAUNCHED_SEEN.length)
     this.install = new KeptOutput()
@@ -153,13 +157,13 @@ export class ShellBeforeSignIn {
 
   tail(): string {
     if (this.install) return safeToShow(this.install.wholeLines())
-    if (this.reachedItsPrompt) return ''
-    const lines = this.shell.wholeLines()
-    lines.pop()
+    const lines = this.linesBeforeItsPrompt ?? this.shell.wholeLines()
     return safeToShow(
-      lines.filter(
-        (line) => !this.typed.some((typed) => line.includes(typed) || typed.includes(line.trim()))
-      )
+      lines
+        .slice(0, -1)
+        .filter(
+          (line) => !this.typed.some((typed) => line.includes(typed) || typed.includes(line.trim()))
+        )
     )
   }
 }
