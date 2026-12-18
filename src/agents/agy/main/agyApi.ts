@@ -274,15 +274,14 @@ export class AgyApi {
   }
 
   // AGY§16
-  async send(conversationId: string, text: string): Promise<boolean> {
+  async send(conversationId: string, text: string): Promise<void> {
     const cascadeConfig = latestUserConfig(await this.trajectory(conversationId))
-    if (!cascadeConfig) return false
+    if (!cascadeConfig) throw new Error('its conversation holds no settings to send with')
     await this.call('SendUserCascadeMessage', {
       cascadeId: conversationId,
       items: [{ text }],
       cascadeConfig
     })
-    return true
   }
 
   // AGY§13
