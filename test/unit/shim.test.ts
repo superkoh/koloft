@@ -133,7 +133,10 @@ const ACCOUNT_MAIN_ALREADY_PICKED = {
 }
 const NO_ACCOUNT_PICKED_YET = { KOLOFT_ACCOUNT_PICKED: '', CLAUDE_CODE_OAUTH_TOKEN: '' }
 
-const GAVE_UP_NOT_HUNG_BOUND_FOR_A_SLOW_RUNNER_MS = 14_000
+const PICK_NEVER_GIVES_UP_BEFORE_MS = 8_000
+const PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS = 14_000
+const A_HUNG_SHIM_IS_KILLED_AFTER_MS = 25_000
+const A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS = 35_000
 
 function runShim(
   args: string[],
@@ -593,22 +596,107 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.realArgs).not.toContain('--dangerously-skip-permissions')
   })
 
-  // ADR-0030
-  it('res timeout → it waits out the pick and the sealed read (~8 s), then refuses with the reason rather than hanging, and the req best-effort removed', () => {
-    const t0 = Date.now()
-    const r = runShim([], {
-      ...NO_ACCOUNT_PICKED_YET,
-      KOLOFT_PICK_DIR: pickDir,
-      KOLOFT_PID: String(process.pid)
+  type UnansweredRun = ShimRun & { elapsed: number; reqsLeft: string[] }
+
+  const unanswered = (
+    fakesFirst: string,
+    bin: 'claude' | 'codex' | 'agy',
+    args: string[],
+    extra: Record<string, string>
+  ): Promise<UnansweredRun> => {
+    const cwd = os.tmpdir()
+    const ownPickDir = fs.mkdtempSync(path.join(base, `pick-${bin}-`))
+    const argsOut = path.join(base, `args-${bin}-unanswered`)
+    const envOut = path.join(base, `env-${bin}-unanswered`)
+    const env = pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
+      PATH: `${shimDir}:${fakesFirst}:${realBin}:/usr/bin:/bin`,
+      KOLOFT_PICK_DIR: ownPickDir,
+      KOLOFT_PID: String(process.pid),
+      ...extra
     })
-    const elapsed = Date.now() - t0
-    expect(elapsed).toBeGreaterThan(7_500)
-    expect(elapsed).toBeLessThan(GAVE_UP_NOT_HUNG_BOUND_FOR_A_SLOW_RUNNER_MS)
-    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-    expect(startedClaude(r)).toBe(false)
-    expect(r.stderr).toContain('took too long')
-    expect(fs.readdirSync(pickDir).filter((f) => f.startsWith('req-'))).toHaveLength(0)
-  }, 20_000)
+    const t0 = Date.now()
+    const child = spawn(path.join(shimDir, bin), args, { cwd, env })
+    const hung = setTimeout(() => child.kill('SIGKILL'), A_HUNG_SHIM_IS_KILLED_AFTER_MS)
+    let stderr = ''
+    child.stderr.on('data', (c) => (stderr += c))
+    return new Promise((resolve) => {
+      child.on('close', (status) => {
+        clearTimeout(hung)
+        const elapsed = Date.now() - t0
+        const reqsLeft = fs.readdirSync(ownPickDir).filter((f) => f.startsWith('req-'))
+        fs.rmSync(ownPickDir, { recursive: true, force: true })
+        resolve({ ...collect(cwd, argsOut, envOut, status ?? -1, stderr), elapsed, reqsLeft })
+      })
+    })
+  }
+
+  const everyAgentUnansweredWith = async (
+    fakes: Record<string, string>
+  ): Promise<Record<'claude' | 'codex' | 'agy', UnansweredRun>> => {
+    const fakesFirst = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-fakes-first-'))
+    for (const [name, text] of Object.entries(fakes)) {
+      fs.writeFileSync(path.join(fakesFirst, name), text, { mode: 0o755 })
+    }
+    try {
+      const [claude, codex, agy] = await Promise.all([
+        unanswered(fakesFirst, 'claude', [], NO_ACCOUNT_PICKED_YET),
+        unanswered(fakesFirst, 'codex', ['exec', 'say hi'], { KOLOFT_UTIL: '1' }),
+        unanswered(fakesFirst, 'agy', ['-p', 'say hi'], { KOLOFT_UTIL: '1' })
+      ])
+      return { claude, codex, agy }
+    } finally {
+      fs.rmSync(fakesFirst, { recursive: true, force: true })
+    }
+  }
+
+  const refusedAsTooLongWithoutStarting = (
+    runs: Record<'claude' | 'codex' | 'agy', UnansweredRun>
+  ): void => {
+    for (const r of Object.values(runs)) {
+      expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+      expect(r.stderr).toContain('picking an account took too long')
+      expect(r.reqsLeft).toHaveLength(0)
+    }
+    expect(startedClaude(runs.claude)).toBe(false)
+    expect(runs.codex.realArgs).toBeNull()
+    expect(runs.agy.realArgs).toBeNull()
+  }
+
+  // ADR-0030
+  it(
+    'Koloft never answers → claude, codex and agy each wait about 8 s of real time, never less, even on a Mac where every sleep step takes twice as long, then refuse with the reason rather than hanging, and the req best-effort removed',
+    async () => {
+      const runs = await everyAgentUnansweredWith({
+        sleep: '#!/bin/sh\n/bin/sleep "$@"\nexec /bin/sleep "$@"\n'
+      })
+      for (const r of Object.values(runs)) {
+        expect(r.elapsed).toBeGreaterThanOrEqual(PICK_NEVER_GIVES_UP_BEFORE_MS)
+        expect(r.elapsed).toBeLessThan(PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS)
+      }
+      refusedAsTooLongWithoutStarting(runs)
+    },
+    A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
+  )
+
+  // ADR-0030
+  it(
+    'the Mac clock set back an hour while claude, codex and agy wait for Koloft → the wait does not stretch by the hour; each still refuses as taking too long, no later than an unanswered wait',
+    async () => {
+      const runs = await everyAgentUnansweredWith({
+        date:
+          '#!/bin/sh\n' +
+          'for req in "$KOLOFT_PICK_DIR"/req-*.json; do\n' +
+          '  if [ -f "$req" ] && [ "$*" = "+%s" ]; then echo $(( $(/bin/date +%s) - 3600 )); exit 0; fi\n' +
+          'done\n' +
+          'exec /bin/date "$@"\n'
+      })
+      for (const r of Object.values(runs)) {
+        expect(r.elapsed).toBeLessThan(PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS)
+      }
+      refusedAsTooLongWithoutStarting(runs)
+    },
+    A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
+  )
 
   // ADR-0030
   it('missing keychain entry → refused with the reason, claude never starts', async () => {
