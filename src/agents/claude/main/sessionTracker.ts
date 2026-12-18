@@ -714,6 +714,8 @@ export class SessionTracker extends EventEmitter<{
       t.idleCompaction = false
     }
     if (event.type === 'prompt' && t) {
+      // CC§2
+      if (!t.remote) t.stopsBeforeTheirLines = []
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
@@ -876,7 +878,7 @@ export class SessionTracker extends EventEmitter<{
     if (turn) {
       this.markStopFailed(turn, failed)
       this.endOpenTurn(t, turn)
-    } else if (t.remote && hasAPromptOfItsOwn && !itsTurnWasCaughtUpAsHistory) {
+    } else if (hasAPromptOfItsOwn && !itsTurnWasCaughtUpAsHistory) {
       t.stopsBeforeTheirLines.push({ at: Date.now(), failed })
     } else if (failed !== undefined) {
       this.emit('turn-ended', {
