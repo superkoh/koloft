@@ -4984,6 +4984,24 @@ Koloft dependents: the script that stops a Claude Code background command
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
+- **One test at a time per 2 GB of the VM's memory leaves room on a 4 GB and an 8 GB VM
+  too.** The same 188 cases from 20 spec files that open many web pages, extensions,
+  tabs or a flood of terminal output (picked by what they do, not by a memory
+  measurement), with 8 CPUs so the memory rule set the count:
+
+  | VM memory | Tests at once | Result | Time | Lowest free memory | Most swap used |
+  | --- | --- | --- | --- | --- | --- |
+  | 4 GB | 2 | 188 passed, 0 retried | 12.9 min | 22 % | 0.2 GB |
+  | 8 GB | 4 | 188 passed, 0 retried | 6.1 min | 54 % | none |
+  | 24 GB (#3659, whole suite) | 8 | 2272 passed, 0 retried | 47.9 min | 79 % | — |
+
+  Each test ran as fast on 4 GB as on 8 GB (2 × 12.9 ≈ 4 × 6.1 minutes), so the little
+  swapping on 4 GB cost nothing. The first 6 minutes of a whole-suite run on 4 GB (54
+  cases) passed with no retry, swapping up to 0.5 GB. macOS keeps nearly all of a small
+  VM's memory in use whatever runs, so "used" memory does not compare across sizes;
+  `memory_pressure -Q`'s free percentage does. (2026-12-17, tart 2.43.0, guest macOS 27.2
+  26B123, Electron 43.9.1, a VM cloned for the measurement and sized with `tart set`;
+  `memory_pressure -Q`, `sysctl vm.swapusage` and `vm_stat` read in the guest every 10 s.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.
