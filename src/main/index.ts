@@ -619,7 +619,10 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
   koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
-  waitsOnAnother: (tabId) => attention.waitsOnAnother(tabId),
+  waitsOnAnother: (tabId) => {
+    const me = sessionOfTab(tabId)
+    return !!me && waitsOnItsOwnBackground(me)
+  },
   stopped: (tabId) => {
     const notClosedBecause = cronRunner?.whyNotClosed(tabId)
     return {
@@ -5840,6 +5843,7 @@ const {
   A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS,
   findSessionRow,
   toCaller,
+  waitsOnItsOwnBackground,
   waitsOnOtherWork,
   savedFromTheDialog,
   workspaceBlock,
