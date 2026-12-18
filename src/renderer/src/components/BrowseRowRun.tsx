@@ -8,7 +8,7 @@ export interface RowRunHandle {
 
 export type RowRuns = Map<HTMLElement, RowRunHandle>
 
-const FT_NODE_MIN_HEIGHT_PX = 26
+const ROW_PX_GUESSED_UNTIL_A_ROW_IS_DRAWN = 26
 const ROWS_BEFORE_THE_FIRST_MEASURE = 40
 
 export function BrowseRowRun({
@@ -23,9 +23,8 @@ export function BrowseRowRun({
   runs: RowRuns
 }): JSX.Element {
   const boxRef = useRef<HTMLDivElement>(null)
-  const rowPx = useRef(FT_NODE_MIN_HEIGHT_PX)
-  const idsRef = useRef(ids)
-  idsRef.current = ids
+  const rowPx = useRef(ROW_PX_GUESSED_UNTIL_A_ROW_IS_DRAWN)
+  const count = ids.length
   const [slice, setSlice] = useState(() => ({
     start: 0,
     end: Math.min(ids.length, ROWS_BEFORE_THE_FIRST_MEASURE)
@@ -47,12 +46,12 @@ export function BrowseRowRun({
     const next = rowsOnScreen({
       runTop: top,
       rowPx: rowPx.current,
-      count: idsRef.current.length,
+      count,
       scrollTop: body.scrollTop,
       viewPx: body.clientHeight
     })
     setSlice((s) => (s.start === next.start && s.end === next.end ? s : next))
-  }, [scroller, runTop])
+  }, [scroller, runTop, count])
 
   useLayoutEffect(place)
 
@@ -74,7 +73,7 @@ export function BrowseRowRun({
     runs.set(box, {
       ids,
       reveal: (id) => {
-        const i = idsRef.current.indexOf(id)
+        const i = ids.indexOf(id)
         const body = scroller.current
         const top = runTop()
         if (i < 0 || !body || top === null) return false

@@ -703,11 +703,11 @@ export function BrowseView({
     if (!ids.length) return
     const cur = kbdRow ? ids.indexOf(kbdRow) : -1
     const drawnRow = (): HTMLElement | null => {
-      const id = ids[cur]
-      const find = (): HTMLElement | null =>
-        body.querySelector<HTMLElement>(`.ft-node[data-row-id="${CSS.escape(id)}"]`)
-      if (!find()) flushSync(() => revealInRun(id))
-      return find()
+      const sel = `.ft-node[data-row-id="${CSS.escape(ids[cur])}"]`
+      const el = body.querySelector<HTMLElement>(sel)
+      if (el) return el
+      flushSync(() => revealInRun(ids[cur]))
+      return body.querySelector<HTMLElement>(sel)
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
