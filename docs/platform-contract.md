@@ -5007,6 +5007,16 @@ Koloft dependents: the script that stops a Claude Code background command
   time says when its worktree last changed on the host, not when the copy was last made
   or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
   its copy dated 2020.)
+- **`sudo mkdir -p a/b/c` leaves `a/b` owned by root, and rsync as the login user cannot
+  write into it.** A worktree copy made at `<main copy>/.claude/worktrees/<name>` with only
+  `<name>` handed to the login user left `.claude` and `.claude/worktrees` as `root:admin`;
+  the next copy of the main checkout then failed with `.claude/.cc-writes/: mkpathat:
+  Permission denied`; the same happened to `.local-verify` above the merge script's batch
+  checkout (`.local-verify: utimensat: Permission denied`). rsync fixes the mode of a folder its user owns before writing into
+  it, but not of one it does not own; `--exclude=/.claude` makes it leave that folder and
+  everything under it alone, `--delete` included. (2026-12-17, read with `ls -l` in the
+  guest after a failed `make-dmg.sh` run; the exclude checked with `/usr/bin/rsync` on
+  macOS 27.2 against a folder made unwritable with `chflags uchg`.)
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
@@ -5263,3 +5273,17 @@ signals `-pgid` only while the check says the group is there.
   `@electron/fuses` 1.8.0 on a copy of `node_modules/electron` and on an
   `electron-builder --dir` build; the round-3 identity probes (2026-12-09, a tart VM)
   measured the same for the header and the debugging port.
+
+## §93 `@electron/osx-sign`: an `ignore` given as an array is dropped
+
+- **`signAsync({ ignore: [a, b] })` ignores nothing.** Its option check turns a single
+  `ignore` (a function, string or RegExp) into a one-item list, and turns a list into
+  `undefined`, so every file it walks is signed with `--force`, the listed ones too. A
+  single function is kept and called with each file's absolute path.
+- electron-builder hands a custom `sign` hook one `ignore` function (its own `.kext`,
+  `Contents/PlugIns` and browser-download rules).
+- Measured 2026-12-18 on macOS 27.2 with `@electron/osx-sign` 1.3.3 and electron-builder
+  26.18.0: an `electron-builder --dir` build with a Developer ID identity and
+  `DEBUG=electron-osx-sign*` logged `Signing...` for node-pty's `pty.node` and
+  `spawn-helper` though the hook listed them in an array `ignore`, and no `Skipped...`
+  line at all; their signed bytes then differed from the digests taken before.
