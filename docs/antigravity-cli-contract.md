@@ -1544,8 +1544,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Tool execution was canceled` (in `output` on 1.3.6), followed by a system notice that
   "All your subagents and background tasks have been stopped due to server restart". A
   canceled command never ran.
-- **A mouse click on an option does not answer a question, and a question left alone
-  does not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
+- **A mouse click anywhere does nothing to a question, and a question left alone does
+  not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
   Docker `--network none`, the API-key route with onboarding and trust seeded, a fake
   Gemini server answering with `ask_question {questions:[{question, options:["Apple",
   "Banana"], is_multi_select:false}]}`, the TUI in a python pty with pyte at 120×40
@@ -1556,6 +1556,28 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   was and sent the model nothing; `2` then sent `A1: Banana`. In the inline mode the box
   left alone for 150 s stayed on screen, 7501 stayed `blocked:kind=question`, and no
   request reached the model.
+  - 2026-12-18, agy 1.6.0 (build `1.6.0-6289397793030144`, the Linux arm64 and macOS
+    arm64 builds from the manifest, sha512 checked), `altScreenMode: "always"` as
+    Koloft writes it, a fresh `--gemini_dir` with onboarding and trust seeded, the
+    API-key route against a stand-in Gemini server answering with `ask_question` (Apple
+    / Banana), the TUI in a python pty with pyte at 120×40 answering its queries; Linux
+    in Docker `--network none` (2 runs per row), macOS on the Mac with `WSL_INTEROP` set
+    (1 run per row). agy turned on `?1002h ?1003h ?1006h` and `?1049h`. An SGR press and
+    release (on macOS after a motion report `ESC[<35;…M` at the same cell, as xterm
+    sends with 1003 on; on Linux without one) on `2. Banana`, on `3. Write-in...` and on row 1 above
+    the box each left `> 1. Apple` highlighted, opened no "Your answer:", sent no 7501
+    frame and nothing to the model in 2.5 s; `2` then sent `A1: Banana` each time, so no
+    answer box had opened. On a several-pick question (`is_multi_select: true`), a click
+    on the `[ ]` of `2. [ ] Banana` ticked nothing: `2` then ticked it and Enter sent
+    `A1: Banana` (1 run per build, after a motion report).
+  - The same through tmux as a remote tab runs it (Linux in Docker, `tmux -L koloft -u
+    -f` Koloft's `TMUX_CONF` with `mouse off`, 1 run per row on the option and the
+    Write-in rows): tmux passed the pane's mouse modes out and the click in (a pane
+    program logged `ESC[<0;10;5M ESC[<0;10;5m` as sent); agy left the box as it was and
+    sent the model nothing, and `2` then sent `A1: Banana`.
+    The SSH hop between Koloft and that tmux was not run.
+  So a click does not count as the person touching an Antigravity question
+  (`aMouseClickCanAnswerItsDialog: false`).
 - **A no can carry the person's words: `userDenyInstruction`.** agy 1.5.24 (build
   `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked), Docker
   `--network none` (`koloft-probe-muse-agy`, a plain user, tmux 160×50), a fresh
