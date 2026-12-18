@@ -7,8 +7,8 @@ import type { BackendId } from './types'
 export type DefaultsSeenOnEachAccount = Record<string, string[]>
 export type DefaultModelsSeen = Partial<Record<BackendId, DefaultsSeenOnEachAccount>>
 
-const namesIn = (ids: unknown): string[] =>
-  Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
+const namesIn = (ids: unknown[]): string[] =>
+  ids.filter((id): id is string => typeof id === 'string')
 
 export function cleanDefaultModelsSeen(raw: unknown): DefaultModelsSeen {
   if (!raw || typeof raw !== 'object') return {}
@@ -58,24 +58,23 @@ function priceLine(backend: BackendId, model: string): string {
 
 export function defaultModelCard(
   backend: BackendId,
-  now: string,
-  before: string | undefined,
-  accounts: readonly string[]
+  account: string,
+  before: string,
+  now: string
 ): InboxCardInput {
   const label = BACKEND_LABEL[backend]
   const line = (when: string, model: string): { text: string } => ({
     text: `${when}: ${model} — ${priceLine(backend, model)}`
   })
-  const onAccounts = `${accounts.length > 1 ? 'accounts' : 'account'} ${accounts.join(', ')}`
   return {
-    key: `default-model:${backend}:${now}`,
+    key: `default-model:${backend}:${account}:${now}`,
     title: `${label}'s default model is now ${now}`,
     level: 'normal',
     blocks: [
-      { type: 'facts', items: [...(before ? [line('Before', before)] : []), line('Now', now)] },
+      { type: 'facts', items: [line('Before', before), line('Now', now)] },
       {
         type: 'text',
-        text: `A ${label} tab on this Mac with no model named for it, its workspace or in Koloft's settings runs ${now} on ${onAccounts}, unless ${label}'s own settings name a model. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
+        text: `A ${label} tab on this Mac with no model named for it, its workspace or in Koloft's settings runs ${now} on account ${account}, unless ${label}'s own settings name a model. Prices are ${agentManifest(backend).maker}'s API prices per million tokens; a subscription plan is not billed per token.`
       }
     ],
     links: [
@@ -93,24 +92,16 @@ export function afterTheAccountsModelListsRead(
   lists: readonly ListOfAnAccount[]
 ): { seen: DefaultsSeenOnEachAccount; cards: InboxCardInput[] } | undefined {
   const next = { ...seen }
-  const moved = new Map<string, { before: string | undefined; accounts: string[] }>()
+  const cards: InboxCardInput[] = []
   let changed = false
   for (const { account, listed } of lists) {
     const now = listed?.find((m) => m.isDefault)?.id
     const was = next[account]
-    if (!now || was?.includes(now)) continue
-    next[account] = [...(was ?? []), now]
+    if (!now || (was?.length === 1 && was[0] === now)) continue
+    next[account] = [now]
     changed = true
-    if (!was) continue
-    const card = moved.get(now)
-    if (card) card.accounts.push(account)
-    else moved.set(now, { before: was.at(-1), accounts: [account] })
+    if (was?.length && !was.includes(now))
+      cards.push(defaultModelCard(backend, account, was[was.length - 1], now))
   }
-  if (!changed) return undefined
-  return {
-    seen: next,
-    cards: [...moved].map(([now, { before, accounts }]) =>
-      defaultModelCard(backend, now, before, accounts)
-    )
-  }
+  return changed ? { seen: next, cards } : undefined
 }
