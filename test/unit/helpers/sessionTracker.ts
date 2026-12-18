@@ -103,11 +103,30 @@ export const A_TASK_NOTIFICATION = {
   message: { role: 'user', content: '<task-notification><status>completed</status>' }
 }
 
-export const saidNow = (block: unknown): unknown => ({
+export const at = (s: number): string => new Date(Date.UTC(2026, 9, 3, 4, 29, s)).toISOString()
+export const human = (text: string, s: number): unknown => ({
+  type: 'user',
+  origin: { kind: 'human' },
+  isSidechain: false,
+  timestamp: at(s),
+  message: { role: 'user', content: text }
+})
+export const said = (block: unknown, s: number, over: object = {}): unknown => ({
   type: 'assistant',
   isSidechain: false,
-  message: { role: 'assistant', content: [block] }
+  timestamp: at(s),
+  message: { role: 'assistant', content: [block] },
+  ...over
 })
+export const text = (t: string): unknown => ({ type: 'text', text: t })
+
+export const turnsEnded = (tracker: SessionTracker): { said: string[]; reply: string }[] => {
+  const ended: { said: string[]; reply: string }[] = []
+  tracker.on('turn-ended', (e) =>
+    ended.push({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply })
+  )
+  return ended
+}
 
 export const appendLive = (file: string, ...lines: unknown[]): void =>
   fs.appendFileSync(
@@ -118,7 +137,7 @@ export const appendLive = (file: string, ...lines: unknown[]): void =>
   )
 
 export const toolCallAndItsResult = (id: string): unknown[] => [
-  saidNow({ type: 'tool_use', id, name: 'Bash', input: { command: 'cat build.log' } }),
+  said({ type: 'tool_use', id, name: 'Bash', input: { command: 'cat build.log' } }, 0),
   {
     type: 'user',
     isSidechain: false,
@@ -145,14 +164,11 @@ export async function taskTurnsWhoseOnlyWordsLandAfterTheirStop(
   file: string,
   lateMs: number
 ): Promise<void> {
-  const ended: { said: string[]; reply: string }[] = []
-  tracker.on('turn-ended', (e) =>
-    ended.push({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply })
-  )
+  const ended = turnsEnded(tracker)
   const taskTurn = async (id: string, words: string): Promise<void> => {
     await taskTurnUpToItsStop(tracker, tab, file, id)
     await new Promise((r) => setTimeout(r, lateMs))
-    appendLive(file, saidNow({ type: 'text', text: words }))
+    appendLive(file, said(text(words), 0))
   }
   const untilEnded = { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS }
 

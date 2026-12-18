@@ -14,7 +14,9 @@ import {
   makeWorkspace,
   writeJsonl,
   waitFor,
-  saidNow,
+  human,
+  said,
+  text,
   taskTurnsWhoseOnlyWordsLandAfterTheirStop,
   useSessionTrackers
 } from '../../helpers/sessionTracker'
@@ -38,17 +40,7 @@ describe('SessionTracker — a local turn Claude Code opens for a finished backg
       const tab = `tabTaskLate${n}`
       tracker.track(tab, cwd)
       const sid = `52410000-000${n}-4000-8222-222222222222`
-      const earlier = '2026-10-03T04:29:01.000Z'
-      const file = writeJsonl(cwd, sid, [
-        {
-          type: 'user',
-          origin: { kind: 'human' },
-          isSidechain: false,
-          timestamp: earlier,
-          message: { role: 'user', content: 'earlier question' }
-        },
-        { ...(saidNow({ type: 'text', text: 'earlier' }) as object), timestamp: earlier }
-      ])
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
       tracker.bindSession(tab, file, sid, cwd)
       await waitFor(tracker, (x) => x.tabId === tab && x.title === 'earlier question')
       await taskTurnsWhoseOnlyWordsLandAfterTheirStop(tracker, tab, file, lateMs)

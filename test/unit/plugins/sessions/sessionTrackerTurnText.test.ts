@@ -27,6 +27,11 @@ import {
   makeWorkspace,
   writeJsonl,
   waitFor,
+  at,
+  human,
+  said,
+  text,
+  turnsEnded,
   A_TASK_NOTIFICATION,
   appendLive,
   toolCallAndItsResult,
@@ -39,22 +44,6 @@ useSessionTrackers()
 
 // CC§2 CC§13
 describe('SessionTracker — what each turn said: the owner, another session, and the reply', () => {
-  const at = (s: number): string => new Date(Date.UTC(2026, 9, 3, 4, 29, s)).toISOString()
-  const human = (text: string, s: number): unknown => ({
-    type: 'user',
-    origin: { kind: 'human' },
-    isSidechain: false,
-    timestamp: at(s),
-    message: { role: 'user', content: text }
-  })
-  const said = (block: unknown, s: number, over: object = {}): unknown => ({
-    type: 'assistant',
-    isSidechain: false,
-    timestamp: at(s),
-    message: { role: 'assistant', content: [block] },
-    ...over
-  })
-  const text = (t: string): unknown => ({ type: 'text', text: t })
   const UPDATES = { thinkingDisplay: 'updates' }
   const bash = { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'sleep 15' } }
   const toolResult = (s: number): unknown => ({
@@ -728,14 +717,6 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(ended.every((e) => e.tabId === tab)).toBe(true)
     })
   )
-
-  const turnsEnded = (tracker: SessionTracker): { said: string[]; reply: string }[] => {
-    const ended: { said: string[]; reply: string }[] = []
-    tracker.on('turn-ended', (e) =>
-      ended.push({ said: e.turn.said.map((l) => l.text), reply: e.turn.reply })
-    )
-    return ended
-  }
 
   // CC§2
   it('a Stop of a quick turn sent after one the owner stopped with Esc ends that quick turn with its own lines, never the Esc-stopped one, when the next line’s prompt hook comes right after that Stop and the quick turn’s lines land in the same read', async () => {
