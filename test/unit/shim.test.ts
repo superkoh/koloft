@@ -133,7 +133,8 @@ const ACCOUNT_MAIN_ALREADY_PICKED = {
 }
 const NO_ACCOUNT_PICKED_YET = { KOLOFT_ACCOUNT_PICKED: '', CLAUDE_CODE_OAUTH_TOKEN: '' }
 
-const GAVE_UP_NOT_HUNG_BOUND_FOR_A_SLOW_RUNNER_MS = 14_000
+const PICK_NEVER_GIVES_UP_BEFORE_MS = 8_000
+const PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS = 12_000
 
 function runShim(
   args: string[],
@@ -594,20 +595,65 @@ describe('claude shim (multi-account pick section — U5)', () => {
   })
 
   // ADR-0030
-  it('res timeout → it waits out the pick and the sealed read (~8 s), then refuses with the reason rather than hanging, and the req best-effort removed', () => {
-    const t0 = Date.now()
-    const r = runShim([], {
-      ...NO_ACCOUNT_PICKED_YET,
-      KOLOFT_PICK_DIR: pickDir,
-      KOLOFT_PID: String(process.pid)
-    })
-    const elapsed = Date.now() - t0
-    expect(elapsed).toBeGreaterThan(7_500)
-    expect(elapsed).toBeLessThan(GAVE_UP_NOT_HUNG_BOUND_FOR_A_SLOW_RUNNER_MS)
-    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-    expect(startedClaude(r)).toBe(false)
-    expect(r.stderr).toContain('took too long')
-    expect(fs.readdirSync(pickDir).filter((f) => f.startsWith('req-'))).toHaveLength(0)
+  it('Koloft never answers → claude, codex and agy each wait about 8 s of real time, never less, even on a Mac where every sleep step takes twice as long, then refuse with the reason rather than hanging, and the req best-effort removed', async () => {
+    const slowMac = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-slow-mac-'))
+    fs.writeFileSync(
+      path.join(slowMac, 'sleep'),
+      '#!/bin/sh\n/bin/sleep "$@"\nexec /bin/sleep "$@"\n',
+      { mode: 0o755 }
+    )
+    const PATH = `${shimDir}:${slowMac}:${realBin}:/usr/bin:/bin`
+    const unanswered = (
+      bin: 'claude' | 'codex' | 'agy',
+      args: string[],
+      extra: Record<string, string>
+    ): Promise<ShimRun & { elapsed: number }> => {
+      const cwd = os.tmpdir()
+      const argsOut = path.join(base, `args-${bin}-unanswered`)
+      const envOut = path.join(base, `env-${bin}-unanswered`)
+      const env = pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
+        PATH,
+        KOLOFT_PICK_DIR: pickDir,
+        KOLOFT_PID: String(process.pid),
+        ...extra
+      })
+      const t0 = Date.now()
+      const child = spawn(path.join(shimDir, bin), args, { cwd, env })
+      const hung = setTimeout(
+        () => child.kill('SIGKILL'),
+        PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS + 3_000
+      )
+      let stderr = ''
+      child.stderr.on('data', (c) => (stderr += c))
+      return new Promise((resolve) => {
+        child.on('close', (status) => {
+          clearTimeout(hung)
+          resolve({
+            ...collect(cwd, argsOut, envOut, status ?? -1, stderr),
+            elapsed: Date.now() - t0
+          })
+        })
+      })
+    }
+    try {
+      const [claude, codex, agy] = await Promise.all([
+        unanswered('claude', [], NO_ACCOUNT_PICKED_YET),
+        unanswered('codex', ['exec', 'say hi'], { KOLOFT_UTIL: '1' }),
+        unanswered('agy', ['-p', 'say hi'], { KOLOFT_UTIL: '1' })
+      ])
+      for (const r of [claude, codex, agy]) {
+        expect(r.elapsed).toBeGreaterThanOrEqual(PICK_NEVER_GIVES_UP_BEFORE_MS)
+        expect(r.elapsed).toBeLessThan(PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS)
+        expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+        expect(r.stderr).toContain('picking an account took too long')
+      }
+      expect(startedClaude(claude)).toBe(false)
+      expect(codex.realArgs).toBeNull()
+      expect(agy.realArgs).toBeNull()
+      expect(fs.readdirSync(pickDir).filter((f) => f.startsWith('req-'))).toHaveLength(0)
+    } finally {
+      fs.rmSync(slowMac, { recursive: true, force: true })
+    }
   }, 20_000)
 
   // ADR-0030
