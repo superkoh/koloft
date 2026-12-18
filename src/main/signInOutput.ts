@@ -12,7 +12,7 @@ const LAUNCHED = ']7600;koloft-sign-in-launched'
 const LAUNCHED_SEEN = `\x1b${LAUNCHED}\x07`
 export const MARK_LAUNCHED = `printf '\\033${LAUNCHED}\\007'`
 // PLATFORM§2
-const LINE_EDITOR_STARTS_READING = ['\x1b[?2004h', '\x1b[?1034h']
+const LINE_EDITOR_STARTS_READING = /\x1b\[\?(?:2004|1034)h/
 const LONGEST_MARK = Math.max(LAUNCHED_SEEN.length, INSTALL_ENDED_SEEN.length)
 const OSC_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
 const CONTROL_BUT_TAB = /[\x00-\x08\x0b-\x1f\x7f]/g
@@ -144,10 +144,8 @@ export class ShellBeforeSignIn {
     const at = this.shell.text.indexOf(LAUNCHED_SEEN, from)
     if (!this.linesBeforeItsPrompt) {
       const before = at < 0 ? this.shell.text : this.shell.text.slice(0, at)
-      const reads = LINE_EDITOR_STARTS_READING.map((signal) => before.indexOf(signal, from))
-        .filter((found) => found >= 0)
-        .sort((a, b) => a - b)[0]
-      if (reads !== undefined) this.linesBeforeItsPrompt = this.shell.wholeLines(reads)
+      const reads = before.slice(from).search(LINE_EDITOR_STARTS_READING)
+      if (reads >= 0) this.linesBeforeItsPrompt = this.shell.wholeLines(from + reads)
     }
     if (at < 0) return this.shell.keepTail()
     const rest = this.shell.endAt(at).slice(LAUNCHED_SEEN.length)
