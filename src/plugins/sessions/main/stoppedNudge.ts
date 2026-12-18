@@ -28,6 +28,7 @@ export interface StoppedSession {
   replyWentElsewhere: boolean
   replyWentToItsOpenStarter: boolean
   openStarter: string | undefined
+  itsStarterMayStillHaveATab: boolean
   ownerTurnedWhatIsNextAsksOff: boolean
 }
 
@@ -146,7 +147,9 @@ export class StoppedNudge {
       }
       return s
     }
-    return s.openStarter && this.repliedToItsStarter.has(sessionId)
+    const repliedBeforeKoloftRestarted =
+      this.owedOfLastRun.has(sessionId) && this.repliedToItsStarter.has(sessionId)
+    return repliedBeforeKoloftRestarted && s.itsStarterMayStillHaveATab
       ? { ...s, replyWentToItsOpenStarter: true }
       : s
   }

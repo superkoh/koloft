@@ -606,6 +606,15 @@ function whereItsReplyWent(tabId: string): {
     replyWentToItsOpenStarter: !!sessionOfTab(starterTab)?.alive || sleepers.has(starterTab)
   }
 }
+function itsStarterMayStillHaveATab(tabId: string): boolean {
+  const me = sessionOfTab(tabId)
+  if (!me?.sessionId) return false
+  if (!openTabsRestored) return true
+  const starters = startedSessions.startersOf(me)
+  return starters.some(
+    (id) => !!sleepers.tabOf(id) || allSessions().some((s) => s.alive && s.sessionId === id)
+  )
+}
 const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   now: Date.now,
   quietMs: cronTestMs('KOLOFT_NUDGE_AFTER_MS', NUDGED_AFTER_QUIET_MS),
@@ -634,6 +643,7 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
       notClosedBecause,
       ...whereItsReplyWent(tabId),
       openStarter: sessionCommand.openStarterOf(tabId),
+      itsStarterMayStillHaveATab: itsStarterMayStillHaveATab(tabId),
       ownerTurnedWhatIsNextAsksOff: !loadSettings().sessionsAskWhatIsNext
     }
   },
