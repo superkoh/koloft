@@ -54,9 +54,14 @@ pick_account() {
   preq="$KOLOFT_PICK_DIR/req-$pickid.json"
   pres="$KOLOFT_PICK_DIR/res-$pickid.json"
   ptokf="$KOLOFT_PICK_DIR/tok-$pickid"
-  printf '{"tabId":"%s","pass":"%s","ts":%s,"backend":"%s"}\n' "$KOLOFT_TAB_ID" "$KOLOFT_TAB_PASS" "$(date +%s)" "$1" > "$preq" 2>/dev/null
-  pwaits=0
-  while [ ! -f "$pres" ] && [ "$pwaits" -lt 160 ]; do sleep 0.05; pwaits=$((pwaits+1)); done
+  pasked="$(date +%s)"
+  printf '{"tabId":"%s","pass":"%s","ts":%s,"backend":"%s"}\n' "$KOLOFT_TAB_ID" "$KOLOFT_TAB_PASS" "$pasked" "$1" > "$preq" 2>/dev/null
+  plast=$((pasked + 8))
+  while [ ! -f "$pres" ]; do
+    pnow="$(date +%s)"
+    [ "$pnow" -ge "$pasked" ] && [ "$pnow" -le "$plast" ] || break
+    sleep 0.05
+  done
   pjson="$(cat "$pres" 2>/dev/null)"
   ptok="$(cat "$ptokf" 2>/dev/null)"
   rm -f "$preq" "$pres" "$ptokf" 2>/dev/null
