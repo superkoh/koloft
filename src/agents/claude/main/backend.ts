@@ -307,6 +307,7 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
+  private statusLogsHeldWhenFirstRead = new Map<string, { upTo: number; reports: StatusLine[] }>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -1004,6 +1005,7 @@ export class ClaudeBackend implements SessionBackend {
     fs.rmSync(full, { force: true })
     this.statusLogCursors.delete(full)
     this.statusLogDraining.delete(full)
+    this.statusLogsHeldWhenFirstRead.delete(full)
   }
 
   private beforeItsShimRegistration(statusLog: string): boolean {
@@ -1015,7 +1017,6 @@ export class ClaudeBackend implements SessionBackend {
   private async drainStatusLog(full: string): Promise<void> {
     if (this.statusLogDraining.get(full) || this.beforeItsShimRegistration(full)) return
     this.statusLogDraining.set(full, true)
-    let heldWhenFirstRead: { upTo: number; reports: StatusLine[] } | undefined
     try {
       let again = true
       while (again) {
@@ -1030,14 +1031,16 @@ export class ClaudeBackend implements SessionBackend {
         if (!cur) {
           cur = { offset: 0, tail: [] }
           this.statusLogCursors.set(full, cur)
-          heldWhenFirstRead = { upTo: size, reports: [] }
+          this.statusLogsHeldWhenFirstRead.set(full, { upTo: size, reports: [] })
         }
         if (size < cur.offset) {
           cur.offset = 0
           cur.tail = []
+          if (this.statusLogsHeldWhenFirstRead.has(full))
+            this.statusLogsHeldWhenFirstRead.set(full, { upTo: size, reports: [] })
         }
         if (size <= cur.offset) return
-        const held = heldWhenFirstRead
+        const held = this.statusLogsHeldWhenFirstRead.get(full)
         const lines = await readAppendedLines(full, held ? held.upTo : size, cur)
         if (!lines) return
         const reports = lines.flatMap((line): StatusLine[] => {
@@ -1051,14 +1054,13 @@ export class ClaudeBackend implements SessionBackend {
         else {
           held.reports.push(...reports)
           if (cur.offset >= held.upTo) {
-            heldWhenFirstRead = undefined
+            this.statusLogsHeldWhenFirstRead.delete(full)
             this.handleStatusLinesHeldWhenFirstRead(held.reports)
           }
         }
         again = true
       }
     } finally {
-      if (heldWhenFirstRead) this.handleStatusLinesHeldWhenFirstRead(heldWhenFirstRead.reports)
       this.statusLogDraining.set(full, false)
     }
   }
@@ -1078,12 +1080,13 @@ export class ClaudeBackend implements SessionBackend {
     const others: StatusLine[] = []
     for (const report of reports) {
       const tab = this.liveTabFor(report)
-      if (!tab || tab === report.tabId) others.push(report)
-      else
-        ofAClaudeThatOutlivedLastRun.set(tab, [
-          ...(ofAClaudeThatOutlivedLastRun.get(tab) ?? []),
-          report
-        ])
+      if (!tab || tab === report.tabId) {
+        others.push(report)
+        continue
+      }
+      const itsLines = ofAClaudeThatOutlivedLastRun.get(tab) ?? []
+      itsLines.push(report)
+      ofAClaudeThatOutlivedLastRun.set(tab, itsLines)
     }
     this.handleStatusLines(others)
     for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun)
@@ -1101,7 +1104,7 @@ export class ClaudeBackend implements SessionBackend {
       return
     }
     const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
-    if (tasksLeft) this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+    if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {

@@ -295,6 +295,33 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(turnsOf(m.events, 'pty-a')).toEqual([])
   })
 
+  it('reports no turn that ended before Koloft quit again even when its first read of the log of the claude still running there stops partway because the file could not be opened for a moment', async () => {
+    const m = machineBackend(['pty-a'])
+    const realOpen = fs.promises.open.bind(fs.promises)
+    let opensOfTheLog = 0
+    const open = vi
+      .spyOn(fs.promises, 'open')
+      .mockImplementation(((file: fs.PathLike, ...rest: [string?]) =>
+        String(file).endsWith('pty-gone.status.jsonl') && ++opensOfTheLog === 2
+          ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+          : realOpen(file, ...rest)) as typeof fs.promises.open)
+    try {
+      const turnsOfALongDay = Array.from({ length: TURNS_IN_A_LOG_LONGER_THAN_ONE_READ }, () =>
+        endedTurn('sid-of-pty-a', 'stop', { message: A_LONG_PROMPT })
+      ).flat()
+      m.appendLog('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        ...turnsOfALongDay,
+        { ...lastRun('start', 'sid-new'), source: 'clear' }
+      ])
+      await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 10_000 })
+      expect(opensOfTheLog).toBeGreaterThan(2)
+      expect(turnsOf(m.events, 'pty-a')).toEqual([])
+    } finally {
+      open.mockRestore()
+    }
+  })
+
   it('reports the first turn of a tab Koloft started afresh on the machine in this run even when it lands in the first read of its log', async () => {
     const m = machineBackend()
     const fresh = (event: string): object => ({
