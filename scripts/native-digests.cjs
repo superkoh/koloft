@@ -41,9 +41,17 @@ function assertNativeDigestsSealed(app) {
       encoding: 'utf8'
     })
   )
-  const unsealed = nativeFilesIn(app)
-    .map((file) => path.relative(unpackedDir(app), file))
-    .filter((rel) => sealed[rel] !== sha256Of(path.join(unpackedDir(app), rel)))
+  const unsealed = Object.keys(sealed).length
+    ? Object.entries(sealed)
+        .filter(([rel, digest]) => {
+          try {
+            return sha256Of(path.join(unpackedDir(app), rel)) !== digest
+          } catch {
+            return true
+          }
+        })
+        .map(([rel]) => rel)
+    : [`(no digests in ${KEY})`]
   if (unsealed.length) {
     throw new Error(
       `these files no longer match their digest in ${KEY} (Info.plist), so the app would refuse to start:\n${unsealed.join('\n')}`
