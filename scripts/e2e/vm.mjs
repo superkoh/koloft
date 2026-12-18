@@ -38,6 +38,7 @@ const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
 const STOPPED_FILE = 'stopped'
 const SECONDS_A_STOPPED_RUN_GETS_TO_END = 120
+const LOOK_INTO_THE_VM_DEADLINE_MS = 30_000
 const MATCHED = 0
 const NONE_MATCHED = 1
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
@@ -351,14 +352,16 @@ sudo kill -KILL $tree 2>/dev/null; exit ${MATCHED}`
         `pkill -INT -f ${pattern}`,
         `told the tests run ${runId} left in ${VM_NAME} to stop, as its run on this Mac ended`
       ]
-  const sent = ssh(ip, KIT, command)
+  const sent = ssh(ip, KIT, command, { timeout: LOOK_INTO_THE_VM_DEADLINE_MS })
   if (sent.status !== MATCHED && sent.status !== NONE_MATCHED) return
   markStopped(runDir)
   console.log(`e2e: ${said}`)
 }
 
 function stopRunsLeftBehind(ip, live) {
-  const r = ssh(ip, KIT, `ps -axww -o command= | grep ${quote('run[s]/')}`)
+  const r = ssh(ip, KIT, `ps -axww -o command= | grep ${quote('run[s]/')}`, {
+    timeout: LOOK_INTO_THE_VM_DEADLINE_MS
+  })
   if (r.status !== MATCHED && r.status !== NONE_MATCHED) return []
   const folders = runFolders()
   const fromAnEntryThatKeepsNoLease = (runId) =>
@@ -495,12 +498,15 @@ function copiesFolder(cwd) {
 
 function processesInVm(ip, whatIsLeft) {
   const r = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
-    maxBuffer: PROCESS_LIST_MAX_BYTES
+    maxBuffer: PROCESS_LIST_MAX_BYTES,
+    timeout: LOOK_INTO_THE_VM_DEADLINE_MS
   })
   if (r.status === 0 && r.stdout.trim()) return r.stdout
-  console.log(
-    `e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${r.error?.message ?? `exit ${r.status}`})`
-  )
+  const why =
+    r.error?.code === 'ETIMEDOUT'
+      ? `no answer in ${LOOK_INTO_THE_VM_DEADLINE_MS / 1000} s`
+      : (r.error?.message ?? `exit ${r.status}`)
+  console.log(`e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${why})`)
   return null
 }
 
