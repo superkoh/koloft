@@ -147,6 +147,39 @@ const LOGIN_KEPT_IN_MEMORY_ONLY = 'cli_auth_credentials_store="ephemeral"'
 // ADR-0039 CODEX§16
 const REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT = `rm -f "${REMOTE_CODEX_HOME}/auth.json"`
 
+const OWNERS_CODEX_HOME = '$HOME/.codex'
+
+// CODEX§15 CODEX§16
+const READ_THE_OWNERS_OWN_CODEX_FILES = `o="${OWNERS_CODEX_HOME}" k="${REMOTE_CODEX_HOME}"
+for f in "$k/AGENTS.md" "$k/config.toml"; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+if [ -f "$o/AGENTS.md" ] || [ -f "$o/config.toml" ]; then mkdir -p "$k" && chmod 700 "$k"; fi
+if [ -f "$o/AGENTS.md" ] && [ ! -e "$k/AGENTS.md" ] && [ ! -L "$k/AGENTS.md" ]; then ln -s "$o/AGENTS.md" "$k/AGENTS.md"; fi
+if [ -f "$o/config.toml" ] && [ -w "$o/config.toml" ] && [ -w "$o" ] && [ ! -L "$k/config.toml" ]; then
+  m="$k/config.toml.moving.$$"
+  mv "$k/config.toml" "$m" 2>/dev/null
+  if [ -L "$m" ]; then
+    rm -f "$m"
+  elif [ -f "$m" ]; then
+    if awk 'FILENAME == ARGV[1] { t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t); have[t] = 1; next }
+{ t = $0; gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t) }
+t ~ /^\\[/ { keep = t ~ /^\\[projects\\./ && !(t in have); if (keep) have[t] = 1 }
+keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { echo; cat "$m.projects"; } >> "$o/config.toml"; }; then
+      mv "$m" "$k/config.toml.before-shared"
+    else
+      mv "$m" "$k/config.toml"
+    fi
+    rm -f "$m.projects"
+  fi
+  [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
+fi`
+
+// CODEX§16
+export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `[ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
+${REMOTE_ENV_LINES}
+${CODEX_FIRST_ON_PATH}
+command -v codex >/dev/null 2>&1 && exit 0
+${ENSURE_CODEX_SH}`
+
 // CODEX§16 PLATFORM§33
 const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = `login_path=$(bash -lc 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
 [ -n "$login_path" ] && PATH="$PATH:$login_path"`
@@ -174,9 +207,12 @@ export const codexMachinePackage: AgentMachinePackage = {
   ensureOnTheMachine: null
 }
 
-const SET_CONFIG_TABLE_LINE = `set_table_line() {
-  koloft_tmp="$H/config.toml.koloft.$$"
-  touch "$H/config.toml" && h="$1" l="$2" k="$3" awk '
+const SET_CONFIG_TABLE_LINE = `set_table_line() (
+  umask 077
+  koloft_config="$H/config.toml"
+  [ -L "$koloft_config" ] && koloft_config=$(realpath "$koloft_config" 2>/dev/null || readlink -f "$koloft_config" 2>/dev/null || readlink "$koloft_config")
+  koloft_tmp="$koloft_config.koloft.$$"
+  touch "$koloft_config" && h="$1" l="$2" k="$3" awk '
 NR == 1 && /\\r$/ { e = "\\r" }
 { t = $0; sub(/^[ \\t]+/, "", t); sub(/[ \\t\\r]+$/, "", t) }
 t ~ /^\\[/ { s = 0; d = 0 }
@@ -186,9 +222,9 @@ t == ENVIRON["h"] && ENVIRON["k"] == "" { f = 1; print; next }
 t == ENVIRON["h"] { print ENVIRON["h"] e; print ENVIRON["l"] e; s = 1; f = 1; next }
 s && t ~ ENVIRON["k"] { next }
 { print }
-END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$H/config.toml" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$H/config.toml" || mv "$koloft_tmp" "$H/config.toml"; }
+END { if (!f) printf "%s\\n%s\\n%s\\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$koloft_config" > "$koloft_tmp" && { cmp -s "$koloft_tmp" "$koloft_config" || mv "$koloft_tmp" "$koloft_config"; }
   rm -f "$koloft_tmp"
-}
+)
 `
 
 const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
@@ -197,7 +233,7 @@ const TRUSTED_FOLDER_LINE = 'trust_level = "trusted"'
 export function trustLines(folders: string[], hooks: { key: string; hash: string }[]): string {
   const folderLines = folders.map(
     (dir) =>
-      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} ''; fi\n`
+      `if d=$(cd ${shq(dir)} 2>/dev/null && pwd -P); then set_table_line "[projects.\\"$(printf '%s' "$d" | sed 's/[\\\\"]/\\\\&/g')\\"]" ${shq(TRUSTED_FOLDER_LINE)} '^trust_level[ \\t]*='; fi\n`
   )
   const hookLines = hooks.map(
     ({ key, hash }) =>
@@ -242,6 +278,7 @@ ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
 mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.instance)}" || exit 3
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
+${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
@@ -347,7 +384,7 @@ export function machineAppServerCmd(instance: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
-      `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n` +
+      `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n` +
       `stop_one ${SIDE_SERVER}\necho $$ > "$D/${SIDE_SERVER}.pid"\n` +
       `${CODEX_FIRST_ON_PATH}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\n` +
       'exec codex app-server --stdio -c check_for_update_on_startup=false'
