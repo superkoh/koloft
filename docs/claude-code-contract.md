@@ -899,8 +899,8 @@ Unless a bullet below says more, it is inferred, not checked.
   macOS, the real model through a dev build of Koloft (`npm run handtest`), one session
   told to start `sleep 12` in the background and, on each task notification, run one Bash
   command and then say one sentence; Koloft logged, when it handled each Stop, the
-  transcript's size, how far it had read and the turn's text so far: in 6 of 6 turns
-  (1 typed, 5 opened by a `<task-notification>`) the whole file was read and the final
+  transcript's size, how far it had read and the turn's text so far: in 9 of 9 turns
+  (1 typed, 8 opened by a `<task-notification>`) the whole file was read and the final
   text record was not in it, and it landed 120–500 ms later. A turn opened by a task
   notification (a `user` record with `origin.kind: "task-notification"`, after which
   CC's UserPromptSubmit hook fires with the notification as `prompt`) has no line of its
