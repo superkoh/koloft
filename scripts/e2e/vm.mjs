@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { BATCH_CHECKOUT_FOLDER } from '../local-verify/home.mjs'
 import { lockHolder, tryLock, unlock } from '../local-verify/lock.mjs'
 import { worktreeOf } from '../worktree-deps-state.mjs'
 import {
@@ -34,7 +35,13 @@ const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
+const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
+const STOPPED_FILE = 'stopped'
+const SECONDS_A_STOPPED_RUN_GETS_TO_END = 120
+const LOOK_INTO_THE_VM_DEADLINE_MS = 30_000
+const MATCHED = 0
+const NONE_MATCHED = 1
 const BOOT_LOG = path.join(KIT, 'tart-run.log')
 const IDLE_SECONDS_BEFORE_SHUTDOWN = 600
 const IDLE_CHECK_SECONDS = 30
@@ -46,15 +53,30 @@ const SCREEN = '1920x1200'
 const SHARE_OF_THIS_MACS_CPUS = 1 / 2
 const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
+const DISK_GB = 60
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
 const WORKTREES = '.claude/worktrees'
-const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', `/${WORKTREES}`, '/dist']
+const NOT_COPIED_INTO_THE_VM = [
+  '/.git',
+  '/test-results',
+  '/.claude',
+  `/${BATCH_CHECKOUT_FOLDER}`,
+  '/dist'
+]
 const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
 const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
 const HAS_A_COPY = 'has-a-copy'
 const PROCESS_LIST_MAX_BYTES = 64 * 1024 * 1024
+const CPUS_PER_TEST_RUNNING = 2
+// PLATFORM§85
+const MB_PER_TEST_RUNNING = 2048
+const ALL_RUNS_TOGETHER_PER_ONE_RUN = 3 / 2
+const SHARE_OF_ONE_RUN_WORTH_STARTING_WITH = 1 / 2
+const SECONDS_BETWEEN_LOOKS_FOR_ROOM = 5
+const TESTS_AT_ONCE_OF_A_RUN_WHOSE_ENTRY_KEEPS_NO_COUNT = 4
+const MB = 1024 * 1024
 
 export function whyNoVm() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64')
@@ -89,7 +111,11 @@ if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
   [ -n "$label" ] && softwareupdate -i "$label" >/dev/null
   rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 fi
-/usr/bin/xcrun --find git >/dev/null
+if ! /usr/bin/xcrun --find git >/dev/null 2>&1; then
+  echo "the Command Line Tools did not install (softwareupdate listed: \${label:-no Command Line Tools})" >&2
+  grep 'Install Failed' /var/log/install.log | tail -1 >&2
+  exit 1
+fi
 sudo -u ${GUEST_LOGIN} defaults write com.apple.CrashReporter DialogType none
 `
 }
@@ -152,11 +178,19 @@ async function closingSettled(stop) {
   throw new Error(`${VM_NAME} was shutting down and did not stop in ${SHUTDOWN_WAIT_SECONDS} s`)
 }
 
+// PLATFORM§85
 function create() {
   console.log(
     `e2e: creating the test VM ${VM_NAME} from ${BASE_IMAGE}, once (tart downloads the image first if this Mac does not have it, about 30 GB)`
   )
   tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
+  try {
+    const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
+    if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
+  } catch (error) {
+    spawnSync('tart', ['delete', VM_NAME], { stdio: 'ignore' })
+    throw error
+  }
 }
 
 function shareOfThisMac() {
@@ -284,13 +318,198 @@ export function idleCopies({ folder, oldestFirst, inUse, leased }) {
   return copiesIn(folder, oldestFirst).filter(unusedIn([inUse, ...leased].join('\n')))
 }
 
-function leasedCopies() {
-  const runs = path.join(SHARED, 'runs')
-  if (!fs.existsSync(runs)) return []
-  return fs
-    .readdirSync(runs)
-    .map((runId) => lockHolder(path.join(runs, runId, LEASE_FILE))?.copy)
+const runFolders = () => (fs.existsSync(RUNS) ? fs.readdirSync(RUNS) : [])
+
+const guestRunPattern = (runId) => quote(`run[s]/${runId}/`)
+
+function liveRuns() {
+  return runFolders()
+    .map((runId) => {
+      const holder = lockHolder(path.join(RUNS, runId, LEASE_FILE))
+      return holder && { ...holder, runId }
+    })
     .filter(Boolean)
+}
+
+function leasedCopies() {
+  return liveRuns().map((run) => run.copy)
+}
+
+export function runsLeftBehind({ processes, liveRunIds }) {
+  const workersOf = new Map()
+  for (const line of processes.split('\n')) {
+    const runId = line.match(/runs\/(\d+-[0-9a-f]+)\//)?.[1]
+    if (!runId || liveRunIds.includes(runId)) continue
+    const workers = Number(line.match(/--workers=(\d+)(?![\d%])/)?.[1] ?? 0)
+    workersOf.set(runId, Math.max(workersOf.get(runId) ?? 0, workers))
+  }
+  return [...workersOf].map(([runId, workers]) => ({
+    runId,
+    workers: workers || TESTS_AT_ONCE_OF_A_RUN_WHOSE_ENTRY_KEEPS_NO_COUNT,
+    leftBehind: true
+  }))
+}
+
+function markStopped(runDir) {
+  fs.mkdirSync(runDir, { recursive: true })
+  fs.writeFileSync(path.join(runDir, STOPPED_FILE), '')
+}
+
+function stopRunLeftBehind(ip, runId) {
+  const runDir = path.join(RUNS, runId)
+  const stoppedAt = fs.statSync(path.join(runDir, STOPPED_FILE), { throwIfNoEntry: false })?.mtimeMs
+  if (stoppedAt && Date.now() - stoppedAt < SECONDS_A_STOPPED_RUN_GETS_TO_END * 1000) return
+  const pattern = guestRunPattern(runId)
+  const killEveryProcessUnderIt = `tree=$(pgrep -f ${pattern}) || exit ${NONE_MATCHED}
+next=$tree
+while [ -n "$next" ]; do next=$(for p in $next; do pgrep -P $p; done); tree="$tree $next"; done
+sudo kill -KILL $tree 2>/dev/null; exit ${MATCHED}`
+  const [command, said] = stoppedAt
+    ? [
+        `/bin/sh -c ${quote(killEveryProcessUnderIt)}`,
+        `killed the tests run ${runId} left in ${VM_NAME}, still running ${SECONDS_A_STOPPED_RUN_GETS_TO_END} s after being told to stop`
+      ]
+    : [
+        `pkill -INT -f ${pattern}`,
+        `told the tests run ${runId} left in ${VM_NAME} to stop, as its run on this Mac ended`
+      ]
+  const sent = ssh(ip, KIT, command, { timeout: LOOK_INTO_THE_VM_DEADLINE_MS })
+  if (sent.status !== MATCHED && sent.status !== NONE_MATCHED) return
+  markStopped(runDir)
+  console.log(`e2e: ${said}`)
+}
+
+function stopRunsLeftBehind(ip, live) {
+  const r = ssh(ip, KIT, `ps -axww -o command= | grep ${quote('run[s]/')}`, {
+    timeout: LOOK_INTO_THE_VM_DEADLINE_MS
+  })
+  if (r.status !== MATCHED && r.status !== NONE_MATCHED) return []
+  const folders = runFolders()
+  const fromAnEntryThatKeepsNoLease = (runId) =>
+    [LEASE_FILE, STOPPED_FILE].every((file) => !fs.existsSync(path.join(RUNS, runId, file)))
+  const olderEntry = new Set(folders.filter(fromAnEntryThatKeepsNoLease))
+  const leftBehind = runsLeftBehind({
+    processes: r.stdout,
+    liveRunIds: live.map((run) => run.runId)
+  })
+  const kept = new Set([...[...live, ...leftBehind].map((run) => run.runId), ...olderEntry])
+  for (const runId of folders)
+    if (!kept.has(runId)) fs.rmSync(path.join(RUNS, runId), { recursive: true, force: true })
+  for (const { runId } of leftBehind) if (!olderEntry.has(runId)) stopRunLeftBehind(ip, runId)
+  return leftBehind
+}
+
+export function testsAtOnce({ cpus, memoryMb }) {
+  return Math.max(
+    1,
+    Math.min(Math.round(cpus / CPUS_PER_TEST_RUNNING), Math.floor(memoryMb / MB_PER_TEST_RUNNING))
+  )
+}
+
+export function allRunsAtOnce(size) {
+  return Math.max(
+    1,
+    Math.min(
+      Math.floor(testsAtOnce(size) * ALL_RUNS_TOGETHER_PER_ONE_RUN),
+      Math.floor(size.memoryMb / MB_PER_TEST_RUNNING)
+    )
+  )
+}
+
+export function shareOfTheVm({ oneRun, allRuns, asked, tests, taken, someoneWaitsAhead }) {
+  if (someoneWaitsAhead) return 0
+  const wanted = asked ?? Math.max(1, Math.min(oneRun, tests))
+  if (taken === 0) return wanted
+  const free = allRuns - taken
+  if (asked !== null && asked < allRuns) return free >= asked ? asked : 0
+  const least = Math.min(wanted, Math.ceil(oneRun * SHARE_OF_ONE_RUN_WORTH_STARTING_WITH))
+  return free >= least ? Math.min(wanted, free) : 0
+}
+
+export function waitsAhead(myWaitSince, others) {
+  return others.some((run) => run.waitingSince && (!myWaitSince || run.waitingSince < myWaitSince))
+}
+
+export function workersAsked(asked, cpus) {
+  if (asked === null) return null
+  return asked.endsWith('%')
+    ? Math.max(1, Math.floor((cpus * Number(asked.slice(0, -1))) / 100))
+    : Number(asked)
+}
+
+function writeLease(file, holder) {
+  fs.writeFileSync(`${file}.next`, JSON.stringify(holder))
+  fs.renameSync(`${file}.next`, file)
+}
+
+function sizeOfVm(ip) {
+  const r = ssh(ip, KIT, 'sysctl -n hw.ncpu hw.memsize')
+  const [cpus, bytes] = (r.stdout ?? '').trim().split('\n').map(Number)
+  if (r.status !== 0 || !(cpus > 0) || !(bytes > 0))
+    throw new Error(
+      `could not read the size of ${VM_NAME} (${r.error?.message ?? (r.stderr.trim() || `exit ${r.status}`)})`
+    )
+  return { cpus, memoryMb: Math.floor(bytes / MB) }
+}
+
+const othersIn = (runs) =>
+  runs
+    .map((run) =>
+      run.leftBehind
+        ? `run ${run.runId}, with no live run on this Mac counting it: ${testsHeldBy(run)}`
+        : `pid ${run.pid} in ${run.copy}: ${run.waitingSince ? 'waiting' : testsHeldBy(run)}`
+    )
+    .join(', ')
+
+export function testsHeldBy(run) {
+  if (run.waitingSince) return 0
+  return run.workers ?? TESTS_AT_ONCE_OF_A_RUN_WHOSE_ENTRY_KEEPS_NO_COUNT
+}
+
+async function takeRoomInVm({ stop, ip, runId, lease, holder, asked: askedAs, tests }) {
+  const size = sizeOfVm(ip)
+  const oneRun = testsAtOnce(size)
+  const allRuns = allRunsAtOnce(size)
+  const asked = workersAsked(askedAs, size.cpus)
+  let waitingSince = null
+  for (;;) {
+    const { workers, others, taken, startsWaiting } = await withCopiesLock(stop, () => {
+      const live = liveRuns()
+      const others = [...live, ...stopRunsLeftBehind(ip, live)].filter(
+        (run) => run.runId !== runId && (testsHeldBy(run) > 0 || run.waitingSince)
+      )
+      const taken = others.reduce((sum, run) => sum + testsHeldBy(run), 0)
+      const someoneWaitsAhead = waitsAhead(waitingSince, others)
+      const workers = shareOfTheVm({ oneRun, allRuns, asked, tests, taken, someoneWaitsAhead })
+      const startsWaiting = workers === 0 && !waitingSince
+      if (workers > 0) writeLease(lease, { ...holder, workers })
+      if (startsWaiting) {
+        waitingSince = Date.now()
+        writeLease(lease, { ...holder, waitingSince })
+      }
+      return { workers, others, taken, startsWaiting }
+    })
+    const theirs = `other runs in it hold ${taken} (${othersIn(others)})`
+    if (workers > 0) {
+      const againstAsked =
+        asked === null
+          ? ''
+          : workers === asked
+            ? ', as --workers asks'
+            : `, not the ${asked} --workers asks, which never fit beside other runs`
+      console.log(
+        `e2e: ${VM_NAME} has ${size.cpus} CPUs and ${Math.round(size.memoryMb / 1024)} GB, so this run runs ${workers} tests at a time${againstAsked}${others.length > 0 ? `; ${theirs}` : ''}`
+      )
+      return workers
+    }
+    if (startsWaiting)
+      console.log(
+        `e2e: waiting for room in ${VM_NAME}, first come first served: all runs in it together run at most ${allRuns} tests at a time, and ${theirs}`
+      )
+    stopIfAsked(stop)
+    await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
+    stopIfAsked(stop)
+  }
 }
 
 function copiesFolder(cwd) {
@@ -300,12 +519,15 @@ function copiesFolder(cwd) {
 
 function processesInVm(ip, whatIsLeft) {
   const r = ssh(ip, KIT, 'ps -axww -o command= && sudo lsof -d cwd -Fn', {
-    maxBuffer: PROCESS_LIST_MAX_BYTES
+    maxBuffer: PROCESS_LIST_MAX_BYTES,
+    timeout: LOOK_INTO_THE_VM_DEADLINE_MS
   })
   if (r.status === 0 && r.stdout.trim()) return r.stdout
-  console.log(
-    `e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${r.error?.message ?? `exit ${r.status}`})`
-  )
+  const why =
+    r.error?.code === 'ETIMEDOUT'
+      ? `no answer in ${LOOK_INTO_THE_VM_DEADLINE_MS / 1000} s`
+      : (r.error?.message ?? `exit ${r.status}`)
+  console.log(`e2e: left ${whatIsLeft} in ${VM_NAME}: could not tell which are in use (${why})`)
   return null
 }
 
@@ -381,9 +603,16 @@ function roomForTheCopy(ip, cwd) {
   return Number.isFinite(freeGib) ? { freeGib, neededGib } : null
 }
 
+export function foldersTheGuestOwns(cwd, mainRoot) {
+  const below = mainRoot ? path.relative(mainRoot, cwd) : ''
+  if (!below || below.startsWith('..') || path.isAbsolute(below)) return [cwd]
+  return below.split(path.sep).map((_, i, parts) => path.join(mainRoot, ...parts.slice(0, i + 1)))
+}
+
 // PLATFORM§85
 async function copyIntoVm(stop, ip, cwd) {
-  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
+  const owned = foldersTheGuestOwns(cwd, worktreeOf(cwd).mainRoot).map(quote).join(' ')
+  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${owned}`)
   removeCopiesOfGoneWorktrees(ip, cwd)
   const room = await makeRoomFromIdleCopies(stop, ip, cwd)
   if (room && room.freeGib < room.neededGib)
@@ -402,23 +631,34 @@ export async function runInVm({
   output,
   playwrightArgs,
   tests,
+  repeatEach,
+  askedWorkers,
   env,
   withReport,
   stdio
 }) {
   const runId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  const runDir = path.join(SHARED, 'runs', runId)
+  const runDir = path.join(RUNS, runId)
+  const lease = path.join(runDir, LEASE_FILE)
   const guestRunDir = `${GUEST_KIT}/runs/${runId}`
   const forget = () => fs.rmSync(runDir, { recursive: true, force: true })
+  const holder = { pid: process.pid, since: new Date().toISOString(), copy: cwd, workers: 0 }
   await withCopiesLock(stop, () => {
     fs.mkdirSync(runDir, { recursive: true })
-    fs.writeFileSync(
-      path.join(runDir, LEASE_FILE),
-      JSON.stringify({ pid: process.pid, since: new Date().toISOString(), copy: cwd })
-    )
+    writeLease(lease, holder)
   })
+  let workers
   try {
     await copyIntoVm(stop, ip, cwd)
+    workers = await takeRoomInVm({
+      stop,
+      ip,
+      runId,
+      lease,
+      holder,
+      asked: askedWorkers,
+      tests: tests.length * repeatEach
+    })
   } catch (error) {
     forget()
     throw error
@@ -431,7 +671,12 @@ export async function runInVm({
   const exports = Object.entries(guestEnv)
     .map(([k, v]) => `export ${k}=${quote(v)}`)
     .join('\n')
-  const fullArgs = [...playwrightArgs, '--test-list', `${guestRunDir}/list.txt`]
+  const fullArgs = [
+    ...playwrightArgs,
+    `--workers=${workers}`,
+    '--test-list',
+    `${guestRunDir}/list.txt`
+  ]
   fs.writeFileSync(
     path.join(runDir, 'run.sh'),
     `#!/bin/zsh
@@ -447,14 +692,22 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     sshArgs(ip, asGuestUser(`/bin/zsh ${quote(`${guestRunDir}/run.sh`)}`)),
     { env: sshEnv(KIT), stdio }
   )
+  let guestRunStillGoing = false
+  child.on('exit', () => {
+    guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${guestRunPattern(runId)}`).status !== NONE_MATCHED
+    if (!guestRunStillGoing) writeLease(lease, holder)
+  })
   return {
     child,
     report: path.join(runDir, 'report.json'),
-    stop: () => ssh(ip, KIT, `pkill -INT -f ${quote(`runs/${runId}/`)}`),
+    stop: () => {
+      markStopped(runDir)
+      return ssh(ip, KIT, `pkill -INT -f ${guestRunPattern(runId)}`)
+    },
     collectOutput: () => {
       fs.mkdirSync(output, { recursive: true })
       rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
     },
-    forget
+    forget: () => guestRunStillGoing || forget()
   }
 }

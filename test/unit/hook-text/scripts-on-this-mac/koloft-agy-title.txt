@@ -1,5 +1,10 @@
 #!/bin/sh
 : koloft agy title
+name_tmux_session() {
+  printf '%s' "$2" > "$1"
+  tmux rename-session -t "$TMUX_PANE" "$2" 2>/dev/null && return 0
+  if [ -n "$3" ]; then printf '%s' "$3" > "$1"; else rm -f "$1"; fi
+}
 input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 if [ -n "$log" ]; then
@@ -20,12 +25,7 @@ fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
   if [ -n "$id" ]; then
     # ADR-0044 PLATFORM§35
-    nf="$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux"
-    printf 'k-%s' "$id" > "$nf"
-    now="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-    if [ "$now" != "k-$id" ] && ! tmux rename-session -t "$TMUX_PANE" "k-$id" 2>/dev/null; then
-      if [ -n "$now" ]; then printf '%s' "$now" > "$nf"; else rm -f "$nf"; fi
-    fi
+    name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
     [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id.agy-log"
   fi
 fi

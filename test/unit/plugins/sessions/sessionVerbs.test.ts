@@ -157,6 +157,7 @@ function harness(
   stopWaiting: (tabId: string) => void
   owesItsReply: (tabId: string) => boolean
   waitsOnAnother: (sessionId: string) => boolean
+  waitsOnOneItDidNotStart: (sessionId: string) => boolean
   turnIsItsStarters: (tabId: string) => boolean
   ownerTookOver: (tabId: string) => void
   messaged: (tabId: string, fromSessionId: string) => void
@@ -392,6 +393,7 @@ function harness(
     stopWaiting: inner.stopWaiting,
     owesItsReply: inner.owesItsReply,
     waitsOnAnother: inner.waitsOnAnother,
+    waitsOnOneItDidNotStart: inner.waitsOnOneItDidNotStart,
     turnIsItsStarters: inner.turnIsItsStarters,
     ownerTookOver: inner.ownerTookOver,
     messaged: inner.messaged,
@@ -1081,6 +1083,31 @@ describe('koloft session send', () => {
     expect(waitsOnAnother(me)).toBe(true)
     turnEnded('cx', 'All green.')
     expect(waitsOnAnother(me)).toBe(false)
+  })
+
+  it('a session it started that still works, on its first task or on a message it sent it later, is waited on but not as one it did not start, while a session it did not start and wrote to is both', async () => {
+    const all = [
+      ...sessions(),
+      session('new-tab', 'claude', { title: 'Check docs', status: 'working' })
+    ]
+    const cx = all.find((s) => s.tabId === 'cx')!
+    const me = all.find((s) => s.tabId === 'me')!.sessionId
+    const { verb, turnEnded, waitsOnAnother, waitsOnOneItDidNotStart } = harness(all)
+
+    expect((await verb(['new', ...PICKED, '--', 'find it'], from('me'))).exit).toBe(0)
+    expect(waitsOnAnother(me)).toBe(true)
+    expect(waitsOnOneItDidNotStart(me)).toBe(false)
+
+    turnEnded('new-tab', 'Found it.')
+    expect((await verb(['send', 'new-tab', 'Look', 'again'], from('me'))).exit).toBe(0)
+    expect(waitsOnAnother(me)).toBe(true)
+    expect(waitsOnOneItDidNotStart(me)).toBe(false)
+
+    cx.status = 'working'
+    expect((await verb(['send', 'cx', 'Run', 'the tests'], from('me'))).exit).toBe(0)
+    expect(waitsOnOneItDidNotStart(me)).toBe(true)
+    turnEnded('cx', 'All green.')
+    expect(waitsOnOneItDidNotStart(me)).toBe(false)
   })
 
   it('the sender still waits on the session it wrote to after that session’s tab moves to a new id', async () => {
@@ -2030,6 +2057,154 @@ describe('koloft session send', () => {
     await vi.waitFor(() => expect(h.queued).toHaveLength(2))
     expect(h.queued[1].text).toContain('Found it myself.')
     expect(h.lines).toHaveLength(1)
+  })
+
+  const aChildReportedItselfToItsRunningStarter = async (): Promise<{
+    h: ReturnType<typeof harness>
+    starterCloses: () => void
+    child: SessionInfo
+  }> => {
+    const starterRow = row('me-session', { running: true })
+    const all = [
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([[WS, [starterRow, row('new-tab-session', { running: true })]]]),
+      ready: (tab) => {
+        if (tab === 'me-session-tab' && !all.some((s) => s.tabId === tab)) {
+          all.push(session('me-session-tab', 'claude', { sessionId: 'me-session', title: 'Lead' }))
+          starterRow.running = true
+        }
+        return true
+      }
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.sentItself('me', 'new-tab-session')
+    return {
+      h,
+      child: all[1],
+      starterCloses: () => {
+        all.splice(
+          all.findIndex((s) => s.tabId === 'me'),
+          1
+        )
+        starterRow.running = false
+        h.closeTab('me')
+      }
+    }
+  }
+
+  it('a child that reported to its starter with its own tool is not handed over a second time when its first turn ends after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it', async () => {
+    const tookThenClosed = await aChildReportedItselfToItsRunningStarter()
+    const tookBothOfTwoThenClosed = await aChildReportedItselfToItsRunningStarter()
+    const closedBeforeTaking = await aChildReportedItselfToItsRunningStarter()
+    const tookOnlyTheFirstOfTwoThenClosed = await aChildReportedItselfToItsRunningStarter()
+    for (const took of [tookThenClosed, tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
+      took.h.messaged('me', 'new-tab-session')
+    for (const two of [tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
+      two.h.sentItself('me', 'new-tab-session')
+    tookBothOfTwoThenClosed.h.messaged('me', 'new-tab-session')
+    for (const c of [
+      tookThenClosed,
+      tookBothOfTwoThenClosed,
+      closedBeforeTaking,
+      tookOnlyTheFirstOfTwoThenClosed
+    ])
+      c.starterCloses()
+
+    const handedOver = [tookThenClosed, tookBothOfTwoThenClosed].map(({ h }) =>
+      h.turnEnded('new-tab', 'Found it, as I told you.')
+    )
+    for (const lost of [closedBeforeTaking, tookOnlyTheFirstOfTwoThenClosed]) {
+      expect(lost.h.turnEnded('new-tab', 'Found it.')).toBe(true)
+      await vi.waitFor(() => expect(lost.h.lines).toHaveLength(1))
+      expect(lost.h.resumed).toEqual(['me-session'])
+      expect(lost.h.lines[0].tabId).toBe('me-session-tab')
+      expect(lost.h.lines[0].line).toContain('Found it.')
+    }
+    expect(
+      [tookThenClosed, tookBothOfTwoThenClosed].map(({ h }, i) => ({
+        handedOver: handedOver[i],
+        resumed: h.resumed,
+        lines: h.lines
+      }))
+    ).toEqual([
+      { handedOver: false, resumed: [], lines: [] },
+      { handedOver: false, resumed: [], lines: [] }
+    ])
+  })
+
+  it('what a starter took counts only for the child’s turn it took it in: once a starter whose first report from the child stayed untaken till that turn ended owes the child a reply again and then is closed, a take of the first that reaches Koloft after that turn ended still has Koloft hand the second turn’s reply over, starting the starter again, while a starter that took the second report, whether its take reached Koloft after the report or before it while the child’s turn ran, is not started again, the untaken first not counted against it', async () => {
+    const secondTurnEndsAfterTheStarterClosed = async (
+      inTheSecondTurn: (h: ReturnType<typeof harness>) => void,
+      firstTakenLate = false
+    ): Promise<ReturnType<typeof harness>> => {
+      const { h, starterCloses, child } = await aChildReportedItselfToItsRunningStarter()
+      expect(h.turnEnded('new-tab', 'First result.')).toBe(false)
+      if (firstTakenLate) h.messaged('me', 'new-tab-session')
+      h.sentItself('new-tab', 'me-session')
+      h.messaged('new-tab', 'me-session')
+      child.status = 'working'
+      expect((await h.verb(['answer', 'new-tab-session', 'yes'], from('me'))).exit).toBe(0)
+      inTheSecondTurn(h)
+      starterCloses()
+      return h
+    }
+    const lateTakeOfTheFirst = await secondTurnEndsAfterTheStarterClosed(
+      (h) => h.sentItself('me', 'new-tab-session'),
+      true
+    )
+    const tookTheSecond = await secondTurnEndsAfterTheStarterClosed((h) => {
+      h.sentItself('me', 'new-tab-session')
+      h.messaged('me', 'new-tab-session')
+    })
+    const tookTheSecondBeforeItsSentLine = await secondTurnEndsAfterTheStarterClosed((h) => {
+      h.messaged('me', 'new-tab-session')
+      h.sentItself('me', 'new-tab-session')
+    })
+
+    const handedOver = [tookTheSecond, tookTheSecondBeforeItsSentLine].map((h) =>
+      h.turnEnded('new-tab', 'Second result, as I told you.')
+    )
+    expect(lateTakeOfTheFirst.turnEnded('new-tab', 'Second result.')).toBe(true)
+    await vi.waitFor(() => expect(lateTakeOfTheFirst.lines).toHaveLength(1))
+    expect(lateTakeOfTheFirst.resumed).toEqual(['me-session'])
+    expect(lateTakeOfTheFirst.lines[0].tabId).toBe('me-session-tab')
+    expect(lateTakeOfTheFirst.lines[0].line).toContain('Second result.')
+    expect(
+      [tookTheSecond, tookTheSecondBeforeItsSentLine].map((h, i) => ({
+        handedOver: handedOver[i],
+        resumed: h.resumed,
+        lines: h.lines
+      }))
+    ).toEqual([
+      { handedOver: false, resumed: [], lines: [] },
+      { handedOver: false, resumed: [], lines: [] }
+    ])
+  })
+
+  it('a child that reported to one of its two starters while its reply is owed to the other is still handed over to the one it is owed to', async () => {
+    const all = [
+      session('other', 'claude', { title: 'Reviewer' }),
+      session('me', 'claude', { title: 'Lead' }),
+      session('new-tab', 'claude', { title: 'Check docs' })
+    ]
+    const h = harness(all, {}, [], {
+      sidebar: sidebar([
+        [WS, [row('other-session', { running: true }), row('me-session', { running: true })]]
+      ])
+    })
+    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    h.startedSessions.bound('new-tab', 'new-tab-session')
+    h.startedSessions.started('new-tab', 'other-session')
+    h.sentItself('other', 'new-tab-session')
+    h.messaged('other', 'new-tab-session')
+    expect(h.reportedToStarter).toEqual(['new-tab'])
+    expect(h.turnEnded('new-tab', 'Found it.')).toBe(true)
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1))
+    expect(h.lines[0].tabId).toBe('me')
+    expect(h.lines[0].line).toContain('Found it.')
   })
 
   it('reaches a Codex session open in another workspace, so a child started there can report back', async () => {
