@@ -694,7 +694,7 @@ export class ClaudeBackend implements SessionBackend {
 
   private storedTranscript(key: string): string | null {
     const known = [
-      this.d.tracker.transcriptPlaces(key)?.onThisMac,
+      this.d.tracker.list().find((s) => s.alive && s.sessionId === key)?.jsonlPath,
       this.d.store()?.transcriptFileOf(key)
     ].find((file) => file && fs.existsSync(file))
     if (known) return known
