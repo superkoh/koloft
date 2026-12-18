@@ -6,7 +6,7 @@ const LABEL_EXISTS = /already exists/ // PLATFORM§32
 const BASE_MOVED = /Base branch was modified/ // PLATFORM§32
 const CI_WORKFLOW = 'ci.yml'
 const CI_RUNS_LOOKED_AT = 30
-const FINISHED_CI = new Set(['success', 'failure'])
+const RUN_ENDINGS_THAT_SAY_NOTHING = new Set(['cancelled', 'skipped'])
 const MERGE_RETRY_PAUSE_MS = 1500
 const MERGE_COMMIT_POLLS = 10
 const MERGE_COMMIT_POLL_MS = 1000
@@ -142,7 +142,11 @@ export function githubVia({ cwd, run = exec, wait = pause }) {
           `listing the CI runs of ${base}`
         )
       )
-      return runs.find((r) => r.status === 'completed' && FINISHED_CI.has(r.conclusion)) ?? null
+      return (
+        runs.find(
+          (r) => r.status === 'completed' && !RUN_ENDINGS_THAT_SAY_NOTHING.has(r.conclusion)
+        ) ?? null
+      )
     },
 
     async merge(number, head) {

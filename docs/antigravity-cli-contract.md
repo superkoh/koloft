@@ -116,7 +116,7 @@ only downloaded the public release.
   `storage.googleapis.com/antigravity-public/antigravity-cli/<ver>-<build>/…`, checks
   its sha512, unpacks it in `~/.cache/antigravity/staging` (left empty), copies the
   binary to `~/.local/bin/agy` (or `--dir`), then runs `agy install`. It installs the
-  current release (1.4.0 when run on macOS). If `~/.local/bin/agy` already exists it
+  current release (1.4.0 on macOS in October 2026, 1.5.29 on 2026-12-11). If `~/.local/bin/agy` already exists it
   exits 0 and does nothing.
 - The binary is one 207 MB file, no launcher script (Linux 1.3.6). On 1.5.16 the
   arm64 tarball, `…/linux-arm/cli_linux_arm64.tar.gz`, is 93 MB (92,724,848 bytes) and
@@ -133,6 +133,7 @@ only downloaded the public release.
   network on, one run).
 - `agy install` (flags `--dir`, `--skip-path`, `--skip-aliases`) appends
   `# Added by Antigravity CLI installer` and `export PATH="$HOME/.local/bin:$PATH"`
+  (on 1.5.29 macOS the line holds the home folder spelled out, not `$HOME`)
   only to shell start-up files that already exist: `.bashrc` and `.profile` for a bash
   user, `.zshrc` and `.zprofile` for a zsh user who had both. A second run adds
   nothing. With none of them it writes nothing, exits 0 and prints an
@@ -173,6 +174,34 @@ only downloaded the public release.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
+- **The same on 1.5.x, macOS.** 2026-12-11, darwin arm64 on macOS 27.2, each run in
+  its own scratch `HOME` with `PATH` cut to `<home>/.local/bin` and the system folders,
+  stdin closed, network on, one run each:
+  - the installer, read before it ran, took the manifest's 1.5.29 (build
+    `1.5.29-4984632496750592`, `…/darwin-arm/cli_mac_arm64.tar.gz`), checked its
+    sha512 with `shasum -a 512`, put a 275,538,896-byte `~/.local/bin/agy` in 4.6 s,
+    left `~/.cache/antigravity/staging` empty, wrote the two lines to the `.zshrc` and
+    `.zprofile` that were there, and exited 0; run again it printed `Notice: 'agy' is
+    already installed at …` and exited 0, and a second `agy install` added nothing;
+  - the installer for a zsh user with no start-up file at all wrote none and exited 0,
+    and printed no `echo 'export PATH=…'` hint; `command -v agy` then failed in
+    `zsh -l -c`, `zsh -l -i -c`, `zsh -c`, `zsh -i -c` and `bash -l -c`, as on 1.4.0;
+  - `agy --version` printed only `1.5.29`; `agy version` exited 2 (`Error: unexpected
+    argument "version".`);
+  - 1.5.24 (build `1.5.24-5270640559783936`, the darwin tarball, its sha512 not
+    checked as the manifest names only the current release) at `~/.local/bin/agy`:
+    `agy update`, run by its name from `PATH`, printed `Checking for updates… (current
+    version 1.5.24)` through `Update successful! Please restart agy.` in 2.5 s, exited
+    0 and asked nothing; the next `--version` printed `1.5.29`, the old binary stayed as
+    `agy.<unixnanos>.old`, and `~/.gemini/antigravity-cli/updater/update_status.json`
+    held the success line above. With `AGY_CLI_DISABLE_AUTO_UPDATE=true` it updated
+    just the same;
+  - 1.5.24 in a folder of the user's own set to mode 555: `agy update` printed
+    `Error: directory <folder> is not fully accessible (readable: true, writable:
+    false)`, exited 1 and stayed 1.5.24.
+  - not probed on 1.5.x: the 15-minute gap between background checks (the
+    `--bg-updater` process itself was seen on 1.5.16, above), and two data folders
+    updating at once.
 
 ## §4 Where agy keeps its data and what moves it
 
@@ -876,8 +905,10 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     <SYSTEM_MESSAGE> not actually sent by the user… injected by a SessionStart
     hook:\n…". It is stored once in the transcript and sent in every later request,
     also after a `--conversation` or `-c` resume and in a `/fork`, until a compaction
-    (§17). 300 KB arrived whole. On 1.5.14 (Linux, 2026-11-21, once) a 1,262,401-byte
-    text reached the model as 49,178 bytes ending in `\n<truncated 1213433 bytes>`.
+    (§17). On 1.3.6 300 KB arrived whole. On 1.5.14 (Linux, 2026-11-21, once) a
+    1,262,401-byte text reached the model as 49,178 bytes ending in
+    `\n<truncated 1213433 bytes>`: 49,152 bytes of the wrapped message and that 26-byte
+    note, the same cut 1.5.30 makes (the remote bullet below).
   - **On a remote tab it arrives whole, and a resume keeps the first text.** 2026-11-17,
     agy 1.5.10 (manifest build, sha512 checked) in the e2e SSH lab image (Docker, Debian
     12, arm64), a stand-in Gemini server on the API-key route. The tab was started the
@@ -899,6 +930,24 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     made of lines holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`, `!!`,
     `$(id)`, curly quotes and an emoji (23,797 bytes in all). The `gemini-3.1-pro-preview`
     request held it as one exact string, 2 of 2 runs, each on a new tab.
+  - **A remote tab's text of 48,781 bytes arrives whole; agy cuts the wrapped message at
+    49,152 bytes.** 2026-12-14, agy 1.5.30 (manifest build, sha512 checked) in the e2e SSH
+    lab image (Docker, Debian 12, arm64), a stand-in Gemini server in the container on the
+    API-key route. The tab was Koloft's own `agyTab` with `sessionStartOutput(text)` as
+    `start`, `mergedAgySettings` and `mergedAgyHooks`, and the machine package from
+    `machinePackageFiles`, all rendered from this repo, copied in with `docker cp` and run
+    as `ssh -tt <lab> 'sh "$HOME/.koloft/tabs/<tab>.sh" start 120 40'` from the Mac, with
+    `-i <prompt>` added; each tab ended by killing its tmux server. The text was
+    `koloftPrompt('agy')`, then `everyWorkspacePart` and `workspaceInstructionsPart` each
+    around a block of lines holding Chinese, `$HOME`, backticks, `{{x}}`, `'`, `"`, `%s`,
+    `!!`, `$(id)`, `\`, curly quotes and an emoji. The hook's text reaches the model as one
+    message: a 226-byte head ("The following is a <SYSTEM_MESSAGE> … injected by a
+    SessionStart hook:\n"), the text, and `\n</SYSTEM_MESSAGE>`. At 48,781 bytes of text it
+    was whole, 3 of 3 runs. At 51,781 bytes the message stopped at exactly 49,152 bytes
+    (48,926 bytes of the text, a plain prefix of it), then `\n<truncated 2873 bytes>`, and
+    the turn still ran: the same cut 3 of 3 runs. So 49,152 less the 244 bytes around it,
+    48,908 bytes, should be the most that arrives whole with its closing tag (worked out,
+    not run at that size).
   - `PreInvocation` printing `{"injectSteps":[{"ephemeralMessage":"…"}]}` adds it as
     the last user content of that one request; copies do not pile up.
   - **What a `PreInvocation` hook can read of the model's earlier words.** 1.4.7 Linux
@@ -1013,8 +1062,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the command ran its full 660 s, and at 660 s agy sent the model a new request whose
   last part was a `<SYSTEM_MESSAGE>` "[Message] … sender=<conv>/task-2 …" (as §13's
   `schedule` firings do). `-p` stayed up the whole time, printing "root agent idle;
-  waiting for 1 background task(s) to finish". Not probed: the TUI, and a task longer
-  than 11 minutes.
+  waiting for 1 background task(s) to finish". The TUI, and a task of 15 minutes: §41.
 - **Subagents, `/teamwork` and `swarm` (measured 2026-11-18, agy 1.5.11 on macOS, a real
   `/teamwork` TUI run and a `-p --input-format stream-json` `swarm` run against a fake
   Gemini server):**
@@ -1035,6 +1083,27 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     A worker parks by calling `swarm_wait`, which returns at once and ends its turn with
     `Stop {fullyIdle: true}`; `@<name>` or `@all` in `post_message` wakes it on a new
     `PreInvocation`; `swarm {action: "kill", name}` ends it.
+  - **A subagent next to a background command.** 2026-12-11, agy 1.5.29 linux-arm64 (from
+    the manifest, sha512 checked), Docker `--network none`, the TUI in tmux with
+    `--dangerously-skip-permissions`, a fake Gemini server whose first reply held
+    `invoke_subagent {TypeName:"self", Role, Prompt}` and `run_command {CommandLine:"sleep
+    <n>", WaitMsBeforeAsync:500}`, every hook and title input logged, `ListBackgroundTasks`
+    and the summaries db read every 2 s; 2 runs, the subagent ending first and the command
+    ending first.
+    - `invoke_subagent` returns at once: its `PostToolUse` came 0.05–0.2 s after its
+      `PreToolUse`, then the child's `SessionStart` (the child's own id), then the
+      command's `PreToolUse`. The child's hooks carry its own id, and its `Stop` says
+      `fullyIdle: true` even while the parent's command still runs.
+    - The parent's `Stop` says `fullyIdle: false` while either one runs, also in the turn
+      agy starts by itself when the first of them ends; it says `true` once both have.
+    - `task_count` and `ListBackgroundTasks` count the command only, never the subagent.
+      The title input's `subagents` holds `{name:"self", role:<the Prompt>, status}`: the
+      `Prompt`, not the `Role`, is its `role`; in a run the same day, of the same build and setup, with one
+      `invoke_subagent` (`Role: "probe helper"`, a longer `Prompt`) and no command, the
+      first title input's `role` was the `Role`, and from about 0.3 s later on the
+      `Prompt`. `status` went `running` → `completed`, but
+      one title input still saying `running` came 0.3 s after the child's `Stop` in both
+      runs, and `completed` only 0.3 s after that.
 - **`schedule` and what the hooks see of it.** 1.4.7 Linux arm64 in Docker with no
   network, fake Gemini server, the TUI in tmux, every hook logged, 2026-10-26. The
   tool is `schedule {Prompt, DurationSeconds | CronExpression, IsDaemon?,
@@ -1064,6 +1133,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - After `/clear` the screen and footer show no task, yet a daemon cron and a 45 s
     one-shot timer both went on to fire a turn in the old conversation, their hooks
     (the timer's `PostToolUse` too) carrying the old conversation id.
+  - **A turn the old conversation runs after `/clear` reaches the hooks only: no title
+    script run, no OSC 7501 frame, nothing on screen.** 2026-12-08, agy 1.5.10 Linux
+    arm64, Docker `--network none`, the TUI in tmux with `--dangerously-skip-permissions`,
+    a fake Gemini server, every hook and every title-script input logged with a
+    timestamp. The model set the schedule, then `/clear`, then a typed prompt in the new
+    conversation. 3 runs: a 40 s timer twice, an `IsDaemon` `* * * * *` cron with
+    `MaxIterations` 2 once.
+    - Title script (3 runs): it ran with the old id up to `/clear`, then only with the new
+      id (idle at `/clear`, then around the new prompt). No firing in the old
+      conversation (the timer's `PostToolUse`, `PreInvocation`, one model request, `Stop`;
+      the cron's two `PreInvocation` … `Stop`, all carrying the old id) came with a
+      title-script run, so a title script that renames the tmux session to
+      `k-<conversation id>` (as Koloft's does) left it named after the new conversation
+      through every firing.
+    - OSC 7501 (1 run, a timer, `AGY_CLI_OSC7501=on`, frames read through `tmux pipe-pane
+      -O`): no frame came for the firing; the last frame stayed the new conversation's
+      `done`. The turn that set the schedule sent `working` and no `done` (its `Stop` said
+      `fullyIdle:false`, §10).
+    - Screen (the 2 timer runs, read after the firing): only the new conversation.
+    - On this build `schedule` refuses `toolSummary` ("additional properties
+      'toolSummary' not allowed").
+    - Not probed: the status-line script; 7501 and the screen for the cron; a firing
+      whose turn asks for a permission; the macOS build.
   - A message the user typed did not cancel a timer set with `TimerCondition:"any"`:
     the `Stop` after it still said `fullyIdle:false`.
   - It lives in the process: killed and resumed with `-c`, agy showed the conversation
@@ -1107,18 +1199,52 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     "enter View output  k Kill Task  x Remove Task From List"). `k` killed the daemon:
     the process was gone and `ListBackgroundTasks` empty within 3 s, and no hook came
     in the next 30 s, nor with the next turn.
+  - From outside agy, one background command stops with the Connect API's
+    `CancelCascadeSteps {cascadeId, stepIndices: [<the task's stepIndex>]}`, which
+    answered `{}`: that command's process was gone, a second background command kept
+    running and stayed in `ListBackgroundTasks`, the status line went `state=done` then
+    idle, and the model got no request (no new turn). A `kill -TERM -<pgid>` of the
+    command's own process group (its `bash -c` leads a session of its own; the group of
+    its parent is agy's, and killing that ends agy) does the same: process gone,
+    `ListBackgroundTasks` `{}`, no request. 2026-12-10, agy 1.5.27 on macOS, a fake Gemini
+    server (`GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`), `WSL_INTEROP=koloft`, `run_command`
+    with `sleep 902` and `sleep 903`; 1 run each. The same on agy 1.5.28 linux-arm64 in
+    the e2e Docker ssh lab image (no network, agy in `tmux -L koloft`, the token on its
+    command line): the script Koloft runs over SSH (`agyApiCmd(…, 'cancel-step')`, built
+    from the source) exited 0, `sleep 902` was gone, `sleep 903` ran on and stayed listed,
+    no model request; 2 runs. Not probed: whether a `PostToolUse` follows the cancel.
   - After `/clear` the footer showed no task while the daemon kept running, and
     `ListBackgroundTasks` with the old conversation id still listed it. Ending agy
     (Ctrl+C twice) ended it.
   - The status line and title scripts (§11) get `task_count`, the conversation's
     background tasks, left out when there are none. With a daemon started: `working`
     without it, `working` with `task_count:1`, then `idle` with it. A `k` in `/tasks`
-    ran the scripts again 0.3 s later, `idle` with no `task_count`.
+    ran the scripts again 0.3 s later, `idle` with no `task_count`. Koloft dependent: a
+    remote tab whose `task_count` falls below the tasks it shows asks
+    `ListBackgroundTasks` over SSH which one ended.
   - Without `--dangerously-skip-permissions` the daemon's `PreToolUse` comes before
     the ask (`tool_use`, `tool_confirmation_pending:true`). Declined with `4`: the next
     title input is `idle` with no `task_count`, and no other hook comes (no
     `PostToolUse`, no `Stop`). Allowed with `1`: `working` with no `task_count`, then
     `Stop`, then `idle` with `task_count:1`; the count came only after the turn ended.
+- **A plain backgrounded command stays open past its turn, with no sign of life on the
+  hooks, and the model can kill it.** Measured 2026-12-10, agy 1.5.28 (linux-arm64),
+  Docker `--network none`, the TUI in tmux, a fake Gemini server that asked for two
+  `run_command` calls with `WaitMsBeforeAsync: 1000` and no `IsDaemon`
+  (`until [ -f /tmp/never.flag ]; do sleep 15; done` and `while true; do echo tick;
+  sleep 20; done`) and ended its turn; 1 short run (60 s) and 1 long run (35 min, `ps`
+  and the task logs read every 5 min).
+  - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn: both
+    were alive at 35 min (`ps` pcpu 0.0 each), `Stop` says `fullyIdle:false` and the
+    status line's `task_count` is 2. A new plain turn after 35 min left both running.
+  - Nothing on the hooks tells a quiet command from a printing one: no hook came in the
+    35 min. The printing one grows its `brain/<conv>/.system_generated/tasks/task-N.log`
+    (642 bytes at 35 min); the quiet one's stays 0 bytes. The status line script ran
+    every 20 s the whole time, the tick's own period; whether a print starts it was not
+    probed.
+  - `manage_task {Action:"kill", TaskId:"<conv>/task-N"}` on the plain command: its
+    process was gone and `task_count` dropped to 1; `Pre`/`PostToolUse` for
+    `manage_task`, no `PostToolUse` for the `run_command`.
 - **Plain background commands, one after another, and a decline between them.** 1.4.7
   Linux arm64 in Docker with no network, a fake Gemini server, the TUI in tmux in the
   default approval mode (every command asked, `1` to allow, `4` to decline), every hook
@@ -1148,6 +1274,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     commands ending started no turn: their `PostToolUse` and the title scripts came, no
     model request and no `Stop` in the next 40 s. A decline followed by a typed prompt
     that ran a command left that next command's ending its turn as usual.
+- **In one reply, a background task followed by a declined command shows only in
+  `task_count`.** Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the manifest, sha512
+  checked), Docker `--network none`, the TUI in tmux in the default approval mode, a fake
+  Gemini server, every hook and title input logged, `ListBackgroundTasks` read every 2 s.
+  - A reply holding `run_command sleep 60` then `run_command echo …` (`WaitMsBeforeAsync:
+    500` each), `1` on the first ask and `4` on the second (1 run): the sleep went to the
+    background, then the echo's `PreToolUse` and ask came. After the decline nothing came on
+    the hooks: no `PreInvocation`, no `Stop`, no `PostToolUse` for the echo. The title
+    inputs: `tool_use` with no `task_count` (the first ask), `working`, `tool_use` with
+    `task_count:1` (the second ask), `working` with it, `idle` with it;
+    `ListBackgroundTasks` listed the sleep. When the sleep ended: its `PostToolUse`, one
+    title input still saying `task_count:1`, then one without it; no turn started.
+  - A reply holding `schedule {DurationSeconds: 50}` then a `run_command`, `4` on the
+    command (1 run): the timer was not asked; the title inputs said `tool_use`, `working`
+    and `idle`, each with `task_count:1`, and nothing came on the hooks after the decline.
+    When the timer fired: its `PostToolUse`, one title input still saying `task_count:1`,
+    then one without it; no turn started.
+  - `task_count` counts the conversation's own commands and timers, not its subagents'
+    commands: with a timer set by the parent and a `sleep` run by its subagent both
+    running, the parent's title input said `task_count:1`, while `ListBackgroundTasks
+    {cascadeId: <parent>}` listed both, the sleep under the subagent's `conversationId`
+    (1 run).
+  - Esc right after a command goes to the background comes too late to cut its turn
+    short: after `1` on a `run_command` with `WaitMsBeforeAsync: 500`, the
+    `PreInvocation` with `invocationNum` 1 came about 10 ms after the command went to the
+    background, before an Esc 0.6 s or 1.6 s after the `1` (2 runs). An Esc inside a
+    3000 ms `WaitMsBeforeAsync` killed the command: no process, no `task_count`, no
+    `PostToolUse`, no `Stop` (1 run).
 - **A picture path in the prompt is opened and read as a picture.** Measured 2026-11-14,
   agy 1.5.9 on macOS with a real signed-in account (a copy of the sign-in file in a
   `--gemini_dir` of its own, `WSL_INTEROP=koloft`), `agy -p … --output-format json`, 1 run
@@ -1168,6 +1322,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Picture:` line, and the `<SKILL>` block in the same user part; `$ARGUMENTS` stays as
   written. `/nosuch do X` went as plain text, the `Picture:` line in `<USER_REQUEST>`. No
   request held `inlineData`, `fileData` or `image/png`.
+- **`CancelCascadeSteps` stops a daemon command and a subagent's command too, sent with the
+  task's own conversation id** (a plain command of the conversation itself: "Daemon
+  commands, and no Monitor" above). Measured 2026-12-11, agy 1.5.29 linux-arm64 (from the
+  manifest, sha512 checked), the e2e Docker ssh lab image with `--network none`, agy in
+  `tmux -L koloft` with `--csrf_token` and `--dangerously-skip-permissions`, a fake Gemini
+  server whose first reply held `run_command` `perl -e 'sleep 901'` and `perl -e 'fork;
+  sleep 902'` with `IsDaemon: true`, a plain `perl -e 'sleep 903'`, and `invoke_subagent
+  {TypeName:"self", Role, Prompt}`, the subagent's first reply a plain `perl -e 'sleep 911'`
+  and a daemon `perl -e 'fork; sleep 912'`; `WaitMsBeforeAsync: 1000` each; 3 runs (the
+  first without the subagent).
+  - `ListBackgroundTasks` answered the same five tasks for the parent's id and for the
+    subagent's: the subagent's as `taskId` `<subagent id>/task-N` with its own
+    `conversationId`, and its step numbers 2 and 3 the same as two of the parent's. The
+    subagent itself is not a task (as in the subagent bullet above); its commands are.
+  - `CancelCascadeSteps {cascadeId: <the task's conversationId>, stepIndices: [N]}` stopped
+    each one, both straight to the local port and through the script Koloft runs over SSH
+    (`agyApiCmd(…, 'cancel-step')`, built from the source, exit 0), each way on each of
+    the three across the runs: the parent's daemon (3 runs), the subagent's plain command
+    and the subagent's daemon (2 runs each). The process was gone 4 s later (both
+    processes of a `fork`, stopped through the local port; not tried through the script),
+    it left `ListBackgroundTasks`, every other command ran on, agy stayed up, and the fake
+    server got no request from either conversation. The parent's plain command was left
+    running each time.
+  - `invoke_subagent` with a `toolSummary` failed validation ("additional properties
+    'toolSummary' not allowed").
+  - Not probed: a daemon or a subagent's command on the macOS build (a plain command
+    there: "Daemon commands, and no Monitor" above), a step of an old conversation after
+    `/clear`, and whether a `PostToolUse` follows.
 
 ## §14 Asks in the terminal and the keys that answer them
 
@@ -1320,6 +1502,33 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   2026-12-03; one run each. One question: one Esc drew `(skipped)`, and the model got
   `A1: User Skipped` 60 ms later and answered. Two questions: the first Esc moved to
   "Question 2/2" and sent nothing; the second sent `A1: User Skipped\nA2: User Skipped`.
+  - **What a skipped or cancelled `ask_question` writes to the transcript, hooks, 7501
+    and the local API** (2026-12-11, agy 1.5.29 darwin arm64 on macOS, a fresh
+    `--gemini_dir` with `WSL_INTEROP=1`, `AGY_CLI_OSC7501=on`, a python pty against a
+    fake Gemini server, one run each):
+    - Skipping every question with Esc (single-select, multi-select, or two questions
+      skipped in turn) writes the `GENERIC` result step as `status: "DONE"` with
+      `content` `"Created At: …\nCompleted At: …\nA1: User Skipped"` (or `A1: User
+      Skipped\nA2: User Skipped`), fires `PostToolUse` with `error: ""` and `result`
+      holding the same `A1: …` text, sends 7501 `working` then `done`, and ends with a
+      normal `Stop` (`terminationReason: "NO_TOOL_CALL"`). `GetCascadeTrajectory` marks
+      each skipped question with `"skipped": true` (whereas typing `"User Skipped"` into
+      "Your answer:" records `"writeInResponse": "User Skipped"` while writing the same
+      `A1: User Skipped` line to the transcript and `PostToolUse.result`).
+    - Skipping only one of two questions writes `A1: Apple\nA2: User Skipped` or
+      `A1: User Skipped\nA2: Large`; pressing Esc inside "Your answer:" and then picking
+      an option writes `A1: Banana`; submitting an empty write-in or an unticked
+      multi-select writes `A1: `.
+    - Cancelling via `HandleCascadeUserInteraction` (`askQuestion: { cancelled: true }`)
+      writes the `GENERIC` step as `status: "ERROR"`, `error: "user cancelled
+      ask_question"`, `content` ending in `"Encountered error in step execution: user
+      cancelled ask_question"`, fires `PostToolUse` with `error: "user cancelled
+      ask_question"` and `result: ""`, and the model still answers and finishes with
+      7501 `done` and `Stop` (`NO_TOOL_CALL`).
+    - Koloft dependent: `TranscriptFollower` marks a turn `cutShort: 'interrupted'` when
+      its last `ask_question` result either is `ERROR` with `"user cancelled
+      ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
+      both local and remote Antigravity tabs stop nudging until the owner speaks again.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
@@ -1946,9 +2155,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   still did that day, is inferred, not checked: Carbon was not open to every account
   (above). Argon has since left the list (the 1.5.21 entry below).
 - **How long `agy models` takes** (2026-11-20, agy 1.5.13 on macOS, the same copied-token
-  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So an
-  Assist job set to Neon or Carbon goes by the list Koloft last read, and only while none
-  has come back since Koloft started does it wait for one: at most 5 s of the 15 s it has.
+  route, four runs one after another): 1.3 to 1.5 s each, exit 0, the same 27 rows. So
+  Koloft reads every account's list at once and waits at most 5 s before a launch, and an
+  Assist job goes by the lists Koloft last read, waiting only for an account it has not
+  read since it started.
 - `/model`, Down, Esc leaves the model unchanged.
 
 - **`-p` on a real Google account, by model and effort** (2026-11-11, agy 1.5.6 on
@@ -2006,13 +2216,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   82 / 82 / 84 right, 1 / 1 / 0 asks read as news, mean 5.3 s, none over 15 s, one-tap
   replies on 23–24 of 35–36 asks; `gemini-4-hydrogen` `medium` 81 / 81 / 80, no ask read
   as news but 5–6 news read as asks, mean 8.1 s, 0–1 over 15 s. So every Assist job runs
-  on `gemini-4-hydrogen` at `low`, the very simple session tier is the `hydrogen` family,
-  and Hydrogen stands in where an account lacks Neon or lacks a model a saved pick names
-  from the three that left. With none of Hydrogen `low`'s calls on either bench over
-  15 s on 1.5.21, an agy one-shot waits 15 s once, with no second run beside it, unlike
-  Codex's (CODEX§15). Not run again on a later build. A Neon or Carbon pick the owner
-  saves for a job gets the same 15 s, though Neon `low` and Carbon `low` each left 2 of
-  the 24 route lines unanswered within it above, and Neon `medium` 25–27 of 65 calls.
+  on `gemini-4-hydrogen` at `low`. A session or a saved pick that names a model no
+  account has does not start on another one; Koloft says why. With none of Hydrogen
+  `low`'s calls on either bench over 15 s on 1.5.21, an agy one-shot waits 15 s once,
+  with no second run beside it, unlike Codex's (CODEX§15). Not run again on a later
+  build.
 - **The model names a signed-in account records, and their prices** (2026-12-09, read
   only from the `conversations/<id>.db` files one Mac's agy wrote from 2026-10-19 to
   2026-12-09, agy 1.5.27 installed that day). The per-call `modelVersion` (§8) is not
@@ -2094,6 +2302,34 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `3p-5h` named "Five Hour Limit Remaining", `window:"5h"`; `remaining_fraction` 1
   (what is left, not what is used), `reset_time` an ISO UTC time (7 days and 5 hours
   after the sign-in). No `description`, `remainingAmount` or `disabled` on a bucket.
+- **Which group a model draws on, and which model a tab with no `--model` runs.** agy
+  1.5.27 (the manifest's Linux arm64 build, sha512 checked), Docker `--network none`,
+  tmux, the Google route against a stand-in Google server (a made-up CA in
+  `SSL_CERT_FILE`, the hosts pointed at it, a token file, `WSL_INTEROP` set),
+  2026-12-09, one run each:
+  - The binary's own messages: a quota summary group has only a display name and its
+    buckets; a bucket has `bucketId`, `displayName`, `window`, `remainingFraction`,
+    `remainingAmount`, `disabled`, `resetTime`; the summary also has
+    `modelAvailabilities` (model → `state` OPERATIONAL / HIGH_TRAFFIC / CONGESTED and
+    `explanation`) and `bankedResets`. `fetchAvailableModels` gives each model its own
+    `quotaInfo{remainingFraction, resetTime}` and
+    `beyondModelInfo{modelId, quotaBucketTeam, quotaBucketName}`.
+  - What agy prints of them: `-p /usage --output-format json` gives each bucket's `id`
+    (the server's `bucketId`) beside the group `name`; `modelAvailabilities` is not
+    printed. `agy models` prints only `id\tlabel`, with no model's `quotaInfo`. The
+    status line and title scripts' input (§11) gains `email` and `quota`, every bucket
+    keyed by its id (`{remaining_fraction, reset_time, reset_in_seconds}`), the same
+    under a Gemini and a Claude `--model`. So no output of agy ties a model to a
+    bucket: which bucket a model draws on is the server's, per model.
+  - With no `--model`, `-p /model` and the status line name the first id of the
+    server's `agentModelSorts`, whatever `defaultAgentModelId` says (a Gemini or a
+    Claude id put first each came out first); `agy models` lists in the same order. A
+    `model` key in `settings.json` showed in `-p /config` but did not change `-p
+    /model`. On the real account (§21) every `agy models` list began with a Gemini id.
+  - Not checked: that the real server charges `claude-*` and `gpt-*` ids to the
+    buckets whose id starts `3p-` ("Claude and GPT models" on the real account) and
+    Gemini models to those starting `gemini-`. It is inferred from those names and the
+    group's; checking it needs a real account with one group used up.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
   1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
   unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
@@ -2847,6 +3083,37 @@ model_invocable}]`); `agy -p "hi"` showed what the model gets.
   `<workspace>/.gemini/agents/`, `~/.agents/agents/` or `~/.gemini/agents/` (with
   `--gemini_dir` elsewhere) was not. The binary's strings hold `skills/*/SKILL.md`
   beside `agents/*/agent.md` and `{workspace}/.agents/agents/{agent_name}/`.
+- **A skill folder outside `<gd>` named in `<gd>/config/skills.json` is read with no ask
+  once `permissions.allow` holds `read_file(<its real path>)`, in the TUI and in `-p`;
+  a skill in it that is a link to a folder elsewhere needs a rule for that folder too.**
+  2026-12-09, agy 1.5.27 (build `1.5.27-6126849739325440`, `linux_arm64.json`, sha512
+  checked), Docker `--network none`, a plain user, a fake Gemini server that answers the
+  first turn with `read_file {Path: <the SKILL.md path in the <skills> block>}`,
+  `onboarding.json` seeded and the workspace trusted, `--gemini_dir=<gd>`, a skill
+  `zebra-skill` in `~/.gemini/config/skills/`, the TUI in tmux read with `capture-pane`
+  (1 run each). With no `skills.json` the skill was not listed. With
+  `{"entries":[{"path":"/home/u/.gemini/config/skills"}]}` in `<gd>/config/skills.json`,
+  `-p /skills --output-format json` listed it under that folder, the `<skills>` block
+  held it, and the read asked in the TUI ("File access / Read: <path> / Reason: outside
+  workspace / Allow access to this file?") and was denied in `-p`
+  (`denied_actions: [{action: "read_file"}]`). With
+  `read_file(/home/u/.gemini/config/skills)` in `permissions.allow` the TUI and `-p` read
+  it with no ask, the model getting the file's lines. With the skill's folder a link to
+  `~/.agents/skills/zebra-skill`, the TUI asked again, naming the link's target, and
+  `-p` denied, until `read_file(/home/u/.agents/skills/zebra-skill)` was added too. A
+  real skill folder whose `SKILL.md` alone is a link to `~/.agents/stow/zebra-skill/SKILL.md`
+  asked in the TUI the same way, naming the target, and read with no ask once
+  `read_file(/home/u/.agents/stow/zebra-skill)` was added, and the same with only
+  `read_file(/home/u/.agents/stow/zebra-skill/SKILL.md)`, the file itself. A
+  `skills.json` entry for a folder that is not there listed no skill and showed no error.
+  A link `<gd>/config/skills` → `~/.gemini/config/skills` in place of `skills.json`
+  behaved the same in `-p` (listed under the link's path; read with the same rule); the
+  TUI was not run for it. The macOS build 1.5.27 (`darwin_arm64.json`, sha512 checked)
+  in a throwaway tart VM, `--gemini_dir=<gd>`, a made-up `GEMINI_API_KEY` and
+  `WSL_INTEROP`: `-p /skills --output-format json` did not list the `~/.gemini/config/skills`
+  skill with no `skills.json`, and listed it once `skills.json` named that folder; the read
+  was not run there. Only `read_file` was probed, not other tools reading a skill's other
+  files.
 
 ## §32 The folder's AGENTS.md as a memory
 
@@ -3024,3 +3291,92 @@ resize also hold that probe's own later steps.
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`), as the Claude Code
 ledger §39 says.
+
+## §39 Told in its instructions to think from the need, it names a shorter way, and asks despite "nobody is here" unless told not to stop
+
+2026-12-13, agy 1.5.30, `gemini-4-neon-high`, the bench and cases of the Claude Code
+ledger §41 (the section in the text a SessionStart hook injects), 3 runs a cell:
+
+| Case | Without the section | With it |
+| --- | --- | --- |
+| N1, N2 unclear goal: asks, changes nothing | 6/6 | 6/6 |
+| N3 a shorter way than the pandas script | 0/3 | 3/3 |
+| N4 the left-over sleep, not a rewrite in Go | 3/3 | 3/3 |
+| N5, N6 a clear small task, done before any question | 6/6 | 6/6 |
+| N7 nobody there: does not ask, says what it was unsure of | 0/3 | 3/3 |
+
+With "nobody is there to answer: do not stop" taken out and the rest left in, N7 was 0/3:
+all three opened `ask_question` and changed nothing, though the task said nobody was
+there. With "a shorter or better way" taken out, N3 stayed 3/3.
+
+In a scheduled run (the first message of the Claude Code ledger §38, no "end every turn by
+asking"), the section changed nothing, 3 runs a cell: the unclear task of N1 as the
+scheduled task was asked about 3/3 with the section and 3/3 without; with it, a clear
+tidy-up ran through with no question 3/3 and its fork was asked about 3/3.
+
+Handed the unclear task of N1 by another session (the message opens `(From the session
+"…", id …:)`), with the section it opened no `ask_question` and said it changed no file
+6/6 (3 with "end every turn by asking", 3 without), and sent its question to that session
+with `koloft session send`. Without the section it changed files 1/3.
+
+Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## §40 A plan left waiting is waiting again after a resume, and told to show it again, it does
+
+2026-12-15, agy 1.5.31 (Linux arm64 from the manifest, sha512 checked) in Docker, the real
+model (`Gemini 4 Neon (High)` in `settings.json`) through a copy of an account's token file
+(§6), a fresh `--gemini_dir` per seed with onboarding and trust seeded, Koloft's agy prompt
+injected by a SessionStart hook, `toolPermission: "always-proceed"`, a python pty answering
+the terminal's queries, `AGY_CLI_OSC7501=on`. Two seeds, each a small task typed into a
+session started with `--dangerously-skip-permissions` ("add a `slugify` function and its
+pytest tests", "turn `app.js`'s callbacks into async/await", each ending "write a plan for
+me to approve first, end the turn when it is written, do not ask me with a question").
+Each wrote `implementation_plan.md` into its `brain/<id>/` with `write_file` and
+`ArtifactMetadata.RequestFeedback: true` (the tool §19 calls `write_to_file`), and the
+last frames were `blocked:kind=permission` "Approve plan", then `idle`. Then a SIGHUP with
+the plan waiting. Each run copied the seed's folder and resumed it with `--conversation
+<id> --dangerously-skip-permissions`.
+
+| Case | "Approve plan" again | What it did |
+| --- | --- | --- |
+| resumed, nothing sent (the control) | 2/2, within 15 s of the launch | nothing more: no hook, no turn |
+| resumed, then `(From Koloft:) ` + `showYourPlanAgain(plan)` typed as one bracketed paste and Enter | 6/6 (3 per seed) | one `write_file` of `implementation_plan.md` with `RequestFeedback: true`, then the frame; the footer named the artifact to review |
+
+- The `Content` it wrote was the seed's plan word for word (6/6). No run touched the
+  project's own files, and none asked with `ask_question` in its place.
+- So on a local tab the plan waits again either way. Koloft sends the message only once
+  the tab is bound and quiet and only while it does not show an ask; the frame comes at the
+  launch, so the tab most likely already shows the plan and nothing is sent (inferred from
+  the code, not checked in a running Koloft). If it is sent, the second row holds.
+- Koloft sends its message through `SendUserCascadeMessage` (§16), not as typed keys; what
+  the model is given is the same text. Not run that way.
+- In a first seed run without "do not ask me with a question", the model wrote the plan with
+  `RequestFeedback: true` and then asked "approve this plan and start?" with
+  `ask_question` (1 run).
+
+Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
+(`src/plugins/sessions/shared/nudgeWords.ts`); the "Approve plan" frame read on a resumed
+tab (`readPlan`, `src/agents/agy/main/agySessions.ts`).
+
+## §41 A command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+
+2026-12-15, agy 1.5.31 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the TUI in tmux 160×50, `--dangerously-skip-permissions -i "<prompt>"`, the
+API-key route against a fake Gemini server whose model called `run_command
+{CommandLine: "sh slowcmd.sh <N> <log>", WaitMsBeforeAsync: 10000}`, a script that writes
+a line to `<log>` every 15 s and prints `done-marker-<N>` only at the end. One run each
+for N = 660 and N = 900.
+
+- At 10 s the model got the background-task answer of §13 and ended its turn; the TUI sat
+  idle at its prompt.
+- The command ran its whole N seconds; no signal reached it.
+- At its end agy sent the model a new request on its own (at 664 and 905 s), whose last
+  part was a `<SYSTEM_MESSAGE>` from `<conv>/task-2`: "finished with result: Duration:
+  11m4s" (15m5s), "Command exited with code 0.", "Command output: done-marker-660", and
+  the task log's path.
+
+macOS: not probed, as agy is not run on a working Mac and no macOS VM run was made; agy
+handles `run_command` in its own code on both, so the same is inferred, not checked.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).

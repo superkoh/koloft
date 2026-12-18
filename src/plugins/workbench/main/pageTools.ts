@@ -116,9 +116,8 @@ export class PageTools {
     const sendGuestCommand = (cmd: ReturnType<typeof guestShortcut>): void => {
       if (!cmd) return
       if (cmd === 'find') this.d.push(CH.shortcut.find)
-      else if (cmd === 'cycle-next' || cmd === 'cycle-prev') {
-        this.d.push(CH.shortcut.workbench, cmd)
-      } else this.d.push(CH.shortcut.browser, cmd)
+      else if (cmd.startsWith('browser-')) this.d.push(CH.shortcut.browser, cmd)
+      else this.d.push(CH.shortcut.workbench, cmd)
     }
     // PLATFORM§12
     const pdfKeepsItsNativeFind = (

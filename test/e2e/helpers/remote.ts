@@ -31,6 +31,7 @@ import {
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
 } from '../../../src/main/remote/playwrightCli'
 import type { BackendId } from '../../../src/shared/types'
+import type { AgentHeartbeat } from '../../../src/core/agent/agentsMain'
 import { identityOf } from '../../../src/shared/sessionBackend'
 
 export const REMOTE_HOST = 'devbox'
@@ -53,8 +54,12 @@ export function stateDir(env: E2EEnv): string {
   return path.join(env.home, 'fake-ssh')
 }
 
+export function mirrorProjectsRoot(env: E2EEnv): string {
+  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects')
+}
+
 export function mirrorProjectDir(env: E2EEnv): string {
-  return path.join(env.userData, 'remote', REMOTE_HOST, 'projects', encodeCwd(remoteDir(env)))
+  return path.join(mirrorProjectsRoot(env), encodeCwd(remoteDir(env)))
 }
 
 export interface SshCall {
@@ -96,6 +101,10 @@ export function sshCommands(env: E2EEnv, phase: 'start' | 'end' = 'start'): stri
     .map((c) => remoteCommandText(c.argv))
 }
 
+export function heartbeatsAnsweredAsking(env: E2EEnv, piece: AgentHeartbeat): number {
+  return sshCommands(env, 'end').filter((c) => c.includes(piece.shell)).length
+}
+
 export function tabScriptAttaches(env: E2EEnv): number {
   return sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+attach/.test(c)).length
 }
@@ -122,6 +131,14 @@ export function rsyncCalls(env: E2EEnv): string[][] {
         return []
       }
     })
+}
+
+export function codexServerAlive(env: E2EEnv, tabId: string): boolean {
+  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
+    .split('\n')
+    .some(
+      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
+    )
 }
 
 export function liveTmuxSessions(env: E2EEnv): string[] {

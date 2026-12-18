@@ -11,6 +11,7 @@ import {
 import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
+import { PLACEHOLDER_TITLES } from '../../../../src/shared/types'
 import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
@@ -101,8 +102,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       { type: 'prompt' },
       { type: 'notify', need: 'approval' },
       { type: 'notify', need: 'input' },
-      { type: 'stop' }
+      { type: 'stop', failed: 'Error 500' }
     ])
+    await vi.waitFor(() =>
+      expect(events('turn-ended')).toContainEqual({
+        type: 'turn-ended',
+        turn: expect.objectContaining({ cutShort: 'failed', error: 'Error 500' })
+      })
+    )
   })
 
   it('names a new conversation with the title agy makes up for it in its list, without waiting for a /rename', async () => {
@@ -205,6 +212,162 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     machine.titles[A] = 'Remote first turn title'
     await vi.waitFor(() => expect(sessions.list()[0].title).toBe('Remote first turn title'), {
       timeout: 3000
+    })
+  })
+
+  describe('a title that reaches the machine late (AGY§8)', () => {
+    const PAST_THE_QUICK_READS_MS = 20_000
+    const A_SLOW_READ_COMES_WITHIN_MS = 60_000
+    const QUICK_READS_COME_EVERY_MS = 1000
+    const LONG_AFTER_MS = 10 * 60_000
+    const SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST = 20
+    const SLOW_READS_LAST_ABOUT_MS = 10 * 60_000
+    const LONGER_THAN_THE_SLOW_READS_LAST_MS = 30 * 60_000
+
+    async function remoteTabWorkingWithFakeTimers(): Promise<string> {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      fs.writeFileSync(
+        path.join(mirror, `${id}.agy.jsonl`),
+        JSON.stringify({ conversation_id: A, agent_state: 'working' }) + '\n'
+      )
+      sessions.mirrorPulled('devbox')
+      expect(sessions.list()[0]?.nativeSessionId).toBe(A)
+      return id
+    }
+
+    it('a remote tab still showing the default name keeps reading the title from the machine at a slow pace after the quick reads find none, runs nothing on the machine while it is out of reach, however long, and takes the title the machine has once it is back, then reads no more', async () => {
+      try {
+        await remoteTabWorkingWithFakeTimers()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        const afterTheQuickReads = machine.titleReads
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        const slowReads = machine.titleReads - afterTheQuickReads
+        expect(slowReads).toBeGreaterThanOrEqual(1)
+        expect(slowReads).toBeLessThan(A_SLOW_READ_COMES_WITHIN_MS / QUICK_READS_COME_EVERY_MS / 10)
+
+        machine.connected = false
+        const whenTheLinkWentDown = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+        machine.titles[A] = 'Late title'
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        expect(machine.titleReads).toBe(whenTheLinkWentDown)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        machine.connected = true
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        expect(sessions.list()[0].title).toBe('Late title')
+
+        const whenNamed = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+        expect(machine.titleReads).toBe(whenNamed)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a remote tab the reachable machine never names reads its title at most 20 times at the slow pace after the quick reads, then no more until its next turn ends, which starts the quick then the slow reads over for about 10 minutes, also when that turn ends while the slow reads still run', async () => {
+      try {
+        const id = await remoteTabWorkingWithFakeTimers()
+        const turnEnds = (): void => {
+          fs.appendFileSync(
+            path.join(mirror, `${id}.agy.jsonl`),
+            [
+              { event: 'PreInvocation', input: { conversationId: A } },
+              { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+            ]
+              .map((line) => JSON.stringify(line) + '\n')
+              .join('')
+          )
+          sessions.mirrorPulled('devbox')
+        }
+        const readsWithin = async (ms: number): Promise<number> => {
+          const before = machine.titleReads
+          await vi.advanceTimersByTimeAsync(ms)
+          return machine.titleReads - before
+        }
+        await vi.advanceTimersByTimeAsync(SLOW_READS_LAST_ABOUT_MS / 2)
+        turnEnds()
+        await vi.advanceTimersByTimeAsync(SLOW_READS_LAST_ABOUT_MS * 0.8)
+        expect(await readsWithin(SLOW_READS_LAST_ABOUT_MS * 0.2)).toBeGreaterThanOrEqual(1)
+        await vi.advanceTimersByTimeAsync(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+        expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)).toBe(0)
+
+        turnEnds()
+        expect(await readsWithin(PAST_THE_QUICK_READS_MS)).toBeGreaterThan(1)
+        const slowReads = await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+        expect(slowReads).toBeGreaterThanOrEqual(1)
+        expect(slowReads).toBeLessThanOrEqual(SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST)
+        expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)).toBe(0)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a remote tab that ends while it still shows the default name reads its title from the machine no more', async () => {
+      try {
+        const id = await remoteTabWorkingWithFakeTimers()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        await sessions.stop(id)
+        const whenEnded = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+        expect(machine.titleReads).toBe(whenEnded)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("a remote tab that gets a name another way while it waits for the machine's title, from the first prompt the machine lists, reads the title from the machine no more", async () => {
+      try {
+        await remoteTabWorkingWithFakeTimers()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        machine.rows = [
+          {
+            conversation_id: A,
+            title: '',
+            preview: 'Tidy the readme',
+            workspace_uris: JSON.stringify(['file:///home/me/proj']),
+            last_modified_time: '2026-10-16 08:00:00+00:00',
+            step_count: 2,
+            born: 1_700_000_000_000
+          }
+        ]
+        await expect(sessions.relistMachine('devbox')).resolves.toBe(true)
+        expect(sessions.list()[0].title).not.toBe(PLACEHOLDER_TITLES.agy)
+        await vi.advanceTimersByTimeAsync(A_SLOW_READ_COMES_WITHIN_MS)
+        const whenNamed = machine.titleReads
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_MS)
+        expect(machine.titleReads).toBe(whenNamed)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a local tab stops reading the title once the quick reads find none, as before', async () => {
+      const id = await boundTab()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const secondsPass = async (ms: number): Promise<void> => {
+        for (let passed = 0; passed < ms; passed += QUICK_READS_COME_EVERY_MS) {
+          await vi.advanceTimersByTimeAsync(QUICK_READS_COME_EVERY_MS)
+          await new Promise((resolve) => setImmediate(resolve))
+        }
+      }
+      try {
+        say(id, state('working'))
+        await secondsPass(PAST_THE_QUICK_READS_MS)
+        writeSummaries(gemini, [
+          {
+            conversation_id: A,
+            title: 'Late title',
+            workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+          }
+        ])
+        await secondsPass(A_SLOW_READ_COMES_WITHIN_MS * 2)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
@@ -512,7 +675,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     title(id, { conversation_id: A, agent_state: 'idle', task_count: 1 })
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 45; echo done', state: 'working' }
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 45; echo done',
+          state: 'working',
+          stoppable: true
+        }
       ])
     )
     hook(id, 'PostToolUse', { toolCall: command('sleep 45; echo done'), stepIdx: 2, error: '' })
@@ -561,7 +730,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           label: 'python3 -m http.server 8077',
           state: 'waiting'
         },
-        { id: `${A}/task-4`, kind: 'server', label: 'npm run watch', state: 'waiting' }
+        {
+          id: `${A}/task-4`,
+          kind: 'server',
+          label: 'npm run watch',
+          state: 'waiting'
+        }
       ])
     )
     expect(runtime.statusOf(id)).toBe('waiting')
@@ -657,7 +831,13 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     await vi.waitFor(() =>
       expect(sessions.list()[0].background).toEqual([
         { id: CHILD, kind: 'agent', label: 'Verify tests', state: 'working' },
-        { id: `${A}/task-2`, kind: 'command', label: 'sleep 30', state: 'working' },
+        {
+          id: `${A}/task-2`,
+          kind: 'command',
+          label: 'sleep 30',
+          state: 'working',
+          stoppable: true
+        },
         { id: `${A}/task-4`, kind: 'monitor', label: 'Timer (30m): Look again', state: 'waiting' }
       ])
     )
@@ -1136,5 +1316,79 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
     })
     await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+  })
+
+  // AGY§12 AGY§22
+  it('a local Stop hook with terminationReason ERROR carries its error onto the stream IDLE stop before OSC 7501 error lands', async () => {
+    fake.apiAnswers = true
+    let pushStream!: (msg: unknown) => void
+    fake.streamHandler = (res) => {
+      res.writeHead(200, { 'content-type': 'application/connect+json' })
+      pushStream = (msg) => res.write(streamFrame(msg))
+    }
+    const id = await boundTab()
+    await vi.waitFor(() => expect(pushStream).toBeDefined())
+    say(id, state('working'))
+    pushStream({ update: { conversationId: A, status: 'CASCADE_RUN_STATUS_RUNNING' } })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('working'))
+
+    hook(id, 'Stop', {
+      conversationId: A,
+      terminationReason: 'ERROR',
+      error: 'Error 429: quota exceeded',
+      fullyIdle: true
+    })
+    pushStream({
+      update: { conversationId: A, status: 'CASCADE_RUN_STATUS_IDLE', fullyIdle: true }
+    })
+    await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+    expect(runtime.failedTurn(id)).toBe('Error 429: quota exceeded')
+  })
+
+  // AGY§8 AGY§22
+  it('turn-ended carries lastReply as the text after the last tool call for both normal and failed turns', async () => {
+    const id = await boundTab()
+    appendConversation(gemini, A, [
+      { type: 'USER_INPUT', content: ownerTyped('work') },
+      {
+        type: 'PLANNER_RESPONSE',
+        content: 'Checking files.',
+        tool_calls: [{ name: 'read_file', args: { Path: '/repo/a.ts' } }]
+      },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      { type: 'PLANNER_RESPONSE', content: 'Final answer.' }
+    ])
+    say(id, state('working'))
+    say(id, state('done'))
+    await vi.waitFor(() => expect(events('turn-ended')).toHaveLength(1))
+    expect(events('turn-ended')[0]).toMatchObject({
+      type: 'turn-ended',
+      turn: { reply: 'Checking files.\n\nFinal answer.' },
+      lastReply: 'Final answer.'
+    })
+
+    appendConversation(gemini, A, [
+      { type: 'USER_INPUT', content: ownerTyped('fail') },
+      {
+        type: 'PLANNER_RESPONSE',
+        content: 'Step 1.',
+        tool_calls: [{ name: 'read_file', args: { Path: '/repo/a.ts' } }]
+      },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' },
+      {
+        type: 'PLANNER_RESPONSE',
+        content: 'Step 2.',
+        tool_calls: [{ name: 'write_file', args: { Path: '/repo/b.ts' } }]
+      },
+      { type: 'GENERIC', status: 'DONE', content: 'ok' }
+    ])
+    say(id, state('working'))
+    say(id, state('error', `:msg=${b64('Error 500')}`))
+    await vi.waitFor(() => expect(events('turn-ended')).toHaveLength(2))
+    expect(events('turn-ended')[1]).toMatchObject({
+      type: 'turn-ended',
+      turn: { reply: 'Step 1.\n\nStep 2.', cutShort: 'failed', error: 'Error 500' },
+      lastReply: 'Step 2.'
+    })
   })
 })

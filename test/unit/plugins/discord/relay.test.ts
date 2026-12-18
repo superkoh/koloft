@@ -44,6 +44,7 @@ import {
   type Destination,
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
+import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
@@ -178,6 +179,7 @@ function setup(
       ...more
     }).send,
     modeOf: () => 'bypass',
+    ownerTookOver: () => {},
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
@@ -227,7 +229,7 @@ const QUESTION = {
   tool_input: { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] }
 }
 // CC§14
-const TO_THE_EMPTIED_FIELD_OF_TWO = [...Array<string>(4).fill('\x1b[B'), '\x1b[A', '\x15']
+const TO_THE_EMPTIED_FIELD_OF_TWO = [...Array<string>(4).fill('\x1b[B'), '\x1b[A', 'x', '\x15']
 
 async function watchAsksOnceArmed(asks: SessionAsks, asksChanged: string[]): Promise<() => void> {
   await vi.waitFor(() => {
@@ -916,7 +918,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
 
   it('a reply to a turn that held only Koloft’s own notice is not posted to Discord; a turn that also held the owner’s words is, and uses that notice up', async () => {
     const { relay, handOver, posts, conductor } = setup()
-    await handOver.tell(conductor, 'NOTICE about koloft todo', relay.quietMarks)
+    await handOver.tell(conductor, 'NOTICE about koloft todo', relay.quietMarks())
     relay.turnEnded(TAB, {
       said: [
         { who: 'owner', text: '[Discord] what is new?', at: 1 },
@@ -925,7 +927,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
       reply: 'Two things.',
       at: 1
     })
-    await handOver.tell(conductor, 'NOTICE about koloft todo', relay.quietMarks)
+    await handOver.tell(conductor, 'NOTICE about koloft todo', relay.quietMarks())
     relay.turnEnded(TAB, {
       said: [{ who: 'owner', text: 'NOTICE about koloft todo', at: 1 }],
       reply: 'Noted.',
@@ -943,8 +945,8 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     const { relay, handOver, posts, conductor } = setup()
     const notice = 'NOTICE: the same away digest'
     const quietTurn = { said: [{ who: 'owner' as const, text: notice, at: 1 }], at: 1 }
-    expect(await handOver.tell(conductor, notice, relay.quietMarks)).toBe(true)
-    expect(await handOver.tell(conductor, notice, relay.quietMarks)).toBe(true)
+    expect(await handOver.tell(conductor, notice, relay.quietMarks())).toBe(true)
+    expect(await handOver.tell(conductor, notice, relay.quietMarks())).toBe(true)
     relay.turnEnded(TAB, { ...quietTurn, reply: 'Nothing to tell.' })
     relay.turnEnded(TAB, { ...quietTurn, reply: 'Still nothing.' })
     relay.turnEnded(TAB, {
@@ -958,8 +960,8 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
   it('two copies of a quiet notice that land in one turn are both used up, so a later turn of the owner’s that quotes the notice is still posted', async () => {
     const { relay, handOver, posts, conductor } = setup()
     const notice = 'NOTICE: the same away digest'
-    await handOver.tell(conductor, notice, relay.quietMarks)
-    await handOver.tell(conductor, notice, relay.quietMarks)
+    await handOver.tell(conductor, notice, relay.quietMarks())
+    await handOver.tell(conductor, notice, relay.quietMarks())
     relay.turnEnded(TAB, {
       said: [
         { who: 'owner', text: notice, at: 1 },
@@ -976,17 +978,220 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     expect(posts.map((p) => p.text)).toEqual(['It lists what changed.'])
   })
 
-  it('the turn that took Koloft’s quiet notice counts as quiet, so no typing shows in Discord, until that turn ends', async () => {
+  it('the turn that took Koloft’s quiet notice counts as quiet, so no typing shows in Discord, from when it starts until it ends', async () => {
     const { relay, handOver, conductor } = setup()
     expect(relay.quietTurn(TAB)).toBe(false)
-    expect(await handOver.tell(conductor, 'NOTICE while away', relay.quietMarks)).toBe(true)
+    expect(await handOver.tell(conductor, 'NOTICE while away', relay.quietMarks())).toBe(true)
+    relay.turnStarted(TAB)
     expect(relay.quietTurn(TAB)).toBe(true)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE while away'))
+    expect(relay.quietTurn(TAB)).toBe(false)
+  })
+
+  it('two quiet notices told back to back each make their own turn quiet, though the first turn ends while the second notice waits', async () => {
+    const { relay, handOver, posts, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE two'))
+    expect(relay.quietTurn(TAB)).toBe(false)
+    expect(posts).toEqual([])
+  })
+
+  it('a second quiet notice that could not be typed leaves the turn of the first one quiet', async () => {
+    const { relay, handOver, conductor } = setup({}, [], {
+      sendLine: async (_tab, line) => {
+        if (line.includes('NOTICE two')) throw new Error('The socket closed.')
+      }
+    })
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())).toBe(false)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a quiet notice lost when its tab started over, then one that could not be typed, leave the owner’s next turn out of quiet', async () => {
+    const { relay, handOver, posts, conductor } = setup({}, [], {
+      sendLine: async (_tab, line) => {
+        if (line.includes('NOTICE two')) throw new Error('The socket closed.')
+      }
+    })
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    relay.startedOver(TAB)
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+    relay.turnEnded(TAB, turn('Hello.', '[Discord] hi'))
+    expect(posts.map((p) => p.text)).toEqual(['Hello.'])
+  })
+
+  it('the same quiet notice told twice, the first lost when its tab started over, makes only the second one’s turn quiet', async () => {
+    const { relay, handOver, posts, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE again', relay.quietMarks())
+    relay.startedOver(TAB)
+    await handOver.tell(conductor, 'NOTICE again', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE again'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+    relay.turnEnded(TAB, turn('Hello.', '[Discord] hi'))
+    expect(posts.map((p) => p.text)).toEqual(['Hello.'])
+  })
+
+  it('a quiet notice lost with no sign makes at most the next two turns quiet, and the turn after them is not', async () => {
+    const { relay, handOver, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE lost', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, turn('Hello.', '[Discord] hi'))
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, turn('Hello again.', '[Discord] hi again'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+  })
+
+  it('a turn started by words Koloft did not hand over, while a quiet notice waits, leaves the notice’s own turn after it quiet', async () => {
+    const { relay, handOver, posts, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE behind a report', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, turn('Noted.', '[Koloft] fix-login reports back'))
+    expect(posts.map((p) => p.text)).toEqual(['Noted.'])
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('two quiet notices taken one after the other while the first turn still shows as working keep the second turn quiet after the first one’s late end', async () => {
+    let status: SessionStatus = 'waiting'
+    const { relay, handOver, conductor } = setup({}, [], { status: () => status })
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    relay.turnStarted(TAB)
+    status = 'working'
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one'), false, true)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('two quiet notices the agent takes as one line in one turn are both used up, so the owner’s next turn is not quiet', async () => {
+    const { relay, handOver, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one\nNOTICE two'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+  })
+
+  it('a turn with no words that runs while a quiet notice waits is not quiet and its reply is posted; the notice’s own turn after it is quiet', async () => {
+    const { relay, handOver, posts, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE waits', relay.quietMarks())
+    expect(relay.quietTurn(TAB)).toBe(false)
+    relay.turnEnded(TAB, { said: [], reply: 'The build finished.', at: 1 })
+    expect(posts.map((p) => p.text)).toEqual(['The build finished.'])
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a quiet notice typed while the owner’s turn runs leaves that turn out of quiet, and makes its own turn after it quiet', async () => {
+    const { relay, handOver, posts, conductor } = setup()
+    relay.turnStarted(TAB)
+    await handOver.tell(conductor, 'NOTICE queued', relay.quietMarks())
+    expect(relay.quietTurn(TAB)).toBe(false)
+    relay.turnEnded(TAB, turn('Hello.', '[Discord] hi'))
+    expect(posts.map((p) => p.text)).toEqual(['Hello.'])
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a quiet notice’s turn that goes on after its approval is answered stays quiet, and the next message waiting is not taken by it', async () => {
+    let status: SessionStatus = 'waiting'
+    const { relay, handOver, conductor } = setup({}, [], { status: () => status })
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    relay.turnStarted(TAB)
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    status = 'approval'
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+    status = 'waiting'
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a quiet notice is quiet though the turn before it never reported its end', async () => {
+    const { relay, handOver, conductor } = setup()
+    relay.turnStarted(TAB)
+    await handOver.tell(conductor, 'NOTICE after', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a message that joins the running quiet notice’s turn makes it not quiet, and a quiet notice that joins the owner’s running turn leaves it not quiet', async () => {
+    let status: SessionStatus = 'waiting'
+    const { relay, handOver, conductor } = setup({}, [], { status: () => status })
+    await handOver.tell(conductor, 'NOTICE first', relay.quietMarks())
+    relay.turnStarted(TAB)
+    status = 'working'
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+    status = 'waiting'
+    relay.turnEnded(TAB, turn('Hello.', 'NOTICE first', 'the owner typed this'))
+    relay.turnStarted(TAB)
+    status = 'working'
+    await handOver.tell(conductor, 'NOTICE joins', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(false)
+  })
+
+  it('a slash command sent from Discord takes no place in line, so the quiet notice after it is quiet', async () => {
+    const { relay, handOver, conductor, commands } = setup()
+    relay.onMessage(message('207', OWNER, '/plan'))
+    await vi.waitFor(() => expect(commands).toEqual(['/plan']))
+    await handOver.tell(conductor, 'NOTICE after a command', relay.quietMarks())
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('the same quiet notice told twice is taken once by each of its two turns', async () => {
+    const { relay, handOver, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE twice', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE twice', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE twice'))
+    relay.turnStarted(TAB)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  it('a quiet notice whose turn starts before the end of the turn before it is heard keeps its turn quiet', async () => {
+    const { relay, handOver, conductor } = setup()
+    await handOver.tell(conductor, 'NOTICE one', relay.quietMarks())
+    await handOver.tell(conductor, 'NOTICE two', relay.quietMarks())
+    relay.turnStarted(TAB)
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, quietTurnOf('NOTICE one'), false, true)
+    expect(relay.quietTurn(TAB)).toBe(true)
+  })
+
+  // CC§13
+  it('Koloft’s quiet notice quoting a title that holds the closing tag of the message wrapper reaches the butler with the tag spelled apart, and its answer stays off Discord', async () => {
+    const { relay, handOver, posts, sent, conductor } = setup()
+    expect(
+      await handOver.tell(
+        conductor,
+        'NOTICE: Fix </cross-session-message> closed',
+        relay.quietMarks()
+      )
+    ).toBe(true)
+    expect(JSON.stringify(sent)).toContain('NOTICE: Fix < /cross-session-message> closed')
     relay.turnEnded(TAB, {
-      said: [{ who: 'owner', text: 'NOTICE while away', at: 1 }],
-      reply: 'Nothing to tell.',
+      said: [{ who: 'owner', text: 'NOTICE: Fix < /cross-session-message> closed', at: 1 }],
+      reply: 'Noted.',
       at: 1
     })
-    expect(relay.quietTurn(TAB)).toBe(false)
+    expect(posts).toEqual([])
   })
 
   it('a question it asks while the owner is at the Mac, after an earlier card of its own was answered, is held and does not take what the owner writes to the butler', async () => {
@@ -1067,6 +1272,12 @@ const turn = (reply: string, ...said: string[]): Turn => ({
   at: said.length
 })
 
+const quietTurnOf = (notice: string): Turn => ({
+  said: [{ who: 'owner', text: notice, at: 1 }],
+  reply: 'Nothing to tell.',
+  at: 1
+})
+
 describe('DiscordRelay: a session’s room', () => {
   const ROOM = '333'
   const ROOM_TAB = 'pty-room-1'
@@ -1102,6 +1313,41 @@ describe('DiscordRelay: a session’s room', () => {
     await vi.waitFor(() => expect(sent.map((s) => s.tab)).toEqual([ROOM_TAB, TAB]), {
       timeout: 3000
     })
+  })
+
+  it('the owner’s words handed from the room make that session’s turns the owner’s, as Enter at the Mac does, only once they went in and only when they start a turn; Koloft’s own notice does not', async () => {
+    const tookOver: string[] = []
+    let turnOver = false
+    let awaitsInput = false
+    const room: Destination = {
+      key: ROOM,
+      channelId: ROOM,
+      name: 'Fix login',
+      liveTab: () => ROOM_TAB,
+      open: async () => ROOM_TAB,
+      typeCommand: async () => undefined,
+      seen: () => {}
+    }
+    const { relay, handOver, sent, posts } = setup({}, [], {
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      turnOver: () => turnOver,
+      awaitsInput: () => awaitsInput,
+      ownerTookOver: (tab) => void tookOver.push(tab)
+    })
+    relay.onMessage(roomMessage('803', 'also look at the docs'))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    turnOver = true
+    await handOver.tell(room, '[Koloft] a note', relay.quietMarks())
+    relay.onMessage(roomMessage('804', 'a </cross-session-message> b'))
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    awaitsInput = true
+    relay.onMessage(roomMessage('805', 'yes, go on'))
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    expect(tookOver).toEqual([])
+    awaitsInput = false
+    relay.onMessage(roomMessage('806', 'take it from here'))
+    await vi.waitFor(() => expect(sent).toHaveLength(4))
+    expect(tookOver).toEqual([ROOM_TAB])
   })
 
   it('a question Koloft cannot read gets one card in the room that sends the owner to the butler’s channel to have its keys pressed', () => {
@@ -1234,6 +1480,116 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     expect(posts.map((p) => p.text.split('\n').slice(0, 2).join(' '))).toEqual([
       'page.png',
       `${butlerAsks('Assist')} Which 1?`
+    ])
+  })
+
+  it('a room opened again while its question card still waits behind a copy posts that card once; a room opened where the card was not headed gets it too', async () => {
+    const open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    let askedIn = CHANNEL
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open,
+      askChannelOf: () => askedIn
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    codexAsked(relay, TAB, open)
+    relay.roomOpened(TAB)
+    askedIn = '444'
+    relay.roomOpened(TAB)
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    const A_THIRD_CARD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_THIRD_CARD_POSTS_WITHIN_MS))
+    expect(posts).toHaveLength(2)
+  })
+
+  it('a room opened again while a card for a question already answered still waits behind a copy posts the question open now', async () => {
+    let open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    codexAsked(relay, TAB, open)
+    open = { id: 'q2', questions: [{ question: 'Which 2?', options: [{ label: 'A' }] }] }
+    relay.roomOpened(TAB)
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].text).toContain('Which 2?')
+  })
+
+  it('a room opened again after the session stopped waiting drops the card Koloft could not read that still waited behind a copy', async () => {
+    let waits = true
+    const { relay, posts } = setup({}, [], { inRoom: () => true, awaitsInput: () => waits })
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.asksUnreadably(TAB)
+    waits = false
+    relay.roomOpened(TAB)
+    sent()
+    const A_STALE_CARD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_STALE_CARD_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+  })
+
+  it('a turn’s reply that ends while a copy koloft open reported as still sending is on its way is posted after that copy, and a card asked next comes after the reply', async () => {
+    const open: CodexQuestion = {
+      id: 'q1',
+      questions: [{ question: 'Which 1?', options: [{ label: 'A' }] }]
+    }
+    const { relay, posts } = setup({}, [], {
+      backendOf: () => 'codex',
+      pendingQuestion: () => open
+    })
+    let sent!: () => void
+    relay.cardsWaitFor(
+      TAB,
+      new Promise<void>((done) => (sent = done)).then(() => void posts.push({ text: 'page.png' }))
+    )
+    relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
+    codexAsked(relay, TAB, open)
+    const A_REPLY_NOT_HELD_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_REPLY_NOT_HELD_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+    sent()
+    await vi.waitFor(() => expect(posts).toHaveLength(3))
+    expect(posts.map((p) => p.text.split('\n').slice(0, 2).join(' '))).toEqual([
+      'page.png',
+      'See the picture above.',
+      `${butlerAsks('Assist')} Which 1?`
+    ])
+  })
+
+  it('a turn’s reply held for a copy still sending is dropped once its tab is gone', async () => {
+    const { relay, posts } = setup()
+    let sent!: () => void
+    relay.cardsWaitFor(TAB, new Promise<void>((done) => (sent = done)))
+    relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
+    relay.forget(TAB)
+    sent()
+    const A_HELD_REPLY_POSTS_WITHIN_MS = 20
+    await new Promise((settle) => setTimeout(settle, A_HELD_REPLY_POSTS_WITHIN_MS))
+    expect(posts).toEqual([])
+  })
+
+  it('a failed turn’s notice is posted at once, without waiting for a copy still sending', () => {
+    const { relay, posts } = setup()
+    relay.cardsWaitFor(TAB, new Promise<void>(() => {}))
+    relay.turnEnded(TAB, {
+      ...turn('Looked at the logs.', '[Discord] check'),
+      cutShort: 'failed',
+      error: 'API Error: 500'
+    })
+    expect(posts.map((p) => p.text)).toEqual([
+      'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
     ])
   })
 
@@ -1402,6 +1758,83 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(relay.reaches(TAB)).toBe(false)
   })
 
+  it('a slash command from Discord that fails after a room was opened for its tab takes back only its own mark: the room’s mark stays, and the next finished turn’s reply is posted', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup(
+      {},
+      [],
+      { ownerAway: () => false },
+      { typeCommand: () => new Promise<void>((_, reject) => (fail = reject)) }
+    )
+    relay.onMessage(message('613', OWNER, '/compact'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.roomOpened(TAB)
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('613'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Room is open.')
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
+  it('a Discord message that fails after a room was opened for its tab takes back only its own mark: the room’s mark stays for the next turn, and once that turn ends the failed message leaves no mark behind', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, posts } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: () => new Promise<void>((_, reject) => (fail = reject))
+    })
+    relay.onMessage(message('609', OWNER, 'hello'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    relay.roomOpened(TAB)
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('609'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Room is open.')
+    expect(relay.reaches(TAB)).toBe(false)
+  })
+
+  it('a Discord message delivered while a room opens for its tab keeps answering in Discord past the room’s turn, until the turn holding its words ends', async () => {
+    const { relay, posts, bodies } = setup({}, [], { ownerAway: () => false })
+    relay.onMessage(message('610', OWNER, 'hello'))
+    relay.roomOpened(TAB)
+    await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] hello']))
+    relay.turnEnded(TAB, turn('Room is open.', '[Koloft] an earlier note'))
+    expect(relay.reaches(TAB)).toBe(true)
+    relay.turnEnded(TAB, turn('Hello back.', '[Discord] hello'))
+    expect(relay.reaches(TAB)).toBe(false)
+    expect(posts.map((p) => p.text)).toEqual(['Room is open.', 'Hello back.'])
+  })
+
+  // CC§14
+  it('a question answered from Discord while a Discord message is still being handed over keeps its turn answering in Discord when that message then fails', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const { relay, asks, posts, reactions, asksChanged } = setup({}, [], {
+      ownerAway: () => false,
+      sendLine: (_tab: string, line: string) =>
+        line.includes('first')
+          ? new Promise<void>((_, reject) => (fail = reject))
+          : Promise.resolve()
+    })
+    const askFile = hookFile(TAB, 'ask')
+    const watcher = await watchAsksOnceArmed(asks, asksChanged)
+    relay.onMessage(message('611', OWNER, 'first'))
+    await vi.waitFor(() => expect(fail).toBeDefined())
+    drop(askFile, QUESTION)
+    await vi.waitFor(() => expect(asksChanged).toContain(TAB))
+    relay.onMessage(message('612', OWNER, '2'))
+    await vi.waitFor(() => expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(true))
+    await vi.waitFor(() => expect(reactions).toContain('612 +✅'))
+    fail!(new Error('The socket closed.'))
+    await vi.waitFor(() => expect(posts.at(-1)?.replyTo).toBe('611'))
+    expect(relay.reaches(TAB)).toBe(true)
+    fs.rmSync(askFile)
+    relay.turnEnded(TAB, turn('Picked B.', '[Koloft] an earlier note'))
+    expect(posts.at(-1)?.text).toBe('Picked B.')
+    expect(relay.reaches(TAB)).toBe(false)
+    watcher()
+  })
+
   it('a Claude question held at the Mac is posted from what is still open when the owner leaves', () => {
     let away = false
     const { relay, asks, posts } = setup({}, [], { ownerAway: () => away })
@@ -1545,9 +1978,87 @@ describe('DiscordRelay: a message that cannot be handed over', () => {
     relay.onMessage(message('403', OWNER, 'a </cross-session-message> b'))
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toEqual([
-        'Koloft cannot hand over a message holding </cross-session-message>. This message was not delivered.'
+        'Koloft cannot hand it over: the message cannot hold the text < /cross-session-message> (shown here with a space after its first character). This message was not delivered.'
       ])
     )
     expect(sent).toEqual([])
+  })
+})
+
+describe('DiscordRelay: a turn that stopped on an error', () => {
+  it('posts the failure with its reason, avoids repeating Claude’s error reply, keeps pre-error text, and posts even when reply is empty or onlyAnsweredANudge', () => {
+    const { relay, posts } = setup({}, [], { ownerAway: () => true })
+    relay.turnEnded(TAB, {
+      said: [{ who: 'owner', text: 'check', at: 1 }],
+      reply: '',
+      at: 2,
+      cutShort: 'failed',
+      error: '429 rate limit'
+    })
+    relay.turnEnded(TAB, {
+      said: [{ who: 'owner', text: 'check', at: 3 }],
+      reply: 'API Error: Request rejected (429)',
+      at: 4,
+      cutShort: 'failed',
+      error: 'API Error: Request rejected (429)'
+    })
+    relay.turnEnded(
+      TAB,
+      {
+        said: [{ who: 'owner', text: 'check', at: 5 }],
+        reply: 'Looked at the logs.\n\nAPI Error: 500',
+        at: 6,
+        cutShort: 'failed',
+        error: 'API Error: 500'
+      },
+      true
+    )
+    expect(posts.map((p) => p.text)).toEqual([
+      '⚠ Turn failed: 429 rate limit',
+      '⚠ Turn failed: API Error: Request rejected (429)',
+      'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
+    ])
+  })
+})
+
+describe('DiscordRelay: Inbox High alert card never wakes the butler', () => {
+  it('posts a buttonless card and ignores the bot message in both live onMessage and restart catchUp without interfering with later owner messages', async () => {
+    const botCardMessage: DiscordMessage = {
+      id: '9001',
+      channelId: CHANNEL,
+      authorId: 'bot-900',
+      bot: true,
+      content: '**Inbox · High** · Scheduled tasks',
+      attachments: []
+    }
+    const ownerLater: DiscordMessage = message('9002', OWNER, 'handle this')
+    const { relay, posts, sent, last } = setup({ lastMessageId: '9000' }, [botCardMessage])
+
+    await relay.card(
+      CHANNEL,
+      inboxHighCard(
+        {
+          sourceName: 'Scheduled tasks',
+          title: 'Scheduled task “Nightly report” could not start',
+          where: { workspace: 'koloft' }
+        },
+        'Assist'
+      )
+    )
+    expect(posts).toHaveLength(1)
+    expect(posts[0].text).toContain('**Inbox · High** · Scheduled tasks')
+
+    relay.onMessage(botCardMessage)
+    await relay.catchUp()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent).toEqual([])
+    expect(posts).toHaveLength(1)
+    expect(last).toEqual(['9001'])
+
+    const withOwner = setup({ lastMessageId: '9000' }, [botCardMessage, ownerLater])
+    await withOwner.relay.catchUp()
+    expect(withOwner.posts).toEqual([{ text: OFFLINE_REPLY, replyTo: '9002' }])
+    expect(withOwner.last).toEqual(['9002'])
+    expect(withOwner.sent).toEqual([])
   })
 })

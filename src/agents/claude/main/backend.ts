@@ -162,6 +162,8 @@ import {
   type ResumeProbes
 } from '../../../main/resumePlan'
 import type { GitOut } from '@core/worktree'
+import { STOP_DEADLINE_MS, STOP_TOOL_SHELL, stopToolShellHere, whyNotStopped } from './stopShell'
+import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import {
   holdingTheFolder,
   preparedKeyOf,
@@ -197,7 +199,6 @@ export interface ClaudeBackendDeps {
   error(message: string): void
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
-  projectRules?(workspace: string): Promise<string | undefined>
   workspaceInstructions?(workspace: string): Promise<string[]>
   showsDialogsClosing(tabId: string): boolean
 }
@@ -215,6 +216,7 @@ const QUIT_WAITS_FOR_THE_MACHINES_MS = 5000
 const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
+const A_STARTING_SESSION = 'a starting Claude Code session'
 
 function startTakenFromTheStatusLog(note: unknown): boolean {
   const n = note as { event?: string; [START_IN_STATUS_LOG]?: unknown } | null
@@ -293,8 +295,10 @@ export class ClaudeBackend implements SessionBackend {
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private startingIn = new Set<{ folder: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
+  private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
 
   private asks: ClaudeAsks
@@ -348,6 +352,14 @@ export class ClaudeBackend implements SessionBackend {
 
   askGone(tabId: string, closed: boolean): void {
     this.asks.askGone(tabId, closed)
+  }
+
+  dialogDrawn(tabId: string): void {
+    this.asks.dialogDrawn(tabId)
+  }
+
+  dialogAnsweredOnScreen(tabId: string): void {
+    this.asks.answeredOnScreen(tabId)
   }
 
   toolRan(tabId: string, call: ToolCall): boolean {
@@ -453,6 +465,7 @@ export class ClaudeBackend implements SessionBackend {
     this.onPtyExit(tabId, crashed)
     this.d.tracker.setAlive(tabId, false)
     this.d.store()?.launchEnded(tabId)
+    this.launchedInWorkspace.delete(tabId)
   }
 
   quitWaitsForIt(): boolean {
@@ -521,8 +534,8 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.store()?.sessionsRunningOnTheMachine(workspace) ?? []
   }
 
-  endOnTheMachine(host: string, sessionId: string): void {
-    this.endRemoteTmux(host, tmuxSessionName(sessionId))
+  endOnTheMachine(host: string, sessionId: string): Promise<boolean> {
+    return this.endRemoteTmux(host, tmuxSessionName(sessionId))
   }
 
   goneFromTheMachine(host: string, sessionId: string): boolean {
@@ -555,7 +568,36 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
+    return this.startingIn.size ? this.startingOccupantOf(realThroughItsParent(target)) : null
+  }
+
+  private startingOccupantOf(dir: string): string | null {
+    for (const { folder } of this.startingIn) if (folder === dir) return A_STARTING_SESSION
     return null
+  }
+
+  private async inFolder(
+    at: string,
+    start: () => Promise<CreateTabResult>
+  ): Promise<CreateTabResult> {
+    const tree = worktreeFolderAround(barePath(at))
+    if (!tree) return start()
+    const folder = isRemoteKey(at)
+      ? this.d.hosts.of(at).keyed(tree)
+      : realThroughItsParent(path.resolve(tree))
+    const place: { folder: string; tabId?: string } = { folder }
+    this.startingIn.add(place)
+    let made: CreateTabResult | undefined
+    try {
+      return (made = await start())
+    } finally {
+      if (made?.ok && !this.d.tracker.infoOf(made.id)) place.tabId = made.id
+      else this.startingIn.delete(place)
+    }
+  }
+
+  private noLongerStarting(tabId: string): void {
+    for (const place of this.startingIn) if (place.tabId === tabId) this.startingIn.delete(place)
   }
 
   accountUsable(): boolean {
@@ -665,11 +707,32 @@ export class ClaudeBackend implements SessionBackend {
     const remote = this.d.tracker.remoteOf(tabId)
     if (sessionId && !remote) this.rememberClosedClaude(sessionId)
     if (remote) {
-      this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
+      void this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
       fs.rmSync(tabPackageDir(this.d.userData(), tabId), { recursive: true, force: true })
     }
     this.d.pty.kill(tabId)
     this.d.tracker.untrack(tabId)
+    this.noLongerStarting(tabId)
+  }
+
+  // CC§8
+  async stopBackground(tabId: string, itemId: string): Promise<string | null> {
+    const shell = this.d.tracker.shellOfTask(tabId, itemId)
+    if (!shell) return COMMAND_ALREADY_ENDED
+    const args = [String(shell.pid), shell.sessionId, itemId]
+    const remote = this.d.tracker.remoteOf(tabId)
+    const code = remote
+      ? await this.d.hosts
+          .machine(remote.host)
+          .sh(STOP_TOOL_SHELL, args, { timeoutMs: STOP_DEADLINE_MS })
+          .then(
+            (r) => r.code,
+            () => null
+          )
+      : await stopToolShellHere(args)
+    const why = whyNotStopped(code)
+    if (why === null || why === COMMAND_ALREADY_ENDED) this.d.tracker.shellEnded(tabId, itemId)
+    return why
   }
 
   private rememberClosedClaude(sessionId: string): void {
@@ -680,15 +743,20 @@ export class ClaudeBackend implements SessionBackend {
     this.closedClaudes.set(sessionId, { pids, until: now + OLD_CLAUDE_GOES_WITHIN_MS })
   }
 
-  endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
+  endRemoteTmux(machine: string, tmuxName: string, tabId?: string): Promise<boolean> {
     const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
     const title = id ? this.d.store()?.findRow(id)?.title : undefined
-    void this.d.hosts
+    return this.d.hosts
       .machine(machine)
       .tmux.end(tmuxName, tabId)
       .then((problem) => {
         if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
+        return !!problem
+      })
+      .catch((error) => {
+        this.d.error(String(error))
+        return true
       })
   }
 
@@ -699,7 +767,12 @@ export class ClaudeBackend implements SessionBackend {
   workspaceOfTab(tabId: string): string | undefined {
     const sessionId = this.sessionIdOf(tabId)
     const store = this.d.store()
-    return (sessionId ? store?.workspaceOf(sessionId) : undefined) ?? store?.workspaceOf(tabId)
+    const launchedIn = this.launchedInWorkspace.get(tabId)
+    return (
+      (sessionId ? store?.workspaceOf(sessionId) : undefined) ??
+      store?.workspaceOf(tabId) ??
+      (launchedIn && store?.isListedWorkspace(launchedIn) ? launchedIn : undefined)
+    )
   }
 
   private titleOf(tabId: string): string | undefined {
@@ -732,6 +805,7 @@ export class ClaudeBackend implements SessionBackend {
     if (!registeredByTabRoot(obj.pid, this.d.pty.pidOf(obj.tabId))) return
     const cwd = obj.cwd && obj.cwd.length ? obj.cwd : os.homedir()
     this.d.tracker.track(obj.tabId, cwd)
+    this.noLongerStarting(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -743,6 +817,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   onPtyExit(tabId: string, crashed: boolean): void {
+    this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1015,7 +1090,6 @@ export class ClaudeBackend implements SessionBackend {
       return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
     if (!target) return
-    this.d.messaged(target.tabId, report.sessionId)
     this.d.sentItself(target.tabId, report.sessionId)
   }
 
@@ -1230,6 +1304,11 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   async create(opts: CreateTabOptions): Promise<CreateTabResult> {
+    if (opts.resumeSessionId) return this.startTab(opts)
+    return this.inFolder(typeof opts.cwd === 'string' ? opts.cwd : '', () => this.startTab(opts))
+  }
+
+  private async startTab(opts: CreateTabOptions): Promise<CreateTabResult> {
     const asked = typeof opts.cwd === 'string' ? opts.cwd : ''
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
     if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
@@ -1409,7 +1488,7 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
-    return null
+    return this.startingOccupantOf(dir)
   }
 
   private homeOf(sessionId?: string): string | undefined {
@@ -1432,7 +1511,6 @@ export class ClaudeBackend implements SessionBackend {
     const launch: ClaudeLaunch = {
       ...spec,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
-      projectRules: await this.d.projectRules?.(spec.root),
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
     }
     const plan = onMachine
@@ -1489,6 +1567,10 @@ export class ClaudeBackend implements SessionBackend {
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
+    const workspace =
+      launch.fallbackCwd ?? (store?.isListedWorkspace(spec.root) ? spec.root : undefined)
+    if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
+    else this.launchedInWorkspace.delete(handle.id)
     this.d.ptysChanged()
     return { ok: true, id: handle.id, cwd: plan.cwd }
   }

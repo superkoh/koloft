@@ -201,11 +201,11 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
     expect(history[1].worktree).toBe('nightly-260902-2100')
   })
 
-  it('keeps count and until on a folding line only, and a note on any line', () => {
+  it('keeps count and until on a folding line only, how many runs still waited on a skipped line only, and a note on any line', () => {
     const lines = one({
       history: [
-        { dueAt: 6, state: 'missed', count: 85, until: 9 },
-        { dueAt: 5, state: 'skipped', count: 3, until: 9 },
+        { dueAt: 6, state: 'missed', count: 85, until: 9, runsStillWaiting: 3 },
+        { dueAt: 5, state: 'skipped', count: 3, until: 9, runsStillWaiting: 3 },
         { dueAt: 4, state: 'skipped', count: 0, until: 9 },
         {
           dueAt: 3,
@@ -215,11 +215,18 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
           note: 'model set by the endpoint account glm'
         },
         { dueAt: 2, state: 'failed', note: 'no usable account' },
-        { dueAt: 1, state: 'missed', manual: 'yes' }
+        { dueAt: 1, state: 'missed', manual: 'yes' },
+        { dueAt: 0, state: 'failed', note: 'no usable account', count: 4, until: 9 }
       ]
     })?.history as HistoryLine[]
     expect(lines[0]).toEqual({ dueAt: 6, state: 'missed', count: 85, until: 9 })
-    expect(lines[1]).toEqual({ dueAt: 5, state: 'skipped', count: 3, until: 9 })
+    expect(lines[1]).toEqual({
+      dueAt: 5,
+      state: 'skipped',
+      count: 3,
+      until: 9,
+      runsStillWaiting: 3
+    })
     expect(lines[2]).toEqual({ dueAt: 4, state: 'skipped', count: 1 })
     expect(lines[3]).toEqual({
       dueAt: 3,
@@ -228,6 +235,13 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
     })
     expect(lines[4]).toEqual({ dueAt: 2, state: 'failed', note: 'no usable account' })
     expect(lines[5]).toEqual({ dueAt: 1, state: 'missed' })
+    expect(lines[6]).toEqual({
+      dueAt: 0,
+      state: 'failed',
+      note: 'no usable account',
+      count: 4,
+      until: 9
+    })
   })
 
   it('keeps the session, and what became of the folder, on a closed, ended or failed line, and drops them when they are not the right kind of value', () => {

@@ -1,8 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AgentExit, LeftTab } from '@core/moment'
-import { isAbsoluteOnHost, isRemoteKey } from '@shared/remoteKey'
+import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { scopeName } from '@shared/scope'
+import type { InboxCardInput, InboxLink } from '@shared/inbox'
+import { openerLabel, type LaunchNotice, type SettingToOpen } from '@shared/pickAgain'
+import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
 import { CRON_SAVE_MESSAGES } from '@shared/cronMessages'
-import { takenEffort } from '@shared/cronModels'
 import {
   cronBackend,
   CRON_PERMISSIONS,
@@ -30,7 +33,9 @@ import {
   lastRunLine,
   oncePassed,
   openRunOf,
-  sessionsItStartedStillOpen
+  sessionsItStartedStillOpen,
+  stillWaitingOn,
+  runsStillWaitingOnWorkTheyLeft
 } from '@shared/cronHistory'
 import {
   endedRowNote,
@@ -58,11 +63,14 @@ import {
   type Due
 } from './cronScheduler'
 import type { TidyResult } from '@core/worktree'
+import { errorText } from '@core/errorText'
 import { AGENT_NO_LONGER_SUPPORTED_NOTE } from './cronStore'
 
+const CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO = 3
 const MAX_WORKTREE_NAME = 64
 const STAMP_LEN = 12
 const MAX_HISTORY = 20
+export const RUNS_LEFT_WAITING_AT_MOST = 3
 
 const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
   same: 'default',
@@ -111,7 +119,7 @@ export async function worktreeNameFor(
   return withSuffix(base, `-${randomBytes(2).toString('hex')}`)
 }
 
-export type LaunchResult = { ok: true; tabId: string; note?: string } | { ok: false }
+export type LaunchResult = { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice }
 
 interface KeptTab {
   jobId: string
@@ -159,9 +167,7 @@ export interface RunnerDeps {
   dirExists(p: string): MaybeAsync<boolean>
   isPinned(p: string): boolean
   gitDirExists(root: string): MaybeAsync<boolean>
-  worktreeDirExists(root: string, name: string): MaybeAsync<boolean>
-  worktreeRecorded(root: string, name: string): boolean
-  branchExists(root: string, branch: string): Promise<boolean>
+  worktreeNameTaken(root: string, name: string): Promise<boolean>
   listRunFolders(root: string, slug: string): MaybeAsync<string[]>
   runLeftovers(root: string): Promise<RunLeftovers>
   tidyRun(root: string, worktree: string, sessionId?: string): Promise<TidyResult>
@@ -174,13 +180,17 @@ export interface RunnerDeps {
   launch(req: LaunchRequest): LaunchResult | Promise<LaunchResult>
   killTab(tabId: string): void
   stillWorking(tabId: string): Promise<boolean>
+  parkedWork(tabId: string): string[]
   whatIsLeft(tabId: string, root: string, worktree?: string): Promise<string[]>
   sessionsItStartedOpen(tabId: string): Promise<number>
   closeForGood(tabId: string, root: string, worktree?: string): Promise<void>
   tellToCarryOn(tabId: string): Promise<CarryOn>
   turnUnderWay(tabId: string): boolean
+  failedTurn?(tabId: string): string | undefined
   toast(text: string): void
+  notice(notice: LaunchNotice): void
   notify(title: string, body: string): void
+  inbox: InboxService
   push(state: CronState): void
   killed(tabId: string): void
   endpointAccountWithModelOf(tabId: string): string | undefined
@@ -247,8 +257,7 @@ function clean(input: CronSaveInput, savedBackend: string | undefined): Clean {
     : NEW_JOB_PERMISSION
   const model = typeof input.model === 'string' ? input.model.trim() : undefined
   const backend = cronBackend({ backend: input.backend ?? savedBackend })
-  const effort =
-    backend && isCronEffort(input.effort) ? takenEffort(backend, model, input.effort) : undefined
+  const effort = backend && isCronEffort(input.effort) ? input.effort : undefined
   return {
     name,
     task,
@@ -326,14 +335,46 @@ function runFolder(root: string, name: string): string {
   return `${worktreeHomeOf(root)}/${name}`
 }
 
+function formatHHMM(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function linkTo(opens: SettingToOpen): InboxLink {
+  return {
+    label: openerLabel(opens),
+    to:
+      opens.at === 'accounts'
+        ? { type: 'settings', pane: 'accounts' }
+        : { type: 'model-setting', setting: opens }
+  }
+}
+
+function jobWhere(workspacePath: string): Record<string, string> {
+  const machine = parseRemoteKey(workspacePath)?.host
+  return {
+    workspace: scopeName(workspacePath),
+    ...(machine ? { machine } : {})
+  }
+}
+
 export class CronRunner {
   private readonly d: RunnerDeps
+  private readonly inboxHandle: InboxSourceHandle
   private jobs: CronJob[]
   private notes: Record<string, string>
   private folders: Record<string, number> = {}
   private foldersRound = 0
   private live = new Map<string, LiveRun>()
+  private runEpoch = new Map<string, number>()
+  private jobEpoch = new Map<string, number>()
+  private cardCounts = new Map<string, number>()
+  private lastNotedKept = new Map<string, string>()
+  private awaitingCloseCheck = new Set<string>()
+  private closeChecksFailedInARow = new Map<string, number>()
+  private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
+  private deadlineLinesToWrite = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
   private inFlight = new Set<string>()
@@ -348,6 +389,10 @@ export class CronRunner {
 
   constructor(deps: RunnerDeps) {
     this.d = deps
+    this.inboxHandle = deps.inbox.register({
+      id: 'scheduled-tasks',
+      name: 'Scheduled tasks'
+    })
     const loaded = deps.store.load()
     this.jobs = loaded.jobs
     this.notes = loaded.notes
@@ -415,6 +460,11 @@ export class CronRunner {
 
   private dropRun(run: LiveRun): void {
     this.live.delete(run.tabId)
+    this.runEpoch.delete(run.tabId)
+    this.lastNotedKept.delete(run.tabId)
+    this.awaitingCloseCheck.delete(run.tabId)
+    this.closeChecksFailedInARow.delete(run.tabId)
+    this.saidCouldNotCheck.delete(run.tabId)
     this.cutOffByTheRestart.delete(run.tabId)
     if (holdsTheNextRun(run)) this.restartWait(run.jobId)
   }
@@ -433,6 +483,7 @@ export class CronRunner {
       else byJob.set(m.jobId, [m])
     }
     let wrote = false
+    const missedEntries: { job: CronJob; first: number; last: number; count: number }[] = []
     for (const [jobId, dues] of byJob) {
       const job = this.byId(jobId)
       if (!job) continue
@@ -444,11 +495,14 @@ export class CronRunner {
         line.until = last
       }
       this.pushLine(job, line)
+      missedEntries.push({ job, first, last, count: dues.length })
       wrote = true
     }
     if (!wrote) return false
     this.d.store.save(this.jobs)
     this.push()
+    for (const entry of missedEntries)
+      this.postMissedCard(entry.job, entry.first, entry.last, entry.count)
     return true
   }
 
@@ -480,31 +534,45 @@ export class CronRunner {
     for (const s of start) void this.runDue(s.job, s.dueAt, false)
   }
 
+  private epochOf(jobId: string): number {
+    return this.jobEpoch.get(jobId) ?? 0
+  }
+
+  private bumpEpoch(jobId: string): void {
+    this.jobEpoch.set(jobId, this.epochOf(jobId) + 1)
+  }
+
+  private isCurrentRun(job: CronJob, epoch: number): boolean {
+    return this.byId(job.id) === job && this.epochOf(job.id) === epoch
+  }
+
   private async runDue(job: CronJob, dueAt: number, manual: boolean): Promise<CronRunNowResult> {
     if (this.launching.has(job.id)) return { ok: false, reason: 'skipped' }
     this.launching.add(job.id)
+    const epoch = this.epochOf(job.id)
     const mark = manual ? MANUAL : {}
     try {
       if (this.skippedForOpenRun(job, dueAt, manual)) return { ok: false, reason: 'skipped' }
 
       if (!(await this.d.dirExists(job.workspacePath))) {
-        this.fail(job, dueAt, mark, 'the folder is missing')
+        if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
+        this.refuse(job, dueAt, manual, 'the folder is missing', undefined, epoch)
         return { ok: false, reason: 'folder-missing' }
       }
 
       const backend = cronBackend(job)
       if (!backend) {
-        this.fail(job, dueAt, mark, AGENT_NO_LONGER_SUPPORTED_NOTE)
+        this.refuse(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, undefined, epoch)
         return { ok: false, reason: 'turned-off', why: AGENT_NO_LONGER_SUPPORTED_NOTE }
       }
       const turnedOff = this.d.turnedOff(backend)
       if (turnedOff) {
-        this.fail(job, dueAt, mark, turnedOff)
+        this.refuse(job, dueAt, manual, turnedOff, undefined, epoch)
         return { ok: false, reason: 'turned-off', why: turnedOff }
       }
       const noAccount = this.d.noUsableAccount(backend)
       if (noAccount) {
-        this.fail(job, dueAt, mark, noAccount)
+        this.refuse(job, dueAt, manual, noAccount, { at: 'accounts' }, epoch)
         return { ok: false, reason: 'no-account', why: noAccount }
       }
 
@@ -521,6 +589,7 @@ export class CronRunner {
       const worktree = git
         ? await worktreeNameFor(job, dueAt, (n) => this.taken(job.workspacePath, n))
         : undefined
+      if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
       if (this.skippedForOpenRun(job, dueAt, manual)) return { ok: false, reason: 'skipped' }
 
       const res = await this.d.launch({
@@ -529,15 +598,27 @@ export class CronRunner {
         cwd: job.workspacePath,
         worktree,
         model: job.model,
-        effort: takenEffort(backend, job.model, job.effort),
+        effort: job.effort,
         permission: LAUNCH_PERMISSION[job.permission],
         firstPrompt: firstPromptOf(job, backend),
         name: job.name,
         manual
       })
       if (!res.ok) {
-        this.fail(job, dueAt, mark, `${BACKEND_LABEL[backend]} exited before it started`)
-        return { ok: false, reason: 'failed' }
+        if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'failed' }
+        if (res.refused) this.refuse(job, dueAt, manual, res.refused.text, res.refused.opens, epoch)
+        else
+          this.fail(
+            job,
+            dueAt,
+            manual,
+            `${BACKEND_LABEL[backend]} exited before it started`,
+            undefined,
+            epoch
+          )
+        return res.refused
+          ? { ok: false, reason: 'model', why: res.refused.text }
+          : { ok: false, reason: 'failed' }
       }
       const run: LiveRun = {
         jobId: job.id,
@@ -549,7 +630,8 @@ export class CronRunner {
         ...mark
       }
       this.live.set(res.tabId, run)
-      this.launched(job, run, res.note)
+      this.runEpoch.set(res.tabId, epoch)
+      this.launched(job, run)
       this.refreshFolders()
       this.push()
       return { ok: true }
@@ -560,7 +642,7 @@ export class CronRunner {
 
   private skippedForOpenRun(job: CronJob, dueAt: number, manual: boolean): boolean {
     const open = this.liveRunOf(job.id) ?? this.runComingBack(job.id)
-    if (!open) return false
+    if (!open) return this.skippedForRunsStillWaiting(job, dueAt, manual)
     const newest = job.history[0]
     if (newest && newest.state === 'skipped' && newest.dueAt > open.dueAt) {
       newest.count = (newest.count ?? 1) + 1
@@ -576,19 +658,208 @@ export class CronRunner {
     return true
   }
 
+  private skippedForRunsStillWaiting(job: CronJob, dueAt: number, manual: boolean): boolean {
+    const waitingRuns = [...this.live.values()].filter(
+      (r) => r.jobId === job.id && r.closing === 'after-parked-work'
+    )
+    const waiting = waitingRuns.length
+    if (waiting < RUNS_LEFT_WAITING_AT_MOST) return false
+    const newest = job.history[0]
+    if (
+      newest?.state === 'skipped' &&
+      newest.runsStillWaiting &&
+      waitingRuns.every((r) => newest.dueAt >= r.dueAt)
+    ) {
+      newest.count = (newest.count ?? 1) + 1
+      newest.until = dueAt
+      newest.runsStillWaiting = waiting
+      if (manual) newest.manual = true
+      this.d.store.save(this.jobs)
+      this.push()
+      if (!manual) return true
+    } else {
+      this.writeHistory(job, {
+        dueAt,
+        state: 'skipped',
+        count: 1,
+        runsStillWaiting: waiting,
+        ...(manual ? MANUAL : {})
+      })
+    }
+    const why = runsStillWaitingOnWorkTheyLeft(waiting)
+    this.d.toast(`⏰ ${job.name} skipped: ${why}`)
+    this.d.notify(job.name, `Skipped — ${why}`)
+    return true
+  }
+
   private async taken(root: string, name: string): Promise<boolean> {
-    if (this.d.worktreeRecorded(root, name)) return true
-    if (await this.d.worktreeDirExists(root, name)) return true
-    if (await this.d.branchExists(root, `worktree-${name}`)) return true
+    if (await this.d.worktreeNameTaken(root, name)) return true
     return this.jobs.some(
       (j) => j.workspacePath === root && j.history.some((h) => h.worktree === name)
     )
   }
 
-  private fail(job: CronJob, dueAt: number, mark: object, note: string): void {
+  private fail(
+    job: CronJob,
+    dueAt: number,
+    manual: boolean,
+    note: string,
+    opens?: SettingToOpen,
+    epoch = this.epochOf(job.id)
+  ): void {
     this.restartWait(job.id)
-    this.writeHistory(job, { dueAt, state: 'failed', note, ...mark })
-    this.d.toast(`⏰ ${job.name} could not start: ${note}`)
+    this.writeHistory(job, { dueAt, state: 'failed', note, ...(manual ? MANUAL : {}) })
+    const text = `⏰ ${job.name} could not start: ${note}`
+    if (manual && opens) this.d.notice({ text, opens })
+    else this.d.toast(text)
+    if (!manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, opens)
+  }
+
+  private refuse(
+    job: CronJob,
+    dueAt: number,
+    manual: boolean,
+    note: string,
+    opens: SettingToOpen | undefined,
+    epoch: number
+  ): void {
+    const same = manual ? undefined : this.sameRefusalAsTheNewestLine(job, note)
+    if (!same) return this.fail(job, dueAt, manual, note, opens, epoch)
+    this.restartWait(job.id)
+    same.count = (same.count ?? 1) + 1
+    same.until = dueAt
+    this.d.store.save(this.jobs)
+    this.push()
+    if (this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, opens)
+  }
+
+  private sameRefusalAsTheNewestLine(job: CronJob, note: string): HistoryLine | undefined {
+    const newest = job.history[0]
+    if (newest?.state !== 'failed' || newest.note !== note || newest.manual) return undefined
+    const ranSince =
+      [...this.live.values()].some((r) => r.jobId === job.id && r.dueAt > newest.dueAt) ||
+      [...this.deadlineLinesToWrite.values()].includes(job.id)
+    const cardFrom = this.openJobCard(job.id, 'failed')?.firstDueAt
+    const itsCardIsOpen = cardFrom !== undefined && cardFrom <= newest.dueAt
+    return ranSince || !itsCardIsOpen ? undefined : newest
+  }
+
+  private postJobCard(
+    job: CronJob,
+    kind: 'failed' | 'missed',
+    currentDueAt: number,
+    delta: number,
+    buildCard: (key: string, firstDueAt: number, count: number) => InboxCardInput
+  ): void {
+    const open = this.openJobCard(job.id, kind)
+    const firstDueAt = open?.firstDueAt ?? currentDueAt
+    if (open && currentDueAt < firstDueAt) return
+    const key = open ? open.key : `${kind}:${job.id}:${currentDueAt}`
+    let sum = 0
+    for (const line of job.history) {
+      if (line.state !== kind || line.dueAt < firstDueAt) continue
+      if (kind === 'failed' && line.manual) continue
+      sum += line.count ?? 1
+    }
+    const prev = open ? (this.cardCounts.get(key) ?? 0) : 0
+    const count = Math.max(1, sum, prev + delta)
+    this.cardCounts.set(key, count)
+    this.inboxHandle.post(buildCard(key, firstDueAt, count))
+  }
+
+  private openJobCard(
+    jobId: string,
+    kind: 'failed' | 'missed'
+  ): { key: string; firstDueAt?: number } | undefined {
+    const prefix = `${kind}:${jobId}:`
+    const open = this.inboxHandle.list({ state: 'needs-you' }).find((c) => c.key.startsWith(prefix))
+    if (!open) return undefined
+    const parsed = Number(open.key.slice(prefix.length))
+    return { key: open.key, ...(Number.isFinite(parsed) ? { firstDueAt: parsed } : {}) }
+  }
+
+  private postFailedCard(job: CronJob, dueAt: number, note: string, opens?: SettingToOpen): void {
+    this.postJobCard(job, 'failed', dueAt, 1, (key, _firstDueAt, count) => ({
+      key,
+      title: `Scheduled task “${job.name}” could not start`,
+      level: 'high',
+      happenedAt: dueAt,
+      where: jobWhere(job.workspacePath),
+      blocks: [
+        {
+          type: 'text',
+          text: count >= 2 ? `Failed ${count} times in a row: ${note}.` : note
+        }
+      ],
+      actions: [],
+      links: opens ? [linkTo(opens)] : []
+    }))
+  }
+
+  private postMissedCard(
+    job: CronJob,
+    firstDueAtOfBatch: number,
+    lastDueAtOfBatch: number,
+    batchCount: number
+  ): void {
+    this.postJobCard(job, 'missed', firstDueAtOfBatch, batchCount, (key, firstDueAt, count) => {
+      let latestAt = lastDueAtOfBatch
+      for (const line of job.history) {
+        if (line.state === 'missed' && line.dueAt >= firstDueAt)
+          latestAt = Math.max(latestAt, line.until ?? line.dueAt)
+      }
+      const backend = cronBackend(job)
+      return {
+        key,
+        title: `Missed scheduled task “${job.name}”`,
+        level: 'normal',
+        happenedAt: latestAt,
+        where: jobWhere(job.workspacePath),
+        blocks: [
+          {
+            type: 'text',
+            text:
+              count >= 2
+                ? `Missed ${count} times (latest at ${formatHHMM(latestAt)}).`
+                : `Missed at ${formatHHMM(latestAt)} while Koloft was closed or asleep.`
+          }
+        ],
+        actions: [
+          {
+            id: 'run-once',
+            label: 'Run in a new session',
+            style: 'main',
+            run: {
+              type: 'new-session',
+              workspace: job.workspacePath,
+              ...(backend ? { backend } : {}),
+              ...(job.model ? { model: job.model } : {}),
+              name: job.name,
+              task: job.task
+            }
+          }
+        ],
+        links: []
+      }
+    })
+  }
+
+  private withdrawJobCards(jobId: string, reason: string): void {
+    const failedPrefix = `failed:${jobId}:`
+    const missedPrefix = `missed:${jobId}:`
+    for (const card of this.inboxHandle.list({ state: 'needs-you' })) {
+      if (card.key.startsWith(failedPrefix) || card.key.startsWith(missedPrefix)) {
+        this.cardCounts.delete(card.key)
+        this.inboxHandle.withdraw(card.key, reason)
+      }
+    }
+  }
+
+  private withdrawFailedCard(jobId: string, reason: string): void {
+    const open = this.openJobCard(jobId, 'failed')
+    if (!open) return
+    this.cardCounts.delete(open.key)
+    this.inboxHandle.withdraw(open.key, reason)
   }
 
   private armTimer(tabId: string, ms: number, then: () => void): void {
@@ -607,14 +878,15 @@ export class CronRunner {
     this.timers.delete(tabId)
   }
 
-  private launched(job: CronJob, run: LiveRun, note?: string): void {
-    this.d.toast(`⏰ ${job.name} started${note ? `. ${note}` : ''}`)
+  private launched(job: CronJob, run: LiveRun): void {
+    this.d.toast(`⏰ ${job.name} started`)
     this.armTimer(run.tabId, this.d.bindDeadlineMs, () => this.onDeadline(run.tabId))
   }
 
   private onDeadline(tabId: string): void {
     const run = this.live.get(tabId)
     if (!run || run.state !== 'launching') return
+    const epoch = this.runEpoch.get(tabId) ?? this.epochOf(run.jobId)
     this.killRun(tabId)
     const job = this.byId(run.jobId)
     const backend = job && cronBackend(job)
@@ -623,14 +895,17 @@ export class CronRunner {
       return
     }
     const label = BACKEND_LABEL[backend]
+    this.deadlineLinesToWrite.set(tabId, job.id)
     // CC§9 CODEX§14
     whenSettled(this.d.trusted(job.workspacePath, backend), (trusted) => {
+      this.deadlineLinesToWrite.delete(tabId)
+      if (this.byId(job.id) !== job) return
       const note = trusted
         ? `${label} did not start`
         : `${label} did not start — Koloft cannot see that ${label} trusts this folder; start one session here first`
       this.writeHistory(job, { ...lineOf(run), state: 'failed', note })
       this.d.toast(`⏰ ${job.name} could not start: ${label} did not start`)
-      this.d.notify(job.name, `Could not start — ${label} did not start`)
+      if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
     })
   }
 
@@ -644,6 +919,8 @@ export class CronRunner {
     if (run.state === 'launching') {
       run.state = 'running'
       this.clearTimer(tabId)
+      this.bumpEpoch(run.jobId)
+      this.withdrawJobCards(run.jobId, 'Started')
     }
     this.push()
   }
@@ -673,6 +950,7 @@ export class CronRunner {
         jobId: job.id,
         tabId,
         state: line.liveState ?? 'done',
+        ...(line.liveState === 'failed' && line.error ? { error: line.error } : {}),
         startedAt: this.d.now(),
         ...(line.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
         ...(job.autoClose && line.sessionsItStartedOpen
@@ -702,7 +980,13 @@ export class CronRunner {
     const tellingOver = (told: CarryOn): void => {
       const job = this.byId(run.jobId)
       if (!this.cutOffByTheRestart.delete(tabId) || this.live.get(tabId) !== run || !job) return
-      if (told === 'outlived' || (told === 'told' && this.d.turnUnderWay(tabId))) return
+      if (this.d.turnUnderWay(tabId) && (told === 'outlived' || told === 'told')) return
+      const failed = this.d.failedTurn?.(tabId)
+      if (failed !== undefined) {
+        this.markRunFailed(run, failed)
+        return
+      }
+      if (told === 'outlived') return
       run.state = 'done'
       this.closeAtTheNextCheck(run, job)
       this.push()
@@ -723,6 +1007,7 @@ export class CronRunner {
       for (const h of job.history)
         if (h.liveState && !(h.sessionId && this.reopening.has(h.sessionId))) {
           delete h.liveState
+          delete h.error
           delete h.letTheNextRunGo
           delete h.sessionsItStartedOpen
           dropped = true
@@ -745,10 +1030,19 @@ export class CronRunner {
       (prev === 'working' || prev === 'approval') &&
       run.state === 'running'
     ) {
+      const failed = this.d.failedTurn?.(tabId)
+      if (failed !== undefined) {
+        this.markRunFailed(run, failed)
+        return
+      }
       run.state = 'done'
+      this.awaitingCloseCheck.add(tabId)
       changed = true
-    } else if (next === 'working' && run.state === 'done') {
+    } else if (next === 'working' && (run.state === 'done' || run.state === 'failed')) {
       run.state = 'running'
+      delete run.error
+      this.awaitingCloseCheck.delete(tabId)
+      this.closeChecksFailedInARow.delete(tabId)
       delete run.kept
       if (holdsTheNextRun(run)) this.stopClosing(run)
       this.clearTimer(tabId)
@@ -756,6 +1050,37 @@ export class CronRunner {
     }
     if (!changed) return
     if (run.state === 'done') void this.closeIfFinished(run)
+    this.push()
+  }
+
+  onTurnFailed(tabId: string, error: string): void {
+    const run = this.live.get(tabId)
+    if (!run || this.cutOffByTheRestart.has(tabId)) return
+    if (run.state === 'failed') {
+      if (!run.error && error) {
+        run.error = error
+        this.push()
+      }
+      return
+    }
+    if (run.state !== 'running' && run.state !== 'done') return
+    this.markRunFailed(run, error)
+  }
+
+  private markRunFailed(run: LiveRun, error: string): void {
+    run.state = 'failed'
+    if (error) run.error = error
+    else delete run.error
+    this.awaitingCloseCheck.delete(run.tabId)
+    this.closeChecksFailedInARow.delete(run.tabId)
+    delete run.kept
+    this.stopClosing(run)
+    this.clearTimer(run.tabId)
+    const job = this.byId(run.jobId)
+    if (job?.autoClose)
+      this.d.toast(
+        `⏰ ${job.name} stopped on an error and was not closed${error ? `: ${error}` : ''}`
+      )
     this.push()
   }
 
@@ -779,11 +1104,36 @@ export class CronRunner {
       return
     }
     run.closing ??= 'soon'
-    const held = await this.whatHoldsItOpen(run, job).catch(() => null)
+    let checkFailed: unknown
+    const held = await this.whatHoldsItOpen(run, job).catch((error: unknown) => {
+      checkFailed = error
+      return null
+    })
     if (!this.isStillDone(run)) return
-    if (!held) return this.checkAgainLater(run)
-    const { busy, left, open } = held
-    if (open > 0) return this.waitForSessionsItStarted(run, job, open)
+    if (!held) return this.couldNotCheck(run, job, checkFailed)
+    if (this.saidItCouldNotCheck(tabId)) {
+      delete run.kept
+      this.push()
+    }
+    this.closeChecksFailedInARow.delete(tabId)
+    this.saidCouldNotCheck.delete(tabId)
+    this.awaitingCloseCheck.delete(tabId)
+    const { busy, left, open, waitsOn } = held
+    if (left.length === 0) this.lastNotedKept.delete(tabId)
+    if (open > 0)
+      return this.letTheNextRunGoWhile(
+        run,
+        job,
+        { closing: 'after-sessions-it-started', sessionsItStartedOpen: open },
+        sessionsItStartedStillOpen(open)
+      )
+    if (waitsOn)
+      return this.letTheNextRunGoWhile(
+        run,
+        job,
+        { closing: 'after-parked-work', waitsOn },
+        stillWaitingOn(waitsOn)
+      )
     if (!busy && left.length === 0) {
       this.dropRun(run)
       const folder = run.worktree && runFolder(job.workspacePath, run.worktree)
@@ -809,6 +1159,32 @@ export class CronRunner {
     this.checkAgainLater(run)
   }
 
+  private couldNotCheck(run: LiveRun, job: CronJob, error: unknown): void {
+    const failed = (this.closeChecksFailedInARow.get(run.tabId) ?? 0) + 1
+    this.closeChecksFailedInARow.set(run.tabId, failed)
+    if (failed === CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO) {
+      const why = headlines([`could not check whether it can close — ${errorText(error)}`])
+      this.awaitingCloseCheck.delete(run.tabId)
+      if (run.closing === 'after-background-work') run.closing = 'soon'
+      run.kept = why
+      if (this.saidCouldNotCheck.get(run.tabId) !== why) this.sayNotClosed(job, why)
+      this.saidCouldNotCheck.set(run.tabId, why)
+      this.push()
+    }
+    this.checkAgainLater(run)
+  }
+
+  private saidItCouldNotCheck(tabId: string): boolean {
+    return (
+      (this.closeChecksFailedInARow.get(tabId) ?? 0) >= CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO
+    )
+  }
+
+  private sayNotClosed(job: CronJob, why: string): void {
+    this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
+    this.d.notify(job.name, `Finished, but not closed — ${why}`)
+  }
+
   private checkAgainLater(run: LiveRun): void {
     this.armTimer(run.tabId, this.d.closeRecheckMs, () => void this.closeIfFinished(run))
   }
@@ -816,11 +1192,16 @@ export class CronRunner {
   private async whatHoldsItOpen(
     run: LiveRun,
     job: CronJob
-  ): Promise<{ busy: boolean; left: string[]; open: number }> {
+  ): Promise<{ busy: boolean; left: string[]; open: number; waitsOn?: string }> {
     const nothing = { busy: false, left: [], open: 0 }
-    if (run.letTheNextRunGo) {
+    if (run.letTheNextRunGo || this.d.parkedWork(run.tabId).length > 0) {
       const open = await this.d.sessionsItStartedOpen(run.tabId)
       if (open > 0) return { ...nothing, open }
+    }
+    const parked = this.d.parkedWork(run.tabId)
+    if (parked.length > 0) {
+      const more = parked.length - 1
+      return { ...nothing, waitsOn: more ? `${parked[0]} and ${more} more` : parked[0] }
     }
     if (await this.d.stillWorking(run.tabId)) return { ...nothing, busy: true }
     const left = await this.d.whatIsLeft(run.tabId, job.workspacePath, run.worktree)
@@ -831,26 +1212,31 @@ export class CronRunner {
   private stopClosing(run: LiveRun): void {
     delete run.closing
     delete run.sessionsItStartedOpen
+    delete run.waitsOn
   }
 
-  private waitForSessionsItStarted(run: LiveRun, job: CronJob, open: number): void {
+  private letTheNextRunGoWhile(
+    run: LiveRun,
+    job: CronJob,
+    hold: Pick<LiveRun, 'closing' | 'sessionsItStartedOpen' | 'waitsOn'>,
+    why: string
+  ): void {
     const entering = holdsTheNextRun(run)
     if (
       entering ||
-      run.closing !== 'after-sessions-it-started' ||
-      run.sessionsItStartedOpen !== open
+      run.closing !== hold.closing ||
+      run.sessionsItStartedOpen !== hold.sessionsItStartedOpen ||
+      run.waitsOn !== hold.waitsOn
     ) {
+      this.stopClosing(run)
       delete run.kept
       run.letTheNextRunGo = true
-      run.closing = 'after-sessions-it-started'
-      run.sessionsItStartedOpen = open
+      Object.assign(run, hold)
       this.push()
     }
     if (entering) {
       this.restartWait(job.id)
-      const why = sessionsItStartedStillOpen(open)
-      this.d.toast(`⏰ ${job.name} finished but was not closed: ${why}`)
-      this.d.notify(job.name, `Finished, but not closed — ${why}`)
+      this.sayNotClosed(job, why)
     }
     this.checkAgainLater(run)
   }
@@ -863,8 +1249,10 @@ export class CronRunner {
     const kept = headlines(left)
     if (run.kept === kept) return
     run.kept = kept
-    this.d.toast(`⏰ ${job.name} finished but was not closed: ${kept}`)
-    this.d.notify(job.name, `Finished, but not closed — ${kept}`)
+    if (this.lastNotedKept.get(run.tabId) !== kept) {
+      this.lastNotedKept.set(run.tabId, kept)
+      this.sayNotClosed(job, kept)
+    }
     this.push()
   }
 
@@ -898,8 +1286,25 @@ export class CronRunner {
     return !!run && this.runStarted(run) && !!this.byId(run.jobId)?.autoClose
   }
 
+  whyNotClosed(tabId: string): string | undefined {
+    const run = this.live.get(tabId)
+    if (
+      !run ||
+      run.state !== 'done' ||
+      this.awaitingCloseCheck.has(tabId) ||
+      !this.byId(run.jobId)?.autoClose
+    )
+      return undefined
+    if (run.closing === 'after-background-work') return undefined
+    if (run.kept) return run.kept
+    if (run.closing === 'after-sessions-it-started')
+      return sessionsItStartedStillOpen(run.sessionsItStartedOpen ?? 1)
+    if (run.closing === 'after-parked-work' && run.waitsOn) return stillWaitingOn(run.waitsOn)
+    return undefined
+  }
+
   private runStarted(run: LiveRun): boolean {
-    return run.state === 'running' || run.state === 'done'
+    return run.state === 'running' || run.state === 'done' || run.state === 'failed'
   }
 
   private folderOf(run: LiveRun): Omit<KeptTab, 'left'> | undefined {
@@ -989,6 +1394,7 @@ export class CronRunner {
   }
 
   private closeOut(run: LiveRun, exit: AgentExit | undefined): void {
+    const epoch = this.runEpoch.get(run.tabId) ?? this.epochOf(run.jobId)
     this.clearTimer(run.tabId)
     this.dropRun(run)
     this.refreshFolders()
@@ -1003,6 +1409,7 @@ export class CronRunner {
       const note = `${BACKEND_LABEL[backend]} exited before it started`
       this.writeHistory(job, { ...line, state: 'failed', note })
       this.d.toast(`⏰ ${job.name} could not start: ${note}`)
+      if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
     } else if (exit?.unexpected) {
       const how = endedRowNote(exit)
       this.writeHistory(
@@ -1094,9 +1501,11 @@ export class CronRunner {
         {
           ...lineOf(run),
           state: 'ended',
-          ...(run.sessionId && (run.state === 'running' || run.state === 'done')
+          ...(run.sessionId &&
+          (run.state === 'running' || run.state === 'done' || run.state === 'failed')
             ? {
                 liveState: run.state,
+                ...(run.state === 'failed' && run.error ? { error: run.error } : {}),
                 ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
                 ...(run.closing === 'after-sessions-it-started'
                   ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
@@ -1137,6 +1546,7 @@ export class CronRunner {
 
     let job: CronJob
     if (existing) {
+      const wasEnabled = existing.enabled
       delete existing.model
       delete existing.effort
       delete existing.autoClose
@@ -1148,6 +1558,12 @@ export class CronRunner {
       })
       job = existing
       delete this.notes[job.id]
+      if (wasEnabled && !job.enabled) {
+        this.bumpEpoch(job.id)
+        this.withdrawJobCards(job.id, 'Task turned off')
+      } else {
+        this.withdrawFailedCard(job.id, 'Task changed')
+      }
     } else {
       job = {
         ...c,
@@ -1175,7 +1591,11 @@ export class CronRunner {
     job.enabled = on
     if (on) this.restartWait(jobId)
     this.lastDue.delete(jobId)
-    if (!on) this.held.delete(jobId)
+    if (!on) {
+      this.held.delete(jobId)
+      this.bumpEpoch(jobId)
+      this.withdrawJobCards(jobId, 'Task turned off')
+    }
     this.d.store.save(this.jobs)
     this.push()
   }
@@ -1185,6 +1605,8 @@ export class CronRunner {
     if (i < 0) return
     this.jobs.splice(i, 1)
     this.forget(jobId)
+    this.bumpEpoch(jobId)
+    this.withdrawJobCards(jobId, 'Task deleted')
     this.d.store.save(this.jobs)
     this.refreshFolders()
     this.push()
@@ -1204,7 +1626,11 @@ export class CronRunner {
     const gone = this.jobs.filter((j) => j.workspacePath === path)
     if (gone.length === 0) return
     this.jobs = this.jobs.filter((j) => j.workspacePath !== path)
-    for (const j of gone) this.forget(j.id)
+    for (const j of gone) {
+      this.forget(j.id)
+      this.bumpEpoch(j.id)
+      this.withdrawJobCards(j.id, 'Workspace removed')
+    }
     this.d.store.save(this.jobs)
     this.refreshFolders()
     this.push()

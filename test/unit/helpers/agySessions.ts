@@ -20,7 +20,7 @@ import type { SessionEvent } from '../../../src/shared/sessionEvent'
 import { NO_USABLE_ACCOUNT } from '../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
-import { startToolShim } from '../../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { docsWritingOn } from '../../../src/plugins/docs-writing/api'
 import { ownerTyped, type StepFixture } from './agyStore'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
@@ -72,7 +72,6 @@ export let created: {
 }[]
 export const fake = { letTheTrajectoryGo: (): void => {} } as {
   agentTools: boolean
-  projectRules: string | undefined
   browserEndpoint: string
   picked: AgyHomePick | undefined
   apiKey: string | undefined
@@ -83,6 +82,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   trajectory: unknown
   trajectoryHeldUntil: Promise<void> | undefined
   letTheTrajectoryGo: () => void
+  interactionHeldUntil: Promise<void> | undefined
   backgroundTasks: unknown
   streamHandler: ((res: http.ServerResponse) => void) | undefined
 }
@@ -93,6 +93,7 @@ export let machine: {
   rows: unknown[]
   titles: Record<string, string | undefined>
   titleReads: number
+  connected: boolean
   held: boolean
   alive: Set<string>
   attach: boolean
@@ -249,6 +250,7 @@ export function useAgySessions(): void {
           return fake.streamHandler ? fake.streamHandler(res) : res.end()
         apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
+        if (method === 'HandleCascadeUserInteraction') await fake.interactionHeldUntil
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           method === 'GetCascadeTrajectory'
@@ -290,7 +292,6 @@ export function useAgySessions(): void {
     })
     created = []
     fake.agentTools = false
-    fake.projectRules = undefined
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
@@ -299,6 +300,7 @@ export function useAgySessions(): void {
     fake.assist = undefined
     fake.apiAnswers = false
     fake.trajectoryHeldUntil = undefined
+    fake.interactionHeldUntil = undefined
     fake.trajectory = undefined
     fake.backgroundTasks = {}
     fake.streamHandler = undefined
@@ -311,11 +313,13 @@ export function useAgySessions(): void {
         ownersHooks: {},
         ownSettings: {},
         accountsSettings: [],
-        home: '/home/me'
+        home: '/home/me',
+        ownersSkills: undefined
       },
       rows: [],
       titles: {},
       titleReads: 0,
+      connected: true,
       held: false,
       alive: new Set(),
       attach: false,
@@ -379,7 +383,6 @@ export function useAgySessions(): void {
       skipPermissions: () => fake.skipPermissions,
       assistOf: () => fake.assist,
       agent: { enabled: () => fake.agentTools, answer: vi.fn() },
-      projectRules: async () => fake.projectRules,
       gitAccounts: { configEnv: (env) => env, ghWrapper: path.join(tools, 'gh') },
       remote: {
         machine: () =>
@@ -409,7 +412,7 @@ export function useAgySessions(): void {
         mirrorDir: () => mirror,
         mirrorGemini: () => path.join(home, 'mirror-gemini'),
         alive: () => machine.alive,
-        connected: () => true,
+        connected: () => machine.connected,
         nextPull: async () => undefined,
         newInTheMirrorSince: () => fake.mirrorLookedBefore,
         setupLine: () => undefined,

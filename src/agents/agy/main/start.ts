@@ -1,10 +1,19 @@
 import path from 'path'
 import type { OneShotTarget } from '@core/agent/agentsMain'
+import type { ModelOnAccounts } from '@shared/types'
+import { accountsWithItsModel, modelOnTheAccount } from '@agents/kit/main/homeAccountPicker'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
-import { agyAccountEnv, agyHomeAccounts, endAgyOneShots, oneShotAgyHome } from './agyAccounts'
-import { ownersGeminiDir } from './agyStore'
-import { mirrorAgyGemini } from './agyMirror'
+import {
+  agyAccountEnv,
+  agyHomeAccounts,
+  endAgyOneShots,
+  oneShotAgyHome,
+  quotaAModelDrawsOn
+} from './agyAccounts'
+import { relistWhenSessionNamesChange } from '@agents/kit/main/sessionNamesOnTheMachine'
+import { AGY_HISTORY_STORE, ownersGeminiDir } from './agyStore'
+import { agyConversationNamesHeartbeat, mirrorAgyGemini } from './agyMirror'
 import { agyCatalog } from './agyCatalog'
 import { agyTools } from './agyShim'
 import { agyMachinePackage } from './agyMachinePackage'
@@ -27,17 +36,34 @@ export const start: StartAgent = (koloft) => {
   const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary } = accounts
 
   // AGY§6 AGY§20
-  async function oneShotTarget(): Promise<OneShotTarget | null> {
-    const picked = agyPicker.pick(koloft.homeAccounts.accountViews())
+  async function oneShotTarget(
+    model: string | undefined,
+    onAccounts: ModelOnAccounts
+  ): Promise<OneShotTarget | null> {
+    const picked = agyPicker.pick(
+      koloft.homeAccounts.accountViews(),
+      undefined,
+      [],
+      quotaAModelDrawsOn(model),
+      accountsWithItsModel(onAccounts)
+    )
+    return picked
+      ? oneShotTargetOn(picked.name, modelOnTheAccount(model, onAccounts, picked.name))
+      : null
+  }
+
+  // AGY§6 AGY§20
+  async function oneShotTargetOn(account: string, model?: string): Promise<OneShotTarget | null> {
     const binary = await agyBinary()
-    if (!picked || !binary) return null
-    const apiKey = await agyApiKeyOf(picked.name)
+    if (!binary) return null
+    const apiKey = await agyApiKeyOf(account)
     if (koloft.oneShotsEnded()) return null
-    const shot = oneShotAgyHome(agyHomeFor(picked.name), oneShotsDir, !!apiKey)
+    const shot = oneShotAgyHome(agyHomeFor(account), oneShotsDir, !!apiKey)
     return {
       binary,
       env: { ...sessions?.defaultEnv, ...agyAccountEnv(apiKey) },
       args: [`--gemini_dir=${shot.dir}`],
+      model,
       done: shot.done
     }
   }
@@ -46,10 +72,10 @@ export const start: StartAgent = (koloft) => {
     main: {
       id: 'agy',
       oneShotTarget,
-      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTarget),
+      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTargetOn),
       tools: agyTools,
       machinePackage: agyMachinePackage,
-      heartbeat: null,
+      heartbeat: agyConversationNamesHeartbeat,
       accounts: accounts.accounts,
       usage: agyUsage(
         () => sessions,
@@ -61,7 +87,11 @@ export const start: StartAgent = (koloft) => {
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      heartbeatAnswered: () => {}
+      heartbeatAnswered: relistWhenSessionNamesChange({
+        heartbeat: agyConversationNamesHeartbeat,
+        settleMs: AGY_HISTORY_STORE.settleMs,
+        relist: async (host) => (await sessions?.relistMachine(host)) ?? true
+      })
     },
     appReady: () => endAgyOneShots(oneShotsDir),
     sessions: (k) => {

@@ -296,7 +296,7 @@ const boundAgyOn = (page: Page, alias: LabAlias): Promise<{ tabId: string; id: s
 
 test.describe('Antigravity sessions on real sshd machines behind a company jump host (Docker)', () => {
   // AGY§4 AGY§25 AGY§29
-  test('E-SSH-A1: an Antigravity session on a Linux machine behind the jump host runs agy there in tmux, in the project, with the key of the account named above its screen; its row binds and goes working then done; koloft run by agy there answers from this Koloft; closing its tab ends the tmux session and every process of it there, leaves in ~/.koloft/tabs only the tab’s script, start words and tmux name, and the key in no file; its row stays, cold, and a click resumes the same conversation there', async ({
+  test('E-SSH-A1: an Antigravity session on a Linux machine behind the jump host runs agy there in tmux, in the project, with the key of the account named above its screen; its row binds and goes working then done; koloft run by agy there answers from this Koloft; closing its tab ends the tmux session and every process of it there, leaves in ~/.koloft/tabs only the tab’s script, tmux name and the tab that started its session, and the key in no file; its row stays, cold, and a click resumes the same conversation there', async ({
     env
   }) => {
     await withLab(
@@ -334,7 +334,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         await nothingOfTheTabRunsOn(lab, 'kuser')
         await expect
           .poll(() => tabFilesOn(lab, 'kuser'), { timeout: 10_000 })
-          .toEqual([`${tabId}.sh`, `${tabId}.tmux`])
+          .toEqual([`${tabId}.sh`, `${tabId}.started-by`, `${tabId}.tmux`])
         expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
 
         const cold = wsRows(page, 'kt-key')
@@ -771,7 +771,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§8
-  test('E-SSH-A14: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
+  test('E-SSH-A19: with no agy on this Mac and an Antigravity account, a conversation agy made on the machine by itself is among the remote workspace’s sessions to restore', async ({
     env
   }) => {
     await withLab(
@@ -930,6 +930,56 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
     )
   })
 
+  // AGY§13 AGY§16
+  test('E-SSH-A18: of two background commands a REAL agy on the Linux machine left running, the one killed from its /tasks leaves the row at once while the other stays (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)
+    await withLab(
+      env,
+      async ({ page }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key', {
+          drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+          within: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+        })
+        const row = rowOfTab(page, tabId)
+        const running = row.locator('.ws-tab-parked')
+        await runIn(page, centerTerm(page), 'run_command: sleep 900')
+        await expect(running).toHaveText('↻ 1', { timeout: A_TURN_THROUGH_THE_MIRROR_MS * 2 })
+        await runIn(page, centerTerm(page), 'run_command: sleep 901')
+        await expect(running).toHaveText('↻ 2', { timeout: A_TURN_THROUGH_THE_MIRROR_MS * 2 })
+        await expect
+          .poll(async () => (await terminalText(page, tabId)).split(STAND_IN_REPLY).length - 1, {
+            timeout: A_TURN_THROUGH_THE_MIRROR_MS
+          })
+          .toBe(2)
+        await page.evaluate((id) => window.api.terminal.write(id, '/tasks\r'), tabId)
+        await expect
+          .poll(() => terminalText(page, tabId), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+          .toContain('k Kill Task')
+        await page.evaluate((id) => window.api.terminal.write(id, 'k'), tabId)
+        await expect(running).toHaveText('↻ 1', { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      },
+      (lab) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(
+          lab,
+          { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+          STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+          TURN_LONGER_THAN_A_MIRROR_PULL_MS
+        )
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      }
+    )
+  })
+
   // AGY§16 AGY§29
   test('E-SSH-A12: a REAL agy on the Linux machine, started from ⌘P with the title Assist gave, takes that title in its own list there, and its row keeps it while open, once its tab is closed and after Koloft starts again (downloads agy, spends nothing)', async ({
     env
@@ -1043,6 +1093,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
           await expect
             .poll(() => commandOutputsOn(lab), { timeout: A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS })
             .toContainEqual(expect.stringContaining(`Page Title: ${title}`))
+          await page.locator(BROWSER.railWeb).click()
           await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
           const opened = commandOutputsOn(lab).find((out) => out.includes(`Page Title: ${title}`))!
           expect(/\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]).toContain(
@@ -1076,7 +1127,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§26
-  test('E-SSH-A17: on a machine whose ~/.gemini settings have permissions of their own, a command a REAL agy there was told to always allow (Persist to settings.json) in one tab runs with no ask in the next tab, and the owner’s own rule is still there (downloads agy, spends nothing)', async ({
+  test('E-SSH-A20: on a machine whose ~/.gemini settings have permissions of their own, a command a REAL agy there was told to always allow (Persist to settings.json) in one tab runs with no ask in the next tab, and the owner’s own rule is still there (downloads agy, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 300_000)

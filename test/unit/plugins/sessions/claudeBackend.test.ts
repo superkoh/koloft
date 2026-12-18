@@ -21,7 +21,12 @@ import { GithubRepos } from '../../../../src/main/githubRepos'
 import { gitOnPath, realGit, restorePath, seedRepo } from '../../helpers/gitShim'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
-import { START_IN_STATUS_LOG } from '../../../../src/agents/claude/main/claudeHooks'
+import {
+  FROM_SESSION_FIELD,
+  SENT_TO_A_SESSION_EVENT,
+  START_IN_STATUS_LOG,
+  TO_SESSION_FIELD
+} from '../../../../src/agents/claude/main/claudeHooks'
 import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent/sessionBackends'
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
@@ -44,13 +49,17 @@ const NOTES_LONG_SETTLED_BEFORE_THE_WATCH_MS = 1500
 const tabId = 'pty-x-1'
 const sessionId = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
 
-function backendWithDirs(): {
+function backendWithDirs(
+  otherTabs: { tabId: string; sessionId: string; alive: boolean }[] = [],
+  more: Partial<ClaudeBackendDeps> = {}
+): {
   backend: ClaudeBackend
   events: unknown[]
   agentExits(): void
   writeHookStart(): void
   writeTurn(): void
   writePrompt(): void
+  writeLine(report: object): void
   writeShimRegistration(): void
   watch(): void
 } {
@@ -63,9 +72,10 @@ function backendWithDirs(): {
   const pty = { alive: true }
   const backend = new ClaudeBackend({
     pty: { get: () => pty, pidOf: () => 4242, clearResumeIntent: () => {} },
-    tracker: fakeTracker(),
+    tracker: { ...fakeTracker(), list: () => otherTabs },
     store: () => null,
-    events: (id: string, event: unknown) => events.push([id, event])
+    events: (id: string, event: unknown) => events.push([id, event]),
+    ...more
   } as unknown as ClaudeBackendDeps)
   const statusLog = path.join(hookRegDir, `${tabId}.status.jsonl`)
   const logLine = (report: object): void =>
@@ -90,6 +100,7 @@ function backendWithDirs(): {
       logLine({ event: 'stop' })
     },
     writePrompt: () => logLine({ event: 'prompt' }),
+    writeLine: logLine,
     writeShimRegistration: () =>
       fs.writeFileSync(
         path.join(shimRegDir, `${sessionId}.json`),
@@ -345,6 +356,34 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
   })
 })
 
+// CC§13
+describe('ClaudeBackend: a message one Claude Code session sent another with its own tool', () => {
+  it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds is passed on nowhere', async () => {
+    const passedOn: { as: string; tab: string; from: string }[] = []
+    const t = backendWithDirs([{ tabId: 'pty-starter', sessionId: 'sid-starter', alive: true }], {
+      messaged: (tab: string, from: string) => void passedOn.push({ as: 'messaged', tab, from }),
+      sentItself: (tab: string, from: string) => void passedOn.push({ as: 'sentItself', tab, from })
+    })
+    t.watch()
+    t.writeShimRegistration()
+    t.writeHookStart()
+    await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
+      timeout: 5000
+    })
+    for (const to of ['sid-nobody', 'sid-starter'])
+      t.writeLine({ event: SENT_TO_A_SESSION_EVENT, [TO_SESSION_FIELD]: to })
+    t.writeLine({ event: 'prompt', [FROM_SESSION_FIELD]: 'sid-starter' })
+    await vi.waitFor(
+      () =>
+        expect(passedOn).toEqual([
+          { as: 'sentItself', tab: 'pty-starter', from: sessionId },
+          { as: 'messaged', tab: tabId, from: 'sid-starter' }
+        ]),
+      { timeout: 5000 }
+    )
+  })
+})
+
 describe('ClaudeBackend: resuming a session on a remote machine into a worktree another Claude Code tab there works in', () => {
   const SID = '0d7c1f40-1a5e-4b8e-9a51-6f0d2c3e4b5a'
   const TREE = '/srv/repo/.claude/worktrees/w1'
@@ -449,6 +488,56 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
     const { plan, asked } = planWith({ connected: false, koloftsTmuxLives: false })
     await expect(plan).resolves.toMatchObject({ action: 'direct' })
     expect(asked).not.toHaveBeenCalled()
+  })
+})
+
+describe('ClaudeBackend: Force Close of a session still running on a machine with no tab', () => {
+  const SID = '7b1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f'
+
+  function backendWhoseMachineEnds(problem: string | undefined | Error) {
+    const end = vi.fn(async (_name: string, _tabId?: string) => {
+      if (problem instanceof Error) throw problem
+      return problem
+    })
+    const error = vi.fn()
+    const backend = new ClaudeBackend({
+      store: () => ({ findRow: () => undefined }),
+      hosts: { machine: () => ({ name: 'devbox', tmux: { end } }) },
+      machines: { pokeNow: () => {} },
+      error
+    } as unknown as ClaudeBackendDeps)
+    return { backend, end, error }
+  }
+
+  it('when the machine will not stop it, shows the owner why, naming the machine and the problem, and answers that the owner was told', async () => {
+    const { backend, end, error } = backendWhoseMachineEnds('ssh exited with 255')
+
+    const told = await backend.endOnTheMachine('devbox', SID)
+
+    expect(told).toBe(true)
+    expect(end.mock.calls[0][0]).toBe(`k-${SID}`)
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('on devbox: ssh exited with 255'))
+  })
+
+  it('when it stops there, shows the owner nothing and answers that nobody was told anything', async () => {
+    const { backend, end, error } = backendWhoseMachineEnds(undefined)
+
+    const told = await backend.endOnTheMachine('devbox', SID)
+
+    expect(told).toBe(false)
+    expect(end.mock.calls[0][0]).toBe(`k-${SID}`)
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('when reaching the machine fails, shows the owner that failure and answers that the owner was told', async () => {
+    const { backend, error } = backendWhoseMachineEnds(
+      new Error('ssh: connect to host devbox: Connection refused')
+    )
+
+    const told = await backend.endOnTheMachine('devbox', SID)
+
+    expect(told).toBe(true)
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Connection refused'))
   })
 })
 

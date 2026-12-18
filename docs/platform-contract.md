@@ -484,6 +484,18 @@ promise nobody handled to the same log, with no toast.
   `dom-ready`, and `about:blank`'s own `did-stop-loading` lands about 3 ms before it
   (another measurement: +394 ms, with the real load still going). A CDP client handed
   the page at that stop gets it about 170 ms before the real page commits.
+- **The boot `about:blank` can stay in the guest's history.** In 6 of 60 fresh guests
+  mounted on one URL, the real page committed as a second entry: `history.length` 2,
+  `canGoBack()` true from the first `did-navigate` on, and `goBack()` showed the blank
+  boot page; in the other 54 it was 1. A first URL that fails (a refused port) does the
+  same: in 8 of 40 the error page left `canGoBack()` true. An error page fires
+  `did-fail-load`, not `did-navigate`, and `getURL()` is then the failed URL.
+  `clearHistory()` keeps only the entry shown when it lands, so called at the first
+  `did-navigate` or `did-fail-load` while `getURL()` still names that event's URL, it
+  drops the boot entry alone: after it, 0 of 40 loading and 0 of 20 failing guests kept
+  it. Measured 2026-12-15, Electron 43.9.1, in the e2e suite's hidden window in the test
+  VM, with a probe spec (the first web tab of a fresh app, its URL typed at once or after
+  3 s), then removed; BB-M08 is the case that shows it.
 - **`loadURL()` rejects when a navigation is aborted** (a redirect away, a Stop, a URL
   that becomes a download). Real load failures come through `did-fail-load`.
 - **`src` stays at the boot `about:blank` after `loadURL`**; only `getURL()` tells the
@@ -1125,9 +1137,42 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
     transparent (a clip on a red button inside it came back all 0,0,0,0), also with
     `captureBeyondViewport`. The guest's own `webContents.capturePage(rect)`, with
     `rect` in the viewport's DIP, drew it (centre pixel the button's red).
-- **An agent's click inside a cross-origin iframe does not land through the relay**
-  (measured the same day: Playwright's `frame.click()` on a button in such an iframe
-  left the page's click counter at 0, with no element pick running).
+- **Where Playwright sends input for a frame, and what an in-page copy of it needs.**
+  Measured 2026-12-10, Electron 43.9.1 / macOS 27.2.1, in the built app (e2e BB-69,
+  `cdp-log.txt`), a page on `127.0.0.1` holding a same-origin iframe and one from
+  `localhost` (its own target), with a Playwright client through the relay:
+  - `frame.click()`, `frame.fill()` and `frame.press()` in either iframe send every
+    `Input.dispatchMouseEvent`, `Input.insertText` and `Input.dispatchKeyEvent` on the
+    page's own (root) session, the mouse point in the top page's viewport. Run as a
+    script there, `document.elementFromPoint` gives the `<iframe>` element, and after
+    the focus moved into a frame `document.activeElement` is that `<iframe>`, for the
+    out-of-process frame too. Fired at the `<iframe>`, the click ran the parent's
+    `body` click handler and none in the frame; the text went nowhere.
+  - `Runtime.evaluate` handing back that `<iframe>` as a node, `DOM.describeNode
+    {objectId}` gives the frame's id in `node.frameId` (for the out-of-process frame,
+    its target id, the one in the client's `Target.attachedToTarget`), and
+    `DOM.getBoxModel {objectId}`'s `content` quad its place in the viewport of the
+    topmost frame of that process, not of the frame that holds it: for a same-origin
+    iframe inside a same-origin iframe, taking the outer frame's corner off first and
+    then the inner one's missed the button; taking only the inner one's corner off
+    the top page's point hit it. The same script, run with the point so moved on the
+    frame's own session (out of process, where its own viewport starts again) or in
+    `Page.createIsolatedWorld {frameId}` (same process), clicked and typed in the frame.
+  - A click inside a frame leaves the parent's `document.activeElement` where it was
+    unless something focuses the `<iframe>`: with an `<input>` of the parent focused,
+    a click on plain text in the frame and then `keyboard.type` put the text in the
+    parent's input. `focus()` on the `<iframe>` at the press moved it there.
+  - On the out-of-process frame's session, `execCommand('insertText')` in its focused
+    field typed, but `execCommand('delete')` for a Backspace removed nothing until
+    `Emulation.setFocusEmulationEnabled {enabled: true}` was sent on that session too
+    (one run each way); Playwright sends it on the root session only.
+  - A cross-origin iframe with a 7 px border and 23 px padding made Playwright's own
+    hit check before the click report "`<html>` intercepts pointer events" and retry
+    until its timeout; with no border or padding it went on. The offset is
+    Playwright's own: its out-of-process frame's `_framePosition`
+    (`playwright-core/lib/coreBundle.js` in the version this repo pins) answers the
+    `<iframe>`'s `boundingBox()`, its border box, with neither border nor padding
+    added (read in the source, not traced on the wire).
 - **Real input into an iframe of a guest, and a picture of it.** Measured 2026-11-11,
   Electron 43.8.6 / macOS 27.0, by a scratch main script: a host page with two
   `<webview>`s (one with a visible box, one `visibility:hidden`), each showing a page
@@ -1730,6 +1775,11 @@ inferred, not checked.
   modal hovers while looking the same. In macOS Screen Sharing (RFB over TCP 5900),
   collapsing overlays plus full-window 120–160 Hz repaints made the remote pointer flicker
   and vanish whenever a blurred modal was open.
+- **A press on a disabled `<button>` fires `pointerdown` and `pointerup` but no
+  `mousedown`, `mouseup` or `click`**, so a `window` `click` listener never learns of
+  it. Measured 2026-12-13 (Electron 43.9.1, Chromium 150.0.7871.250, a hidden window,
+  a left press sent with `webContents.sendInputEvent`, capture listeners on `window`):
+  seen were `pointerdown` and `pointerup` on the button, nothing else.
 
 ## §25 React and zustand
 
@@ -2510,6 +2560,41 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   (2026-11-24, OpenSSH_10.5p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm through a
   ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image; e2e E-SSH-E2, E-SSH-E5,
   E-SSH-E8.)
+- **Typed text sent into an `ssh -tt … tmux attach` whose line has gone silent is lost
+  once ssh gives up, or arrives late; text typed after ssh gave up waits in the Mac's
+  pty and reaches the next `ssh -tt`, with each Enter turned into a newline** —
+  measured with a stand-in for a remote tab's line, not the tab itself. The stand-in: a
+  pty on the Mac running `while :; do ssh -tt <Koloft's sshOptions> host 'tmux attach
+  -d -t s'; [ $? = 255 ] || exit; sleep 2; done`. Koloft's own line (`launchLine`) runs
+  the tab script, which attaches with `tmux -L koloft -u attach -d`, and prints escape
+  codes, `clear` and a notice before its `sleep 2`. The machine's pane ran `stty raw
+  -echo; cat -v > file`, so the file holds every byte the pane got. Printable markers,
+  some ending in `\r`, were typed at each moment:
+
+  | typed when | line cut by dropping packets (3 runs) | machine frozen (2 runs) |
+  |---|---|---|
+  | 3 s and 8 s after the cut, ssh still up | 5 of 6 never arrived; 1 (a 3 s one) arrived once, late, after the line came back with ssh already gone | none of 4 arrived |
+  | after ssh exited 255, during the `sleep 2` and the failed retries | arrived once each | arrived once each |
+  | while the next `ssh -tt` was connecting | arrived once | arrived once |
+
+  - In a fourth packet-drop run the line came back 20 s after the cut: the marker typed
+    3 s after the cut arrived once, and ssh never exited.
+  - ssh gave up 57–58 s after the cut. It sends a keepalive after each 15 s with nothing
+    received and quits at the fourth unanswered one, so about `ServerAliveInterval ×
+    (ServerAliveCountMax + 1)` = 60 s after the last byte it received, which came a
+    couple of seconds before the cut.
+  - A `\r` typed after ssh exited reached the pane as `\n`, every run: between two
+    `ssh -tt` the pty is back in cooked mode, whose `ICRNL` rewrites it as it is typed.
+    Control keys (Ctrl-C, Ctrl-D, Backspace), which cooked mode also acts on, were not
+    probed.
+  - No key arrived twice in any run.
+
+  "Dropping packets" is `docker network disconnect` of the machine from the network its
+  bastion reaches it on, then `connect` again (same IP); "frozen" is `docker pause` then
+  `unpause`. A bastion that froze, and a line cut on the Mac's own side, were not probed.
+  (2026-12-13, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm through a
+  ProxyJump bastion, tmux 3.3a, the e2e Docker ssh lab image, a scratch Python pty
+  harness, not Koloft's own tab script.)
 
 ## §34 rsync
 
@@ -3714,6 +3799,28 @@ server unless a line says so.
   input method and its mode, then `TISSelectInputSource`, makes the system report the
   new source at once, but a window that already has focus keeps typing through the old
   one; it picks the new one up when its app is activated again.
+- **A Pinyin that starts cold lets the first keys through, then types them again.** The
+  source ID reads `com.apple.inputmethod.SCIM.ITABC` as soon as `TISSelectInputSource`
+  returns, but on a fresh clone Pinyin's process (`SCIM.app/…/SCIM_Extension.appex`) was
+  not running before the switch, and first showed up around the click that activated
+  the app again through the Dock; whether selecting alone starts it was not probed.
+  Until the input method answers, keys posted into the focused Electron window arrive
+  as plain keys (the letter's own keyCode, `isComposing` false) and xterm sends them to
+  the pty; a moment later the input method composes the same keys again, so "nihao"
+  came out "nihaonihao". Neither the source ID nor the process being up says it is
+  ready: in one red case `SCIM_Extension` had been up 500 ms before the first key, the
+  first four keys went through plain, and composing began 950 ms after the process
+  started. Plain `pkill` did not stop the process; `pkill -9` did. With the process
+  killed, the guest's disk cache dropped (`sudo purge`) and six `yes` processes running
+  before each case, typing at once was red 6 of 6; a probe key followed by a wait until
+  xterm shows a composition, then Esc (taken by the input method: it ends the
+  composition with nothing sent) and Delete (erasing the probe if it had gone through
+  plain) was green 6 of 6, and in all six the probe had gone through plain first.
+  Killing the process without dropping the cache was red 1 of 6, then 0 of 10; adding
+  the `yes` load, 0 of 6. The first Pinyin case of a whole-file run on a fresh clone,
+  typing at once, was red 3 times within half an hour and green once an hour later, on
+  the same commit; why the cold start was slow in those 3 was not probed. Measured
+  2026-12-16, the tart base image above, Electron 43.9.1.
 - **GitHub's `macos-latest` runner** (measured 2026-10-12, macOS 26.6.2, 1024×768
   display): SIP off; its system TCC.db already grants Accessibility to `/bin/bash`,
   `/usr/bin/osascript` and `/usr/libexec/sshd-keygen-wrapper` and Screen Recording to
@@ -4106,7 +4213,7 @@ field and says so; a remote workspace's pull requests are listed by that machine
 
 - **Node 24 refuses it without `recursive`.** `fs.rmSync(link, { force: true })`, where
   `link` is a symbolic link to a folder, throws `ERR_FS_EISDIR` ("Path is a directory") on
-  Node 24.13.0; on Node 22.12.0 (the version CI runs) it removes the link.
+  Node 24.13.0; on Node 22.12.0 (the version CI ran then) it removes the link.
 - **With `recursive: true` both remove only the link**: the folder it points to and its
   files stay.
 - Measured 2026-10-26 with a scratch script: Node 24.13.0 on macOS 27.0, Node 22.12.0 in the
@@ -4790,11 +4897,167 @@ Koloft dependents: `scripts/local-verify/home.mjs` keeps the merger's batch chec
   e2e Docker ssh lab image, a full-screen Claude Code and agy in the pane; every byte the
   Mac pty sent, in `b-pty.jsonl` of the LAN-control attach probe outside the repo, re-read
   2026-12-10.)
+- **The attach itself sets them, whatever runs in the pane**: a plain `tmux attach` to a
+  pane running only `sleep` writes `?1049h ?1h ESC=` before anything else, then clears
+  the mouse and paste modes the pane has not asked for, and writes `?1l ESC>` and
+  `?1049l` as it ends. (2026-12-11, tmux 3.3a on the e2e Docker ssh lab image, under
+  `script` with `TERM=xterm-256color`.)
 
 Koloft dependents: `TerminalModes` (`src/main/terminalModes.ts`) also keeps `ESC =` /
 `ESC >`, which are not `?N` modes.
 
-## §84 macOS Local Network permission: which app it asks for, and what it remembers
+## §84 Signalling a process group from `sh`: only `kill -TERM -<pgid>` works in dash too
+
+- **dash takes `kill -TERM -<pgid>` and refuses the other spellings**: on Debian, whose `sh`
+  is dash, `kill -TERM -- -<pgid>` fails with `Illegal number: -` and
+  `kill -s TERM -<pgid>` fails with `Illegal option -1`; `kill -TERM -<pgid>` signals the
+  group. macOS `/bin/sh` (bash 3.2 as sh) takes `kill -TERM -<pgid>` the same way.
+  (2026-12-10, the e2e Docker ssh lab image `koloft-e2e-sshd`, user `node`, and macOS
+  27.2; each spelling run once against a `sleep` that led its own group.)
+- **A group can hold only zombies, and `kill -0 -<pgid>` still answers yes**: in a
+  container whose PID 1 never waits (the lab image run with `sleep` as its entrypoint), the
+  program left when its group leader died (`perl` under Claude Code's tool shell) stays
+  `Z <defunct>` in that group, and `kill -0 -<pgid>` succeeds for as long as it does. To
+  ask whether anything in a group still runs, read `ps -A -o pgid= -o stat=` and skip
+  `Z`. (2026-12-10, the same image, CC 2.1.345's tool shell, 2 runs.)
+
+Koloft dependents: the script that stops a Claude Code background command
+(`src/agents/claude/main/stopShell.ts`) runs on the Mac and over SSH.
+
+## §85 The test app leaks WindowServer ports; running it in a macOS VM
+
+- **Each launch of the e2e test app leaves about 3 ports in WindowServer, freed only at
+  logout.** macOS 27.2, Electron 43.9.1: over one evening about 1,900 test-app launches
+  grew WindowServer's port count by about 5,700, while hours with no test launch grew it
+  by 6 to 20. When WindowServer reaches its port limit (305,834 on that Mac) macOS kills
+  it with an `EXC_RESOURCE` port report, and the login session ends. (2026-12-10, a
+  per-minute `top -l 1 -pid <WindowServer> -stats ports` against the list of processes
+  connected to WindowServer; the kill read from launchd's log and the crash report.)
+- **In a tart macOS VM the leak lands in the VM's own WindowServer.** While about 420
+  tests ran in a VM, the host's WindowServer stayed within 27 ports; the VM's grew about
+  2-3.5 per launch, and a VM that shuts down starts from zero. (2026-12-10/11, tart 2.x,
+  guest `ghcr.io/cirruslabs/macos-golden-gate-vanilla` = macOS 27.2 26B123, counted
+  before and after each batch in the guest.)
+- **The guest's video driver leaks one object per Electron GPU process, and at 1,024
+  every GPU-process exit stalls about 14 s.** Each Electron GPU helper opens an
+  `AppleVideoToolboxParavirtualizationUserClient` that is not freed when it exits
+  (`ioclasscount` grew 1 per launch); every launch took about 1.9 s while the count was
+  1,023 or less and 15.3-15.4 s from 1,024 on, the time spent waiting for the GPU helper
+  to exit (kernel log: "stalling for detach from
+  AppleVideoToolboxParavirtualizationDriver"). `--disable-accelerated-video-decode` stops
+  the leak (40 launches, count unchanged); `--disable-accelerated-video-encode` alone does
+  not (40 launches, +40); GPU compositing stays on. A full e2e suite with the decode
+  switch kept the count at 3 from start to end. (2026-12-11, the same guest, Electron
+  43.9.1, a minimal hidden-window app and then the e2e suite.)
+- **At most two macOS VMs run at once on one Mac.** A third `tart run` fails with "The
+  number of VMs exceeds the system limit". (2026-12-11, three VMs started together.)
+- **The guest cannot run Docker** (`kern.hv_support` is 0, so no VM inside it), and a
+  container on the host's Docker could not open a connection to the guest, though the
+  guest could reach the container. (2026-12-11, read with `sysctl` in the guest; three
+  directions each tried once.)
+- **What the guest needs before the e2e suite passes there.** No git until the Command
+  Line Tools are installed (`softwareupdate -i` with the label `softwareupdate -l` lists,
+  about 80 s). A 1024×768 screen is too short for some windows the suite sizes; 1920×1200
+  (`tart set --display`) is enough. A `TMPDIR` shorter than the user's
+  `getconf DARWIN_USER_TEMP_DIR` changes where a terminal line wraps, and one spec then
+  misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
+  `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
+  `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **A shared file the host replaces stays "No such file" in the guest.** Once the guest
+  has looked a path up, a host-side delete-and-write of that name (`npm run build`
+  rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
+  the old file: `ls` of the folder leaves the name out, opening it fails, and the test app
+  starts blank: after one build, 175 of the 187 files under `out/` could not be opened,
+  and every test failed at `waitBooted`. New names show at once. `purge` does not clear
+  it. `kern.namecache_disabled=1` hides it, but setting it back to 0 brings the stale
+  names back, and leaving it at 1 makes a spec file take about 1.9 times as long (2.4 →
+  4.5 minutes). Unmounting and mounting the share again (`umount -f`, then
+  `mount_virtiofs com.apple.virtio-fs.automount`) clears it, but breaks anything reading
+  the share at the time; mounting the same tag a second time fails with "Resource busy".
+  Copying the checkout into the guest's own disk with `/usr/bin/rsync` over SSH avoids it:
+  about 15 s the first time and 3 s when little changed. (2026-12-11, the same guest,
+  tart 2.43.0.)
+- **`rsync -a src/ dst/` gives `dst` the modified time of `src`**, so a copy's folder
+  time says when its worktree last changed on the host, not when the copy was last made
+  or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
+  its copy dated 2020.)
+- **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
+  26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
+  GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
+the launch switches in `test/e2e/helpers/env.ts`.
+
+## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
+
+- **Only node-gyp 13.2.0 and later work with tar 8.** tar 8.0 removed Node streams and
+  callbacks (each command returns a promise). node-gyp 12.4.0 pipes the downloaded headers
+  into the stream `tar.extract()` used to return; node-gyp 13.2.0 is the first release
+  that asks for `tar ^8.0.2` (`npm view`, and reading `lib/install.js` of 12.4.0).
+- **node-gyp 13.2.0 does not load on Node 22.12.0.** `node-gyp install` throws
+  `TypeError: Cannot read properties of undefined (reading 'bind')` from
+  `undici/lib/interceptor/decompress.js` before any download; its undici 8 declares
+  `node >=22.19.0`. On Node 22.22.2 and 24.22.3 the same command downloads and unpacks
+  the Electron 43.9.1 headers, and on 22.22.2 `node-gyp rebuild` builds node-pty 1.1.0.
+- **node-gyp 13 declares `^22.22.2 || ^24.15.0 || >=26.0.0`**, and so do the nopt, abbrev,
+  proc-log and which it brings. Node 23, 24.0–24.14 and 25 were not tried.
+- Measured 2026-12-12 on macOS 27.2 (arm64), each Node version run with
+  `npx -p node@<version>`, node-gyp given a fresh `--devdir`.
+
+Koloft dependents: `engines` in `package.json`, the Node version of
+`.github/workflows/ci.yml` and `.github/workflows/real-window.yml`, and the `tar` and
+`node-gyp` entries of `overrides`.
+
+## §87 zsh runs nothing when an unquoted `*` or `?` sits in a `--name=value` word
+
+- **zsh treats the whole word `--include=*.ts` as a file-name pattern.** No file is named
+  like that, so with its default `nomatch` it prints `zsh:1: no matches found:
+  --include=*.ts`, exits 1 and runs none of the command line. `/bin/zsh -c` and
+  `/bin/zsh -lc` both do this; `/bin/bash -c`, `/bin/bash -lc` and `/bin/sh -c` pass the
+  word on as it is and run the command. The same zsh error comes for `--include=src/*.ts`,
+  `--include=a?b`, and `--include=\*.[ch]` (the `[ch]` class is a pattern of its own;
+  `--include='*.[ch]'` runs).
+- **A `*` or `?` inside a parameter expansion is not a file-name pattern:**
+  `--code=$?`, `--out=${f%.*}.js` and `--name=${PWD##*/}` all ran.
+- **What zsh lets through:** `--include='*.ts'`, `--include="*.ts"`, `--include=\*.ts`,
+  `'--include=*.ts'`, `$'… --x=*.ts …'`, and the line `--include=*.ts` inside a
+  here-document body, `<<EOF`, `<<'EOF'` or `<<\EOF` (all ran, the word arriving as
+  `--include=*.ts`). `--include=\*.{ts,tsx}` brace-expands to `--include=*.ts
+  --include=*.tsx`. A `case` pattern (`case $a in --repo=*)`) and the right side of
+  `[[ $a == --x=* ]]` match text, not file names: both matched and ran.
+- **Which agent's shell meets it on a Mac whose login shell is zsh:** Claude Code's Bash
+  tool (the owner's sessions hit it 9 times on 2026-12-14 and 12-15), Codex's model
+  commands (`/bin/zsh -lc`, the account's login shell, CODEX§12), and Antigravity's
+  `run_command` (`$SHELL -c`, AGY§25). Where that shell is bash instead (Codex: the
+  account's login shell; Antigravity on Linux: bash), the word runs.
+- Measured 2026-12-15 on macOS 27.2 (arm64), zsh 5.9, bash 3.2, each line run through
+  Node's `spawnSync` in a checkout with no file named `--include=…`.
+
+Koloft dependents: `scripts/unquoted-globs.mjs`, run by `scripts/push-checks.mjs` before
+every Claude Code Bash call, and before a Codex or Antigravity shell command that
+`scripts/agent-hook.mjs` passes on to it.
+
+## §88 A page screenshot carries the main display's colour profile
+
+- **Without a forced profile, Electron draws in the main display's colour profile, and
+  `page.screenshot()` returns those drawn colours, even from a hidden window.** After the
+  main display's profile file (`/Library/ColorSync/Profiles/Displays/<display>.icc`) was
+  rewritten, the same build and seeds gave screenshots in which every colour had moved:
+  the CSS background `#161618` came out (22,22,23) before and (22,22,24) after, mid-greys
+  by up to about 12 levels, and the accent `#ec9670` came out (223,156,116) with the new
+  profile. No shape moved: every pixel of the new shot mapped to one single colour of the
+  old one (165,322 of 165,322 on the Accounts page's top).
+- **`--force-color-profile=srgb` on the command line makes the shot the CSS colours
+  exactly**, whatever the display: `#161618`, `#34343a`, `#f3f1ee` and `#ec9670` read
+  back as (22,22,24), (52,52,58), (243,241,238) and (236,150,112).
+- Measured 2026-12-17 on macOS 27.2.1 (arm64), Electron 43.9.1, a 4K external display
+  as the main one, with the `*-screens` e2e specs' shots compared pixel by pixel against
+  their baselines and against each other.
+
+Koloft dependents: `test/e2e/helpers/env.ts` launches every e2e app with the switch, so
+the `*-screens` pixel baselines hold on any display.
+
+## §89 macOS Local Network permission: which app it asks for, and what it remembers
 
 - **While apps run, macOS tells them apart by the main executable's Mach-O `LC_UUID`.**
   Every app built from one Electron release ships the same main executable, so they share

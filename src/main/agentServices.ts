@@ -34,7 +34,11 @@ import type { InstallTab, RunningInstall } from './toolInstall'
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
   accountViews(): AccountView[]
-  allLimitedNotice(a: AccountView, backend: BackendId): string | undefined
+  allLimitedNotice(
+    a: AccountView,
+    backend: BackendId,
+    accounts: readonly AccountView[]
+  ): string | undefined
   findAccount(name: string, kind: AccountKind): AccountMeta | undefined
   foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void
   listAccounts(): AccountMeta[]
@@ -90,6 +94,7 @@ export interface KoloftForAgents {
 
 export interface KoloftWorkspaces {
   pinnedPaths(): string[]
+  listedPaths(): string[]
   remoteTargets(): { host: string; paths: string[] }[]
   kept: KeptInLayout
   rereadRows(): void
@@ -104,7 +109,6 @@ export interface KoloftStoredSessions {
   pty: PtyManager
   runtime: SessionRuntime
   projectInfo(p: string): ProjectInfo
-  projectRules(workspace: string): Promise<string | undefined>
   workspaceInstructions(workspace: string): Promise<string[]>
   remoteDirExists(dir: string): Promise<boolean>
   remoteTreeIo(cwd: string): TreeIo
@@ -120,7 +124,7 @@ export interface KoloftStoredSessions {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
+  koloftPrompt(backend: BackendId, quietTurnEnds?: boolean): string
   hookRegDir: string
 }
 
@@ -156,7 +160,6 @@ export interface ToolShimAsk {
   userZdotdir: string | undefined
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
-  rules: string | undefined
 }
 
 export interface ToolShim {
@@ -195,13 +198,6 @@ export interface KoloftSessions {
     configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     ghWrapper: string
   }
-  projectPrompt(agent: BackendId, rules: string, quietTurnEnds?: boolean): string
-  projectPromptFile(
-    agent: BackendId,
-    folder: string,
-    rules: string,
-    quietTurnEnds?: boolean
-  ): string | undefined
   pastedPicturesDir(): string
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined

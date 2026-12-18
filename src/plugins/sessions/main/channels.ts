@@ -16,7 +16,7 @@ import type {
   SessionSearchHits,
   WorktreeInfo
 } from '@shared/types'
-import { CHANNELS, type InstructionsSaveResult } from '../shared/ipc'
+import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
 import type { InstructionAsks } from './instructionAsks'
 import type { WorktreeRecordsOfEveryAgent } from '@core/agent/worktreeRecords'
@@ -40,14 +40,17 @@ export interface ChannelDeps {
   archive(id: string): boolean
   setResident(id: string, on: boolean): void
   killTab(tabId: string): Promise<boolean>
-  endOnTheMachine(sessionKey: string): Promise<boolean>
+  endOnTheMachine(sessionKey: string): Promise<ForceCloseResult>
   closingLoses(sessionId: string, tabId: string): Promise<string[]>
   closeFully(sessionId: string, tabId: string): Promise<void>
   leftovers(): Record<string, LeftoverProcess[]>
   stopLeftover(sessionId: string, pid: number): Promise<boolean>
+  stopBackground(tabId: string, itemId: string): Promise<string | null>
   ports(tabId: string): Promise<ListeningPort[] | null>
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
+  clearAttention(tabId: string): void
+  afterResumeFirstPrompt(tabId: string, prompt: string): void
   lookedAt(tabId: string | null): void
   pagesWaiting(tabIds: string[]): void
   readDefaults(
@@ -61,6 +64,7 @@ export interface ChannelDeps {
 }
 
 const NO_SESSION_NAMED = 'Koloft was not told which session to close.'
+const NO_COMMAND_NAMED = 'Koloft was not told which command to stop.'
 
 export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   const { backends } = deps
@@ -85,10 +89,12 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (typeof id !== 'string' || !id || typeof on !== 'boolean') return
     deps.setResident(id, on)
   })
-  ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<{ ok: boolean }> => {
-    if (typeof id !== 'string' || !id) return { ok: false }
+  ipc.handle(CHANNELS.forceClose, async (id: unknown): Promise<ForceCloseResult> => {
+    if (typeof id !== 'string' || !id) return { ok: false, ownerToldWhy: false }
     const tabId = backends.aliveTabFor(id)
-    return { ok: await (tabId ? deps.killTab(tabId) : deps.endOnTheMachine(id)) }
+    if (!tabId) return deps.endOnTheMachine(id)
+    const ok = await deps.killTab(tabId)
+    return { ok, ownerToldWhy: !ok }
   })
   const ids = (id: unknown, tabId: unknown): [string, string] | null =>
     typeof id === 'string' && id && typeof tabId === 'string' && tabId ? [id, tabId] : null
@@ -122,17 +128,27 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
       ? deps.stopLeftover(sessionId, pid)
       : false
   )
+  ipc.handle(CHANNELS.stopBackground, (tabId: unknown, itemId: unknown) => {
+    const both = ids(tabId, itemId)
+    return both ? deps.stopBackground(...both) : NO_COMMAND_NAMED
+  })
   ipc.handle(CHANNELS.resumePlan, (id: unknown): Promise<ResumePlan> => {
     if (typeof id !== 'string' || !id) {
       return Promise.resolve({ action: 'unavailable', reason: 'not-found' })
     }
     return backends.resumePlan(id)
   })
-  ipc.handle(CHANNELS.resume, (req: SessionResumeRequest) => {
+  ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
-    return backends.resume(req)
+    const res = await backends.resume(req)
+    if (res.ok && typeof req.firstPrompt === 'string' && req.firstPrompt)
+      deps.afterResumeFirstPrompt(res.id, req.firstPrompt)
+    return res
   })
   ipc.handle(CHANNELS.attentionList, () => deps.attention())
+  ipc.on(CHANNELS.clearAttention, (tabId: unknown) => {
+    if (typeof tabId === 'string' && tabId) deps.clearAttention(tabId)
+  })
   ipc.on(CHANNELS.activeTab, (id: string | null) => {
     deps.lookedAt(typeof id === 'string' && id ? id : null)
   })

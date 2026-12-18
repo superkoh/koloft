@@ -18,7 +18,7 @@ export function waitsOnOtherWork(
   owedOrMessaged: (sessionId: string) => boolean
 ): boolean {
   // CODEX§4 AGY§13
-  if (me.background?.some((b) => b.kind === 'monitor')) return true
+  if (me.background?.some((b) => b.kind === 'monitor' || b.kind === 'waiter')) return true
   if (owedOrMessaged(me.sessionId)) return true
   return helpers.some(
     (h) =>

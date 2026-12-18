@@ -27,7 +27,9 @@ import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import {
   IconAddProject,
+  IconAskWhatIsNext,
   IconChevronRight,
+  IconClose,
   IconKeepAwake,
   IconNotifications,
   IconOpenedPage,
@@ -48,12 +50,14 @@ import type {
   WorkspaceRows
 } from '@shared/types'
 import { SIDEBAR_MIN, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
+import { openerLabel } from '@shared/pickAgain'
 import {
   useStore,
   openInterceptedFile,
   workbenchOwnerLive,
   consumeRestartExit,
   keptTabsToClose,
+  launchAndAddTab,
   launchToStartAgain,
   conversationTabFor,
   tabForSession,
@@ -62,6 +66,7 @@ import {
   panelTabId,
   panelIsOpen,
   noteWakingOutput,
+  notePromptBeforeBind,
   tabAsItsAgent,
   tabEverBound,
   welcomeWorkbenchKey,
@@ -105,6 +110,7 @@ import {
 import { browserOpenTargetSession, overlayPresentation } from './browserOpenTarget'
 
 const FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE = { width: 1000, height: 700 }
+const WORKBENCH_RAIL_PX = 40
 const LAST_SCREEN_LINES_LOGGED = 20
 import {
   rearmResume,
@@ -142,13 +148,20 @@ import { pickerRows, pullable, skipPicker, type PickerMode } from './workspacePi
 import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
+import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { WorkbenchPane } from './components/WorkbenchPane'
 import { WorkbenchPreview } from './components/WorkbenchPreview'
 import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
-import { tabLabel, type WorkbenchTab, type WorkbenchTabSet } from './components/workbenchTabs'
+import {
+  categoryShown,
+  shownTabCloses,
+  tabLabel,
+  type WorkbenchTab,
+  type WorkbenchTabSet
+} from './components/workbenchTabs'
 import { SettingsModal } from './components/settings/SettingsModal'
 import {
   loginClearDelay,
@@ -181,8 +194,6 @@ import { GLOBAL_SCOPE } from '@shared/scope'
 const RECENT_MAX = 3
 const CENTER_TERMINAL_MAX_COLS = 140
 
-const LAUNCH_REFUSED_NOTICE = 'Could not start the session — invalid launch arguments'
-
 const NO_WORKSPACE_NOTICE = 'No workspace yet — add one first (⇧⌘O)'
 const NO_GIT_NOTICE = 'no git repository among your workspaces — no worktrees here'
 
@@ -192,6 +203,10 @@ function caretInShell(): boolean {
 
 function focusedWorkbench(): HTMLElement | null {
   return (document.activeElement?.closest('.wb-panel[data-surface]') as HTMLElement | null) ?? null
+}
+
+function changesOnScreen(): boolean {
+  return !!document.querySelector('.wb-panel[data-surface][data-category="changes"]')
 }
 
 const NOTES_ISLAND = '.isl-notes'
@@ -295,6 +310,8 @@ export default function App(): JSX.Element {
   const workspaceRows = useStore((s) => s.workspaceRows)
   const toast = useStore((s) => s.toast)
   const toastReveal = useStore((s) => s.toastReveal)
+  const notice = useStore((s) => s.notice)
+  const defaultsOf = useStore((s) => s.sessionDefaultsOf)
   const overlay = useStore((s) => s.overlay)
   const showOverlay = useStore((s) => s.showOverlay)
   const closeOverlay = useStore((s) => s.closeOverlay)
@@ -309,6 +326,7 @@ export default function App(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const keepAwake = useStore((s) => s.settings.keepAwake)
+  const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
   const centrePage = useStore((s) => s.centrePage)
@@ -338,7 +356,7 @@ export default function App(): JSX.Element {
   } | null>(null)
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
-  const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
+  const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -413,20 +431,9 @@ export default function App(): JSX.Element {
   )
 
   const startSession = useCallback(
-    async (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> => {
-      const launch = { kind: backend, ...opts }
-      const res = await window.api.terminal.create(launch)
-      if (!res.ok) throw new Error(LAUNCH_REFUSED_NOTICE)
-      addTab({
-        id: res.id,
-        kind: backend,
-        title: BACKEND_LABEL[backend],
-        cwd: res.cwd,
-        alive: true,
-        launch: launchToStartAgain(launch, res.cwd)
-      })
-    },
-    [addTab]
+    (opts: SessionLaunchOptions, backend: SessionBackend): Promise<void> =>
+      launchAndAddTab({ kind: backend, ...opts }),
+    []
   )
 
   const requestNew = useCallback(
@@ -574,6 +581,13 @@ export default function App(): JSX.Element {
         dispatchPanel(e.key === 'ArrowRight' ? 'cycle-next' : 'cycle-prev')
         return
       }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.metaKey && e.altKey && !e.shiftKey) {
+        if (!changesOnScreen() || aDialogIsOpen()) return
+        e.preventDefault()
+        e.stopPropagation()
+        dispatchPanel(e.key === 'ArrowDown' ? 'next-change' : 'prev-change')
+        return
+      }
       if (e.key === 'Escape') {
         if (!focusedWorkbench() || caretInShell()) return
         e.preventDefault()
@@ -582,7 +596,7 @@ export default function App(): JSX.Element {
       }
       if (e.key !== 't' && e.key !== 'T') return
       if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      if (!focusedWorkbench()) return
+      if (!focusedWorkbench() || aDialogIsOpen()) return
       e.preventDefault()
       dispatchPanel('browser-new-tab')
     }
@@ -608,9 +622,12 @@ export default function App(): JSX.Element {
         else toggleFull()
       } else if (target.to === 'browser') {
         if (target.cmd === 'browser-new-tab' || target.cmd === 'browser-close-tab') {
+          if (aDialogIsOpen()) return
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
+          if (target.cmd === 'browser-new-tab' && categoryShown(st.workbench[tabId]) === 'changes')
+            return
           if (!panelIsOpen(st, tabId)) {
             if (target.cmd === 'browser-close-tab') return
             st.setWorkbenchOpen(tabId, true)
@@ -623,7 +640,18 @@ export default function App(): JSX.Element {
 
   // PLATFORM§7
   useEffect(() => {
-    return window.api.shortcuts.onWorkbenchShortcut(dispatchPanel)
+    return window.api.shortcuts.onWorkbenchShortcut((cmd) => {
+      if (cmd === 'cycle-next' || cmd === 'cycle-prev') {
+        dispatchPanel(cmd)
+        return
+      }
+      if (aDialogIsOpen()) return
+      const tabId = cmd === 'show-terminal' ? terminalActionTab() : panelActionTab()
+      if (!tabId) return
+      const st = useStore.getState()
+      if (!panelIsOpen(st, tabId)) st.setWorkbenchOpen(tabId, true)
+      dispatchPanel(cmd)
+    })
   }, [dispatchPanel])
 
   useEffect(() => {
@@ -977,6 +1005,7 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => window.api.toast.onShow((text) => useStore.getState().showToast(text)), [])
+  useEffect(() => window.api.toast.onNotice((notice) => useStore.getState().showNotice(notice)), [])
 
   useEffect(() => {
     return window.api.tabs.onKilledByMain((tabId) => {
@@ -988,6 +1017,8 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => window.api.tabs.onSlept((tabId) => useStore.getState().setTabAsleep(tabId)), [])
+
+  useEffect(() => window.api.tabs.onPromptBeforeBind(notePromptBeforeBind), [])
 
   useEffect(() => {
     const tab = useStore.getState().tabs.find((t) => t.id === activeTabId)
@@ -1042,7 +1073,7 @@ export default function App(): JSX.Element {
       if (unexpectedExitWanted(tab, e, runStarted)) {
         const notice = unexpectedExitNotice(e, tab.kind, tabEverBound(tab.id))
         useStore.getState().showToast(notice)
-        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e))) {
+        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e), e.unexpected)) {
           void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then((lines) => {
             window.api.terminal.logUnexpectedExit({ id: e.id, lines })
             writeOnScreen(e.id, `\x1b[0m\r\n[Koloft] ${notice}\r\n`)
@@ -1075,11 +1106,13 @@ export default function App(): JSX.Element {
       try {
         const inv = await window.api.tabs.list()
         const tabs = inv.tabs.filter((t) => !preAdoptExits.has(t.id))
-        if (!tabs.length) return
         for (const t of tabs) {
           if (t.resumeSessionId && !t.sessionId) rearmResume(t.resumeSessionId)
         }
-        useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
+        if (tabs.length) useStore.getState().adoptTabs(tabs, inv.activeTabBeforeReload)
+        for (const shell of inv.shells)
+          if (!preAdoptExits.has(shell.id)) useStore.getState().adoptTerminalTab(shell)
+        if (!tabs.length) return
         const live = await window.api.sessions.list()
         useStore.getState().setSessions(live)
         for (const s of live) {
@@ -1339,10 +1372,16 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
+  const panelSet = panelTab ? workbench[panelTab] : undefined
+  const shownCategory = categoryShown(panelSet)
+  const newTabReady =
+    shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
+  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
+  const closeTabReady = panelReady && panelOpen && shownTabCloses(panelSet)
 
   useEffect(() => {
-    window.api.workbench.setAvailable(panelReady, terminalReady)
-  }, [panelReady, terminalReady])
+    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady, closeTabReady)
+  }, [panelReady, terminalReady, newTabReady, closeTabReady])
 
   useEffect(() => {
     return subscribeMenuFlags(({ editing, anyDirty }) => {
@@ -1369,7 +1408,6 @@ export default function App(): JSX.Element {
     welcomeRoot
   )
 
-  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
   const panelShown = panelOpen || panelFull
   // ADR-0011
@@ -1622,7 +1660,8 @@ export default function App(): JSX.Element {
             launchable={launchable}
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
-            onSessionDefaults={setDefaultsWs}
+            onSessionDefaults={(wsPath) => useStore.getState().setSessionDefaultsOf({ wsPath })}
+            onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
             <button
@@ -1663,6 +1702,23 @@ export default function App(): JSX.Element {
         </div>
         <div className="side-me">
           <TopbarUsage />
+          <button
+            className={'tb-ico' + (asksWhatIsNext ? ' on' : '')}
+            onClick={() => {
+              const on = !asksWhatIsNext
+              setSettings({ ...useStore.getState().settings, sessionsAskWhatIsNext: on })
+              void window.api.settings.set({ sessionsAskWhatIsNext: on })
+            }}
+            title={
+              asksWhatIsNext
+                ? 'Sessions ask you what’s next after each turn — click to stop (open sessions stop fully once restarted)'
+                : 'Have sessions ask you what’s next after each turn'
+            }
+            aria-label="Sessions ask what’s next"
+            aria-pressed={asksWhatIsNext}
+          >
+            <IconAskWhatIsNext size={20} />
+          </button>
           <button
             className={'tb-ico' + (keepAwake ? ' on' : '')}
             onClick={() => {
@@ -1891,7 +1947,7 @@ export default function App(): JSX.Element {
                     ? { width: liveWidth.current ?? panelWidth }
                     : staged
                       ? {
-                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width,
+                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width + WORKBENCH_RAIL_PX,
                           height: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.height
                         }
                       : { width: 0 })
@@ -2031,11 +2087,19 @@ export default function App(): JSX.Element {
               onClose={() => setRemoteDialog(false)}
             />
           )}
-          {defaultsWs && (
+          {defaultsOf && (
             <SessionDefaultsDialog
-              key={defaultsWs}
-              wsPath={defaultsWs}
-              onClose={() => setDefaultsWs(null)}
+              key={`${defaultsOf.wsPath}\n${defaultsOf.backend ?? ''}`}
+              wsPath={defaultsOf.wsPath}
+              backend={defaultsOf.backend}
+              onClose={() => useStore.getState().setSessionDefaultsOf(null)}
+            />
+          )}
+          {connectorsWs && (
+            <WorkspaceConnectorsDialog
+              key={connectorsWs}
+              wsPath={connectorsWs}
+              onClose={() => setConnectorsWs(null)}
             />
           )}
           <ResumeDialog />
@@ -2052,7 +2116,7 @@ export default function App(): JSX.Element {
             />
           )}
           <UnsavedDialog />
-          {toast && (
+          {toast ? (
             <div
               className={'toast' + (toastReveal ? ' link' : '')}
               onClick={() => {
@@ -2063,6 +2127,28 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          ) : (
+            notice && (
+              <div className="toast notice" role="alert">
+                <span className="toast-msg" title={notice.text}>
+                  {notice.text}
+                </span>
+                <button
+                  className="mini"
+                  onClick={() => useStore.getState().openModelSetting(notice.opens)}
+                >
+                  {openerLabel(notice.opens)}
+                </button>
+                <span
+                  className="modal-close"
+                  role="button"
+                  aria-label="Close"
+                  onClick={() => useStore.getState().dismissNotice()}
+                >
+                  <IconClose size={14} />
+                </span>
+              </div>
+            )
           )}
           {windowDialog && (
             <BrowserModal

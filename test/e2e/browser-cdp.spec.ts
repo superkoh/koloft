@@ -29,10 +29,11 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  pinnedTab,
+  changesButton,
   tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
+import { showCategory } from './helpers/workbench'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 import { CH } from '../../src/shared/ipcChannels'
 
@@ -149,8 +150,12 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
       await expect(globeIcon(page)).not.toHaveClass(/\bon\b/)
 
       await openBrowser(page)
+      await expect(changesButton(page)).toHaveClass(/\bon\b/)
+      await expect(page.locator(`${BROWSER.railWeb} .wb-rb-dot`)).toHaveCount(1, {
+        timeout: 30_000
+      })
+      await showCategory(page, 'web')
       await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
-      await expect(pinnedTab(page)).toHaveClass(/\bon\b/)
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(2, { timeout: 30_000 })
       await expect(page.locator(BROWSER.drivenBadge)).toBeVisible()
 
@@ -216,7 +221,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
   })
 
   // PLATFORM§16 PLATFORM§10
-  test('input through the relay lands in the driven page and never takes the user’s keys: no focus move is heard in the window, not even the terminal handing its input method back to itself through a hidden field, and a program that asked for focus reports gets none', async ({
+  test('input through the relay lands in the driven page, and in a cross-origin iframe of it, and never takes the user’s keys: no focus move is heard in the window, not even the terminal handing its input method back to itself through a hidden field, and a program that asked for focus reports gets none', async ({
     app,
     page,
     env
@@ -284,6 +289,20 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.fill('#name', 'Again')
         await p.click('button')
         expect(await p.textContent('#out')).toBe('got Again')
+
+        server.page(
+          '/framed-field',
+          `<body><input id="in"><button id="b" onclick="this.textContent = 'hit'">b</button></body>`
+        )
+        const framed = server.localhostUrl('/framed-field')
+        await p.goto(server.page('/framing', `<iframe src="${framed}"></iframe>`))
+        await expect.poll(() => p.frames().some((f) => f.url() === framed)).toBe(true)
+        const frame = p.frames().find((f) => f.url() === framed)!
+        await frame.click('#b')
+        await frame.fill('#in', 'framed!')
+        await frame.press('#in', 'Backspace')
+        expect(await frame.textContent('#b')).toBe('hit')
+        expect(await frame.inputValue('#in')).toBe('framed')
 
         await expect.poll(handBacks).toBeGreaterThan(0)
         expect(await page.evaluate(() => document.activeElement?.className ?? '')).toContain(
@@ -379,6 +398,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           })
 
         const modal = page.locator(BROWSER.modal)
+        await showCategory(page, 'web')
         await openTabs(page).filter({ hasText: /Ask/ }).click()
         await expect(modal).toBeVisible({ timeout: 30_000 })
         await expect(modal).toContainText('proceed?')
@@ -411,6 +431,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         const asks = await context.newPage()
         await asks.goto(server.page('/asks', '<title>Asks</title><body>asks</body>'))
         await openBrowser(page)
+        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
         await tabByTitle(page, /Asks/).click()
 
@@ -452,6 +473,7 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.goto(first)
 
         await openBrowser(page)
+        await showCategory(page, 'web')
         await tabByTitle(page, 'Watched').click()
         await expect(activeTab(page)).toContainText('Watched', { timeout: 30_000 })
         await expect.poll(() => addressValue(page), { timeout: 30_000 }).toContain('/watched')

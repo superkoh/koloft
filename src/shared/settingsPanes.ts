@@ -2,6 +2,7 @@ export type AppPaneId =
   | 'welcome'
   | 'sessions'
   | 'accounts'
+  | 'connectors'
   | 'usage'
   | 'appearance'
   | 'shortcuts'
@@ -25,6 +26,11 @@ export const PANES_BEFORE_PLUGIN_PAGES: readonly (SettingsPane & { id: AppPaneId
   { id: 'welcome', label: 'Welcome', words: ['欢迎', '入门', 'getting started'] },
   { id: 'sessions', label: 'Sessions', words: ['会话设置'] },
   { id: 'accounts', label: 'Accounts', words: ['账号', '账户', 'token'] },
+  {
+    id: 'connectors',
+    label: 'Connectors',
+    words: ['连接器', 'connector', 'git', 'github', 'gmail', 'slack']
+  },
   { id: 'usage', label: 'Usage', words: ['用量', '花费', '费用', 'cost', 'spend'] },
   {
     id: 'appearance',

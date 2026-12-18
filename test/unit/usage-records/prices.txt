@@ -166,6 +166,14 @@ claude-haiku-4-5-high  null
 claude-haiku-4-5-preview-high  null
 claude-haiku-4-5-mini  null
 claude-haiku-4-5x  null
+gpt-6.3-astra  {"inPerM":8,"outPerM":40,"cacheWritePerM":0,"cacheWrite1hPerM":0,"cacheReadPerM":0.4,"windowTokens":272000,"longContext":{"aboveInputTokens":272000,"inPerM":16,"cacheReadPerM":0.8,"outPerM":60}}
+gpt-6.3-astra-20250514  null
+gpt-6.3-astra-2025051  null
+gpt-6.3-astra-preview  null
+gpt-6.3-astra-high  null
+gpt-6.3-astra-preview-high  null
+gpt-6.3-astra-mini  null
+gpt-6.3-astrax  null
 gpt-6.2-sol  {"inPerM":2,"outPerM":10,"cacheWritePerM":0,"cacheWrite1hPerM":0,"cacheReadPerM":0.1,"windowTokens":272000,"longContext":{"aboveInputTokens":272000,"inPerM":4,"cacheReadPerM":0.2,"outPerM":15}}
 gpt-6.2-sol-20250514  null
 gpt-6.2-sol-2025051  null

@@ -1,10 +1,17 @@
 import fs from 'fs'
 import path from 'path'
 import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/accountUsage'
-import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
+import type {
+  AccountView,
+  WindowLimits,
+  LimitWindow,
+  ModelOnAccounts,
+  SignInCommand
+} from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
-import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import { CODEX_NOT_INSTALLED } from '../shared/codexMinimum'
+import { HomeAccountPicker, accountsWithItsModel } from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
 import {
@@ -191,7 +198,8 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   // CODEX§15
   function pickCodexHome(
-    resumeSessionId?: string
+    resumeSessionId?: string,
+    onAccounts?: ModelOnAccounts
   ): { account: string; home: string; banner: string; notice?: string } | undefined {
     const codexSessions = deps.codexSessions()
     const sessionAccounts = deps.sessionAccounts()
@@ -199,7 +207,9 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     const picked = codexPicker.pick(
       views,
       sessionAccounts?.of('codex', resumeSessionId),
-      codexSessions?.launchedSessions()
+      codexSessions?.launchedSessions(),
+      undefined,
+      accountsWithItsModel(onAccounts)
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>
@@ -214,7 +224,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       account: picked.name,
       home,
       banner: launchLine(picked, Date.now()),
-      notice: allLimitedNotice(picked, 'codex')
+      notice: allLimitedNotice(picked, 'codex', views)
     }
   }
 
@@ -238,7 +248,13 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       )
     } catch {
       codexReadTriedAt.set(name, Date.now())
-      usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
+      const availability = await codexSessions.availability().catch(() => undefined)
+      const missing =
+        availability?.available === false && availability.reason === CODEX_NOT_INSTALLED
+      usageViews.set(key, {
+        ...usageViews.get(key),
+        probeError: missing ? 'program-missing' : 'network'
+      })
     }
     pushHomeAccount(name, 'codex-home')
   }
@@ -286,11 +302,8 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   }
 
   // CODEX§14
-  async function listedModels(): Promise<ListedModel[] | undefined> {
-    const picked = codexPicker.peek(accountViews())
-    return deps
-      .codexSessions()
-      ?.listedModels(picked && codexHomeOf(app.getPath('userData'), picked.name))
+  async function listedModelsOf(account: string): Promise<ListedModel[] | undefined> {
+    return deps.codexSessions()?.listedModels(codexHomeOf(app.getPath('userData'), account))
   }
 
   // CODEX§15
@@ -308,7 +321,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
 
   return {
     pickCodexHome,
-    listedModels,
+    listedModelsOf,
     probeCodexAccounts,
     accounts: {
       act: async (_kind, name, action) =>
@@ -322,8 +335,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
       forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name),
-      standInForTheStrongestModel: () => null
+      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }
 }

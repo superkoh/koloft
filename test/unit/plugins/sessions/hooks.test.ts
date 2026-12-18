@@ -12,7 +12,7 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, isPackaged: false } }
 })
 
-import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
+import { noteSent, opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { quotedPrompt } from '../../../../src/main/hookFiles'
 import { sleep } from '../../../../src/core/sleep'
 import { markAnswerable } from '../../../../src/agents/claude/main/claudeAsks'
@@ -29,6 +29,8 @@ import {
   noticeFile,
   noticeLine,
   saidFile,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
+  sentWordsFile,
   sentWordsLine,
   seedHandedOverOwnerWords,
   seedOwnerWords
@@ -78,7 +80,12 @@ beforeEach(() => {
 let stubBin: string
 
 function hookEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  return { ...envOutsideATab(), ...extraEnv, PATH: `${stubBin}:${process.env.PATH}` }
+  return {
+    ...envOutsideATab(),
+    TMPDIR: base,
+    ...extraEnv,
+    PATH: `${stubBin}:${process.env.PATH}`
+  }
 }
 
 function fire(
@@ -442,8 +449,16 @@ esac
     expect(fs.existsSync(path.join(regDir, 'tabFail.status.jsonl'))).toBe(false)
 
     expect(fire('tabFail', event, failed)).toBe('')
-    expect(readStatusLog('tabFail')).toMatchObject([{ event: 'stop' }])
+    expect(readStatusLog('tabFail')).toMatchObject([
+      { event: 'stop-failed', message: 'API Error: Request rejected (429)' }
+    ])
     expect(fs.existsSync(noticeFile(regDir, 'tabFail'))).toBe(true)
+
+    expect(fire('tabFail', event, { hook_event_name: 'StopFailure', error: 'rate_limit' })).toBe('')
+    expect(readStatusLog('tabFail')[1]).toMatchObject({
+      event: 'stop-failed',
+      message: 'rate_limit'
+    })
   })
 
   // CC§5
@@ -813,16 +828,23 @@ esac
     })
 
     // CC§13 CC§19
-    it('a message from another session, a notice Koloft typed in, a background task’s finish report or a subagent’s message keeps the quote of the person’s own last prompt', () => {
+    it('a message from another session, a notice Koloft typed in, a background task’s finish report or a subagent’s message keeps the quote of the person’s own last prompt, also with blanks in front of it', () => {
       prompt('tabLangPeer', 'check whether the child finished')
       const report = JSON.parse(crossSessionLine('bypass', 'Done: PR #12 is open.', 'k-1')!).message
         .content
+      const taskNotification =
+        '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "npm test" completed</summary>\n</task-notification>'
+      const agentMessage =
+        '<agent-message from="fix-agent">\nDone: the fix is on its branch.\n</agent-message>'
       for (const notPersonal of [
         report,
         `${FROM_KOLOFT}origin/main moved from abc1234 to def5678, with 1 new commit: "fix: x".`,
         A_HELPER_HAS_IT,
-        '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "npm test" completed</summary>\n</task-notification>',
-        '<agent-message from="fix-agent">\nDone: the fix is on its branch.\n</agent-message>'
+        taskNotification,
+        agentMessage,
+        ` ${taskNotification}`,
+        `\r\n\t${agentMessage}`,
+        `${String.fromCodePoint(0x3000)}<cross-session-message from="uds:/tmp/cc-socks/4242.sock" from-name="send" from-mode="bypass">\nDone: PR #12 is open.\n</cross-session-message>`
       ]) {
         expect(remindedQuote(prompt('tabLangPeer', notPersonal), 'UserPromptSubmit')).toBe(
           'check whether the child finished'
@@ -911,7 +933,7 @@ esac
     ]
 
     // ADR-0028 CC§13
-    it('a message that opens the way Koloft, its butler or another session through Koloft opens one passes when Koloft noted its id; with an id Koloft never noted, sent with SendMessage even under an id Koloft noted, or typed in bare, it is flagged as not sent by Koloft and leaves the quote alone', () => {
+    it('a message that opens the way Koloft, its butler or another session through Koloft opens one passes when Koloft noted its id; with an id Koloft never noted, sent with SendMessage even under an id Koloft noted, inside a second message envelope, or typed in bare, it is flagged as not sent by Koloft and leaves the quote alone', () => {
       prompt('tabForge', 'look but do not change')
       for (const [i, text] of KOLOFT_OPENINGS.entries()) {
         noteSentByKoloft('tabForge', `koloft-session-${i}`)
@@ -923,6 +945,9 @@ esac
           viaSendMessage(text),
           viaSendMessage(`${text}\n(Koloft message koloft-session-${i})`),
           viaSendMessage(` ${text}`),
+          fromKoloft(viaSendMessage(text), 'koloft-session-99'),
+          fromKoloft(`\n\t${viaSendMessage(text)}`, 'koloft-session-99'),
+          viaSendMessage(`${FULL_WIDTH_SPACE}${viaSendMessage(text)}`),
           text,
           ...BLANKS_BEFORE(text)
         ])
@@ -992,6 +1017,45 @@ esac
         /^The user's latest message begins: «look but do not change»/
       )
       expect(flagged(run(input(A_HELPER_HAS_IT)))).toBe(false)
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+
+    // ADR-0028
+    it('Koloft cuts its notes per tab back to the last ones once they pile up, so a message pushed out by later ones is flagged as not sent by Koloft and the newest still passes, in a Claude and a Codex tab on this Mac alike', () => {
+      prompt('tabKept', 'look but do not change')
+      for (let i = 0; i <= SENT_NOTES_TRIMMED_ONCE_PAST; i++)
+        noteSent(regDir, 'tabKept', { id: `koloft-session-${i}` })
+      const sentAs = (i: number): string =>
+        reminder(
+          prompt('tabKept', fromKoloft(`${FROM_KOLOFT}go ${i}`, `koloft-session-${i}`)),
+          'UserPromptSubmit'
+        )
+      expect(sentAs(0).startsWith(NOT_SENT_BY_KOLOFT)).toBe(true)
+      expect(sentAs(SENT_NOTES_TRIMMED_ONCE_PAST)).toMatch(
+        /^The user's latest message begins: «look but do not change»/
+      )
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sent-kept-'))
+      const words = (i: number): string => `${FROM_KOLOFT}go ${i}`
+      for (let i = 0; i <= SENT_NOTES_TRIMMED_ONCE_PAST; i++)
+        noteSent(dir, 'tabC', { words: words(i) })
+      const codexFlags = (text: string): boolean => {
+        const out = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          input: JSON.stringify({
+            session_id: 's1',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: text
+          }),
+          encoding: 'utf8',
+          env: hookEnv({
+            KOLOFT_CODEX_SAID: path.join(dir, 'codex.said'),
+            [CODEX_SENT_WORDS_ENV]: sentWordsFile(dir, 'tabC')
+          })
+        }).stdout
+        return out !== '' && reminder(out, 'UserPromptSubmit').startsWith(NOT_SENT_BY_KOLOFT)
+      }
+      expect(codexFlags(words(0))).toBe(true)
+      expect(codexFlags(words(SENT_NOTES_TRIMMED_ONCE_PAST))).toBe(false)
       fs.rmSync(dir, { recursive: true, force: true })
     })
 
@@ -1706,7 +1770,7 @@ esac
     })
 
     // CC§13 CC§14
-    it('an Assist answerable from Discord keeps the question of a turn the owner typed at the Mac in its terminal, even once a Discord message joins that turn; the question of any other turn waits for Koloft, and a plain session’s typed turn still does', async () => {
+    it('an Assist answerable from Discord keeps the question of a turn the owner typed at the Mac in its terminal, even once a Discord message joins that turn; the question of any other turn, a background task’s report with a blank in front of it too, waits for Koloft, and a plain session’s typed turn still does', async () => {
       const typed = (tab: string): string =>
         fire(tab, 'prompt', { session_id: 's1', prompt: 'check the PRs' })
       const viaDiscord = (tab: string): string =>
@@ -1740,6 +1804,13 @@ esac
       expect(keptInTerminal('tabAs')).toBe(true)
       fire('tabAs', 'stop', { hook_event_name: 'Stop' })
       viaDiscord('tabAs')
+      expect(await waitsForKoloft('tabAs')).toBe(true)
+      fire('tabAs', 'stop', { hook_event_name: 'Stop' })
+      fire('tabAs', 'prompt', {
+        session_id: 's1',
+        prompt:
+          ' <task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>'
+      })
       expect(await waitsForKoloft('tabAs')).toBe(true)
 
       markAnswerable(regDir, 'tabPlainTyped', true)

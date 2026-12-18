@@ -1,13 +1,16 @@
 import path from 'path'
 import type { StartAgent } from '../../../main/agentServices'
 import { watchHistoryOf } from '../../../main/historyWatch'
+import { relistWhenSessionNamesChange } from '@agents/kit/main/sessionNamesOnTheMachine'
+import { modelOnTheAccount } from '@agents/kit/main/homeAccountPicker'
 import { codexMachineInstance, codexMachinePackage } from './codexMachine'
+import { codexThreadNamesHeartbeat } from './codexMirror'
 import { codexConfigFile } from './codexTrust'
 import { codexHomeAccounts, codexHomeOf, codexHomes, prepareCodexHome } from './codexAccounts'
 import { codexCatalog } from './codexCatalog'
 import { codexTools } from './codexShim'
 import { codexSearch, codexUsage } from './codexUsage'
-import { CodexSessions } from './codexSessions'
+import { CODEX_HISTORY_STORE, CodexSessions } from './codexSessions'
 import { writeCodexReplyLanguageScript } from './codexHooks'
 import { codexBackend } from './backend'
 
@@ -28,18 +31,23 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: 'codex',
-      oneShotTarget: async () => {
-        const picked = pickCodexHome()
+      oneShotTarget: async (model, onAccounts) => {
+        const picked = pickCodexHome(undefined, onAccounts)
         if (!picked || !sessions || !(await sessions.availability()).available) return null
         const binary = sessions.cliBinary
         if (!binary) return null
         const env = { ...sessions.defaultEnv, CODEX_HOME: picked.home }
-        return { binary, env, done: leavesNothingToCleanUp }
+        return {
+          binary,
+          env,
+          model: modelOnTheAccount(model, onAccounts, picked.account),
+          done: leavesNothingToCleanUp
+        }
       },
-      catalog: codexCatalog(sharedConfig, accounts.listedModels),
+      catalog: codexCatalog(sharedConfig, accounts.listedModelsOf),
       tools: codexTools,
       machinePackage: codexMachinePackage,
-      heartbeat: null,
+      heartbeat: codexThreadNamesHeartbeat,
       accounts: accounts.accounts,
       usage: codexUsage(
         () => sessions,
@@ -47,11 +55,16 @@ export const start: StartAgent = (koloft) => {
         () => userData
       ),
       search: codexSearch(() => sessions),
-      terminalSaid: () => {},
+      terminalSaid: (tabId, data) => sessions?.terminalSaid(tabId, data),
       terminalEnded: () => {},
       hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
-      heartbeatAnswered: () => {}
+      heartbeatAnswered: relistWhenSessionNamesChange({
+        heartbeat: codexThreadNamesHeartbeat,
+        settleMs: CODEX_HISTORY_STORE.settleMs,
+        relist: async (host, firstAnswer) =>
+          (await sessions?.relistMachine(host, firstAnswer)) ?? true
+      })
     },
     appReady: ({ hookDir }) => {
       replyLanguageScript = writeCodexReplyLanguageScript(hookDir)

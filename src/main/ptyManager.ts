@@ -50,6 +50,7 @@ interface CreateArgs {
   finishEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
   kind: TabKind
   cwd: string
+  shownCwd?: string
   cols?: number
   rows?: number
   setupCommand?: string
@@ -324,7 +325,7 @@ export class PtyManager extends EventEmitter {
       id,
       proc,
       kind: args.kind,
-      cwd: args.cwd,
+      cwd: args.shownCwd ?? args.cwd,
       alive: true,
       util: args.util === true,
       resumeSessionId: args.resumeSessionId,
@@ -573,10 +574,6 @@ export class PtyManager extends EventEmitter {
   // PLATFORM§41
   killWhatOutlivesTheQuit(): void {
     killLaterIfStillOurs([...this.running].map((proc) => proc.pid))
-  }
-
-  killUtilOrphans(): void {
-    for (const h of this.list()) if (h.util) this.kill(h.id)
   }
 
   reapDead(): void {

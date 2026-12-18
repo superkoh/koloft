@@ -68,6 +68,7 @@ export const COMPONENT_INTERACTION = 3
 export const FORM_SUBMIT_INTERACTION = 5
 const REPLY_TO_INTERACTION = 4
 const ONLY_THE_SENDER_SEES_IT = 64
+const NO_PUSH = 1 << 12
 const THREAD_FOLDS_AFTER_A_DAY_MINUTES = 1440
 const THREAD_NAME_LIMIT = 100
 
@@ -445,11 +446,30 @@ export class DiscordLink {
     })
   }
 
+  // PLATFORM§39
+  async postWithoutPush(channelId: string, content: string): Promise<unknown> {
+    return this.api().request('POST', `/channels/${channelId}/messages`, {
+      content,
+      allowed_mentions: NO_MENTIONS,
+      flags: NO_PUSH
+    })
+  }
+
   async card(channelId: string, card: Card): Promise<string[]> {
+    const api = this.api()
     const ids: string[] = []
-    for (const message of cardMessages(card)) {
-      const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
-      if (sent?.id) ids.push(sent.id)
+    try {
+      for (const message of cardMessages(card)) {
+        const sent = (await this.postMessage(channelId, message)) as { id?: string } | undefined
+        if (sent?.id) ids.push(sent.id)
+      }
+    } catch (error) {
+      const surelyNotPosted = error instanceof DiscordHttpError ? error.status < 500 : !this.rest
+      // PLATFORM§39
+      if (surelyNotPosted)
+        for (const id of ids)
+          void api.request('DELETE', `/channels/${channelId}/messages/${id}`).catch(() => undefined)
+      throw error
     }
     return ids
   }

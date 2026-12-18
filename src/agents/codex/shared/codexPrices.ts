@@ -27,6 +27,7 @@ function openAiLong(inPerM: number, cacheReadPerM: number, outPerM: number): Lon
 
 // CODEX§13
 export const OPENAI_PRICING: Record<string, ModelPricing> = {
+  'gpt-6.3-astra': openAi(8, 0.4, 40, openAiLong(16, 0.8, 60)),
   'gpt-6.2-sol': openAi(2, 0.1, 10, openAiLong(4, 0.2, 15)),
   'gpt-6.2-astra': openAi(8, 0.4, 40, openAiLong(16, 0.8, 60)),
   'gpt-6.1-sol': openAi(2, 0.1, 10, openAiLong(4, 0.2, 15)),

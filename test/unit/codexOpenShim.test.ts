@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto'
 import { spawnSync } from 'child_process'
 import {
   bashEnvFileIn,
-  forgetAnOuterKoloftsShellFiles,
+  forgetAnOuterKoloftsShell,
   removeOpenShim,
   writeOpenShim,
   type OpenShim
@@ -191,7 +191,7 @@ describe('Codex open shim dotfile folder', () => {
         ZDOTDIR: loginShell(outer.zdotDir, 'printf %s "$ZDOTDIR"').stdout,
         BASH_ENV: bashEnvFileIn(outer.shimDir)
       }
-      forgetAnOuterKoloftsShellFiles(innerEnv)
+      forgetAnOuterKoloftsShell(innerEnv)
       expect(innerEnv, label).toStrictEqual({})
       removeOpenShim(outer)
       fs.rmSync(ran, { force: true })
@@ -215,11 +215,51 @@ describe('Codex open shim dotfile folder', () => {
     }
   })
 
-  it("keeps a ZDOTDIR and BASH_ENV of the owner's own at start, as only an outer Koloft tab's are dropped", () => {
-    const own = { ZDOTDIR: path.join(base, '.config/zsh'), BASH_ENV: path.join(base, '.bashrc') }
+  it("keeps a ZDOTDIR, BASH_ENV and PATH of the owner's own at start, as only an outer Koloft tab's are dropped", () => {
+    const own = {
+      ZDOTDIR: path.join(base, '.config/zsh'),
+      BASH_ENV: path.join(base, '.bashrc'),
+      PATH: [path.join(base, '2024-tools'), '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':')
+    }
     const env: NodeJS.ProcessEnv = { ...own }
-    forgetAnOuterKoloftsShellFiles(env)
+    forgetAnOuterKoloftsShell(env)
     expect(env).toEqual(own)
+  })
+
+  it("takes an outer Koloft Codex tab's shim folder off the PATH it hands on, from zsh or bash, and keeps every other folder in its order", () => {
+    const outer = writeOpenShim(
+      path.join(base, 'outer-path'),
+      ownedByThisRun(randomUUID()),
+      undefined
+    )
+    const home = path.join(base, 'home-outer-path')
+    fs.mkdirSync(home)
+    const userBin = path.join(base, 'user-bin')
+    try {
+      const fromZsh = spawnSync('/bin/zsh', ['-lc', 'printf %s "$PATH"'], {
+        env: { HOME: home, PATH: `${userBin}:/usr/bin:/bin`, ZDOTDIR: outer.zdotDir },
+        encoding: 'utf8'
+      }).stdout
+      const fromBash = spawnSync('/bin/bash', ['-c', 'printf %s "$PATH"'], {
+        env: { HOME: home, PATH: `${userBin}:/usr/bin:/bin`, BASH_ENV: outer.bashEnv },
+        // PLATFORM§2
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8'
+      }).stdout
+      for (const [shell, handedOn] of [
+        ['zsh', fromZsh],
+        ['bash', fromBash]
+      ]) {
+        const [first, ...rest] = handedOn.split(':')
+        expect(first, shell).toBe(outer.shimDir)
+        expect(rest, shell).toEqual(expect.arrayContaining([userBin, '/usr/bin', '/bin']))
+        const env: NodeJS.ProcessEnv = { PATH: handedOn }
+        forgetAnOuterKoloftsShell(env)
+        expect(env.PATH?.split(':'), shell).toEqual(rest)
+      }
+    } finally {
+      removeOpenShim(outer)
+    }
   })
 
   it('gives back the ZDOTDIR the outer Koloft itself was started with when its tab passes on its own folder', () => {
@@ -227,7 +267,7 @@ describe('Codex open shim dotfile folder', () => {
     const outer = writeOpenShim(path.join(base, 'outer-own'), ownedByThisRun(randomUUID()), users)
     try {
       const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir }
-      forgetAnOuterKoloftsShellFiles(env)
+      forgetAnOuterKoloftsShell(env)
       expect(env).toStrictEqual({ ZDOTDIR: users })
     } finally {
       removeOpenShim(outer)

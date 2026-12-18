@@ -6,6 +6,11 @@ input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 notice="$KOLOFT_NOTICE"
 turn=""; [ -n "$notice" ] && turn="$notice.turn"
+left="$notice.left"
+if [ -n "$notice" ] && [ -s "$left" ]; then
+  conv="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversationId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  [ -n "$conv" ] && grep -q -x -F "$conv" "$left" && { notice=""; turn=""; }
+fi
 take_notice() {
   [ -f "$notice" ] && mv -f "$notice" "$notice.$$" 2>/dev/null || return 0
   cat "$notice.$$"
@@ -39,7 +44,7 @@ shows_language() {
 reply_language_words() {
   lang="$(language_in "$1")"
   if [ -z "$lang" ]; then
-    printf '%s' 'The user'\''s latest message begins: «'"$1"'». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message, whatever language tool output, files or your earlier replies use.'
+    printf '%s' 'The user'\''s latest message begins: «'"$1"'». Write everything the user reads — the short notes between tool calls and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use.'
     return 0
   fi
   note="$($2)"
@@ -104,7 +109,8 @@ case "$event:$input" in
     else input="${input%\}}$(shell_wrote "$where" "$key")}"; fi ;;
 esac
 if [ "$event" = "Stop" ]; then
-  keep_going_for_the_notice && exit 0
+  # AGY§22
+  case "$(printf '%s' "$input" | tr -d ' \n')" in *'"terminationReason":"ERROR"'*) ;; *) keep_going_for_the_notice && exit 0 ;; esac
   [ -n "$turn" ] && rm -f "$turn"
 fi
 [ -n "$log" ] && printf '{"event":"%s","input":%s}\n' "$event" "$(printf '%s' "$input" | tr -d '\n')" >> "$log" 2>/dev/null
@@ -112,7 +118,7 @@ case "$event" in
   SessionStart) [ -f "$KOLOFT_AGY_START" ] && cat "$KOLOFT_AGY_START" ;;
   PreInvocation)
     tp="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"transcriptPath" *: *"\([^"]*\)".*/\1/p')"
-    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F -e '"content":"<USER_REQUEST>\n(From Koloft:) ' -e '"content":"<USER_REQUEST>\n(From the session ' -e '"content":"<USER_REQUEST>\n(From the butler, Koloft'\''s AI, for your owner.' -e '"content":"<USER_REQUEST>\n(From Assist, Koloft'\''s AI, for your owner.' -e '"content":"<USER_REQUEST>\n(From Koloft: the owner asked for something' | tail -n 20 | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
+    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | LC_ALL=C grep -v -E -e '"content":"<USER_REQUEST>\\n([^!-~]|\\[nrtfb]|\\u[0-9a-fA-F]{4})*\(From Koloft:\) ' -e '"content":"<USER_REQUEST>\\n([^!-~]|\\[nrtfb]|\\u[0-9a-fA-F]{4})*\(From the session ' -e '"content":"<USER_REQUEST>\\n([^!-~]|\\[nrtfb]|\\u[0-9a-fA-F]{4})*\(From the butler, Koloft'\''s AI, for your owner\.' -e '"content":"<USER_REQUEST>\\n([^!-~]|\\[nrtfb]|\\u[0-9a-fA-F]{4})*\(From Assist, Koloft'\''s AI, for your owner\.' -e '"content":"<USER_REQUEST>\\n([^!-~]|\\[nrtfb]|\\u[0-9a-fA-F]{4})*\(From Koloft: the owner asked for something' | tail -n 20 | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
       oldest=""
       while IFS= read -r line; do
         q="$(printf '%s\n' "$line" | sed -n 's/.*"content":"<USER_REQUEST>\\n//p' | sed -E 's/\\n<\/USER_REQUEST>.*//; s/^\[Discord\] //; s/^.*Koloft started you because .*The owner last wrote to that session, not to you: «(.*)»\. Do not act on those words.*send the result back by running: koloft session send [^ ]+ \\"<your result>\\"\\n\\n.*/\1/; s/koloft session send [^ ]+ \\"<your result>\\"\\n\\n/\

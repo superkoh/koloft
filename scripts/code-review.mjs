@@ -26,6 +26,9 @@ function freshSessionEnv() {
 // CC§20
 const holdsTheFindingsBlock = (text) => text.includes('```json')
 
+// CC§20
+const theModelCallFailed = (text) => text.startsWith('API Error:')
+
 // CC§9
 const AUTO_MODE_SKIPPED_AN_ACTION = '[auto_mode_unchecked]'
 
@@ -90,7 +93,9 @@ function review(n) {
             ? 'no result line'
             : result.is_error
               ? 'claude reported an error'
-              : 'its answer holds no findings block'
+              : theModelCallFailed(answer)
+                ? 'the model API call failed'
+                : 'its answer holds no findings block'
       console.log(
         `${head} failed (${why})\n\n${errorsOf(result)}${(answer || stderr || stdout).trim()}\n`
       )

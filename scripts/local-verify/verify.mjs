@@ -10,6 +10,9 @@ export const UNIT_RAN_IN_FULL = 'all'
 const CHECK_TIMEOUT_MS = 10 * 60_000
 const UNIT_TIMEOUT_MS = 30 * 60_000
 const OUTPUT_TAIL_LINES = 40
+const FAILED_TESTS_SHOWN_WITH_THEIR_ERROR = 3
+const ERROR_LINES_PER_TEST = 3
+const ERROR_LINE_CHARS = 300
 const NOT_RUN_AFTER_A_FAILED_CHECK = 'not run: a check failed'
 
 function tail(text) {
@@ -22,6 +25,26 @@ function whyFailed(r, timeoutMs) {
   return `exit ${r.status}\n${tail(r.output)}`
 }
 
+function withoutLocalFolders(line, dir) {
+  return line
+    .replaceAll(`${dir}${path.sep}`, `.${path.sep}`)
+    .replaceAll(os.homedir(), '~')
+    .replaceAll(fs.realpathSync(os.tmpdir()), '$TMPDIR')
+    .replaceAll(os.tmpdir(), '$TMPDIR')
+}
+
+function errorLines(message, dir) {
+  const all = (message ?? '').split('\n')
+  const stackStarts = all.findIndex((l) => /^\s+at /.test(l))
+  return all
+    .slice(0, stackStarts === -1 ? all.length : stackStarts)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, ERROR_LINES_PER_TEST)
+    .map((l) => withoutLocalFolders(l, dir))
+    .map((l) => `  ${l.length > ERROR_LINE_CHARS ? `${l.slice(0, ERROR_LINE_CHARS)}…` : l}`)
+}
+
 function failedUnitTests(reportFile, dir) {
   let report
   try {
@@ -30,10 +53,16 @@ function failedUnitTests(reportFile, dir) {
     return null
   }
   const lines = []
+  let withTheirError = 0
   for (const file of report.testResults ?? []) {
     const name = path.relative(dir, file.name)
     const failed = (file.assertionResults ?? []).filter((a) => a.status === 'failed')
-    for (const a of failed) lines.push(`${name} › ${a.fullName}`)
+    for (const a of failed) {
+      lines.push(`${name} › ${a.fullName}`)
+      const error = errorLines(a.failureMessages?.[0], dir)
+      if (error.length > 0 && withTheirError++ < FAILED_TESTS_SHOWN_WITH_THEIR_ERROR)
+        lines.push(...error)
+    }
     if (failed.length === 0 && file.status === 'failed')
       lines.push(`${name}: ${(file.message ?? '').trim().split('\n')[0]}`)
   }

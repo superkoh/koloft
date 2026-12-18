@@ -14,7 +14,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - `npm run test:unit:changed` — the same, only the files reachable from what this
   branch changed against `main` (vitest `--changed`).
 - `npm run test:e2e`   — Playwright drives the real built app. Needs
-  `npm run build` first — Playwright never builds (root AGENTS.md).
+  `npm run build` first — Playwright never builds (root AGENTS.md). On an Apple-silicon
+  Mac with `tart` on PATH it launches the app in the test VM `koloft-e2e`, except the
+  files that need this Mac (ADR-0057); the VM's first start clones and prepares it.
 - `npm test`           — both.
 - `node scripts/real-window-mac.mjs tart|here` — the real-window layer (below); never
   part of `npm test`.
@@ -65,6 +67,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   block with the app down instead (workbench-layout
   `unseedWorkbenchDefaultWhileAppDown`) — a seeded `false` would pass against a build
   that still ships it open.
+- In the test VM a spec's cases are spread over several workers and run at the same time
+  as each other (the entry runs that half with `--fully-parallel`, as many at once as the
+  VM's size allows); on this Mac, and on a machine without the VM, a file's cases run in
+  order in one worker. So a case never counts on another case of its file having run
+  first; cases that must run in order in one worker go in a describe with
+  `test.describe.configure({ mode: 'default' })`.
 - The `app`/`page` fixtures launch before the test body runs. Main reads its launch
   env, its Chromium args and layout.json/userData once at startup, so a case that
   needs `env.launchEnv`, `env.extraArgs`, a seeder (`seedWorkbench*`, `seedJsonl`,
@@ -110,8 +118,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     `-prompt-cache` (JSON sent as the status line's `prompt_cache`, `null` while absent;
     while it exists every ordinary prompt's Stop is followed by a status line run, CC§6),
     `-asks-when-koloft-speaks` (holds a typed line, such as an `/ask`: a peer message with
-    Koloft's own opening runs that line in its place; fake-codex and fake-agy read their own
-    `fake-codex-…` and `fake-agy-…` file the same way, from the home they run in),
+    Koloft's own opening, or (fake-claude only) the owner's `[Discord]` words, runs that
+    line in its place, its UserPromptSubmit hook given that message, so a conductor's hook
+    waits on the question it asks then; fake-codex and fake-agy read their own
+    `fake-codex-…` and `fake-agy-…` file for Koloft's opening, from the home they run in),
     `-task-line` (holds a typed line, such as an `/ask`: the next launch in that home given a
     task after `--`, whichever session it is, runs that line in its place, inside the turn
     the task opens, then deletes the file).
@@ -122,11 +132,14 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     reply of `line 1` … `line <n>`), `/ask <question>|<option>|…` (more questions after
     `||`; a question starting `+` takes several picks; the dialog takes CC's keys, one
     per read: Down and Up move its highlight over the options, the own-words row and
-    the chat row as CC's do, a digit on the own-words row is typed there and Ctrl+U
+    the chat row as 2.1.337's do, a digit on the own-words row is typed there and Ctrl+U
     empties it, Shift+Tab on an option row or the review page goes back a question,
-    and a lone Esc ends the turn as on `/bash`'s, CC§14) and `/bash <command>`
+    `1` or Enter on the review page sends, and a lone Esc ends the turn as on `/bash`'s,
+    CC§14) and `/bash <command>`
     (fire PermissionRequest without blocking, and reply `Picked: <answer>` / `Ran: <command>`
-    on allow, `Denied: <message>` on deny; a hook that answers nothing — every remote tab's —
+    on allow, `Denied: <message>` on deny; while a waiting hook holds it the dialog takes
+    keys too, as CC's does: Esc or a no ends that hook, a yes leaves it waiting, CC§14;
+    a hook that answers nothing — every remote tab's —
     leaves the dialog on screen: it fires a permission Notification and takes one key, a
     digit picks that option and `1` runs the command; a command starting `slow ` runs on
     only once `<home>/go-run` exists; a lone Esc on it ends the turn as CC's Esc does: an `is_error` tool_result and `[Request interrupted by user for
@@ -304,7 +317,7 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   version; on a version with none the pixel part is reported as not compared), and
   structure and screen-reader text, which every Mac compares. After a change meant to show,
   remake them with `npm run build`, then
-  `npx playwright test test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
+  `npm run test:e2e -- test/e2e/*-screens.spec.ts --update-snapshots`, and look at the
   changed files before committing them.
 
 ### Selectors
@@ -312,12 +325,16 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - The app has no `data-testid`s: prefer role/text/stable-class selectors. Workbench,
   Browser and edit-pane selectors are constants — `WORKBENCH` (helpers/workbench.ts),
   `BROWSER` (helpers/browser.ts), `EDIT` (helpers/editPane.ts). Their traps:
-  - The pinned `files` tab is always in the strip, so a tab count is off by one: count
-    `BROWSER.tabOpen` / `openTabs()`.
+  - The strip shows only the tabs of the category on screen (the rail: Web pages, Changes,
+    Files, Terminal), and Changes has no strip at all: `showCategory(page, …)`
+    before touching a tab, and remember that showing Web or Terminal activates its last
+    used tab, or opens one when it has none. The pinned Browse tab sits only in the
+    Files strip, so a tab count there is off by one: count `BROWSER.tabOpen` /
+    `openTabs()`.
   - Hidden things stay mounted: an inactive tab's body is `visibility: hidden`, every
     visited file tab keeps a hidden `.wb-artifact`, and every live session's terminals
-    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and click
-    `WORKBENCH.tabFiles` before touching rows in the Files tab.
+    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and call
+    `showFilesTab(page)` before touching rows in the Browse tab.
   - Shared classes: `.wb-bar` + `.wb-title` is both the reading-area header and a file
     tab's bar (`readingTitle`, `EDIT.tabEdit` / `EDIT.readEdit` say which). The Notes
     island reuses `.ed-area`, `.wb-bar`, `.wb-title`, `.icobtn` and the edit pane, so
@@ -376,8 +393,10 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   proposed change to the Instructions waits for the owner), `KOLOFT_GIT_TIMEOUT_MS`, `KOLOFT_TEST_REAL_WINDOW`
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
-  `KOLOFT_AWAY_DIGEST_MS` (how long the away digest gathers before it goes to the
-  butler), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
+  looks again, and only then opens its room on Discord), `KOLOFT_HELD_ASKS_CHECK_MS` (how
+  often a Discord card held while the owner was at the Mac is checked again),
+  `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and
@@ -399,9 +418,9 @@ first of these that can do it; only a step none of them can do goes to the owner
    a 0600 file in the sandbox's home, is never printed, and goes with `stop`. Local
    Claude tabs run there; local Codex tabs only when `start`'s `codex` says `lent:` (a
    Codex login is lent only while sharing it cannot sign the installed Koloft out,
-   CODEX§15); a remote Claude tab with `--remote`; a remote
-   Codex tab there is not set up, as the lab machine has no CA certificates, so Codex on
-   it cannot reach OpenAI (CODEX§16). `--discord` puts it on the real Discord as the dev
+   CODEX§15); a remote Claude tab with `--remote`; a remote Codex tab there is not
+   probed yet (the lab machine reaches OpenAI, CODEX§16; E-SSH-24, E-SSH-25).
+   `--discord` puts it on the real Discord as the dev
    build's test bot, so the owner's only step is a press on the phone. Drive it with
    `npm run handtest -- drive <home> <script.ts>`: the script, kept in your scratch folder,
    default-exports a function of test/handtest/driver.ts's `Driver`, and what it returns
@@ -426,7 +445,8 @@ The owner's step goes through your question tool (root AGENTS.md), one case at a
 the question, the outcomes as options. Only the questions of the butler and of the
 helpers in its folder reach the owner's Discord as cards in its channel
 (discord-flow), and those of a session with a room of its own as cards in that room
-(discord-real-smoke); any other session's question shows only at the Mac. To show the
+(discord-real-smoke); any other session's question shows only at the Mac while the owner
+is there, and gets that session a room once the owner is away (discord-flow). To show the
 owner a picture with the question, `koloft open <shot>` before asking, in the same turn:
 it reaches their Discord just before the card (discord-room-copies). After the
 owner answers, check their step in a log or file yourself.

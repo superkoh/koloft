@@ -1,7 +1,6 @@
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, quitAndClose } from './helpers/app'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { portOffset } from '../../src/shared/worktreeName'
@@ -20,18 +19,18 @@ import {
   sshCommands
 } from './helpers/remote'
 import {
+  closeActiveTab,
   FAKE_SESSION_TITLE,
   gitInit,
   gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   INCLUDED_ENV,
   openWorktreeSession,
-  picksFor,
   resumedId,
-  sendShortcut,
   startSessionIn,
   terminalText,
   waitForCalls,
+  worktreeBranchLeftWithACommit,
   wsGroup,
   wsMenuTexts,
   wsRows
@@ -39,18 +38,6 @@ import {
 import { claudeStatusLineDrawnAgainAfterItsFolderIsRemoved } from './helpers/statusline'
 
 test.afterEach(({ env }) => killFakeRemote(env))
-
-async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
-  const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false)) {
-    await confirm
-      .locator('.btn-primary, button', { hasText: /^Close$/ })
-      .first()
-      .click()
-  }
-}
 
 test.describe('worktree sessions in a remote workspace, driven by the machine’s own git answer', () => {
   test('E-RW-14: a remote git folder offers New worktree session, and creating one runs `-w` on the machine', async ({
@@ -306,11 +293,7 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
       try {
         const parentTab = await startRemoteTab(page, env, backend)
         expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new ${picksFor(backend)} -w kid --name kid -- hello`
-          )
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
         ).toBe('0')
         const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
           `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
@@ -358,10 +341,53 @@ test.describe('worktree sessions in a remote workspace, driven by the machine’
         expect(kidBranch()).toBe('worktree-kid')
         expect(await koloftInSession(page, closerTab, `session close ${kid.sessionId}`)).toBe('0')
         await expect.poll(() => fs.existsSync(tree), { timeout: 60_000 }).toBe(false)
-        expect(kidBranch()).toBe('')
+        await expect.poll(kidBranch, { timeout: 30_000 }).toBe('')
         expect(sshCommands(env).some((c) => c.includes("'worktree' 'remove'"))).toBe(true)
         await expect(kidRow).toHaveCount(0, { timeout: 30_000 })
         await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  // CC§3
+  for (const backend of SESSION_BACKENDS)
+    test(`when branch worktree-kid was left behind on the machine with a commit on it after its folder was removed, a remote ${backend} session's koloft session new -w kid opens the child in worktree kid-2 there on branch worktree-kid-2 and leaves that branch and its commit as they were`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installFakeRemote(env)
+      installOnTheMachine(env, backend)
+      gitInit(remoteDir(env))
+      const work = worktreeBranchLeftWithACommit(remoteDir(env), 'kid')
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const parentTab = await startRemoteTab(page, env, backend)
+        expect(
+          await koloftInSession(page, parentTab, 'session new -w kid --name kid -- hello')
+        ).toBe('0')
+        const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
+          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        )
+        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+        const kid = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.tabId === kidTab
+        )
+        expect(kid?.backendId).toBe(backend)
+        expect(kid?.cwd).toMatch(/\/\.claude\/worktrees\/kid-2$/)
+        const worktrees = path.join(remoteDir(env), '.claude', 'worktrees')
+        expect(
+          execFileSync('git', ['-C', path.join(worktrees, 'kid-2'), 'branch', '--show-current'], {
+            encoding: 'utf8'
+          })
+        ).toBe('worktree-kid-2\n')
+        expect(fs.existsSync(path.join(worktrees, 'kid'))).toBe(false)
+        expect(
+          execFileSync('git', ['-C', remoteDir(env), 'rev-parse', 'worktree-kid'], {
+            encoding: 'utf8'
+          })
+        ).toBe(work)
       } finally {
         await quitAndClose(app)
       }

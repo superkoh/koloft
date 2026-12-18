@@ -6,17 +6,12 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
-import { TIER_PICKS, pickFlags } from '../../../src/shared/sessionPicks'
 import type {
   BackendAvailability,
-  BackendId,
   ButlerSession,
   DiscordSettings,
   SessionWorkbenchState
 } from '../../../src/shared/types'
-
-export const picksFor = (backend: BackendId): string =>
-  pickFlags(TIER_PICKS[backend]['very simple'])
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
 export const SCREEN_DIR = path.join(REPO_ROOT, 'test-results', 'p1-screens')
@@ -250,6 +245,27 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   return fs.realpathSync(wt)
 }
 
+export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
+  const wt = gitWorktreeAdd(repo, name)
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.email=e2e@koloft.test',
+      '-c',
+      'user.name=koloft-e2e',
+      'commit',
+      '--allow-empty',
+      '-q',
+      '-m',
+      'work left on the branch'
+    ],
+    { cwd: wt }
+  )
+  execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
+  return execFileSync('git', ['rev-parse', `worktree-${name}`], { cwd: repo, encoding: 'utf8' })
+}
+
 // CC§2
 export function encodeCwd(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-')
@@ -308,6 +324,15 @@ export async function sessionInRow(page: Page, row: Locator): Promise<string | u
   return boundSessionId(page, await row.getAttribute('data-tab-id'))
 }
 
+export async function nativeIdInRow(page: Page, row: Locator): Promise<string | undefined> {
+  const tabId = await row.getAttribute('data-tab-id')
+  return page.evaluate(
+    (id) =>
+      window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.nativeSessionId),
+    tabId
+  )
+}
+
 export async function untilTheRowHoldsANewSession(
   page: Page,
   row: Locator,
@@ -328,7 +353,8 @@ export async function untilTheRowHoldsANewSession(
 
 export async function agyConversationOnceFirstTurnEnded(
   page: Page,
-  tabId?: string
+  tabId?: string,
+  timeout = 30_000
 ): Promise<{ tabId: string; id: string }> {
   let found: { tabId: string; id: string } | undefined
   await expect
@@ -346,7 +372,7 @@ export async function agyConversationOnceFirstTurnEnded(
         found = s && { tabId: s.tabId, id: s.nativeSessionId! }
         return !!found
       },
-      { timeout: 30_000 }
+      { timeout }
     )
     .toBe(true)
   return found!
@@ -439,7 +465,7 @@ export function runClaudeElsewhere(env: E2EEnv, sessionId: string, home = env.ho
   const pid = other.pid
   if (!pid) throw new Error('could not start the stand-in claude process')
   const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-    env: { ...process.env, TZ: 'UTC' }
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }
   })
     .toString()
     .trim()
@@ -512,15 +538,28 @@ export async function sendShortcut(app: ElectronApplication, channel: string): P
   }, channel)
 }
 
+const A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS = 30_000
+
 export async function closeActiveTab(app: ElectronApplication, page: Page): Promise<void> {
-  await page.locator('.ws .ws-tab.active').first().click()
-  await sendShortcut(app, 'shortcut:close-tab')
+  const active = page.locator('.ws .ws-tab.active').first()
+  await active.click()
+  const tabId = await active.getAttribute('data-tab-id')
+  if (!tabId) throw new Error('the active row has no open tab to close')
+  const tab = page.locator(`.ws .ws-tab.active[data-tab-id="${tabId}"]`)
   const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-  if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-    await confirm
-      .locator('button', { hasText: /^Close$/ })
-      .first()
-      .click()
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect
+    .poll(async () => (await confirm.isVisible()) || (await tab.count()) === 0, {
+      message: `closing tab ${tabId} neither closed it nor asked "Close running session?"`,
+      timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS
+    })
+    .toBe(true)
+  if (!(await confirm.isVisible())) return
+  await confirm
+    .locator('button', { hasText: /^Close$/ })
+    .first()
+    .click()
+  await expect(tab).toHaveCount(0, { timeout: A_CLOSED_TAB_GOES_OR_ASKS_TO_CONFIRM_WITHIN_MS })
 }
 
 export async function clickAppMenuItem(
@@ -632,17 +671,16 @@ export async function landsOnTheButler(page: Page): Promise<void> {
   await expect(butlerRow(page)).toHaveClass(/\bactive\b/, { timeout: 60_000 })
 }
 
-const BUTLER_WOULD_HAVE_OPENED_BY_MS = 3000
+export async function showsTheFolderPage(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.w-empty .big')).toHaveText(wsName)
+}
 
-export async function staysOnTheFolderPageNotTheButler(
-  page: Page,
-  env: E2EEnv,
-  wsName: string
-): Promise<void> {
-  await page.waitForTimeout(BUTLER_WOULD_HAVE_OPENED_BY_MS)
+export async function landsOnTheWorkspaceRow(page: Page, wsName: string): Promise<void> {
+  await expect(page.locator('.ws-head', { hasText: wsName })).toHaveClass(/\bactive\b/, {
+    timeout: 60_000
+  })
   await expect(page.locator('.w-empty .big')).toHaveText(wsName)
   await expect(butlerRow(page)).not.toHaveClass(/\bactive\b/)
-  expect(readAllCalls(env).length - readCalls(env).length).toBe(0)
 }
 
 export function wsRows(page: Page, wsName: string): Locator {
@@ -762,6 +800,35 @@ export async function waitStartupTurnOver(
     })
     .toBe(true)
   await expect(titled).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+}
+
+const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
+const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
+
+function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
+  if (!fs.existsSync(mirrorProjects)) return ''
+  const file = fs
+    .readdirSync(mirrorProjects)
+    .map((dir) => path.join(mirrorProjects, dir, `${sessionId}.jsonl`))
+    .find((f) => fs.existsSync(f))
+  return file ? fs.readFileSync(file, 'utf8') : ''
+}
+
+export async function waitRemoteFakeClaudeStartupTurnsEnded(
+  page: Page,
+  mirrorProjects: string,
+  sessionIds: string[]
+): Promise<void> {
+  for (const sessionId of sessionIds)
+    await expect
+      .poll(() => mirroredOnThisMac(mirrorProjects, sessionId), {
+        timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
+      })
+      .toContain(FAKE_STARTUP_REPLY)
+  await page.waitForTimeout(
+    PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS
+  )
 }
 
 const SESSION_BOUND_ICON = '.aux-ico[aria-label="Workbench"]'
@@ -1178,7 +1245,7 @@ export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed \(signal \d+\))$/
 export async function closeKeptTab(page: Page, row: Locator): Promise<void> {
   await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 40_000 })
   await openMenu(page, row)
-  await page.locator('.menu .mi', { hasText: /^Close/ }).click()
+  await page.locator('.menu .mi', { hasText: /^Close(?! for good)/ }).click()
   await expect(row.locator('.ws-tab-sub', { hasText: ENDED_ROW_NOTE })).toHaveCount(0, {
     timeout: 20_000
   })
@@ -1225,4 +1292,13 @@ export async function fetchNowInGitPanel(page: Page, wsName: string): Promise<vo
   await panel.locator('.tbu-act', { hasText: 'Fetch now' }).click()
   await page.mouse.move(1, 1)
   await expect(panel).toHaveCount(0)
+}
+
+export async function turnOffSessionsAskingWhatIsNext(page: Page): Promise<void> {
+  const button = page.locator('.tb-ico[aria-label="Sessions ask what’s next"]')
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => page.evaluate(() => window.api.settings.get().then((s) => s.sessionsAskWhatIsNext)))
+    .toBe(false)
 }

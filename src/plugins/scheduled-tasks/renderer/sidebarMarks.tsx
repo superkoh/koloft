@@ -3,7 +3,7 @@ import { IconScheduled } from '@renderer/icons'
 import type { MarkOf } from '@renderer/slots'
 import { forecastFor, type Forecast } from './cronForm'
 import { openScheduledJobs, useCron } from './state'
-import { slugOf } from '@shared/cronNames'
+import { runFolderNamesOf, slugOf } from '@shared/cronNames'
 import { describeWhen } from '@shared/schedule'
 import type { CronState, SessionRow } from '@shared/types'
 
@@ -28,20 +28,31 @@ export const CronMark = (): JSX.Element => (
 
 export function startedByAJob(
   cron: CronState
-): (wsPath: string, row: SessionRow, tabId: string | undefined) => boolean {
+): (
+  wsPath: string,
+  row: Pick<SessionRow, 'id' | 'worktree'>,
+  tabId: string | undefined
+) => boolean {
   const liveTabs = new Set(cron.live.map((l) => l.tabId))
-  const liveSessions = new Set(cron.live.map((l) => l.sessionId))
-  const worktreePrefixes = new Map<string, string[]>()
+  const runSessions = new Set(cron.live.map((l) => l.sessionId))
+  const runFolderNames = new Map<string, RegExp[]>()
+  const runFolders = new Map<string, Set<string>>()
   for (const j of cron.jobs) {
-    const list = worktreePrefixes.get(j.workspacePath) ?? []
-    list.push(slugOf(j.name) + '-')
-    worktreePrefixes.set(j.workspacePath, list)
+    const list = runFolderNames.get(j.workspacePath) ?? []
+    list.push(runFolderNamesOf(slugOf(j.name)))
+    runFolderNames.set(j.workspacePath, list)
+    const folders = runFolders.get(j.workspacePath) ?? new Set()
+    for (const h of j.history) {
+      if (h.sessionId) runSessions.add(h.sessionId)
+      if (h.worktree) folders.add(h.worktree)
+    }
+    runFolders.set(j.workspacePath, folders)
   }
   return (wsPath, row, tabId) =>
     (!!tabId && liveTabs.has(tabId)) ||
-    liveSessions.has(row.id) ||
-    (row.worktree !== 'main' &&
-      (worktreePrefixes.get(wsPath) ?? []).some((p) => row.worktree.startsWith(p)))
+    runSessions.has(row.id) ||
+    !!runFolders.get(wsPath)?.has(row.worktree) ||
+    (runFolderNames.get(wsPath) ?? []).some((names) => names.test(row.worktree))
 }
 
 export function useJobMarkOf(): MarkOf {

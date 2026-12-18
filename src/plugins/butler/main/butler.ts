@@ -17,8 +17,8 @@ import type { PromptState } from '@core/prompt'
 import {
   butlerLinesGained,
   butlerRole,
-  factGivesLinesWhile,
   linesCameNews,
+  linesGoneNews,
   ownerInstructionsPart
 } from '../prompts/role'
 import { conductorFolder } from './folder'
@@ -42,7 +42,6 @@ export type AssistBackendPick = {
   because?: string
   model?: string
   effort?: CronEffort
-  modelNote?: string
 }
 export type AssistBackendChoice = AssistBackendPick | { error: string }
 
@@ -123,6 +122,8 @@ export class Butler {
   private deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private waitingForWords: string | undefined
   private launchedWith: PromptState | undefined
+  private noticeOnItsWay = false
+  private heldTellFor: string | undefined
 
   constructor(private d: ButlerDeps) {
     this.session = d.loadSession()
@@ -256,9 +257,7 @@ export class Butler {
       : last !== undefined && !resumable
         ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
         : choice.because
-    const modelNote =
-      choice.modelNote && (says ? choice.modelNote : `${launch.title}: ${choice.modelNote}`)
-    if (says || modelNote) this.d.toast([says, modelNote].filter(Boolean).join(' '))
+    if (says) this.d.toast(says)
     let tabId: string | null
     let started = false
     const launchedWith = this.knownNow()
@@ -317,6 +316,10 @@ export class Butler {
 
   // CC§23 CODEX§17 AGY§8
   private tellWhatChanged(key: string): void {
+    if (this.noticeOnItsWay) {
+      this.heldTellFor = key
+      return
+    }
     const seen = this.session.pluginsSeen?.key === key ? this.session.pluginsSeen : undefined
     const now = this.knownNow()
     const was: PromptState = seen ? { on: seen.on, facts: seen.facts ?? now.facts } : now
@@ -326,9 +329,8 @@ export class Butler {
     const { name } = this.d.butler()
     const agent = identityOf(key)!.backendId
     const factsGained = now.facts.filter((fact) => !was.facts.includes(fact))
-    const factsDropped = was.facts.filter(
-      (fact) => !now.facts.includes(fact) && !factGivesLinesWhile(name, agent, fact, now.on)
-    )
+    const factsDropped = was.facts.filter((fact) => !now.facts.includes(fact))
+    const linesGone = butlerLinesGained(name, agent, now, { on: now.on, facts: was.facts })
     const untoldNews = this.d.news.filter(
       ({ knownBy, on }) => on() && !this.session[knownBy]?.includes(key)
     )
@@ -342,7 +344,8 @@ export class Butler {
         ? [this.d.pluginsNews(changed, lines)]
         : lines.length > 0
           ? [linesCameNews(lines)]
-          : [])
+          : []),
+      ...(linesGone.length > 0 ? [linesGoneNews(linesGone)] : [])
     ]
     const factsChange = { gained: factsGained, dropped: factsDropped }
     if (seen?.facts && parts.length === 0 && factsGained.length === 0 && factsDropped.length === 0)
@@ -353,11 +356,19 @@ export class Butler {
       ...knowing(s, untoldNews, key)
     }))
     if (parts.length === 0) return
+    this.noticeOnItsWay = true
     void this.d
       .noticeWhileOpen(`${FROM_KOLOFT}${parts.join(' ')}`)
       .catch(() => false)
       .then((told) => {
         if (!told) this.untold(key, changed, factsChange, untoldNews)
+      })
+      .finally(() => {
+        this.noticeOnItsWay = false
+        const held = this.heldTellFor
+        this.heldTellFor = undefined
+        if (held !== undefined && held === this.session.lastSessionKey && this.liveTab())
+          this.tellWhatChanged(held)
       })
   }
 

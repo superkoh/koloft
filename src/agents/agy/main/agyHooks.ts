@@ -10,10 +10,11 @@ import {
   HAND_BACK_LINE_ERE,
   hookField,
   inASingleQuotedSedProgram,
-  insideAJsonString,
   JSON_STRING_BODY,
   KEEP_GOING_FOR_THE_NOTICE_FN,
   LANGUAGE_FNS,
+  NAME_THE_TMUX_SESSION_FN,
+  NOT_VISIBLE_ASCII_ERE,
   QUOTED_NOTE_BYTES,
   QUOTED_PROMPT_BYTES,
   RESULT_GOES_BACK_ERE,
@@ -37,6 +38,10 @@ export const AGY_LOG_POINTER_SUFFIX = '.agy-log'
 export const AGY_OWNER_TITLE_ENV = 'KOLOFT_AGY_OWNER_TITLE'
 export const AGY_COST_ENV = 'KOLOFT_AGY_COST'
 
+// AGY§11 AGY§13
+const SHOWN_CONVERSATION_SUFFIX = '.shown'
+const LEFT_CONVERSATIONS_SUFFIX = '.left'
+
 // AGY§12
 const EVENTS = ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop'] as const
 type AgyHookName = (typeof EVENTS)[number]
@@ -46,7 +51,10 @@ const NOT_THE_OWNERS_WORDS = [
   ...openingsThatAreNotTheOwnersWords(),
   ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
 ]
-  .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
+  .map(
+    (opening) =>
+      `-e '"content":"<USER_REQUEST>\\\\n${NOT_VISIBLE_ASCII_ERE}*${inASingleQuotedSedProgram(opening)}'`
+  )
   .join(' ')
 
 // ADR-0031 AGY§8
@@ -93,6 +101,11 @@ input="$(cat)"
 log="$${AGY_LOG_ENV}"
 notice="$${NOTICE_ENV}"
 turn=""; [ -n "$notice" ] && turn="$notice${NOTICE_THIS_TURN}"
+left="$notice${LEFT_CONVERSATIONS_SUFFIX}"
+if [ -n "$notice" ] && [ -s "$left" ]; then
+  conv="$(printf '%s' "$input" | tr -d '\\n' | ${hookField('conversationId')})"
+  [ -n "$conv" ] && grep -q -x -F "$conv" "$left" && { notice=""; turn=""; }
+fi
 ${TAKE_NOTICE_FN}
 ${KEEP_GOING_FOR_THE_NOTICE_FN}
 ${LANGUAGE_FNS}
@@ -109,7 +122,8 @@ case "$event:$input" in
     else input="\${input%\\}}$(shell_wrote "$where" "$key")}"; fi ;;
 esac
 if [ "$event" = "Stop" ]; then
-  keep_going_for_the_notice && exit 0
+  # AGY§22
+  case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"terminationReason":"ERROR"'*) ;; *) keep_going_for_the_notice && exit 0 ;; esac
   [ -n "$turn" ] && rm -f "$turn"
 fi
 [ -n "$log" ] && printf '{"event":"%s","input":%s}\\n' "$event" "$(printf '%s' "$input" | tr -d '\\n')" >> "$log" 2>/dev/null
@@ -117,7 +131,7 @@ case "$event" in
   SessionStart) [ -f "$${AGY_START_ENV}" ] && cat "$${AGY_START_ENV}" ;;
   PreInvocation)
     tp="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"transcriptPath" *: *"\\([^"]*\\)".*/\\1/p')"
-    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F ${NOT_THE_OWNERS_WORDS} | tail -n ${OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE} | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
+    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | LC_ALL=C grep -v -E ${NOT_THE_OWNERS_WORDS} | tail -n ${OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE} | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
       oldest=""
       while IFS= read -r line; do
         q="$(printf '%s\\n' "$line" | ${QUOTE_OF_AN_OWNERS_INPUT})"
@@ -149,6 +163,7 @@ const LONG_ROLE_BODY = '(([^"\\\\]|\\\\.){160,})'
 // AGY§9 AGY§11
 export const AGY_TITLE_SCRIPT = `#!/bin/sh
 : koloft agy title
+${NAME_THE_TMUX_SESSION_FN}
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 if [ -n "$log" ]; then
@@ -156,16 +171,20 @@ if [ -n "$log" ]; then
   [ "\${#logged}" -gt ${TITLE_ROLE_STRIP_ABOVE_CHARS} ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"${LONG_ROLE_BODY}"/"role":""/g')"
   printf '%s\\n' "$logged" >> "$log" 2>/dev/null
 fi
+id="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"conversation_id" *: *"\\([0-9a-f-][0-9a-f-]*\\)".*/\\1/p')"
+notice="$${NOTICE_ENV}"
+shown="$notice${SHOWN_CONVERSATION_SUFFIX}"; left="$notice${LEFT_CONVERSATIONS_SUFFIX}"
+was="$([ -n "$notice" ] && cat "$shown" 2>/dev/null)"
+if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
+  if [ -n "$was" ]; then
+    { grep -v -x -F "$id" "$left" 2>/dev/null; printf '%s\\n' "$was"; } > "$left.$$" && mv -f "$left.$$" "$left"
+  fi
+  printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
+fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
-  id="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"conversation_id" *: *"\\([0-9a-f-][0-9a-f-]*\\)".*/\\1/p')"
   if [ -n "$id" ]; then
     # ADR-0044 PLATFORM§35
-    nf="$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux"
-    printf 'k-%s' "$id" > "$nf"
-    now="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-    if [ "$now" != "k-$id" ] && ! tmux rename-session -t "$TMUX_PANE" "k-$id" 2>/dev/null; then
-      if [ -n "$now" ]; then printf '%s' "$now" > "$nf"; else rm -f "$nf"; fi
-    fi
+    name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
     [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
   fi
 fi

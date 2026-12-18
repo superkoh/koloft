@@ -1,6 +1,6 @@
 import type { SessionRuntime } from '@core/agent/sessionRuntime'
-import type { AgentAsks, AskWhat, PendingAsk } from '@core/agent/ask'
-import { askLine, questionInFull } from './rowActivity'
+import type { AgentAsks, PendingAsk } from '@core/agent/ask'
+import { askLine, planInFull, questionInFull } from './rowActivity'
 
 export interface AskWiringDeps {
   runtime(): Pick<SessionRuntime, 'statusOf' | 'awaitsInput'>
@@ -34,9 +34,12 @@ export function askWiring(d: AskWiringDeps) {
       const ask = shownWhileItAsks(tabId)
       return ask && questionInFull(ask)
     },
+    planInFullOf: (tabId: string): string | undefined => {
+      const ask = shownWhileItAsks(tabId)
+      return ask && planInFull(ask)
+    },
     pendingAskOf,
-    shownAskKindOf: (tabId: string): AskWhat['kind'] | undefined =>
-      agentOf(tabId)?.askShown(tabId)?.what.kind,
+    askOnScreenOf: (tabId: string): PendingAsk | undefined => agentOf(tabId)?.askShown(tabId),
     shownAskOf: async (tabId: string): Promise<PendingAsk | undefined> => {
       const agent = agentOf(tabId)
       return agent && (agent.askShown(tabId) ?? (await waitedFor(agent, tabId)))

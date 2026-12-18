@@ -17,7 +17,8 @@ export const BROWSER = {
   tabStrip: '.wb-panel .wb-tabs',
   tab: '.wb-panel .wb-tab',
   tabOpen: '.wb-panel .wb-tab:not(.pinned)',
-  tabPinned: '.wb-panel .wb-tab.pinned',
+  railChanges: '.wb-panel .wb-rb[data-category="changes"]',
+  railWeb: '.wb-panel .wb-rb[data-category="web"]',
   tabLabel: '.lb',
   tabActive: '.wb-panel .wb-tab.on',
   tabAgent: '.wb-panel .wb-tab.agent',
@@ -159,8 +160,8 @@ export function openTabs(page: Page): Locator {
   return page.locator(BROWSER.tabOpen)
 }
 
-export function pinnedTab(page: Page): Locator {
-  return page.locator(BROWSER.tabPinned)
+export function changesButton(page: Page): Locator {
+  return page.locator(BROWSER.railChanges)
 }
 
 export async function activeKind(page: Page): Promise<string | null> {
@@ -184,24 +185,40 @@ export async function activeSurface(page: Page): Promise<string | null> {
   return el.getAttribute('data-surface')
 }
 
+// PLATFORM§9
+async function columnOff(page: Page): Promise<boolean> {
+  const col = page.locator('.wb-col')
+  return (
+    (await col.count()) === 0 || (await col.first().evaluate((el) => el.classList.contains('off')))
+  )
+}
+
 export async function openBrowser(page: Page): Promise<void> {
-  if (await browserSurface(page).isVisible()) return
+  if ((await browserSurface(page).isVisible()) && !(await columnOff(page))) return
   await globeIcon(page).click()
   await expect(browserSurface(page)).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => columnOff(page), { timeout: 20_000 }).toBe(false)
 }
 
 export async function closeBrowser(page: Page): Promise<void> {
-  const col = page.locator('.wb-col')
-  const columnOff = async (): Promise<boolean> =>
-    (await col.count()) === 0 || (await col.first().evaluate((el) => el.classList.contains('off')))
-  if (await columnOff()) return
+  if (await columnOff(page)) return
   await globeIcon(page).click()
-  await expect.poll(columnOff, { timeout: 20_000 }).toBe(true)
+  await expect.poll(() => columnOff(page), { timeout: 20_000 }).toBe(true)
+}
+
+export async function showWebCategoryOpenedItsFirstTab(page: Page): Promise<boolean> {
+  const panel = page.locator(BROWSER.surface).first()
+  if ((await panel.getAttribute('data-category')) === 'web') return false
+  await page.locator(BROWSER.railWeb).click()
+  await expect(panel).toHaveAttribute('data-category', 'web', { timeout: 20_000 })
+  return (await openTabs(page).count()) === 1 && (await addressValue(page)) === ''
 }
 
 export async function newWebTab(page: Page): Promise<void> {
+  if (await showWebCategoryOpenedItsFirstTab(page)) return
   await page.locator(BROWSER.newTab).click()
-  await page.locator(`${BROWSER.newMenu} .mi`, { hasText: 'New web tab' }).click()
+  const item = page.locator(`${BROWSER.newMenu} .mi`, { hasText: 'New web tab' })
+  if (await item.isVisible()) await item.click()
 }
 
 export function addressField(page: Page): Locator {

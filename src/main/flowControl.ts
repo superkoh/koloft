@@ -113,6 +113,50 @@ export function asksTheTerminal(data: string): boolean {
   return QUESTION_FOR_THE_TERMINAL.test(data)
 }
 
+const EVERY_QUESTION_FOR_THE_TERMINAL = new RegExp(QUESTION_FOR_THE_TERMINAL.source, 'g')
+const EVERY_WHOLE_SETTINGS_QUESTION = /\x1bP[$+]q[^\x1b]*(?:\x1b\\)?/g
+
+export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 256 * 1024
+const KEPT_PIECES_JOINED_BELOW = 16 * 1024
+
+const A_LINE_OR_SEQUENCE_START = /\n|\x1b/
+
+class KeptText {
+  private pieces: string[] = []
+  private units = 0
+  private cutAtTheFront = false
+  private readonly modesWhereCut = new TerminalModes()
+
+  add(data: string): void {
+    const last = this.pieces.length - 1
+    if (last >= 0 && this.pieces[last].length < KEPT_PIECES_JOINED_BELOW) this.pieces[last] += data
+    else this.pieces.push(data)
+    this.units += data.length
+    while (
+      this.pieces.length > 1 &&
+      this.units - this.pieces[0].length >= SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX
+    )
+      this.drop(this.pieces.shift()!)
+  }
+
+  private drop(piece: string): void {
+    this.units -= piece.length
+    this.cutAtTheFront = true
+    this.modesWhereCut.read(piece)
+  }
+
+  forANewScreen(): string {
+    let all = this.pieces.join('')
+    if (this.cutAtTheFront) {
+      const at = all.search(A_LINE_OR_SEQUENCE_START)
+      all = this.modesWhereCut.replay() + (at < 0 ? all : all.slice(all[at] === '\n' ? at + 1 : at))
+    }
+    return all
+      .replace(EVERY_WHOLE_SETTINGS_QUESTION, '')
+      .replace(EVERY_QUESTION_FOR_THE_TERMINAL, '')
+  }
+}
+
 interface TabOutput {
   chunks: string[]
   units: number
@@ -149,14 +193,28 @@ export class TerminalOutput {
   private readonly tabs = new Map<string, TabOutput>()
   private readonly gates = new Map<string, FlowGate>()
   private readonly offScreen = new Set<string>()
+  private readonly kept = new Map<string, KeptText>()
+  private readonly shownOnALostScreen = new Set<string>()
   private readonly modesOfOutputThatLeft = new Map<string, TerminalModes>()
 
   constructor(private readonly d: TerminalOutputDeps) {}
 
+  keepForAReload(id: string): void {
+    this.kept.set(id, new KeptText())
+    if (!this.d.rendererUp()) this.shownOnALostScreen.add(id)
+  }
+
   attach(id: string): void {
+    const kept = this.kept.get(id)
+    const givenItsText = !!kept && this.d.rendererUp() && this.shownOnALostScreen.delete(id)
+    if (givenItsText) {
+      const text = kept.forANewScreen()
+      this.drop(id, false)
+      if (text) this.queue(id, text)
+    }
     const gate = this.gate(id)
     gate.attach()
-    const modes = this.modesOfOutputThatLeft.get(id)?.replay()
+    const modes = givenItsText ? undefined : this.modesOfOutputThatLeft.get(id)?.replay()
     if (modes && this.d.send(id, modes)) gate.onForwarded(modes.length)
     this.wake(id)
   }
@@ -175,14 +233,9 @@ export class TerminalOutput {
   }
 
   push(id: string, data: string): void {
+    this.kept.get(id)?.add(data)
     if (!this.d.rendererUp()) return this.outputLeft(id, data)
-    let tab = this.tabs.get(id)
-    if (!tab) {
-      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
-      this.tabs.set(id, tab)
-    }
-    tab.chunks.push(data)
-    tab.units += data.length
+    const tab = this.queue(id, data)
     const offScreen = this.offScreen.has(id)
     if (offScreen) {
       const kept = QUESTION_START_KEPT_FROM_THE_LAST_READ
@@ -214,10 +267,13 @@ export class TerminalOutput {
     this.drop(id, showTheRest)
     this.gates.get(id)?.reset()
     this.gates.delete(id)
+    this.kept.delete(id)
+    this.shownOnALostScreen.delete(id)
     this.modesOfOutputThatLeft.delete(id)
   }
 
   clear(): void {
+    for (const id of this.kept.keys()) this.shownOnALostScreen.add(id)
     for (const [id, tab] of this.tabs) {
       if (tab.timer) clearTimeout(tab.timer)
       for (const chunk of tab.chunks) this.outputLeft(id, chunk)
@@ -226,6 +282,17 @@ export class TerminalOutput {
     for (const gate of this.gates.values()) gate.reset()
     this.gates.clear()
     this.offScreen.clear()
+  }
+
+  private queue(id: string, data: string): TabOutput {
+    let tab = this.tabs.get(id)
+    if (!tab) {
+      tab = { chunks: [], units: 0, lastSentAt: -Infinity, timer: null, readTail: '' }
+      this.tabs.set(id, tab)
+    }
+    tab.chunks.push(data)
+    tab.units += data.length
+    return tab
   }
 
   private outputLeft(id: string, data: string): void {

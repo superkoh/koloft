@@ -21,7 +21,7 @@ import { toolShellsSaid } from './machineToolShells'
 import { claudeSearch, claudeUsage } from './claudeUsage'
 import { mirrorProjectsRoot } from './claudeMirror'
 import {
-  LIVE_REGISTRY_ON_A_MACHINE_SH,
+  LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
   whenMessagingSocket,
   whenMessagingSocketOnMachine
 } from './claudeSessionRegistry'
@@ -61,9 +61,11 @@ export const start: StartAgent = (koloft) => {
     reply: (tabId, text) => pty.write(tabId, text),
     dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
     closed: (tabId, stateAfter) => {
+      if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
       if (stateAfter === 'working') tracker.dialogAnswered(tabId)
-    }
+    },
+    drawn: (tabId) => backend?.dialogDrawn(tabId)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)
@@ -99,11 +101,11 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: agent.id,
-      oneShotTarget: async () => {
+      oneShotTarget: async (model) => {
         const env = await pickedAccountEnv()
         if (!env) return null
         const binary = pty.shimDir ? path.join(pty.shimDir, 'claude') : 'claude'
-        return { binary, env, done: leavesNothingToCleanUp }
+        return { binary, env, model, done: leavesNothingToCleanUp }
       },
       catalog: claudeCatalog,
       tools: claudeTools,
@@ -162,7 +164,9 @@ export const start: StartAgent = (koloft) => {
       writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
-        const r = await k.machines.machine(host).sh(LIVE_REGISTRY_ON_A_MACHINE_SH, [])
+        const r = await k.machines
+          .machine(host)
+          .sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [])
         if (r.code !== 0) throw new Error(problemOf(r))
         return r.stdout.toString('utf8')
       }
@@ -177,8 +181,6 @@ export const start: StartAgent = (koloft) => {
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
-          projectPromptFile: (folder, rules, quietTurnEnds) =>
-            k.projectPromptFile(agent.id, folder, rules, quietTurnEnds),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,
           pastedPicturesDir: k.pastedPicturesDir
@@ -190,7 +192,6 @@ export const start: StartAgent = (koloft) => {
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
           agentTools: k.agentTools.enabled,
-          projectPrompt: (rules, quietTurnEnds) => k.projectPrompt(agent.id, rules, quietTurnEnds),
           docsWritingOn: k.docsWritingOn,
           hookSettings: (tabId, dir, allowKoloft) =>
             machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft)
@@ -199,7 +200,6 @@ export const start: StartAgent = (koloft) => {
         remoteTargets: k.machines.targets,
         sessionRebound: k.sessionRebound,
         machines: k.machines,
-        projectRules: k.stored.projectRules,
         workspaceInstructions: k.stored.workspaceInstructions,
         userData: () => userData,
         setupLine: k.machines.setupLine,
@@ -249,6 +249,7 @@ export const start: StartAgent = (koloft) => {
         },
         remoteProjectsRoot: (host) => mirrorProjectsRoot(userData, host),
         pinnedPaths: w.pinnedPaths,
+        listedPaths: w.listedPaths,
         remoteTargets: w.remoteTargets,
         kept: w.kept,
         rereadRows: w.rereadRows,

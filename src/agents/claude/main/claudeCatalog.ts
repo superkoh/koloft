@@ -1,7 +1,7 @@
 import path from 'path'
 import type { McpServer } from '@shared/types'
 import type { AgentCatalog, AgentOneShot } from '@core/agent/agentsMain'
-import type { ModelAndEffort } from '@core/assistModels'
+import { WORDS_NOT_PROBED, type ModelAndEffort } from '@core/assistModels'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 import {
   asRecord,
@@ -92,14 +92,13 @@ export const claudeOneShot: AgentOneShot = {
   argv: (job, launch) => CLAUDE_ONE_SHOT(job.system, launch),
   stdin: (job) => job.prompt,
   answerFrom: (stdout) => stdout,
-  // CC§9
-  saysItHasNoSuchModel: /issue with the selected model/
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
 export const claudeCatalog: AgentCatalog = {
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
   // CC§31
-  listedModels: async () => undefined,
+  listedModelsOf: async () => undefined,
   oneShot: claudeOneShot,
   // CC§22
   mcpServersOn: async (folders) => {

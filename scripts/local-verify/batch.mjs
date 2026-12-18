@@ -3,7 +3,7 @@ import { exec, git } from './exec.mjs'
 import { verify, formatVerify, checksRanInFull, UNIT_RAN_IN_FULL } from './verify.mjs'
 import { stamp, stampDescription } from './stamp.mjs'
 import { appendLedger, readLedger, LEDGER_KIND } from './ledger.mjs'
-import { e2eRecordHolds, recordCoversVerify, runE2eSpecs } from './e2e.mjs'
+import { e2eRecordHolds, recordCoversVerify, runE2eSpecs, specOfEntry } from './e2e.mjs'
 import { isAlive } from '../worktree-deps-state.mjs'
 import { OUTCOME, dropHanded, readHanded, recordResult, writeHanded } from './queue.mjs'
 
@@ -33,9 +33,12 @@ export function openBatches(ledger) {
 export function pickE2eSpecs(prs) {
   const recordedBy = new Map()
   for (const p of prs)
-    for (const s of new Set(p.e2e.specs)) recordedBy.set(s, (recordedBy.get(s) ?? 0) + 1)
-  const specs = new Set([...recordedBy].filter(([, n]) => n >= 2).map(([s]) => s))
-  for (const p of prs) if (p.e2e.mustRun) for (const s of p.e2e.specs) specs.add(s)
+    for (const s of new Set(p.e2e.specs.map(specOfEntry)))
+      recordedBy.set(s, (recordedBy.get(s) ?? 0) + 1)
+  const specs = new Set()
+  for (const p of prs)
+    for (const s of p.e2e.specs)
+      if (p.e2e.mustRun || recordedBy.get(specOfEntry(s)) >= 2) specs.add(s)
   return [...specs].sort()
 }
 
@@ -70,7 +73,7 @@ export function makeBatch({
   github,
   run = exec,
   verifyDir = (d) => verify(d, { run }),
-  runE2e = (d, specs) => runE2eSpecs(d, specs, { run }),
+  runE2e = (d, specs, own) => runE2eSpecs(d, specs, { run, own }),
   ensureDeps = async () => {},
   log = console.log,
   now = () => new Date(),
@@ -80,6 +83,7 @@ export function makeBatch({
   const ledger = (entry) => appendLedger(entry, { cwd: dir, run, now })
   const g = (args) => git(run, dir, args)
   let batchId = null
+  let ciNote = null
   const resolved = new Map()
 
   async function fetchBase() {
@@ -101,7 +105,11 @@ export function makeBatch({
 
   function settle(p, outcome, why = null) {
     resolved.set(p.number, outcome)
-    recordResult(folder, { pr: p.number, outcome, why, batch: batchId }, now())
+    recordResult(
+      folder,
+      { pr: p.number, outcome, why, ...(ciNote && { note: ciNote }), batch: batchId },
+      now()
+    )
     if (outcome === OUTCOME.merged || outcome === OUTCOME.rejected) dropHanded(folder, p.number)
   }
 
@@ -116,7 +124,7 @@ export function makeBatch({
           `local-verify did not merge this PR and took it out of the \`${label}\` queue:`,
           '',
           '```',
-          why,
+          why.replaceAll('```', "'''"),
           '```',
           '',
           `Fix it, then hand it in again with \`node scripts/local-verify.mjs --merge ${p.number}\`.`
@@ -277,10 +285,12 @@ export function makeBatch({
           }
         ]
       }
-    const specs = [...new Set([...pickE2eSpecs(steps), ...inherited])].sort()
+    const own = pickE2eSpecs(steps)
+    const specs = [...new Set([...own, ...inherited])].sort()
     if (result.ok && specs.length > 0) {
       log(`Running e2e: ${specs.join(' ')}`)
-      const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs))
+      const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own))
+      for (const s of e2e.skipped ?? []) log(`  skipped: ${s}`)
       result = {
         ...result,
         ok: !e2e.why,
@@ -404,6 +414,7 @@ export function makeBatch({
 
   return async function runBatch({ id }) {
     batchId = id
+    ciNote = null
     const checked = await recoverOpenBatches()
     const noteBase = (outcome) =>
       checked && ledger({ kind: LEDGER_KIND.batchEnd, batch: id, outcome, baseVerified: checked })
@@ -413,16 +424,20 @@ export function makeBatch({
       await noteBase('nothing queued')
       return { ok: checked?.ok !== false, merged: [] }
     }
-    const ci = checked?.ok === false ? null : await github.lastFinishedCi(base)
-    if (checked?.ok === false || ci?.conclusion === 'failure') {
-      const why = ci
-        ? `The last finished CI run on ${base} failed (${ci.url}); fix ${base} first.`
-        : `${base} at ${checked.head} fails local-verify; fix ${base} first.`
+    if (checked?.ok === false) {
+      const why = `${base} at ${checked.head} fails local-verify; fix ${base} first.`
       log(`!!! ${why}`)
       for (const p of queued) settle(p, OUTCOME.stopped, why)
       await noteBase('stopped')
       return { ok: false, why }
     }
+    // ADR-0056
+    const ci = await github.lastFinishedCi(base).catch((error) => {
+      log(`! Could not check the last CI run on ${base}: ${error.message}`)
+      return null
+    })
+    if (ci?.conclusion && ci.conclusion !== 'success')
+      ciNote = `The last finished CI run on ${base} did not pass (${ci.conclusion}): ${ci.url}. Tell the owner.`
     const baseHead = await fetchBase()
     await ledger({
       kind: LEDGER_KIND.batchStart,
@@ -472,6 +487,7 @@ export function makeBatch({
       ...(checked && { baseVerified: checked }),
       ...halted
     })
-    return { ok: outcome === 'done', merged, rejected, halted }
+    if (ciNote) log(`! ${ciNote}`)
+    return { ok: outcome === 'done', merged, rejected, halted, ...(ciNote && { ciNote }) }
   }
 }

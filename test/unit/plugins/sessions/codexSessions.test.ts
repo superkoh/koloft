@@ -38,13 +38,14 @@ import { execFileSync } from 'child_process'
 import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
-import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/main/codexMinimum'
+import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
 import { portOffset } from '@shared/worktreeName'
 import { keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
+import { PLACEHOLDER_TITLES } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { passOf } from '../../../../src/main/tabPass'
-import { startToolShim } from '../../../../src/main/toolShim'
+import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
@@ -245,6 +246,7 @@ beforeEach(() => {
       nextId: vi.fn(() => 'pty-reserved'),
       create: vi.fn(() => ({ id: `pty-${++tab}` })),
       kill: vi.fn(),
+      write: vi.fn(),
       clearResumeIntent: vi.fn()
     } as unknown as CodexSessionDeps['pty'],
     runtime: new SessionRuntime(),
@@ -288,6 +290,12 @@ afterEach(async () => {
 })
 
 describe('CodexSessions', () => {
+  it('Force Close of a Codex session on a machine with no tab shows the owner nothing of its own, so it answers that nobody was told anything and the sidebar may still warn', async () => {
+    const backend = storedBackend(sessions, {} as never, {} as never, () => false)
+
+    await expect(backend.endOnTheMachine('devbox', codexSessionKey(A))).resolves.toBe(false)
+  })
+
   it('moves binding and membership ownership to the native switched checkout', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
@@ -299,6 +307,23 @@ describe('CodexSessions', () => {
     })
     expect(sessions.list()[0]).toMatchObject({ sessionId: codexSessionKey(B), cwd: other })
     expect(sessions.rows(repo).map((row) => row.id)).toEqual([codexSessionKey(A)])
+  })
+
+  // CODEX§14
+  it('picks "1. Try new model" once when a Codex tab stops before its thread opens at the question about a retiring model, and presses nothing for the same rows once the thread is open', async () => {
+    const question = fs.readFileSync(
+      path.join(__dirname, '../../../e2e/fixtures/codex-model-retirement-question.bin'),
+      'utf8'
+    )
+    const asking = await sessions.launch({ kind: 'codex', cwd: repo, firstPrompt: 'hello' })
+    sessions.terminalSaid(asking.id, question)
+    sessions.terminalSaid(asking.id, question)
+    expect(vi.mocked(deps.pty.write).mock.calls).toEqual([[asking.id, '1']])
+
+    const open = await sessions.launch({ kind: 'codex', cwd: other })
+    bind(1, B, other)
+    sessions.terminalSaid(open.id, question)
+    expect(deps.pty.write).toHaveBeenCalledTimes(1)
   })
 
   it('starts the Codex TUI with its update notice turned off, so nothing covers a new session', async () => {
@@ -537,6 +562,53 @@ describe('CodexSessions', () => {
     ).toEqual({ [A]: 'Fix the login', [B]: 'Renamed meanwhile' })
   })
 
+  it("a machine's first heartbeat answer after Koloft starts lists that machine when a session remembered there still has the default name, so it takes the name the machine has for it", async () => {
+    deps.machine = fakeMachine()
+    const remoteRepo = keyedOn('box', '/srv/repo')!
+    sessions.store.upsertMember({
+      id: A,
+      key: codexSessionKey(A, 'box'),
+      workspacePath: remoteRepo,
+      cwd: remoteRepo,
+      title: PLACEHOLDER_TITLES.codex,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    mocks.request.mockImplementation(async (_method, params) => ({
+      data: params.archived ? [] : [{ id: A, cwd: '/srv/repo', name: 'Fix the login' }]
+    }))
+    await expect(sessions.relistMachine('box', true)).resolves.toBe(true)
+    expect(sessions.rows(remoteRepo).map((r) => r.title)).toEqual(['Fix the login'])
+  })
+
+  it("a machine's first heartbeat answer after Koloft starts does not list that machine when every session remembered there has its name, though one on another machine or on this Mac still has the default name", async () => {
+    let homeChecks = 0
+    deps.machine = fakeMachine({
+      run: (command) => {
+        if (command === HAS_CODEX_HOME_CMD) homeChecks++
+        return { code: 0 }
+      }
+    })
+    const remember = (id: string, machine: string | undefined, title: string): void => {
+      const workspace = machine ? keyedOn(machine, '/srv/repo')! : repo
+      sessions.store.upsertMember({
+        id,
+        key: codexSessionKey(id, machine),
+        workspacePath: workspace,
+        cwd: workspace,
+        title,
+        createdAt: 1,
+        updatedAt: 1
+      })
+    }
+    remember(A, 'box', 'Fix the login')
+    remember(B, 'other-box', PLACEHOLDER_TITLES.codex)
+    remember(randomUUID(), undefined, PLACEHOLDER_TITLES.codex)
+    await expect(sessions.relistMachine('box', true)).resolves.toBe(true)
+    expect(homeChecks).toBe(0)
+    expect(mocks.request).not.toHaveBeenCalled()
+  })
+
   // CODEX§16
   it("a later listing of a remote machine asks its open Codex line alone while that line lists sessions, and checks the machine's Codex home again once it lists none", async () => {
     let homeChecks = 0
@@ -740,6 +812,15 @@ describe('CodexSessions', () => {
     const closing = sessions.stop(first.id)
     expect(sessions.launchedSessions().map((s) => s.account)).toEqual(['work'])
     await closing
+  })
+
+  it('a launch whose model only some accounts list asks the picker among those accounts, and runs the picked account’s own id of the model', async () => {
+    const modelOnAccounts = { work: 'gpt-6.1-sol', home: 'gpt-6.3-sol' }
+    vi.mocked(deps.pickHome).mockReturnValue({ account: 'work', home: '/homes/work' })
+    await sessions.launch({ kind: 'codex', cwd: repo, model: 'gpt-6.3-sol', modelOnAccounts })
+    expect(vi.mocked(deps.pickHome)).toHaveBeenCalledWith(undefined, modelOnAccounts)
+    const argv = vi.mocked(deps.pty.create).mock.calls[0][0].argv!
+    expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-6.1-sol')
   })
 
   it('a Codex tab says which account it was launched on, and none once it is gone', async () => {
@@ -1305,7 +1386,10 @@ describe('CodexSessions', () => {
 
   it.each([
     { moment: 'still checks that Codex is there', holds: 'availability' },
-    { moment: 'has taken the folder over and reads the project rules', holds: 'projectRules' },
+    {
+      moment: "has taken the folder over and reads the workspace's instructions",
+      holds: 'workspaceInstructions'
+    },
     { moment: 'is a resume that waits for the folder to settle', holds: 'whenSettled' }
   ] as const)(
     'closing a tab whose untouched worktree a second session of the same agent is starting in keeps the folder while that session $moment',
@@ -1322,11 +1406,11 @@ describe('CodexSessions', () => {
           await held.promise
           return { id: 'codex', available: true }
         })
-      else if (holds === 'projectRules')
-        deps.projectRules = async () => {
+      else if (holds === 'workspaceInstructions')
+        deps.workspaceInstructions = async () => {
           reached.resolve()
           await held.promise
-          return undefined
+          return []
         }
       else {
         addMember(A, made.worktreePath, made.id)
@@ -1678,13 +1762,11 @@ describe('CodexSessions', () => {
   it("with agent tools on, the app-server is told to run koloft help and to hand work needing its own worktree to a Koloft session, is given Koloft's skills folder, a koloft request dropped in the run's own folder is answered for that tab, and stopping the run removes the folder", async () => {
     const answer = vi.fn()
     deps.agent = { enabled: () => true, answer, skillsFolder: () => '/koloft/plugin/skills' }
-    deps.projectRules = async () => 'Code: high.'
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
     const hint = transports[0].options.configOverrides?.find((c) =>
       c.startsWith('developer_instructions=')
     )
     expect(hint).toContain('koloft help')
-    expect(hint).toContain('Code: high.')
     expect(hint).toContain('koloft session new -w')
     expect(transports[0].options.skillRoots).toEqual([
       '/koloft/plugin/skills',
@@ -1704,6 +1786,31 @@ describe('CodexSessions', () => {
       .toContainEqual([launched.id, requestDir, 'req-1.json', request])
     await sessions.stop(launched.id)
     expect(fs.existsSync(requestDir)).toBe(false)
+  })
+
+  // CODEX§4
+  it('the Stop on a background command asks Codex to end it by the process id it started with, on its thread, and says so when Codex had already ended it', async () => {
+    const launched = await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    const command = { type: 'commandExecution', id: 'dev', command: 'npm run dev' }
+    transports[0].options.onFrame('server', {
+      method: 'item/started',
+      params: { threadId: A, item: { ...command, status: 'inProgress', processId: '61024' } }
+    })
+    const item = sessions.list()[0].background![0]
+    expect(item).toMatchObject({ label: 'npm run dev', stoppable: true })
+    vi.mocked(transports[0].request)
+      .mockResolvedValueOnce({ terminated: true })
+      .mockResolvedValueOnce({ terminated: false })
+    expect(await sessions.stopBackground(launched.id, item.id)).toBeNull()
+    expect(transports[0].request).toHaveBeenCalledWith(
+      'thread/backgroundTerminals/terminate',
+      { threadId: A, processId: '61024' },
+      expect.any(Number)
+    )
+    expect(await sessions.stopBackground(launched.id, item.id)).toBe(
+      'That command had already ended.'
+    )
   })
 
   // CODEX§17
@@ -1734,6 +1841,22 @@ describe('CodexSessions', () => {
     )
     expect(hint).toContain('ROLE-TEXT')
     expect(hint).not.toContain('HELPERS')
+  })
+
+  // CODEX§17
+  it("the owner's own developer_instructions, as Codex reads them for the tab's folder, come first in the ones Koloft hands the app-server, since Koloft's would otherwise replace them", async () => {
+    deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
+    mocks.request.mockImplementation(async (method: string) =>
+      method === 'config/read' ? { config: { developer_instructions: 'OWNER-OTTER' } } : {}
+    )
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+    const hint = transports[0].options.configOverrides!.find((c) =>
+      c.startsWith('developer_instructions=')
+    )!
+    const handed = JSON.parse(hint.slice('developer_instructions='.length)) as string
+    expect(handed.startsWith('OWNER-OTTER\n\n')).toBe(true)
+    expect(handed).toContain('koloft help')
   })
 
   // ADR-0031

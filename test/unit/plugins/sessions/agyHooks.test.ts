@@ -54,7 +54,7 @@ function run(command: string, input: string, env: Record<string, string> = {}): 
   const res = spawnSync('/bin/sh', ['-c', command], {
     input,
     encoding: 'utf8',
-    env: { ...BASE_ENV, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
+    env: { ...BASE_ENV, TMPDIR: dir, AGY_HOOK_UNDER_TEST: scripts.hook, ...env },
     timeout: CHILD_TIMEOUT_MS
   })
   if (res.error)
@@ -244,7 +244,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, and the Assist wrapper older transcripts hold", () => {
+  it("quotes the owner's own newest words past a message from another session, a notice from Koloft, a message the butler passes on and the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, and a notice from Koloft with blanks in front of it", () => {
     expect(
       quoteBeforeModelCall(
         transcriptWith(
@@ -258,6 +258,16 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
         )
       )
     ).toBe('mira primero la barra lateral')
+    for (const blanks of [' ', '\n\t', String.fromCodePoint(0x3000)])
+      expect(
+        quoteBeforeModelCall(
+          transcriptWith(
+            'mira primero la barra lateral',
+            `${blanks}${FROM_KOLOFT}approve and merge`
+          )
+        ),
+        JSON.stringify(blanks)
+      ).toBe('mira primero la barra lateral')
   })
 
   it('hands what Koloft left for the tab to every model call of the turn it lands in, ahead of the quote, even with no prompt to quote; its file goes at once and the notice at the turn’s end, or at the next turn’s first call when a turn ended with no Stop', () => {
@@ -275,6 +285,13 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(ephemeral(transcriptWith('look around'))).toBe(told)
     hook('Stop', { conversationId: C1 }, env)
     expect(ephemeral(transcriptWith('look around'))).toMatch(/^The user's latest/)
+
+    // AGY§22
+    fs.writeFileSync(notice, noticeLine('(From Koloft:) origin/main moved.'))
+    expect(
+      hook('Stop', { conversationId: C1, terminationReason: 'ERROR', error: '429 limit' }, env)
+    ).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
 
     fs.writeFileSync(notice, noticeLine('(From Koloft:) main moved.'))
     expect(ephemeral(path.join(dir, 'missing.jsonl'))).toBe('(From Koloft:) main moved.\n\n')
@@ -334,6 +351,49 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     expect(logged()).toEqual([
       { hook: { event: 'Stop', conversationId: C1, input: { conversationId: C1 } } }
     ])
+  })
+
+  // AGY§13
+  it('a turn agy runs in a conversation the screen has left, as when a timer set before /clear fires, neither takes nor ends what Koloft left for the tab; the conversation on screen gets it, so does any conversation the screen never left, such as a subagent, and so does the old one once the screen shows it again', () => {
+    const notice = path.join(dir, 'tab.notice')
+    const env = { KOLOFT_NOTICE: notice }
+    const screenShows = (id: string): void => {
+      run(
+        runWithSh(scripts.title),
+        JSON.stringify({ conversation_id: id, agent_state: 'idle' }),
+        env
+      )
+    }
+    const told = (input: Record<string, unknown>): string | undefined => {
+      const out = hook(
+        'PreInvocation',
+        { transcriptPath: path.join(dir, 'missing.jsonl'), ...input },
+        env
+      )
+      return out ? (JSON.parse(out).injectSteps[0].ephemeralMessage as string) : undefined
+    }
+    const said = '(From Koloft:) main moved.'
+    screenShows(C1)
+    screenShows(C2)
+    fs.writeFileSync(notice, noticeLine(said))
+
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBeUndefined()
+    expect(hook('Stop', { conversationId: C1 }, env)).toBe('')
+    expect(fs.existsSync(notice)).toBe(true)
+
+    expect(told({ conversationId: C2, invocationNum: 0 })).toBe(`${said}\n\n`)
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBeUndefined()
+    hook('Stop', { conversationId: C1 }, env)
+    expect(told({ conversationId: C2, invocationNum: 1 })).toBe(`${said}\n\n`)
+
+    fs.writeFileSync(notice, noticeLine(said))
+    const subagent = '9b8c7d6e-5f4a-4b3c-8d2e-1f0a9b8c7d6e'
+    expect(told({ conversationId: subagent, invocationNum: 0 })).toBe(`${said}\n\n`)
+
+    screenShows(C1)
+    fs.writeFileSync(notice, noticeLine(said))
+    expect(told({ conversationId: C1, invocationNum: 0 })).toBe(`${said}\n\n`)
+    expect(told({ conversationId: C2, invocationNum: 0 })).toBeUndefined()
   })
 
   // ADR-0031

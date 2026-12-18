@@ -5,7 +5,7 @@ import { IconClose, IconLock, IconSignIn, IconWebPage } from '@renderer/icons'
 import { focusOnceNoDialogIsOpen } from '@renderer/dialogOpen'
 import { isComposing } from '@renderer/keys'
 import type { OverTerminal, PageAsk } from '@renderer/slots'
-import { useAsked, useSecretAsks } from './state'
+import { NO_ASKS, useAsked, useSecretAsks } from './state'
 
 type SudoAsk = Extract<SecretAskView, { kind: 'sudo' }>
 type WebAsk = Exclude<SecretAskView, { kind: 'sudo' }>
@@ -18,16 +18,16 @@ function webAskOf(asks: readonly SecretAskView[], tabId: string | null): WebAsk 
   return asks.find((a): a is WebAsk => a.tabId === tabId && a.kind !== 'sudo')
 }
 
-export function useSudoOverTerminal(): (tabId: string) => OverTerminal | undefined {
-  const asks = useAsked()
+export function useSudoOverTerminal(on: boolean): (tabId: string) => OverTerminal | undefined {
+  const asks = useAsked(on)
   return (tabId) => {
     const ask = sudoAskOf(asks, tabId)
     return ask && ((shown) => <SudoDialog key={ask.id} ask={ask} shown={shown} />)
   }
 }
 
-export function usePageAsk(ownerTab: string | null): PageAsk | undefined {
-  const ask = useSecretAsks((s) => webAskOf(s.asks, ownerTab))
+export function usePageAsk(ownerTab: string | null, on: boolean): PageAsk | undefined {
+  const ask = useSecretAsks((s) => (on ? webAskOf(s.asks, ownerTab) : undefined))
   return (
     ask && {
       id: ask.id,
@@ -37,8 +37,10 @@ export function usePageAsk(ownerTab: string | null): PageAsk | undefined {
   )
 }
 
-export const useTappedGuests = (): readonly number[] =>
-  useSecretAsks(useShallow((s) => s.asks.flatMap((a) => (a.kind === 'tap' ? [a.guestId] : []))))
+export const useTappedGuests = (on: boolean): readonly number[] =>
+  useSecretAsks(
+    useShallow((s) => (on ? s.asks : NO_ASKS).flatMap((a) => (a.kind === 'tap' ? [a.guestId] : [])))
+  )
 
 export function SudoDialog({ ask, shown }: { ask: SudoAsk; shown: boolean }): JSX.Element {
   const [value, setValue] = useState('')

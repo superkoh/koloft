@@ -12,7 +12,11 @@ import {
   GUIDE_MOVED_NEWS,
   pluginsChangedNews
 } from '../../../../src/plugins/butler/api'
-import { butlerLinesGained, linesCameNews } from '../../../../src/plugins/butler/prompts/role'
+import {
+  butlerLinesGained,
+  linesCameNews,
+  linesGoneNews
+} from '../../../../src/plugins/butler/prompts/role'
 import type { BackendId, ButlerSession } from '@shared/types'
 import type { InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
@@ -128,6 +132,11 @@ function make(): Butler {
   const butler = new Butler(deps)
   return butler
 }
+
+const discordLines = (): string[] =>
+  butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
+
+const everyNoticeSettled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 async function opened(c: Butler): Promise<string> {
   const before = started.length
@@ -516,7 +525,6 @@ describe('the butler', () => {
     noticeArrives = false
     todoOn = false
     c.whatItKnowsMayHaveChanged()
-    c.whatItKnowsMayHaveChanged()
     expect(notices).toHaveLength(1)
     land()
     await vi.waitFor(() =>
@@ -536,20 +544,26 @@ describe('the butler', () => {
     expect(notices[1]).toContain(': Todo is now off. ')
   })
 
-  it('two messages on their way at once that both fail leave both changes to tell at the next resume', async () => {
+  it('a change made while a message is on its way waits for it; when that message fails, both changes are told together in the next message, and when that fails too, at the next resume', async () => {
     const c = make()
     const tab = await opened(c)
     c.onBound(tab, CLAUDE_KEY)
-    let land = (): void => {}
-    noticeLands = new Promise((resolve) => (land = resolve))
+    let landFirst = (): void => {}
+    noticeLands = new Promise((resolve) => (landFirst = resolve))
     noticeArrives = false
     todoOn = false
     c.whatItKnowsMayHaveChanged()
     passwordsOn = false
     c.whatItKnowsMayHaveChanged()
-    expect(notices).toHaveLength(2)
-    expect(notices[1]).toContain(': Passwords and sign-in is now off. ')
-    land()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).not.toContain('Passwords and sign-in is now')
+
+    let landSecond = (): void => {}
+    noticeLands = new Promise((resolve) => (landSecond = resolve))
+    landFirst()
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices[1]).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    landSecond()
     await vi.waitFor(() =>
       expect(session.pluginsSeen).toEqual({
         key: CLAUDE_KEY,
@@ -563,7 +577,88 @@ describe('the butler', () => {
     noticeArrives = true
     transcripts.add(CLAUDE_KEY)
     await c.open()
-    expect(notices[2]).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+    expect(notices.at(-1)).toContain(': Todo is now off, Passwords and sign-in is now off. ')
+  })
+
+  it('only one message is on its way to the butler at a time: a change made meanwhile is sent once that message is in, telling only what the butler has not heard yet', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    todoOn = false
+    c.whatItKnowsMayHaveChanged()
+    expect(notices).toHaveLength(1)
+    passwordsOn = false
+    c.whatItKnowsMayHaveChanged()
+    expect(notices).toHaveLength(1)
+
+    land()
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices[1]).toContain(': Passwords and sign-in is now off. ')
+    expect(notices[1]).not.toContain('Todo is now')
+    await vi.waitFor(() =>
+      expect(session.pluginsSeen).toEqual({
+        key: CLAUDE_KEY,
+        on: { todo: false, passwords: false },
+        facts: []
+      })
+    )
+  })
+
+  it('a Discord bind and unbind whose messages both fail, because the butler closed, leave its record knowing no Discord sentences, so a bind later is told them at its next resume', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    facts = [DISCORD_BOUND]
+    c.whatItKnowsMayHaveChanged()
+    facts = []
+    c.whatItKnowsMayHaveChanged()
+    c.onPtyExit(tab)
+    land()
+    await everyNoticeSettled()
+    expect(session.pluginsSeen).toEqual({
+      key: CLAUDE_KEY,
+      on: { todo: true, passwords: true },
+      facts: []
+    })
+
+    facts = [DISCORD_BOUND]
+    transcripts.add(CLAUDE_KEY)
+    const toldBefore = notices.length
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    expect(notices.slice(toldBefore)).toEqual([`${FROM_KOLOFT}${linesCameNews(discordLines())}`])
+  })
+
+  it('a switch turned off and back on whose messages both fail, because the butler closed, leaves its record as the butler last heard it, so turning it off later is told at its next resume', async () => {
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    let land = (): void => {}
+    noticeLands = new Promise((resolve) => (land = resolve))
+    todoOn = false
+    c.whatItKnowsMayHaveChanged()
+    todoOn = true
+    c.whatItKnowsMayHaveChanged()
+    c.onPtyExit(tab)
+    land()
+    await everyNoticeSettled()
+    expect(session.pluginsSeen).toEqual({
+      key: CLAUDE_KEY,
+      on: { todo: true, passwords: true },
+      facts: []
+    })
+
+    todoOn = false
+    transcripts.add(CLAUDE_KEY)
+    const toldBefore = notices.length
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    expect(notices.slice(toldBefore)).toHaveLength(1)
+    expect(notices.at(-1)).toContain(': Todo is now off. ')
   })
 
   it('a conversation from before Koloft kept what it knows of the plugins is told nothing of a switch at its first resume, only of later ones', async () => {
@@ -581,17 +676,18 @@ describe('the butler', () => {
     expect(notices[0]).toContain(': Passwords and sign-in is now on. ')
   })
 
-  it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came with no switch turned, pinned', async () => {
+  it('what it is told when a switch turned on adds sentences to its prompt, and when sentences came or went with no switch turned, pinned', async () => {
     const off = { on: { github: false }, facts: [] }
     const on = { on: { github: true }, facts: [] }
     await expect(
       pluginsChangedNews([{ name: 'GitHub', on: true }], butlerLinesGained(name, 'claude', off, on))
     ).toMatchFileSnapshot('../../prompt-text/butler/plugins-changed-with-lines.txt')
-    await expect(
-      linesCameNews(
-        butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] })
-      )
-    ).toMatchFileSnapshot('../../prompt-text/butler/lines-came.txt')
+    await expect(linesCameNews(discordLines())).toMatchFileSnapshot(
+      '../../prompt-text/butler/lines-came.txt'
+    )
+    await expect(linesGoneNews(discordLines())).toMatchFileSnapshot(
+      '../../prompt-text/butler/lines-gone.txt'
+    )
   })
 
   it('the sentences told for a plugin come from every slot plugins fill in the butler’s role: those only for the butler, those for its folder, and those about the koloft command, in the role’s order', () =>
@@ -605,7 +701,7 @@ describe('the butler', () => {
     ).toEqual([
       expect.stringContaining('koloft session list, with no options, gives you every session'),
       expect.stringContaining("What you send a project's session"),
-      expect.stringContaining('Every session you start gets the model and effort')
+      expect.stringContaining('Start a session without --model and --effort')
     ]))
 
   it('a conversation started while a plugin was off is told, with the switch, the sentences that plugin adds to its prompt; one that never had them off is told none', async () => {
@@ -629,8 +725,10 @@ describe('the butler', () => {
       )}`
     )
 
+    await everyNoticeSettled()
     passwordsOn = false
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     passwordsOn = true
     c.whatItKnowsMayHaveChanged()
     await vi.waitFor(() => expect(notices).toHaveLength(3))
@@ -642,7 +740,7 @@ describe('the butler', () => {
     ['codex', CODEX_KEY, false],
     ['agy', 'agy:local:t3', false]
   ] as const)(
-    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs',
+    'a %s butler is told the owner’s Discord messages come as another session’s only when its agent shows a passed-on message so, in its role at resume and when Discord is bound while it runs, and is told they no longer hold once it is unbound',
     async (backend, key, asAnotherSession) => {
       const fromAnotherSession = 'reach you as a message from another session'
       choice = { backend }
@@ -656,10 +754,15 @@ describe('the butler', () => {
       const role = c.identityOfLaunch(conductorFolder(userData), key)?.role ?? ''
       expect(role).toContain('start with [Discord]')
       expect(role.includes(fromAnotherSession)).toBe(asAnotherSession)
+      facts = []
+      c.whatItKnowsMayHaveChanged()
+      await vi.waitFor(() => expect(notices).toHaveLength(2))
+      expect(notices[1]).toContain('took out of your instructions')
+      expect(notices[1]).toContain('start with [Discord]')
     }
   )
 
-  it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; unbound and bound again it is told nothing; one that missed them hears them at its next resume', async () => {
+  it('once Discord has a bound channel, a running conversation is told Discord’s sentences once; one that missed them hears them at its next resume; unbound, it is told once they no longer hold, and bound again, told them again', async () => {
     const relay = "The owner's Discord messages reach you"
     const c = make()
     const tab = await opened(c)
@@ -681,19 +784,34 @@ describe('the butler', () => {
     const back = await c.open()
     if (!back.ok) throw new Error(back.error)
     expect(notices).toHaveLength(2)
-    expect(notices[1]).toBe(
-      `${FROM_KOLOFT}${linesCameNews(butlerLinesGained(name, 'claude', { on: {}, facts: [] }, { on: {}, facts: [DISCORD_BOUND] }))}`
-    )
+    expect(notices[1]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines())}`)
 
     c.onBound(back.tabId, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
+    c.whatItKnowsMayHaveChanged()
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices[2]).toBe(`${FROM_KOLOFT}${linesGoneNews(discordLines())}`)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
-    expect(notices).toHaveLength(2)
+    await vi.waitFor(() => expect(notices).toHaveLength(4))
+    expect(notices[3]).toBe(`${FROM_KOLOFT}${linesCameNews(discordLines())}`)
   })
 
-  it('told that Discord is off, a conversation whose channel was unbound before no longer counts as having Discord’s sentences, so it is told them when Discord is on and bound again', async () => {
+  it('when Discord is switched off, which also unbinds it for the butler, a running conversation is told only that Discord is off', async () => {
+    discordOn = true
+    facts = [DISCORD_BOUND]
+    const c = make()
+    const tab = await opened(c)
+    c.onBound(tab, CLAUDE_KEY)
+    discordOn = false
+    facts = []
+    c.whatItKnowsMayHaveChanged()
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]).toBe(`${FROM_KOLOFT}${pluginsChangedNews([{ name: 'Discord', on: false }])}`)
+  })
+
+  it('a conversation whose channel was unbound is not told Discord’s sentences when Discord is switched off and on again, only once a channel is bound again', async () => {
     const relay = "The owner's Discord messages reach you"
     discordOn = true
     facts = [DISCORD_BOUND]
@@ -702,16 +820,18 @@ describe('the butler', () => {
     c.onBound(tab, CLAUDE_KEY)
     facts = []
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     discordOn = false
     c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
     discordOn = true
     c.whatItKnowsMayHaveChanged()
-    await vi.waitFor(() => expect(notices).toHaveLength(2))
-    expect(notices.join('')).not.toContain(relay)
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices.slice(1).join('')).not.toContain(relay)
     facts = [DISCORD_BOUND]
     c.whatItKnowsMayHaveChanged()
-    await vi.waitFor(() => expect(notices).toHaveLength(3))
-    expect(notices[2]).toContain(relay)
+    await vi.waitFor(() => expect(notices).toHaveLength(4))
+    expect(notices[3]).toContain(relay)
   })
 
   it('a conversation whose record is from before Koloft kept what it knows of Discord is told Discord’s sentences once a channel is bound', async () => {
@@ -808,22 +928,6 @@ describe('the butler', () => {
     }
   )
 
-  // AGY§21
-  it('says which model it runs on in place of the picked one: under its own name, or in the same line as why it starts a new conversation', async () => {
-    const modelNote = 'This account has no gemini-4-carbon model, so it runs on gemini-4-neon.'
-    choice = { backend: 'agy', model: 'gemini-4-neon', modelNote }
-    await opened(make())
-    expect(toasts).toEqual([`Alfred: ${modelNote}`])
-
-    toasts = []
-    session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
-    transcripts.add(CLAUDE_KEY)
-    await opened(make())
-    expect(toasts).toEqual([
-      `Alfred now runs on Antigravity, so it starts a new conversation. ${modelNote}`
-    ])
-  })
-
   // CC§3 CODEX§11
   it('given a model and thinking, it resumes its conversation with them and remembers them; set back to the tool’s own, it starts a new conversation and says so, since the old one would keep what it was given', async () => {
     session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
@@ -851,6 +955,19 @@ describe('the butler', () => {
     c.onPtyExit('tab-1')
     choice = { error: 'Alfred cannot start: no.' }
     expect(await c.open()).toEqual({ ok: false, error: 'Alfred cannot start: no.' })
+  })
+
+  it('when it cannot run, it does not resume its last conversation either, and adds no toast of its own to the reason it gives back', async () => {
+    session = { sessionIds: [CODEX_KEY], lastSessionKey: CODEX_KEY }
+    transcripts.add(CODEX_KEY)
+    choice = { error: 'No Codex account has Sol (set in: Alfred)' }
+    expect(await make().open('[Discord] hi')).toEqual({
+      ok: false,
+      error: 'No Codex account has Sol (set in: Alfred)'
+    })
+    expect(started).toEqual([])
+    expect(resumed).toEqual([])
+    expect(toasts).toEqual([])
   })
 
   it('refuses to open while its conversation runs in another process, and says so when its tab never comes', async () => {

@@ -31,6 +31,7 @@ import {
   installRemoteAgy,
   killFakeRemote,
   launchWithRemote,
+  machineAgyCalls,
   machineCodexLog,
   machineHome,
   seedRemoteWorkspace
@@ -321,6 +322,51 @@ test.describe('the same ⌗ Scratchpad node for the other agents: the folder out
       await expect
         .poll(() => scratchpadNames(page), { timeout: 60_000 })
         .toEqual(['scratch', 'walkthrough.md'])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§12
+  test('a remote Antigravity tab that the restarted Koloft attaches to, still running on that machine, lists agy’s folder for the conversation there with nothing typed after the restart', async ({
+    env
+  }) => {
+    installAgy(env)
+    installFakeRemote(env)
+    installRemoteAgy(env)
+    seedRemoteWorkspace(env)
+    seedSettings(env, { hintsOff: true })
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      await agyReady(page)
+      await runIn(page, centerTerm(page), 'survive a restart')
+      const row = (p: Page): Locator =>
+        wsRows(p, REMOTE_WS_NAME).filter({ hasText: 'survive a restart' })
+      await expect(row(page)).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      const { id } = await boundRemoteSession(page, 'agy')
+      const onMachine = path.join(machineHome(env), '.gemini', 'antigravity-cli', 'brain', id)
+      fs.writeFileSync(path.join(onMachine, 'walkthrough.md'), '# Walkthrough\n')
+      await quitAndClose(app)
+
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(row(page)).not.toHaveClass(/cold/, { timeout: 90_000 })
+      await expect.poll(async () => (await boundRemoteSession(page, 'agy')).id).toBe(id)
+      await agyReady(page)
+
+      await showBrowse(page)
+      await expect(scratchpadNode(page)).toBeVisible({ timeout: 60_000 })
+      expect(await scratchpadNode(page).getAttribute('data-path')).toMatch(
+        new RegExp(`^ssh://[^/]+/.+/antigravity-cli/brain/${id}$`)
+      )
+      await expect
+        .poll(() => scratchpadNames(page), { timeout: 60_000 })
+        .toEqual(['walkthrough.md'])
+      expect(machineAgyCalls(env)).toHaveLength(1)
     } finally {
       await quitAndClose(app)
     }

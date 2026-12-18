@@ -372,6 +372,9 @@
 .ws-tab.asked .ws-tab-act {
   color: var(--amber);
 }
+.ws-tab.failed .ws-tab-act {
+  color: var(--red);
+}
 .session-backend-icon {
   display: inline-flex;
   flex: none;

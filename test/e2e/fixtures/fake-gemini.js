@@ -29,8 +29,10 @@ function commandOutput(request) {
 }
 
 function commandAskedFor(request) {
-  const typed = partsOf(request).map((p) => RUN_COMMAND_ASKED.exec(p.text ?? '')?.[1])
-  return typed.find((command) => command !== undefined)
+  const parts = partsOf(request)
+  const at = parts.map((p) => RUN_COMMAND_ASKED.test(p.text ?? '')).lastIndexOf(true)
+  if (at < 0 || parts.slice(at).some((p) => p.functionResponse)) return undefined
+  return RUN_COMMAND_ASKED.exec(parts[at].text)[1]
 }
 
 function questionAskedFor(request) {
@@ -46,7 +48,7 @@ function answerFor(tools, request) {
   if (!tools) return { text: title }
   const question = questionAskedFor(request)
   if (question) return { functionCall: { name: 'ask_question', args: { questions: [question] } } }
-  const command = commandOutput(request) === undefined ? commandAskedFor(request) : undefined
+  const command = commandAskedFor(request)
   if (command === undefined) return { text: reply }
   return {
     functionCall: {

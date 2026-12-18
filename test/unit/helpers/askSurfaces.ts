@@ -4,7 +4,6 @@ import fs from 'fs'
 import path from 'path'
 import type { AttentionEvent, BackendId } from '@shared/types'
 import type { AskPayload } from '@shared/sessionEvent'
-import type { InboxAnswers, InboxCard, InboxSnapshot } from '@shared/inbox'
 import {
   ATTENTION_CHANGED,
   Moments,
@@ -12,8 +11,6 @@ import {
   STATE_CHANGED,
   type StateChanged
 } from '../../../src/core/moment'
-import { Commands } from '../../../src/core/commands'
-import type { MainIpc } from '../../../src/core/ipc'
 import { PLUGINS } from '../../../src/plugins/list'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import { SessionBackends, type SessionLifecycle } from '../../../src/core/agent/sessionBackends'
@@ -31,8 +28,6 @@ import type {
   DiscordMessage
 } from '../../../src/plugins/discord/main/link'
 import { discordFollowsEachTurn } from '../../../src/plugins/discord/main/sessionHooks'
-import { start as startInbox } from '../../../src/plugins/inbox/main/start'
-import { CHANNELS as INBOX_CHANNELS } from '../../../src/plugins/inbox/shared/ipc'
 import { askWiring } from '../../../src/main/askWiring'
 import type { World } from './agentTabs'
 
@@ -143,6 +138,7 @@ export class AskSurfaces {
       clearAttention: () => {},
       open: () => {},
       turnEnded: () => {},
+      promptBeforeBind: () => {},
       asked: (tabId, id) => {
         this.timeline.push(`Claude Code's hook reported an ask (id ${id})`)
         void this.moments.announce(QUESTION_ASKED, { tabId, id })
@@ -171,13 +167,15 @@ export class AskSurfaces {
     followEachTurn(this.moments, {
       slash: { turnEnded: () => {}, bound: () => {} },
       replies: { turnEnded: () => false },
+      lastReplyOf: () => undefined,
       asks: () => this.asks,
       askBeforeAsksAreMade: () => {}
     })
     followEachState(this.moments, {
       asks: () => this.asks,
       slash: { turnOver: () => {} },
-      nudge: { asked: () => {} },
+      nudge: { dialogOpened: () => {}, dialogClosed: () => {} },
+      replies: { turnStopped: () => {} },
       attention: { stateChanged: () => {} }
     })
     this.buttons = new AskButtons({
@@ -250,6 +248,8 @@ export class AskSurfaces {
         },
         delivering: () => false
       },
+      turnOver: (tabId) => this.runtime.turnOver(tabId),
+      ownerTookOver: () => {},
       attachmentsDir: path.join(world.home, 'discord-attachments')
     })
     discordFollowsEachTurn(this.moments, {
@@ -262,46 +262,6 @@ export class AskSurfaces {
       pendingAskOf: this.wiring.pendingAskOf,
       askUnreadablySoon: (tabId) => this.relay.asksUnreadably(tabId)
     })
-    const ipc = {
-      handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
-        void this.ipcHandlers.set(channel, handler),
-      on: (channel: string, listener: (...args: unknown[]) => void) =>
-        void this.ipcListeners.set(channel, listener),
-      onEvent: () => {},
-      push: () => true
-    } as unknown as MainIpc
-    const { koloftInbox } = startInbox(
-      { commands: new Commands(PLUGINS), moments: this.moments, ipc },
-      {
-        cards: {
-          now: () => ASKED_AT,
-          startSession: async () => ({ ok: true }) as never,
-          sendFrom: async () => undefined as never,
-          quitting: () => true
-        },
-        koloft: {
-          marks: () => this.marks,
-          sessionOfTab: (tabId) =>
-            o.backendOf(tabId)
-              ? {
-                  sessionId: o.sessionIdOf(tabId) ?? tabId,
-                  title: SESSION_TITLE,
-                  backend: o.backendOf(tabId)!
-                }
-              : undefined,
-          liveTabOf: (ref) => {
-            const tabId = this.liveTab
-            return tabId && (o.sessionIdOf(tabId) ?? tabId) === ref
-              ? { tabId, backend: o.backendOf(tabId)! }
-              : undefined
-          },
-          pendingAskOf: this.wiring.shownAskOf,
-          answer: (tabId, reply, askId) => this.asks.answerSession(tabId, reply, { askId })
-        },
-        toast: () => {}
-      }
-    )
-    this.asks.listen({ asked: (tabId) => koloftInbox.asked(tabId) })
     this.stopWatching = this.asks.watchAsks()
   }
 
@@ -331,11 +291,6 @@ export class AskSurfaces {
     void this.moments.announce(ATTENTION_CHANGED, this.marks)
   }
 
-  inboxCards(): InboxCard[] {
-    const list = this.ipcHandlers.get(INBOX_CHANNELS.list)
-    return (list?.() as InboxSnapshot | undefined)?.cards ?? []
-  }
-
   async pressButton(card: Card, n: number, userId = OWNER): Promise<void> {
     const customId = card.buttons?.[n]?.id
     const i = {
@@ -359,10 +314,6 @@ export class AskSurfaces {
       this.responsesHeld = undefined
       release()
     }
-  }
-
-  pressInbox(card: InboxCard, action: string, answers: InboxAnswers = {}): void {
-    this.ipcListeners.get(INBOX_CHANNELS.press)?.(card.id, action, answers)
   }
 
   message(content: string, attachments: DiscordAttachment[] = []): DiscordMessage {

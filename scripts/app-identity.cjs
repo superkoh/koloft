@@ -57,7 +57,7 @@ function nameBasedSha1Uuid(namespace, name) {
   return id.subarray(0, UUID_BYTES)
 }
 
-// PLATFORM§84
+// PLATFORM§89
 function giveAppItsOwnUuid(app) {
   const { file, binary, uuid } = mainExecutableUuid(app)
   if (!isNameBasedSha1(uuid)) {
@@ -67,7 +67,7 @@ function giveAppItsOwnUuid(app) {
   execFileSync('codesign', ['-s', '-', '-f', file], { stdio: 'ignore' })
 }
 
-// PLATFORM§84
+// PLATFORM§89
 function assertAppIdentity(app) {
   const { file, uuid } = mainExecutableUuid(app)
   if (!isNameBasedSha1(uuid)) {

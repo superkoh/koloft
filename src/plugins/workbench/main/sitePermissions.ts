@@ -136,10 +136,11 @@ export class SitePermissions {
     }
     if (decision.kind === 'refuse') {
       callback(false)
-      if (decision.tell) {
+      if (decision.tell && !this.d.isOverlay(page)) {
         this.d.push(CHANNELS.permissionRefused, {
           origin: decision.origin,
-          permission: decision.permission
+          permission: decision.permission,
+          guestId: page.id
         })
       }
       return

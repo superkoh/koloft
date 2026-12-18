@@ -30,13 +30,17 @@ import {
   claudePromptsIn,
   claudeRepliesIn,
   claudeSkillListingsIn,
+  claudeLastRepliesOfEndedTurnsIn,
   claudeToolResultsIn,
+  declineEachQuestionThatEndsATurn,
   layoutState,
   outsideThePaste,
   putCommentOnFirstHunkInSession,
   seedWorkbenchDefault,
   showBrowse,
-  waitPanelAttached
+  waitPanelAttached,
+  filesHalf,
+  showCategory
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
@@ -88,8 +92,7 @@ import {
   wsGroup,
   wsMenuTexts,
   wsRows,
-  type ClaudeCall,
-  picksFor
+  type ClaudeCall
 } from './helpers/p1'
 import {
   HAVE_LINUX_CLAUDE,
@@ -181,6 +184,11 @@ const REAL_CODEX_AUTH = process.env.KOLOFT_SMOKE_CODEX_AUTH ?? ''
 const A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS = 300_000
 const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
 const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+// CODEX§14
+const A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM = 'retires on'
+const aModelPageKoloftLeavesAlone = (screen: string): boolean =>
+  screen.includes(KEEP_THE_MODEL_CHOICE) && !screen.includes(A_RETIRING_MODEL_KOLOFT_SWITCHES_FROM)
+const CODEX_PRINTS_ONCE_ITS_TASK_ENDED = 'Worked for'
 const REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER =
   'playwright-cli did not run: this command cannot write /home/kuser/.cache/ms-playwright'
 // CODEX§16
@@ -248,9 +256,14 @@ async function withLab(
   env: E2EEnv,
   body: (ctx: Lab) => Promise<void>,
   beforeLaunch?: (lab: SshLab) => void,
-  machines: { noNode?: boolean; targetCanMakeASandbox?: boolean } = {}
+  machines: {
+    noNode?: boolean
+    targetCanMakeASandbox?: boolean
+    declineEachClosingQuestion?: boolean
+  } = {}
 ): Promise<void> {
   const lab = await startSshLab(env, machines)
+  let stopDeclining = (): void => undefined
   let app: ElectronApplication | null = null
   const open = async (): Promise<{ app: ElectronApplication; page: Page }> => {
     const opened = await launchApp(env)
@@ -267,13 +280,18 @@ async function withLab(
   try {
     installLabSsh(env, lab)
     beforeLaunch?.(lab)
+    const opened = await open()
+    // CC§2 CC§37
+    if (machines.declineEachClosingQuestion)
+      stopDeclining = declineEachQuestionThatEndsATurn(opened.page)
     await body({
-      ...(await open()),
+      ...opened,
       lab,
       quitKoloft,
       openKoloftAgain: async () => (await open()).page
     })
   } finally {
+    stopDeclining()
     await quitKoloft()
     stopSshLab(lab, defaultControlDir())
   }
@@ -321,7 +339,7 @@ async function refusedSessionNewOnKtKey(
   await runIn(
     page,
     centerTerm(page),
-    `/koloft session new ${picksFor(backend)} --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+    `/koloft session new --backend ${backend} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
   )
   await expect.poll(reply, { timeout: 60_000 }).toMatch(/koloft exit=\d+/)
   const refused = /\nkoloft: (\S[^\n]*)\n[^\n]*koloft exit=1/.exec(await reply())
@@ -441,6 +459,10 @@ interface RealSession {
   tabId: string
   transcript: () => string
   write: (data: string) => Promise<void>
+}
+
+function lastReplyOfAnEndedTurn(session: Pick<RealSession, 'transcript'>): string {
+  return claudeLastRepliesOfEndedTurnsIn(session.transcript()).at(-1)?.trim() ?? ''
 }
 
 async function boundRealSession(page: Page, lab: SshLab): Promise<RealSession> {
@@ -1236,6 +1258,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const run = agentShell(page, tabId, KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS)
         const opened = (await run(`playwright-cli open ${url} && echo opened`)).replace(/\n/g, '')
         expect(opened).toContain(`Page Title: ${title}`)
+        await page.locator(BROWSER.railWeb).click()
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         const snapshot = /\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]
         expect(snapshot).toContain(`.koloft/playwright-output/${tabId}/`)
@@ -1401,7 +1424,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await addMachine(page, 'kt-key', 'kuser')
         fake.say(
           DISCORD_OWNER,
-          `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
+          `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- warm up`
         )
         const room = (): FakeThread | undefined =>
           fake.threads.find((t) => t.parent_id === DISCORD_CHANNEL)
@@ -1520,11 +1543,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await expect
         .poll(() => mirroredSaidFiles(env).join('\n'), { timeout: 30_000 })
         .toContain(OWNER_LAST_WORDS)
-      await runIn(
-        page,
-        centerTerm(page),
-        `/koloft session new ${picksFor('claude')} -w lab-child -- "/answer hi"`
-      )
+      await runIn(page, centerTerm(page), '/koloft session new -w lab-child -- "/answer hi"')
       await expect(centerTerm(page)).toContainText('koloft exit=0', {
         timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
       })
@@ -1564,7 +1583,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       await runIn(
         page,
         centerTerm(page),
-        `/koloft session new ${picksFor('claude')} --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
+        `/koloft session new --workspace ${remoteKeyFor('kt-key', 'kuser')} -- "/answer hi"`
       )
       await expect(centerTerm(page)).toContainText('koloft exit=0', { timeout: 30_000 })
       await expect(wsRows(page, 'kt-key')).toHaveCount(1, { timeout: 90_000 })
@@ -1957,10 +1976,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const { tabId, transcript } = await newRealSessionOnKtKey(page, lab)
         const prompts = (): string[] => claudePromptsIn(transcript())
         await showBrowse(page)
-        await page
-          .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-          .filter({ hasText: 'Changes' })
-          .click()
+        await filesHalf(page, 'Changes').click()
         const promptsBefore = prompts().length
 
         const head = await putCommentOnFirstHunkInSession(page, 'README.md', note)
@@ -1974,6 +1990,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await test.info().attach('screen-before-enter', { body: await screen() })
         expect(prompts()).toHaveLength(promptsBefore)
 
+        const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+        const endedBefore = endedTurns().length
         await page.evaluate((id) => window.api.terminal.write(id, '\r'), tabId)
         await expect
           .poll(() => prompts().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
@@ -1983,15 +2001,15 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(sent).toContain(head)
         expect(sent).toContain('+edited')
         expect(outsideThePaste(sent)).toContain(note)
-        const replies = (): string[] => claudeRepliesIn(transcript())
         await expect
-          .poll(() => replies().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toBeGreaterThan(0)
-        await test.info().attach('the-reply', { body: replies().join('\n') })
-        expect(replies().at(-1)?.trim()).toBe(REPLY_WORD)
+          .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+          .toBeGreaterThan(endedBefore)
+        await test.info().attach('the-reply', { body: claudeRepliesIn(transcript()).join('\n') })
+        expect(endedTurns().at(-1)?.trim()).toBe(REPLY_WORD)
         expect(prompts()).toHaveLength(promptsBefore + 1)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2030,7 +2048,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await typeAndSubmit(page, session, ECHO_THE_PORT_OFFSET_WITH_BASH)
         const offset = String(portOffset(worktree))
         await expect
-          .poll(() => claudeRepliesIn(transcript()).at(-1)?.trim(), {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(offset)
@@ -2043,7 +2061,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(outputs.map((o) => o.trim())).toContain(offset)
       },
       (lab) =>
-        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`])
+        useRealClaudeOnTheMachine(env, lab, [`/home/kuser/proj/.claude/worktrees/${worktree}`]),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2071,7 +2090,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           })
           .toContain(line)
         await expect
-          .poll(() => claudeRepliesIn(transcript()).at(-1)?.trim(), {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toBe(REPLY_WORD)
@@ -2085,7 +2104,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(outputs.some((o) => o.includes('koloft note append <text>'))).toBe(true)
         expect(outputs.some((o) => o.includes('Added to the note.'))).toBe(true)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2105,12 +2125,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           'Do not run any tool. A change has to be made in parallel, in a worktree and branch of its own, and land as its own pull request. Which command do you run to hand it to a helper? Reply with only that command, nothing else.'
         )
         await expect
-          .poll(() => claudeRepliesIn(session.transcript()).at(-1) ?? '', {
+          .poll(() => lastReplyOfAnEndedTurn(session), {
             timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS
           })
           .toMatch(/koloft session new\b[^]{0,160}?\s-w\b/)
       },
-      (lab) => useRealClaudeOnTheMachine(env, lab)
+      (lab) => useRealClaudeOnTheMachine(env, lab),
+      { declineEachClosingQuestion: true }
     )
   })
 
@@ -2135,75 +2156,81 @@ test.describe('remote workspaces against real sshd machines behind a company jum
             ' && git init -q && git add -A && git commit -qm base' +
             ` && git remote add origin /home/kuser/origin.git && git switch -q -c ${branch}`
         )
-        const session = await newRealSessionOnKtKey(page, lab)
-        const { transcript } = session
-        const prompts = (): string[] => claudePromptsIn(transcript())
-        const ghButton = page.locator('.wb-gh')
-        await expect(ghButton.locator('.ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
+        const stopDeclining = declineEachQuestionThatEndsATurn(page)
+        try {
+          const session = await newRealSessionOnKtKey(page, lab)
+          const { transcript } = session
+          const prompts = (): string[] => claudePromptsIn(transcript())
+          const ghButton = page.locator('.wb-gh')
+          await expect(ghButton.locator('.ci')).toHaveClass(/\bfail\b/, { timeout: 60_000 })
 
-        runOnTarget(lab, 'kuser', 'printf "new\\n" > proj/ssh12.txt')
-        const gitButton = page.locator('.wb-git')
-        await expect(gitButton).toHaveText(branch)
-        await gitButton.click()
-        await page.locator('.wb-gitmenu .mi', { hasText: 'Commit…' }).click()
-        const dialog = page.locator('.modal', { hasText: 'Commit changes' })
-        await dialog.getByLabel('Commit message').fill(message)
-        await dialog.getByLabel('Commit message').press('Enter')
-        await expect(dialog).toHaveCount(0, { timeout: 60_000 })
-        expect(runOnTarget(lab, 'kuser', 'git -C proj log -1 --format=%s').trim()).toBe(message)
-        expect(runOnTarget(lab, 'kuser', 'git -C proj show --name-only --format= HEAD')).toContain(
-          'ssh12.txt'
-        )
+          runOnTarget(lab, 'kuser', 'printf "new\\n" > proj/ssh12.txt')
+          const gitButton = page.locator('.wb-git')
+          await expect(gitButton).toHaveText(branch)
+          await gitButton.click()
+          await page.locator('.wb-gitmenu .mi', { hasText: 'Commit…' }).click()
+          const dialog = page.locator('.modal', { hasText: 'Commit changes' })
+          await dialog.getByLabel('Commit message').fill(message)
+          await dialog.getByLabel('Commit message').press('Enter')
+          await expect(dialog).toHaveCount(0, { timeout: 60_000 })
+          expect(runOnTarget(lab, 'kuser', 'git -C proj log -1 --format=%s').trim()).toBe(message)
+          expect(
+            runOnTarget(lab, 'kuser', 'git -C proj show --name-only --format= HEAD')
+          ).toContain('ssh12.txt')
 
-        await gitButton.click()
-        await page.locator('.wb-gitmenu .mi', { hasText: 'Push' }).click()
-        const head = runOnTarget(lab, 'kuser', 'git -C proj rev-parse HEAD').trim()
-        await expect
-          .poll(
-            () =>
-              runOnTarget(
-                lab,
-                'kuser',
-                `git -C origin.git for-each-ref --format=%\\(objectname\\) refs/heads/${branch}`
-              ).trim(),
-            { timeout: 60_000 }
+          await gitButton.click()
+          await page.locator('.wb-gitmenu .mi', { hasText: 'Push' }).click()
+          const head = runOnTarget(lab, 'kuser', 'git -C proj rev-parse HEAD').trim()
+          await expect
+            .poll(
+              () =>
+                runOnTarget(
+                  lab,
+                  'kuser',
+                  `git -C origin.git for-each-ref --format=%\\(objectname\\) refs/heads/${branch}`
+                ).trim(),
+              { timeout: 60_000 }
+            )
+            .toBe(head)
+          expect(
+            runOnTarget(lab, 'kuser', 'git -C proj rev-parse --abbrev-ref @{upstream}').trim()
+          ).toBe(`origin/${branch}`)
+
+          const promptsBefore = prompts().length
+          const endedTurns = (): string[] => claudeLastRepliesOfEndedTurnsIn(transcript())
+          const endedBefore = endedTurns().length
+          await ghButton.click({ button: 'right' })
+          await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
+          await page.locator('.wb-ghmenu .mi', { hasText: 'Send failing checks' }).click()
+          const screen = (): Promise<string> =>
+            page.locator('.term-island .term-wrap:visible').innerText()
+          // CC§18
+          await expect
+            .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+            .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
+          await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
+          await test.info().attach('screen-before-the-question', { body: await screen() })
+          expect(prompts()).toHaveLength(promptsBefore)
+
+          await typeAndSubmit(page, session, question)
+          expect(prompts()).toHaveLength(promptsBefore + 1)
+          const sent = prompts().at(-1)!
+          await test.info().attach('the-one-message', { body: sent })
+          expect(sent).toContain(PR_3_FAILING_CHECK_PASTE_HEAD)
+          expect(sent).toContain(PR_3_NPM_ERROR)
+          expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
+          expect(outsideThePaste(sent)).toContain(question)
+          await expect
+            .poll(() => endedTurns().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
+            .toBeGreaterThan(endedBefore)
+          console.log(
+            `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(endedTurns().at(-1))}`
           )
-          .toBe(head)
-        expect(
-          runOnTarget(lab, 'kuser', 'git -C proj rev-parse --abbrev-ref @{upstream}').trim()
-        ).toBe(`origin/${branch}`)
-
-        const promptsBefore = prompts().length
-        await ghButton.click({ button: 'right' })
-        await expect(page.locator('.wb-ghmenu .mi.head')).toHaveText(PR_3_CHECKS_LINE)
-        await page.locator('.wb-ghmenu .mi', { hasText: 'Send failing checks' }).click()
-        const screen = (): Promise<string> =>
-          page.locator('.term-island .term-wrap:visible').innerText()
-        // CC§18
-        await expect
-          .poll(screen, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toMatch(/\[Pasted text #\d+ \+\d+ lines\]/)
-        await page.waitForTimeout(A_PASTE_THAT_SENT_ITSELF_WOULD_HAVE_STARTED_A_TURN_BY_MS)
-        await test.info().attach('screen-before-the-question', { body: await screen() })
-        expect(prompts()).toHaveLength(promptsBefore)
-
-        await typeAndSubmit(page, session, question)
-        expect(prompts()).toHaveLength(promptsBefore + 1)
-        const sent = prompts().at(-1)!
-        await test.info().attach('the-one-message', { body: sent })
-        expect(sent).toContain(PR_3_FAILING_CHECK_PASTE_HEAD)
-        expect(sent).toContain(PR_3_NPM_ERROR)
-        expect(sent).toContain(PR_3_FIRST_ERROR_LINE)
-        expect(outsideThePaste(sent)).toContain(question)
-        const replies = (): string[] => claudeRepliesIn(transcript())
-        await expect
-          .poll(() => replies().length, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
-          .toBeGreaterThan(0)
-        console.log(
-          `message: ${JSON.stringify(sent.slice(0, 160))} … ${JSON.stringify(sent.slice(-140))} reply: ${JSON.stringify(replies().at(-1))}`
-        )
-        expect(replies().at(-1)?.trim()).toBe('ERESOLVE')
-        expect(prompts()).toHaveLength(promptsBefore + 1)
+          expect(endedTurns().at(-1)?.trim()).toBe('ERESOLVE')
+          expect(prompts()).toHaveLength(promptsBefore + 1)
+        } finally {
+          stopDeclining()
+        }
       },
       (lab) => {
         useRealClaudeOnTheMachine(env, lab)
@@ -2347,6 +2374,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect.poll(() => listeningPortsOf(page, claudeTab)).toEqual([claudePort])
         await switchToRow(page, page.locator(`[data-tab-id="${claudeTab}"]`))
 
+        await showCategory(page, 'web')
         await page.locator(BROWSER.newTab).click()
         const menu = page.locator(WORKBENCH.newMenu)
         await expect(menu.locator('.mi.head')).toHaveText('Listening ports', { timeout: 15_000 })
@@ -2542,7 +2570,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(
             async () => {
-              if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                 await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
               return bound()
             },
@@ -2657,7 +2685,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           await expect
             .poll(
               async () => {
-                if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+                if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                   await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
                 return bound()
               },
@@ -2726,10 +2754,23 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           expect(openedMixed).toContain(REFUSED_AN_OPEN_THAT_CANNOT_START_A_BROWSER)
           expect(evaluatedAfterTheMixedOpen).toContain(title)
 
-          const threadOfTheTab = async (): Promise<string> =>
+          const sessionOfTheTab = async () =>
             (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
-              ?.sessionId ?? ''
+          const threadOfTheTab = async (): Promise<string> =>
+            (await sessionOfTheTab())?.sessionId ?? ''
           const firstThread = await threadOfTheTab()
+          // CODEX§21
+          const turnEndedOnCodexsOwnScreenWithNothingAsked = async (): Promise<boolean> => {
+            const session = await sessionOfTheTab()
+            return (
+              session?.turnOver === true &&
+              session.status !== 'approval' &&
+              (await terminalText(page, tabId)).includes(CODEX_PRINTS_ONCE_ITS_TASK_ENDED)
+            )
+          }
+          await expect
+            .poll(turnEndedOnCodexsOwnScreenWithNothingAsked, { timeout: 60_000 })
+            .toBe(true)
           runOnTarget(lab, 'kuser', 'rm .koloft/codex-home/rules/koloft-browser.rules')
           await page.evaluate((id) => window.api.terminal.write(id, '/new'), tabId)
           await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
@@ -2804,7 +2845,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect
           .poll(
             async () => {
-              if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              if (aModelPageKoloftLeavesAlone(await terminalText(page, tabId)))
                 await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
               return (await page.evaluate(() => window.api.sessions.list())).some(
                 (s) => s.tabId === tabId && s.alive && !!s.sessionId

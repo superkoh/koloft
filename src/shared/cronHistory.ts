@@ -39,16 +39,21 @@ function histBase(h: HistoryLine): string {
   if (h.state === 'quit') return 'Agent quit'
   if (h.state === 'finished') return 'Done — closed itself'
   if (h.state === 'ended') return 'Ended — Koloft quit'
-  if (h.state === 'failed') return 'Could not start'
   const n = h.count ?? 1
+  if (h.state === 'failed') return n > 1 ? `Could not start ${n} times` : 'Could not start'
   if (h.state === 'missed') {
     return n > 1
       ? `Missed ${n} times — Koloft was closed or asleep`
       : 'Missed — Koloft was closed or asleep'
   }
-  return n > 1
-    ? `Skipped ${n} times — the last run was still open`
-    : 'Skipped — the last run was still open'
+  const why = h.runsStillWaiting
+    ? runsStillWaitingOnWorkTheyLeft(h.runsStillWaiting)
+    : 'the last run was still open'
+  return n > 1 ? `Skipped ${n} times — ${why}` : `Skipped — ${why}`
+}
+
+export function runsStillWaitingOnWorkTheyLeft(n: number): string {
+  return `${n} runs are still waiting on work they left`
 }
 
 export function histFolder(h: HistoryLine): string {
@@ -87,7 +92,8 @@ export function histEnd(h: HistoryLine): number {
 const LIVE_WORDS: Record<LiveRun['state'], string> = {
   launching: 'starting',
   running: 'working',
-  done: 'done — waiting for you'
+  done: 'done — waiting for you',
+  failed: 'turn failed'
 }
 
 export function sessionsItStartedStillOpen(count: number): string {
@@ -96,12 +102,19 @@ export function sessionsItStartedStillOpen(count: number): string {
     : `${count} sessions it started are still open`
 }
 
+export function stillWaitingOn(what: string): string {
+  return `still waiting on ${what}`
+}
+
 export function liveWords(job: Pick<CronJob, 'autoClose'>, run: LiveRun): string {
+  if (run.state === 'failed')
+    return run.error ? `${LIVE_WORDS.failed}: ${run.error}` : LIVE_WORDS.failed
   if (run.state !== 'done' || !job.autoClose || !run.closing || run.kept) {
     return LIVE_WORDS[run.state]
   }
   if (run.closing === 'after-sessions-it-started')
     return `done — ${sessionsItStartedStillOpen(run.sessionsItStartedOpen ?? 1)}`
+  if (run.closing === 'after-parked-work') return `done — ${stillWaitingOn(run.waitsOn ?? '')}`
   return run.closing === 'after-background-work' ? 'done — still finishing' : 'done — closing'
 }
 

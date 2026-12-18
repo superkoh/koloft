@@ -112,10 +112,10 @@ function userZdotdirBehind(zdotDir: string): string | undefined {
   }
 }
 
-const inAKoloftRunsShim = (file: string): boolean =>
-  OPEN_SHIM_FOLDER.test(path.basename(path.dirname(file)))
+const isAKoloftRunsShim = (dir: string): boolean => OPEN_SHIM_FOLDER.test(path.basename(dir))
+const inAKoloftRunsShim = (file: string): boolean => isAKoloftRunsShim(path.dirname(file))
 
-export function forgetAnOuterKoloftsShellFiles(env: NodeJS.ProcessEnv): void {
+export function forgetAnOuterKoloftsShell(env: NodeJS.ProcessEnv): void {
   for (const name of SHELL_FILE_VARS) {
     const file = env[name]
     if (!file || !inAKoloftRunsShim(file)) continue
@@ -123,6 +123,10 @@ export function forgetAnOuterKoloftsShellFiles(env: NodeJS.ProcessEnv): void {
     if (users && !inAKoloftRunsShim(users)) env[name] = users
     else delete env[name]
   }
+  if (env.PATH)
+    env.PATH = env.PATH.split(':')
+      .filter((dir) => !isAKoloftRunsShim(dir))
+      .join(':')
 }
 
 // PLATFORM§2 CODEX§12

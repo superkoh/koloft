@@ -1,7 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import type { Locator, Page } from '@playwright/test'
+import { codexThreadNamesHeartbeat } from '../../src/agents/codex/main/codexMirror'
 import { test, expect, osOutlets, pendingAttention, quitAndClose } from './helpers/app'
 import { portOffset } from '../../src/shared/worktreeName'
 import { barePath } from '../../src/shared/remoteKey'
@@ -27,7 +29,9 @@ import {
   openWorktreeSession,
   processAlive,
   readCalls,
+  restoreOffered,
   runIn,
+  closeActiveTab,
   sendShortcut,
   ERASED_BY_COMMAND_BACKSPACE,
   FAKE_SESSION_TITLE,
@@ -43,12 +47,13 @@ import {
   waitForCalls,
   worktreeDialog,
   wsMenuTexts,
-  wsRows,
-  picksFor
+  wsRows
 } from './helpers/p1'
 import {
   addRemoteWorkspace,
   breakConnection,
+  heartbeatsAnsweredAsking,
+  codexServerAlive as serverAlive,
   installCodexOnFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -61,19 +66,21 @@ import {
   seedRemoteWorkspace
 } from './helpers/remote'
 import { E2E_CODEX_ACCOUNT, seededAccount, seedSettings, type E2EEnv } from './helpers/env'
+import { koloftInSession } from './helpers/remoteTab'
 import {
-  AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
   codexAnswers,
+  backgroundTerminalsEnded,
   codexPromptsSent,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
-  pickOnItsInboxCard,
+  modelPicks,
   toolApprovalAnswers,
   type CodexWireLine
 } from './helpers/codex'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import { BROWSER } from './helpers/browser'
+import { showCategory } from './helpers/workbench'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 
 test.setTimeout(180_000)
@@ -85,6 +92,7 @@ const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const TURN_OUTLIVES_THE_QUIT_MS = 15_000
+const A_TYPED_PROMPT_REACHES_THE_LINE_MS = 1000
 
 interface TuiCall {
   pid: number
@@ -134,14 +142,6 @@ function historyListings(env: E2EEnv): number {
     .length
 }
 
-function serverAlive(env: E2EEnv, tabId: string): boolean {
-  return execFileSync('ps', ['-eo', 'command='], { encoding: 'utf8' })
-    .split('\n')
-    .some(
-      (line) => line.includes('--listen') && line.includes(machineHome(env)) && line.includes(tabId)
-    )
-}
-
 function shellOfTheCodexOnTheMachine(
   page: Page,
   env: E2EEnv
@@ -179,6 +179,12 @@ function proxyLines(env: E2EEnv): number[] {
     .map((line) => Number(line.trim().split(/\s+/)[0]))
 }
 
+function turnStartsTheMachineGot(env: E2EEnv, text: string): number {
+  return codexPromptsSent(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')).filter(
+    (sent) => sent === text
+  ).length
+}
+
 async function liveCodexThreads(page: Page): Promise<string[]> {
   const all = await page.evaluate(() => window.api.sessions.list())
   return all
@@ -193,6 +199,53 @@ async function koloftExitsIn(page: Page, tabId: string): Promise<string[]> {
 
 test.describe('Codex on a remote workspace: its app-server runs on the machine, its screen on this Mac, signed in from this Mac', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
+
+  // ADR-0039 CODEX§15
+  test("E-RC-24: a thread another Koloft starts in Koloft's Codex home on the machine while this one is open turns Restore session on for the remote workspace with nothing else done, and deleting it there turns it off again", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await expect
+        .poll(() => heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat), { timeout: 60_000 })
+        .toBeGreaterThan(0)
+      expect(await restoreOffered(page, REMOTE_WS_NAME)).toBe(false)
+      const sessions = path.join(machineHome(env), '.koloft', 'codex-home', 'sessions')
+      fs.mkdirSync(sessions, { recursive: true })
+      const id = randomUUID()
+      const now = Math.floor(Date.now() / 1000)
+      const thread = path.join(sessions, `${id}.json`)
+      fs.writeFileSync(
+        thread,
+        JSON.stringify({
+          id,
+          cwd: fs.realpathSync(remoteDir(env)),
+          path: null,
+          name: null,
+          preview: 'started by another Koloft',
+          createdAt: now,
+          updatedAt: now,
+          cliVersion: '0.161.0',
+          source: 'vscode',
+          threadSource: 'user',
+          ephemeral: false,
+          status: { type: 'notLoaded' },
+          turns: []
+        })
+      )
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
+      const answersWhenListed = heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat)
+      await expect
+        .poll(() => heartbeatsAnsweredAsking(env, codexThreadNamesHeartbeat), { timeout: 30_000 })
+        .toBeGreaterThan(answersWhenListed + 1)
+      fs.unlinkSync(thread)
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   // ADR-0039 ADR-0047 CODEX§16
   test("E-RC-01: a Codex session there starts its own app-server on the machine in Koloft's Codex home, signed in with the Mac account's token that never lands on the machine, with its sandbox open to the network and Koloft's reply-language hook trusted and run there; it binds in the sidebar, and closing its tab ends that server", async ({
@@ -230,6 +283,22 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/cold/, { timeout: 30_000 })
       await expect.poll(() => serverAlive(env, server.tabId!), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14 CODEX§16
+  test('E-RC-25: a Codex session there whose screen on this Mac stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts on the machine and binds', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: tuiCalls(env)[0].pid, kept: false }])
     } finally {
       await quitAndClose(app)
     }
@@ -299,6 +368,36 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .toEqual([
           { type: 'chatgptAuthTokens', accessToken: 'roomy-access-token', accountId: 'roomy' }
         ])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test("a command Codex leaves running in the background on the machine, its own or a helper agent's, is stopped from its row's card: Koloft asks the app-server there to end it in the thread that ran it, it says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME)
+      const badge = row.locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 30_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+      await runIn(page, centerTerm(page), '/helper-bg sleep 700')
+      await expect(badge).toBeVisible({ timeout: 30_000 })
+      await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+      expect(
+        backgroundTerminalsEnded(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true, true])
     } finally {
       await quitAndClose(app)
     }
@@ -439,7 +538,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await runIn(
         page,
         centerTerm(page),
-        `/koloft session new ${picksFor('codex')} --backend codex --workspace ${remoteKey(env)} --name kid -- hello`
+        `/koloft session new --backend codex --workspace ${remoteKey(env)} --name kid -- hello`
       )
       const row = wsRows(page, REMOTE_WS_NAME)
       await expect(row.locator('.ws-tab-sub')).toContainText('exited (code 3)', {
@@ -606,7 +705,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // ADR-0039 CODEX§16
-  test("E-RC-02: a closed remote Codex session resumes from its row on a new server there; koloft inside it answers from this Koloft, and Koloft's Codex home there holds the koloft skill; and when its ssh line drops, the next prompt still gets its answer", async ({
+  test("E-RC-02: a closed remote Codex session resumes from its row on a new server there; koloft inside it answers from this Koloft, and Koloft's Codex home there holds the koloft skill; and when its ssh line drops, the next prompt still gets its answer, and so does one typed while the line was dying, once", async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -670,6 +769,23 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         fs.readFileSync(path.join(machineHome(env), 'fake-codex-wire.jsonl'), 'utf8')
       ).toContain('Codex fixture answered: after the drop')
       expect(machineCodexLog(env, 'fake-codex-logins.jsonl')).toHaveLength(3)
+
+      const dying = proxyLines(env)
+      expect(dying).toHaveLength(1)
+      process.kill(dying[0], 'SIGSTOP')
+      try {
+        await page.evaluate(
+          ([id, line]) => window.api.terminal.write(id, line),
+          [tabId, 'into the dying line\r']
+        )
+        await expect.poll(() => terminalText(page, tabId)).toContain('into the dying line')
+        await new Promise((r) => setTimeout(r, A_TYPED_PROMPT_REACHES_THE_LINE_MS))
+        expect(turnStartsTheMachineGot(env, 'into the dying line')).toBe(0)
+      } finally {
+        process.kill(dying[0], 'SIGKILL')
+      }
+      await expect.poll(turnsDone, { timeout: 60_000 }).toBe(before + 2)
+      expect(turnStartsTheMachineGot(env, 'into the dying line')).toBe(1)
     } finally {
       await quitAndClose(app)
     }
@@ -847,13 +963,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const tree = path.join(remoteDir(env), '.claude', 'worktrees', 'cc-shared')
 
       await switchToRow(page, claudeRow)
-      await sendShortcut(app, 'shortcut:close-tab')
-      const confirm = page.locator('.modal', { hasText: 'Close running session?' })
-      if (await confirm.isVisible({ timeout: 4000 }).catch(() => false))
-        await confirm
-          .locator('button', { hasText: /^Close$/ })
-          .first()
-          .click()
+      await closeActiveTab(app, page)
       await expect(claudeRow).toHaveClass(/cold/, { timeout: 90_000 })
       expect(fs.existsSync(path.join(tree, '.git'))).toBe(true)
 
@@ -1095,23 +1205,31 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§26
-  test('E-RC-23: an MCP tool approval the app-server on the machine asks for shows its question and tool parameters on the remote Codex row and as an Inbox card with Codex’s four choices; picking Allow for this session there reaches that app-server as Codex’s session-allow answer, and the row goes back to waiting', async ({
+  test('E-RC-23: an MCP tool approval the app-server on the machine asks for shows its question and tool parameters on the remote Codex row; answering 2 (Allow for this session) with koloft session answer reaches that app-server as Codex’s session-allow answer, and the row goes back to waiting', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
       await startRemoteCodex(page, env)
       const row = wsRows(page, REMOTE_WS_NAME)
+      const codexId = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.backendId === 'codex'
+      )!.sessionId
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/, { timeout: 30_000 })
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      await pickOnItsInboxCard(page, 'Allow for this session')
+      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 2`)).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
-          { timeout: AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS }
+          { timeout: 20_000 }
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'session' } }])
       await expect(row).toHaveClass(/st-waiting/, { timeout: 30_000 })
@@ -1164,7 +1282,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
-  test('E-RC-12: with Claude switched off in Settings ▸ Sessions, Codex becomes the default and what Koloft Assist runs on, the last method left on cannot be switched off, and the New session menus of this Mac and of the remote workspace offer no Claude and start Codex', async ({
+  test('E-RC-12: with Claude switched off in Settings ▸ Sessions, Codex becomes the default and what the butler runs on, the last method left on cannot be switched off, and the New session menus of this Mac and of the remote workspace offer no Claude and start Codex', async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -1178,17 +1296,18 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       const methodSwitch = (name: string): Locator =>
         page.getByRole('switch', { name: `Enable ${name}`, exact: true })
       await expect(defaultMethod).toHaveText('Claude')
-      expect(settingsOnDisk(env).assist).toEqual({ backend: 'claude' })
       await methodSwitch('Claude').uncheck()
       await expect(defaultMethod).toHaveText('Codex')
-      await expect.poll(() => settingsOnDisk(env).assist).toEqual({ backend: 'codex' })
       await expect(methodSwitch('Codex')).toBeEnabled()
       await methodSwitch('Antigravity').uncheck()
       await expect(methodSwitch('Codex')).toBeChecked()
       await expect(methodSwitch('Codex')).toBeDisabled()
       await expect(methodSwitch('Claude')).toBeEnabled()
       await page.getByRole('tab', { name: 'Assist', exact: true }).click()
-      const runsOn = page.getByRole('button', { name: 'Koloft Assist runs on' })
+      await page.getByRole('button', { name: /^Alfred: / }).click()
+      await expect(page.locator('.set-main .set-ph h3')).toHaveText('Butler')
+      await page.getByRole('button', { name: /^Alfred: / }).click()
+      const runsOn = page.getByRole('button', { name: 'Alfred runs on' })
       await expect(runsOn).toHaveText('Codex')
       await runsOn.click()
       await expect(agentRow(page, 'Claude')).toHaveAttribute('aria-disabled', 'true')
@@ -1257,6 +1376,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
       const run = shellOfTheCodexOnTheMachine(page, env)
       expect(await run(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)
+      await showCategory(page, 'web')
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
       const macFile = path.join(env.home, 'only-on-the-mac.html')
       fs.writeFileSync(macFile, '<title>only-on-the-mac</title>')

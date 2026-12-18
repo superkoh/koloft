@@ -20,13 +20,6 @@ Discord card: body:
     2. Large
 Discord card: footnote: -# Reply with one line per question: the number or the name of one option.
 Discord card: buttons: (nothing)
-Inbox card: title: “Fix the docs” asks 2 questions
-Inbox card: quote: (nothing)
-Inbox card: questions:
-    “Which colour do you prefer?”: options Red | Green; several picks: no; own-words box: no
-    “Which size?”: options Small | Large; several picks: no; own-words box: no
-Inbox card: text: (nothing)
-Inbox card: buttons: Send answers
 this ask's id: the app-server's request id: 7
 --- replied "1\n2" in the session's Discord room ---
 Discord said: reacted ✅

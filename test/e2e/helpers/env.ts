@@ -33,6 +33,10 @@ const SPEC_OPT_IN_PANEL_EXPANDED_NOT_SHIPPED_DEFAULT = { defaultOpen: true }
 
 // PLATFORM§11
 const FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT = '--use-fake-device-for-media-stream'
+// PLATFORM§85
+const NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS = '--disable-accelerated-video-decode'
+// PLATFORM§88
+const DRAWN_IN_SRGB_WHATEVER_THE_DISPLAY_PROFILE = '--force-color-profile=srgb'
 
 const NO_STOPPED_SESSION_IS_NUDGED_WITHIN_A_TEST_MS = 24 * 60 * 60 * 1000
 
@@ -228,7 +232,11 @@ export function setupE2EEnv(): E2EEnv {
     downloadDir,
     fileDialogFile,
     gitCalls: path.join(home, 'git-calls.txt'),
-    extraArgs: [FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT],
+    extraArgs: [
+      FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT,
+      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS,
+      DRAWN_IN_SRGB_WHATEVER_THE_DISPLAY_PROFILE
+    ],
     claudeCalls: path.join(home, 'fake-claude-calls.jsonl'),
     wrapperCalls: path.join(home, 'wrapper-calls.txt'),
     scratchpadBase,
@@ -258,7 +266,7 @@ function thisProcessAndItsParents(): Set<number> {
   return chain
 }
 
-const asLiteralRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const asLiteralRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export function processesNaming(pathFragment: string): number[] {
   const mine = thisProcessAndItsParents()
@@ -424,7 +432,7 @@ export function agyApiCalls(env: E2EEnv, home = env.home): AgyApiCall[] {
     .map((line) => JSON.parse(line) as AgyApiCall)
 }
 
-const readsTheModelList = (c: AgyCall): boolean =>
+export const readsTheModelList = (c: AgyCall): boolean =>
   c.argv.find((a) => !a.startsWith('-')) === 'models'
 
 export const agySessionCalls = (env: E2EEnv): AgyCall[] =>

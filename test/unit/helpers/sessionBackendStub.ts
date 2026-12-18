@@ -72,10 +72,11 @@ export function stubBackend(
     machineOfTab: () => undefined,
     machinesWithTabs: () => [],
     sessionsRunningOnTheMachine: () => [],
-    endOnTheMachine: () => {},
+    endOnTheMachine: async () => false,
     goneFromTheMachine: () => true,
     worktreeExitWatch: () => undefined,
     showsAPanel: async () => undefined,
+    stopBackground: async () => null,
     send: async () => 'taken' as const,
     mightNotTakeAMessageNow: async () => false,
     handOverLaunch: (): never => {
@@ -98,5 +99,6 @@ export const lifecycle = () => ({
   clearAttention: vi.fn(),
   open: vi.fn(),
   turnEnded: vi.fn(),
-  asked: vi.fn()
+  asked: vi.fn(),
+  promptBeforeBind: vi.fn()
 })

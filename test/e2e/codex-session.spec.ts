@@ -50,28 +50,32 @@ import {
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
   showBrowse,
+  showCategory,
   wbActiveTab,
   wbUnreadTabs,
-  writePlan
+  writePlan,
+  filesHalf
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
+import { koloftInSession } from './helpers/remoteTab'
 import {
-  AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS,
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
   codexCalls,
   codexRows,
+  backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
-  pickOnItsInboxCard,
+  modelPicks,
   startCodex,
   toolApprovalAnswers,
   type CodexCall,
   type CodexWireLine
 } from './helpers/codex'
 import { portOffset } from '../../src/shared/worktreeName'
+import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import { turnedOffLine } from '../../src/shared/sessionBackend'
 import {
   addWorkspace,
@@ -101,7 +105,7 @@ import {
   settingsOnDisk,
   snap,
   startSessionIn,
-  staysOnTheFolderPageNotTheButler,
+  showsTheFolderPage,
   switchToRow,
   termIds,
   terminalText,
@@ -120,6 +124,8 @@ const CODEX_TRANSPORT_STOP_WORST_CASE_MS = 4000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_REMOVAL_WOULD_HAVE_FINISHED_MS = 3000
+const OPEN_PAST_ITS_TURN_MS = 6_000
+const PRINTS_PAST_THE_MARK = 'for i in $(seq 20); do echo tick; sleep 1; done'
 
 function codexOpenOutputs(env: E2EEnv): string[] {
   return fs
@@ -130,7 +136,7 @@ function codexOpenOutputs(env: E2EEnv): string[] {
     .filter((item) => item?.type === 'commandExecution' && item.id.startsWith('open-'))
     .map((item) => item.aggregatedOutput)
 }
-function codexPrompts(env: E2EEnv): string[] {
+function clientTexts(env: E2EEnv, method: string): string[] {
   const file = path.join(env.home, 'fake-codex-wire.jsonl')
   if (!fs.existsSync(file)) return []
   return fs
@@ -139,13 +145,15 @@ function codexPrompts(env: E2EEnv): string[] {
     .flatMap((line) => {
       try {
         const { direction, frame } = JSON.parse(line)
-        const text = frame?.method === 'turn/start' ? frame.params?.input?.[0]?.text : undefined
+        const text = frame?.method === method ? frame.params?.input?.[0]?.text : undefined
         return direction === 'client' && typeof text === 'string' ? [text] : []
       } catch {
         return []
       }
     })
 }
+const codexPrompts = (env: E2EEnv): string[] => clientTexts(env, 'turn/start')
+const codexQueued = (env: E2EEnv): string[] => clientTexts(env, 'thread/queue/add')
 async function startCodexInWorktree(page: Page, env: E2EEnv, name: string): Promise<CodexCall> {
   const before = codexCalls(env).length
   await newIn(page, true)
@@ -277,6 +285,24 @@ test.describe('Codex sessions through the real method chooser, process transport
         sessionId: before.sessionId
       })
       await expect(codexRows(page)).toHaveCount(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14
+  test('a Codex tab whose start stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts and binds', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const started = await startCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
     } finally {
       await quitAndClose(app)
     }
@@ -778,9 +804,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await runIn(page, centerTerm(page), 'open README.md')
-      await page
-        .locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: 'Browse' })
-        .click()
+      await filesHalf(page, 'Browse').click()
       await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('README.md')
       await expect(page.locator(WORKBENCH.readingBody)).toContainText('koloft-e2e-alpha')
       expect(codexOpenOutputs(env)).toEqual(['koloft-open:sent\n'])
@@ -854,6 +878,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       try {
         await first.contexts()[0].newPage()
         await openBrowser(page)
+        await showCategory(page, 'web')
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         await runIn(page, centerTerm(page), '/new')
         await expect.poll(() => sentAway, { timeout: 30_000 }).toBe(true)
@@ -1192,7 +1217,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('a Codex that fails before any session binds leaves no mark behind once you close its kept tab, so the Dock badge counts nothing no row can show, and you stay on the folder page instead of the butler', async ({
+  test('a Codex that fails before any session binds leaves no mark behind once you close its kept tab, so the Dock badge counts nothing no row can show, and you stay on the folder page', async ({
     env
   }) => {
     installCodex(env)
@@ -1208,7 +1233,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       )
       await closeKeptTab(page, wsRows(page, 'ws-a'))
       await expect.poll(() => termIds(page)).toHaveLength(0)
-      await staysOnTheFolderPageNotTheButler(page, env, 'ws-a')
+      await showsTheFolderPage(page, 'ws-a')
       await page.waitForTimeout(CODEX_TRANSPORT_STOP_WORST_CASE_MS)
       expect(await pendingAttention(page)).toEqual([])
     } finally {
@@ -1239,6 +1264,36 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), '/new')
       await expect(row).toHaveClass(/st-waiting/)
       await expect(badge).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card: Koloft asks Codex to end it in the thread that ran it, Codex says it did, and the row's badge goes", async ({
+    env
+  }) => {
+    installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const badge = codexRows(page).locator('.ws-tab-parked')
+      await runIn(page, centerTerm(page), '/bg sleep 600')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 600' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      await runIn(page, centerTerm(page), '/helper-bg sleep 700')
+      await expect(badge).toBeVisible({ timeout: 15_000 })
+      await expect(codexRows(page)).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
+      expect(
+        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+      ).toEqual([true, true])
     } finally {
       await quitAndClose(app)
     }
@@ -1289,6 +1344,51 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(page.locator('.tbu-pop.parked')).toContainText('agent · lint_checker · working')
       await page.keyboard.press('Escape')
       await expect(stillRunning).toHaveCount(0, { timeout: 15_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§4
+  test('a command Codex leaves running past the mark after its turn, printing nothing, is named once to the session to check; what the session keeps rests parked with how long it has run, and the Stop on its card ends it, while one that keeps printing is never named', async ({
+    env
+  }) => {
+    test.setTimeout(150_000)
+    env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(OPEN_PAST_ITS_TURN_MS)
+    installCodex(env)
+    const toldToCheck = (): string[] =>
+      codexQueued(env).filter((p) => p.includes('These background commands are still running'))
+    const timesTold = (): number => toldToCheck().length
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      const row = codexRows(page)
+      const badge = row.locator('.ws-tab-parked')
+
+      await runIn(page, centerTerm(page), `/bg ${PRINTS_PAST_THE_MARK}`)
+      await expect(badge).toBeVisible()
+      await page.waitForTimeout(OPEN_PAST_ITS_TURN_MS + 2 * ONLY_WAITING_CHECKED_EVERY_MS)
+      expect(timesTold()).toBe(0)
+      await expect(badge).toHaveCount(0, { timeout: 30_000 })
+
+      await runIn(page, centerTerm(page), '/bg sleep 120')
+      await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
+      expect(toldToCheck()[0]).toContain(' · sleep 120\n')
+      expect(toldToCheck()[0]).not.toContain('tick')
+      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      await expect(row).toHaveClass(/st-waiting/)
+      await badge.click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('waiting · sleep 120 · running')
+      await page.keyboard.press('Escape')
+
+      await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
+      expect(timesTold()).toBe(1)
+
+      await badge.click()
+      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 120' }).click()
+      await expect(badge).toHaveCount(0, { timeout: 10_000 })
     } finally {
       await quitAndClose(app)
     }
@@ -1409,7 +1509,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§26
-  test('a Codex MCP tool approval shows its question and tool parameters on the row and as an Inbox card with Codex’s four choices; picking Always allow there gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
+  test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
     env
   }) => {
     installCodex(env)
@@ -1417,18 +1517,24 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperRow = wsRows(page, 'ws-b').first()
+      await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const helperTab = (await helperRow.getAttribute('data-tab-id'))!
+
       await startCodex(page, env)
       const row = codexRows(page)
+      const codexId = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.backendId === 'codex'
+      )!.sessionId
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/)
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      await pickOnItsInboxCard(page, 'Always allow')
+      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 3`)).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
-          {
-            timeout: AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS
-          }
+          { timeout: 20_000 }
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)
@@ -2261,13 +2367,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill(TASK)
-      await dlg.locator('.chip', { hasText: /^GPT-6-Luna$/ }).click()
+      await dlg.locator('.chip', { hasText: /^Luna$/ }).click()
       await dlg.locator('.chip', { hasText: /^High$/ }).click()
       await expect(dlg.locator('.chip', { hasText: 'Opus' })).toHaveCount(0)
+      await expect(dlg.locator('.chip', { hasText: /^(GPT-|Other…)/ })).toHaveCount(0)
       await expect(dlg.locator('.chip.on', { hasText: 'Same as my other sessions' })).toHaveCount(1)
       await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
-      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · gpt-6-luna · high`)
+      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · luna · high`)
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)
@@ -2456,10 +2563,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
 
       const note = 'Codex keep the old name'
       const head = await commentOnFirstHunk(page, 'src/change-1.ts', note)
@@ -2579,10 +2683,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await startCodex(page, env)
       await expect(page.locator('.wb-gh .ci')).toHaveClass(/\bfail\b/, { timeout: 30_000 })
       await showBrowse(page)
-      await page
-        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
-        .filter({ hasText: 'Changes' })
-        .click()
+      await filesHalf(page, 'Changes').click()
 
       const note = 'Codex keep the old name.'
       const head = await putCommentOnFirstHunkInSession(page, 'src/change-1.ts', note)

@@ -4,7 +4,7 @@ import type { AgentCatalog, AgentOneShot, OneShotTarget } from '@core/agent/agen
 import type { McpServer } from '@shared/types'
 import type { ListedModel } from '@shared/sessionPicks'
 import { readAgyModels } from './agyAccounts'
-import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
+import { WORDS_NOT_PROBED, withSystemFirst, type ModelAndEffort } from '@core/assistModels'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import {
   asRecord,
@@ -42,8 +42,7 @@ export const agyOneShot: AgentOneShot = {
   argv: (job, launch) => AGY_ONE_SHOT(withSystemFirst(job), launch),
   stdin: () => '',
   answerFrom: agyResponse,
-  // AGY§21
-  saysItHasNoSuchModel: /invalid model selection/
+  stdoutSaysItsModelIsAtCapacity: WORDS_NOT_PROBED
 }
 
 // AGY§30
@@ -139,17 +138,19 @@ export async function foldersUpToRepoTop(
   return top < 0 ? [folder] : up.slice(0, top + 1)
 }
 
+// AGY§21
+async function modelsListedTo(target: OneShotTarget | null): Promise<ListedModel[] | undefined> {
+  if (!target) return undefined
+  return readAgyModels(target.binary, target.env, target.args ?? []).finally(() => target.done())
+}
+
 export const agyCatalog = (
   ownersGemini: () => string,
   holdsGit: (folder: string) => Promise<boolean>,
-  oneShotTarget: () => Promise<OneShotTarget | null>
+  oneShotTargetOn: (account: string) => Promise<OneShotTarget | null>
 ): AgentCatalog => ({
   // AGY§21
-  listedModels: async (): Promise<ListedModel[] | undefined> => {
-    const target = await oneShotTarget()
-    if (!target) return undefined
-    return readAgyModels(target.binary, target.env, target.args ?? []).finally(() => target.done())
-  },
+  listedModelsOf: async (account) => modelsListedTo(await oneShotTargetOn(account)),
   oneShot: agyOneShot,
   // AGY§4 AGY§31
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],

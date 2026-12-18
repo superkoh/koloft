@@ -12,7 +12,7 @@ type Step = { name: string; ran: boolean; ok: boolean; failure?: string }
 type Verified = { ok: boolean; head: string; ms: number; steps: Step[] }
 type E2e = { specs: string[]; mustRun: boolean; reason?: string }
 type LedgerEntry = { kind: string; [k: string]: unknown }
-type BatchResult = { ok: boolean; merged: number[]; rejected: number[] }
+type BatchResult = { ok: boolean; merged: number[]; rejected: number[]; ciNote?: string }
 type Pr = {
   number: number
   headRefName: string
@@ -45,10 +45,15 @@ const lv = untyped as {
     github: Github
     run: Run
     verifyDir: (d: string) => Promise<Verified>
-    runE2e: (d: string, specs: string[]) => Promise<{ why: string | null }>
+    runE2e?: (d: string, specs: string[]) => Promise<{ why: string | null }>
     log: (s: string) => void
   }) => (o: { id: string }) => Promise<BatchResult>
   pickE2eSpecs: (prs: { e2e: E2e }[]) => string[]
+  resolveE2eEntries: (
+    root: string,
+    given: string[],
+    o: { run: Run }
+  ) => Promise<{ why?: string; entries?: string[] }>
   e2eCommentBody: (r: object) => string
   latestE2eRecord: (
     c: { body: string; author_association: string; created_at: string }[]
@@ -85,7 +90,18 @@ const lv = untyped as {
     h: { pr: number; head: string; specs?: string[]; reason?: string }
   ) => void
   readHanded: (folder: string, pr: number) => { head: string; specs?: string[] } | null
-  latestResult: (folder: string, pr: number, since: string) => { outcome: string } | null
+  latestResult: (
+    folder: string,
+    pr: number,
+    since: string
+  ) => { outcome: string; note?: string } | null
+  outcomeOf: (o: {
+    pr: number
+    label: string
+    since: string
+    folder: string
+    github: Github
+  }) => Promise<{ outcome: string; why?: string | null; note?: string } | null>
   SKIP_CI: string
 }
 
@@ -142,13 +158,16 @@ function rig() {
   const records = new Map<number, object>()
   const verifies: string[] = []
   const e2eRuns: string[][] = []
+  const logs: string[] = []
   let ci: { conclusion: string; url: string } | null = null
   let afterMerge: (n: number) => void = () => {}
   let duringVerify: () => void = () => {}
   let refuseMerge: (n: number) => string | null = () => null
   let e2eFailure: (d: string) => string | null = () => null
+  let npm: Run | null = null
 
   const run: Run = async (cmd, args, o = {}) => {
+    if (cmd === 'npm' && npm) return npm(cmd, args, o)
     if (cmd === 'gh') {
       const status = args.find((a) => a.includes('/statuses/'))
       if (status) stamps.add(status.split('/statuses/')[1])
@@ -203,7 +222,10 @@ function rig() {
   function commitOn(branch: string, from: string, files: Record<string, string>): string {
     git(work, 'fetch', '-q', 'origin')
     git(work, 'checkout', '-q', '-B', branch, from)
-    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(work, f), text)
+    for (const [f, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(work, f)), { recursive: true })
+      fs.writeFileSync(path.join(work, f), text)
+    }
     git(work, 'add', '-A')
     git(work, 'commit', '-q', '-m', `${branch}: ${Object.keys(files).join(' ')}`)
     git(work, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${branch}`)
@@ -247,11 +269,13 @@ function rig() {
       github,
       run,
       verifyDir,
-      runE2e: async (_d, specs) => {
-        e2eRuns.push(specs)
-        return { why: e2eFailure(_d) }
-      },
-      log: () => {}
+      ...(!npm && {
+        runE2e: async (_d: string, specs: string[]) => {
+          e2eRuns.push(specs)
+          return { why: e2eFailure(_d) }
+        }
+      }),
+      log: (s) => logs.push(s)
     })({ id: `batch-${Date.now()}` })
   }
 
@@ -266,6 +290,7 @@ function rig() {
     comments,
     verifies,
     e2eRuns,
+    logs,
     github,
     run,
     verifyDir,
@@ -283,6 +308,7 @@ function rig() {
     onDuringVerify: (f: typeof duringVerify) => (duringVerify = f),
     onMerge: (f: typeof refuseMerge) => (refuseMerge = f),
     onE2e: (f: typeof e2eFailure) => (e2eFailure = f),
+    runsTheRealE2eWith: (f: Run) => (npm = f),
     file: (rev: string, f: string) =>
       spawnSync('git', ['show', `${rev}:${f}`], { cwd: origin, encoding: 'utf8' }).stdout,
     parents: (sha: string) =>
@@ -418,14 +444,38 @@ describe('a batch merged one PR at a time (way A)', () => {
     expect(result).toMatchObject({ ok: true, merged: [2], rejected: [1] })
   })
 
-  it('stops before stitching anything when the last finished CI run on the base failed', async () => {
+  it('still verifies and merges when the last finished CI run on the base failed, and reports the red run in the result', async () => {
     const r = rig()
     r.openPr(1, { 'a.txt': 'a\n' })
     r.setCi({ conclusion: 'failure', url: 'https://ci/1' })
     const result = await r.runBatch()
-    expect(result.ok).toBe(false)
-    expect(r.verifies).toEqual([])
-    expect(lv.latestResult(r.folder, 1, '')).toMatchObject({ outcome: 'stopped' })
+    expect(result).toMatchObject({
+      ok: true,
+      merged: [1],
+      ciNote: expect.stringContaining('https://ci/1')
+    })
+    expect(r.verifies).toHaveLength(1)
+    expect(r.file('main', 'a.txt')).toBe('a\n')
+    expect(r.logs.some((l) => l.includes('https://ci/1'))).toBe(true)
+    expect(
+      await lv.outcomeOf({ pr: 1, label: LABEL, since: '', folder: r.folder, github: r.github })
+    ).toMatchObject({
+      outcome: 'merged',
+      note: result.ciNote
+    })
+  })
+
+  it('still verifies and merges when asking GitHub for the last base CI run fails', async () => {
+    const r = rig()
+    r.openPr(1, { 'a.txt': 'a\n' })
+    r.github.lastFinishedCi = async () => {
+      throw new Error('HTTP 502')
+    }
+    const result = await r.runBatch()
+    expect(result).toMatchObject({ ok: true, merged: [1] })
+    expect(result.ciNote).toBeUndefined()
+    expect(r.verifies).toHaveLength(1)
+    expect(r.file('main', 'a.txt')).toBe('a\n')
   })
 
   it('stitches nothing when the base fails after a batch that never finished, and keeps the PRs queued', async () => {
@@ -520,6 +570,129 @@ describe('which e2e specs a batch runs', () => {
         pr(['test/e2e/d.spec.ts', 'test/e2e/e.spec.ts'], true)
       ])
     ).toEqual(['test/e2e/b.spec.ts', 'test/e2e/d.spec.ts', 'test/e2e/e.spec.ts'])
+  })
+
+  it('runs the union of what every PR recorded of a spec file two PRs touched, whole or by cases, and nothing of a file one PR alone touched', () => {
+    const x = (id: string): string => `test/e2e/x.spec.ts#${id}`
+    const picked = lv.pickE2eSpecs([
+      pr([x('aaaaaaaaaaaa'), x('bbbbbbbbbbbb'), 'test/e2e/w.spec.ts#111111111111']),
+      pr([x('cccccccccccc'), 'test/e2e/w.spec.ts#222222222222']),
+      pr(['test/e2e/z.spec.ts']),
+      pr(['test/e2e/z.spec.ts#dddddddddddd', 'test/e2e/v.spec.ts#eeeeeeeeeeee'])
+    ])
+    expect(picked.slice().sort()).toEqual(
+      [
+        x('aaaaaaaaaaaa'),
+        x('bbbbbbbbbbbb'),
+        x('cccccccccccc'),
+        'test/e2e/w.spec.ts#111111111111',
+        'test/e2e/w.spec.ts#222222222222',
+        'test/e2e/z.spec.ts',
+        'test/e2e/z.spec.ts#dddddddddddd'
+      ].sort()
+    )
+  })
+
+  function playwrightReadingTheCheckout(ran: string[][]): Run {
+    const ok = { status: 0, stdout: '', stderr: '' }
+    const suiteOf = (cwd: string, file: string, keep: (title: string) => boolean) => ({
+      title: file,
+      file,
+      line: 0,
+      specs: fs
+        .readFileSync(path.join(cwd, 'test/e2e', file), 'utf8')
+        .split('\n')
+        .map((title, i) => ({ title, line: i + 1, tests: [{ status: 'expected' }] }))
+        .filter((s) => s.title !== '' && keep(`${file} › ${s.title}`))
+    })
+    const there = (cwd: string, file: string): boolean =>
+      fs.existsSync(path.join(cwd, 'test/e2e', file))
+    return async (_cmd, args, o = {}) => {
+      if (!args.includes('test:e2e')) return ok
+      const cwd = o.cwd!
+      const out = (o.env as { PLAYWRIGHT_JSON_OUTPUT_NAME: string }).PLAYWRIGHT_JSON_OUTPUT_NAME
+      if (args.includes('--list')) {
+        const files = args
+          .filter((a) => /\.spec\.ts(:\d+)?$/.test(a))
+          .map((a) => path.basename(a.replace(/:\d+$/, '')))
+          .filter((f) => there(cwd, f))
+        fs.writeFileSync(
+          out,
+          JSON.stringify({ suites: files.map((f) => suiteOf(cwd, f, () => true)) })
+        )
+        return ok
+      }
+      const list = fs
+        .readFileSync(args[args.indexOf('--test-list') + 1], 'utf8')
+        .split('\n')
+        .filter((l) => l !== '')
+      ran.push(list)
+      const files = [...new Set(list.map((l) => l.split(' › ')[0]))].filter((f) => there(cwd, f))
+      const keep = (title: string): boolean =>
+        list.includes(title) || list.includes(title.split(' › ')[0])
+      fs.writeFileSync(out, JSON.stringify({ suites: files.map((f) => suiteOf(cwd, f, keep)) }))
+      return ok
+    }
+  }
+
+  async function caseId(file: string, title: string): Promise<string> {
+    const root = tmp('koloft-lvmerge-ids-')
+    fs.mkdirSync(path.join(root, 'test/e2e'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'test/e2e', file), `${title}\n`)
+    const resolved = await lv.resolveE2eEntries(root, [`${path.join(root, 'test/e2e', file)}:1`], {
+      run: playwrightReadingTheCheckout([])
+    })
+    return resolved.entries![0]
+  }
+
+  it.each([
+    ['with its own picked case, which runs', true],
+    ['with no picked case of its own', false]
+  ])(
+    'merges an innocent PR %s in a split half, dropping the cases it inherited from a PR its checkout lacks',
+    async (_, hasOwnCase) => {
+      const r = rig()
+      const ran: string[][] = []
+      r.runsTheRealE2eWith(playwrightReadingTheCheckout(ran))
+      const guilty = r.openPr(1, { 'test/e2e/one.spec.ts': 'one case\n', 'broken.txt': 'x\n' })
+      const inheritedId = await caseId('one.spec.ts', 'one case')
+      lv.writeHanded(r.folder, { pr: 1, head: guilty, specs: [inheritedId] })
+      if (hasOwnCase) {
+        const innocent = r.openPr(2, { 'test/e2e/two.spec.ts': 'two case\n' })
+        lv.writeHanded(r.folder, {
+          pr: 2,
+          head: innocent,
+          specs: [await caseId('two.spec.ts', 'two case')]
+        })
+      } else r.openPr(2, { 'b.txt': 'b\n' })
+      const result = await r.runBatch()
+      expect(result).toMatchObject({ merged: [2], rejected: [1] })
+      expect(ran).toEqual(hasOwnCase ? [['two.spec.ts › two case']] : [])
+      expect(r.logs.some((l) => /skipped/.test(l) && l.includes(inheritedId))).toBe(true)
+    }
+  )
+
+  it('does not merge a PR none of whose own picked cases is in its checkout any more', async () => {
+    const r = rig()
+    const ran: string[][] = []
+    r.runsTheRealE2eWith(playwrightReadingTheCheckout(ran))
+    const head = r.openPr(1, { 'test/e2e/one.spec.ts': 'one case renamed\n' })
+    const goneId = await caseId('one.spec.ts', 'one case')
+    lv.writeHanded(r.folder, { pr: 1, head, specs: [goneId] })
+    const result = await r.runBatch()
+    expect(result.merged).toEqual([])
+    expect(result.rejected).toEqual([1])
+    expect(ran).toEqual([])
+    expect(r.comments.find((c) => c.pr === 1)!.body).toContain(goneId)
+  })
+
+  it('does not count two cases of one file recorded by one PR as two PRs touching it', () => {
+    expect(
+      lv.pickE2eSpecs([
+        pr(['test/e2e/x.spec.ts#aaaaaaaaaaaa', 'test/e2e/x.spec.ts#bbbbbbbbbbbb']),
+        pr(['test/e2e/y.spec.ts'])
+      ])
+    ).toEqual([])
   })
 
   it('sends back a PR with no e2e record, and runs the list handed in with --merge for one', async () => {
@@ -736,6 +909,86 @@ describe('scripts/local-verify.mjs', () => {
     const refused = runCli(r.dir, ...args)
     expect(refused.status).toBe(1)
     expect(refused.stderr).toMatch(said)
+  })
+
+  const CLI_GIVES_UP_MS = 60_000
+
+  function caseByLineRig() {
+    const r = rig()
+    const pushedHead = r.openPr(1, { 'a.txt': 'a\n' })
+    git(r.dir, 'fetch', '-q', 'origin')
+    git(r.dir, 'checkout', '-q', '-B', 'pr-1', 'origin/pr-1')
+    const bin = tmp('koloft-lvmerge-bin-')
+    const listing = path.join(bin, 'listing.json')
+    fs.writeFileSync(
+      listing,
+      JSON.stringify({
+        suites: [
+          {
+            title: 'x.spec.ts',
+            file: 'x.spec.ts',
+            line: 0,
+            specs: [{ title: 'starts a session', line: 3, tests: [{ status: 'expected' }] }]
+          }
+        ]
+      })
+    )
+    fs.writeFileSync(
+      path.join(bin, 'npm'),
+      `#!/bin/sh\ncase " $* " in *" --list "*) cat "${listing}" > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; exit 0 ;; esac\nPATH="\${PATH#*:}" exec npm "$@"\n`,
+      { mode: 0o755 }
+    )
+    const pr = {
+      number: 1,
+      state: 'OPEN',
+      headRefOid: pushedHead,
+      headRefName: 'pr-1',
+      baseRefName: 'main',
+      isCrossRepository: false,
+      mergeCommit: null,
+      labels: []
+    }
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      `#!/bin/sh\nif [ "$1" = pr ] && [ "$2" = view ]; then printf '%s\\n' '${JSON.stringify(pr)}'; exit 0; fi\necho "the test's gh fakes only pr view: $*" >&2\nexit 1\n`,
+      { mode: 0o755 }
+    )
+    fs.mkdirSync(path.join(r.dir, 'test/e2e'), { recursive: true })
+    fs.writeFileSync(path.join(r.dir, 'test/e2e/x.spec.ts'), "test('starts a session')\n")
+    const merge = (): ReturnType<typeof spawnSync> =>
+      spawnSync(process.execPath, [cli, '--merge', '1', '--e2e', 'test/e2e/x.spec.ts:3'], {
+        cwd: r.dir,
+        encoding: 'utf8',
+        timeout: CLI_GIVES_UP_MS,
+        env: { ...process.env, ...GIT_ENV, PATH: `${bin}:${process.env.PATH}` }
+      })
+    return { r, merge }
+  }
+
+  it("takes --merge with --e2e <spec>:<line> from the PR's own clean checkout at its pushed head, on to handing it in", () => {
+    const { r, merge } = caseByLineRig()
+    git(r.dir, 'add', '-A')
+    git(r.dir, 'commit', '-q', '-m', 'the spec')
+    git(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/pr-1')
+    const ran = merge()
+    expect(ran.stderr).not.toMatch(/uncommitted|pushed head|No such spec|No e2e case/)
+    expect(ran.stderr).toMatch(/the test's gh fakes only pr view/)
+  })
+
+  it('refuses --merge with --e2e <spec>:<line> from a checkout with uncommitted changes', () => {
+    const { merge } = caseByLineRig()
+    const refused = merge()
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/uncommitted/)
+  })
+
+  it("refuses --merge with --e2e <spec>:<line> from a checkout whose HEAD is not the PR's pushed head", () => {
+    const { r, merge } = caseByLineRig()
+    git(r.dir, 'add', '-A')
+    git(r.dir, 'commit', '-q', '-m', 'not pushed')
+    const refused = merge()
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/not #1's pushed head/)
   })
 })
 

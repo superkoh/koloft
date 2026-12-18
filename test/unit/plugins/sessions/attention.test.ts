@@ -242,6 +242,11 @@ describe('attention — marks outlive a Koloft restart', () => {
     { tabId: 'old-2', kind: 'approval', at: 2, sessionId: 'sid-2', asked: 'Which fix?' },
     { tabId: 'old-3', kind: 'exited', at: 3, sessionId: 'sid-3', seen: true }
   ]
+  const QUESTIONS_KOLOFT_CLOSED: [string, Partial<SavedMark>][] = [
+    ['a question of its own', { questionInFull: 'Which fix?\n- A' }],
+    ['a plan it asked to approve', { planInFull: '1. Fix auth' }],
+    ['the question a nudge had it ask', { questionOfANudge: true }]
+  ]
 
   it('loads the last run’s marks silently — no notification or sound on launch', () => {
     const { t, changes } = makeTracker(lastRun)
@@ -319,10 +324,31 @@ describe('attention — marks outlive a Koloft restart', () => {
     t.bound('tab-new', 'sid-2')
     t.clear('tab-new', 'sid-2')
     expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
-    expect(t.questionToAskAgain('tab-new')).toEqual({ question, itsOwn: true })
+    expect(t.questionToAskAgain('tab-new')).toEqual({
+      kind: 'questions',
+      question,
+      itsOwn: true
+    })
     expect(t.askedAgain('tab-new')).toBe(true)
     expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
     expect(t.list()[0]).toMatchObject({ tabId: 'tab-new', wasAsking: true, asked: 'Which fix?' })
+
+    const plan = '1. Refactor auth\n2. Add tests'
+    const { t: planned } = makeTracker([
+      { ...lastRun[1], asked: 'Asks: Approve this plan?', planInFull: plan }
+    ])
+    planned.bound('tab-plan', 'sid-2')
+    planned.clear('tab-plan', 'sid-2')
+    expect(planned.asksAgainOnceOpened('tab-plan')).toBe(true)
+    expect(planned.questionToAskAgain('tab-plan')).toEqual({ kind: 'plan', plan })
+    expect(planned.askedAgain('tab-plan')).toBe(true)
+    expect(planned.asksAgainOnceOpened('tab-plan')).toBe(false)
+    expect(planned.list()[0]).not.toHaveProperty('planInFull')
+    expect(planned.list()[0]).toMatchObject({
+      tabId: 'tab-plan',
+      wasAsking: true,
+      asked: 'Asks: Approve this plan?'
+    })
 
     const { t: approval } = makeTracker([lastRun[1]])
     approval.bound('tab-new', 'sid-2')
@@ -334,7 +360,11 @@ describe('attention — marks outlive a Koloft restart', () => {
     const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
     const { t: next } = makeTracker(t.list() as SavedMark[])
     next.bound('tab-new', 'sid-2')
-    expect(next.questionToAskAgain('tab-new').question).toBe(question)
+    expect(next.questionToAskAgain('tab-new')).toEqual({
+      kind: 'questions',
+      question,
+      itsOwn: true
+    })
     next.onStatusChange('tab-new', 'waiting', 'working')
     expect(next.asksAgainOnceOpened('tab-new')).toBe(false)
   })
@@ -349,28 +379,62 @@ describe('attention — marks outlive a Koloft restart', () => {
     })
     expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
     t.asking('tab-new', true, {})
-    expect(t.questionToAskAgain('tab-new').question).toBe('Which fix?\n- A')
+    expect(t.questionToAskAgain('tab-new')).toEqual({
+      kind: 'questions',
+      question: 'Which fix?\n- A',
+      itsOwn: true
+    })
+    t.asking('tab-new', true, { asked: 'Asks: Approve this plan?', planInFull: '1. Ship' }, false)
+    expect(t.list()[0]).not.toHaveProperty('questionInFull')
+    expect(t.list()[0]).toMatchObject({ planInFull: '1. Ship' })
+    t.asking('tab-new', true, {})
+    expect(t.list()[0]).toMatchObject({ planInFull: '1. Ship' })
     t.asking('tab-new', true, { asked: 'Wants to run: ls' }, false)
     expect(t.list()[0]).not.toHaveProperty('questionInFull')
+    expect(t.list()[0]).not.toHaveProperty('planInFull')
   })
 
-  it('a question of a session that outlives Koloft is not asked again, as Koloft did not close it', () => {
-    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
-    t.outlivesKoloft = () => true
-    t.bound('tab-new', 'sid-2')
-    expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
-  })
+  for (const [whose, mark] of QUESTIONS_KOLOFT_CLOSED) {
+    it(`${whose} of a session that outlives Koloft is not asked again, as Koloft did not close it`, () => {
+      const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+      t.outlivesKoloft = () => true
+      t.bound('tab-new', 'sid-2')
+      expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+    })
 
-  it('a tab asleep with a question still to be asked again keeps it through every edge its ending process sends', () => {
-    const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
-    t.bound('tab-new', 'sid-2')
-    t.asleep = () => true
-    t.onStatusChange('tab-new', 'working', 'waiting')
-    t.onExited('tab-new')
-    expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
-  })
+    it(`${whose} of a session resumed in a tab that attached to another session that outlived Koloft is asked again`, () => {
+      const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+      t.outlivesKoloft = () => true
+      t.bound('tab-new', 'sid-attached')
+      t.bound('tab-new', 'sid-2')
+      expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+    })
 
-  it('a question stopped by its own tab restarting is not asked again', () => {
+    it(`${whose} of a session that outlives Koloft keeps its mark when its tab binds to it again`, () => {
+      const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+      t.outlivesKoloft = () => true
+      t.bound('tab-new', 'sid-2')
+      t.clear('tab-new', 'sid-2')
+      t.bound('tab-new', 'sid-2')
+      expect(t.list().find((e) => e.sessionId === 'sid-2')).toMatchObject({
+        tabId: 'tab-new',
+        wasAsking: true
+      })
+    })
+
+    for (const outlives of [false, true])
+      it(`a tab asleep with ${whose} still to be asked again keeps it through every edge its ending process sends${outlives ? ', though it had attached to a session that outlived Koloft' : ''}`, () => {
+        const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+        t.outlivesKoloft = () => outlives
+        t.bound('tab-new', 'sid-2')
+        t.asleep = () => true
+        t.onStatusChange('tab-new', 'working', 'waiting')
+        t.onExited('tab-new')
+        expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
+      })
+  }
+
+  it('a question or plan stopped by its own tab restarting is not asked again', () => {
     const { t } = makeTracker()
     t.asking('tab-A', true, {
       sessionId: 'sid-A',
@@ -381,6 +445,16 @@ describe('attention — marks outlive a Koloft restart', () => {
     t.bound('tab-A', 'sid-A')
     expect(t.list()[0]).toMatchObject({ tabId: 'tab-A', stoppedByRestart: true })
     expect(t.asksAgainOnceOpened('tab-A')).toBe(false)
+
+    const { t: planned } = makeTracker()
+    planned.asking('tab-P', true, {
+      sessionId: 'sid-P',
+      asked: 'Asks: Approve this plan?',
+      planInFull: '1. Ship'
+    })
+    planned.tabStopping('tab-P', true)
+    planned.bound('tab-P', 'sid-P')
+    expect(planned.asksAgainOnceOpened('tab-P')).toBe(false)
   })
 
   it('a turn a resumed session finishes after an ask it was asking is new, and notified', () => {
@@ -619,9 +693,21 @@ describe('attention — the question a nudge had a session ask outlives its proc
     t.rehome('tab-A', 'tab-B')
     t.bound('tab-B', 'sid-A')
     expect(t.asksAgainOnceOpened('tab-B')).toBe(true)
-    expect(t.questionToAskAgain('tab-B')).toEqual({ question, itsOwn: true })
+    expect(t.questionToAskAgain('tab-B')).toEqual({
+      kind: 'questions',
+      question,
+      itsOwn: true
+    })
     expect(t.askedAgain('tab-B')).toBe(true)
     expect(t.asksAgainOnceOpened('tab-B')).toBe(false)
+
+    t.asking(
+      'tab-P',
+      true,
+      { sessionId: 'sid-P', asked: 'Asks: Approve this plan?', planInFull: '1. Ship' },
+      false
+    )
+    expect(t.asksOnlyAQuestion('tab-P')).toBe(false)
   })
 
   it('a woken tab is asked again once, its mark kept through the clear its own session binding again sends: asking takes the mark of it, and the question it asks then is marked as the nudge’s again', () => {
@@ -675,5 +761,81 @@ describe('attention — the question a nudge had a session ask outlives its proc
     next.bound('tab-B', 'sid-A')
     expect(next.asksAgainOnceOpened('tab-B')).toBe(false)
     expect(next.asksOnlyAQuestion('tab-B')).toBe(true)
+  })
+})
+
+describe('attention — a turn that stopped on an error is its own kind', () => {
+  it('raises turn-failed with its error, ignores nudge/starter suppression, keeps its error across seen/bound/restart, and clears on working', () => {
+    const { t, changes } = makeTracker()
+    const announced = (): AttentionEvent[] => changes.flatMap((c) => (c.event ? [c.event] : []))
+    t.onlyAnsweredANudge = () => true
+    t.turnIsItsStarters = () => true
+
+    t.onStatusChange(
+      'tab-A',
+      'working',
+      'waiting',
+      { sessionId: 'sid-A', title: 'Fix' },
+      '429 limit'
+    )
+    expect(t.hasFailedTurn('tab-A')).toBe(true)
+    expect(t.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-A',
+        kind: 'turn-failed',
+        sessionId: 'sid-A',
+        title: 'Fix',
+        error: '429 limit'
+      })
+    ])
+    expect(announced()).toHaveLength(1)
+    expect(asksTheOwner(t.list()[0])).toBe(false)
+
+    t.seen('tab-A')
+    expect(t.list()[0]).toMatchObject({ kind: 'turn-failed', error: '429 limit', seen: true })
+
+    const { t: afterRestart } = makeTracker(t.list() as SavedMark[])
+    afterRestart.bound('tab-B', 'sid-A')
+    expect(afterRestart.list()).toEqual([
+      expect.objectContaining({
+        tabId: 'tab-B',
+        kind: 'turn-failed',
+        error: '429 limit',
+        seen: true
+      })
+    ])
+
+    afterRestart.onStatusChange('tab-B', 'waiting', 'working')
+    expect(afterRestart.hasFailedTurn('tab-B')).toBe(false)
+    expect(afterRestart.list()).toEqual([])
+  })
+
+  it('onTurnFailed fills in a late error without firing a second notification, and raises turn-failed if status had ended as turn-done', () => {
+    const { t, changes } = makeTracker()
+    const announced = (): AttentionEvent[] => changes.flatMap((c) => (c.event ? [c.event] : []))
+    t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' }, '')
+    expect(announced()).toHaveLength(1)
+    t.onTurnFailed('tab-A', 'Error 500', { sessionId: 'sid-A' })
+    expect(announced()).toHaveLength(1)
+    expect(t.list()[0]).toMatchObject({ kind: 'turn-failed', error: 'Error 500' })
+
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' })
+    t.onTurnFailed('tab-B', 'stream cut', { sessionId: 'sid-B' })
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut'
+    })
+
+    t.seen('tab-B', 'sid-B')
+    const seenAt = t.list().find((e) => e.tabId === 'tab-B')?.at
+    const countBefore = announced().length
+    t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' }, 'stream cut')
+    expect(t.list().find((e) => e.tabId === 'tab-B')).toMatchObject({
+      kind: 'turn-failed',
+      error: 'stream cut',
+      seen: true,
+      at: seenAt
+    })
+    expect(announced()).toHaveLength(countBefore)
   })
 })

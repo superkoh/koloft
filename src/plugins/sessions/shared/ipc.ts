@@ -16,12 +16,14 @@ export const CHANNELS = {
   noAccountToResume: 'sessions:noAccountToResume',
   leftovers: 'sessions:leftovers',
   stopLeftover: 'sessions:stopLeftover',
+  stopBackground: 'sessions:stopBackground',
   ports: 'sessions:ports',
   search: 'sessions:search',
   searchHits: 'sessions:search-hits',
   relocated: 'session:relocated',
   attentionList: 'attention:list',
   activeTab: 'attention:active-tab',
+  clearAttention: 'attention:clear',
   pagesWaiting: 'attention:pages-waiting',
   activateTab: 'attention:activate-tab',
   attentionChanged: 'attention:changed',
@@ -35,3 +37,8 @@ export const CHANNELS = {
 } as const
 
 export type { InstructionsSaveResult } from '@core/ownerInstructions'
+
+export interface ForceCloseResult {
+  ok: boolean
+  ownerToldWhy: boolean
+}

@@ -4,9 +4,12 @@ import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
   CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
+  JSON_STRING_BODY,
+  NOT_VISIBLE_ASCII_ERE,
   languageFns,
   type ArmBodies,
   messageArms,
+  NAME_THE_TMUX_SESSION_FN,
   QUOTE_PROMPT_FN,
   QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS,
   REMIND_AFTER_A_TOOL,
@@ -52,7 +55,7 @@ export const SENT_TO_A_SESSION_EVENT = 'sent'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-// CC§1
+// CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
 SECONDS=0
 reg="$1"; tab="$2"; event="$3"
@@ -98,6 +101,7 @@ session_taking_messages() {
 ${QUOTE_PROMPT_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
+${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
 }
@@ -116,11 +120,7 @@ case "$event" in
     if [ "$event" = "start" ] && [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && [ -n "$sid" ]; then
       # ADR-0044
       nf="$HOME/.koloft/tabs/$tab.tmux"
-      was="$(cat "$nf" 2>/dev/null)"
-      printf 'k-%s' "$sid" > "$nf"
-      if ! tmux rename-session -t "$TMUX_PANE" "k-$sid" 2>/dev/null; then
-        if [ -n "$was" ]; then printf '%s' "$was" > "$nf"; else rm -f "$nf"; fi
-      fi
+      name_tmux_session "$nf" "k-$sid" "$(cat "$nf" 2>/dev/null)"
     fi
     logged=""
     [ "$event" = "start" ] && logged=',"${START_IN_STATUS_LOG}":true'
@@ -193,9 +193,11 @@ case "$event" in
     # CC§34
     if [ "$event" = "stop-failed" ]; then
       case "$input" in *'"agent_id"'*) exit 0 ;; esac
-      event="stop"
+      msg="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"last_assistant_message"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' | LC_ALL=C sed -E 's/\\\\[nrt]/ /g' | tr -d '"\\\\[:cntrl:]')"
+      [ -n "$msg" ] || msg="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*"error"[[:space:]]*:[[:space:]]*"${JSON_STRING_BODY}".*/\\1/p' | LC_ALL=C sed -E 's/\\\\[nrt]/ /g' | tr -d '"\\\\[:cntrl:]')"
+    else
+      msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     fi
-    msg="$(printf '%s' "$input" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | tr -d '"\\\\[:cntrl:]')"
     sid="$(session_id)"
     # CC§8
     bgl=""
@@ -296,11 +298,11 @@ case "$event" in
         *'"prompt":"<cross-session-message from-mode=\\"'*)
           [ -n "$id" ] && grep -qxF "$id" "$reg/$tab${SENT_IDS_SUFFIX}" 2>/dev/null && sent=1 ;;
       esac
-      case "$(prompt_body | LC_ALL=C sed -E -e 's/^<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
+      case "$(prompt_body | LC_ALL=C sed -E -e 's/^(${NOT_VISIBLE_ASCII_ERE}*<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n)+//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('        ', ARMS)}
         *)
-          case "$input" in
-            *'"prompt":"<cross-session-message '*|*'"prompt":"<task-notification>'*|*'"prompt":"<agent-message '*) ;;
+          case "$(prompt_body | LC_ALL=C sed -E ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
+            '<cross-session-message '*|'<task-notification>'*|'<agent-message '*) ;;
             *)
               ${QUOTE_UNLESS_KOLOFT_SAVED_THE_OWNERS_WORDS}
               [ -f "$reg/$tab.conductor" ] && : > "$reg/$tab.typed"
@@ -310,7 +312,7 @@ ${messageArms('        ', ARMS)}
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14
-    [ "$event" = "stop" ] && rm -f "$reg/$tab.typed"
+    case "$event" in stop|stop-failed) rm -f "$reg/$tab.typed" ;; esac
     ;;
 esac
 exit 0

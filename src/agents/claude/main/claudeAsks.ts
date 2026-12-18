@@ -125,13 +125,14 @@ export function hookAnswer(
 }
 
 // CC§14
-function drawsTabs(qs: Question[]): boolean {
+function endsWithASubmit(qs: Question[]): boolean {
   return qs.length !== 1 || qs[0]!.picksSeveral
 }
 
 // CC§14
 const NEXT_QUESTION_AFTER_TICKS = '\t'
 const SUBMIT_ON_THE_REVIEW_PAGE = '1'
+const SUBMIT_A_LONE_MANY_PICK_QUESTION = '\r'
 const SHIFT_TAB = 'Shift-Tab'
 const PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK = 2
 
@@ -147,20 +148,24 @@ function takesSeveralPicks(p: AskPayload): boolean {
 // CC§14
 function backToTheFirstQuestion(qs: Question[]): string[] {
   const toTheBottomRow = Math.max(...qs.map((q) => q.options.length + rowsUnderTheOptions(q)))
-  const ontoAnOption = Math.max(...qs.map(rowsUnderTheOptions))
-  const pass = [
+  const ontoAnOptionOfEachKindOfQuestion = [...new Set(qs.map(rowsUnderTheOptions))]
+  const pass = ontoAnOptionOfEachKindOfQuestion.flatMap((ups) => [
     ...presses('Down', toTheBottomRow),
-    ...presses('Up', ontoAnOption),
+    ...presses('Up', ups),
     ...presses(SHIFT_TAB, qs.length)
-  ]
+  ])
   return Array<string[]>(PASSES_SO_A_STALLED_READ_CANNOT_SWALLOW_THE_WAY_BACK).fill(pass).flat()
 }
+
+// CC§14
+const A_LETTER_TYPED_ON_AN_OPTION_GOES_INTO_THE_OWN_WORDS_FIELD = 'x'
 
 // CC§14
 function emptyTheOwnWordsField(q: Question): string[] {
   return [
     ...presses('Down', q.options.length + rowsUnderTheOptions(q)),
     ...presses('Up', rowsUnderTheOptions(q) - 1),
+    A_LETTER_TYPED_ON_AN_OPTION_GOES_INTO_THE_OWN_WORDS_FIELD,
     CLEAR_TO_LINE_START
   ]
 }
@@ -173,13 +178,14 @@ function intoTheFieldOfAFreshQuestion(q: Question): string[] {
 // CC§14
 function questionKeys(q: Question, line: string, emptyItFirst: boolean): string[] {
   const picks = picksFor(q, line)
-  const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
   if (picks) {
     const ontoAnOption = emptyItFirst ? [...emptyTheOwnWordsField(q), ...presses('Up', 1)] : []
+    const moveOn = q.picksSeveral ? [NEXT_QUESTION_AFTER_TICKS] : []
     return [...ontoAnOption, ...picks.map(String), ...moveOn]
   }
   const intoTheField = emptyItFirst ? emptyTheOwnWordsField(q) : intoTheFieldOfAFreshQuestion(q)
-  return [...intoTheField, ...typedPieces(line), ...moveOn, '\r']
+  const moveOn = q.picksSeveral ? [...presses('Up', 1), NEXT_QUESTION_AFTER_TICKS] : ['\r']
+  return [...intoTheField, ...typedPieces(line), ...moveOn]
 }
 
 // CC§14
@@ -213,9 +219,10 @@ export function claudeKeysFor(
     const answers = qs.flatMap((q, i) =>
       questionKeys(q, lines[i]!, keysPressedSinceAsked || i === 0)
     )
-    if (!drawsTabs(qs)) return { keys: answers }
+    if (!endsWithASubmit(qs)) return { keys: answers }
     const wayBack = keysPressedSinceAsked ? backToTheFirstQuestion(qs) : []
-    return { keys: [...wayBack, ...answers, SUBMIT_ON_THE_REVIEW_PAGE] }
+    const submit = qs.length === 1 ? SUBMIT_A_LONE_MANY_PICK_QUESTION : SUBMIT_ON_THE_REVIEW_PAGE
+    return { keys: [...wayBack, ...answers, submit] }
   }
   if (p.tool_name === 'ExitPlanMode' && YES.test(text))
     return { keys: [...emptyThePlanFeedbackRowFromAnyRow(), ...keysFor([SHIFT_TAB])] }
@@ -236,6 +243,8 @@ export function markAnswerable(regDir: string, tabId: string, on: boolean): void
   else fs.rmSync(file, { force: true })
 }
 
+// CC§14
+export const A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS = 2_000
 const ASK_SUFFIX = '.ask.json'
 const ANSWER_SUFFIX = '.answer.json'
 
@@ -276,6 +285,8 @@ export class ClaudeAsks implements AgentAsks {
   private taken = 0
   private given = new Map<string, { payload: AskPayload; raw: string; id?: string }>()
   private askFilesRaised = new Map<string, string>()
+  private drawnDialog = new Map<string, { hook?: string; answeredAt?: number }>()
+  private unwatchedKeysSent = new Map<string, { at: number; id: string }>()
 
   constructor(private d: ClaudeAskDeps) {}
 
@@ -379,6 +390,12 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   onAsk(tab: string, payload: AskPayload, hook?: string): void {
+    const drawn = this.drawnDialog.get(tab)
+    if (hook && drawn && drawn.hook === undefined) drawn.hook = hook
+    const answeredBeforeItsHook =
+      drawn?.answeredAt !== undefined &&
+      Date.now() - drawn.answeredAt < A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS
+    if (hook && drawn?.hook === hook && answeredBeforeItsHook) return this.release(tab, hook)
     const raw = JSON.stringify(payload)
     const before = this.asks.get(tab)
     const same = before && before.hook === hook && before.raw === raw
@@ -392,6 +409,7 @@ export class ClaudeAsks implements AgentAsks {
     const ask: OpenClaudeAsk = { id: String(++this.taken), payload, hook, raw, at }
     if (!hook && given?.raw === raw) given.id = ask.id
     this.asks.set(tab, ask)
+    this.unwatchedKeysSent.delete(tab)
     if (hook) this.askHooks.set(tab, (this.askHooks.get(tab) ?? new Set()).add(hook))
     for (const l of this.listeners) l.changed(tab)
     const pending = this.pending(ask)
@@ -435,10 +453,14 @@ export class ClaudeAsks implements AgentAsks {
     s: AskServices
   ): Promise<AnswerOutcome> {
     const ask = this.openAsk(tab)
-    if (!ask)
-      return {
-        refused: s.status() === 'approval' || s.awaitsInput() ? 'cannot-read-it' : 'no-ask'
-      }
+    if (!ask) {
+      const waits = s.status() === 'approval' || s.awaitsInput()
+      const sent = this.unwatchedKeysSent.get(tab)
+      const sentToThisAsk = sent && (askId === undefined || askId === sent.id)
+      if (waits && sentToThisAsk && Date.now() - sent.at < A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
+        return { refused: 'on-its-way' }
+      return { refused: waits ? 'cannot-read-it' : 'no-ask' }
+    }
     if (askId !== undefined && ask.id !== askId) return { refused: 'not-this-ask' }
     if (ask.hook) {
       const held = hookAnswer(ask.payload, reply)
@@ -458,8 +480,16 @@ export class ClaudeAsks implements AgentAsks {
     if (takesSeveralPicks(ask.payload) && ownerTouchedIt)
       return { refused: 'started-in-the-terminal' }
     ask.keysSent = true
-    if (watch) ask.typedAt = Date.now()
-    else this.asks.delete(tab)
+    const unwatched = watch ? undefined : { at: Infinity, id: ask.id }
+    if (unwatched) {
+      this.asks.delete(tab)
+      this.unwatchedKeysSent.set(tab, unwatched)
+    } else ask.typedAt = Date.now()
+    const typingFailed = (): void => {
+      ask.typedAt = undefined
+      if (unwatched && this.unwatchedKeysSent.get(tab) === unwatched)
+        this.unwatchedKeysSent.delete(tab)
+    }
     s.answered(reply)
     const startedAt = Date.now()
     const stillWanted = watch
@@ -469,21 +499,37 @@ export class ClaudeAsks implements AgentAsks {
     try {
       if (!(await s.type(keys.keys, stillWanted))) {
         const open = this.asks.get(tab) === ask
-        ask.typedAt = undefined
+        typingFailed()
         s.answered('')
         return { refused: open ? 'started-in-the-terminal' : 'no-ask' }
       }
     } catch (error) {
-      ask.typedAt = undefined
+      typingFailed()
       throw error
     } finally {
       ask.typing = false
     }
-    if (!watch) return { taken: 'now' }
+    if (unwatched) {
+      unwatched.at = Date.now()
+      return { taken: 'now' }
+    }
     ask.typedAt = Date.now()
     return ask.payload.tool_name === 'AskUserQuestion'
       ? { taken: 'watch' }
       : takenAfterTheNoKey(reply)
+  }
+
+  // CC§12 CC§14
+  dialogDrawn(tab: string): void {
+    this.drawnDialog.set(tab, {})
+  }
+
+  // CC§12 CC§14
+  answeredOnScreen(tab: string): void {
+    const drawn = this.drawnDialog.get(tab)
+    if (!drawn) return
+    drawn.answeredAt = Date.now()
+    if (drawn.hook && this.asks.get(tab)?.hook === drawn.hook) this.answerHook(tab, {})
   }
 
   // CC§13 CC§14
@@ -526,6 +572,7 @@ export class ClaudeAsks implements AgentAsks {
 
   askGone(tab: string, closed: boolean): void {
     this.given.delete(tab)
+    this.unwatchedKeysSent.delete(tab)
     const ask = this.asks.get(tab)
     if (ask && !ask.hook && (closed || ask.typedAt !== undefined)) this.asks.delete(tab)
   }
@@ -534,6 +581,8 @@ export class ClaudeAsks implements AgentAsks {
     this.given.delete(tab)
     this.answerHook(tab, {})
     this.askHooks.delete(tab)
+    this.drawnDialog.delete(tab)
+    this.unwatchedKeysSent.delete(tab)
     if (this.answerable.delete(tab) && this.d.regDir()) markAnswerable(this.d.regDir(), tab, false)
   }
 

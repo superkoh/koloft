@@ -12,6 +12,7 @@ import {
   HELD_FOR_AN_UNSEEN_TAB_MAX,
   PTY_OUTPUT_COALESCE_ONE_FRAME_MS,
   PTY_OUTPUT_COALESCE_OFF_SCREEN_MS,
+  SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX,
   asksTheTerminal
 } from '../../src/main/flowControl'
 
@@ -641,5 +642,125 @@ describe('TerminalOutput — a view that comes back to a running program starts 
     const [stats] = out.stats()
     expect(stats.sentUnits).toBeGreaterThan(0)
     expect(stats.ackedUnits).toBe(stats.sentUnits)
+  })
+})
+
+describe('TerminalOutput — a shell kept for a reload shows its earlier text on the new window', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function keptShellAcrossAReload(): ReturnType<typeof makeOutput> & {
+    window: { rendererUp: boolean }
+  } {
+    const window = { rendererUp: true }
+    const made = makeOutput(window)
+    made.out.keepForAReload('sh')
+    made.out.attach('sh')
+    return { ...made, window }
+  }
+
+  it('the first view after the window goes gets everything the shell said, what it said while no window was up too, once, the modes in it not sent again in front, and without the questions it asked the old terminal', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    out.push('sh', '\x1b[?2004hline 1\r\n\x1b[c\x1bP$q"p\x1b\\')
+    out.push('sh', 'line 2\r\n')
+    drainAcking()
+    window.rendererUp = false
+    out.clear()
+    out.push('sh', 'while reloading\r\n')
+    out.attach('sh')
+    window.rendererUp = true
+    out.push('sh', 'before the view\r\n')
+    const before = sent.length
+    out.attach('sh')
+    drainAcking()
+    expect(
+      sent
+        .slice(before)
+        .map((s) => s.data)
+        .join('')
+    ).toBe('\x1b[?2004hline 1\r\nline 2\r\nwhile reloading\r\nbefore the view\r\n')
+
+    const again = sent.length
+    out.attach('sh')
+    drainAcking()
+    expect(
+      sent
+        .slice(again)
+        .map((s) => s.data)
+        .join('')
+    ).not.toContain('line')
+  })
+
+  it('a shell keeps at most its cap of text, dropping the oldest, and what comes back starts at a line start', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    const line = 'x'.repeat(1023) + '\n'
+    for (let i = 0; i < (2 * SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX) / line.length; i++)
+      out.push('sh', `${i % 2 ? 'tail' : 'head'}${line}`)
+    drainAcking()
+    window.rendererUp = false
+    out.clear()
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('sh')
+    drainAcking()
+    const back = sent
+      .slice(before)
+      .map((s) => s.data)
+      .join('')
+    expect(back.length).toBeLessThanOrEqual(SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX + line.length + 4)
+    expect(back.length).toBeGreaterThanOrEqual(SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX - line.length)
+    expect(back).toMatch(/^(head|tail)x/)
+  })
+
+  it('a full-screen program whose start was cut off comes back in the modes it set, even a switch split between two reads, from the start of one of its sequences', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    out.push('sh', 'prompt$ vim\r\n' + 'z'.repeat(20_000) + '\x1b[?10')
+    out.push('sh', '49;1006h')
+    const frame = '\x1b[H' + 'y'.repeat(4093)
+    for (let i = 0; i < (2 * SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX) / frame.length; i++)
+      out.push('sh', frame.slice(2) + frame.slice(0, 2))
+    drainAcking()
+    window.rendererUp = false
+    out.clear()
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('sh')
+    drainAcking()
+    const back = sent
+      .slice(before)
+      .map((s) => s.data)
+      .join('')
+    expect(back.startsWith('\x1b[?1049h\x1b[?1006h\x1b[Hy')).toBe(true)
+  })
+
+  it('a shell started while the old window is going is still given its text by the new one', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    window.rendererUp = false
+    out.clear()
+    out.keepForAReload('late')
+    out.push('late', 'late prompt$ ')
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('late')
+    drainAcking()
+    expect(sent.slice(before)).toEqual([{ id: 'late', data: 'late prompt$ ' }])
+  })
+
+  it('a tab nobody kept and a kept shell that ended get nothing back after the window goes', () => {
+    const { out, sent, drainAcking, window } = keptShellAcrossAReload()
+    out.attach('agent')
+    out.push('agent', 'agent screen')
+    out.push('sh', 'shell said')
+    drainAcking()
+    out.end('sh', true)
+    window.rendererUp = false
+    out.clear()
+    window.rendererUp = true
+    const before = sent.length
+    out.attach('agent')
+    out.attach('sh')
+    drainAcking()
+    expect(sent.slice(before)).toEqual([])
   })
 })

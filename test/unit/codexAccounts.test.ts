@@ -9,8 +9,9 @@ import {
   prepareCodexHome
 } from '../../src/agents/codex/main/codexAccounts'
 import { USE_A_SAVED_RESET } from '../../src/agents/codex/shared/savedResets'
+import { CODEX_NOT_INSTALLED } from '../../src/agents/codex/shared/codexMinimum'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
-import { HomeAccountPicker } from '../../src/agents/kit/main/homeAccountPicker'
+import { HomeAccountPicker, modelOnTheAccount } from '../../src/agents/kit/main/homeAccountPicker'
 import { allLimitedNotice } from '../../src/main/accountPicker'
 import { FAILED_READ_RETRY_MS, windowLabel } from '../../src/shared/accountUsage'
 import type { AccountView } from '../../src/shared/types'
@@ -106,6 +107,14 @@ describe('picking a Codex account', () => {
     expect(picker.pick(pool)?.name).toBe('light')
   })
 
+  it('runs, on the account picked, that account’s own id of the model, and the model as asked on an account the check named no id for', () => {
+    const onAccounts = { work: 'gpt-6.1-sol', home: 'gpt-6.3-sol' }
+    expect(modelOnTheAccount('sol', onAccounts, 'work')).toBe('gpt-6.1-sol')
+    expect(modelOnTheAccount('sol', onAccounts, 'home')).toBe('gpt-6.3-sol')
+    expect(modelOnTheAccount('gpt-6.3-sol', onAccounts, 'team')).toBe('gpt-6.3-sol')
+    expect(modelOnTheAccount('gpt-6.3-sol', undefined, 'work')).toBe('gpt-6.3-sol')
+  })
+
   it('takes turns when no account has been measured yet, and picks none when there is no Codex account', () => {
     const picker = new HomeAccountPicker('codex-home')
     const pool = [account('a'), account('b')]
@@ -130,8 +139,11 @@ describe('picking a Codex account', () => {
     const soon = account('soon', { limits: walledUntil(1_900_000_000) })
     const picked = picker.pick([late, soon])
     expect(picked?.name).toBe('soon')
-    expect(allLimitedNotice(picked!, 'codex')).toMatch(/Every Codex account.*soon.*\d\d:\d\d/)
-    expect(allLimitedNotice(account('light', { limits: used(0.25) }), 'codex')).toBeUndefined()
+    expect(allLimitedNotice(picked!, 'codex', [late, soon])).toMatch(
+      /Every Codex account.*soon.*\d\d:\d\d/
+    )
+    const light = account('light', { limits: used(0.25) })
+    expect(allLimitedNotice(light, 'codex', [light])).toBeUndefined()
   })
 
   it('steers clear of an account a live session already runs on, the way Claude Code accounts are picked', () => {
@@ -167,7 +179,7 @@ describe('picking a Codex account', () => {
       limits: { windows: [{ minutes: 300, used: 1, resetsAt: 1_000 }], at: 1 }
     })
     expect(picker.pick([pastReset, account('unmeasured')])?.name).toBe('past')
-    expect(allLimitedNotice(pastReset, 'codex')).toBeUndefined()
+    expect(allLimitedNotice(pastReset, 'codex', [pastReset])).toBeUndefined()
   })
 
   it('an API-key account is used only when there is no usable subscription account or every subscription account is measured and full, as Claude Code keeps its API key', () => {
@@ -196,6 +208,24 @@ describe('picking a Codex account', () => {
     expect(
       agyPicker.pick([gemini, agy('google', { quota: [{ label: '5h', used: 1 }] })])?.name
     ).toBe('gemini')
+  })
+
+  it('says so when every subscription account is full and the tab moves to an API-key account, and says nothing when an API key is all there is', () => {
+    const key = account('key', { apiKey: true })
+    const full = account('full', { limits: used(1) })
+    const picked = new HomeAccountPicker('codex-home').pick([key, full])
+    expect(allLimitedNotice(picked!, 'codex', [key, full])).toMatch(
+      /No Codex subscription account has room left.*key \(API key, metered\)/
+    )
+    expect(allLimitedNotice(key, 'codex', [key])).toBeUndefined()
+    expect(
+      allLimitedNotice(key, 'codex', [key, account('out', { status: 'expired' })])
+    ).toBeUndefined()
+    const gemini = account('gemini', { kind: 'agy-home', apiKey: true })
+    const google = account('google', { kind: 'agy-home', quota: [{ label: '5h', used: 1 }] })
+    expect(allLimitedNotice(gemini, 'agy', [gemini, google])).toMatch(
+      /No Antigravity subscription account has room left.*gemini \(API key, metered\)/
+    )
   })
 
   describe('by weekly use, as Claude Code accounts are picked: the 5-hour window only stops an account at 90%', () => {
@@ -235,7 +265,7 @@ describe('picking a Codex account', () => {
       const weekWalled = account('week-walled', { limits: windows(0, 1) })
       const stopped = account('stopped', { limits: windows(0.95, 0.1) })
       expect(picker.pick([weekWalled, stopped])?.name).toBe('stopped')
-      expect(allLimitedNotice(stopped, 'codex')).toBeUndefined()
+      expect(allLimitedNotice(stopped, 'codex', [stopped])).toBeUndefined()
       expect(picker.pick([weekWalled, stopped, account('unmeasured')])?.name).toBe('unmeasured')
     })
 
@@ -338,7 +368,7 @@ describe('picking an Antigravity account by the quota /usage reports', () => {
     ]
     const picked = picker.pick(pool)
     expect(picked?.name).toBe('soon')
-    expect(allLimitedNotice(picked!, 'agy')).toMatch(/Every Antigravity account.*soon/)
+    expect(allLimitedNotice(picked!, 'agy', pool)).toMatch(/Every Antigravity account.*soon/)
   })
 
   it('a resumed session keeps the account it ran on until a window that has not reset yet is past 95% used, as Claude Code accounts are kept, and is never stuck on one that cannot run', () => {
@@ -523,6 +553,41 @@ describe('probeCodexAccounts (a probe round of every Codex account)', () => {
     await probeCodexAccounts()
     expect(readAccount).toHaveBeenCalledTimes(2)
   })
+
+  it.each([
+    [CODEX_NOT_INSTALLED, 'program-missing'],
+    ['Could not load the shell environment.', 'network']
+  ])('an account whose codex cannot be run because %j is marked %s', async (reason, probeError) => {
+    const acct = account('work')
+    const usageViews = new Map<string, Partial<AccountView>>()
+    const { probeCodexAccounts } = codexHomeAccounts({
+      app: { getPath: () => '/nowhere' },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      codexSharedConfig: () => '/nowhere/config.toml',
+      codexSessions: () =>
+        ({
+          readAccount: async () => {
+            throw new Error(reason)
+          },
+          availability: async () => ({ id: 'codex', available: false, reason })
+        }) as unknown as CodexSessions,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    await probeCodexAccounts()
+    expect(usageViews.get('codex-home:work')?.probeError).toBe(probeError)
+  })
 })
 
 describe('pickCodexHome (starting a Codex session)', () => {
@@ -560,7 +625,11 @@ describe('pickCodexHome (starting a Codex session)', () => {
       sessionAccounts: () => undefined,
       codexSharedConfig: () => path.join(dir, 'config.toml'),
       codexSessions: () =>
-        ({ readAccount, launchedSessions: () => [] }) as unknown as CodexSessions,
+        ({
+          readAccount,
+          launchedSessions: () => [],
+          availability: async () => ({ id: 'codex', available: true })
+        }) as unknown as CodexSessions,
       signInInATab: async () => {
         throw new Error('no sign-in here')
       }
@@ -605,6 +674,24 @@ describe('pickCodexHome (starting a Codex session)', () => {
     fs.mkdirSync(blocker)
     const { pickCodexHome } = launcher(readJustNow('work'))
     expect(() => pickCodexHome()).toThrow(`a folder is in the way at ${blocker}.`)
+  })
+
+  it('starts a session whose model only some accounts list on one of those, the one with the most room among them, even when it has no room left', () => {
+    const { pickCodexHome } = launcher(
+      readJustNow('roomy'),
+      readJustNow('full', {
+        limits: { windows: [{ minutes: 10080, used: 1, resetsAt: 0 }], at: Date.now() }
+      }),
+      readJustNow('busy', {
+        limits: { windows: [{ minutes: 10080, used: 0.7, resetsAt: 0 }], at: Date.now() }
+      })
+    )
+    expect(pickCodexHome(undefined, { full: 'gpt-6.1-sol' })?.account).toBe('full')
+    expect(pickCodexHome(undefined, { full: 'gpt-6.1-sol', busy: 'gpt-6.3-sol' })?.account).toBe(
+      'busy'
+    )
+    expect(pickCodexHome(undefined, {})?.account).toBe('roomy')
+    expect(pickCodexHome()?.account).toBe('roomy')
   })
 
   it('while reads keep failing, starting sessions reads an account again at most once every 30 seconds', async () => {
@@ -679,6 +766,39 @@ describe('acting on a Codex account', () => {
   })
 })
 
+describe('the models one Codex account lists', () => {
+  it('are read from that account’s own home', async () => {
+    const homesAsked: string[] = []
+    const { listedModelsOf } = codexHomeAccounts({
+      app: { getPath: () => '/data' },
+      accountViews: () => [],
+      allLimitedNotice: () => undefined,
+      findAccount: () => undefined,
+      foldHomeSignIn: () => {},
+      listAccounts: () => [account('work'), account('home')],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews: new Map(),
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      codexSharedConfig: () => '/data/config.toml',
+      codexSessions: () =>
+        ({
+          listedModels: async (home: string) => {
+            homesAsked.push(home)
+            return [{ id: 'gpt-6.1-sol', efforts: ['low'] }]
+          }
+        }) as unknown as CodexSessions,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    expect(await listedModelsOf('home')).toEqual([{ id: 'gpt-6.1-sol', efforts: ['low'] }])
+    expect(homesAsked).toEqual([codexHomeOf('/data', 'home')])
+  })
+})
+
 describe('a Codex account', () => {
   const signInFails = () => vi.fn(async () => ({ ok: false as const, error: 'duplicate' as const }))
 
@@ -726,12 +846,6 @@ describe('a Codex account', () => {
       probeHomeAccount: expect.any(Function)
     })
     accounts.cancelSignIn('codex-home', 'work')
-    expect(touched).toEqual([])
-  })
-
-  it('never has its strongest model swapped for a stand-in: Koloft sets no such rule for Codex', () => {
-    const touched: string[] = []
-    expect(accountsTouching(touched, signInFails()).standInForTheStrongestModel()).toBeNull()
     expect(touched).toEqual([])
   })
 })

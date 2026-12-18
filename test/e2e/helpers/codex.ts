@@ -61,6 +61,20 @@ export function codexAnswers(wire: CodexWireLine[]): string[] {
   )
 }
 
+export function backgroundTerminalsEnded(wire: CodexWireLine[]): unknown[] {
+  const asked = new Set(
+    wire.flatMap(({ direction, frame }) =>
+      direction === 'client' && frame.method === 'thread/backgroundTerminals/terminate'
+        ? [(frame as { id?: unknown }).id]
+        : []
+    )
+  )
+  return wire.flatMap(({ direction, frame }) => {
+    const { id, result } = frame as { id?: unknown; result?: { terminated?: unknown } }
+    return direction === 'server' && asked.has(id) ? [result?.terminated] : []
+  })
+}
+
 export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) =>
     direction === 'client' && frame.method === 'turn/start'
@@ -72,8 +86,6 @@ export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {
 export const ASKS_TO_RUN_AN_MCP_TOOL = 'call the probe tool'
 export const MCP_TOOL_APPROVAL_LINE =
   'Asks: Allow the probe MCP server to run tool "ping"? host: example.com'
-const AN_INBOX_CARD_SHOWS_WITHIN_MS = 30_000
-export const AN_INBOX_ANSWER_WAITS_FOR_ITS_UNDO_MS = 20_000
 
 export function toolApprovalAnswers(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) => {
@@ -82,29 +94,12 @@ export function toolApprovalAnswers(wire: CodexWireLine[]): unknown[] {
   })
 }
 
-export async function pickOnItsInboxCard(
-  page: Page,
-  choice: 'Allow for this session' | 'Always allow'
-): Promise<void> {
-  await page.locator('.ibx-entry').click()
-  const card = page.locator('.inbox-page .ibx-item', {
-    has: page.locator('.ibx-what', { hasText: /asks a question/ })
-  })
-  await expect(card.locator('.ibx-q')).toHaveText(
-    /^Allow the probe MCP server to run tool "ping"\?\s*host: example\.com$/,
-    { timeout: AN_INBOX_CARD_SHOWS_WITHIN_MS }
-  )
-  await expect(card.locator('.ibx-choice')).toHaveText([
-    /^Allow(?! for)/,
-    /^Allow for this session/,
-    /^Always allow/,
-    /^Cancel/
-  ])
-  await card.locator('.ibx-choice', { hasText: new RegExp(`^${choice}`) }).click()
-}
-
 export function codexCalls(env: E2EEnv): CodexCall[] {
   return fakeCodexLog<CodexCall>(env, 'fake-codex-calls.jsonl')
+}
+
+export function modelPicks(env: E2EEnv): { pid: number; kept: boolean }[] {
+  return fakeCodexLog(env, 'fake-codex-model-picks.jsonl')
 }
 
 export function codexRows(page: Page): Locator {
