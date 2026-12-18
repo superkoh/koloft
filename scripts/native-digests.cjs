@@ -8,6 +8,8 @@ const CHECKED_FOLDER = path.join('node_modules', 'node-pty')
 const PLIST_BUDDY = '/usr/libexec/PlistBuddy'
 
 const unpackedDir = (app) => path.join(app, 'Contents', 'Resources', 'app.asar.unpacked')
+const infoPlist = (app) => path.join(app, 'Contents', 'Info.plist')
+const sha256Of = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
 function nativeFilesIn(app) {
   return fs
@@ -21,17 +23,43 @@ function nativeFilesIn(app) {
 
 // ADR-0060
 function sealNativeDigests(app) {
-  const plist = path.join(app, 'Contents', 'Info.plist')
+  const plist = infoPlist(app)
   try {
     execFileSync(PLIST_BUDDY, ['-c', `Delete :${KEY}`, plist], { stdio: 'ignore' })
   } catch {}
   execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY} dict`, plist])
   for (const file of nativeFilesIn(app)) {
-    const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex')
     const rel = path.relative(unpackedDir(app), file)
-    execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY}:${rel} string ${digest}`, plist])
+    execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY}:${rel} string ${sha256Of(file)}`, plist])
+  }
+}
+
+// ADR-0060
+function assertNativeDigestsSealed(app) {
+  const sealed = JSON.parse(
+    execFileSync('plutil', ['-extract', KEY, 'json', '-o', '-', infoPlist(app)], {
+      encoding: 'utf8'
+    })
+  )
+  const unsealed = nativeFilesIn(app)
+    .map((file) => path.relative(unpackedDir(app), file))
+    .filter((rel) => sealed[rel] !== sha256Of(path.join(unpackedDir(app), rel)))
+  if (unsealed.length) {
+    throw new Error(
+      `these files no longer match their digest in ${KEY} (Info.plist), so the app would refuse to start:\n${unsealed.join('\n')}`
+    )
   }
 }
 
 exports.nativeFilesIn = nativeFilesIn
 exports.sealNativeDigests = sealNativeDigests
+exports.assertNativeDigestsSealed = assertNativeDigestsSealed
+
+if (require.main === module) {
+  if (!process.argv[2]) {
+    console.error('usage: node scripts/native-digests.cjs <path to .app>')
+    process.exit(2)
+  }
+  assertNativeDigestsSealed(process.argv[2])
+  console.log(`native-digests: OK (${process.argv[2]})`)
+}
