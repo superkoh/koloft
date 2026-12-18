@@ -2034,7 +2034,10 @@ no key.
   ordinary prompt, and Ctrl+C there prints "Shutting down..." and exits 0. The same
   under `--remote`. In a plain empty folder that is not a git repository it did not
   ask at all. Probed with a pty driver, a temp HOME and `CODEX_HOME` holding an
-  API-key `auth.json`.
+  API-key `auth.json`. By 0.178.0 that no longer holds over `--remote`: on 0.178.0 and
+  0.179.0 a plain folder the machine's home does not trust asked as a git repository
+  does (2026-12-18, Docker SSH lab, one run each; the remote case of the 0.179.0 bullet
+  below).
 - The same table shape (`[projects."<absolute path>"]` / `trust_level = "trusted"`) is
   what Codex itself had written into this Mac's own `~/.codex/config.toml`, read on
   2026-09-24.
@@ -2327,10 +2330,31 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - Default with the TUI on a `CODEX_HOME` that does not trust the folder and the
     app-server on one that does (no question shown): 0.178.0 sent `read-only` and got a
     read-only thread; 0.179.0 sent nothing and got `workspaceWrite`, the app-server
-    home's answer. A remote tab with no permission choice in a folder its machine trusts
-    passes `-a on-request -s workspace-write` itself (`machineTrustedFolderFlags`), so it
-    is not moved; one in a folder the machine does not trust now gets whatever the
-    machine home's config gives (read from the code, not run in the lab).
+    home's answer.
+  - A remote tab, the same (2026-12-18, Docker SSH lab, Linux arm64, `@openai/codex`
+    0.178.0 and 0.179.0 from npm at both ends; a Linux TUI standing in for the Mac's,
+    `--remote` through a logging relay, its own `CODEX_HOME`, no `-a`/`-s`; `codex
+    app-server --listen` with Koloft's server `-c` list minus
+    `cli_auth_credentials_store`, in another `CODEX_HOME`; no model turn, one run per
+    cell). The TUI reads the folder's trust with `config/read {cwd}` on the app-server,
+    so it asks when the machine's home does not trust the folder (a git repository and
+    a plain folder alike). Enter sends `config/batchWrite` of
+    `projects."<path>".trust_level = "trusted"`, which lands in the machine home's
+    `config.toml`; the TUI's
+    own home gets no table. Then 0.178.0 sent `sandbox: "read-only"` and the thread came
+    back `readOnly` / `on-request`; 0.179.0 sent no sandbox and it came back
+    `workspaceWrite` (Koloft's `writable_roots`, `networkAccess: true`) / `on-request`.
+    In a folder the machine already trusts Koloft passes `-a on-request -s
+    workspace-write` (`machineTrustedFolderFlags`), so only the tab that answers the
+    question changed. But `machineTrustedFolderFlags` leaves `-s` and `-a` out when the
+    account's own `config.toml` sets `sandbox_mode` or `approval_policy`, so the TUI
+    sends them: 0.179.0 no longer sends `sandbox_mode` (a top-level `sandbox_mode =
+    "danger-full-access"` in the TUI's home: 0.178.0 sent it and got `dangerFullAccess`;
+    0.179.0 sent nothing and got `workspaceWrite`, the machine home's answer), and
+    `approval_policy = "never"` there was not sent on either build (`on-request`) —
+    issue #3730. On both builds the app-server alone answered the same, and an
+    explicit `sandbox: "workspace-write"` in an untrusted folder made it write that
+    folder's trust table itself.
   - An escalated `touch` outside the workspace under `acceptEdits` (the home's
     `config.toml` setting `exclude_slash_tmp` and `exclude_tmpdir_env_var`, so the probe
     folder under `/private/tmp` was outside the sandbox) raised one
@@ -3764,7 +3788,9 @@ directly on the VM. With an AppArmor profile for `/usr/bin/bwrap` granting `user
 (`apparmor_parser -r`), the direct run wrote inside the folder and got "Read-only file
 system" outside it.
 
-**The Mac's TUI starts a machine folder read-only.** Same VM, same day: with
+**The Mac's TUI starts a machine folder read-only, up to 0.178.0** (from 0.179.0 the
+TUI leaves the sandbox to the machine's app-server: §11, the remote bullet). Same VM,
+same day: with
 `[projects."/home/admin/proj"] trust_level = "trusted"` in the machine's `CODEX_HOME`, the
 machine's app-server alone answered `thread/start {cwd}` with `workspaceWrite` /
 `on-request`; but a thread the Mac's 0.162.0 TUI started over `--remote … -C
