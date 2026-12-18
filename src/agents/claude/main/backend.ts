@@ -123,6 +123,7 @@ import { rootsWithClaude } from './claudeLiveness'
 import { sharedProcessTable } from '../../../main/processTable'
 import {
   findTranscript,
+  parseReportedTasks,
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns
@@ -218,23 +219,24 @@ const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
-type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown }
+type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
+type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
 
-function linesStillLiveOf(linesFromBeforeAQuit: StatusLine[]): Set<StatusLine> {
-  let lastStart: StatusLine | undefined
+// CC§2
+function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
+  openTurnFrom: number
+  lastStop?: StatusLine
+} {
   let openTurnFrom = -1
-  linesFromBeforeAQuit.forEach((line, i) => {
-    if (line.event === 'start' && line.source !== 'compact') {
-      lastStart = line
+  let lastStop: StatusLine | undefined
+  linesOfItsSession.forEach((line, i) => {
+    if (line.event === 'prompt') openTurnFrom = i
+    else if (line.event === 'stop' || line.event === 'stop-failed') {
       openTurnFrom = -1
-    } else if (line.event === 'prompt' && openTurnFrom < 0) openTurnFrom = i
-    else if (line.event === 'stop' || line.event === 'stop-failed') openTurnFrom = -1
+      lastStop = line
+    }
   })
-  return new Set(
-    linesFromBeforeAQuit.filter(
-      (line, i) => line === lastStart || (openTurnFrom >= 0 && i >= openTurnFrom)
-    )
-  )
+  return { openTurnFrom, lastStop }
 }
 
 function startTakenFromTheStatusLog(note: unknown): boolean {
@@ -1050,41 +1052,62 @@ export class ClaudeBackend implements SessionBackend {
           held.reports.push(...reports)
           if (cur.offset >= held.upTo) {
             heldWhenFirstRead = undefined
-            this.handleStatusLines(held.reports, true)
+            this.handleStatusLinesHeldWhenFirstRead(held.reports)
           }
         }
         again = true
       }
     } finally {
-      if (heldWhenFirstRead) this.handleStatusLines(heldWhenFirstRead.reports, true)
+      if (heldWhenFirstRead) this.handleStatusLinesHeldWhenFirstRead(heldWhenFirstRead.reports)
       this.statusLogDraining.set(full, false)
     }
   }
 
-  private handleStatusLines(reports: StatusLine[], heldWhenFirstRead = false): void {
-    const fromBeforeThisRun = new Set(
-      heldWhenFirstRead ? reports.filter((r) => this.reportedByAClaudeThatOutlivedLastRun(r)) : []
-    )
-    const stillLive = linesStillLiveOf([...fromBeforeThisRun])
+  private handleStatusLines(reports: StatusLine[]): void {
+    for (const report of reports) this.handleStatusLine(report)
+  }
+
+  private handleStatusLine(report: StatusLine, part: PartOfAStatusLine = 'all'): void {
+    try {
+      this.handleStatusRegistration(report, part)
+    } catch {}
+  }
+
+  private handleStatusLinesHeldWhenFirstRead(reports: StatusLine[]): void {
+    const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
+    const others: StatusLine[] = []
     for (const report of reports) {
-      try {
-        this.handleStatusRegistration(
-          report,
-          fromBeforeThisRun.has(report) && !stillLive.has(report)
-        )
-      } catch {}
+      const tab = this.liveTabFor(report)
+      if (!tab || tab === report.tabId) others.push(report)
+      else
+        ofAClaudeThatOutlivedLastRun.set(tab, [
+          ...(ofAClaudeThatOutlivedLastRun.get(tab) ?? []),
+          report
+        ])
     }
+    this.handleStatusLines(others)
+    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun)
+      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines)
+  }
+
+  private catchUpWithWhatItDidBeforeThisRun(tabId: string, lines: StatusLine[]): void {
+    const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
+    for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    const sessionId = this.sessionIdOf(tabId)
+    const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
+    const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    if (openTurnFrom >= 0) {
+      for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
+      return
+    }
+    const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
+    if (tasksLeft) this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
     const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
     return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
-  }
-
-  private reportedByAClaudeThatOutlivedLastRun(report: StatusLine): boolean {
-    const tab = this.liveTabFor(report)
-    return !!tab && tab !== report.tabId
   }
 
   tabOfTmuxSession(host: string, name: string): string | undefined {
@@ -1101,10 +1124,9 @@ export class ClaudeBackend implements SessionBackend {
     return undefined
   }
 
-  private handleStatusRegistration(raw: unknown, onlyItsState = false): void {
+  private handleStatusRegistration(raw: unknown, part: PartOfAStatusLine): void {
     const obj = raw as StatusLine & {
       message?: string
-      bgl?: string
       ask?: unknown
       trigger?: string
       wrote?: unknown
@@ -1113,17 +1135,24 @@ export class ClaudeBackend implements SessionBackend {
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
     // CC§1
     if (obj.event === 'start') {
-      if (onlyItsState) return
+      if (part !== 'all') return
       if (obj.source !== 'compact' && obj.sessionId === this.sessionIdOf(obj.tabId)) return
       return this.handleHookRegistration(obj)
     }
-    const owned = ownsHookReport(obj, this.sessionIdOf(obj.tabId))
     // CC§5
-    if (!owned && (onlyItsState || !this.followMovedConversation(obj))) return
-    // CC§8
-    if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
-    if (onlyItsState) return
-    if (obj.event === SHELL_WROTE_EVENT) return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+    if (
+      !ownsHookReport(obj, this.sessionIdOf(obj.tabId)) &&
+      (part === 'itsEvent' || !this.followMovedConversation(obj))
+    ) {
+      return
+    }
+    if (part !== 'itsEvent') {
+      // CC§8
+      if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
+      if (obj.event === SHELL_WROTE_EVENT)
+        return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+    }
+    if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
