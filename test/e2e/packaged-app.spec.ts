@@ -19,6 +19,7 @@ const PACKING_TAKES_UP_TO_MS = 10 * 60_000
 const PACK_LOG_TAIL_CHARS = 4000
 const BOOTS_WITHIN_MS = 30_000
 const A_REFUSED_START_ENDS_WITHIN_MS = 15_000
+const MACOS_KILLS_A_DEVELOPER_SIGNED_COPY_WITH_A_BROKEN_SEAL_WITHIN_MS = 60_000
 const QUITS_WITHIN_MS = 10_000
 const AN_EVERY_MINUTE_JOB_FIRES_WITHIN_MS = 75_000
 const A_CLICK_LANDS_WITHIN_MS = 60_000
@@ -35,6 +36,12 @@ const SWITCHES_THAT_WOULD_RUN_ANOTHER_PROGRAM = [
 
 let packedDir: string | undefined
 let koloftApp: string
+let signedByADeveloper: boolean
+
+function itsSignatureNamesADeveloper(app: string): boolean {
+  const described = spawnSync('/usr/bin/codesign', ['-dvv', app], { encoding: 'utf8' })
+  return described.stderr.includes('Authority=Developer ID Application:')
+}
 
 function packTheApp(): string {
   packedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-packaged-'))
@@ -68,6 +75,7 @@ test.describe.configure({ mode: 'default' })
 test.beforeAll(() => {
   test.setTimeout(PACKING_TAKES_UP_TO_MS)
   koloftApp = process.env.KOLOFT_PACKAGED_APP ?? packTheApp()
+  signedByADeveloper = itsSignatureNamesADeveloper(koloftApp)
 })
 
 test.afterAll(() => {
@@ -78,6 +86,17 @@ function copyOfTheApp(env: E2EEnv): string {
   const copy = path.join(env.home, 'Koloft.app')
   execFileSync('cp', ['-cR', koloftApp, copy])
   return copy
+}
+
+const aChangedCopyEndsWithinMs = (): number =>
+  signedByADeveloper
+    ? MACOS_KILLS_A_DEVELOPER_SIGNED_COPY_WITH_A_BROKEN_SEAL_WITHIN_MS
+    : A_REFUSED_START_ENDS_WITHIN_MS
+
+function allowTimeToStartChangedCopies(copies: number): void {
+  const needed =
+    SETTING_UP_A_CASE_TAKES_UP_TO_MS + copies * (aChangedCopyEndsWithinMs() + QUITS_WITHIN_MS)
+  test.setTimeout(Math.max(test.info().timeout, needed))
 }
 
 const ptyDirOf = (app: string): string =>
@@ -262,13 +281,16 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
   test('a changed pty.node stops it before it starts, saying which file changed', async ({
     env
   }) => {
+    allowTimeToStartChangedCopies(1)
     const copy = copyOfTheApp(env)
     fs.appendFileSync(path.join(ptyDirOf(copy), 'build', 'Release', 'pty.node'), 'changed')
     const run = start(env, { app: copy })
     try {
-      await until(() => ended(run), A_REFUSED_START_ENDS_WITHIN_MS)
+      expect(await until(() => ended(run), aChangedCopyEndsWithinMs())).toBe(true)
       expect(failed(run)).toBe(true)
-      expect(run.output()).toContain('node_modules/node-pty/build/Release/pty.node')
+      if (!signedByADeveloper) {
+        expect(run.output()).toContain('node_modules/node-pty/build/Release/pty.node')
+      }
       expect(playwrightCliWritten(env)).toBe(false)
     } finally {
       await stop(run)
@@ -278,12 +300,13 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
   test('a changed app.asar header does not run, nor an app folder in place of app.asar', async ({
     env
   }) => {
+    allowTimeToStartChangedCopies(2)
     const copy = copyOfTheApp(env)
     const asar = path.join(copy, 'Contents', 'Resources', 'app.asar')
     renameAFileInTheAsarHeader(asar)
     const headerRun = start(env, { app: copy })
     try {
-      await until(() => ended(headerRun), A_REFUSED_START_ENDS_WITHIN_MS)
+      expect(await until(() => ended(headerRun), aChangedCopyEndsWithinMs())).toBe(true)
       expect(failed(headerRun)).toBe(true)
       expect(playwrightCliWritten(env)).toBe(false)
     } finally {
@@ -301,8 +324,10 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
     fs.copyFileSync(markerScript(env, marker), path.join(appFolder, 'main.js'))
     const folderRun = start(env, { app: copy })
     try {
-      await until(() => fs.existsSync(marker) || ended(folderRun), A_REFUSED_START_ENDS_WITHIN_MS)
+      await until(() => fs.existsSync(marker) || ended(folderRun), aChangedCopyEndsWithinMs())
       expect(fs.existsSync(marker)).toBe(false)
+      expect(playwrightCliWritten(env)).toBe(false)
+      if (signedByADeveloper) expect(ended(folderRun)).toBe(true)
     } finally {
       await stop(folderRun)
     }
