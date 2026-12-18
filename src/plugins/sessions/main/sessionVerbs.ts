@@ -416,7 +416,6 @@ export interface SessionVerbDeps extends Pick<
   launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
-  starterTurnsFile(): string
   closable(): ClosableSession[]
   whatIsLeft(target: ClosableSession, waitUntil: number): Promise<string[]>
   closeSoon(
@@ -1119,10 +1118,7 @@ export function sessionVerb(
   const repliesOwed = new RepliesOwed()
   const onItsWay = new Map<string, number>()
   const messagedBy = new Map<string, Set<string>>()
-  const starterTurns = new StarterTurns(
-    d.starterTurnsFile,
-    (tab) => d.allSessions().find((s) => s.tabId === tab)?.sessionId || undefined
-  )
+  const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
   const reportsToStarters = new ReportsToStarters()
   const startersOfTab = (tab: string): string[] => {

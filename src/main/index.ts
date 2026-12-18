@@ -613,7 +613,7 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId || undefined,
   alreadyAsking: (tabId) => attention.asksAgainOnceOpened(tabId) || attention.hasAsk(tabId),
   onOwedChanged: savePendingNudges,
-  lastRunOwed: loadLastRunPendingNudges(),
+  lastRun: loadLastRunPendingNudges(),
   ownerHasUnsentWords: (tabId) =>
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
   ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
@@ -2110,7 +2110,6 @@ const sessionDeps: SessionVerbDeps = {
   get startedSessions() {
     return startedSessions
   },
-  starterTurnsFile: () => path.join(app.getPath('userData'), 'starter-turns.json'),
   closable: closableSessions,
   whatIsLeft: (target, waitUntil) => whatClosingWouldLose(target, undefined, waitUntil),
   closeSoon: (inOrder, tellStarter) =>
