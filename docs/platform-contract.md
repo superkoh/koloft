@@ -4975,10 +4975,13 @@ Koloft dependents: the script that stops a Claude Code background command
   enough space available on "Macintosh HD" … An additional 144.9 MB is required" in
   `/var/log/install.log`; `softwareupdate -i` printed "Error installing updates." and
   exited 0. One that started after it, with about 12 GiB free, installed. `tart set
-  --disk-size 80` on the stopped clone grows it with nothing to do in the guest: at the
-  next boot the system container is 74.1 GB and 41.8 GiB is free (the Recovery
-  partition stays at the end of the disk; `diskutil eraseVolume free free disk0s3` is
-  refused outside the Recovery OS and is not needed). (2026-12-18, tart 2.43.0, guest
+  --disk-size` on the stopped clone grows it with nothing to do in the guest: at the
+  next boot the system container is 54.1 GB for 60 and 74.1 GB for 80, with 41.8 GiB
+  free at 80 (the Recovery partition stays at the end of the disk; `diskutil
+  eraseVolume free free disk0s3` is refused outside the Recovery OS and is not needed).
+  A clone set to 60 before its first boot, made through the e2e entry at 4096 MB,
+  installed the tools and passed a spec, and then had 16.5 GiB free with the tools and
+  one worktree's copy in it. `tart set --disk-size` can only grow a disk (its help). (2026-12-18, tart 2.43.0, guest
   macOS 27.2 26B123, Command Line Tools for Xcode 27.3; clones set to 4096 MB and 8
   CPUs, 4 runs through the e2e entry (3 failed) and 2 with its steps typed over SSH, `df -k /` and
   `sysctl vm.swapusage` read every 3 s.)

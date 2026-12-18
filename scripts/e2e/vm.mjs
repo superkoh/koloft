@@ -52,7 +52,7 @@ const SCREEN = '1920x1200'
 const SHARE_OF_THIS_MACS_CPUS = 1 / 2
 const SHARE_OF_THIS_MACS_MEMORY = 1 / 4
 const LEAST_MEMORY_MB = 4096
-const DISK_GB = 80
+const DISK_GB = 60
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
 const WORKTREES = '.claude/worktrees'
@@ -177,7 +177,8 @@ function create() {
   )
   tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
   try {
-    tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
+    const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
+    if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
   } catch (error) {
     spawnSync('tart', ['delete', VM_NAME], { stdio: 'ignore' })
     throw error
