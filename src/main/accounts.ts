@@ -125,7 +125,8 @@ async function moveLegacySecret(service: string, name: string): Promise<string |
 
 // ADR-0001
 export async function moveLegacySecrets(
-  gitAccounts: { host: string; login: string }[]
+  gitAccounts: { host: string; login: string }[],
+  connectorAccounts: { connectorId: string; id: string }[]
 ): Promise<void> {
   if (testKeychainFile()) return
   const entries: [string, string][] = [
@@ -135,6 +136,10 @@ export async function moveLegacySecrets(
     ...gitAccounts.map((a): [string, string] => [
       gitKeychainService(app.getName(), a.host),
       a.login
+    ]),
+    ...connectorAccounts.map((a): [string, string] => [
+      connectorKeychainService(app.getName(), a.connectorId),
+      a.id
     ]),
     [discordBotService(), DISCORD_BOT_ACCOUNT]
   ]

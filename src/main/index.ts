@@ -2843,7 +2843,6 @@ app.whenReady().then(() => {
   // ADR-0033
   Object.assign(process.env, gitAccounts.configEnv(process.env))
   gitAccounts.start()
-  void moveLegacySecrets(loadSettings().gitAccounts.filter((a) => !a.gcmNamespace))
   hookRegDir = hookDirs.regDir
   guard = new ResourceGuard({
     koloftPid: process.pid,
@@ -2985,6 +2984,10 @@ app.whenReady().then(() => {
   connectorAccounts = new ConnectorAccountStore({
     file: () => path.join(userData, 'connectors.json')
   })
+  void moveLegacySecrets(
+    loadSettings().gitAccounts.filter((a) => !a.gcmNamespace),
+    connectorAccounts.listAccounts()
+  )
   const storedDeps = {
     pty: ptyMgr,
     runtime,
