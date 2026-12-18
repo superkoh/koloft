@@ -218,6 +218,25 @@ const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
+type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown }
+
+function linesStillLiveOf(linesFromBeforeAQuit: StatusLine[]): Set<StatusLine> {
+  let lastStart: StatusLine | undefined
+  let openTurnFrom = -1
+  linesFromBeforeAQuit.forEach((line, i) => {
+    if (line.event === 'start' && line.source !== 'compact') {
+      lastStart = line
+      openTurnFrom = -1
+    } else if (line.event === 'prompt' && openTurnFrom < 0) openTurnFrom = i
+    else if (line.event === 'stop' || line.event === 'stop-failed') openTurnFrom = -1
+  })
+  return new Set(
+    linesFromBeforeAQuit.filter(
+      (line, i) => line === lastStart || (openTurnFrom >= 0 && i >= openTurnFrom)
+    )
+  )
+}
+
 function startTakenFromTheStatusLog(note: unknown): boolean {
   const n = note as { event?: string; [START_IN_STATUS_LOG]?: unknown } | null
   return n?.event === 'start' && n[START_IN_STATUS_LOG] === true
@@ -994,6 +1013,7 @@ export class ClaudeBackend implements SessionBackend {
   private async drainStatusLog(full: string): Promise<void> {
     if (this.statusLogDraining.get(full) || this.beforeItsShimRegistration(full)) return
     this.statusLogDraining.set(full, true)
+    let heldWhenFirstRead: { upTo: number; reports: StatusLine[] } | undefined
     try {
       let again = true
       while (again) {
@@ -1008,24 +1028,51 @@ export class ClaudeBackend implements SessionBackend {
         if (!cur) {
           cur = { offset: 0, tail: [] }
           this.statusLogCursors.set(full, cur)
+          heldWhenFirstRead = { upTo: size, reports: [] }
         }
         if (size < cur.offset) {
           cur.offset = 0
           cur.tail = []
         }
         if (size <= cur.offset) return
-        const lines = await readAppendedLines(full, size, cur)
+        const held = heldWhenFirstRead
+        const lines = await readAppendedLines(full, held ? held.upTo : size, cur)
         if (!lines) return
-        for (const line of lines) {
-          if (!line) continue
+        const reports = lines.flatMap((line): StatusLine[] => {
           try {
-            this.handleStatusRegistration(JSON.parse(line))
-          } catch {}
+            return line ? [JSON.parse(line)] : []
+          } catch {
+            return []
+          }
+        })
+        if (!held) this.handleStatusLines(reports)
+        else {
+          held.reports.push(...reports)
+          if (cur.offset >= held.upTo) {
+            heldWhenFirstRead = undefined
+            this.handleStatusLines(held.reports, true)
+          }
         }
         again = true
       }
     } finally {
+      if (heldWhenFirstRead) this.handleStatusLines(heldWhenFirstRead.reports, true)
       this.statusLogDraining.set(full, false)
+    }
+  }
+
+  private handleStatusLines(reports: StatusLine[], heldWhenFirstRead = false): void {
+    const fromBeforeThisRun = new Set(
+      heldWhenFirstRead ? reports.filter((r) => this.reportedByAClaudeThatOutlivedLastRun(r)) : []
+    )
+    const stillLive = linesStillLiveOf([...fromBeforeThisRun])
+    for (const report of reports) {
+      try {
+        this.handleStatusRegistration(
+          report,
+          fromBeforeThisRun.has(report) && !stillLive.has(report)
+        )
+      } catch {}
     }
   }
 
@@ -1033,6 +1080,11 @@ export class ClaudeBackend implements SessionBackend {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
     const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
     return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
+  }
+
+  private reportedByAClaudeThatOutlivedLastRun(report: StatusLine): boolean {
+    const tab = this.liveTabFor(report)
+    return !!tab && tab !== report.tabId
   }
 
   tabOfTmuxSession(host: string, name: string): string | undefined {
@@ -1049,12 +1101,10 @@ export class ClaudeBackend implements SessionBackend {
     return undefined
   }
 
-  private handleStatusRegistration(raw: unknown): void {
-    const obj = raw as HookReport & {
-      tabId?: string
+  private handleStatusRegistration(raw: unknown, onlyItsState = false): void {
+    const obj = raw as StatusLine & {
       message?: string
       bgl?: string
-      crons?: unknown
       ask?: unknown
       trigger?: string
       wrote?: unknown
@@ -1063,15 +1113,16 @@ export class ClaudeBackend implements SessionBackend {
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
     // CC§1
     if (obj.event === 'start') {
+      if (onlyItsState) return
       if (obj.source !== 'compact' && obj.sessionId === this.sessionIdOf(obj.tabId)) return
       return this.handleHookRegistration(obj)
     }
+    const owned = ownsHookReport(obj, this.sessionIdOf(obj.tabId))
     // CC§5
-    if (!ownsHookReport(obj, this.sessionIdOf(obj.tabId)) && !this.followMovedConversation(obj)) {
-      return
-    }
+    if (!owned && (onlyItsState || !this.followMovedConversation(obj))) return
     // CC§8
     if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
+    if (onlyItsState) return
     if (obj.event === SHELL_WROTE_EVENT) return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event) this.emit(obj.tabId, event)

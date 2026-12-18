@@ -146,6 +146,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       list: () => Object.keys(MACHINE_TABS).map((tabId) => ({ tabId, alive: true }))
     },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
+    machines: { newInTheMirrorSince: () => 0 },
     sessionRebound: () => {},
     store: () => ({
       onSessionStart: () => {},
@@ -215,7 +216,95 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       ['pty-a', { type: 'bound', key: 'sid-old' }]
     ])
   })
+
+  it('reports no turn that ended before Koloft quit again once it attaches to the claude still running there, yet follows its /clear and handles what it writes after that as it comes', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('notify', 'sid-of-pty-a', { message: 'Claude needs your permission to use Bash' }),
+      ...endedTurn('sid-of-pty-a', 'stop-failed'),
+      lastRun('compacting', 'sid-of-pty-a', { trigger: 'auto' }),
+      lastRun('compacted', 'sid-of-pty-a'),
+      { ...lastRun('start', 'sid-new'), source: 'clear' },
+      lastRun('prompt', 'sid-new'),
+      lastRun('ask', 'sid-new', { ask: AN_OPEN_QUESTION }),
+      lastRun('stop', 'sid-new')
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
+    m.appendLog('pty-gone.status.jsonl', endedTurn('sid-new', 'stop'))
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
+  })
+
+  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('ask', 'sid-of-pty-a', { ask: AN_OPEN_QUESTION })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+    expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
+  })
+
+  it('reports no turn that ended before Koloft quit again even when the log of the claude still running there is longer than one read of it', async () => {
+    const m = machineBackend(['pty-a'])
+    const turnsOfALongDay = Array.from({ length: TURNS_IN_A_LOG_LONGER_THAN_ONE_READ }, () =>
+      endedTurn('sid-of-pty-a', 'stop', { message: A_LONG_PROMPT })
+    ).flat()
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...turnsOfALongDay,
+      { ...lastRun('start', 'sid-new'), source: 'clear' }
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+  })
+
+  it('reports the first turn of a tab Koloft started afresh on the machine in this run even when it lands in the first read of its log', async () => {
+    const m = machineBackend()
+    const fresh = (event: string): object => ({
+      tabId: 'pty-a',
+      event,
+      sessionId: 'sid-of-pty-a',
+      message: '',
+      tmux: 'k-sa'
+    })
+    m.appendLog('pty-a.status.jsonl', [
+      { ...fresh('start'), source: 'startup' },
+      fresh('prompt'),
+      fresh('stop')
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
+  })
 })
+
+const AN_OPEN_QUESTION = {
+  tool_name: 'AskUserQuestion',
+  tool_input: { questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }] }] }
+}
+const A_LONG_PROMPT = 'x'.repeat(2000)
+const TURNS_IN_A_LOG_LONGER_THAN_ONE_READ = 200
+
+function lastRun(event: string, sid: string, more: object = {}): object {
+  return { tabId: 'pty-gone', event, sessionId: sid, message: '', tmux: 'k-sa', ...more }
+}
+
+function endedTurn(sid: string, end: 'stop' | 'stop-failed', prompt: object = {}): object[] {
+  return [lastRun('prompt', sid, prompt), lastRun(end, sid)]
+}
+
+function turnsOf(events: unknown[], tab: string): string[] {
+  return (events as [string, { type: string }][])
+    .filter(([id, e]) => id === tab && e.type !== 'bound')
+    .map(([, e]) => e.type)
+}
 
 // ADR-0031
 describe('ClaudeBackend: the owner’s words its hooks quote', () => {
