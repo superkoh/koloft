@@ -222,10 +222,11 @@ const UNACKED_TOOL_CAP = 64
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
 
-function neverRan(result: ToolResultBlock): boolean {
+function neverRan(result: ToolResultBlock, record: TranscriptRecord): boolean {
   const content = result.content
   return (
     result.is_error === true &&
+    record.toolCallEnded !== 'stopped_during_run' &&
     typeof content === 'string' &&
     NEVER_RAN.some((start) => content.startsWith(start))
   )
@@ -556,7 +557,7 @@ interface Tracked {
   reportedAt: number
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
-  notedOnceItRan: Map<string, (result: ToolResultBlock) => void>
+  notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
   procsAt: number
@@ -1896,12 +1897,12 @@ export class SessionTracker extends EventEmitter<{
       if (b?.type !== 'tool_result') continue
       const noteIt = t.notedOnceItRan.get(b.tool_use_id)
       t.notedOnceItRan.delete(b.tool_use_id)
-      noteIt?.(b)
+      noteIt?.(b, obj)
       const open = t.openTools.get(b.tool_use_id)
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
-      const did = main && !neverRan(b) ? claudeToolDid(call.name, call.input) : undefined
+      const did = main && !neverRan(b, obj) ? claudeToolDid(call.name, call.input) : undefined
       t.info.lastAction = did ?? t.info.lastAction
       if (!t.caughtUp) continue
       if (did) this.emit('did', { tabId: t.info.tabId, what: did })
@@ -2050,8 +2051,8 @@ export class SessionTracker extends EventEmitter<{
         const fp = raw ? this.resolvePath(t, raw) : null
         if (!fp && !shellWrites) continue
         const at = isFinite(recTs) ? recTs : Date.now()
-        const noteIt = (result?: ToolResultBlock): void => {
-          if (shellWrites && !(result && neverRan(result))) t.liveWrites++
+        const noteIt = (result?: ToolResultBlock, record?: TranscriptRecord): void => {
+          if (shellWrites && !(result && record && neverRan(result, record))) t.liveWrites++
           if (result?.is_error === true || !fp) return
           if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
         }

@@ -72,6 +72,7 @@ export interface TranscriptRecord {
     usage?: Usage
   }
   toolUseResult?: ToolUseResult
+  toolCallEnded?: string
   attachment?: {
     type?: string
     commandMode?: string
