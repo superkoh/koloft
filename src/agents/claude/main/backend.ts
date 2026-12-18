@@ -694,8 +694,8 @@ export class ClaudeBackend implements SessionBackend {
 
   private storedTranscript(key: string): string | null {
     const known = [
-      this.d.store()?.transcriptFileOf(key),
-      this.d.tracker.transcriptPlaces(key)?.onThisMac
+      this.d.tracker.transcriptPlaces(key)?.onThisMac,
+      this.d.store()?.transcriptFileOf(key)
     ].find((file) => file && fs.existsSync(file))
     if (known) return known
     const remote = parseRemoteKey(this.homeOf(key) ?? '')

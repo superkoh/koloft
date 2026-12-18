@@ -946,6 +946,21 @@ describe('ClaudeBackend: the resume check before a restart', () => {
   })
 
   // CC§2
+  it('a session still tracked in a tab reads its last turns from the transcript its hook named, not from an older copy the session list still points at, without listing a single project folder', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-tracked-moved-'))
+    const listed = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    const trackedAt = path.join(dir, '-srv-repo--claude-worktrees-w1', `${sessionId}.jsonl`)
+    writeTranscript(listed, 'from the copy left behind')
+    writeTranscript(trackedAt, 'from the copy the tab wrote')
+    const backend = stoppedSession({ listed, trackedAt })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(await lastReply(backend)).toEqual(['from the copy the tab wrote'])
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
   it('once the listed file is gone, a remote session looks through the project folders of its machine’s mirror once per ask, and reads the newest copy, not the largest', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-moved-'))
     const mirror = mirrorProjectsRoot(userData, 'devbox')
