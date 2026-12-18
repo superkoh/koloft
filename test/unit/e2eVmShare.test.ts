@@ -6,22 +6,33 @@ type VmSize = { cpus: number; memoryMb: number }
 type OtherRun = { workers?: number; waitingSince?: number | null }
 type RunRecord = OtherRun & { pid: number; since: string; copy: string }
 
-const { testsAtOnce, allRunsAtOnce, shareOfTheVm, waitsAhead, workersAsked, testsHeldBy } =
-  untyped as {
-    testsHeldBy: (run: RunRecord) => number
-    testsAtOnce: (size: VmSize) => number
-    allRunsAtOnce: (size: VmSize) => number
-    shareOfTheVm: (input: {
-      oneRun: number
-      allRuns: number
-      asked: number | null
-      tests: number
-      taken: number
-      someoneWaitsAhead?: boolean
-    }) => number
-    waitsAhead: (myWaitSince: number | null, others: OtherRun[]) => boolean
-    workersAsked: (asked: string | null, cpus: number) => number | null
-  }
+const {
+  testsAtOnce,
+  allRunsAtOnce,
+  shareOfTheVm,
+  waitsAhead,
+  workersAsked,
+  testsHeldBy,
+  runsLeftBehind
+} = untyped as {
+  testsHeldBy: (run: OtherRun | RunRecord) => number
+  runsLeftBehind: (input: {
+    processes: string
+    liveRunIds: string[]
+  }) => (OtherRun & { runId: string; workers: number })[]
+  testsAtOnce: (size: VmSize) => number
+  allRunsAtOnce: (size: VmSize) => number
+  shareOfTheVm: (input: {
+    oneRun: number
+    allRuns: number
+    asked: number | null
+    tests: number
+    taken: number
+    someoneWaitsAhead?: boolean
+  }) => number
+  waitsAhead: (myWaitSince: number | null, others: OtherRun[]) => boolean
+  workersAsked: (asked: string | null, cpus: number) => number | null
+}
 
 const GB = 1024
 const MANY_TESTS = 500
@@ -122,16 +133,221 @@ describe('a run whose person passed --workers N', () => {
     expect(share(6, 0, 1)).toBe(6)
   })
 
-  it('with others in the VM gets N only when N is free, and otherwise waits', () => {
+  it('with N below the limit for all runs and others in the VM, gets N only when N is free, and otherwise waits', () => {
     expect(share(4, 8)).toBe(4)
     expect(share(5, 8)).toBe(WAIT)
     expect(share(1, 11)).toBe(1)
+    expect(share(11, 2)).toBe(WAIT)
+  })
+
+  it('with N at or above the limit for all runs and others in the VM, takes what is left of the limit, up to N', () => {
+    expect(share(ALL_RUNS, 2)).toBe(10)
+    expect(share(20, 8)).toBe(4)
+    expect(share(20, 6)).toBe(6)
+    expect(share(ALL_RUNS, 8)).toBe(4)
+  })
+
+  it('with N at or above the limit for all runs, waits while less than half of one run’s worth is left, however few its tests', () => {
+    expect(share(20, 9)).toBe(WAIT)
+    expect(share(20, 9, 2)).toBe(WAIT)
+    expect(share(ALL_RUNS, 12)).toBe(WAIT)
+  })
+
+  it('with N at or above the limit for all runs, rounds the half run’s worth it needs left up', () => {
+    const shareOfThree = (asked: number, taken: number): number =>
+      shareOfTheVm({ oneRun: 3, allRuns: 4, asked, tests: MANY_TESTS, taken })
+    expect(shareOfThree(10, 2)).toBe(2)
+    expect(shareOfThree(10, 3)).toBe(WAIT)
+  })
+
+  it('with N at or above the limit for all runs, still gets nothing while someone waits ahead of it', () => {
+    expect(
+      shareOfTheVm({
+        oneRun: ONE_RUN,
+        allRuns: ALL_RUNS,
+        asked: 20,
+        tests: MANY_TESTS,
+        taken: 0,
+        someoneWaitsAhead: true
+      })
+    ).toBe(WAIT)
   })
 
   it('counts against the limit for runs that come after it', () => {
     expect(shareOfAnyRun(MANY_TESTS, 20)).toBe(WAIT)
     expect(shareOfAnyRun(MANY_TESTS, 10)).toBe(WAIT)
     expect(shareOfAnyRun(2, 10)).toBe(2)
+  })
+
+  it('a 15-CPU, 24 GB VM: run A holds 8, run B asks --workers 20 and starts at once with the 4 left, run C comes after B and waits, then takes 8 once A ends', () => {
+    const size = { cpus: 15, memoryMb: 24 * GB }
+    const oneRun = testsAtOnce(size)
+    const allRuns = allRunsAtOnce(size)
+    const runA = { workers: 8 }
+    const runB = {
+      workers: shareOfTheVm({ oneRun, allRuns, asked: 20, tests: MANY_TESTS, taken: 8 })
+    }
+    expect(runB.workers).toBe(4)
+    const shareOfC = (others: OtherRun[]): number =>
+      shareOfTheVm({
+        oneRun,
+        allRuns,
+        asked: null,
+        tests: MANY_TESTS,
+        taken: others.reduce((sum, run) => sum + testsHeldBy(run), 0),
+        someoneWaitsAhead: waitsAhead(null, others)
+      })
+    expect(shareOfC([runA, runB])).toBe(WAIT)
+    expect(shareOfC([runB])).toBe(8)
+  })
+
+  it('a 15-CPU, 24 GB VM: run A holds 9, run B asks --workers 20 and waits, run C with 2 tests comes after B and waits behind it though they would fit, then once A ends B alone gets 20', () => {
+    const size = { cpus: 15, memoryMb: 24 * GB }
+    const oneRun = testsAtOnce(size)
+    const allRuns = allRunsAtOnce(size)
+    const runA = { workers: 9 }
+    expect(shareOfTheVm({ oneRun, allRuns, asked: 20, tests: MANY_TESTS, taken: 9 })).toBe(WAIT)
+    const runB = { workers: 0, waitingSince: 100 }
+    expect(shareOfTheVm({ oneRun, allRuns, asked: null, tests: 2, taken: 9 })).toBe(2)
+    expect(
+      shareOfTheVm({
+        oneRun,
+        allRuns,
+        asked: null,
+        tests: 2,
+        taken: testsHeldBy(runA) + testsHeldBy(runB),
+        someoneWaitsAhead: waitsAhead(null, [runA, runB])
+      })
+    ).toBe(WAIT)
+    const runC = { workers: 0, waitingSince: 200 }
+    expect(
+      shareOfTheVm({
+        oneRun,
+        allRuns,
+        asked: 20,
+        tests: MANY_TESTS,
+        taken: testsHeldBy(runC),
+        someoneWaitsAhead: waitsAhead(runB.waitingSince, [runC])
+      })
+    ).toBe(20)
+  })
+})
+
+describe('a run whose run on this Mac is gone while its tests still run in the test VM', () => {
+  const RUNS = '/Volumes/My Shared Files/kit/runs'
+  const wrapperLine = (runId: string): string =>
+    `sudo launchctl asuser 501 sudo -u admin HOME=/Users/admin USER=admin /bin/zsh ${RUNS}/${runId}/run.sh`
+  const shellLine = (runId: string): string => `/bin/zsh ${RUNS}/${runId}/run.sh`
+  const playwrightLine = (runId: string, workers?: number | string): string =>
+    `/Users/admin/node node_modules/@playwright/test/cli.js test -c playwright.config.ts --fully-parallel${workers === undefined ? '' : ` --workers=${workers}`} --test-list ${RUNS}/${runId}/list.txt`
+  const OTHER_PROCESSES = [
+    '/sbin/launchd',
+    '/usr/libexec/sshd-session',
+    '/Users/admin/node /Users/admin/repo/node_modules/@playwright/test/lib/common/process.js',
+    'ps -axww -o command='
+  ]
+  const processes = (...lines: string[]): string => [...OTHER_PROCESSES, ...lines].join('\n') + '\n'
+  const KILLED = '48213-9f3a0c1e'
+  const ALIVE = '51007-0b7d33aa'
+  const OLDER = '39001-c0ffee12'
+  const OLDER_ENTRY_TESTS_AT_ONCE = 4
+
+  it('counts the tests it runs at once, from --workers on its command line in the VM, once per run however many lines name it', () => {
+    const left = runsLeftBehind({
+      processes: processes(wrapperLine(KILLED), shellLine(KILLED), playwrightLine(KILLED, 6)),
+      liveRunIds: []
+    })
+    expect(left.map((run) => [run.runId, testsHeldBy(run)])).toEqual([[KILLED, 6]])
+    const linesTheOtherWay = runsLeftBehind({
+      processes: processes(playwrightLine(KILLED, 6), shellLine(KILLED), wrapperLine(KILLED)),
+      liveRunIds: []
+    })
+    expect(linesTheOtherWay.map((run) => [run.runId, testsHeldBy(run)])).toEqual([[KILLED, 6]])
+  })
+
+  it('a run from the older entry, whose command line has no --workers, counts the 4 tests it always runs at once', () => {
+    const left = runsLeftBehind({
+      processes: processes(shellLine(OLDER), playwrightLine(OLDER)),
+      liveRunIds: []
+    })
+    expect(left.map((run) => [run.runId, testsHeldBy(run)])).toEqual([
+      [OLDER, OLDER_ENTRY_TESTS_AT_ONCE]
+    ])
+  })
+
+  it('a run from the older entry that passed the person’s --workers 50% through as is counts the 4 tests it always runs at once, not 50', () => {
+    const left = runsLeftBehind({
+      processes: processes(shellLine(OLDER), playwrightLine(OLDER, '50%')),
+      liveRunIds: []
+    })
+    expect(left.map((run) => [run.runId, testsHeldBy(run)])).toEqual([
+      [OLDER, OLDER_ENTRY_TESTS_AT_ONCE]
+    ])
+  })
+
+  it('a run whose lease names a live process is never left behind, even with its tests running in the VM', () => {
+    const left = runsLeftBehind({
+      processes: processes(shellLine(ALIVE), playwrightLine(ALIVE, 8)),
+      liveRunIds: [ALIVE]
+    })
+    expect(left).toEqual([])
+  })
+
+  it('each of several runs left behind counts once, beside a live one that does not', () => {
+    const left = runsLeftBehind({
+      processes: processes(
+        shellLine(KILLED),
+        playwrightLine(KILLED, 6),
+        shellLine(ALIVE),
+        playwrightLine(ALIVE, 8),
+        shellLine(OLDER),
+        playwrightLine(OLDER)
+      ),
+      liveRunIds: [ALIVE]
+    })
+    expect(
+      left
+        .map((run): [string, number] => [run.runId, testsHeldBy(run)])
+        .sort(([a], [b]) => a.localeCompare(b))
+    ).toEqual([
+      [OLDER, OLDER_ENTRY_TESTS_AT_ONCE],
+      [KILLED, 6]
+    ])
+  })
+
+  it('counts nothing once its processes are gone from the VM', () => {
+    expect(runsLeftBehind({ processes: processes(), liveRunIds: [] })).toEqual([])
+    expect(runsLeftBehind({ processes: '', liveRunIds: [ALIVE] })).toEqual([])
+  })
+
+  it('is not a run waiting for room, so it puts no one behind it in line', () => {
+    const left = runsLeftBehind({
+      processes: processes(playwrightLine(KILLED, 8)),
+      liveRunIds: []
+    })
+    expect(waitsAhead(null, left)).toBe(false)
+  })
+
+  it('a 15-CPU, 24 GB VM: run A is killed on this Mac while its 8 tests still run, run B gets the 4 left, run C waits, and once A’s tests are gone a new run gets 8', () => {
+    const size = { cpus: 15, memoryMb: 24 * GB }
+    const oneRun = testsAtOnce(size)
+    const allRuns = allRunsAtOnce(size)
+    const shareBeside = (inVm: string, live: OtherRun[]): number => {
+      const others = [...live, ...runsLeftBehind({ processes: inVm, liveRunIds: [] })]
+      return shareOfTheVm({
+        oneRun,
+        allRuns,
+        asked: null,
+        tests: MANY_TESTS,
+        taken: others.reduce((sum, run) => sum + testsHeldBy(run), 0),
+        someoneWaitsAhead: waitsAhead(null, others)
+      })
+    }
+    const aStillRunning = processes(shellLine(KILLED), playwrightLine(KILLED, 8))
+    const runB = { workers: shareBeside(aStillRunning, []) }
+    expect(runB.workers).toBe(4)
+    expect(shareBeside(aStillRunning, [runB])).toBe(WAIT)
+    expect(shareBeside(processes(), [runB])).toBe(8)
   })
 })
 
