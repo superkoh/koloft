@@ -55,7 +55,7 @@ const LEAST_MEMORY_MB = 4096
 const SAFE_TIME_ZONE = /^[A-Za-z0-9_+\-/]+$/
 const RSYNC = '/usr/bin/rsync'
 const WORKTREES = '.claude/worktrees'
-const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', `/${WORKTREES}`, '/dist']
+const NOT_COPIED_INTO_THE_VM = ['/.git', '/test-results', '/.claude', '/dist']
 const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
 const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
@@ -583,9 +583,16 @@ function roomForTheCopy(ip, cwd) {
   return Number.isFinite(freeGib) ? { freeGib, neededGib } : null
 }
 
+export function foldersTheGuestOwns(cwd, mainRoot) {
+  const below = mainRoot ? path.relative(mainRoot, cwd) : ''
+  if (!below || below.startsWith('..') || path.isAbsolute(below)) return [cwd]
+  return below.split(path.sep).map((_, i, parts) => path.join(mainRoot, ...parts.slice(0, i + 1)))
+}
+
 // PLATFORM§85
 async function copyIntoVm(stop, ip, cwd) {
-  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${quote(cwd)}`)
+  const owned = foldersTheGuestOwns(cwd, worktreeOf(cwd).mainRoot).map(quote).join(' ')
+  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${owned}`)
   removeCopiesOfGoneWorktrees(ip, cwd)
   const room = await makeRoomFromIdleCopies(stop, ip, cwd)
   if (room && room.freeGib < room.neededGib)

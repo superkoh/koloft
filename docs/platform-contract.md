@@ -4984,6 +4984,15 @@ Koloft dependents: the script that stops a Claude Code background command
   time says when its worktree last changed on the host, not when the copy was last made
   or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
   its copy dated 2020.)
+- **`sudo mkdir -p a/b/c` leaves `a/b` owned by root, and rsync as the login user cannot
+  write into it.** A worktree copy made at `<main copy>/.claude/worktrees/<name>` with only
+  `<name>` handed to the login user left `.claude` and `.claude/worktrees` as `root:admin`;
+  the next copy of the main checkout then failed with `.claude/.cc-writes/: mkpathat:
+  Permission denied`. rsync fixes the mode of a folder its user owns before writing into
+  it, but not of one it does not own; `--exclude=/.claude` makes it leave that folder and
+  everything under it alone, `--delete` included. (2026-12-17, read with `ls -l` in the
+  guest after a failed `make-dmg.sh` run; the exclude checked with `/usr/bin/rsync` on
+  macOS 27.2 against a folder made unwritable with `chflags uchg`.)
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
