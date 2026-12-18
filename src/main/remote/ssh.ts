@@ -63,11 +63,12 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
   movesAtStart: number,
-  r: R
+  r: R,
+  endedByKoloft = false
 ): R {
   if (movesOf(host) !== movesAtStart) return r
   const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
-  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT
+  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return r
 }
@@ -256,7 +257,17 @@ export function listenOverSsh(
   })
   child.on('error', () => {})
   child.on('close', onEnd)
-  return () => child.kill()
+  return () => {
+    markEndedByKoloft(child)
+    child.kill()
+  }
+}
+
+const endedByKoloft = new WeakSet<ChildProcess>()
+
+// PLATFORM§33
+export function markEndedByKoloft(ssh: ChildProcess): void {
+  endedByKoloft.add(ssh)
 }
 
 // PLATFORM§33
@@ -267,7 +278,9 @@ export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): voi
   child.stderr?.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
   })
-  child.on('close', (code) => noteMasterRoom(host, movesAtStart, { code, stderr }))
+  child.on('close', (code) =>
+    noteMasterRoom(host, movesAtStart, { code, stderr }, endedByKoloft.has(child))
+  )
 }
 
 // PLATFORM§33 CC§13
@@ -277,13 +290,11 @@ export async function writeToMachineSocket(
   data: string,
   opts: { controlDir: string }
 ): Promise<void> {
-  const movesAtStart = movesOf(host)
   const r = await runBytes(
     'ssh',
     [...backgroundOptions(host, opts.controlDir), '-W', socketPath, host],
     { timeoutMs: 10_000, maxBuffer: 1024 * 1024, input: Buffer.from(data) }
   )
-  noteMasterRoom(host, movesAtStart, r)
   if (r.code !== 0)
     throw new Error(
       `the session on ${host} did not take the message (${r.stderr.trim() || `ssh exited with ${r.code}`}).`
