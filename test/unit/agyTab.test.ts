@@ -4,7 +4,9 @@ import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { spawn, spawnSync } from 'child_process'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Machine } from '../../src/main/host/machine'
+import { agySend } from '../../src/agents/agy/main/agyMachine'
 import {
   AGY_LIST_JS,
   agyTranscript,
@@ -20,7 +22,8 @@ import {
   agyTitleCmd,
   listAgyCmd,
   parseAgyConfig,
-  readAgyConfigCmd
+  readAgyConfigCmd,
+  type AgyApiAction
 } from '../../src/agents/agy/main/agyTab'
 import { answerOf } from '../../src/main/remote/ssh'
 import { appendTranscript, writeSummaries } from './helpers/agyStore'
@@ -174,19 +177,30 @@ it("the read of a machine's agy settings brings the real folder of the machine u
   expect(ownersSkills?.elsewhere.sort()).toEqual([elsewhere, path.join(stowed, 'SKILL.md')].sort())
 })
 
-it("a rename on a machine where /proc cannot give agy's environment, as on macOS, reads the API token agy took from its environment through ps, not the same words in its prompt, and renames the conversation with it (AGY§16)", async () => {
+const AGY_TOKEN = 'from-the-environment'
+
+interface MachineWithAgy {
+  port: number
+  run(action: AgyApiAction, stdin: string): Promise<{ code: number | null; stderr: string }>
+  close(): void
+}
+
+async function machineWithAgy(
+  answer: (method: string, body: unknown) => { status: number; body: unknown },
+  agyInTheTab = true
+): Promise<MachineWithAgy> {
   const pane = '4194301'
   const agy = '4194302'
-  const token = 'from-the-environment'
-  const renamed: string[] = []
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (d) => (body += d))
     req.on('end', () => {
-      if (req.headers['x-codeium-csrf-token'] !== token) return void res.writeHead(401).end()
-      if (req.url?.endsWith('/UpdateConversationAnnotations'))
-        renamed.push(JSON.parse(body).annotations.title)
-      res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+      if (req.headers['x-codeium-csrf-token'] !== AGY_TOKEN) return void res.writeHead(401).end()
+      const method = req.url!.slice(req.url!.lastIndexOf('/') + 1)
+      const r = answer(method, JSON.parse(body))
+      res
+        .writeHead(r.status, { 'content-type': 'application/json' })
+        .end(typeof r.body === 'string' ? r.body : JSON.stringify(r.body))
     })
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -197,12 +211,16 @@ it("a rename on a machine where /proc cannot give agy's environment, as on macOS
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
   const real = 'PATH=/usr/sbin:/usr/bin:/bin exec'
   const prompt = 'say --csrf_token=typed ANTIGRAVITY_SERVER_CSRF_TOKEN=typed'
+  const agyLine = agyInTheTab ? ` " ${agy} ${pane} agy --gemini_dir=/x -i ${prompt}"` : ''
+  const agyEnvLine = agyInTheTab
+    ? ` " ${agy} agy --gemini_dir=/x -i ${prompt} HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${AGY_TOKEN} TERM=x"`
+    : ''
   fake('tmux', `case "$1 $2" in "-L koloft") echo ${pane} ;; *) ${real} tmux "$@" ;; esac`)
   fake(
     'ps',
     `case "$*" in
-"-A -ww -o pid=,ppid=,args=") printf '%s\\n' " ${pane} 1 sh tab.sh run" " ${agy} ${pane} agy --gemini_dir=/x -i ${prompt}" ;;
-"e -A -ww -o pid=,args=") printf '%s\\n' " ${pane} sh tab.sh run HOME=/h" " ${agy} agy --gemini_dir=/x -i ${prompt} HOME=/h ANTIGRAVITY_SERVER_CSRF_TOKEN=${token} TERM=x" ;;
+"-A -ww -o pid=,ppid=,args=") printf '%s\\n' " ${pane} 1 sh tab.sh run"${agyLine} ;;
+"e -A -ww -o pid=,args=") printf '%s\\n' " ${pane} sh tab.sh run HOME=/h"${agyEnvLine} ;;
 *) ${real} ps "$@" ;;
 esac`
   )
@@ -213,16 +231,107 @@ esac`
   const nodeBin = path.join(home, '.koloft', 'node', 'bin')
   fs.mkdirSync(nodeBin, { recursive: true })
   fs.symlinkSync(process.execPath, path.join(nodeBin, 'node'))
+  return {
+    port,
+    run: async (action, stdin) => {
+      const child = spawn('/bin/sh', ['-c', agyApiCmd('k-tab', 'c1', action)], {
+        env: { HOME: home, PATH: '/usr/bin:/bin' }
+      })
+      let stderr = ''
+      child.stderr.on('data', (d) => (stderr += d))
+      child.stdin.end(stdin)
+      const code = await new Promise<number | null>((r) => child.on('close', r))
+      return { code, stderr }
+    },
+    close: () => server.close()
+  }
+}
+
+it("a rename on a machine where /proc cannot give agy's environment, as on macOS, reads the API token agy took from its environment through ps, not the same words in its prompt, and renames the conversation with it (AGY§16)", async () => {
+  const renamed: string[] = []
+  const machine = await machineWithAgy((method, body) => {
+    if (method === 'UpdateConversationAnnotations')
+      renamed.push((body as { annotations: { title: string } }).annotations.title)
+    return { status: 200, body: {} }
+  })
   try {
-    const child = spawn('/bin/sh', ['-c', agyApiCmd('k-tab', 'c1', 'rename')], {
-      env: { HOME: home, PATH: '/usr/bin:/bin' }
-    })
-    child.stdin.end('A new name')
-    const code = await new Promise((r) => child.on('close', r))
-    expect(code).toBe(0)
+    expect((await machine.run('rename', 'A new name')).code).toBe(0)
     expect(renamed).toEqual(['A new name'])
   } finally {
-    server.close()
+    machine.close()
+  }
+})
+
+describe('the script that hands a message to agy on a remote machine says on stderr why it did not, never the message or the API token (AGY§16)', () => {
+  const SETTINGS = { plannerConfig: { planModel: 'M36' } }
+  const trajectory = { trajectory: { steps: [{ userInput: { userConfig: SETTINGS } }] } }
+
+  it('names the tmux session when no agy with an API token runs in it', async () => {
+    const machine = await machineWithAgy(() => ({ status: 200, body: {} }), false)
+    try {
+      const { code, stderr } = await machine.run('send', 'the private words')
+      expect(code).not.toBe(0)
+      expect(stderr).toMatch(/\bk-tab\b/)
+      expect(stderr).not.toContain('the private words')
+    } finally {
+      machine.close()
+    }
+  })
+
+  it.each([
+    {
+      refuses: 'the first call',
+      answer: (method: string) =>
+        method === 'GetStatus'
+          ? { status: 503, body: 'warming up' }
+          : { status: 200, body: trajectory },
+      says: (m: MachineWithAgy) => [String(m.port), '503', 'warming up']
+    },
+    {
+      refuses: 'the send',
+      answer: (method: string) =>
+        method === 'SendUserCascadeMessage'
+          ? { status: 500, body: 'quota exceeded' }
+          : { status: 200, body: method === 'GetCascadeTrajectory' ? trajectory : {} },
+      says: () => ['500', 'quota exceeded']
+    }
+  ])("gives agy's own answer when its API refuses $refuses", async ({ answer, says }) => {
+    const machine = await machineWithAgy(answer)
+    try {
+      const { code, stderr } = await machine.run('send', 'the private words')
+      expect(code).not.toBe(0)
+      for (const fact of says(machine)) expect(stderr).toContain(fact)
+      expect(stderr).not.toContain('the private words')
+      expect(stderr).not.toContain(AGY_TOKEN)
+    } finally {
+      machine.close()
+    }
+  })
+})
+
+it("a message the machine's agy API script does not take fails naming the machine and ssh's last words, never the message, and leaves the one line in Koloft's log to the tab that sent it (AGY§16)", async () => {
+  const answers = [
+    { code: 0, stdout: Buffer.from(''), stderr: '' },
+    {
+      code: 255,
+      stdout: Buffer.from(''),
+      stderr: 'Warning: added host key\nssh: connect to host 10.0.0.9 port 22: Connection refused\n'
+    }
+  ]
+  const labBox = { name: 'lab-box', run: async () => answers.shift()! } as unknown as Machine
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await agySend(labBox, 'k-tab', 'c1', 'the private words')
+    const said = await agySend(labBox, 'k-tab', 'c1', 'the private words').then(
+      () => 'taken',
+      (error: Error) => error.message
+    )
+    expect(said).toMatch(/\blab-box\b/)
+    expect(said).toMatch(/Connection refused/)
+    expect(said).not.toContain('the private words')
+    expect(spy).not.toHaveBeenCalled()
+  } finally {
+    spy.mockRestore()
   }
 })
 

@@ -6,7 +6,13 @@ import type { AccountKind, BackendId, SessionStatus, BackgroundItem } from '@sha
 import type { ClaudeSessionInfo as SessionInfo } from './claudeSessionInfo'
 import { agent } from '../agent'
 import type { ReportedTask, SessionEvent } from '@shared/sessionEvent'
-import { TurnLog, turnErrorLine, type SaidLine, type Turn as TalkTurn } from '@shared/turns'
+import {
+  TurnLog,
+  saidNothing,
+  turnErrorLine,
+  type SaidLine,
+  type Turn as TalkTurn
+} from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
@@ -346,11 +352,15 @@ export function whoTyped(record: { origin?: unknown }, text: string): 'owner' | 
 
 type TurnPiece = { line: SaidLine; midTurn: boolean; moreFollows?: true } | 'tool'
 
+function recordTime(obj: TranscriptRecord): number {
+  const ts = Date.parse(obj.timestamp ?? '')
+  return isFinite(ts) ? ts : Date.now()
+}
+
 // CC§2 CC§13
 function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   if (!obj || obj.isSidechain === true) return []
-  const ts = Date.parse(obj.timestamp ?? '')
-  const at = isFinite(ts) ? ts : Date.now()
+  const at = recordTime(obj)
   if (obj.type === 'user') {
     const raw = messageText(obj.message?.content)
     const who = raw === null ? null : whoTyped(obj, raw)
@@ -401,6 +411,11 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
+// CC§2 CC§8
+function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
+  return obj.type === 'user' && obj.isSidechain !== true && obj.origin?.kind === 'task-notification'
+}
+
 // CC§2
 function theTurnEndsHere(obj: TranscriptRecord | null): boolean {
   return obj?.type === 'system' && obj.subtype === 'turn_duration' && obj.isSidechain !== true
@@ -419,12 +434,17 @@ export function lastTurnsOfLines(
   let ended: TalkTurn | undefined
   for (const line of lines) {
     const obj = parseRecord(line)
+    if (obj && aTaskNotificationOpensATurn(obj)) {
+      endTheTurnItsRecordsEnded(log, ended)
+      log.promptWithNoLine(recordTime(obj))
+    }
     for (const piece of claudeTurnPieces(obj)) {
       if (piece === 'tool') continue
       endTheTurnItsRecordsEnded(log, ended)
       const before = log.open()
+      const itSaidNothingYet = !!before && saidNothing(before)
       log.add(piece.line, piece.midTurn)
-      if (log.open() !== before) started++
+      if (log.open() !== before || itSaidNothingYet) started++
     }
     // CC§34
     if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
@@ -952,7 +972,7 @@ export class SessionTracker extends EventEmitter<{
     }
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && !t.promptSinceLastStop)
       t.lastTurnError = turn.error ?? t.lastTurnError ?? ''
-    if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn)) {
+    if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn) && !saidNothing(turn)) {
       const lastReply = t.turns.lastReply(turn)
       this.emit('turn-ended', {
         tabId: t.info.tabId,
@@ -1312,6 +1332,22 @@ export class SessionTracker extends EventEmitter<{
 
   infoOf(tabId: string): SessionInfo | undefined {
     return this.tracked.get(tabId)?.info
+  }
+
+  // CC§8
+  async rememberTasksItsLastTurnLeft(tabId: string, list: ReportedTask[]): Promise<void> {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    const seq = t.statusSeq
+    try {
+      await this.parse(t)
+    } catch {}
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    t.reportedAt = Date.now()
+    t.reported = list
+    await this.refreshProcs(t, true)
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
   noteShellWrites(tabId: string, wrote: unknown): void {
@@ -1945,6 +1981,12 @@ export class SessionTracker extends EventEmitter<{
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
+    if (!t.remote && aTaskNotificationOpensATurn(obj)) {
+      if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
+      const before = t.turns.open()
+      t.turns.promptWithNoLine(recordTime(obj))
+      if (t.turns.open() !== before) t.replyDone = false
+    }
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)
