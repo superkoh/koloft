@@ -288,14 +288,16 @@ class CodexProcess implements CodexUpstream {
     const root = this.child.pid
     if (!root) return
     // CODEX§5 PLATFORM§90
-    const before = await sharedProcessTable.fresh()
-    let outsideTheGroup = before ? outsideGroup(root, this.ownedProcesses(before.rows)) : []
+    const before = await sharedProcessTable.startedByNow()
+    const ownedBefore = before ? this.ownedProcesses(before.rows) : []
+    let outsideTheGroup = outsideGroup(root, ownedBefore)
+    let groupLastSeen = ownedBefore.some((row) => row.pgid === root)
     const allInTheGroup = !!before && !outsideTheGroup.length
     this.child.stdin.end()
     const termed = new Set<number>()
     for (let round = 0; round <= LAST_STOP_ROUND; round++) {
       let termedNow = false
-      if (pidAlive(-root)) {
+      if ((!this.exited || groupLastSeen) && pidAlive(-root)) {
         signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
         termedNow ||= round === 0
       }
@@ -319,7 +321,8 @@ class CodexProcess implements CodexUpstream {
         this.endLeftoversOnceASampleSeesThem()
         return this.closePipes()
       }
-      if (left) outsideTheGroup = outsideGroup(root, left)
+      outsideTheGroup = left ? outsideGroup(root, left) : []
+      groupLastSeen = !!left?.some((row) => row.pgid === root)
     }
     throw new Error('Could not confirm that the Codex run stopped')
   }
@@ -332,7 +335,7 @@ class CodexProcess implements CodexUpstream {
   private endLeftoversOnceASampleSeesThem(): void {
     const termed = new Set<number>()
     this.unwatch = watchProcesses((rows) => {
-      const left = this.ownedProcesses(rows)
+      const left = this.ownedProcesses(rows, false)
       if (!left.length) return this.unwatch?.()
       for (const row of left)
         try {
@@ -344,7 +347,7 @@ class CodexProcess implements CodexUpstream {
     })
   }
 
-  private ownedProcesses(rows: ProcessRow[]): ProcessRow[] {
+  private ownedProcesses(rows: ProcessRow[], takesInItsGroup = true): ProcessRow[] {
     const root = this.child.pid
     if (!root) return []
     const current = new Map(rows.map((row) => [row.pid, row]))
@@ -352,7 +355,7 @@ class CodexProcess implements CodexUpstream {
       if (current.get(pid)?.started !== started) this.owned.delete(pid)
     }
     for (const row of rows) {
-      if (row.pgid === root || (!this.exited && row.pid === root))
+      if ((takesInItsGroup && row.pgid === root) || (!this.exited && row.pid === root))
         this.owned.set(row.pid, row.started)
     }
     let changed = true
