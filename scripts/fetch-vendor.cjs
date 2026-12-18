@@ -77,14 +77,18 @@ function isCurrent(name, version) {
 async function refresh(name, version, unpack) {
   if (isCurrent(name, version)) return
   const dir = path.join(VENDOR, name)
-  const stamp = stampOf(name)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `koloft-${name}-`))
+  fs.mkdirSync(VENDOR, { recursive: true })
+  const whole = fs.mkdtempSync(path.join(VENDOR, `.${name}-`))
   try {
+    await unpack(tmp, whole)
+    fs.writeFileSync(path.join(whole, 'VERSION'), version + '\n')
+    fs.chmodSync(whole, 0o755)
     fs.rmSync(dir, { recursive: true, force: true })
-    await unpack(tmp, dir)
-    fs.writeFileSync(stamp, version + '\n')
+    fs.renameSync(whole, dir)
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
+    fs.rmSync(whole, { recursive: true, force: true })
   }
 }
 

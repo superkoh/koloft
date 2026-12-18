@@ -36,4 +36,5 @@ not once it is in a running agent's environment — and a program that reads a t
 there (PLATFORM§74) can still ask Koloft for that tab's next picked sign-in, so it is not a
 line against a program already running as the owner. It holds only while Koloft's own
 executable runs no one else's code: the packaged app's fuses turn off the debugger flags
-and `ELECTRON_RUN_AS_NODE` (PLATFORM§92); a dev build keeps them.
+and `ELECTRON_RUN_AS_NODE` (PLATFORM§92), and a dev build keeps them; test variables that
+name a program for Koloft to run still work in either (#3702).

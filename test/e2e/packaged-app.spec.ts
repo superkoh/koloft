@@ -49,6 +49,8 @@ function packTheApp(): string {
   return path.join(packedDir, 'mac-arm64', 'Koloft.app')
 }
 
+test.describe.configure({ mode: 'default' })
+
 test.beforeAll(() => {
   test.setTimeout(PACKING_TAKES_UP_TO_MS)
   koloftApp = process.env.KOLOFT_PACKAGED_APP ?? packTheApp()
