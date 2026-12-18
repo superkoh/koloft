@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
 import { encodeCwd } from '@shared/cwdKey'
+import { MAX_READ_TURNS } from '@shared/turns'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -20,6 +21,7 @@ import {
   home,
   projectsRoot,
   TURN_TEXT_WAIT_SHORTENED_MS,
+  HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS,
   newTracker,
   runtimeOf,
   makeWorkspace,
@@ -210,8 +212,11 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     const tracker = newTracker()
     tracker.track(`tab-${sid}`, cwd)
     tracker.bindSession(`tab-${sid}`, file, sid, cwd)
-    await expect.poll(() => tracker.turnsOf(sid, 20)?.length).toBeGreaterThan(0)
-    return { readBack, caughtUp: shape(tracker.turnsOf(sid, 20)!) }
+    const caughtUp = (): unknown => shape(tracker.turnsOf(sid, 20) ?? [])
+    await expect
+      .poll(caughtUp, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS })
+      .toEqual(readBack)
+    return { readBack, caughtUp: caughtUp() }
   }
 
   // CC§2
@@ -275,6 +280,35 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ]
     expect(readBack).toEqual(turns)
     expect(caughtUp).toEqual(turns)
+  })
+
+  const MORE_TASK_WAKEUPS_THAN_TURNS_KEPT = MAX_READ_TURNS + 5
+
+  // CC§2 CC§8
+  it('a session woken by more background-task notices in a row than the turns kept, each answered only with tool calls, still reads back and catches up the owner’s earlier turns', async () => {
+    const ownerTurns: [string[], string][] = [
+      [['build the app'], 'Building it.'],
+      [['run the tests'], 'Tests are running in the background.']
+    ]
+    const silentTaskTurns = Array.from({ length: MORE_TASK_WAKEUPS_THAN_TURNS_KEPT }, (_, i) => [
+      taskNotice,
+      reply({ type: 'tool_use', id: `toolu_wake${i}`, name: 'Bash', input: { command: 'true' } }),
+      user([{ type: 'tool_result', tool_use_id: `toolu_wake${i}`, content: '' }]),
+      turnEnd(40)
+    ]).flat()
+    const { readBack, caughtUp } = await turnsReadBackAndCaughtUp(
+      '6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c',
+      [
+        ...ownerTurns.flatMap(([[said], words]) => [
+          user(said, { origin: { kind: 'human' } }),
+          reply(text(words)),
+          turnEnd(900)
+        ]),
+        ...silentTaskTurns
+      ]
+    )
+    expect(readBack).toEqual(ownerTurns)
+    expect(caughtUp).toEqual(ownerTurns)
   })
 
   // CC§2
@@ -882,6 +916,118 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
   )
 
+  const A_FEW_TENS_OF_MS = 40
+  const ABOUT_A_SECOND_MS = 1000
+  const lastWordsLateBy: [string, number][] = [
+    ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
+    ['about a second', ABOUT_A_SECOND_MS]
+  ]
+  const lastWordsLateWithinTheTurnTextWait: [string, number][] = [
+    ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
+    ['a third of the wait for a turn’s last words', TURN_TEXT_WAIT_SHORTENED_MS / 3]
+  ]
+
+  const appendLive = (file: string, ...lines: unknown[]): void =>
+    fs.appendFileSync(
+      file,
+      lines
+        .map((l) => JSON.stringify({ ...(l as object), timestamp: new Date().toISOString() }))
+        .join('\n') + '\n'
+    )
+  const toolCallAndItsResult = (id: string): unknown[] => [
+    said({ type: 'tool_use', id, name: 'Bash', input: { command: 'cat build.log' } }, 0),
+    {
+      type: 'user',
+      isSidechain: false,
+      message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result' }] }
+    }
+  ]
+
+  async function taskTurnUpToItsStop(
+    tracker: SessionTracker,
+    tab: string,
+    file: string,
+    id: string
+  ): Promise<void> {
+    tracker.receive(tab, { type: 'prompt' })
+    appendLive(file, promptsThatOpenNoLine[1][1], ...toolCallAndItsResult(id))
+    await waitFor(tracker, (x) => x.tabId === tab && x.status === 'working')
+    tracker.receive(tab, { type: 'stop' })
+    await waitFor(tracker, (x) => x.tabId === tab && x.status !== 'working')
+  }
+
+  async function taskTurnsWhoseOnlyWordsLandAfterTheirStop(
+    tracker: SessionTracker,
+    tab: string,
+    file: string,
+    lateMs: number
+  ): Promise<void> {
+    const ended = turnsEnded(tracker)
+    const taskTurn = async (id: string, words: string): Promise<void> => {
+      await taskTurnUpToItsStop(tracker, tab, file, id)
+      await new Promise((r) => setTimeout(r, lateMs))
+      appendLive(file, said(text(words), 0))
+    }
+
+    await taskTurn('toolu_task1', 'The build passed.')
+    await expect
+      .poll(() => ended, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toEqual([{ said: [], reply: 'The build passed.' }])
+
+    await taskTurn('toolu_task2', 'The tests passed.')
+    await expect
+      .poll(() => ended, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toEqual([
+        { said: [], reply: 'The build passed.' },
+        { said: [], reply: 'The tests passed.' }
+      ])
+  }
+
+  // CC§2 CC§8
+  lastWordsLateWithinTheTurnTextWait.forEach(([late, lateMs], n) =>
+    it(`a turn Claude Code opens for a finished background task, whose only words land ${late} after its Stop, ends once with them as its reply, and the next such turn ends with its own`, async () => {
+      const cwd = makeWorkspace({})
+      const tracker = newTracker()
+      const tab = `tabTaskLate${n}`
+      tracker.track(tab, cwd)
+      const sid = `52410000-000${n}-4000-8222-222222222222`
+      const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+      tracker.bindSession(tab, file, sid, cwd)
+      await waitFor(tracker, (x) => x.tabId === tab && x.title === 'earlier question')
+      await taskTurnsWhoseOnlyWordsLandAfterTheirStop(tracker, tab, file, lateMs)
+    })
+  )
+
+  const THE_OWNER_TYPES_A_MOMENT_LATER_MS = 300
+  const ITS_NEXT_TOOL_CALL_COMES_LATER_MS = 1200
+
+  // CC§2 CC§8
+  it('after a turn Claude Code opened for a finished background task ends at its Stop without a word, the next turn the owner types ends once, at its own Stop, with all its words', async () => {
+    const cwd = makeWorkspace({})
+    const tracker = newTracker()
+    const ended = turnsEnded(tracker)
+    const tab = 'tabSilentTask'
+    tracker.track(tab, cwd)
+    const sid = '52410000-0020-4000-8222-222222222222'
+    const file = writeJsonl(cwd, sid, [human('earlier question', 1), said(text('earlier'), 2)])
+    tracker.bindSession(tab, file, sid, cwd)
+    await waitFor(tracker, (x) => x.tabId === tab && x.title === 'earlier question')
+
+    await taskTurnUpToItsStop(tracker, tab, file, 'toolu_silent')
+    await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+    tracker.receive(tab, { type: 'prompt' })
+    appendLive(file, human('fix it', 0), said(text('Looking.'), 0))
+    await new Promise((r) => setTimeout(r, ITS_NEXT_TOOL_CALL_COMES_LATER_MS))
+    appendLive(file, ...toolCallAndItsResult('toolu_fix'), said(text('Done.'), 0))
+    tracker.receive(tab, { type: 'stop' })
+
+    await expect
+      .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+      .toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+    expect(ended).toEqual([{ said: ['fix it'], reply: 'Looking.\n\nDone.' }])
+  })
+
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: {
@@ -1066,6 +1212,14 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green', 'Picked: Small'])
     })
+
+    // CC§2 CC§8
+    lastWordsLateBy.forEach(([late, lateMs], n) =>
+      it(`a turn Claude Code opens for a finished background task, whose only words land ${late} after its Stop, ends once with them as its reply, and the next such turn ends with its own`, async () => {
+        const tracker = await remoteTurnTab(`52410000-001${n}-4000-8222-222222222222`)
+        await taskTurnsWhoseOnlyWordsLandAfterTheirStop(tracker, 'tabRT', file, lateMs)
+      })
+    )
 
     function bindAsItsPromptedTurnReachesTheMirror(sid: string): SessionTracker {
       ended.length = 0
