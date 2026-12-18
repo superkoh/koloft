@@ -31,6 +31,8 @@ import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
+import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
+import { human, said, text } from '../../helpers/sessionTracker'
 import {
   SHELL_WROTE_EVENT,
   SHELL_WROTE_FIELD
@@ -885,32 +887,90 @@ describe('ClaudeBackend: Force Close of a session still running on a machine wit
 })
 
 describe('ClaudeBackend: the resume check before a restart', () => {
-  it('takes a transcript the session list already found without listing every project folder, and asks the tracker once that file is gone', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-listed-'))
-    const listed = path.join(dir, `${sessionId}.jsonl`)
-    fs.writeFileSync(listed, '{}\n')
-    const swept: string[] = []
-    const backend = new ClaudeBackend({
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function writeTranscript(file: string, reply: string, extraBytes = 0): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const lines = [human(`what happened? ${'x'.repeat(extraBytes)}`, 1), said(text(reply), 2)]
+    fs.writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+  }
+
+  function stoppedSession(where: {
+    listed?: string
+    trackedAt?: string
+    workspace?: string
+    userData?: string
+  }): ClaudeBackend {
+    return new ClaudeBackend({
       tracker: {
-        transcriptExists: (key: string) => {
-          swept.push(key)
-          return true
-        }
+        list: () => [],
+        remoteOf: () => undefined,
+        turnsOf: () => undefined,
+        transcriptPlaces: (key: string) =>
+          key === sessionId && where.trackedAt ? { onThisMac: where.trackedAt } : undefined
       },
       store: () => ({
-        transcriptFileOf: (key: string) => (key === sessionId ? listed : undefined)
-      })
+        transcriptFileOf: (key: string) => (key === sessionId ? where.listed : undefined),
+        workspaceOf: (key: string) => (key === sessionId ? where.workspace : undefined)
+      }),
+      userData: () => where.userData
     } as unknown as ClaudeBackendDeps)
+  }
+
+  const lastReply = async (backend: ClaudeBackend): Promise<string[]> =>
+    (await backend.turns(sessionId, 1)).map((t) => t.reply)
+
+  it('reads the transcript the session list found, for the resume check and for the last turns, without listing a single project folder', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-listed-'))
+    const listed = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    writeTranscript(listed, 'from the listed copy')
+    const backend = stoppedSession({ listed })
     const listedFolders = vi.spyOn(fs, 'readdirSync')
 
     expect(backend.transcriptExists(sessionId)).toBe(true)
-    expect(swept).toEqual([])
+    expect(await lastReply(backend)).toEqual(['from the listed copy'])
     expect(listedFolders).not.toHaveBeenCalled()
+  })
 
-    fs.rmSync(listed)
+  it('a session still tracked in a tab answers from the transcript its hook named, without listing a single project folder', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-tracked-'))
+    const trackedAt = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    writeTranscript(trackedAt, 'from the tracked copy')
+    const backend = stoppedSession({ trackedAt })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
     expect(backend.transcriptExists(sessionId)).toBe(true)
-    expect(swept).toEqual([sessionId])
-    listedFolders.mockRestore()
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('once the listed file is gone, a remote session looks through the project folders of its machine’s mirror once per ask, and reads the newest copy, not the largest', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-moved-'))
+    const mirror = mirrorProjectsRoot(userData, 'devbox')
+    const listed = path.join(mirror, '-srv-repo-gone', `${sessionId}.jsonl`)
+    const olderAndLarger = path.join(mirror, '-srv-repo', `${sessionId}.jsonl`)
+    const newerAndSmaller = path.join(
+      mirror,
+      '-srv-repo--claude-worktrees-w1',
+      `${sessionId}.jsonl`
+    )
+    writeTranscript(olderAndLarger, 'from the older copy', 20_000)
+    writeTranscript(newerAndSmaller, 'from the newest copy')
+    const nowSec = Date.now() / 1000
+    fs.utimesSync(olderAndLarger, nowSec - 60, nowSec - 60)
+    fs.utimesSync(newerAndSmaller, nowSec - 10, nowSec - 10)
+    expect(fs.statSync(olderAndLarger).size).toBeGreaterThan(fs.statSync(newerAndSmaller).size)
+    const backend = stoppedSession({ listed, workspace: 'ssh://devbox/srv/repo', userData })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(listedFolders.mock.calls.map(([folder]) => folder)).toEqual([mirror])
+
+    listedFolders.mockClear()
+    expect(await lastReply(backend)).toEqual(['from the newest copy'])
+    expect(listedFolders.mock.calls.map(([folder]) => folder)).toEqual([mirror])
   })
 })
 
