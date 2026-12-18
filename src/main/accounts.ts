@@ -37,11 +37,16 @@ function readFixture(file: string): FixtureShape {
 }
 
 const SECURITY_ITEM_NOT_FOUND = 44
+const SECURITY_GIVES_UP_MS = 10_000
+const OLDER_ENTRY_LOOKUP_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS = 3_000
 
 // ADR-0001
-function execSecurity(args: string[]): Promise<{ code: number; stdout: string }> {
+function execSecurity(
+  args: string[],
+  timeout = SECURITY_GIVES_UP_MS
+): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
-    execFile('security', args, { timeout: 10_000 }, (err, stdout) => {
+    execFile('security', args, { timeout }, (err, stdout) => {
       let code = 0
       if (err) {
         const raw = (err as { code?: unknown }).code
@@ -149,14 +154,10 @@ export async function moveLegacySecrets(
 }
 
 async function legacyRead(service: string, name: string): Promise<string | null> {
-  const { code, stdout } = await execSecurity([
-    'find-generic-password',
-    '-s',
-    service,
-    '-a',
-    name,
-    '-w'
-  ])
+  const { code, stdout } = await execSecurity(
+    ['find-generic-password', '-s', service, '-a', name, '-w'],
+    OLDER_ENTRY_LOOKUP_GIVES_UP_WELL_INSIDE_THE_SHIMS_PICK_WAIT_MS
+  )
   if (code !== 0) return null
   const secret = stdout.replace(/\n$/, '')
   return secret.length ? secret : null
