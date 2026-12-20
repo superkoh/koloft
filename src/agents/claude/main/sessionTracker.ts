@@ -901,10 +901,15 @@ export class SessionTracker extends EventEmitter<{
     const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
-    if (turn && !this.itsWordsMayStillBeOnTheirWay(t, turn)) {
+    const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
+    if (
+      turn &&
+      !itsOwnStopCameAlready &&
+      (failed !== undefined || !this.itsWordsMayStillBeOnTheirWay(t, turn))
+    ) {
       this.markStopFailed(turn, failed)
       this.endOpenTurn(t, turn)
-    } else if (turn && !t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)) {
+    } else if (turn && !itsOwnStopCameAlready) {
       t.stopsBeforeTheirLines.push({ at: Date.now(), failed, itsTurn: turn })
     } else if (
       t.remote &&

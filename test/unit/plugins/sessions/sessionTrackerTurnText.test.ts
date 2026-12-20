@@ -941,7 +941,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: {
-      turn: { said: { text: string }[]; reply: string }
+      turn: { said: { text: string }[]; reply: string; cutShort?: string; error?: string }
       endedAfterTheNextBegan?: boolean
     }[] = []
     let file = ''
@@ -1283,6 +1283,29 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         { said: ['fix it'], reply: 'Looking.\n\nFixed.' }
       ])
       expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
+    })
+
+    const A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 3
+
+    // CC§2 CC§8
+    it('a turn Claude Code opens for a finished background task that fails after a tool call and before any word ends at once, failed with its error, without waiting for the next turn, and only once', async () => {
+      const tracker = await remoteTurnTab('52410000-0034-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult('toolu_failing'))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop', failed: 'API Error: 500 overloaded' })
+
+      await expect
+        .poll(() => ended.length, { timeout: A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS })
+        .toBeGreaterThan(0)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(
+        ended.map((e) => ({
+          said: e.turn.said.map((l) => l.text),
+          cutShort: e.turn.cutShort,
+          error: e.turn.error
+        }))
+      ).toEqual([{ said: [], cutShort: 'failed', error: 'API Error: 500 overloaded' }])
     })
 
     const THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS = 300
