@@ -1256,6 +1256,61 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       ])
     })
 
+    // CC§2 CC§8
+    it('after two finished background tasks back to back, the first answered without a word and the second with words, the second ends with its words and the next turn the owner types ends once, at its own Stop, with all its words', async () => {
+      const tracker = await remoteTurnTab('52410000-0033-4000-8222-222222222222')
+      await taskTurnUpToItsStop(tracker, 'tabRT', file, 'toolu_silent')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult('toolu_spoken'), said(text('Done'), 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status !== 'working')
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+      await aTurnThatGoesOnPastTheWaitForLastWords(
+        tracker,
+        'fix it',
+        'Looking.',
+        'Fixed.',
+        'toolu_fix'
+      )
+
+      await expect
+        .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBeGreaterThan(1)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(endedTurns().map(({ said, reply }) => ({ said, reply }))).toEqual([
+        { said: [], reply: 'Done' },
+        { said: ['fix it'], reply: 'Looking.\n\nFixed.' }
+      ])
+      expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
+    })
+
+    const THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS = 300
+
+    it('a Stop that comes as the mirrored transcript of the same session is rewritten shorter, so it is read again from the start, still ends its turn, whose prompt and reply the rewritten file holds, with its reply', async () => {
+      const tracker = await remoteTurnTab('66660000-0001-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('pick a colour', 0), said(text('Picked: Green'), 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      await new Promise((r) => setTimeout(r, THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS))
+
+      const bytesRead = fs.statSync(file).size
+      const now = new Date().toISOString()
+      const rewritten =
+        [human('pick a colour', 0), said(text('Picked: Green'), 0)]
+          .map((l) => JSON.stringify({ ...(l as object), timestamp: now }))
+          .join('\n') + '\n'
+      expect(Buffer.byteLength(rewritten)).toBeLessThan(bytesRead)
+      fs.writeFileSync(file, rewritten)
+      tracker.receive('tabRT', { type: 'stop' })
+
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(replies()).toEqual(['Picked: Green'])
+    })
+
     function bindAsItsPromptedTurnReachesTheMirror(sid: string): SessionTracker {
       ended.length = 0
       const mirror = path.join(home, 'remote', sid, 'projects')
