@@ -896,9 +896,17 @@ describe('SessionTracker — what each turn said: the owner, another session, an
 
   const A_FEW_TENS_OF_MS = 40
   const ABOUT_A_SECOND_MS = 1000
+  const LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS = TURN_TEXT_WAIT_SHORTENED_MS * 2
   const lastWordsLateBy: [string, number][] = [
     ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
     ['about a second', ABOUT_A_SECOND_MS]
+  ]
+  const remoteLastWordsLateBy: [string, number][] = [
+    ...lastWordsLateBy,
+    [
+      'several seconds, longer than a turn waits for its last words',
+      LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS
+    ]
   ]
   const THE_OWNER_TYPES_A_MOMENT_LATER_MS = 300
   const ITS_NEXT_TOOL_CALL_COMES_LATER_MS = 1200
@@ -933,7 +941,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: {
-      turn: { said: { text: string }[]; reply: string }
+      turn: { said: { text: string }[]; reply: string; cutShort?: string; error?: string }
       endedAfterTheNextBegan?: boolean
     }[] = []
     let file = ''
@@ -1116,12 +1124,215 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
 
     // CC§2 CC§8
-    lastWordsLateBy.forEach(([late, lateMs], n) =>
+    remoteLastWordsLateBy.forEach(([late, lateMs], n) =>
       it(`a turn Claude Code opens for a finished background task, whose only words land ${late} after its Stop, ends once with them as its reply, and the next such turn ends with its own`, async () => {
         const tracker = await remoteTurnTab(`52410000-001${n}-4000-8222-222222222222`)
         await taskTurnsWhoseOnlyWordsLandAfterTheirStop(tracker, 'tabRT', file, lateMs)
       })
     )
+
+    const ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS = 300
+    const THE_TYPED_TURN_GOES_ON_AFTER_THE_WAIT_FOR_LAST_WORDS_MS =
+      TURN_TEXT_WAIT_SHORTENED_MS * 1.5
+    const ITS_STOP_COMES_A_MOMENT_AFTER_ITS_LAST_LINES_MS = 300
+    const endedTurns = (): { said: string[]; reply: string; endedAfterTheNextBegan: boolean }[] =>
+      ended.map((e) => ({
+        said: e.turn.said.map((l) => l.text),
+        reply: e.turn.reply,
+        endedAfterTheNextBegan: !!e.endedAfterTheNextBegan
+      }))
+
+    async function silentTaskTurnWithItsStopBeforeItsLines(
+      tracker: SessionTracker,
+      id: string
+    ): Promise<void> {
+      await stopBeforeAnyLine(tracker)
+      await new Promise((r) => setTimeout(r, ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS))
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult(id))
+    }
+
+    async function aTurnThatGoesOnPastTheWaitForLastWords(
+      tracker: SessionTracker,
+      typed: string,
+      first: string,
+      then: string,
+      id: string
+    ): Promise<void> {
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human(typed, 0), said(text(first), 0))
+      await new Promise((r) =>
+        setTimeout(r, THE_TYPED_TURN_GOES_ON_AFTER_THE_WAIT_FOR_LAST_WORDS_MS)
+      )
+      append(...toolCallAndItsResult(id), said(text(then), 0))
+      await new Promise((r) => setTimeout(r, ITS_STOP_COMES_A_MOMENT_AFTER_ITS_LAST_LINES_MS))
+      tracker.receive('tabRT', { type: 'stop' })
+    }
+
+    const silentTaskTurnStopOrders: [string, string, (t: SessionTracker) => Promise<void>][] = [
+      [
+        'its Stop comes after its lines',
+        '52410000-0030-4000-8222-222222222222',
+        (t) => taskTurnUpToItsStop(t, 'tabRT', file, 'toolu_silent')
+      ],
+      [
+        'its Stop comes a mirror pull before its lines',
+        '52410000-0031-4000-8222-222222222222',
+        (t) => silentTaskTurnWithItsStopBeforeItsLines(t, 'toolu_silent')
+      ]
+    ]
+
+    // CC§2 CC§8
+    for (const [order, sid, silentTaskTurn] of silentTaskTurnStopOrders)
+      it(`after a turn Claude Code opened for a finished background task ends without a word, and ${order}, the next turn the owner types ends once, at its own Stop, with all its words`, async () => {
+        const tracker = await remoteTurnTab(sid)
+        await silentTaskTurn(tracker)
+        await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+        await aTurnThatGoesOnPastTheWaitForLastWords(
+          tracker,
+          'fix it',
+          'Looking.',
+          'Done.',
+          'toolu_fix'
+        )
+
+        await expect
+          .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+          .toBeGreaterThan(0)
+        await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+        expect(endedTurns()).toEqual([
+          { said: ['fix it'], reply: 'Looking.\n\nDone.', endedAfterTheNextBegan: false }
+        ])
+      })
+
+    const THE_ROW_READS_WORKING_ONCE_THE_LINES_LAND_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 2
+
+    // CC§2
+    it('after a turn Claude Code opened for a finished background task ends without a word, the next turn’s lines read as working again even when that turn’s prompt hook never came', async () => {
+      const tracker = await remoteTurnTab('52410000-0032-4000-8222-222222222222')
+      await taskTurnUpToItsStop(tracker, 'tabRT', file, 'toolu_silent')
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+      append(human('fix it', 0), said(text('Looking.'), 0))
+      await waitFor(
+        tracker,
+        (x) => x.tabId === 'tabRT' && x.status === 'working',
+        THE_ROW_READS_WORKING_ONCE_THE_LINES_LAND_WITHIN_MS
+      )
+    })
+
+    it('a Stop handled right next to a swap to a new transcript, as when the Stop and /clear land in the same mirror pull, ends nothing in the new transcript: its first turn ends once, at its own Stop, with all its words', async () => {
+      const tracker = await remoteTurnTab('31520000-0021-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('old task', 0), said(text('Old reply.'), 0))
+      await expect
+        .poll(() =>
+          tracker
+            .turnsOf('31520000-0021-4000-8222-222222222222', 5)
+            ?.some((t) => t.said[0]?.text === 'old task')
+        )
+        .toBe(true)
+
+      const newSid = '31520000-0022-4000-8222-222222222222'
+      const newFile = path.join(path.dirname(file), newSid + '.jsonl')
+      fs.writeFileSync(newFile, '')
+      tracker.receive('tabRT', { type: 'stop' })
+      tracker.bindSession('tabRT', newFile, newSid, RCWD, '', 'clear')
+      file = newFile
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      const endedBeforeTheNewTurn = ended.length
+
+      await aTurnThatGoesOnPastTheWaitForLastWords(
+        tracker,
+        'new one',
+        'First.',
+        'Second.',
+        'toolu_new'
+      )
+      await expect
+        .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBeGreaterThan(endedBeforeTheNewTurn)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(endedTurns().slice(endedBeforeTheNewTurn)).toEqual([
+        { said: ['new one'], reply: 'First.\n\nSecond.', endedAfterTheNextBegan: false }
+      ])
+    })
+
+    // CC§2 CC§8
+    it('after two finished background tasks back to back, the first answered without a word and the second with words, the second ends with its words and the next turn the owner types ends once, at its own Stop, with all its words', async () => {
+      const tracker = await remoteTurnTab('52410000-0033-4000-8222-222222222222')
+      await taskTurnUpToItsStop(tracker, 'tabRT', file, 'toolu_silent')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult('toolu_spoken'), said(text('Done'), 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status !== 'working')
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+      await aTurnThatGoesOnPastTheWaitForLastWords(
+        tracker,
+        'fix it',
+        'Looking.',
+        'Fixed.',
+        'toolu_fix'
+      )
+
+      await expect
+        .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBeGreaterThan(1)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(endedTurns().map(({ said, reply }) => ({ said, reply }))).toEqual([
+        { said: [], reply: 'Done' },
+        { said: ['fix it'], reply: 'Looking.\n\nFixed.' }
+      ])
+      expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
+    })
+
+    const A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 3
+
+    // CC§2 CC§8
+    it('a turn Claude Code opens for a finished background task that fails after a tool call and before any word ends at once, failed with its error, without waiting for the next turn, and only once', async () => {
+      const tracker = await remoteTurnTab('52410000-0034-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult('toolu_failing'))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop', failed: 'API Error: 500 overloaded' })
+
+      await expect
+        .poll(() => ended.length, { timeout: A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS })
+        .toBeGreaterThan(0)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(
+        ended.map((e) => ({
+          said: e.turn.said.map((l) => l.text),
+          cutShort: e.turn.cutShort,
+          error: e.turn.error
+        }))
+      ).toEqual([{ said: [], cutShort: 'failed', error: 'API Error: 500 overloaded' }])
+    })
+
+    const THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS = 300
+
+    it('a Stop that comes as the mirrored transcript of the same session is rewritten shorter, so it is read again from the start, still ends its turn, whose prompt and reply the rewritten file holds, with its reply', async () => {
+      const tracker = await remoteTurnTab('66660000-0001-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('pick a colour', 0), said(text('Picked: Green'), 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      await new Promise((r) => setTimeout(r, THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS))
+
+      const bytesRead = fs.statSync(file).size
+      const now = new Date().toISOString()
+      const rewritten =
+        [human('pick a colour', 0), said(text('Picked: Green'), 0)]
+          .map((l) => JSON.stringify({ ...(l as object), timestamp: now }))
+          .join('\n') + '\n'
+      expect(Buffer.byteLength(rewritten)).toBeLessThan(bytesRead)
+      fs.writeFileSync(file, rewritten)
+      tracker.receive('tabRT', { type: 'stop' })
+
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(replies()).toEqual(['Picked: Green'])
+    })
 
     function bindAsItsPromptedTurnReachesTheMirror(sid: string): SessionTracker {
       ended.length = 0
