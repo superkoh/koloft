@@ -149,7 +149,7 @@ async function toldOnceAndNotAgain(
 ): Promise<void> {
   const notedCount = (): number => timesNoted(env, sessionId, TOLD_TO_ASK.told)
   await expect.poll(notedCount, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(1)
-  expect(told()).toBeGreaterThan(0)
+  await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(0)
   await expect
     .poll(() => notedOf(env, sessionId)(TOLD_TO_ASK.leftAlone), {
       timeout: A_NUDGE_ARRIVES_WITHIN_MS
