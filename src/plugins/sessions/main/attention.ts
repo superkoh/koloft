@@ -32,6 +32,8 @@ export class AttentionTracker {
   private askKeptThroughWorking = new Set<string>()
   private readonly marksOfLastRun = new Set<AttentionEvent>()
   private readonly sessionItAttachedTo = new Map<string, string>()
+  private readonly heldTillItsTurnText = new Map<string, AttentionSubject>()
+  private readonly turnTextCame = new Set<string>()
   asleep: (tabId: string) => boolean = () => false
   waitsOnAnother: (tabId: string) => boolean = () => false
   turnIsItsStarters: (tabId: string) => boolean = () => false
@@ -39,6 +41,7 @@ export class AttentionTracker {
   onlyAnsweredANudge: (tabId: string) => boolean = () => false
   outlivesKoloft: (tabId: string) => boolean = () => false
   turnTakenElsewhere: (tabId: string) => boolean = () => false
+  owesItsReply: (tabId: string) => boolean = () => false
 
   constructor(
     private readonly onChange: (pending: AttentionEvent[], event: AttentionEvent | null) => void,
@@ -152,6 +155,10 @@ export class AttentionTracker {
     subject: AttentionSubject = {},
     failedError?: string
   ): void {
+    if (next === 'working') {
+      this.heldTillItsTurnText.delete(tabId)
+      this.turnTextCame.delete(tabId)
+    }
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
@@ -165,10 +172,26 @@ export class AttentionTracker {
       this.onTurnFailed(tabId, failedError || undefined, subject)
       return
     }
-    const notTheOwnersToLookAt =
-      this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
-    if (notTheOwnersToLookAt) return this.clear(tabId)
+    if (this.notTheOwnersToLookAt(tabId)) return this.clear(tabId)
+    if (this.owesItsReply(tabId) && !this.turnTextCame.has(tabId)) {
+      this.heldTillItsTurnText.set(tabId, subject)
+      return this.clear(tabId)
+    }
     this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
+  }
+
+  turnTextArrived(tabId: string): void {
+    const subject = this.heldTillItsTurnText.get(tabId)
+    if (!subject) return void this.turnTextCame.add(tabId)
+    this.heldTillItsTurnText.delete(tabId)
+    if (this.pending.get(tabId)?.kind === 'approval' || this.notTheOwnersToLookAt(tabId)) return
+    this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
+  }
+
+  private notTheOwnersToLookAt(tabId: string): boolean {
+    return (
+      this.turnTakenElsewhere(tabId) || this.waitsOnAnother(tabId) || this.turnIsItsStarters(tabId)
+    )
   }
 
   onTurnFailed(tabId: string, error: string | undefined, subject: AttentionSubject = {}): void {

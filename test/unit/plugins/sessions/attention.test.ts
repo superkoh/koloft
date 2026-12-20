@@ -764,6 +764,114 @@ describe('attention — the question a nudge had a session ask outlives its proc
   })
 })
 
+describe('attention — a turn that ends while its tab owes a reply to another session is judged once its text is in', () => {
+  function owingTracker(): {
+    t: AttentionTracker
+    changes: { pending: AttentionEvent[]; event: AttentionEvent | null }[]
+    owes: Set<string>
+    paid: Set<string>
+  } {
+    const { t, changes } = makeTracker()
+    const owes = new Set<string>()
+    const paid = new Set<string>()
+    t.owesItsReply = (tabId) => owes.has(tabId)
+    t.turnTakenElsewhere = (tabId) => paid.has(tabId)
+    return { t, changes, owes, paid }
+  }
+  const announced = (changes: { event: AttentionEvent | null }[]): AttentionEvent[] =>
+    changes.flatMap((c) => (c.event ? [c.event] : []))
+
+  it("the owner's own turn, whose text did not hand over the owed reply, rings and is notified, whether its text came before or after it stopped working", () => {
+    const after = owingTracker()
+    after.owes.add('tab-A')
+    after.t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' })
+    after.t.turnTextArrived('tab-A')
+    expect(after.t.list()).toEqual([
+      expect.objectContaining({ tabId: 'tab-A', kind: 'turn-done', sessionId: 'sid-A' })
+    ])
+    expect(announced(after.changes)).toEqual([
+      expect.objectContaining({ tabId: 'tab-A', kind: 'turn-done' })
+    ])
+
+    const before = owingTracker()
+    before.owes.add('tab-B')
+    before.t.turnTextArrived('tab-B')
+    before.t.onStatusChange('tab-B', 'working', 'waiting', { sessionId: 'sid-B' })
+    expect(before.t.list()).toEqual([
+      expect.objectContaining({ tabId: 'tab-B', kind: 'turn-done', sessionId: 'sid-B' })
+    ])
+    expect(announced(before.changes)).toEqual([
+      expect.objectContaining({ tabId: 'tab-B', kind: 'turn-done' })
+    ])
+  })
+
+  it('a turn whose text handed the owed reply over leaves no ring and says nothing, whether its text came before or after it stopped working', () => {
+    const after = owingTracker()
+    after.owes.add('tab-A')
+    after.t.onStatusChange('tab-A', 'working', 'waiting')
+    after.owes.delete('tab-A')
+    after.paid.add('tab-A')
+    after.t.turnTextArrived('tab-A')
+    expect(after.t.list()).toEqual([])
+    expect(announced(after.changes)).toEqual([])
+
+    const before = owingTracker()
+    before.paid.add('tab-B')
+    before.t.turnTextArrived('tab-B')
+    before.t.onStatusChange('tab-B', 'working', 'waiting')
+    expect(before.t.list()).toEqual([])
+    expect(announced(before.changes)).toEqual([])
+  })
+
+  it('every other reason to hold the ring back still holds it once the text is in', () => {
+    const holds: [string, (t: AttentionTracker) => void][] = [
+      ['the turn taken on Discord', (t) => (t.turnTakenElsewhere = () => true)],
+      ['waiting on another session', (t) => (t.waitsOnAnother = () => true)],
+      ['the turn being its starter’s', (t) => (t.turnIsItsStarters = () => true)]
+    ]
+    for (const [why, hold] of holds) {
+      const { t, changes, owes } = owingTracker()
+      owes.add('tab-A')
+      t.onStatusChange('tab-A', 'working', 'waiting')
+      hold(t)
+      t.turnTextArrived('tab-A')
+      expect(t.list(), why).toEqual([])
+      expect(announced(changes), why).toEqual([])
+    }
+  })
+
+  it('what is heard of one turn never speaks for another: the next turn starting drops the held one, and text that came before it does not count for it', () => {
+    const { t, changes, owes } = owingTracker()
+    owes.add('tab-A')
+    t.onStatusChange('tab-A', 'working', 'waiting')
+    t.onStatusChange('tab-A', 'waiting', 'working')
+    t.turnTextArrived('tab-A')
+    expect(t.list()).toEqual([])
+    expect(announced(changes)).toEqual([])
+
+    const other = owingTracker()
+    other.owes.add('tab-B')
+    other.t.turnTextArrived('tab-B')
+    other.t.onStatusChange('tab-B', 'working', 'waiting')
+    other.t.onStatusChange('tab-B', 'waiting', 'working')
+    const said = announced(other.changes).length
+    other.t.onStatusChange('tab-B', 'working', 'waiting')
+    expect(other.t.list()).toEqual([])
+    expect(announced(other.changes)).toHaveLength(said)
+  })
+
+  it('a question the session asks before its text is in stays the mark when the text comes', () => {
+    const { t, changes, owes } = owingTracker()
+    owes.add('tab-A')
+    t.onStatusChange('tab-A', 'working', 'waiting')
+    t.asking('tab-A', true, { asked: 'Which fix?' })
+    const said = announced(changes).length
+    t.turnTextArrived('tab-A')
+    expect(t.list()).toEqual([expect.objectContaining({ kind: 'approval', asked: 'Which fix?' })])
+    expect(announced(changes)).toHaveLength(said)
+  })
+})
+
 describe('attention — a turn that stopped on an error is its own kind', () => {
   it('raises turn-failed with its error, ignores nudge/starter suppression, keeps its error across seen/bound/restart, and clears on working', () => {
     const { t, changes } = makeTracker()
