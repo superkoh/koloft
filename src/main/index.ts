@@ -3033,6 +3033,8 @@ app.whenReady().then(() => {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
       newInTheMirrorSince: (host) => remoteSync?.newInTheMirrorSince(host) ?? 0,
+      sizeInTheMirrorBeforeThisRun: (file) => remoteSync?.sizeInTheMirrorBeforeThisRun(file) ?? 0,
+      mirrorPulledThisRun: (host) => remoteSync?.mirrorPulledThisRun(host) ?? false,
       pokeNow: (host) => {
         remoteSync?.pokeNow(host)
       },

@@ -590,6 +590,13 @@ export class TranscriptFollower {
     return this.snapshotLastReplies.get(turn) ?? ''
   }
 
+  tellTheLastTurnReadAsHistoryAgain(): void {
+    this.reading = this.reading.then(() => {
+      const [last] = this.turns
+      if (last) this.toldReply.delete(last)
+    })
+  }
+
   private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
     const unreadable = { turns: [], tokens: { ...this.tokens } }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size

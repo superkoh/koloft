@@ -1,3 +1,5 @@
+import fs from 'fs'
+import path from 'path'
 import { mapAtMost } from '@core/mapAtMost'
 import { within } from '@core/within'
 import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
@@ -119,6 +121,9 @@ export class RemoteSync {
   private hosts = new Map<string, HostState>()
   private watches = new Map<string, Map<string, Watch>>()
   private stampsOfUnwatched = new Map<string, Map<string, string>>()
+  private mirroredSizesBeforeThisRun = new Map<string, number>()
+  private mirrorsSizedBeforeThisRun = new Set<string>()
+  private mirrorsPulledThisRun = new Set<string>()
   private stopped = true
 
   constructor(private deps: RemoteSyncDeps) {}
@@ -222,6 +227,31 @@ export class RemoteSync {
 
   newInTheMirrorSince(host: string): number {
     return this.hosts.get(host)?.hookLinesPulledNowAreNewSince ?? 0
+  }
+
+  sizeInTheMirrorBeforeThisRun(file: string): number {
+    return this.mirroredSizesBeforeThisRun.get(file) ?? 0
+  }
+
+  mirrorPulledThisRun(host: string): boolean {
+    return this.mirrorsPulledThisRun.has(host)
+  }
+
+  private noteTheMirrorAsThisRunFoundIt(host: string, mirror: string): void {
+    if (this.mirrorsSizedBeforeThisRun.has(host)) return
+    this.mirrorsSizedBeforeThisRun.add(host)
+    let names: string[]
+    try {
+      names = fs.readdirSync(mirror)
+    } catch {
+      return
+    }
+    for (const name of names) {
+      const file = path.join(mirror, name)
+      try {
+        this.mirroredSizesBeforeThisRun.set(file, fs.statSync(file).size)
+      } catch {}
+    }
   }
 
   nextPullDone(host: string): Promise<void> {
@@ -380,6 +410,7 @@ export class RemoteSync {
       letGo(st.waitingForGit.splice(0))
       return this.roundOver(st)
     }
+    this.noteTheMirrorAsThisRunFoundIt(host, target.mirrorHookDir)
     st.running = true
     const waiting = st.waitingForNextPull.splice(0)
     const gitWanted = st.waitingForGit.splice(0)
@@ -498,6 +529,7 @@ export class RemoteSync {
         st.problem = failed && problemOf(failed)
         if (!hooks || hooks.code === 0) {
           st.lookedAt = askedAt
+          this.mirrorsPulledThisRun.add(host)
           this.deps.onHooksPulled?.(host)
         }
       }

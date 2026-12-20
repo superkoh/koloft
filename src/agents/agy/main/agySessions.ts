@@ -225,6 +225,8 @@ export interface AgyRemoteDeps {
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
   newInTheMirrorSince(host: string): number
+  sizeInTheMirrorBeforeThisRun(file: string): number
+  mirrorPulledThisRun(host: string): boolean
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined
 }
@@ -299,6 +301,7 @@ interface AgyRun extends StoredRun {
   statesBeforeBind?: ProgramStatus[]
   firstLine?: string
   log: LineTail
+  logFromBeforeThisRunNotTakenUp?: boolean
   title?: AgyTitleState
   givenTitle?: string
   titleChase?: {
@@ -618,19 +621,33 @@ const LOG_TAIL_READ_ON_ATTACH_BYTES = 256 * 1024
 const REPLAY_LOG_MAX_BYTES = 16 * 1024 * 1024
 const SHORT_ROLE_MAX_CHARS = 80
 
-function logTail(file: string): { size: number; text: string } {
+const READS_NOTHING_UNTIL_TAKEN_UP = Number.POSITIVE_INFINITY
+
+interface LogFromBeforeThisRun {
+  size: number
+  beforeThisRun: string
+  sinceThen: string
+}
+
+function logTail(file: string, sizeBeforeThisRun: number): LogFromBeforeThisRun {
   try {
     const fd = fs.openSync(file, 'r')
     try {
       const size = fs.fstatSync(fd).size
       const buf = Buffer.alloc(Math.min(size, LOG_TAIL_READ_ON_ATTACH_BYTES))
-      fs.readSync(fd, buf, 0, buf.length, size - buf.length)
-      return { size, text: buf.toString('utf8') }
+      const from = size - buf.length
+      fs.readSync(fd, buf, 0, buf.length, from)
+      const cut = Math.min(Math.max(sizeBeforeThisRun - from, 0), buf.length)
+      return {
+        size,
+        beforeThisRun: buf.subarray(0, cut).toString('utf8'),
+        sinceThen: buf.subarray(cut).toString('utf8')
+      }
     } finally {
       fs.closeSync(fd)
     }
   } catch {
-    return { size: 0, text: '' }
+    return { size: 0, beforeThisRun: '', sinceThen: '' }
   }
 }
 
@@ -797,6 +814,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   readonly id = 'agy'
   readonly historyStore = AGY_HISTORY_STORE
   private parsers = new Map<string, ProgramStatusParser>()
+  private logsTakenUpThisRun = new Set<string>()
   private ticking?: ReturnType<typeof setInterval>
   private unreadable = new Set<string>()
   // AGY§3
@@ -1326,7 +1344,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const attachTo = plan.attach ? resumeId : undefined
     const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabId)
     const logFile = path.join(mirror, logName)
-    const alreadyThere = attachTo ? logTail(logFile) : { size: 0, text: '' }
     const run: AgyRun = {
       tabId: handle.id,
       cwd,
@@ -1345,7 +1362,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tmuxName: plan.tmuxName,
         costFile: agyCostName(tabThatWroteAgyLog(logName))
       },
-      log: new LineTail(logFile, (line) => this.onLogLine(run, line), alreadyThere.size),
+      log: new LineTail(
+        logFile,
+        (line) => this.onLogLine(run, line),
+        attachTo ? READS_NOTHING_UNTIL_TAKEN_UP : 0
+      ),
+      logFromBeforeThisRunNotTakenUp: !!attachTo,
       touched: new Map(),
       liveWrites: 0,
       releaseTools: () => undefined
@@ -1354,7 +1376,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       setImmediate(() => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop || run.stopping) return
         this.bindTo(run, attachTo)
-        this.showLastState(run, alreadyThere.text)
+        if (remote.mirrorPulledThisRun(where.host)) this.takeUpTheLogFromBeforeThisRun(run)
       })
     void remote.nextPull(where.host)
     return run
@@ -1812,8 +1834,23 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§29
   mirrorPulled(host: string): void {
-    for (const run of this.runs.values())
-      if (run.remote?.host === host && !run.explicitStop) run.log.read()
+    for (const run of this.runs.values()) {
+      if (run.remote?.host !== host || run.explicitStop) continue
+      if (run.logFromBeforeThisRunNotTakenUp && run.info) this.takeUpTheLogFromBeforeThisRun(run)
+      run.log.read()
+    }
+  }
+
+  private takeUpTheLogFromBeforeThisRun(run: AgyRun): void {
+    run.logFromBeforeThisRunNotTakenUp = false
+    const file = run.log.file
+    const beforeThisRun = this.logsTakenUpThisRun.has(file)
+      ? 0
+      : this.deps.remote.sizeInTheMirrorBeforeThisRun(file)
+    this.logsTakenUpThisRun.add(file)
+    const log = logTail(file, beforeThisRun)
+    run.log = new LineTail(file, (line) => this.onLogLine(run, line), log.size)
+    this.showLastState(run, log)
   }
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
@@ -1890,25 +1927,39 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§11 AGY§12
-  private showLastState(run: AgyRun, earlierLog: string): void {
+  private showLastState(run: AgyRun, log: LogFromBeforeThisRun): void {
     let last: ProgramStatus | undefined
     let reviewing = false
-    for (const read of earlierLog.split('\n').map((line) => agyLogLine(line))) {
-      if (!read) continue
-      if ('hook' in read) {
-        this.learnBrain(run, read.hook.input.artifactDirectoryPath)
-        if (read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+    let openAtTheQuit = false
+    let endOfTheTurnOpenAtTheQuit: ProgramStatus | undefined
+    const turnEnds = (status: ProgramStatus | undefined): boolean =>
+      status?.state === 'done' || status?.state === 'error'
+    const walk = (text: string): void => {
+      for (const read of text.split('\n').map((line) => agyLogLine(line))) {
+        if (!read) continue
+        if ('hook' in read) {
+          this.learnBrain(run, read.hook.input.artifactDirectoryPath)
+          if (read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+        }
+        if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
+          reviewing = read.title.agentState === 'reviewing'
+        const status = remoteStatus(run, read)
+        if (openAtTheQuit && !endOfTheTurnOpenAtTheQuit && turnEnds(status))
+          endOfTheTurnOpenAtTheQuit = status
+        last = status ?? last
+        if (last) run.shown = last.state
       }
-      if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
-        reviewing = read.title.agentState === 'reviewing'
-      last = remoteStatus(run, read) ?? last
-      if (last) run.shown = last.state
     }
-    if (last)
-      this.emitState(
-        run,
-        last.state === 'done' || last.state === 'error' ? { state: 'idle' } : last
-      )
+    const aTurnIsOpen = (): boolean => !!last && !turnEnds(last) && last.state !== 'idle'
+    walk(log.beforeThisRun)
+    openAtTheQuit = aTurnIsOpen()
+    walk(log.sinceThen)
+    if (endOfTheTurnOpenAtTheQuit) {
+      run.transcript?.tellTheLastTurnReadAsHistoryAgain()
+      this.emitState(run, { state: 'working' })
+      this.emitState(run, endOfTheTurnOpenAtTheQuit)
+      if (aTurnIsOpen()) this.emitState(run, last!)
+    } else if (last) this.emitState(run, turnEnds(last) ? { state: 'idle' } : last)
     // AGY§19
     if (reviewing) void this.readPlan(run)
     this.replayTasks(run)

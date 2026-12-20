@@ -181,7 +181,15 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow' | 'newInTheMirrorSince'>
+  machines: Pick<
+    KoloftMachines,
+    | 'connected'
+    | 'alive'
+    | 'pokeNow'
+    | 'newInTheMirrorSince'
+    | 'sizeInTheMirrorBeforeThisRun'
+    | 'mirrorPulledThisRun'
+  >
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -237,6 +245,20 @@ function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
     }
   })
   return { openTurnFrom, lastStop }
+}
+
+function theTurnOpenAtTheQuitThatEnded(
+  linesOfItsSession: StatusLine[],
+  fromBeforeThisRun: ReadonlySet<StatusLine>
+): [StatusLine, StatusLine] | undefined {
+  const { openTurnFrom } = whereItsTurnsStand(
+    linesOfItsSession.filter((line) => fromBeforeThisRun.has(line))
+  )
+  if (openTurnFrom < 0) return undefined
+  const end = linesOfItsSession.find(
+    (line, i) => i > openTurnFrom && (line.event === 'stop' || line.event === 'stop-failed')
+  )
+  return end && [linesOfItsSession[openTurnFrom], end]
 }
 
 function startTakenFromTheStatusLog(note: unknown): boolean {
@@ -307,10 +329,14 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
-  private statusLogsHeld = new Map<string, { upTo: number; reports: StatusLine[] }>()
+  private statusLogsHeld = new Map<
+    string,
+    { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
+  >()
   private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
   private statusLogCaughtUpFor = new Map<string, string>()
   private statusLogSizeWhenItsTabAttached = new Map<string, number>()
+  private mirrorsAwaitingTheirFirstPull = new Set<string>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -536,6 +562,9 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   mirrorPulled(host: string): void {
+    const mirror = mirrorHookDir(this.d.userData(), host)
+    if (this.mirrorsAwaitingTheirFirstPull.delete(mirror))
+      this.noteWhereTheStatusLogsStandAsATabAttaches(mirror)
     this.drainMirroredStatusLogs.get(host)?.()
   }
 
@@ -1021,7 +1050,12 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private async drainStatusLog(full: string): Promise<void> {
-    if (this.statusLogDraining.get(full) || this.beforeItsShimRegistration(full)) return
+    if (
+      this.statusLogDraining.get(full) ||
+      this.beforeItsShimRegistration(full) ||
+      this.mirrorsAwaitingTheirFirstPull.has(path.dirname(full))
+    )
+      return
     this.statusLogDraining.set(full, true)
     try {
       let again = true
@@ -1044,12 +1078,23 @@ export class ClaudeBackend implements SessionBackend {
           cur.tail = []
           if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
             const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
-            this.statusLogsHeld.set(full, { upTo: Math.min(size, whenItsTabAttached), reports: [] })
+            this.statusLogsHeld.set(full, {
+              upTo: Math.min(size, whenItsTabAttached),
+              beforeThisRun: this.sizeBeforeThisRunNotCaughtUpYet(full),
+              reports: [],
+              readBeforeThisRun: 0
+            })
           }
         }
         if (size <= cur.offset) return
         const held = this.statusLogsHeld.get(full)
-        const lines = await readAppendedLines(full, held ? held.upTo : size, cur)
+        const readsFromBeforeThisRun = !!held && cur.offset < held.beforeThisRun
+        const readTo = !held
+          ? size
+          : readsFromBeforeThisRun
+            ? Math.min(held.beforeThisRun, held.upTo)
+            : held.upTo
+        const lines = await readAppendedLines(full, readTo, cur)
         if (!lines) return
         const reports = lines.flatMap((line): StatusLine[] => {
           try {
@@ -1063,10 +1108,15 @@ export class ClaudeBackend implements SessionBackend {
         if (!held) this.handleStatusLines(reports)
         else {
           held.reports.push(...reports)
+          if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
           if (cur.offset >= held.upTo) {
             this.statusLogsHeld.delete(full)
             this.statusLogSizeWhenItsTabAttached.delete(full)
-            this.handleStatusLinesHeldUntilRead(full, held.reports)
+            this.handleStatusLinesHeldUntilRead(
+              full,
+              held.reports,
+              new Set(held.reports.slice(0, held.readBeforeThisRun))
+            )
           }
         }
         again = true
@@ -1109,7 +1159,16 @@ export class ClaudeBackend implements SessionBackend {
     }
   }
 
-  private handleStatusLinesHeldUntilRead(full: string, reports: StatusLine[]): void {
+  private sizeBeforeThisRunNotCaughtUpYet(full: string): number {
+    if (path.dirname(full) === this.hookRegDir || this.statusLogCaughtUpFor.has(full)) return 0
+    return this.d.machines.sizeInTheMirrorBeforeThisRun(full)
+  }
+
+  private handleStatusLinesHeldUntilRead(
+    full: string,
+    reports: StatusLine[],
+    fromBeforeThisRun: ReadonlySet<StatusLine>
+  ): void {
     const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
     const others: StatusLine[] = []
     for (const report of reports) {
@@ -1125,16 +1184,25 @@ export class ClaudeBackend implements SessionBackend {
     this.handleStatusLines(others)
     for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun) {
       this.statusLogCaughtUpFor.set(full, tabId)
-      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines)
+      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines, fromBeforeThisRun)
     }
   }
 
-  private catchUpWithWhatItDidBeforeThisRun(tabId: string, lines: StatusLine[]): void {
+  private catchUpWithWhatItDidBeforeThisRun(
+    tabId: string,
+    lines: StatusLine[],
+    fromBeforeThisRun: ReadonlySet<StatusLine>
+  ): void {
     const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
     for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
     const sessionId = this.sessionIdOf(tabId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
     const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
+    if (endedWhileKoloftWasClosed) {
+      this.d.tracker.theNextStopEndsTheTurnReadAsHistory(tabId)
+      for (const line of endedWhileKoloftWasClosed) this.handleStatusLine(line, 'itsEvent')
+    }
     if (openTurnFrom >= 0) {
       for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
       return
@@ -1670,7 +1738,9 @@ export class ClaudeBackend implements SessionBackend {
       tracker.track(handle.id, machine.cwd, machine.tracking)
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
-        this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
+        if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
+          this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
+        else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
