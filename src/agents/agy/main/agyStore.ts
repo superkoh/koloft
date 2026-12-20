@@ -595,6 +595,7 @@ export class TranscriptFollower {
   tellATurnReadAsHistoryAgain(turnsAfterIt: number): void {
     this.reading = this.reading.then(() => {
       this.toTellAgain = this.readAsHistory.at(-1 - turnsAfterIt)
+      this.readAsHistory = []
       if (this.toTellAgain) this.toldReply.delete(this.toTellAgain)
     })
   }
@@ -634,9 +635,9 @@ export class TranscriptFollower {
     for (const turn of history) this.toldReply.set(turn, turn.reply)
     if (asHistory) this.readAsHistory = history
     this.historyUnread = false
-    const toTellAgain = this.toTellAgain ? [this.toTellAgain] : []
+    const due = onlyEnded ? ended : last ? [...ended, last] : ended
+    if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
     this.toTellAgain = undefined
-    const due = [...new Set([...toTellAgain, ...ended, ...(!onlyEnded && last ? [last] : [])])]
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
     for (const turn of turns) this.toldReply.set(turn, turn.reply)
     const snapshots = turns.map((turn) => {

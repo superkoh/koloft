@@ -1,6 +1,5 @@
-import fs from 'fs'
-import path from 'path'
 import { mapAtMost } from '@core/mapAtMost'
+import { sizesOfTheFilesIn } from './mirrorSizes'
 import { within } from '@core/within'
 import type { FolderSplitByWorkspace } from '@core/agent/mirrorFolders'
 import { problemOf, refusedByAFullMaster, type RunResult } from './ssh'
@@ -240,18 +239,8 @@ export class RemoteSync {
   private noteTheMirrorAsThisRunFoundIt(host: string, mirror: string): void {
     if (this.mirrorsSizedBeforeThisRun.has(host)) return
     this.mirrorsSizedBeforeThisRun.add(host)
-    let names: string[]
-    try {
-      names = fs.readdirSync(mirror)
-    } catch {
-      return
-    }
-    for (const name of names) {
-      const file = path.join(mirror, name)
-      try {
-        this.mirroredSizesBeforeThisRun.set(file, fs.statSync(file).size)
-      } catch {}
-    }
+    for (const [file, size] of sizesOfTheFilesIn(mirror))
+      this.mirroredSizesBeforeThisRun.set(file, size)
   }
 
   nextPullDone(host: string): Promise<void> {

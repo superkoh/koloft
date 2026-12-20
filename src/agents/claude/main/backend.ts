@@ -71,6 +71,7 @@ import type { Machine } from '../../../main/host/machine'
 import type { KoloftMachines } from '../../../main/agentServices'
 import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
+import { sizesOfTheFilesIn } from '../../../main/remote/mirrorSizes'
 import { errorText } from '@core/errorText'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
@@ -230,6 +231,9 @@ const A_STARTING_SESSION = 'a starting Claude Code session'
 type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
 
+const endsATurn = (line: StatusLine): boolean =>
+  line.event === 'stop' || line.event === 'stop-failed'
+
 // CC§2
 function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   openTurnFrom: number
@@ -239,7 +243,7 @@ function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
     if (line.event === 'prompt') openTurnFrom = i
-    else if (line.event === 'stop' || line.event === 'stop-failed') {
+    else if (endsATurn(line)) {
       openTurnFrom = -1
       lastStop = line
     }
@@ -256,9 +260,7 @@ function theTurnOpenAtTheQuitThatEnded(
   )
   if (openTurnFrom < 0) return undefined
   const endAt = linesOfItsSession.findIndex(
-    (line, i) =>
-      i > openTurnFrom &&
-      (line.event === 'prompt' || line.event === 'stop' || line.event === 'stop-failed')
+    (line, i) => i > openTurnFrom && (line.event === 'prompt' || endsATurn(line))
   )
   const end = linesOfItsSession[endAt]
   if (!end || end.event === 'prompt') return undefined
@@ -1151,19 +1153,9 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private noteWhereTheStatusLogsStandAsATabAttaches(mirror: string): void {
-    let names: string[]
-    try {
-      names = fs.readdirSync(mirror).filter((name) => name.endsWith(STATUS_LOG_SUFFIX))
-    } catch {
-      return
-    }
-    for (const name of names) {
-      const full = path.join(mirror, name)
-      if (this.statusLogsHeld.has(full)) continue
-      try {
-        this.statusLogSizeWhenItsTabAttached.set(full, fs.statSync(full).size)
-      } catch {}
-    }
+    const sizes = sizesOfTheFilesIn(mirror, (name) => name.endsWith(STATUS_LOG_SUFFIX))
+    for (const [full, size] of sizes)
+      if (!this.statusLogsHeld.has(full)) this.statusLogSizeWhenItsTabAttached.set(full, size)
   }
 
   private sizeBeforeThisRunNotCaughtUpYet(full: string): number {

@@ -577,7 +577,7 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
-  nextStopEndsATurnReadAsHistory?: { turnsAfterIt: number }
+  turnsAfterTheTurnReadAsHistoryTheNextStopEnds?: number
   inode?: number
   swept?: boolean
   relocatedCwd?: string
@@ -889,16 +889,17 @@ export class SessionTracker extends EventEmitter<{
   ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
-    const endsATurnReadAsHistory = t.nextStopEndsATurnReadAsHistory
-    t.nextStopEndsATurnReadAsHistory = undefined
+    const turnsAfterIt = t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds
+    t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = undefined
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
     const readAsHistory =
-      endsATurnReadAsHistory && this.turnReadAsHistory(t, endsATurnReadAsHistory)
+      turnsAfterIt === undefined ? undefined : this.turnReadAsHistory(t, turnsAfterIt)
     if (readAsHistory) {
       t.historyTurnAwaitsItsStop = false
       this.markStopFailed(readAsHistory, failed)
-      return this.reportTheTurnReadAsHistory(t, readAsHistory)
+      t.turns.end(readAsHistory)
+      return this.emitTurnEnded(t, readAsHistory, false)
     }
     const turn = this.turnItsStopEnds(t, openWhenItsPromptCame)
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
@@ -924,25 +925,22 @@ export class SessionTracker extends EventEmitter<{
 
   theNextStopEndsATurnReadAsHistory(tabId: string, turnsAfterIt: number): void {
     const t = this.tracked.get(tabId)
-    if (t) t.nextStopEndsATurnReadAsHistory = { turnsAfterIt }
+    if (t) t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = turnsAfterIt
   }
 
-  private turnReadAsHistory(
-    t: Tracked,
-    { turnsAfterIt }: { turnsAfterIt: number }
-  ): TalkTurn | undefined {
+  private turnReadAsHistory(t: Tracked, turnsAfterIt: number): TalkTurn | undefined {
     const fromIt = t.turns.last(turnsAfterIt + 1)
     return fromIt.length === turnsAfterIt + 1 ? fromIt[0] : undefined
   }
 
-  private reportTheTurnReadAsHistory(t: Tracked, turn: TalkTurn): void {
-    t.turns.end(turn)
+  private emitTurnEnded(t: Tracked, turn: TalkTurn, endedAfterTheNextBegan: boolean): void {
     if (saidNothing(turn)) return
     const lastReply = t.turns.lastReply(turn)
     this.emit('turn-ended', {
       tabId: t.info.tabId,
       turn: { ...turn, said: [...turn.said] },
-      ...(lastReply !== turn.reply && { lastReply })
+      ...(lastReply !== turn.reply && { lastReply }),
+      ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
     })
   }
 
@@ -1006,15 +1004,8 @@ export class SessionTracker extends EventEmitter<{
     }
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && !t.promptSinceLastStop)
       t.lastTurnError = turn.error ?? t.lastTurnError ?? ''
-    if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn) && !saidNothing(turn)) {
-      const lastReply = t.turns.lastReply(turn)
-      this.emit('turn-ended', {
-        tabId: t.info.tabId,
-        turn: { ...turn, said: [...turn.said] },
-        ...(lastReply !== turn.reply && { lastReply }),
-        ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
-      })
-    }
+    if (this.tracked.get(t.info.tabId) === t && t.turns.end(turn))
+      this.emitTurnEnded(t, turn, endedAfterTheNextBegan)
   }
 
   private judgeReported(t: Tracked, holding = true): boolean {

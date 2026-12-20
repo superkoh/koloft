@@ -643,19 +643,11 @@ function logTail(file: string, sizeBeforeThisRun: number): LogFromBeforeThisRun 
         sizeBeforeThisRun > 0 &&
         sizeBeforeThisRun <= size &&
         size - sizeBeforeThisRun <= REPLAY_LOG_MAX_BYTES
-      if (!splitAtTheQuit)
-        return {
-          size,
-          beforeThisRun: '',
-          sinceThen: read(size - Math.min(size, LOG_TAIL_READ_ON_ATTACH_BYTES), size)
-        }
+      const at = splitAtTheQuit ? sizeBeforeThisRun : size
       return {
         size,
-        beforeThisRun: read(
-          Math.max(sizeBeforeThisRun - LOG_TAIL_READ_ON_ATTACH_BYTES, 0),
-          sizeBeforeThisRun
-        ),
-        sinceThen: read(sizeBeforeThisRun, size)
+        beforeThisRun: read(Math.max(at - LOG_TAIL_READ_ON_ATTACH_BYTES, 0), at),
+        sinceThen: read(at, size)
       }
     } finally {
       fs.closeSync(fd)
