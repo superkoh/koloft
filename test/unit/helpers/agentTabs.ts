@@ -257,6 +257,7 @@ export interface ClaudeSetup {
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
   messages?: ClaudeBackendDeps['messages']
   remoteTargets?: ClaudeBackendDeps['remoteTargets']
+  machines?: Partial<ClaudeBackendDeps['machines']>
 }
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
@@ -270,6 +271,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       list: () => [],
       infoOf: () => undefined,
       remoteOf: () => c.remoteTab,
+      theNextStopEndsATurnReadAsHistory: () => {},
       ...c.tracker
     },
     hosts: new Hosts(
@@ -298,7 +300,15 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     },
     store: () =>
       c.workspaceOfEverySession ? { workspaceOf: () => c.workspaceOfEverySession } : null,
-    machines: { connected: () => false, alive: () => new Set(), pokeNow: () => {} },
+    machines: {
+      connected: () => false,
+      alive: () => new Set(),
+      pokeNow: () => {},
+      newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: () => 0,
+      mirrorPulledThisRun: () => true,
+      ...c.machines
+    },
     resumeProbes: { recorded: () => false },
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,
@@ -401,6 +411,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       connected: () => true,
       nextPull: async () => undefined,
       newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: () => 0,
+      mirrorPulledThisRun: () => true,
       setupLine: () => undefined,
       hookSettings: () => undefined
     }
