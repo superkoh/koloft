@@ -3300,6 +3300,19 @@ probed: a real `consume` — every try spends one of the owner's resets, so Kolo
 it only on a walled account and only the fake codex has run it; whether
 `nothingToReset` leaves the credit unspent is inferred from its description.
 
+**`rateLimitReachedType` is not only a time window, and a window's `resetsAt` may be
+null.** 2026-12-18, `codex app-server generate-json-schema` of 0.177.3 and of 0.179.0
+(`npm pack @openai/codex@0.179.0-darwin-arm64`), `RateLimitSnapshot` in
+`codex_app_server_protocol.v2.schemas.json`, the same on both: `rateLimitReachedType` is
+null or one of `rate_limit_reached`, `workspace_owner_credits_depleted`,
+`workspace_member_credits_depleted`, `workspace_owner_usage_limit_reached`,
+`workspace_member_usage_limit_reached`; a `RateLimitWindow` requires only `usedPercent`,
+and its `resetsAt` and `windowDurationMins` are nullable. The snapshot also has
+`spendControlReached` (nullable boolean) and `individualLimit`. Read from the schema; no
+account was seen at any of these limits. So an account can be refused with no window at
+100% and no time it comes back; Koloft stores a null `resetsAt` as 0 and sets `reached`
+for any of the five values (issue #2758).
+
 **A `codex login` stopped part way leaves the home signed out.** Checked 2026-10-28 with
 Codex CLI 0.165.0 (Linux, `node:22-bookworm` Docker image, no account): `codex login` and
 `codex login --device-auth`, each in an empty `CODEX_HOME` under `script`, were sent SIGHUP
@@ -4754,15 +4767,28 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   app-server in the machine's); without that line `view_image` was sent (0.171.0, 1 run
   each; a real SSH machine not probed). Codex 0.161.0 starts with both flags on its TUI
   and asks and takes the answer the same way (same setup, 2026-11-20, 1 run).
-- **A mouse click on an option does not answer a question.** 2026-11-25, codex-cli
-  0.169.0, `codex --no-daemon` in a python pty with pyte at 100×40, a throwaway
-  `CODEX_HOME` with an API-key `auth.json` (made-up key), `openai_base_url` at a stand-in
-  Responses server that answered with a `request_user_input` call (one `isOther` question,
-  Red / Green), `features.default_mode_request_user_input=true`; 2 runs. With the box on
-  screen the TUI had turned on `?1000h ?1002h ?1003h ?1006h`; an SGR click (`ESC[<0;9;36M`
-  then `…m`) on the row `2. Green` left `› 1. Red` highlighted and "(1 unanswered)" shown,
-  and nothing went to the model; `2` then sent `{"answers":{"colour":{"answers":["Green"]}}}`.
-  The TUI launched as Koloft's tabs do (`--remote` to Koloft's app-server) was not run.
+- **A mouse click anywhere does nothing to a question: on an option, on "None of the
+  above" or outside the box.** 2026-11-25, codex-cli 0.169.0, `codex --no-daemon` in a
+  python pty with pyte at 100×40, a throwaway `CODEX_HOME` with an API-key `auth.json`
+  (made-up key), `openai_base_url` at a stand-in Responses server that answered with a
+  `request_user_input` call (one `isOther` question, Red / Green),
+  `features.default_mode_request_user_input=true`; 2 runs. With the box on screen the TUI
+  had turned on `?1000h ?1002h ?1003h ?1006h`; an SGR click (`ESC[<0;9;36M` then `…m`) on
+  the row `2. Green` left `› 1. Red` highlighted and "(1 unanswered)" shown, and nothing
+  went to the model; `2` then sent `{"answers":{"colour":{"answers":["Green"]}}}`.
+  2026-12-18, codex-cli 0.179.0 (npm `darwin-arm64`), the TUI in a python pty with pyte
+  at 120×40 with `--remote unix://…` to a WebSocket relay that set `isBlocking: true` on
+  the question as Koloft's relay does, in front of `codex app-server --listen unix://…`
+  with `features.default_mode_request_user_input=true` on both, a throwaway `HOME` and
+  `CODEX_HOME` whose `model_provider` was a stand-in Responses server (made-up
+  `env_key`), the same question; 2 runs per row. The TUI turned on the same four modes
+  and `?1049h`. An SGR press and release on `2. Green`, on `3. None of the above` (whose
+  notes open by Tab) and on row 1 above the box each left the box as it was: `› 1. Red`
+  highlighted, no notes line, no answer from the TUI and nothing to the model in 2.5 s.
+  `2` then sent `["Green"]` each time, so no notes line had opened. So a click does not
+  count as the person touching a question (`aMouseClickCanAnswerItsDialog: false`), and a
+  click that only focuses the tab leaves Koloft free to answer it. A remote Codex tab runs
+  this same TUI on the Mac (§16), so it is the same there; not run through Koloft itself.
 - **From 0.174.0 a question that arrives while keys are coming in waits off screen**
   (openai/codex#63192; 2026-12-04, Koloft's launch shape, the stand-in Responses server
   answering after 5 s with a `request_user_input` call, one run per case). Letters written

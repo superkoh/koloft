@@ -157,6 +157,17 @@ function whenSettled<T>(value: MaybeAsync<T>, then: (settled: T) => void): void 
   else then(value)
 }
 
+const UNKNOWN_TRUST_READS_AS = true
+
+function orIfFailed<T>(ask: () => MaybeAsync<T>, fallback: T): MaybeAsync<T> {
+  try {
+    const value = ask()
+    return value instanceof Promise ? value.catch(() => fallback) : value
+  } catch {
+    return fallback
+  }
+}
+
 export interface RunnerDeps {
   now(): number
   bootTime: number
@@ -897,7 +908,11 @@ export class CronRunner {
     const label = BACKEND_LABEL[backend]
     this.deadlineLinesToWrite.set(tabId, job.id)
     // CC§9 CODEX§14
-    whenSettled(this.d.trusted(job.workspacePath, backend), (trusted) => {
+    const trust = orIfFailed(
+      () => this.d.trusted(job.workspacePath, backend),
+      UNKNOWN_TRUST_READS_AS
+    )
+    whenSettled(trust, (trusted) => {
       this.deadlineLinesToWrite.delete(tabId)
       if (this.byId(job.id) !== job) return
       const note = trusted
