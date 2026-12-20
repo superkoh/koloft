@@ -634,14 +634,28 @@ function logTail(file: string, sizeBeforeThisRun: number): LogFromBeforeThisRun 
     const fd = fs.openSync(file, 'r')
     try {
       const size = fs.fstatSync(fd).size
-      const buf = Buffer.alloc(Math.min(size, LOG_TAIL_READ_ON_ATTACH_BYTES))
-      const from = size - buf.length
-      fs.readSync(fd, buf, 0, buf.length, from)
-      const cut = Math.min(Math.max(sizeBeforeThisRun - from, 0), buf.length)
+      const read = (from: number, to: number): string => {
+        const buf = Buffer.alloc(Math.max(to - from, 0))
+        fs.readSync(fd, buf, 0, buf.length, from)
+        return buf.toString('utf8')
+      }
+      const splitAtTheQuit =
+        sizeBeforeThisRun > 0 &&
+        sizeBeforeThisRun <= size &&
+        size - sizeBeforeThisRun <= REPLAY_LOG_MAX_BYTES
+      if (!splitAtTheQuit)
+        return {
+          size,
+          beforeThisRun: '',
+          sinceThen: read(size - Math.min(size, LOG_TAIL_READ_ON_ATTACH_BYTES), size)
+        }
       return {
         size,
-        beforeThisRun: buf.subarray(0, cut).toString('utf8'),
-        sinceThen: buf.subarray(cut).toString('utf8')
+        beforeThisRun: read(
+          Math.max(sizeBeforeThisRun - LOG_TAIL_READ_ON_ATTACH_BYTES, 0),
+          sizeBeforeThisRun
+        ),
+        sinceThen: read(sizeBeforeThisRun, size)
       }
     } finally {
       fs.closeSync(fd)
@@ -1930,10 +1944,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private showLastState(run: AgyRun, log: LogFromBeforeThisRun): void {
     let last: ProgramStatus | undefined
     let reviewing = false
-    let openAtTheQuit = false
+    let lookingForTheEndOfTheTurnOpenAtTheQuit = false
     let endOfTheTurnOpenAtTheQuit: ProgramStatus | undefined
+    let turnsAfterIt = 0
     const turnEnds = (status: ProgramStatus | undefined): boolean =>
       status?.state === 'done' || status?.state === 'error'
+    const aTurnIsOpen = (): boolean => !!last && !turnEnds(last) && last.state !== 'idle'
     const walk = (text: string): void => {
       for (const read of text.split('\n').map((line) => agyLogLine(line))) {
         if (!read) continue
@@ -1944,18 +1960,21 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
           reviewing = read.title.agentState === 'reviewing'
         const status = remoteStatus(run, read)
-        if (openAtTheQuit && !endOfTheTurnOpenAtTheQuit && turnEnds(status))
-          endOfTheTurnOpenAtTheQuit = status
+        if (status && lookingForTheEndOfTheTurnOpenAtTheQuit) {
+          if (turnEnds(status)) endOfTheTurnOpenAtTheQuit = status
+          if (turnEnds(status) || status.state === 'idle')
+            lookingForTheEndOfTheTurnOpenAtTheQuit = false
+        } else if (endOfTheTurnOpenAtTheQuit && status?.state === 'working' && !aTurnIsOpen())
+          turnsAfterIt++
         last = status ?? last
         if (last) run.shown = last.state
       }
     }
-    const aTurnIsOpen = (): boolean => !!last && !turnEnds(last) && last.state !== 'idle'
     walk(log.beforeThisRun)
-    openAtTheQuit = aTurnIsOpen()
+    lookingForTheEndOfTheTurnOpenAtTheQuit = aTurnIsOpen()
     walk(log.sinceThen)
     if (endOfTheTurnOpenAtTheQuit) {
-      run.transcript?.tellTheLastTurnReadAsHistoryAgain()
+      run.transcript?.tellATurnReadAsHistoryAgain(turnsAfterIt)
       this.emitState(run, { state: 'working' })
       this.emitState(run, endOfTheTurnOpenAtTheQuit)
       if (aTurnIsOpen()) this.emitState(run, last!)

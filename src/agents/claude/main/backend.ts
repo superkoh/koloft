@@ -250,15 +250,22 @@ function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
 function theTurnOpenAtTheQuitThatEnded(
   linesOfItsSession: StatusLine[],
   fromBeforeThisRun: ReadonlySet<StatusLine>
-): [StatusLine, StatusLine] | undefined {
+): { itsPromptAndStop: [StatusLine, StatusLine]; turnsAfterIt: number } | undefined {
   const { openTurnFrom } = whereItsTurnsStand(
     linesOfItsSession.filter((line) => fromBeforeThisRun.has(line))
   )
   if (openTurnFrom < 0) return undefined
-  const end = linesOfItsSession.find(
-    (line, i) => i > openTurnFrom && (line.event === 'stop' || line.event === 'stop-failed')
+  const endAt = linesOfItsSession.findIndex(
+    (line, i) =>
+      i > openTurnFrom &&
+      (line.event === 'prompt' || line.event === 'stop' || line.event === 'stop-failed')
   )
-  return end && [linesOfItsSession[openTurnFrom], end]
+  const end = linesOfItsSession[endAt]
+  if (!end || end.event === 'prompt') return undefined
+  return {
+    itsPromptAndStop: [linesOfItsSession[openTurnFrom], end],
+    turnsAfterIt: linesOfItsSession.slice(endAt).filter((line) => line.event === 'prompt').length
+  }
 }
 
 function startTakenFromTheStatusLog(note: unknown): boolean {
@@ -1200,8 +1207,12 @@ export class ClaudeBackend implements SessionBackend {
     const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
     if (endedWhileKoloftWasClosed) {
-      this.d.tracker.theNextStopEndsTheTurnReadAsHistory(tabId)
-      for (const line of endedWhileKoloftWasClosed) this.handleStatusLine(line, 'itsEvent')
+      this.d.tracker.theNextStopEndsATurnReadAsHistory(
+        tabId,
+        endedWhileKoloftWasClosed.turnsAfterIt
+      )
+      for (const line of endedWhileKoloftWasClosed.itsPromptAndStop)
+        this.handleStatusLine(line, 'itsEvent')
     }
     if (openTurnFrom >= 0) {
       for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')

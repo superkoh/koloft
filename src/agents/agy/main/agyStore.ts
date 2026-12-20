@@ -568,6 +568,8 @@ export class TranscriptFollower {
   private pendingTools: string[] = []
   private pendingToolIndex = 0
   private historyUnread: boolean
+  private readAsHistory: Turn[] = []
+  private toTellAgain?: Turn
   private reading: Promise<unknown>
 
   constructor(
@@ -590,10 +592,10 @@ export class TranscriptFollower {
     return this.snapshotLastReplies.get(turn) ?? ''
   }
 
-  tellTheLastTurnReadAsHistoryAgain(): void {
+  tellATurnReadAsHistoryAgain(turnsAfterIt: number): void {
     this.reading = this.reading.then(() => {
-      const [last] = this.turns
-      if (last) this.toldReply.delete(last)
+      this.toTellAgain = this.readAsHistory.at(-1 - turnsAfterIt)
+      if (this.toTellAgain) this.toldReply.delete(this.toTellAgain)
     })
   }
 
@@ -630,8 +632,11 @@ export class TranscriptFollower {
     const [last] = this.turns
     const history = [...(endedTurnsAreHistory ? ended : []), ...(asHistory ? this.turns : [])]
     for (const turn of history) this.toldReply.set(turn, turn.reply)
+    if (asHistory) this.readAsHistory = history
     this.historyUnread = false
-    const due = onlyEnded ? ended : last ? [...ended, last] : ended
+    const toTellAgain = this.toTellAgain ? [this.toTellAgain] : []
+    this.toTellAgain = undefined
+    const due = [...new Set([...toTellAgain, ...ended, ...(!onlyEnded && last ? [last] : [])])]
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
     for (const turn of turns) this.toldReply.set(turn, turn.reply)
     const snapshots = turns.map((turn) => {

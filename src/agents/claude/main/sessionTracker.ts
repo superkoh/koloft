@@ -577,7 +577,7 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
-  nextStopEndsTheTurnReadAsHistory?: boolean
+  nextStopEndsATurnReadAsHistory?: { turnsAfterIt: number }
   inode?: number
   swept?: boolean
   relocatedCwd?: string
@@ -889,15 +889,16 @@ export class SessionTracker extends EventEmitter<{
   ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
-    const endsTheTurnReadAsHistory = !!t.nextStopEndsTheTurnReadAsHistory
-    t.nextStopEndsTheTurnReadAsHistory = false
+    const endsATurnReadAsHistory = t.nextStopEndsATurnReadAsHistory
+    t.nextStopEndsATurnReadAsHistory = undefined
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
-    const lastReadAsHistory = endsTheTurnReadAsHistory ? t.turns.last(1)[0] : undefined
-    if (lastReadAsHistory) {
+    const readAsHistory =
+      endsATurnReadAsHistory && this.turnReadAsHistory(t, endsATurnReadAsHistory)
+    if (readAsHistory) {
       t.historyTurnAwaitsItsStop = false
-      this.markStopFailed(lastReadAsHistory, failed)
-      return this.reportTheTurnReadAsHistory(t, lastReadAsHistory)
+      this.markStopFailed(readAsHistory, failed)
+      return this.reportTheTurnReadAsHistory(t, readAsHistory)
     }
     const turn = this.turnItsStopEnds(t, openWhenItsPromptCame)
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
@@ -921,9 +922,17 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  theNextStopEndsTheTurnReadAsHistory(tabId: string): void {
+  theNextStopEndsATurnReadAsHistory(tabId: string, turnsAfterIt: number): void {
     const t = this.tracked.get(tabId)
-    if (t) t.nextStopEndsTheTurnReadAsHistory = true
+    if (t) t.nextStopEndsATurnReadAsHistory = { turnsAfterIt }
+  }
+
+  private turnReadAsHistory(
+    t: Tracked,
+    { turnsAfterIt }: { turnsAfterIt: number }
+  ): TalkTurn | undefined {
+    const fromIt = t.turns.last(turnsAfterIt + 1)
+    return fromIt.length === turnsAfterIt + 1 ? fromIt[0] : undefined
   }
 
   private reportTheTurnReadAsHistory(t: Tracked, turn: TalkTurn): void {
