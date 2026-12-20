@@ -1205,6 +1205,7 @@ export class ClaudeBackend implements SessionBackend {
       )
       for (const line of endedWhileKoloftWasClosed.itsPromptAndStop)
         this.handleStatusLine(line, 'itsEvent')
+      this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
     if (openTurnFrom >= 0) {
       for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')

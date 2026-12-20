@@ -893,10 +893,10 @@ export class SessionTracker extends EventEmitter<{
     t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = undefined
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
-    const readAsHistory =
-      turnsAfterIt === undefined ? undefined : this.turnReadAsHistory(t, turnsAfterIt)
-    if (readAsHistory) {
-      t.historyTurnAwaitsItsStop = false
+    if (turnsAfterIt !== undefined) {
+      if (turnsAfterIt === 0) t.historyTurnAwaitsItsStop = false
+      const readAsHistory = this.turnReadAsHistory(t, turnsAfterIt)
+      if (!readAsHistory) return
       this.markStopFailed(readAsHistory, failed)
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
@@ -923,7 +923,7 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  theNextStopEndsATurnReadAsHistory(tabId: string, turnsAfterIt: number): void {
+  theNextStopEndsATurnReadAsHistory(tabId: string, turnsAfterIt: number | undefined): void {
     const t = this.tracked.get(tabId)
     if (t) t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = turnsAfterIt
   }
