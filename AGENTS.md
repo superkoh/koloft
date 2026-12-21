@@ -53,12 +53,12 @@ Working principles:
   tool output, an English agent report or this English file never switch it.
   Commits, PR bodies, issues and repo files stay in English.
 - Write everything the simple way. All LLM output — session replies and every file
-  it writes — must use plain, everyday words that even a five-year-old could follow,
-  in whatever language it is writing; never pick a hard word where an easy one
-  works. Tell a change or choice by its case first: who does what, what they see.
-  A picture (mermaid or ASCII) beats a wall of text. The first time an
-  abbreviation, shorthand or number (issue #N, step 4) appears in a reply or
-  document, say what it means — e.g. "PR (pull request, a proposed code change)".
+  it writes — must use plain, everyday words that a five-year-old could follow, in
+  any language; never pick a hard word where an easy one works. Tell a change or
+  choice by its case first: who does what, what they see. A picture (mermaid or
+  ASCII) beats a wall of text. The first time an abbreviation, shorthand, number or
+  vague pointer (issue #N, step 4, "the menu") appears in a reply or document, say
+  what it means: "PR (pull request, a proposed code change)".
 - Build the smallest thing that solves the problem at hand — in the design, the
   code, and the tests alike. A branch, guard, fallback, or abstraction for a case
   that is merely imaginable, and unlikely to ever happen, is cost with no payoff:
@@ -207,16 +207,17 @@ Working principles:
   why: the coding agent fixes code, never a test. An agent that wrote none of the
   code under test writes the tests itself.
 - Run only what the change can break, and say which ran and why those. Unit layer:
-  `npm run test:unit:changed` picks the files by import graph. E2E layer: no tool
-  picks, so the agent making the change picks the specs itself, never the owner.
-  First choose candidates by flow name from `test/e2e` (spec names are flow names;
-  its test titles say what it covers), then grep `test/e2e` for the
+  `npm run test:unit:changed` picks the files by import graph. E2E layer: you pick
+  cases, never the owner, never a whole spec. For spec edits, run at least what `node
+  scripts/e2e-cases.mjs` prints. For `src/`, a helper, a fake
+  agent or code every case runs: pick specs by flow name, grep `test/e2e` for the
   identifiers you touched — component names, `.wb-*` selectors, IPC channel names —
-  and for every string or constant value your diff removed or changed (a label, a
-  refusal line, a launch flag), to catch the rest. A picked spec runs as a whole
-  file, never one case of it. A spec file your diff edits is run too, whatever it
+  and every string or constant your diff removed or changed (a label, a refusal
+  line, a launch flag); run the cases using one (`e2e-cases.mjs --uses`), plus a
+  main-path case per kind of tab it reaches. A case runs whatever it
   needs — a real agent, the Docker lab; one you could not run goes under "did not
-  run" with the command that failed. A change to a wide fan-out file (types.ts,
+  run" with the command that failed. What-ran names each spec's cases; the nightly
+  full run catches the rest. A change to a wide fan-out file (types.ts,
   store.ts, App.tsx, preload, main index.ts) is still picked by the flows whose
   state or IPC it touched, never by falling back to the whole suite. There is no
   full-suite gate:
@@ -244,7 +245,7 @@ Working principles:
   committed, one second round may run on the new diff and its real findings are fixed
   too; there is never a third round — what is still open after two goes to `Out of
   scope`. Only then open the PR and run the e2e flows, once, with `node
-  scripts/local-verify.mjs --e2e <spec…>`: it builds, runs them and records them on the
+  scripts/local-verify.mjs --e2e <spec:line…>`: it builds, runs them and records them on the
   PR (`--no-e2e "<reason>"` when no flow fits) — in a Workflow too, whose step agents run
   only the fast checks. A commit that lands after a test round throws that round away.
   Playwright never builds: a bare `npm run test:e2e -- <spec…>` after a `src/` change or
@@ -339,9 +340,10 @@ Working principles:
   - `npm ci` and `npm install` do not fetch the Electron binary — run
     `node node_modules/electron/install.js` once, or the first launch stalls on a
     silent download.
-  - `vendor/` (the git, gh and Git Credential Manager Koloft ships) is only downloaded
-    when the app is packed — run `node scripts/fetch-vendor.cjs` once, or a dev build
-    quietly ships none of them and `bundled-git-gh.spec.ts` fails.
+  - `vendor/` (the git, gh, Git Credential Manager and Node Koloft ships) is fetched by
+    the SessionStart hook when missing or behind `scripts/vendor-release.json`; else run
+    `node scripts/fetch-vendor.cjs`, or a dev build stops at launch and
+    `bundled-git-gh.spec.ts` fails.
 - The repo's hooks are Claude Code's `.claude/settings.json`, Codex's
   `.codex/config.toml` and Antigravity's `.agents/hooks.json` (ADR-0053). Codex runs a
   hook only once its line is trusted in that machine's Codex config, and skips an
@@ -353,9 +355,9 @@ Working principles:
   A skill for this repo goes in `.agents/skills/<name>/SKILL.md`, which Codex and
   Antigravity read; Claude Code reads only `.claude/skills`, so the day the first one
   lands, probe whether a symlink there reaches it.
-- Shell in a Claude Code worktree stays plain. The isolation guard refuses any Bash call it
-  cannot prove stays inside this worktree. This block binds you too, its last
-  line aside; long text for `gh` goes in a `--body-file`:
+- A guard refuses any Bash call it cannot prove stays in this Claude Code worktree.
+  This block binds you too, its last line aside; long `gh` text goes in a
+  `--body-file`:
 
   ```
   Shell rules — a guard refuses the rest; each refusal is a lost turn:
@@ -372,11 +374,13 @@ Working principles:
     Unquoted, it never runs (zsh: "no matches found"); the tool may still
     report success.
   - Quote a spaced path: '/a b', never /a\ b.
+  - rg (or grep) -e x y f reads y as a file: give each one -e.
   - Never git -C another checkout: diff origin/<branch>; gh pr diff <n> > f, no path.
   - A path no tool printed is a guess (ADRs too): grep -rl 'word' src.
   - No gh api -o or --comments with --json; strings -o is offsets: use > file.
   - Read ends at 25,000 tokens (~50KB), not lines: wc -c, offset+limit.
-  - {0,N≤255}, chained for more: /usr/bin/grep -o -E, not grep (ugrep).
+  - Text around a match: rg -o '.{0,300}X', not grep (ugrep). No rg: awk
+    'match($0,/.{0,300}X/){print substr($0,RSTART,RLENGTH)}' (1st per line).
   - Findings go in your final message; the harness refuses report files.
   ```
 - Auth comes from Koloft's own multi-account balancer (Settings ▸ Accounts): the claude

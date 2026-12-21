@@ -16,9 +16,21 @@ npx electron-builder --mac --arm64 --dir -c.forceCodeSigning=true
 # regression class).
 bash scripts/assert-webgl-atlas.sh "$APP/Contents/Resources/app.asar"
 
+# Refuse to ship an app that shares Electron's main-executable UUID or lacks its Local
+# Network sentence (docs/platform-contract.md §89).
+node scripts/app-identity.cjs "$APP"
+
 # Gatekeeper's own verdict: passes only for a Developer ID signature with a notarization
 # ticket.
 spctl --assess --type execute --verbose=2 "$APP"
+
+# The packaged app refuses to start when node-pty's native files differ from the digests
+# in its Info.plist (docs/adr/0060); catch that here, after signing and notarization.
+node scripts/native-digests.cjs "$APP"
+
+# The signed app still refuses code that is not its own and still runs a session; the
+# spec tampers only with copies.
+KOLOFT_PACKAGED_APP="$PWD/$APP" npm run test:e2e -- test/e2e/packaged-app.spec.ts --retries=0
 
 STAGING="$(mktemp -d)"
 ditto "$APP" "$STAGING/Koloft.app"
