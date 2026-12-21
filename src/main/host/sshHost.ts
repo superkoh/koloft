@@ -818,9 +818,14 @@ export class SshHost implements Host, Machine {
     return this.git.gitFileDiffFull(this.bare(file), base, untracked)
   }
 
-  private async readWithHeader(file: string, maxBytes: number, timeoutMs?: number) {
+  private async readWithHeader(
+    file: string,
+    maxBytes: number,
+    timeoutMs?: number,
+    outOfReach = 'KOLOFT_READ_FAILED'
+  ) {
     const r = await this.sh(READ_TEXT, [this.bare(file), String(maxBytes)], { timeoutMs })
-    if (r.code !== 0) throw failure(r, 'KOLOFT_READ_FAILED')
+    if (r.code !== 0) throw failure(r, machineOutOfReach(r) ? outOfReach : 'KOLOFT_READ_FAILED')
     const { header, body } = headerAndBody(r.stdout)
     const parts = header.split(' ')
     const fp = parseFingerprint(header)
@@ -841,7 +846,12 @@ export class SshHost implements Host, Machine {
       await new Promise<void>((free) => this.wholeReadsWaiting.push(free))
     this.wholeReads++
     try {
-      const read = this.readWithHeader(file, WHOLE_FILE_MAX_BYTES, WHOLE_FILE_READ_MS)
+      const read = this.readWithHeader(
+        file,
+        WHOLE_FILE_MAX_BYTES,
+        WHOLE_FILE_READ_MS,
+        'KOLOFT_UNREACHABLE'
+      )
       return (await read).body
     } finally {
       this.wholeReads--

@@ -7,9 +7,14 @@ import {
 
 // CODEX§17
 describe('the developer instructions Koloft hands Codex', () => {
-  it("half an emoji left alone anywhere in them, the owner's own text included, becomes the replacement character, so the value stays TOML that Codex decodes instead of taking the whole text raw; a whole emoji stays", () => {
-    expect(developerInstructions(['rules \ud83d', 'koloft 😀 \ude00'], 'owner \udc00 😀')).toBe(
-      'developer_instructions="owner � 😀\\n\\nrules �\\n\\nkoloft 😀 �"'
+  it("half an emoji left alone, or a DEL character, anywhere in them, the owner's own text included, becomes the replacement character, so the value stays TOML that Codex decodes instead of taking the whole text raw; a whole emoji and the text around it stay", () => {
+    expect(
+      developerInstructions(
+        ['rules \ud83d and \u007f', 'koloft 😀 \ude00 "quoted"\u007fend'],
+        'owner \udc00 😀 \u007f'
+      )
+    ).toBe(
+      'developer_instructions="owner � 😀 �\\n\\nrules � and �\\n\\nkoloft 😀 � \\"quoted\\"�end"'
     )
   })
 
