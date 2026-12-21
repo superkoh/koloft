@@ -1255,7 +1255,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   useEffect(() => {
     closeFind()
   }, [activeTab?.id, ownerTab])
-  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab, readingSrc])
+  useLayoutEffect(() => setZoom(null), [activeTab?.id, ownerTab, readingSrc, files.view])
 
   useWatchlessRefresh(watchDead && visible, session, WATCHLESS_REFRESH_THROTTLE_MS, reread)
 
@@ -1280,7 +1280,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           url: decision.target,
           source: 'user',
           sourceTabId: FILES_TAB_ID,
-          sourcePath: files.view === 'changes' ? path : undefined
+          sourcePath: files.view === 'changes' ? path : undefined,
+          openedFromChanges: files.view === 'changes'
         },
         (r) => applyLive(r.tabId, decision.target)
       )
@@ -1531,9 +1532,12 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                     title="Back to source"
                     onClick={() => {
                       activate(backlink)
+                      if (backlink !== FILES_TAB_ID) return
+                      const fromChanges = !!activeTab?.openedFromChanges
+                      files.setView(fromChanges ? 'changes' : 'browse')
                       const from = activeTab?.sourcePath
-                      if (backlink !== FILES_TAB_ID || !from) return
-                      if (files.view === 'changes') files.scrollToFile(relOf(from, treeRoot))
+                      if (!from) return
+                      if (fromChanges) files.scrollToFile(relOf(from, treeRoot))
                       else files.openInReadingArea(from)
                     }}
                   >

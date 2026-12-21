@@ -22,6 +22,7 @@ export interface WorkbenchTab {
   view?: ArtifactView
   sourceTabId?: string
   sourcePath?: string
+  openedFromChanges?: true
   line?: number
   scrollTop?: number
   cwd?: string
@@ -170,6 +171,7 @@ export function openTab(
     view?: ArtifactView
     sourceTabId?: string
     sourcePath?: string
+    openedFromChanges?: boolean
     line?: number
     scrollTop?: number
     pinned?: ReadonlySet<string>
@@ -188,7 +190,11 @@ export function openTab(
       const found = {
         ...hit,
         line: opts.line ?? hit.line,
-        ...(repointed && { sourceTabId: opts.sourceTabId, sourcePath: opts.sourcePath })
+        ...(repointed && {
+          sourceTabId: opts.sourceTabId,
+          sourcePath: opts.sourcePath,
+          openedFromChanges: opts.openedFromChanges ? (true as const) : undefined
+        })
       }
       const patched = { ...set, tabs: set.tabs.map((t) => (t.id === hit.id ? found : t)) }
       return { set: activateTab(patched, hit.id), tabId: hit.id, created: false, evicted: null }
@@ -250,6 +256,7 @@ export function openTab(
     view: opts.kind === 'file' ? opts.view : undefined,
     sourceTabId: opts.sourceTabId,
     sourcePath: opts.sourcePath,
+    openedFromChanges: opts.openedFromChanges ? true : undefined,
     line: opts.line,
     scrollTop: opts.scrollTop,
     cwd: opts.cwd,
