@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import {
   acceptCodexHookTrust,
   acceptCodexTrust,
@@ -13,7 +13,7 @@ let repo: string
 let config: string
 
 beforeEach(() => {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-trust-')))
+  dir = fs.realpathSync(tempFolderGoneAfterTheTest('codex-trust-'))
   repo = path.join(dir, 'repo')
   fs.mkdirSync(repo)
   config = path.join(dir, 'home', 'config.toml')
