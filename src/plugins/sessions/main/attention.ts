@@ -14,7 +14,14 @@ export type ReaskPayload =
 const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
 const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
 const SEEN = { seen: true } as const
+const ITS_END_CAME_FIRST = 'its end came first'
 const ITS_TEXT_CAME_FIRST = 'its text came first'
+const ITS_TEXT_TOOK_THE_DEBT = 'its text came first and took the reply it owed'
+type HeardOfTheTurn =
+  | AttentionSubject
+  | typeof ITS_END_CAME_FIRST
+  | typeof ITS_TEXT_CAME_FIRST
+  | typeof ITS_TEXT_TOOK_THE_DEBT
 
 function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent {
   return !!e && asksTheOwner(e) && !e.stoppedByRestart
@@ -33,7 +40,7 @@ export class AttentionTracker {
   private askKeptThroughWorking = new Set<string>()
   private readonly marksOfLastRun = new Set<AttentionEvent>()
   private readonly sessionItAttachedTo = new Map<string, string>()
-  private readonly heardOfTheTurn = new Map<string, AttentionSubject | typeof ITS_TEXT_CAME_FIRST>()
+  private readonly heardOfTheTurn = new Map<string, HeardOfTheTurn>()
   asleep: (tabId: string) => boolean = () => false
   waitsOnAnother: (tabId: string) => boolean = () => false
   turnIsItsStarters: (tabId: string) => boolean = () => false
@@ -165,27 +172,38 @@ export class AttentionTracker {
       return
     }
     if (!turnJustEnded(prev, next)) return
+    const itsText = this.heardOfTheTurn.get(tabId)
+    const itsTextCame = itsText === ITS_TEXT_CAME_FIRST || itsText === ITS_TEXT_TOOK_THE_DEBT
+    const holdTillItsText =
+      !itsTextCame &&
+      failedError === undefined &&
+      !this.notTheOwnersToLookAt(tabId) &&
+      this.owesItsReply(tabId)
+    if (itsTextCame) this.heardOfTheTurn.delete(tabId)
+    else this.heardOfTheTurn.set(tabId, holdTillItsText ? subject : ITS_END_CAME_FIRST)
     if (failedError !== undefined) {
       this.onTurnFailed(tabId, failedError || undefined, subject)
       return
     }
-    if (this.notTheOwnersToLookAt(tabId)) return this.clear(tabId)
-    if (this.owesItsReply(tabId) && this.heardOfTheTurn.get(tabId) !== ITS_TEXT_CAME_FIRST) {
-      this.heardOfTheTurn.set(tabId, subject)
-      return this.clear(tabId)
-    }
+    const notTheOwners =
+      holdTillItsText || itsText === ITS_TEXT_TOOK_THE_DEBT || this.notTheOwnersToLookAt(tabId)
+    if (notTheOwners) return this.clear(tabId)
     this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
   }
 
-  turnTextArrived(tabId: string): void {
-    const subject = this.heardOfTheTurn.get(tabId)
-    if (!subject || subject === ITS_TEXT_CAME_FIRST)
-      return void this.heardOfTheTurn.set(tabId, ITS_TEXT_CAME_FIRST)
+  turnTextArrived(tabId: string, owedAsItsTextCame: boolean): void {
+    const heard = this.heardOfTheTurn.get(tabId)
+    const itsTextTookTheDebt = owedAsItsTextCame && !this.owesItsReply(tabId)
+    if (heard === ITS_END_CAME_FIRST) return void this.heardOfTheTurn.delete(tabId)
+    if (heard === undefined || typeof heard === 'string')
+      return void this.heardOfTheTurn.set(
+        tabId,
+        itsTextTookTheDebt ? ITS_TEXT_TOOK_THE_DEBT : ITS_TEXT_CAME_FIRST
+      )
     this.heardOfTheTurn.delete(tabId)
     const aNewerMark = this.pending.has(tabId)
-    const itsTextTookTheDebt = !this.owesItsReply(tabId)
     if (aNewerMark || itsTextTookTheDebt || this.notTheOwnersToLookAt(tabId)) return
-    this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
+    this.raise(tabId, 'turn-done', heard, this.onlyAnsweredANudge(tabId))
   }
 
   private notTheOwnersToLookAt(tabId: string): boolean {

@@ -501,6 +501,7 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    const owedAsItsTextCame = attention.owesItsReply(tabId)
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
       const error = turn.error ?? ''
       runtime.markFailedIfEnded(tabId, error)
@@ -516,7 +517,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
       ...res,
       ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
     })
-    if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId)
+    if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
   prompted: (tabId) => {
