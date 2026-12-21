@@ -68,7 +68,7 @@ function cron(
   const verb = cronVerb({
     runner: () => runner,
     pinnedWorkspaceOf: () => HERE,
-    resolveWorkspace: (ref) =>
+    resolveWorkspace: async (ref) =>
       ref === 'elsewhere'
         ? { ok: true, value: ELSEWHERE }
         : { ok: false, error: `no workspace "${ref}"` },
