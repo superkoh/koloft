@@ -438,7 +438,7 @@ describe.each([
       records: [
         reply('claude-sonnet-5-6'),
         reply('claude-opus-5-5'),
-        reply('claude-haiku-5-5', { isSidechain: true }),
+        ...Array.from({ length: 5 }, () => reply('claude-haiku-5-5', { isSidechain: true })),
         reply('<synthetic>'),
         prompt(PAST_THE_FIRST_READ_FROM_THE_END)
       ],
