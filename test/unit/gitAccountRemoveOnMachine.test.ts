@@ -175,7 +175,7 @@ describe('removing a git account kept on this Mac', () => {
   })
 
   it('keeps a browser-signed-in account listed and says so when the login tool cannot erase its sign-in, and a try once the store lets go removes it', async () => {
-    const gcmHome = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-gcm-home-'))
+    const gcmHome = tempFolderGoneAfterTheTest('koloft-gcm-home-')
     const store = path.join(path.dirname(keychainFile), 'gcm-store', 'fake-gcm-store.json')
     fs.mkdirSync(path.dirname(store), { recursive: true })
     fs.writeFileSync(store, JSON.stringify({ [dave.gcmNamespace!]: DAVE_SIGN_IN }))
@@ -202,7 +202,6 @@ describe('removing a git account kept on this Mac', () => {
       delete process.env.KOLOFT_TEST_GCM
       delete process.env.KOLOFT_FAKE_GCM_HOME
       fs.rmSync(path.dirname(store), { recursive: true, force: true })
-      fs.rmSync(gcmHome, { recursive: true, force: true })
     }
   })
 
