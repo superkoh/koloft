@@ -1159,7 +1159,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
           .toBe('Done — not closed: Changes not committed')
         await expect.poll(notedCount, { timeout: 60_000 }).toBe(1)
-        expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBeGreaterThan(0)
+        await expect
+          .poll(() => timesToldNotClosed(kind.backend, home, 'Changes not committed'), {
+            timeout: 60_000
+          })
+          .toBeGreaterThan(0)
         await expect
           .poll(
             () =>
