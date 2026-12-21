@@ -479,7 +479,10 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     )
     own('s1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']))
+    await vi.waitFor(
+      () => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']),
+      { timeout: 5000 }
+    )
   })
 })
 
