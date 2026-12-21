@@ -2676,6 +2676,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   OpenSSH_10.3p1 to rsync 3.2.7 in the e2e sshd image, reached directly on a published
   port with Koloft's own ssh options, delay added with `tc netem` in the container; a
   scratch node script.)
+- **A pull that could not copy one file still copies the others, and exits 23 or 24.**
+  With the hook pull's flags (`-a -I --inplace --delete`), a source folder holding one
+  file the user cannot read: openrsync (protocol 29) and GNU rsync 3.5.2 both exited 23
+  and copied the readable file. A file deleted while the pull ran (a second file held
+  back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
+  and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
+  rsync 3.5.2, local folders, a scratch script.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
