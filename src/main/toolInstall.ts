@@ -19,7 +19,7 @@ export function pathWithDirLast(pathVar: string | undefined, dir: string): strin
 }
 
 const INSTALL_ENDED = ']7600;koloft-install-ended'
-const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
+export const INSTALL_ENDED_SEEN = `\x1b${INSTALL_ENDED}\x07`
 
 // PLATFORM§79
 export function installThen(
