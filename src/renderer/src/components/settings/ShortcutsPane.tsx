@@ -121,7 +121,7 @@ const GROUPS: { title: string; items: Shortcut[] }[] = [
       },
       {
         keys: ['⌘1', '⌘2', '⌘3', '⌘4'],
-        name: 'Web pages / Changes / Files / Terminal',
+        name: 'Changes / Files / Web pages / Terminal',
         uses: [
           {
             what: 'Opens the panel on that category and moves the caret into it. From Changes or Files, Esc sends the caret back to the conversation.'
