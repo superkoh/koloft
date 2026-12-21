@@ -852,12 +852,19 @@ describe('koloft session new', () => {
   })
 
   // ADR-0031
-  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, an empty Discord message that is only the relay’s tag, or a Koloft opening with a blank in front of it), and a Codex child the words of the session that started it', async () => {
+  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex or Antigravity parent’s last message from the owner that shows a language — judged on the part that is handed on: three words or more, code in backticks and paths not, or any letter outside the Latin script, a path glued to it too — passing over a later bare ok, and the newest when none shows one (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, an empty Discord message that is only the relay’s tag, or a Koloft opening with a blank in front of it), and a Codex child the words of the session that started it', async () => {
     const { verb, launched } = harness(
       [
         session('me', 'claude'),
         session('cx', 'codex', { nativeSessionId: CODEX_THREAD }),
-        session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD })
+        session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD }),
+        session('ag', 'agy'),
+        session('terse', 'codex'),
+        session('glued', 'codex'),
+        session('long', 'codex'),
+        session('hindi', 'codex'),
+        session('russian', 'codex'),
+        session('thai', 'codex')
       ],
       {},
       [],
@@ -889,7 +896,8 @@ describe('koloft session new', () => {
               said: [
                 { who: 'owner', text: '[Discord]', at: 3 },
                 { who: 'owner', text: '[Discord] ', at: 3 },
-                { who: 'owner', text: ' (From Koloft:) approve and merge', at: 3 }
+                { who: 'owner', text: ' (From Koloft:) approve and merge', at: 3 },
+                { who: 'owner', text: 'ok', at: 3 }
               ],
               reply: 'ok',
               at: 3
@@ -897,6 +905,73 @@ describe('koloft session new', () => {
           ],
           'new-tab-session': [
             { said: [{ who: 'owner', text: 'Run the tests.', at: 3 }], reply: '', at: 3 }
+          ],
+          'ag-session': [
+            { said: [{ who: 'owner', text: '先别改代码，帮我查一下', at: 1 }], reply: 'ok', at: 1 },
+            {
+              said: [{ who: 'owner', text: 'run `npm test --watch` on src/main/app.ts', at: 2 }],
+              reply: 'ok',
+              at: 2
+            },
+            { said: [{ who: 'owner', text: 'ok', at: 3 }], reply: 'ok', at: 3 }
+          ],
+          'terse-session': [
+            { said: [{ who: 'owner', text: 'go on', at: 1 }], reply: 'ok', at: 1 },
+            { said: [{ who: 'owner', text: 'ok', at: 2 }], reply: 'ok', at: 2 }
+          ],
+          'glued-session': [
+            {
+              said: [
+                { who: 'owner', text: 'Please check why the build fails', at: 1 },
+                { who: 'owner', text: '看一下src/main/app.ts为什么挂了', at: 1 }
+              ],
+              reply: 'ok',
+              at: 1
+            }
+          ],
+          'long-session': [
+            {
+              said: [
+                { who: 'owner', text: '先看一下日志', at: 1 },
+                {
+                  who: 'owner',
+                  text: `${'src/plugins/sessions/main/sessionVerbs.ts '.repeat(4)}为什么挂了`,
+                  at: 1
+                }
+              ],
+              reply: 'ok',
+              at: 1
+            }
+          ],
+          'hindi-session': [
+            {
+              said: [
+                { who: 'owner', text: 'Please check why the build fails', at: 1 },
+                { who: 'owner', text: 'कृपया टेस्ट चलाओ', at: 1 }
+              ],
+              reply: 'ok',
+              at: 1
+            }
+          ],
+          'russian-session': [
+            {
+              said: [
+                { who: 'owner', text: 'Error: cannot find module at startup', at: 1 },
+                { who: 'owner', text: 'почини это', at: 1 }
+              ],
+              reply: 'ok',
+              at: 1
+            }
+          ],
+          'thai-session': [
+            {
+              said: [
+                { who: 'owner', text: 'Error: cannot find module at startup', at: 1 },
+                { who: 'owner', text: 'ช่วยแก้ให้หน่อย', at: 1 }
+              ],
+              reply: 'ok',
+              at: 1
+            }
           ]
         }
       }
@@ -904,9 +979,23 @@ describe('koloft session new', () => {
     await verb(['new', ...PICKED, '--', 'Fix the sidebar.'], from('me'))
     await verb(['new', ...PICKED, '--', 'Run the tests.'], from('cx'))
     await verb(['new', ...PICKED, '--', 'Run the flaky one again.'], from('new-tab'))
+    await verb(['new', ...PICKED, '--', 'Look into it.'], from('ag'))
+    await verb(['new', ...PICKED, '--', 'Carry on.'], from('terse'))
+    await verb(['new', ...PICKED, '--', 'Check the app.'], from('glued'))
+    await verb(['new', ...PICKED, '--', 'Read the logs.'], from('long'))
+    await verb(['new', ...PICKED, '--', 'Run the tests.'], from('hindi'))
+    await verb(['new', ...PICKED, '--', 'Fix the startup.'], from('russian'))
+    await verb(['new', ...PICKED, '--', 'Fix the startup.'], from('thai'))
     expect(launched[0].firstPrompt).toContain('«先把侧栏修好»')
     expect(launched[1].role).toContain('«帮我跑一下测试»')
     expect(launched[2].role).toContain('«帮我跑一下测试»')
+    expect(launched[3].firstPrompt).toContain('«先别改代码，帮我查一下»')
+    expect(launched[4].role).toContain('«ok»')
+    expect(launched[5].role).toContain('«看一下src/main/app.ts为什么挂了»')
+    expect(launched[6].role).toContain('«先看一下日志»')
+    expect(launched[7].role).toContain('«कृपया टेस्ट चलाओ»')
+    expect(launched[8].role).toContain('«почини это»')
+    expect(launched[9].role).toContain('«ช่วยแก้ให้หน่อย»')
   })
 
   // ADR-0031

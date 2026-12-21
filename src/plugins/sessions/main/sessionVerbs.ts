@@ -1056,16 +1056,29 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
     ...openingsThatAreNotTheOwnersWords(),
     ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
   ]
-  const words = turns
+  const lines = turns
     .flatMap((t) => t.said)
     .filter(
       (l) =>
         l.who === 'owner' &&
         !notTheOwners.some((o) => l.text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '').startsWith(o))
     )
-    .map((l) => d.ownersWords(l.text).trim())
-    .findLast(Boolean)
-  return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
+    .map((l) => d.ownersWords(l.text).trim().slice(0, OWNER_WORDS_QUOTED_CHARS))
+    .filter(Boolean)
+  return lines.findLast(showsALanguage) ?? lines.at(-1)
+}
+
+const CODE_OR_A_PATH = /`[^`]*`|\S*\/\S*/g
+const A_LETTER_OUTSIDE_LATIN = /[^\P{L}\p{Script=Latin}]/u
+const A_WORD = /\p{L}{2,}/gu
+const WORDS_THAT_SHOW_A_LANGUAGE = 3
+
+// ADR-0031
+function showsALanguage(words: string): boolean {
+  return (
+    A_LETTER_OUTSIDE_LATIN.test(words) ||
+    (words.replace(CODE_OR_A_PATH, ' ').match(A_WORD)?.length ?? 0) >= WORDS_THAT_SHOW_A_LANGUAGE
+  )
 }
 
 function isMe(
