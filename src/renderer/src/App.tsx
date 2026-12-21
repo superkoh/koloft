@@ -156,12 +156,7 @@ import { WorkbenchPane } from './components/WorkbenchPane'
 import { WorkbenchPreview } from './components/WorkbenchPreview'
 import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
-import {
-  categoryShown,
-  tabLabel,
-  type WorkbenchTab,
-  type WorkbenchTabSet
-} from './components/workbenchTabs'
+import { tabLabel, type WorkbenchTab, type WorkbenchTabSet } from './components/workbenchTabs'
 import { SettingsModal } from './components/settings/SettingsModal'
 import {
   loginClearDelay,
@@ -626,8 +621,6 @@ export default function App(): JSX.Element {
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
-          if (target.cmd === 'browser-new-tab' && categoryShown(st.workbench[tabId]) === 'changes')
-            return
           if (!panelIsOpen(st, tabId)) {
             if (target.cmd === 'browser-close-tab') return
             st.setWorkbenchOpen(tabId, true)
@@ -1391,13 +1384,10 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
-  const shownCategory = categoryShown(panelTab ? workbench[panelTab] : undefined)
-  const newTabReady =
-    shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
 
   useEffect(() => {
-    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady)
-  }, [panelReady, terminalReady, newTabReady])
+    window.api.workbench.setAvailable(panelReady, terminalReady)
+  }, [panelReady, terminalReady])
 
   useEffect(() => {
     return subscribeMenuFlags(({ editing, anyDirty }) => {
