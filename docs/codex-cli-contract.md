@@ -2025,7 +2025,23 @@ no key.
   the real binary, with `[projects."<repo real path>"]` `trust_level = "trusted"` in its
   `CODEX_HOME/config.toml` (written by the test and by Koloft), showed "Folder access …
   Trust this folder?" for `<repo>/.claude/worktrees/<name>`. A second table for the
-  worktree path itself stopped it.
+  worktree path itself stopped it. Whether that run's TUI went over `--remote` was not
+  recorded, so it did not tell a version change from `--remote` (next entry).
+- **Codex CLI 0.177.3 (2026-12-17): the repository's table covers its linked worktree
+  without `--remote`, and not with it.** Homebrew cask build (standalone, macOS arm64),
+  a Python PTY at 120×40 answering the cursor, colour and keyboard queries, a throwaway
+  `HOME` and `CODEX_HOME` holding an API-key `auth.json` and a test provider on an unused
+  localhost port, `-c check_for_update_on_startup=false`, a one-commit repository with a
+  `git worktree add` at `<repo>/.claude/worktrees/wt`, the screen read at 12 s, no key
+  pressed. With `[projects."<repo real path>"]` `trust_level = "trusted"` alone: plain
+  `codex -C <worktree>` showed the composer and no question (3 runs of 3); `codex
+  --remote unix://<sock> -C <worktree>` against a `codex app-server --listen
+  unix://<sock>` in the same home showed "Folder access", the worktree path, "Trust this
+  folder?" (3 runs of 3). In the repository itself neither asked; a table for the
+  worktree path stopped the question both ways; with no table, plain `codex` in the
+  worktree asked with an extra line, "Note: You’re in a subdirectory of a Git project.
+  Trusting will apply to the repository root: <repo>", which the `--remote` question
+  does not show. Linux and the remote machine's Codex: not probed.
 - Unanswered, the question left `config.toml` byte-for-byte unchanged.
 - **Codex CLI 0.162.0 (2026-10-26) has no No**: in a git repository the question
   offers "1. Trust and continue / 2. Back to Agent Command Center". Picking 2 (↓ then
@@ -4568,6 +4584,17 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
   same, and so after `/compact` (one `compacted` record with the same keys). The
   compaction request differs only by `client_metadata.originator: "codex-tui"` on
   0.179.0 (openai/codex#68053); its text is the same.
+- **An MCP tool call is a `mcpToolCall` item.** 2026-12-18, `codex app-server
+  generate-json-schema` of 0.177.3 and of 0.179.0 (`npm pack
+  @openai/codex@0.179.0-darwin-arm64`), `definitions.ThreadItem` in
+  `codex_app_server_protocol.v2.schemas.json`, the same on both: required `type:
+  "mcpToolCall"`, `id`, `server`, `tool` (strings), `arguments` (any JSON) and `status`
+  (`inProgress`, `completed` or `failed`); optional `result` (`{content[],
+  structuredContent?, _meta?}`), `error` (`{message}`), `durationMs`, `appContext`
+  (`{connectorId, appName?, actionName?, linkId?, resourceUri?}`), `pluginId`,
+  `environmentId`, `readOnlyHint`, `mcpAppUi`, `mcpAppResourceUri`. Read from the schema;
+  no real turn with an MCP server was run for this. Koloft names a finished call by its
+  `tool` alone ("Used <tool>"), as it names a Claude Code MCP tool without its server.
 
 ## 20. A question the model asks, and an MCP server's form
 

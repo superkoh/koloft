@@ -1097,6 +1097,33 @@ describe('CodexObservation', () => {
     ])
   })
 
+  it('says on the row that the session used an MCP tool once the call finishes, by the tool name alone as a Claude Code row does, and nothing while it still runs', () => {
+    const f = fixture()
+    const did = () => f.events.flatMap((e) => (e.type === 'did' ? [e.what] : []))
+    const call = {
+      type: 'mcpToolCall',
+      id: 'mcp-1',
+      server: 'github',
+      tool: 'create_issue',
+      arguments: { title: 'Flaky test' },
+      result: null,
+      error: null,
+      durationMs: null
+    }
+    f.bind()
+    f.server('item/started', { item: { ...call, status: 'inProgress' } })
+    expect(did()).toEqual([])
+    f.server('item/completed', {
+      item: {
+        ...call,
+        status: 'completed',
+        result: { content: [{ type: 'text', text: 'ok' }], structuredContent: null },
+        durationMs: 40
+      }
+    })
+    expect(did()).toEqual(['Used create_issue'])
+  })
+
   it('a patch Codex asks to apply names the file it would change', () => {
     const f = fixture()
     f.bind()

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist } from '../../src/main/assist'
 import { readAgyModels } from '../../src/agents/agy/main/agyAccounts'
 import { ASSIST_JOBS } from '../../src/core/assistJobs'
@@ -39,7 +40,7 @@ interface Fake {
 const splitOnNul = (text: string): string[] => text.split('\0').slice(0, -1)
 
 function fakeProgram(name: AgentId, reply: string): Fake {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-one-shot-text-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-one-shot-text-')
   const bin = path.join(dir, name)
   const runsDir = path.join(dir, 'runs')
   fs.mkdirSync(runsDir)
