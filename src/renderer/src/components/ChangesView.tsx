@@ -389,13 +389,13 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
   useEffect(() => {
     if (!anchor) anchored.current = 0
     const stream = streamEl.current
-    if (!anchor || !stream || anchor.nonce === anchored.current) return
+    if (!anchor || !stream || !load.done || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
     if (!el) return
     anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
-  }, [anchor, groups])
+  }, [anchor, groups, load.done])
 
   const toggleExpand = useCallback(
     (path: string): void => {
