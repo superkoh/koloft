@@ -5096,6 +5096,27 @@ Koloft dependents: the script that stops a Claude Code background command
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
+- **A VM keeps the disk size it was made with, and `tart list`'s Size is not that size.**
+  `tart list` and `tart get` report `Size`, the space the disk file takes on the host (45
+  GB), beside `Disk`, the size the guest sees (50 GB, and empty while the VM runs). A VM in
+  use since November, set from 50 to 60 while stopped, had a data volume of 50 GiB instead
+  of 41 after its next boot. (2026-12-21, tart 2.43.0, guest macOS 27.2.)
+- **An e2e run takes up to 2.6 GiB of the guest's disk for a moment, and about half of it
+  is hidden from `du`.** 232 cases at 8 at a time (six remote-workspace spec files,
+  `packaged-app`, `reload-recovery` and `browser-lifecycle`) moved the free space between
+  12.8 and 10.2 GiB; 405 other cases took 2.0 GiB. When the test app crashes,
+  `ReportCrash` has `coresymbolicationd` write Electron's symbols to
+  `/System/Library/Caches/com.apple.coresymbolicationd/data`, each time as a new, larger
+  file (258, 478, then 656 MB within 10 s), and the deleted ones stay open, 1.4 GB
+  together, until the report is done. The file left behind was 731 MB after five crashes;
+  after a boot it is gone. macOS's own disk-write reports in
+  `/Library/Logs/DiagnosticReports` had it writing 8.6 GB in the 20 minutes before a run
+  that ended with `ENOSPC`. The rest of the 2.6 GiB is mostly that file itself, the packed app
+  (0.5 GiB) and the tests' home folders (0.1-0.4 GiB together). A `du` of the usual folders also misses
+  the 3.6 GiB macOS itself downloads into `/System/Library/AssetsV2` (language data 1.8
+  GiB, fonts 1.0 GiB); with that folder counted, `du` and the volume's use were 0.4 GiB
+  apart. (2026-12-21, guest macOS 27.2, 24 GB and 15 CPUs, Electron 43.9.1; `df`, `du` and
+  `lsof +L1` in the guest every 2-3 s.)
 - **One test at a time per 2 GB of the VM's memory leaves room on a 4 GB and an 8 GB VM
   too.** The same 188 cases from 20 spec files that open many web pages, extensions,
   tabs or a flood of terminal output (picked by what they do, not by a memory

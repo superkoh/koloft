@@ -70,8 +70,9 @@ const NOT_COPIED_INTO_THE_VM = [
 const PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM = '/release/mac-arm64'
 // PLATFORM§85
 const NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY = ['/release/*', '/release-beta']
-const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
-const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
+// PLATFORM§85
+const GIB_ALL_RUNS_WRITE_AT_THEIR_PEAK = 4
+const GIB_A_FIRST_COPY_TAKES = 1.5
 const KIB_PER_GIB = 1024 * 1024
 const HAS_A_COPY = 'has-a-copy'
 const PROCESS_LIST_MAX_BYTES = 64 * 1024 * 1024
@@ -184,19 +185,17 @@ async function closingSettled(stop) {
   throw new Error(`${VM_NAME} was shutting down and did not stop in ${SHUTDOWN_WAIT_SECONDS} s`)
 }
 
-// PLATFORM§85
 function create() {
   console.log(
     `e2e: creating the test VM ${VM_NAME} from ${BASE_IMAGE}, once (tart downloads the image first if this Mac does not have it, about 30 GB)`
   )
   tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
-  try {
-    const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
-    if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
-  } catch (error) {
-    spawnSync('tart', ['delete', VM_NAME], { stdio: 'ignore' })
-    throw error
-  }
+}
+
+// PLATFORM§85
+function growDisk() {
+  const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
+  if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
 }
 
 function shareOfThisMac() {
@@ -210,6 +209,7 @@ function shareOfThisMac() {
 
 async function startAndPrepare() {
   const { cpus, memoryMb } = shareOfThisMac()
+  growDisk()
   tart(['set', VM_NAME, '--cpu', String(cpus), '--memory', String(memoryMb), '--display', SCREEN])
   writeAskpass(KIT)
   fs.copyFileSync(process.execPath, path.join(SHARED, 'node'), fs.constants.COPYFILE_FICLONE)
@@ -602,9 +602,8 @@ function roomForTheCopy(ip, cwd) {
   if (r.status !== 0) return null
   const lines = r.stdout.trim().split('\n')
   const freeGib = Number(lines[1]?.split(/\s+/)[3]) / KIB_PER_GIB
-  const neededGib = lines.includes(HAS_A_COPY)
-    ? LEAST_FREE_GIB_TO_UPDATE_A_COPY
-    : LEAST_FREE_GIB_FOR_A_FIRST_COPY
+  const neededGib =
+    GIB_ALL_RUNS_WRITE_AT_THEIR_PEAK + (lines.includes(HAS_A_COPY) ? 0 : GIB_A_FIRST_COPY_TAKES)
   return Number.isFinite(freeGib) ? { freeGib, neededGib } : null
 }
 
