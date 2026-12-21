@@ -42,6 +42,32 @@ for rel do
   mkdir -p "$(dirname "$tree/$rel")" && cp "$root/$rel" "$tree/$rel" || exit 1
 done' sh "$root" "$tree"`
 
+const RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES = 10
+const DROP_A_HALF_MADE_WORKTREE_SH = `i=0
+while [ -d "$1" ] && [ ! -e "$1/.git" ]; do
+  [ $i -ge ${RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES} ] && exit 1
+  i=$((i + 1)); rm -rf "$1" 2>/dev/null || sleep 1
+done`
+const GIT_FOUND_THE_PATH_TAKEN = /already exists/
+
+export async function dropAHalfMadeWorktree(
+  worktreePath: string,
+  gitSaid: string,
+  machine?: ScriptRunner
+): Promise<void> {
+  if (GIT_FOUND_THE_PATH_TAKEN.test(gitSaid)) return
+  const tree = barePath(worktreePath)
+  if (machine) await machine.runScript(DROP_A_HALF_MADE_WORKTREE_SH, [tree])
+  else if (!fs.existsSync(path.join(tree, '.git')))
+    await fs.promises
+      .rm(tree, {
+        recursive: true,
+        force: true,
+        maxRetries: RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES
+      })
+      .catch(() => {})
+}
+
 // CC§3
 export async function copyWorktreeIncludes(
   root: string,

@@ -12,6 +12,7 @@ import {
   type WorktreesOfEveryAgent
 } from '../../src/agents/kit/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
+import { gitWhoseNextWorktreeAddIsStoppedMidCheckout, restorePath } from './helpers/gitShim'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
@@ -237,6 +238,82 @@ describe.each(SIDES)(
       expect([a.worktreePath, b.worktreePath]).toEqual([theirs.worktreePath, theirs.worktreePath])
       expect(fs.existsSync(files(theirs.worktreePath))).toBe(true)
       expect(states()).toEqual(['ready', 'ready'])
+    })
+  }
+)
+
+describe.each(SIDES)(
+  'a git worktree add stopped before its checkout ended, in a workspace $where',
+  (side) => {
+    const treeOf = (name: string): string => path.join(repo, '.claude', 'worktrees', name)
+
+    beforeEach(() => {
+      worktrees = side.make()
+    })
+
+    afterEach(() => {
+      restorePath()
+    })
+
+    it('a rebuild leaves no folder behind and keeps the branch with its commits, so the next rebuild makes the worktree', async () => {
+      const resource = await worktrees.create(side.at(repo), 'one')
+      const tree = barePath(resource.worktreePath)
+      fs.writeFileSync(path.join(tree, 'new.txt'), 'committed')
+      git('-C', tree, 'add', 'new.txt')
+      git('-C', tree, 'commit', '-m', 'Worktree change')
+      const latest = git('-C', tree, 'rev-parse', 'HEAD')
+      fs.rmSync(tree, { recursive: true })
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(directory, tree)
+
+      await expect(worktrees.rebuild(resource.id)).rejects.toThrow()
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(tree)).toBe(false)
+      expect(git('rev-parse', 'refs/heads/worktree-one')).toBe(latest)
+
+      const rebuilt = await worktrees.rebuild(resource.id)
+      expect(rebuilt.state).toBe('ready')
+      expect(git('-C', tree, 'rev-parse', 'HEAD')).toBe(latest)
+      expect(fs.readFileSync(path.join(tree, 'new.txt'), 'utf8')).toBe('committed')
+    })
+
+    it('a new worktree leaves no folder behind and keeps its branch and its recovery record, and recovering that record makes the worktree on that branch', async () => {
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(directory, treeOf('one'))
+
+      await expect(worktrees.create(side.at(repo), 'one')).rejects.toThrow()
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(treeOf('one'))).toBe(false)
+      expect(git('branch', '--list', '--format=%(refname:short)', 'worktree-one')).toBe(
+        'worktree-one'
+      )
+      const [record] = store.listResources()
+      expect(record.state).toBe('failed')
+
+      const recovered = await worktrees.rebuild(record.id)
+      expect(recovered.state).toBe('ready')
+      expect(git('-C', treeOf('one'), 'branch', '--show-current')).toBe('worktree-one')
+      expect(fs.readFileSync(path.join(treeOf('one'), 'file.txt'), 'utf8')).toBe('initial\n')
+    })
+
+    it('a new worktree started from another worktree that has commits of its own leaves no folder behind and that other worktree, its branch and its commits untouched, and recovering the new one makes it at those commits', async () => {
+      const first = await worktrees.create(side.at(repo), 'one')
+      const firstTree = barePath(first.worktreePath)
+      fs.writeFileSync(path.join(firstTree, 'new.txt'), 'committed')
+      git('-C', firstTree, 'add', 'new.txt')
+      git('-C', firstTree, 'commit', '-m', 'Worktree change')
+      const latest = git('-C', firstTree, 'rev-parse', 'HEAD')
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(directory, treeOf('two'))
+
+      await expect(worktrees.prepareRenamed(first.id, 'two')).rejects.toThrow()
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(treeOf('two'))).toBe(false)
+      expect(git('rev-parse', 'refs/heads/worktree-one')).toBe(latest)
+      expect(git('-C', firstTree, 'rev-parse', 'HEAD')).toBe(latest)
+      expect(fs.readFileSync(path.join(firstTree, 'new.txt'), 'utf8')).toBe('committed')
+
+      const record = store.listResources().find((r) => r.worktreeName === 'two')!
+      await worktrees.rebuild(record.id)
+      expect(git('-C', treeOf('two'), 'branch', '--show-current')).toBe('worktree-two')
+      expect(git('-C', treeOf('two'), 'rev-parse', 'HEAD')).toBe(latest)
     })
   }
 )
