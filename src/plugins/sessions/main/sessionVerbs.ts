@@ -405,7 +405,7 @@ export interface SessionVerbDeps extends Pick<
   workspaceOf(tabId: string): string | undefined
   allSessions(): SessionInfo[]
   tabOpen(tabId: string): boolean
-  pinnedWorkspaces(): PinnedWorkspace[]
+  pinnedWorkspaces(): Promise<PinnedWorkspace[]>
   peerNames(): PeerNameOf
   turnedOff(backend: BackendId): string | null
   sessionMethods(): SessionMethods
@@ -513,16 +513,16 @@ type StartPlace =
   | { ok: true; workspace: string; conductorTab?: string; helper?: true }
   | { ok: false; reply: AgentReply }
 
-function newSessionPlace(
+async function newSessionPlace(
   d: SessionVerbDeps,
   args: NewSessionArgs,
   callerTab: string,
   ws: string | undefined,
   overseer: boolean
-): StartPlace {
+): Promise<StartPlace> {
   const no = (text: string): StartPlace => ({ ok: false, reply: refused(text) })
   if (args.workspace !== undefined) {
-    const target = startableWorkspace(args.workspace, d.pinnedWorkspaces())
+    const target = startableWorkspace(args.workspace, await d.pinnedWorkspaces())
     if (!target.ok) return no(`koloft session new: ${target.error}`)
     return { ok: true, workspace: target.value, conductorTab: overseer ? callerTab : undefined }
   }
@@ -773,7 +773,8 @@ async function launchSibling(
       ownerWords,
       quietTurnEnds: true,
       // ADR-0026
-      trustFolder: !worktree && (helper || d.pinnedWorkspaces().some((w) => w.path === workspace)),
+      trustFolder:
+        !worktree && (helper || (await d.pinnedWorkspaces()).some((w) => w.path === workspace)),
       ...d.handOverLaunch(backend, preamble, args.prompt)
     })
   } finally {
@@ -1642,7 +1643,7 @@ export function sessionVerb(
       if (rest.length > 0 && !listsOther) return refused(LIST_USAGE, EXIT_USAGE)
       if (!listsOther)
         return ws ? listSessions(d, sessionsIn(ws), caller.session, ws) : refused(NO_WORKSPACE)
-      const found = resolveWorkspace(rest[1], d.pinnedWorkspaces())
+      const found = resolveWorkspace(rest[1], await d.pinnedWorkspaces())
       if (!found.ok) return refused(`koloft session list: ${found.error}`)
       return listSessions(d, sessionsIn(found.value.path), caller.session, found.value.path)
     }
@@ -1650,7 +1651,7 @@ export function sessionVerb(
       const parsed = parseNewSessionArgs(rest)
       if (!parsed.ok) return refused(`koloft session new: ${parsed.error}`, EXIT_USAGE)
       const backend = parsed.value.backend ?? caller.session.backendId
-      const place = newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
+      const place = await newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
       if (!place.ok) return place.reply
       const { workspace, conductorTab, helper } = place
       const notItsModel = anotherAgentsModel(backend, parsed.value.model)
@@ -1800,7 +1801,7 @@ export function sessionVerb(
     | { ok: false; why: string }
   > => {
     if (!raw) return { ok: false, why: 'This card did not say which workspace to start in.' }
-    const pinned = d.pinnedWorkspaces()
+    const pinned = await d.pinnedWorkspaces()
     const remoteTarget = parseRemoteKey(raw)
     if (!remoteTarget && !path.isAbsolute(raw))
       return { ok: false, why: 'That workspace is no longer in the sidebar.' }

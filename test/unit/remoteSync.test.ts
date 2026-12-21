@@ -272,7 +272,7 @@ it("hands on each agent's lines of the machine's heartbeat, stamped with when th
 
 // AGY§29
 it('says what is new in the mirror appeared on the machine after the round before the last one that pulled it began, skipping a failed heartbeat and a round whose pull failed', async () => {
-  const pullFails = { code: 23, stdout: '', stderr: 'rsync error' }
+  const pullFails = { code: 12, stdout: '', stderr: 'rsync error' }
   const asked: number[] = []
   const answered = (): Promise<RunResult> => {
     asked.push(Date.now())
@@ -289,6 +289,29 @@ it('says what is new in the mirror appeared on the machine after the round befor
   expect(runs).toHaveLength(4)
   expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
 })
+
+// AGY§29 PLATFORM§34
+for (const code of [23, 24])
+  it(`a round whose hook pull exits ${code}, which counts as pulled, leaves what is new in the mirror dated from the last round whose pull copied everything, and the next such round moves it on`, async () => {
+    const asked: number[] = []
+    answerWhenQueueEmpty = () => {
+      asked.push(Date.now())
+      rsyncAnswer =
+        asked.length === 2 ? { code, stdout: '', stderr: 'some files vanished' } : ok('')
+      return Promise.resolve(ok(''))
+    }
+    const afterRound = async (n: number): Promise<void> => {
+      while (asked.length < n) await tick(100)
+      await tick(1)
+    }
+    sync.start()
+    await afterRound(2)
+    expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+    await afterRound(3)
+    expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+    await afterRound(4)
+    expect(sync.newInTheMirrorSince('devbox')).toBe(asked[2])
+  })
 
 it('says the same while the hook pull that brings the lines in is still running as once it is over', async () => {
   const asked: number[] = []
@@ -1097,9 +1120,11 @@ describe('the hook mirror as Koloft found it before its first pull of this run',
   let mirror: string
   let log: string
   let hookPull: RunResult
-  const pullFails: RunResult = { code: 23, stdout: '', stderr: 'rsync error' }
+  let hooksPulled: string[]
+  const pullExits = (code: number): RunResult => ({ code, stdout: '', stderr: 'rsync error' })
 
   beforeEach(() => {
+    hooksPulled = []
     sync.stop()
     mirror = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sync-mirror-'))
     log = path.join(mirror, 'pty-a.status.jsonl')
@@ -1113,7 +1138,8 @@ describe('the hook mirror as Koloft found it before its first pull of this run',
       listen: () => () => {},
       targets: () => [target],
       heartbeatPieces: () => [],
-      onChange: () => {}
+      onChange: () => {},
+      onHooksPulled: (host) => hooksPulled.push(host)
     })
   })
 
@@ -1132,19 +1158,32 @@ describe('the hook mirror as Koloft found it before its first pull of this run',
     expect(sync.sizeInTheMirrorBeforeThisRun(path.join(mirror, 'pty-b.status.jsonl'))).toBe(0)
   })
 
-  it('says the mirror was pulled this run only once a pull of the hook folder succeeded, not while the machine answers its heartbeat and that pull fails', async () => {
-    hookPull = pullFails
-    sync.start()
-    await tick(1)
-    expect(sync.connected('devbox')).toBe(true)
-    expect(sync.mirrorPulledThisRun('devbox')).toBe(false)
-    const heldAtTheQuit = fs.statSync(log).size
-    fs.appendFileSync(log, '{"event":"stop"}\n')
-    hookPull = ok('')
-    await tick(2000)
-    expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
-    expect(sync.sizeInTheMirrorBeforeThisRun(log)).toBe(heldAtTheQuit)
-  })
+  for (const code of [12, 255])
+    it(`says the mirror was pulled this run only once a pull of the hook folder ran, not while the machine answers its heartbeat and that pull fails with exit ${code}`, async () => {
+      hookPull = pullExits(code)
+      sync.start()
+      await tick(1)
+      expect(sync.connected('devbox')).toBe(true)
+      expect(sync.mirrorPulledThisRun('devbox')).toBe(false)
+      expect(hooksPulled).toEqual([])
+      const heldAtTheQuit = fs.statSync(log).size
+      fs.appendFileSync(log, '{"event":"stop"}\n')
+      hookPull = ok('')
+      await tick(2000)
+      expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+      expect(hooksPulled).toContain('devbox')
+      expect(sync.sizeInTheMirrorBeforeThisRun(log)).toBe(heldAtTheQuit)
+    })
+
+  // PLATFORM§34
+  for (const code of [23, 24])
+    it(`says the mirror was pulled this run when the pull of the hook folder exits ${code}, having copied every file but one it could not read or that vanished`, async () => {
+      hookPull = pullExits(code)
+      sync.start()
+      await tick(1)
+      expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+      expect(hooksPulled).toEqual(['devbox'])
+    })
 })
 
 describe('pokeNow', () => {

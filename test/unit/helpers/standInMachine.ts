@@ -39,6 +39,7 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
     runScript: notSetUp('runScript'),
     reachOrThrow: notSetUp('reachOrThrow'),
     sshArgs: s.sshArgs ?? (() => []),
+    noteRoomWhenItEnds: () => {},
     loginPath: s.loginPath ?? (async () => ''),
     packageName: () => s.packageName ?? 'm-0000000000000000',
     tabFiles: s.tabFiles ?? notSetUp('tabFiles'),

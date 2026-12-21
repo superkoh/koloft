@@ -21,7 +21,7 @@ export const NO_BOT_PAGE =
 export const NO_TOKEN_ON_PAGE =
   'The Bot page showed no token; Koloft reloaded it. Reset the token again (the owner clicks Yes, Do It! while you stay detached), then run this again. If it still fails, tell the owner Koloft cannot read the token from the page, and stop.'
 export const NOT_SAVED =
-  'Koloft could not save the token in the Keychain; it reloaded the page. Tell the owner the Keychain refused it, and stop.'
+  'Koloft could not save the token on this Mac; it reloaded the page. Tell the owner Koloft could not save it, and stop.'
 export const SAVED =
   'Saved the bot token. Koloft reloaded the page, so the token is no longer on it, and is connecting; run koloft discord status in a few seconds.'
 export const NO_DISCORD_PAGE = 'No discord.com page is open in your Workbench browser.'
