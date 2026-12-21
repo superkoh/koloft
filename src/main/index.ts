@@ -335,7 +335,7 @@ import {
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
-import { pluginStateOf, switchesThatAct } from '@core/switches'
+import { pluginStateOf, switchesThatAct, whereItWasSwitched } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
@@ -3279,7 +3279,11 @@ app.whenReady().then(() => {
     pluginsOn: switchesThatAct,
     pluginsNews: (changed, lines) =>
       pluginsChangedNews(
-        PLUGINS.filter((p) => p.id in changed).map((p) => ({ name: p.name, on: changed[p.id] })),
+        PLUGINS.filter((p) => p.id in changed).map((p) => ({
+          name: p.name,
+          on: changed[p.id],
+          where: whereItWasSwitched(p)
+        })),
         lines
       ),
     showsPromptBeforeBind,
