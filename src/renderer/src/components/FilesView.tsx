@@ -54,6 +54,7 @@ export const READING_TAB_ID = 'files:reading'
 export interface FilesController {
   tabId: string | null
   view: FilesTab
+  setView: (v: FilesTab) => void
   baseChoice: BaseChoice
   setBaseChoice: (b: BaseChoice) => void
   filters: ChangeFilters
@@ -83,11 +84,8 @@ export interface FilesController {
   openInReadingArea: (path: string, line?: number) => void
 }
 
-export function useFilesController(
-  tabId: string | null,
-  root: string | null,
-  view: FilesTab
-): FilesController {
+export function useFilesController(tabId: string | null, root: string | null): FilesController {
+  const [view, setViewRaw] = useState<FilesTab>('changes')
   const baseChoice = useStore((s) => (tabId && s.changesBase[tabId]) || 'merge-base')
   const [filters, setFilters] = useState<ChangeFilters>(DEFAULT_FILTERS)
   const [menu, setMenu] = useState<FilesMenu | null>(null)
@@ -107,11 +105,11 @@ export function useFilesController(
   const openFile = useActiveOpenFile()
 
   const convAnchor = useStore((s) => (tabId ? boundSessionId(s, tabId) : undefined))
-  const parked = useRef(new Map<string, ChangeFilters>())
+  const parked = useRef(new Map<string, { view: FilesTab; filters: ChangeFilters }>())
   const lastTab = useRef<string | null>(tabId)
   const lastAnchor = useRef<string | undefined>(convAnchor)
-  const liveFilters = useRef(filters)
-  liveFilters.current = filters
+  const live = useRef({ view, filters })
+  live.current = { view, filters }
   useEffect(() => {
     if (!tabId) return
     const sameTab = tabId === lastTab.current
@@ -120,8 +118,10 @@ export function useFilesController(
     lastTab.current = tabId
     if (convAnchor) lastAnchor.current = convAnchor
     if (sameTab || sameConversation) return
-    if (prevTab) parked.current.set(prevTab, liveFilters.current)
-    setFilters(parked.current.get(tabId) ?? DEFAULT_FILTERS)
+    if (prevTab) parked.current.set(prevTab, live.current)
+    const next = parked.current.get(tabId)
+    setViewRaw(next?.view ?? 'changes')
+    setFilters(next?.filters ?? DEFAULT_FILTERS)
     setMenu(null)
     setSearchOpen(false)
     setAnchor(null)
@@ -150,6 +150,7 @@ export function useFilesController(
   useEffect(() => {
     if (!tabId || !filesReveal || filesReveal.nonce === revealed.current[tabId]) return
     revealed.current[tabId] = filesReveal.nonce
+    setViewRaw(filesReveal.view)
     if (filesReveal.view !== 'browse') return
     const opened = useStore.getState().openFiles[tabId]
     const src = opened?.src
@@ -168,9 +169,11 @@ export function useFilesController(
     [tabId]
   )
 
-  useEffect(() => {
-    if (view !== 'browse') setSearchOpen(false)
-  }, [view])
+  const setView = useCallback((v: FilesTab): void => {
+    setViewRaw(v)
+    setMenu(null)
+    if (v !== 'browse') setSearchOpen(false)
+  }, [])
 
   const openInReadingArea = useCallback(
     (path: string, line?: number): void => {
@@ -183,6 +186,7 @@ export function useFilesController(
   )
 
   const toggleSearch = useCallback((): void => {
+    setViewRaw('browse')
     setMenu(null)
     setSearchOpen((open) => !open)
     setSearchFocusNonce((n) => n + 1)
@@ -219,6 +223,7 @@ export function useFilesController(
     () => ({
       tabId,
       view,
+      setView,
       baseChoice,
       setBaseChoice,
       filters,
@@ -250,6 +255,7 @@ export function useFilesController(
     [
       tabId,
       view,
+      setView,
       baseChoice,
       setBaseChoice,
       filters,

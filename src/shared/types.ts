@@ -1529,12 +1529,12 @@ export interface SessionAuxState {
   browser?: SessionBrowserState
 }
 
-export type WorkbenchTabKind = 'changes' | 'files' | 'web' | 'file' | 'terminal'
+export type WorkbenchTabKind = 'files' | 'web' | 'file' | 'terminal'
 
 export type ArtifactView = 'render' | 'diff' | 'source'
 
 export interface PersistedTab {
-  kind: Exclude<WorkbenchTabKind, 'changes' | 'files' | 'terminal'>
+  kind: Exclude<WorkbenchTabKind, 'files' | 'terminal'>
   title: string
   url?: string
   path?: string
