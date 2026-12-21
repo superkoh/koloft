@@ -4566,6 +4566,17 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
   same, and so after `/compact` (one `compacted` record with the same keys). The
   compaction request differs only by `client_metadata.originator: "codex-tui"` on
   0.179.0 (openai/codex#68053); its text is the same.
+- **An MCP tool call is a `mcpToolCall` item.** 2026-12-18, `codex app-server
+  generate-json-schema` of 0.177.3 and of 0.179.0 (`npm pack
+  @openai/codex@0.179.0-darwin-arm64`), `definitions.ThreadItem` in
+  `codex_app_server_protocol.v2.schemas.json`, the same on both: required `type:
+  "mcpToolCall"`, `id`, `server`, `tool` (strings), `arguments` (any JSON) and `status`
+  (`inProgress`, `completed` or `failed`); optional `result` (`{content[],
+  structuredContent?, _meta?}`), `error` (`{message}`), `durationMs`, `appContext`
+  (`{connectorId, appName?, actionName?, linkId?, resourceUri?}`), `pluginId`,
+  `environmentId`, `readOnlyHint`, `mcpAppUi`, `mcpAppResourceUri`. Read from the schema;
+  no real turn with an MCP server was run for this. Koloft names a finished call by its
+  `tool` alone ("Used <tool>"), as it names a Claude Code MCP tool without its server.
 
 ## 20. A question the model asks, and an MCP server's form
 
