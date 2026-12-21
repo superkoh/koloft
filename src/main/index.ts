@@ -3765,11 +3765,6 @@ app.whenReady().then(() => {
       if (hiddenByClose) return
       sendToRenderer(CH.shortcut.browser, cmd)
     },
-    (cmd, from) => {
-      if (pageRouting.keptBySignInWindow(from, 'acts-on-the-app')) return
-      if (hiddenByClose) return
-      sendToRenderer(CH.shortcut.workbench, cmd)
-    },
     loadSettings().keepAwake
   )
   applyKeepAwake(loadSettings().keepAwake)

@@ -54,21 +54,6 @@ import '../changesView.css'
 import '../fileTree.css'
 import '../inlineDiff.css'
 
-export interface ChangeStep {
-  dir: 1 | -1
-  nonce: number
-}
-
-export function steppedBlock<T extends { offsetTop: number }>(
-  blocks: readonly T[],
-  scrollTop: number,
-  dir: 1 | -1
-): T | undefined {
-  return dir > 0
-    ? blocks.find((b) => b.offsetTop > scrollTop)
-    : blocks.findLast((b) => b.offsetTop < scrollTop)
-}
-
 export interface ChangesViewProps {
   root: string
   base: string | null | undefined
@@ -80,7 +65,6 @@ export interface ChangesViewProps {
   session: SessionInfo | null
   refreshNonce: number
   anchor: { rel: string; nonce: number } | null
-  step: ChangeStep | null
   active: boolean
   onOpenWeb: (path: string) => void
   sideWidth: number
@@ -150,7 +134,6 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     session,
     refreshNonce,
     anchor,
-    step,
     active,
     onOpenWeb,
     sideWidth,
@@ -490,35 +473,16 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
   }, [])
 
   const anchored = useRef(0)
-  const landed = useRef<{ rel: string; scrollTop: number } | null>(null)
   useEffect(() => {
-    if (!anchor) {
-      anchored.current = 0
-      landed.current = null
-    }
+    if (!anchor) anchored.current = 0
     const stream = streamEl.current
-    if (!anchor || !stream || anchor.nonce === anchored.current) return
+    if (!anchor || !stream || !load.done || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
     if (!el) return
     anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
-    landed.current = { rel: anchor.rel, scrollTop: stream.scrollTop }
-  }, [anchor, groups])
-
-  const stepped = useRef(step?.nonce ?? 0)
-  useEffect(() => {
-    const stream = streamEl.current
-    if (!step || !stream || step.nonce === stepped.current) return
-    stepped.current = step.nonce
-    const blocks = [...stream.querySelectorAll<HTMLElement>('.cv-blk')]
-    const at = landed.current
-    const stillWhereItLanded = at?.scrollTop === stream.scrollTop
-    const from = stillWhereItLanded ? blocks.findIndex((b) => b.dataset.path === at?.rel) : -1
-    const next =
-      from >= 0 ? blocks[from + step.dir] : steppedBlock(blocks, stream.scrollTop, step.dir)
-    if (next?.dataset.path) onScrollRequest(next.dataset.path)
-  }, [step, onScrollRequest])
+  }, [anchor, groups, load.done])
 
   const toggleExpand = useCallback(
     (path: string): void => {
