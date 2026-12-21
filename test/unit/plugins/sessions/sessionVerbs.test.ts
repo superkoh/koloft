@@ -1,7 +1,7 @@
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { describe, expect, it, vi } from 'vitest'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 import {
   findSessionRow,
   findSiblingTarget,
@@ -209,7 +209,7 @@ function harness(
   const leftWithoutItsQuestion: string[] = []
   const reportedToStarter: string[] = []
   const picksAsked: PickAsked[] = []
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-started-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-started-')
   const startedSessions = new StartedSessions(() => path.join(dir, 'started-sessions.json'))
   const moments = new Moments(PLUGINS)
   tellEachHelperItsRole(moments, () => BUTLER_HELPER_ROLE)

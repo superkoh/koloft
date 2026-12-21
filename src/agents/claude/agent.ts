@@ -51,7 +51,7 @@ export const agent = {
   // CC§30
   instructionFolders: ['.claude/rules'],
   // CC§9
-  trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
+  trustQuestion: 'Trust this folder?',
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],

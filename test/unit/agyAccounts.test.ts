@@ -816,6 +816,47 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     await probeAgyAccounts()
     expect(usageViews.get('agy-home:work')?.probeError).toBeUndefined()
   })
+
+  it('a read that finds a once-measured account signed out drops its earlier usage bars, so its row shows no usage, as an account never measured, and reads as not signed in', async () => {
+    const acct = agyAccount('work')
+    const usageViews = new Map<string, Partial<AccountView>>([
+      [
+        'agy-home:work',
+        {
+          quota: [{ id: 'gemini-5h', label: 'Gemini', used: 0.4, minutes: 300, resetsAt: 1 }],
+          quotaAt: Date.now()
+        }
+      ]
+    ])
+    const foldHomeSignIn = vi.fn()
+    const { probeAgyAccounts } = agyHomeAccounts({
+      app: { getPath: () => path.join(root, 'userData') },
+      accountViews: () => [acct],
+      allLimitedNotice: () => undefined,
+      findAccount: () => acct,
+      foldHomeSignIn,
+      listAccounts: () => [acct],
+      noteHomeAccount: () => {},
+      pushHomeAccount: () => {},
+      savedHomeUsageOf: () => undefined,
+      usageViews,
+      viewKey: (name, kind) => `${kind}:${name}`,
+      sessionAccounts: () => undefined,
+      keychainRead: async () => null,
+      keychainWrite: async () => true,
+      ownersGemini: () => owners,
+      agySessions: () => null,
+      signInInATab: async () => {
+        throw new Error('no sign-in here')
+      }
+    })
+    await probeAgyAccounts()
+    expect(foldHomeSignIn).toHaveBeenCalledWith('work', 'agy-home', false)
+    const shown = { ...acct, ...usageViews.get('agy-home:work') }
+    expect(shown.quota).toBeUndefined()
+    expect(shown.quotaAt).toBeUndefined()
+    expect(shown).toEqual(agyAccount('work'))
+  })
 })
 
 describe('an Antigravity account', () => {
