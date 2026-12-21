@@ -42,12 +42,14 @@ appended to pty-t1.status.jsonl:
 (nothing)
 === in the registration folder ===
 (nothing)
-##### shell-after, at the moment Claude Code moved that call to the background, before it wrote anything
+##### shell-after, at the moment Claude Code moved that call to the background, after it wrote early.txt
 === printed ===
 (nothing)
 === in the registration folder ===
-(nothing)
-##### prompt, the task-notification Claude Code sends when that background call ends, after it wrote late.txt
+appended to pty-t1.status.jsonl:
+{"tabId":"pty-t1","event":"shell-wrote","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","wrote":["<repo>/early.txt"]}
+
+##### prompt, the task-notification Claude Code sends when that moved call ends, after it wrote late.txt
 === printed ===
 {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls, the description of each Bash command, and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use."}}
 
@@ -55,6 +57,26 @@ appended to pty-t1.status.jsonl:
 appended to pty-t1.status.jsonl:
 {"tabId":"pty-t1","event":"prompt","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","message":"","tmux":""}
 {"tabId":"pty-t1","event":"shell-wrote","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","wrote":["<repo>/late.txt"]}
+
+##### shell-before (a Bash call the model starts with run_in_background)
+=== printed ===
+(nothing)
+=== in the registration folder ===
+(nothing)
+##### shell-after, which Claude Code fires at once for that call, after it wrote quick.txt
+=== printed ===
+(nothing)
+=== in the registration folder ===
+appended to pty-t1.status.jsonl:
+{"tabId":"pty-t1","event":"shell-wrote","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","wrote":["<repo>/quick.txt"]}
+
+##### prompt, the task-notification Claude Code sends when that run_in_background call ends, after it wrote slow.txt
+=== printed ===
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"The user's latest message begins: «look but do not change anything yet». Write everything the user reads — the short notes between tool calls, the description of each Bash command, and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use."}}
+
+=== in the registration folder ===
+appended to pty-t1.status.jsonl:
+{"tabId":"pty-t1","event":"prompt","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","message":"","tmux":""}
 
 ##### prompt, the task-notification of a background Agent call, which never ran as a Bash call
 === printed ===
