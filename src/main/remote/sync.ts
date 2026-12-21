@@ -522,7 +522,7 @@ export class RemoteSync {
           !hooks ||
           (hooks.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(hooks.code))
         ) {
-          st.lookedAt = askedAt
+          if (!hooks || hooks.code === 0) st.lookedAt = askedAt
           this.mirrorsPulledThisRun.add(host)
           this.deps.onHooksPulled?.(host)
         }

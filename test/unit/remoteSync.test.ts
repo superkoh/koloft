@@ -290,6 +290,29 @@ it('says what is new in the mirror appeared on the machine after the round befor
   expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
 })
 
+// AGY§29 PLATFORM§34
+for (const code of [23, 24])
+  it(`a round whose hook pull exits ${code}, which counts as pulled, leaves what is new in the mirror dated from the last round whose pull copied everything, and the next such round moves it on`, async () => {
+    const asked: number[] = []
+    answerWhenQueueEmpty = () => {
+      asked.push(Date.now())
+      rsyncAnswer =
+        asked.length === 2 ? { code, stdout: '', stderr: 'some files vanished' } : ok('')
+      return Promise.resolve(ok(''))
+    }
+    const afterRound = async (n: number): Promise<void> => {
+      while (asked.length < n) await tick(100)
+      await tick(1)
+    }
+    sync.start()
+    await afterRound(2)
+    expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+    await afterRound(3)
+    expect(sync.newInTheMirrorSince('devbox')).toBe(asked[0])
+    await afterRound(4)
+    expect(sync.newInTheMirrorSince('devbox')).toBe(asked[2])
+  })
+
 it('says the same while the hook pull that brings the lines in is still running as once it is over', async () => {
   const asked: number[] = []
   answerWhenQueueEmpty = () => (asked.push(Date.now()), Promise.resolve(ok('')))

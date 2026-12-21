@@ -1736,6 +1736,87 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
 
     // CC§2
+    for (const stopBeforeItsLines of [false, true])
+      it(`reports nothing for a turn that ended before Koloft quit when its last words and end record reach the mirror after the reopen, and reports the owner’s next turn once with its own words and reply when its Stop comes ${stopBeforeItsLines ? 'a pull before' : 'after'} its lines`, async () => {
+        const sid = `c1c1c1c1-0000-4000-8000-00000000070${stopBeforeItsLines ? 1 : 0}`
+        const { tracker, itsClaudeGoesOn } = await takenBack(
+          sid,
+          [...OLDER, turnEnd(1000), human(QUESTION, 3), said(text('Looking.'), 4)],
+          [statusLine(sid, 'start'), statusLine(sid, 'prompt'), statusLine(sid, 'stop')],
+          []
+        )
+        itsClaudeGoesOn([], [said(text('Found it.'), 5), turnEnd(2000)])
+        await settled()
+        expect(ended).toEqual([])
+        expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+
+        const nextTurn = [
+          writtenNow(human('the next question', 0)),
+          writtenNow(said(text('the next answer'), 0))
+        ]
+        if (stopBeforeItsLines) {
+          itsClaudeGoesOn([statusLine(sid, 'prompt')], [])
+          await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+          itsClaudeGoesOn([statusLine(sid, 'stop')], [])
+          await waitFor(tracker, (x) => x.tabId === TAB && x.status !== 'working')
+          itsClaudeGoesOn([], nextTurn)
+        } else {
+          itsClaudeGoesOn([statusLine(sid, 'prompt')], nextTurn)
+          await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+          itsClaudeGoesOn([statusLine(sid, 'stop')], [])
+        }
+        await expect
+          .poll(() => ended, untilEnded)
+          .toEqual([{ said: ['the next question'], reply: 'the next answer' }])
+        await settled()
+        expect(ended).toHaveLength(1)
+        expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+      })
+
+    // CC§34
+    it('a turn that ended before Koloft quit with an API error is not reported again after the reopen, and a scheduled wake-up’s turn after it is reported once with only its own reply', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000800'
+      const error = 'API Error: 529 Overloaded'
+      const { tracker, itsClaudeGoesOn } = await takenBack(
+        sid,
+        [
+          ...OLDER,
+          turnEnd(1000),
+          human(QUESTION, 3),
+          said(text('Looking.'), 4),
+          said(text(error), 5, { isApiErrorMessage: true })
+        ],
+        [
+          statusLine(sid, 'start'),
+          statusLine(sid, 'prompt'),
+          statusLine(sid, 'stop-failed', { message: error })
+        ],
+        []
+      )
+      await settled()
+      expect(ended).toEqual([])
+
+      itsClaudeGoesOn(
+        [statusLine(sid, 'prompt')],
+        [
+          writtenNow({
+            type: 'user',
+            isMeta: true,
+            isSidechain: false,
+            message: { role: 'user', content: 'check the build again' }
+          }),
+          writtenNow(said(text('The build passed.'), 0))
+        ]
+      )
+      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+      itsClaudeGoesOn([statusLine(sid, 'stop')], [])
+      await expect.poll(() => ended, untilEnded).toEqual([{ said: [], reply: 'The build passed.' }])
+      await settled()
+      expect(ended).toHaveLength(1)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+    })
+
+    // CC§2
     for (const taskSays of [false, true])
       it(`reports the turn open when Koloft quit, and not the older turn before it, when a turn Claude Code opened for a finished background task ${taskSays ? 'and answered with words' : 'and answered only with a tool call'} ran after it while Koloft was closed`, async () => {
         const sid = `c1c1c1c1-0000-4000-8000-00000000030${taskSays ? 1 : 0}`
