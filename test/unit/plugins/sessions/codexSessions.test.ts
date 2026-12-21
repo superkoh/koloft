@@ -2153,7 +2153,7 @@ describe('CodexSessions', () => {
         const scriptFile = path.join(directory, 'pty-reserved.sh')
         const script = fs.readFileSync(scriptFile, 'utf8')
         fs.rmSync(scriptFile)
-        const from = script.indexOf('set_table_line() {')
+        const from = script.search(/^cd .* \|\| exit 3$/m)
         const to = script.indexOf('\nS="', from)
         expect(from).toBeGreaterThanOrEqual(0)
         expect(to).toBeGreaterThan(from)
@@ -2161,7 +2161,7 @@ describe('CodexSessions', () => {
         const trustPart = script.slice(from, to)
         execFileSync('/bin/sh', ['-c', `H=${JSON.stringify(machineHome)}\n${trustPart}`])
         const config = fs.readFileSync(path.join(machineHome, 'config.toml'), 'utf8')
-        return [repo, worktree].filter((dir) => folderTrustLevel(config, dir) === 'trusted')
+        return [repo, worktree, own].filter((dir) => folderTrustLevel(config, dir) === 'trusted')
       }
       const resource: WorktreeResource = {
         id: randomUUID(),
