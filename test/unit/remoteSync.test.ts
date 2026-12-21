@@ -1093,6 +1093,60 @@ it('a wait for the first round ends when the sync stops before that round runs, 
   expect(done).toBe(true)
 })
 
+describe('the hook mirror as Koloft found it before its first pull of this run', () => {
+  let mirror: string
+  let log: string
+  let hookPull: RunResult
+  const pullFails: RunResult = { code: 23, stdout: '', stderr: 'rsync error' }
+
+  beforeEach(() => {
+    sync.stop()
+    mirror = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sync-mirror-'))
+    log = path.join(mirror, 'pty-a.status.jsonl')
+    fs.writeFileSync(log, '{"event":"prompt"}\n')
+    target.mirrorHookDir = mirror
+    hookPull = ok('')
+    sync = new RemoteSync({
+      run: () => Promise.resolve(ok('')),
+      rsync: (_host, remoteDir) =>
+        Promise.resolve(remoteDir === '.koloft/hook-sessions' ? hookPull : ok('')),
+      listen: () => () => {},
+      targets: () => [target],
+      heartbeatPieces: () => [],
+      onChange: () => {}
+    })
+  })
+
+  afterEach(() => {
+    fs.rmSync(mirror, { recursive: true, force: true })
+  })
+
+  it('remembers the size of each mirrored file as it was before the first pull, not what any pull of this run brought in, and a file the mirror did not hold then as empty', async () => {
+    const heldAtTheQuit = fs.statSync(log).size
+    sync.start()
+    await tick(1)
+    fs.appendFileSync(log, '{"event":"stop"}\n')
+    fs.writeFileSync(path.join(mirror, 'pty-b.status.jsonl'), '{"event":"prompt"}\n')
+    await tick(2000)
+    expect(sync.sizeInTheMirrorBeforeThisRun(log)).toBe(heldAtTheQuit)
+    expect(sync.sizeInTheMirrorBeforeThisRun(path.join(mirror, 'pty-b.status.jsonl'))).toBe(0)
+  })
+
+  it('says the mirror was pulled this run only once a pull of the hook folder succeeded, not while the machine answers its heartbeat and that pull fails', async () => {
+    hookPull = pullFails
+    sync.start()
+    await tick(1)
+    expect(sync.connected('devbox')).toBe(true)
+    expect(sync.mirrorPulledThisRun('devbox')).toBe(false)
+    const heldAtTheQuit = fs.statSync(log).size
+    fs.appendFileSync(log, '{"event":"stop"}\n')
+    hookPull = ok('')
+    await tick(2000)
+    expect(sync.mirrorPulledThisRun('devbox')).toBe(true)
+    expect(sync.sizeInTheMirrorBeforeThisRun(log)).toBe(heldAtTheQuit)
+  })
+})
+
 describe('pokeNow', () => {
   it('runs a round at once instead of waiting out the interval', async () => {
     target = { ...target, busy: false }

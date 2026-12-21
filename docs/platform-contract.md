@@ -5017,6 +5017,13 @@ Koloft dependents: the script that stops a Claude Code background command
   everything under it alone, `--delete` included. (2026-12-17, read with `ls -l` in the
   guest after a failed `make-dmg.sh` run; the exclude checked with `/usr/bin/rsync` on
   macOS 27.2 against a folder made unwritable with `chflags uchg`.)
+- **`--delete` leaves a file in the copy that an `--exclude` matches, but deletes one a
+  sender-only rule (`--filter=-s <pattern>`) matches.** Old installers in a copy's
+  `release/` stayed after `--exclude=/release/*` was added; with `--filter=-s
+  /release/*` the same sync deleted them, kept `release/mac-arm64` (named by an
+  `--include` before it) and left `test-results`, excluded with a plain `--exclude`,
+  alone. (2026-12-18, `/usr/bin/rsync` on macOS 27.2, between two local folders and into
+  the test VM.)
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
