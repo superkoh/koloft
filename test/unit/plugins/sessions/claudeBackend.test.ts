@@ -39,7 +39,8 @@ import {
   makeWorld,
   ON_THE_MACHINE,
   recordingPty,
-  recordingSsh
+  recordingSsh,
+  type World
 } from '../../helpers/agentTabs'
 import {
   SHELL_WROTE_EVENT,
@@ -140,6 +141,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   trackerHeard: [string, string, unknown][]
   writeTranscript(sid: string, records: object[]): void
   appendLog(name: string, lines: unknown[]): void
+  appendLogBeforeKoloftQuit(name: string, lines: unknown[]): void
   attachAnotherTab(tabId: string, tmuxName: string, sid: string): void
   closeTab(tabId: string): void
 } {
@@ -155,6 +157,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
     (id: string, what: unknown): void =>
       void trackerHeard.push([method, id, what])
   for (const id of attachedToARunningClaude) markAttached(id, true)
+  const mirrorBeforeThisRun = new Map<string, number>()
   const backend = new ClaudeBackend({
     pty: {
       get: (id: string) => (tabs[id] ? { alive: true } : undefined),
@@ -178,11 +181,16 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       setSessionCrons: heard('setSessionCrons'),
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
+      theNextStopEndsATurnReadAsHistory: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
-    machines: { newInTheMirrorSince: () => 0 },
+    machines: {
+      newInTheMirrorSince: () => 0,
+      sizeInTheMirrorBeforeThisRun: (file: string) => mirrorBeforeThisRun.get(file) ?? 0,
+      mirrorPulledThisRun: () => true
+    },
     sessionRebound: () => {},
     store: () => ({
       onSessionStart: () => {},
@@ -194,6 +202,11 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   } as unknown as ClaudeBackendDeps)
   backend.watchRemoteHookMirrors()
   const mirrorDir = mirrorHookDir(userData, 'devbox')
+  const appendLog = (name: string, lines: unknown[]): void =>
+    fs.appendFileSync(
+      path.join(mirrorDir, name),
+      lines.map((l) => `${JSON.stringify(l)}\n`).join('')
+    )
   return {
     boundTo,
     binds,
@@ -204,11 +217,12 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
         path.join(transcripts, `${sid}.jsonl`),
         records.map((r) => `${JSON.stringify(r)}\n`).join('')
       ),
-    appendLog: (name, lines) =>
-      fs.appendFileSync(
-        path.join(mirrorDir, name),
-        lines.map((l) => `${JSON.stringify(l)}\n`).join('')
-      ),
+    appendLog,
+    appendLogBeforeKoloftQuit: (name, lines) => {
+      appendLog(name, lines)
+      const file = path.join(mirrorDir, name)
+      mirrorBeforeThisRun.set(file, fs.statSync(file).size)
+    },
     attachAnotherTab: (tabId, tmuxName, sid) => {
       boundTo.set(tabId, sid)
       markAttached(tabId, true)
@@ -271,7 +285,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
 
   it('reports no turn that ended before Koloft quit again once it attaches to the claude still running there, yet follows its /clear and handles what it writes after that as it comes', async () => {
     const m = machineBackend(['pty-a'])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...endedTurn('sid-of-pty-a', 'stop'),
       lastRun('notify', 'sid-of-pty-a', { message: 'Claude needs your permission to use Bash' }),
@@ -291,7 +305,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
 
   it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there', async () => {
     const m = machineBackend(['pty-a'])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...endedTurn('sid-of-pty-a', 'stop'),
       lastRun('prompt', 'sid-of-pty-a'),
@@ -304,12 +318,126 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
   })
 
+  it('reports once, as just ended, the turn that was open when Koloft quit and ended while it was closed, once it attaches to the claude still running there, and then what that claude does as it comes', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'asked'])
+    expect(stopsOf(m.events, 'pty-a')).toEqual([{ type: 'stop' }])
+  })
+
+  // CC§34
+  it('reports the turn that was open when Koloft quit and ended with an API error while it was closed as failed, once it attaches to the claude still running there', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('stop-failed', 'sid-of-pty-a', { message: 'API Error: 529 Overloaded' })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
+    expect(stopsOf(m.events, 'pty-a')).toEqual([
+      { type: 'stop', failed: expect.stringContaining('529') }
+    ])
+  })
+
+  it('of the turns the claude still running there ran while Koloft was closed, reports only the end of the one open when Koloft quit, never one that started after it', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('stop', 'sid-of-pty-a'),
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      ...endedTurn('sid-of-pty-a', 'stop-failed')
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'asked'])
+    expect(stopsOf(m.events, 'pty-a')).toEqual([{ type: 'stop' }])
+  })
+
+  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, until its own stop comes', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('stop', 'sid-of-pty-a'),
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    await vi.waitFor(
+      () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt']),
+      { timeout: 5000 }
+    )
+    m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
+    await vi.waitFor(
+      () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'stop']),
+      { timeout: 5000 }
+    )
+  })
+
+  // CC§2
+  it('reports nothing of a turn open when Koloft quit that the owner stopped with Esc while it was closed, and does not take the stop of the turn after it as its end', async () => {
+    const m = machineBackend(['pty-a'])
+    const statsOfTheLog = statsOf('pty-gone.status.jsonl')
+    try {
+      m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+        { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+        lastRun('prompt', 'sid-of-pty-a')
+      ])
+      m.appendLog('pty-gone.status.jsonl', endedTurn('sid-of-pty-a', 'stop'))
+      await vi.waitFor(() => expect(statsOfTheLog()).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+      m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+      await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('asked'), {
+        timeout: 5000
+      })
+      expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
+    } finally {
+      vi.mocked(fs.promises.stat).mockRestore()
+    }
+  })
+
+  it('does not report again, to a tab that attaches later in the same run to the claude still running there, the end of the turn open when Koloft quit that the first tab already reported', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toContain('stop'), { timeout: 5000 })
+    m.closeTab('pty-a')
+    m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sa', 'sid-of-pty-a')
+    m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+    await vi.waitFor(() => expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toContain('asked'), {
+      timeout: 5000
+    })
+    expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toEqual(['prompt', 'asked'])
+    expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
+  })
+
   it('reports no turn that ended before Koloft quit again even when the log of the claude still running there is longer than one read of it', async () => {
     const m = machineBackend(['pty-a'])
     const turnsOfALongDay = Array.from({ length: TURNS_IN_A_LOG_LONGER_THAN_ONE_READ }, () =>
       endedTurn('sid-of-pty-a', 'stop', { message: A_LONG_PROMPT })
     ).flat()
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...turnsOfALongDay,
       { ...lastRun('start', 'sid-new'), source: 'clear' }
@@ -332,7 +460,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       const turnsOfALongDay = Array.from({ length: TURNS_IN_A_LOG_LONGER_THAN_ONE_READ }, () =>
         endedTurn('sid-of-pty-a', 'stop', { message: A_LONG_PROMPT })
       ).flat()
-      m.appendLog('pty-gone.status.jsonl', [
+      m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
         { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
         ...turnsOfALongDay,
         { ...lastRun('start', 'sid-new'), source: 'clear' }
@@ -349,7 +477,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     const m = machineBackend()
     const statsOfTheLog = statsOf('pty-gone.status.jsonl')
     try {
-      m.appendLog('pty-gone.status.jsonl', [
+      m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
         { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
         ...endedTurn('sid-of-pty-a', 'stop'),
         { ...lastRun('start', 'sid-new'), source: 'clear' },
@@ -378,64 +506,52 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     const world = makeWorld()
     const firstRead = holdFirstReadOf('pty-gone.status.jsonl')
     try {
-      const mirror = mirrorHookDir(world.userData, MACHINE)
-      const log = path.join(mirror, 'pty-gone.status.jsonl')
-      const itsLines = (...events: string[]): string =>
-        events
-          .map(
-            (event) =>
-              `${JSON.stringify({
-                tabId: 'pty-gone',
-                event,
-                sessionId: STILL_RUNNING_THERE,
-                message: '',
-                tmux: tmuxSessionName(STILL_RUNNING_THERE),
-                ...(event === 'start' && { source: 'startup', [START_IN_STATUS_LOG]: true })
-              })}\n`
-          )
-          .join('')
-      fs.mkdirSync(mirror, { recursive: true })
+      const log = logOfTheClaudeStillRunningThere(world)
       fs.appendFileSync(log, itsLines('start', 'prompt', 'stop'))
-      const events: unknown[] = []
-      let remote: RemoteTab | undefined
-      let bound: string | undefined
-      const recorded = recordingPty('pty-a').pty as object
-      const backend = claudeBackendIn(
-        world,
-        { ...recorded, get: (id: string) => (id === 'pty-a' ? { alive: true } : undefined) },
-        {
-          machine: { run: recordingSsh().run, alive: () => new Set([STILL_RUNNING_THERE]) },
-          remoteTargets: () => [{ host: MACHINE, paths: [] }],
-          tracker: {
-            track: (_id: string, _cwd: string, tracking?: RemoteTab) => void (remote = tracking),
-            bindSession: (_id: string, _transcript: string, sid: string) => void (bound = sid),
-            infoOf: (id: string) => (id === 'pty-a' && bound ? { sessionId: bound } : undefined),
-            remoteOf: (id: string) => (id === 'pty-a' ? remote : undefined),
-            list: () => (remote ? [{ tabId: 'pty-a', alive: true }] : [])
-          } as unknown as Partial<ClaudeBackendDeps['tracker']>,
-          events: (id: string, event: unknown) => void events.push([id, event])
-        }
-      )
-      backend.watchRemoteHookMirrors()
-      const attached = await backend.create({
-        kind: 'claude',
-        cwd: ON_THE_MACHINE,
-        tabId: 'pty-a',
-        resumeSessionId: STILL_RUNNING_THERE
+      const whenKoloftQuit = fs.statSync(log).size
+      const tab = await attachThroughItsBackend(world, {
+        sizeInTheMirrorBeforeThisRun: (file: string) => (file === log ? whenKoloftQuit : 0)
       })
-      expect(attached.ok).toBe(true)
-      expect(bound).toBe(STILL_RUNNING_THERE)
       await vi.waitFor(() => expect(firstRead.triesHeldBack()).toBeGreaterThanOrEqual(2), {
         timeout: 5000
       })
       fs.appendFileSync(log, itsLines('prompt', 'stop'))
       firstRead.letThrough()
-      await vi.waitFor(() => expect(turnsOf(events, 'pty-a')).toContain('stop'), {
+      await vi.waitFor(() => expect(turnsOf(tab.events, 'pty-a')).toContain('stop'), {
         timeout: 5000
       })
-      expect(turnsOf(events, 'pty-a')).toEqual(['prompt', 'stop'])
+      expect(turnsOf(tab.events, 'pty-a')).toEqual(['prompt', 'stop'])
     } finally {
       vi.mocked(fs.promises.stat).mockRestore()
+      await world.gone()
+    }
+  })
+
+  it('when the first pull of the hook folder in this run failed and the mirror still holds the log as it was before Koloft quit, reports of what the next good pull brings only the end of the turn open when Koloft quit, then what comes after live', async () => {
+    const world = makeWorld()
+    try {
+      const log = logOfTheClaudeStillRunningThere(world)
+      fs.appendFileSync(log, itsLines('start', 'prompt', 'stop', 'prompt'))
+      const whenKoloftQuit = fs.statSync(log).size
+      let pulledThisRun = false
+      const tab = await attachThroughItsBackend(world, {
+        sizeInTheMirrorBeforeThisRun: (file: string) => (file === log ? whenKoloftQuit : 0),
+        mirrorPulledThisRun: () => pulledThisRun
+      })
+      await new Promise((r) => setTimeout(r, A_MIRROR_POLL_GOES_BY_MS))
+      fs.appendFileSync(log, itsLines('stop', 'prompt', 'stop', 'prompt', 'stop'))
+      pulledThisRun = true
+      tab.backend.mirrorPulled(MACHINE)
+      await vi.waitFor(() => expect(turnsOf(tab.events, 'pty-a')).toContain('stop'), {
+        timeout: 5000
+      })
+      fs.appendFileSync(log, itsLines('prompt', 'ask'))
+      tab.backend.mirrorPulled(MACHINE)
+      await vi.waitFor(() => expect(turnsOf(tab.events, 'pty-a')).toContain('asked'), {
+        timeout: 5000
+      })
+      expect(turnsOf(tab.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'asked'])
+    } finally {
       await world.gone()
     }
   })
@@ -444,7 +560,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     const m = machineBackend(['pty-a'])
     const statsOfTheLog = statsOf('pty-gone.status.jsonl')
     try {
-      m.appendLog('pty-gone.status.jsonl', [
+      m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
         { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
         ...endedTurn('sid-of-pty-a', 'stop')
       ])
@@ -493,7 +609,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   // CC§2
   it('takes a turn the owner stopped with Esc, which leaves a prompt and no stop, as over once a later turn starts, so of the log of the claude still running there only the turn open at its end is reported once Koloft attaches to it', async () => {
     const m = machineBackend(['pty-a'])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       lastRun('prompt', 'sid-of-pty-a'),
       ...endedTurn('sid-of-pty-a', 'stop'),
@@ -512,7 +628,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   // CC§8
   it('still remembers the files a shell command wrote and the session crons from the turns of the claude still running there that ended before Koloft quit, without reporting those turns again', async () => {
     const m = machineBackend(['pty-a'])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       lastRun('prompt', 'sid-of-pty-a'),
       {
@@ -540,7 +656,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       { type: 'continued-in', continuedInSessionId: 'sid-moved' }
     ])
     m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...endedTurn('sid-of-pty-a', 'stop'),
       ...endedTurn('sid-moved', 'stop')
@@ -552,7 +668,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   // CC§5
   it('lets the lines another session wrote into the log of the claude still running there neither end nor open its own turn, and reports none of them, once Koloft attaches to it', async () => {
     const m = machineBackend(['pty-a'])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...endedTurn('sid-of-pty-a', 'stop'),
       lastRun('prompt', 'sid-of-pty-a'),
@@ -570,7 +686,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   // CC§8
   it('remembers the background tasks the last stop of the claude still running there listed as still running, without reporting that turn as ended again, once Koloft attaches to it', async () => {
     const m = machineBackend(['pty-a'])
-    m.appendLog('pty-gone.status.jsonl', [
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       lastRun('prompt', 'sid-of-pty-a'),
       lastRun('stop', 'sid-of-pty-a', { bgl: 'b0:local_bash' }),
@@ -651,6 +767,78 @@ function holdFirstReadOf(logName: string): {
 
 function endedTurn(sid: string, end: 'stop' | 'stop-failed', prompt: object = {}): object[] {
   return [lastRun('prompt', sid, prompt), lastRun(end, sid)]
+}
+
+const A_MIRROR_POLL_GOES_BY_MS = 2500
+
+function logOfTheClaudeStillRunningThere(world: World): string {
+  const mirror = mirrorHookDir(world.userData, MACHINE)
+  fs.mkdirSync(mirror, { recursive: true })
+  return path.join(mirror, 'pty-gone.status.jsonl')
+}
+
+function itsLines(...events: string[]): string {
+  return events
+    .map(
+      (event) =>
+        `${JSON.stringify({
+          tabId: 'pty-gone',
+          event,
+          sessionId: STILL_RUNNING_THERE,
+          message: '',
+          tmux: tmuxSessionName(STILL_RUNNING_THERE),
+          ...(event === 'start' && { source: 'startup', [START_IN_STATUS_LOG]: true }),
+          ...(event === 'ask' && { ask: AN_OPEN_QUESTION })
+        })}\n`
+    )
+    .join('')
+}
+
+async function attachThroughItsBackend(
+  world: World,
+  machines: Partial<ClaudeBackendDeps['machines']>
+): Promise<{ backend: ClaudeBackend; events: unknown[] }> {
+  const events: unknown[] = []
+  let remote: RemoteTab | undefined
+  let bound: string | undefined
+  const recorded = recordingPty('pty-a').pty as object
+  const backend = claudeBackendIn(
+    world,
+    { ...recorded, get: (id: string) => (id === 'pty-a' ? { alive: true } : undefined) },
+    {
+      machine: { run: recordingSsh().run, alive: () => new Set([STILL_RUNNING_THERE]) },
+      remoteTargets: () => [{ host: MACHINE, paths: [] }],
+      machines,
+      tracker: {
+        track: (_id: string, _cwd: string, tracking?: RemoteTab) => void (remote = tracking),
+        bindSession: (_id: string, _transcript: string, sid: string) => void (bound = sid),
+        infoOf: (id: string) => (id === 'pty-a' && bound ? { sessionId: bound } : undefined),
+        remoteOf: (id: string) => (id === 'pty-a' ? remote : undefined),
+        list: () => (remote ? [{ tabId: 'pty-a', alive: true }] : [])
+      } as unknown as Partial<ClaudeBackendDeps['tracker']>,
+      events: (id: string, event: unknown) => void events.push([id, event])
+    }
+  )
+  backend.watchRemoteHookMirrors()
+  const attached = await backend.create({
+    kind: 'claude',
+    cwd: ON_THE_MACHINE,
+    tabId: 'pty-a',
+    resumeSessionId: STILL_RUNNING_THERE
+  })
+  expect(attached.ok).toBe(true)
+  expect(bound).toBe(STILL_RUNNING_THERE)
+  return { backend, events }
+}
+
+function anOpenQuestion(sid: string): object[] {
+  return [lastRun('prompt', sid), lastRun('ask', sid, { ask: AN_OPEN_QUESTION })]
+}
+
+function stopsOf(events: unknown[], tab: string): unknown[] {
+  return (events as [string, { type: string }][])
+    .filter(([id, e]) => id === tab && e.type === 'stop')
+    .map(([, e]) => e)
 }
 
 function turnsOf(events: unknown[], tab: string): string[] {

@@ -1,9 +1,13 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
+import type { ClaudeBackend, ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { encodeCwd } from '@shared/cwdKey'
 import { MAX_READ_TURNS } from '@shared/turns'
+import type { SessionEvent } from '@shared/sessionEvent'
+import { markAttached } from '../../../../src/main/tabIds'
+import { mirrorHookDir } from '../../../../src/main/remote/paths'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -1388,6 +1392,170 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       await expect
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green'])
+    })
+  })
+
+  describe('a remote tab Koloft takes back after a restart, whose claude ran on there while Koloft was closed', () => {
+    const RCWD = '/home/koh/app'
+    const TAB = 'tabTakenBack'
+    const OLDER = [human('an older question', 1), said(text('an older answer'), 2)]
+    const OPEN_AT_THE_QUIT = [
+      human('the question open at the quit', 3),
+      said(text('the answer to it'), 4)
+    ]
+    const RUN_WHILE_CLOSED = [human('a later question', 5), said(text('a later answer'), 6)]
+    const ended: { said: string[]; reply: string; cutShort?: string; error?: string }[] = []
+
+    const statusLine = (sid: string, event: string, more: object = {}): object => ({
+      tabId: 'pty-of-the-last-run',
+      event,
+      sessionId: sid,
+      message: '',
+      tmux: `k-${sid}`,
+      ...(event === 'start' && { source: 'startup' }),
+      ...more
+    })
+
+    async function takenBack(
+      sid: string,
+      transcript: unknown[],
+      beforeTheQuit: object[],
+      whileClosed: object[]
+    ): Promise<{
+      tracker: SessionTracker
+      itsClaudeGoesOn(statusLines: object[], records: unknown[]): void
+    }> {
+      ended.length = 0
+      const userData = fs.mkdtempSync(path.join(home, 'user-data-'))
+      const projects = path.join(home, 'remote', sid, 'projects')
+      const file = path.join(projects, encodeCwd(RCWD), sid + '.jsonl')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, transcript.map((l) => JSON.stringify(l) + '\n').join(''))
+      const tracker = newTracker()
+      tracker.on('turn-ended', ({ turn }) =>
+        ended.push({
+          said: turn.said.map((l) => l.text),
+          reply: turn.reply,
+          ...(turn.cutShort && { cutShort: turn.cutShort }),
+          ...(turn.error && { error: turn.error })
+        })
+      )
+      tracker.track(TAB, RCWD, { host: 'devbox', projectsRoot: projects, tmuxName: `k-${sid}` })
+      tracker.bindSession(TAB, file, sid, RCWD)
+      await waitFor(tracker, (x) => x.tabId === TAB && x.title === 'an older question')
+      markAttached(TAB, true)
+      const mirror = mirrorHookDir(userData, 'devbox')
+      const log = path.join(mirror, 'pty-of-the-last-run.status.jsonl')
+      const lines = (of: object[]): string => of.map((l) => JSON.stringify(l) + '\n').join('')
+      fs.mkdirSync(mirror, { recursive: true })
+      fs.writeFileSync(log, lines(beforeTheQuit))
+      const whenKoloftQuit = fs.statSync(log).size
+      fs.appendFileSync(log, lines(whileClosed))
+      const { ClaudeBackend } = await import('../../../../src/agents/claude/main/backend')
+      const backend: ClaudeBackend = new ClaudeBackend({
+        pty: {
+          get: (id: string) => (id === TAB ? { alive: true } : undefined),
+          clearResumeIntent: () => {}
+        },
+        tracker,
+        hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
+        remoteTargets: () => [{ host: 'devbox', paths: [] }],
+        machines: {
+          newInTheMirrorSince: () => 0,
+          sizeInTheMirrorBeforeThisRun: (f: string) => (f === log ? whenKoloftQuit : 0),
+          mirrorPulledThisRun: () => true
+        },
+        sessionRebound: () => {},
+        store: () => ({ onSessionStart: () => {}, onSessionBound: () => {} }),
+        userData: () => userData,
+        events: (id: string, event: SessionEvent) => backend.observe(id, event)
+      } as unknown as ClaudeBackendDeps)
+      backend.watchRemoteHookMirrors()
+      return {
+        tracker,
+        itsClaudeGoesOn: (statusLines, records) => {
+          appendLive(file, ...records)
+          fs.appendFileSync(log, lines(statusLines))
+          backend.mirrorPulled('devbox')
+        }
+      }
+    }
+
+    const untilEnded = { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS }
+    const settled = (): Promise<void> =>
+      new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+
+    afterEach(() => markAttached(TAB, false))
+
+    it('reports the turn that was open when Koloft quit and ended while it was closed once, with its own words, as a turn just ended, and not the turn run after it while Koloft was closed', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000001'
+      const { tracker } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT, ...RUN_WHILE_CLOSED],
+        [
+          statusLine(sid, 'start'),
+          statusLine(sid, 'prompt'),
+          statusLine(sid, 'stop'),
+          statusLine(sid, 'prompt')
+        ],
+        [statusLine(sid, 'stop'), statusLine(sid, 'prompt'), statusLine(sid, 'stop')]
+      )
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([{ said: ['the question open at the quit'], reply: 'the answer to it' }])
+      await settled()
+      expect(ended).toHaveLength(1)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+    })
+
+    // CC§34
+    it('reports the turn that was open when Koloft quit and ended with an API error while it was closed as failed, with that error', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000002'
+      const { tracker } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+        [statusLine(sid, 'stop-failed', { message: 'API Error: 529 Overloaded' })]
+      )
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([
+          {
+            said: ['the question open at the quit'],
+            reply: 'the answer to it',
+            cutShort: 'failed',
+            error: expect.stringContaining('529')
+          }
+        ])
+      expect(runtimeOf(tracker).failedTurn(TAB)).toContain('529')
+    })
+
+    it('reports the end of the turn open when Koloft quit with its own words, leaves a turn started after it while Koloft was closed running and unreported, and reports that turn once, with its reply, when its own Stop comes', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000003'
+      const { tracker, itsClaudeGoesOn } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT, RUN_WHILE_CLOSED[0]],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+        [statusLine(sid, 'stop'), statusLine(sid, 'prompt')]
+      )
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([{ said: ['the question open at the quit'], reply: 'the answer to it' }])
+      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+      await settled()
+      expect(ended).toHaveLength(1)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).toBe('working')
+
+      itsClaudeGoesOn([statusLine(sid, 'stop')], [said(text('a later answer'), 0)])
+      await expect.poll(() => ended.length, untilEnded).toBe(2)
+      expect(ended[0]).toEqual({
+        said: ['the question open at the quit'],
+        reply: 'the answer to it'
+      })
+      expect(ended[1].reply).toBe('a later answer')
+      await settled()
+      expect(ended).toHaveLength(2)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
     })
   })
 
