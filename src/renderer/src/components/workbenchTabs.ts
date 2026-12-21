@@ -183,11 +183,15 @@ export function openTab(
     hasTarget && opts.source !== 'cdp' ? set.tabs.find((t) => sameTarget(t, opts)) : undefined
   if (hit) {
     if (opts.source === 'user') {
-      const withLine =
-        opts.line === undefined
-          ? set
-          : { ...set, tabs: set.tabs.map((t) => (t.id === hit.id ? { ...t, line: opts.line } : t)) }
-      return { set: activateTab(withLine, hit.id), tabId: hit.id, created: false, evicted: null }
+      const repointed =
+        (!hit.sourceTabId || hit.sourceTabId === FILES_TAB_ID) && opts.sourceTabId === FILES_TAB_ID
+      const found = {
+        ...hit,
+        line: opts.line ?? hit.line,
+        ...(repointed && { sourceTabId: opts.sourceTabId, sourcePath: opts.sourcePath })
+      }
+      const patched = { ...set, tabs: set.tabs.map((t) => (t.id === hit.id ? found : t)) }
+      return { set: activateTab(patched, hit.id), tabId: hit.id, created: false, evicted: null }
     }
     const at = opts.agentOpenedAt
     if (hit.id === set.activeId && at === undefined) {
