@@ -8040,9 +8040,12 @@ echo end`, one run per row.
 No `PostToolUse` came for the call at its end in any row. So when a call's `PostToolUse`
 holds `backgroundTaskId` and its `tool_input` has no `run_in_background: true`, Koloft logs
 what that look found and keeps the folder state it read as the call's snapshot, and runs `shell_wrote` for each
-`<tool-use-id>` a `UserPromptSubmit` names. A moved call is stopped 10 minutes after the move
-(the move's tool result above), so that look spans at most that long; a `run_in_background`
-call has no such stop, so Koloft still looks only at its start. Koloft's hook script so
+`<tool-use-id>` a `UserPromptSubmit` names. Neither kind is stopped (§43), so that look
+spans the command's whole run and takes in any file changed in the folder meanwhile, by
+whoever. A moved call is one the model ran to wait for (a build, a test run); a
+`run_in_background` call is also how a model starts a server that runs as long as the
+session, whose end would bring every change of those hours, so Koloft still looks at such a
+call only at its start. Koloft's hook script so
 changed, the three runs again with the command's first `echo` writing `early.txt`, logged
 `early.txt` at the move and `late.txt` at the notification in the first two rows, and
 `early.txt` alone, at the call's start, in the third. Not
