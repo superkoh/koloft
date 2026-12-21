@@ -15,7 +15,6 @@ import type {
 import type { CronEffort } from './efforts'
 import type { ModelChoices } from './modelNames'
 import type { LaunchNotice } from './pickAgain'
-import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -1143,7 +1142,7 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type { ShowCategoryShortcut }
+export type ShowCategoryShortcut = 'show-changes' | 'show-files' | 'show-web' | 'show-terminal'
 
 export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
 
