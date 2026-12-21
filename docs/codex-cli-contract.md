@@ -3780,7 +3780,14 @@ command's `item/started`. One run of each case.
   writer"` (its log: `thread-store conflict`); the first server's `thread/loaded/list`
   held the thread, the second's was empty. Once the first was stopped with
   `stopCodexServerCmd`, the same `thread/resume` on the second answered `idle`, its last
-  turn `completed`.
+  turn `completed`, since the stand-in answered at once.
+- Whether the stopped turn reads `completed` depends on how fast the model answers the
+  killed command. Measured 2026-12-21 on the same setup, 4 s after the client left, two
+  runs each, the turn read with `thread/read` on a new server: the stop's SIGTERM ended
+  the command (`exited with code 143`) and Codex asked the model once more. An answer after 0
+  or 500 ms ended the turn `completed` with that answer (the stop took 0.23 and 0.65 s);
+  one after 3 s came too late, the stop's SIGKILL ended the server at 1.25 s, and the turn
+  read `interrupted`, `completedAt: null`.
 
 **A `--stdio` app-server outlives a link that drops without a word.** Measured 2026-10-17,
 `@openai/codex@0.162.0` by npm on the Docker SSH lab's Debian 12 target, reached from the
