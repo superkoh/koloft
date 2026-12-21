@@ -4010,6 +4010,7 @@ const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   driverOf: (guestId) => sessionDrivingGuest(guestId),
   drivenFromAnotherMachine: (guestId) => guestDrivenFromAnotherMachine(guestId),
   openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
+  fenceForGood: (guestId) => fenceForGood(guestId),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
   showMainWindow,
@@ -5958,6 +5959,7 @@ const {
 const {
   cdpOps,
   cdpEnvDir,
+  fenceForGood,
   guestDrivenFromAnotherMachine,
   notePageOpenedForAMachine,
   originDrivenFromAnotherMachine,

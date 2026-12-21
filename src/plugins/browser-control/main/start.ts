@@ -2,6 +2,7 @@ import type { BuildLater, PluginStart } from '@core/pluginStart'
 import { CdpOps, type CdpOpsDeps } from './cdpOps'
 import {
   cdpEnvDir,
+  fenceForGood,
   guestDrivenFromAnotherMachine,
   notePageOpenedForAMachine,
   originDrivenFromAnotherMachine,
@@ -26,6 +27,7 @@ export interface BrowserControlStartDeps {
 
 const relay = {
   cdpEnvDir,
+  fenceForGood,
   guestDrivenFromAnotherMachine,
   notePageOpenedForAMachine,
   originDrivenFromAnotherMachine,

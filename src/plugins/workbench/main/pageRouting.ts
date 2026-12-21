@@ -18,7 +18,7 @@ import {
 import { routeFor } from '@shared/browserRoute'
 import { guestMenuItems } from './pageRules'
 import { awaitGuestFor } from './extensionManager'
-import { openSignInWindow } from './signInWindow'
+import { openSignInWindow, type PopupWindowOptions } from './signInWindow'
 import type { WebPages } from './webPages'
 import { CHANNELS } from '../shared/ipc'
 
@@ -30,12 +30,14 @@ export interface PageRoutingDeps {
   driverOf(guestId: number): string | null
   drivenFromAnotherMachine(guestId: number): boolean
   openAsDrivingAgentsTab(guestId: number, url: string): boolean
+  fenceForGood(guestId: number): void
   handsOn(event: unknown, input: { type: string }): void
   mainWindow(): BrowserWindow | null
   showMainWindow(win: BrowserWindow): void
   showSignInWindows: boolean
 }
 
+const BLANK_PAGE = 'about:blank'
 const POPUP_WINDOW_FEATURES = /(^|[\s,])(popup|(inner)?width|(inner)?height)\s*(=|,|$)/i
 
 export class PageRouting {
@@ -163,11 +165,27 @@ export class PageRouting {
       opener.removeListener('destroyed', close)
       host?.removeListener('closed', close)
     })
+    this.watchLikeItsOpener(popup, opener)
+  }
+
+  private watchLikeItsOpener(popup: WebContents, opener: WebContents): void {
     const popupId = popup.id
     void this.d.pages.reportedOwner(opener.id).then((owner) => {
       if (owner) this.d.pages.recordOwner(popupId, owner)
     })
     this.d.pages.popupOpened(popup)
+  }
+
+  private becomesATabOnceItHasAnAddress(popup: WebContents, opener: WebContents): void {
+    if (this.d.drivenFromAnotherMachine(opener.id)) this.d.fenceForGood(popup.id)
+    this.watchLikeItsOpener(popup, opener)
+    popup.on('will-navigate', (e) => e.preventDefault())
+    popup.once('will-navigate', ({ url }) => {
+      this.routeGuestPopup(url, opener)
+      setImmediate(() => {
+        if (!popup.isDestroyed()) popup.close()
+      })
+    })
   }
 
   private opensAsSignInWindow(
@@ -177,7 +195,7 @@ export class PageRouting {
     return (
       disposition === 'new-window' &&
       POPUP_WINDOW_FEATURES.test(features) &&
-      /^https?:/i.test(url) &&
+      (url === BLANK_PAGE || /^https?:/i.test(url)) &&
       !this.d.pages.isOverlay(from) &&
       this.d.driverOf(from.id) === null &&
       !this.d.drivenFromAnotherMachine(from.id) &&
@@ -197,6 +215,16 @@ export class PageRouting {
               const { host, page } = openSignInWindow(options, this.d.showSignInWindows)
               this.adoptSignInWindow(host, page, contents)
               return page
+            }
+          }
+        }
+        // PLATFORM§8
+        if (details.url === BLANK_PAGE) {
+          return {
+            action: 'allow',
+            createWindow: ({ webContents: popup }: PopupWindowOptions) => {
+              this.becomesATabOnceItHasAnAddress(popup!, contents)
+              return popup!
             }
           }
         }
