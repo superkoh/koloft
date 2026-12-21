@@ -299,6 +299,7 @@ export class CodexObservation {
   private generation = 0
   private threadId?: string
   private liveTurns = new Set<string>()
+  private turnsStarted = 0
   private model?: string
   private pricedThrough = 0
   private longContextSurchargeUsd = 0
@@ -630,6 +631,7 @@ export class CodexObservation {
       this.status(p.status)
     } else if (method === 'turn/started') {
       const turn = record(p.turn)
+      this.turnsStarted++
       if (typeof turn.id === 'string') {
         this.liveTurns.add(turn.id)
         this.leftRunning?.turns.started(this.threadId, turn.id)
@@ -651,7 +653,10 @@ export class CodexObservation {
           if (sent.started && (sent.turnId ?? turn.id) === turn.id)
             this.queuedByKoloft.delete(clientId)
       const fresh = typeof turn.id === 'string' && this.liveTurns.delete(turn.id)
-      if (!fresh) return
+      if (!fresh) {
+        if (typeof turn.id === 'string') this.leftRunning?.turns.forget(this.threadId, turn.id)
+        return
+      }
       const stillLive = [...this.liveTurns].at(-1)
       if (stillLive) this.leftRunning?.turns.started(this.threadId, stillLive)
       else this.leftRunning?.turns.over(this.threadId)
@@ -745,13 +750,14 @@ export class CodexObservation {
     const left = this.leftRunning
     const turnId = left?.turns.of(threadId)
     if (!left || !turnId) return
+    const startedBeforeTheRead = this.turnsStarted
     const turns = await left.readTurns(threadId).catch(() => undefined)
-    if (!Array.isArray(turns)) return
+    if (!Array.isArray(turns) || threadId !== this.threadId) return
     const found = turns.map(record).find((t) => t.id === turnId)
     if (found?.status === 'inProgress') return
     left.turns.forget(threadId, turnId)
     if (!found || !RAN_TO_ITS_END.includes(String(found.status))) return
-    if (threadId !== this.threadId || this.liveTurns.size || this.publishedTurn !== 'ended') return
+    if (this.turnsStarted !== startedBeforeTheRead || this.publishedTurn !== 'ended') return
     const log = codexTurns([found])
     const turn =
       log.last(1)[0] ?? (found.status === 'failed' ? failedWithNoWords(found) : undefined)
