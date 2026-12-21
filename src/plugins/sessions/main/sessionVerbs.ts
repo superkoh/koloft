@@ -1062,24 +1062,22 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
         l.who === 'owner' &&
         !notTheOwners.some((o) => l.text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '').startsWith(o))
     )
-    .map((l) => d.ownersWords(l.text).trim())
+    .map((l) => d.ownersWords(l.text).trim().slice(0, OWNER_WORDS_QUOTED_CHARS))
     .filter(Boolean)
-  const words = lines.findLast(showsALanguage) ?? lines.at(-1)
-  return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
+  return lines.findLast(showsALanguage) ?? lines.at(-1)
 }
 
 const CODE_OR_A_PATH = /`[^`]*`|\S*\/\S*/g
 const HAN_KANA_OR_HANGUL =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
-const A_WORD = /\p{L}{2,}/gu
+const A_WORD = /[\p{L}\p{M}]{2,}/gu
 const WORDS_THAT_SHOW_A_LANGUAGE = 3
 
 // ADR-0031
 function showsALanguage(words: string): boolean {
-  const prose = words.replace(CODE_OR_A_PATH, ' ')
   return (
-    HAN_KANA_OR_HANGUL.test(prose) ||
-    (prose.match(A_WORD)?.length ?? 0) >= WORDS_THAT_SHOW_A_LANGUAGE
+    HAN_KANA_OR_HANGUL.test(words) ||
+    (words.replace(CODE_OR_A_PATH, ' ').match(A_WORD)?.length ?? 0) >= WORDS_THAT_SHOW_A_LANGUAGE
   )
 }
 
