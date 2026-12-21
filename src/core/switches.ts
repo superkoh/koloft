@@ -67,6 +67,13 @@ export const switchesThatAct = (): Record<string, boolean> =>
 const pageOfSwitch = (plugin: PluginManifest): string =>
   plugin.kind === 'connector' ? 'Settings ▸ Connectors' : 'Settings ▸ Plugins'
 
+export function whereItWasSwitched(plugin: PluginManifest): string {
+  const need = pluginStateOf(plugin.id).offBecause
+  return need
+    ? `because ${need.name} is off in ${pageOfSwitch(need)}`
+    : `in ${pageOfSwitch(plugin)}`
+}
+
 export function turnedOffLine(plugin: PluginManifest): string | undefined {
   const state = pluginStateOf(plugin.id)
   if (state.on) return undefined
