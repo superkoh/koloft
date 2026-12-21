@@ -27,12 +27,6 @@ import {
   restorePath,
   seedRepo
 } from '../../helpers/gitShim'
-import {
-  machineIn,
-  makeWorld,
-  shellOnThisMacAsTheMachine,
-  type World
-} from '../../helpers/agentTabs'
 import type { Host } from '../../../../src/main/host/host'
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
@@ -52,10 +46,12 @@ import type { RemoteTab } from '../../../../src/main/host/host'
 import {
   claudeBackendIn,
   MACHINE,
+  machineIn,
   makeWorld,
   ON_THE_MACHINE,
   recordingPty,
   recordingSsh,
+  shellOnThisMacAsTheMachine,
   type World
 } from '../../helpers/agentTabs'
 import {
