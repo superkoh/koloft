@@ -22,15 +22,12 @@ import {
   browseSection,
   claudePrompts,
   expectOnePromptFromTheMention,
-  filesHalf,
   mentionPlanThenAsk,
   openInBrowse,
   rowMenu,
   rowMenuItems,
   seedScratchpad,
   showBrowse,
-  showCategory,
-  shownCategory,
   wbActiveTab,
   wbTabs,
   workbenchPanel,
@@ -42,7 +39,9 @@ function fileRows(page: Page, name: string): Locator {
   return browseSection(page, name).locator('.ft-file')
 }
 
-const halfBtn = filesHalf
+function halfBtn(page: Page, name: 'Changes' | 'Browse'): Locator {
+  return page.locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: name })
+}
 
 const searchToggle = (page: Page): Locator =>
   page.locator('.wb-bar .icobtn[aria-label="Search files"]')
@@ -676,7 +675,7 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await block.locator('.cv-split').click()
     await expect.poll(() => activeKind(page), { timeout: 25_000 }).toBe('file')
 
-    const kindBar = page.locator('.wb-panel .wb-main > .wb-bar')
+    const kindBar = page.locator('.wb-panel > .wb-bar')
     await expect(kindBar.locator('.wb-title')).toHaveText('docs/guide.md', { timeout: 25_000 })
     await expect(kindBar.locator('.ft-gbadge.git-modified')).toHaveText('M')
     await expect(kindBar.locator('.ft-delta')).toBeVisible()
@@ -812,7 +811,7 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expandTo(page, fx.root, fx.paths.changeable[0])
     await browseRow(page, fx.paths.changeable[0]).click()
     await expect(readingTitle(page)).toHaveText('src/change-1.ts', { timeout: 25_000 })
-    await expect(openTabs(page)).toHaveCount(0)
+    await expect(openTabs(page)).toHaveCount(2)
     expect(await activeKind(page)).toBe('files')
 
     await halfBtn(page, 'Changes').click()
@@ -821,13 +820,10 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await changesRow.click()
     await expect(changesRow).toHaveClass(/\bactive\b/, { timeout: 20_000 })
     expect(await activeKind(page)).toBe('files')
-    expect(await shownCategory(page)).toBe('changes')
-
-    await showCategory(page, 'web')
     await expect(openTabs(page)).toHaveCount(2)
   })
 
-  test('WB-R13: the files backlink out of a Changes-opened web tab returns to Changes and scrolls the stream to that file’s block', async ({
+  test('WB-R13: the files backlink out of a Changes-opened web tab activates the pinned tab and scrolls the stream to that file’s block', async ({
     page,
     env
   }) => {
@@ -860,9 +856,7 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect(backlink).toBeVisible({ timeout: 20_000 })
     await backlink.click()
 
-    await expect(halfBtn(page, 'Changes')).toHaveAttribute('aria-pressed', 'true', {
-      timeout: 20_000
-    })
+    await expect(page.locator(WORKBENCH.tabFiles)).toHaveClass(/\bon\b/, { timeout: 20_000 })
     await expect(page.locator('.wb-panel .fv')).toHaveAttribute('data-view', 'changes')
     await expect(page.locator(`.wb-panel .cv-row[data-path="${htmlRel}"]`)).toHaveClass(
       /\bactive\b/,

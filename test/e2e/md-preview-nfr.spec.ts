@@ -68,7 +68,8 @@ async function timeFirstScreen(page: Page, marker: string): Promise<void> {
       document.addEventListener(
         'click',
         (e) => {
-          if (t.start === undefined && (e.target as Element).closest(item)) {
+          const hit = (e.target as Element).closest(item)
+          if (t.start === undefined && hit?.textContent?.includes('Open file…')) {
             t.start = performance.now()
           }
         },
@@ -81,7 +82,7 @@ async function timeFirstScreen(page: Page, marker: string): Promise<void> {
         obs.disconnect()
       }).observe(document.body, { childList: true, subtree: true, characterData: true })
     },
-    { item: WORKBENCH.newTab, marker }
+    { item: WORKBENCH.newMenuItem, marker }
   )
 }
 

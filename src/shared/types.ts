@@ -1142,9 +1142,7 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type ShowCategoryShortcut = 'show-changes' | 'show-files' | 'show-web' | 'show-terminal'
-
-export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
+export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev'
 
 export type WindowCommand =
   'window-devtools' | 'window-zoom-in' | 'window-zoom-out' | 'window-zoom-reset'

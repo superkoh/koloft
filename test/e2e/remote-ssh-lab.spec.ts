@@ -38,9 +38,7 @@ import {
   putCommentOnFirstHunkInSession,
   seedWorkbenchDefault,
   showBrowse,
-  waitPanelAttached,
-  filesHalf,
-  showCategory
+  waitPanelAttached
 } from './helpers/workbench'
 import { rowsWithSub } from './helpers/blackbox'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
@@ -1258,7 +1256,6 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const run = agentShell(page, tabId, KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS)
         const opened = (await run(`playwright-cli open ${url} && echo opened`)).replace(/\n/g, '')
         expect(opened).toContain(`Page Title: ${title}`)
-        await page.locator(BROWSER.railWeb).click()
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         const snapshot = /\[Snapshot\]\(([^)]+)\)/.exec(opened)![1]
         expect(snapshot).toContain(`.koloft/playwright-output/${tabId}/`)
@@ -1976,7 +1973,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         const { tabId, transcript } = await newRealSessionOnKtKey(page, lab)
         const prompts = (): string[] => claudePromptsIn(transcript())
         await showBrowse(page)
-        await filesHalf(page, 'Changes').click()
+        await page
+          .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+          .filter({ hasText: 'Changes' })
+          .click()
         const promptsBefore = prompts().length
 
         const head = await putCommentOnFirstHunkInSession(page, 'README.md', note)
@@ -2374,7 +2374,6 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         await expect.poll(() => listeningPortsOf(page, claudeTab)).toEqual([claudePort])
         await switchToRow(page, page.locator(`[data-tab-id="${claudeTab}"]`))
 
-        await showCategory(page, 'web')
         await page.locator(BROWSER.newTab).click()
         const menu = page.locator(WORKBENCH.newMenu)
         await expect(menu.locator('.mi.head')).toHaveText('Listening ports', { timeout: 15_000 })

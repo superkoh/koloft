@@ -50,11 +50,9 @@ import {
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
   showBrowse,
-  showCategory,
   wbActiveTab,
   wbUnreadTabs,
-  writePlan,
-  filesHalf
+  writePlan
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
@@ -852,7 +850,9 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await runIn(page, centerTerm(page), 'open README.md')
-      await filesHalf(page, 'Browse').click()
+      await page
+        .locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: 'Browse' })
+        .click()
       await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('README.md')
       await expect(page.locator(WORKBENCH.readingBody)).toContainText('koloft-e2e-alpha')
       expect(codexOpenOutputs(env)).toEqual(['koloft-open:sent\n'])
@@ -926,7 +926,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       try {
         await first.contexts()[0].newPage()
         await openBrowser(page)
-        await showCategory(page, 'web')
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         await runIn(page, centerTerm(page), '/new')
         await expect.poll(() => sentAway, { timeout: 30_000 }).toBe(true)
@@ -2624,7 +2623,10 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await showBrowse(page)
-      await filesHalf(page, 'Changes').click()
+      await page
+        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+        .filter({ hasText: 'Changes' })
+        .click()
 
       const note = 'Codex keep the old name'
       const head = await commentOnFirstHunk(page, 'src/change-1.ts', note)
@@ -2744,7 +2746,10 @@ test.describe('Codex sessions through the real method chooser, process transport
       await startCodex(page, env)
       await expect(page.locator('.wb-gh .ci')).toHaveClass(/\bfail\b/, { timeout: 30_000 })
       await showBrowse(page)
-      await filesHalf(page, 'Changes').click()
+      await page
+        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+        .filter({ hasText: 'Changes' })
+        .click()
 
       const note = 'Codex keep the old name.'
       const head = await putCommentOnFirstHunkInSession(page, 'src/change-1.ts', note)
