@@ -1,9 +1,10 @@
-import { describe, it, expect, afterEach } from 'vitest'
-import { spawnSync, execFileSync } from 'child_process'
+import { describe, it, expect } from 'vitest'
+import { spawn, spawnSync, execFileSync } from 'child_process'
+import { once } from 'events'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { pathToFileURL } from 'url'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const VM_SCRIPT = pathToFileURL(path.resolve(__dirname, '../../scripts/e2e/vm.mjs')).href
 const VM_NAME = 'koloft-e2e'
@@ -11,11 +12,6 @@ const VM_IP = '192.0.2.1'
 const WANTED_DISK_GB = 60
 const KIB_PER_GIB = 1024 * 1024
 const CHILD_DEADLINE_MS = 20_000
-
-const createdDirs: string[] = []
-afterEach(() => {
-  for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
-})
 
 const FAKE_TART = `#!/bin/sh
 cd "$FAKE_VM" || exit 1
@@ -54,7 +50,7 @@ exit 99
 
 const FAKE_GUEST_TOOLS = {
   rsync: `#!/bin/sh
-echo > "$FAKE_VM/copy-started"
+/bin/cp "$FAKE_VM/free-kib-last-seen" "$FAKE_VM/free-kib-seen-before-the-copy"
 exit 1
 `,
   ls: `#!/bin/sh
@@ -65,8 +61,12 @@ echo /sbin/launchd
 `,
   df: `#!/bin/sh
 copies=$(/bin/ls "$FAKE_COPIES" | /usr/bin/wc -l)
+given_back=0
+[ -f "$FAKE_VM/given-back-kib" ] && read -r given_back < "$FAKE_VM/given-back-kib"
+free=$((FAKE_FREE_KIB_WITH_NO_COPIES - copies * ${KIB_PER_GIB} + given_back))
+echo $free > "$FAKE_VM/free-kib-last-seen"
 echo "Filesystem 1024-blocks Used Available Capacity Mounted"
-echo "/dev/disk3s5 62000000 0 $((FAKE_FREE_KIB_WITH_NO_COPIES - copies * ${KIB_PER_GIB})) 50% /"
+echo "/dev/disk3s5 62000000 0 $free 50% /"
 `,
   sudo: `#!/bin/sh
 [ "$1" = rm ] || exit 0
@@ -85,9 +85,7 @@ function writeCommand(folder: string, name: string, text: string): void {
 }
 
 function tmp(): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-e2e-vm-disk-')))
-  createdDirs.push(dir)
-  return dir
+  return fs.realpathSync(tempFolderGoneAfterTheTest('koloft-e2e-vm-disk-'))
 }
 
 function onAFakeMac(call: string, env: Record<string, string> = {}) {
@@ -98,8 +96,8 @@ function onAFakeMac(call: string, env: Record<string, string> = {}) {
   writeCommand(bin, 'ssh', FAKE_SSH_RUNNING_THE_COMMAND_WITH_GUEST_TOOLS_ONLY)
   for (const [name, text] of Object.entries(FAKE_GUEST_TOOLS))
     writeCommand(path.join(vm, 'guest-bin'), name, text)
-  const run = () =>
-    spawnSync(
+  const run = async (onOutput: (soFar: string) => void = () => {}) => {
+    const child = spawn(
       process.execPath,
       [
         '--input-type=module',
@@ -111,18 +109,27 @@ try { await ${call} } catch (error) { process.stderr.write(error.message) }`
       {
         cwd: home,
         env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, FAKE_VM: vm, ...env },
-        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
         timeout: CHILD_DEADLINE_MS
       }
     )
-  return { vm, run }
+    let output = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+      output += text
+      onOutput(output)
+    })
+    child.stderr.setEncoding('utf8').on('data', (text: string) => (stderr += text))
+    await once(child, 'close')
+    return stderr
+  }
+  return { home, vm, run }
 }
 
-function startVm(diskGb: number | 'no VM yet') {
+async function startVm(diskGb: number | 'no VM yet') {
   const { vm, run } = onAFakeMac('vm.ensureVm(stop)')
   if (diskGb !== 'no VM yet') fs.writeFileSync(path.join(vm, 'disk'), String(diskGb))
-  const { stderr } = run()
-  expect(stderr).toBe('')
+  expect(await run()).toBe('')
   return {
     diskGbAtStart: Number(fs.readFileSync(path.join(vm, 'disk-at-start'), 'utf8')),
     resized: fs.readFileSync(path.join(vm, 'tart-calls'), 'utf8').includes('--disk-size')
@@ -130,64 +137,84 @@ function startVm(diskGb: number | 'no VM yet') {
 }
 
 describe('the disk the test VM starts with', () => {
-  it('a stopped VM whose disk is smaller than wanted is grown before it starts', () => {
-    expect(startVm(WANTED_DISK_GB - 10).diskGbAtStart).toBe(WANTED_DISK_GB)
+  it('a stopped VM whose disk is smaller than wanted is grown before it starts', async () => {
+    expect((await startVm(WANTED_DISK_GB - 10)).diskGbAtStart).toBe(WANTED_DISK_GB)
   })
 
-  it('a stopped VM whose disk is already the wanted size or larger is started without a resize', () => {
-    expect(startVm(WANTED_DISK_GB)).toEqual({ diskGbAtStart: WANTED_DISK_GB, resized: false })
-    expect(startVm(WANTED_DISK_GB + 20)).toEqual({
+  it('a stopped VM whose disk is already the wanted size or larger is started without a resize', async () => {
+    expect(await startVm(WANTED_DISK_GB)).toEqual({ diskGbAtStart: WANTED_DISK_GB, resized: false })
+    expect(await startVm(WANTED_DISK_GB + 20)).toEqual({
       diskGbAtStart: WANTED_DISK_GB + 20,
       resized: false
     })
   })
 
-  it('a VM made for the first time starts with the wanted size', () => {
-    expect(startVm('no VM yet').diskGbAtStart).toBe(WANTED_DISK_GB)
+  it('a VM made for the first time starts with the wanted size', async () => {
+    expect((await startVm('no VM yet')).diskGbAtStart).toBe(WANTED_DISK_GB)
   })
 })
 
 const MINE = 'mine'
 
-function startRun(input: { freeGib: number; idleOldestFirst: string[]; mineIsCopied: boolean }) {
+type OtherRun = { pid: number; workers: number; waitingSince?: number }
+
+async function startRun(input: {
+  freeGib: number
+  mineIsCopied: boolean
+  idleOldestFirst?: string[]
+  otherRuns?: Record<string, OtherRun>
+  gibGivenBackOnceItSaysItWaits?: number
+}) {
   const repo = tmp()
   execFileSync('git', ['init', '-q', repo])
   const copies = path.join(repo, '.claude', 'worktrees')
   const mine = path.join(copies, MINE)
-  const oldestFirst = [MINE, ...input.idleOldestFirst]
+  const otherRuns = Object.entries(input.otherRuns ?? {})
+  const oldestFirst = [MINE, ...otherRuns.map(([name]) => name), ...(input.idleOldestFirst ?? [])]
   oldestFirst.forEach((name, i) => {
     const copy = path.join(copies, name)
     fs.mkdirSync(copy, { recursive: true })
     if (name === MINE && input.mineIsCopied) fs.mkdirSync(path.join(copy, 'node_modules'))
     fs.utimesSync(copy, 1_000_000 + i * 1000, 1_000_000 + i * 1000)
   })
-  const options = {
-    ip: VM_IP,
-    cwd: mine,
-    output: path.join(mine, 'test-results'),
-    playwrightArgs: [],
-    tests: ['a.spec.ts'],
-    repeatEach: 1,
-    askedWorkers: null,
-    env: {},
-    withReport: false,
-    stdio: 'ignore'
+  const { home, vm, run } = onAFakeMac(
+    `vm.runInVm({ stop, ip: '${VM_IP}', cwd: ${JSON.stringify(mine)} })`,
+    {
+      FAKE_COPIES: copies,
+      FAKE_FREE_KIB_WITH_NO_COPIES: String((input.freeGib + oldestFirst.length) * KIB_PER_GIB)
+    }
+  )
+  const runs = path.join(home, 'Library', 'Caches', 'koloft-e2e-vm', 'shared', 'runs')
+  for (const [name, holder] of otherRuns) {
+    fs.mkdirSync(path.join(runs, name), { recursive: true })
+    fs.writeFileSync(
+      path.join(runs, name, 'copy'),
+      JSON.stringify({ ...holder, since: new Date().toISOString(), copy: path.join(copies, name) })
+    )
   }
-  const { vm, run } = onAFakeMac(`vm.runInVm({ stop, ...${JSON.stringify(options)} })`, {
-    FAKE_COPIES: copies,
-    FAKE_FREE_KIB_WITH_NO_COPIES: String((input.freeGib + oldestFirst.length) * KIB_PER_GIB)
+  let saidItWaits = false
+  const message = await run((output) => {
+    if (saidItWaits || !/GiB free.*waiting/.test(output)) return
+    saidItWaits = true
+    const givenBack = (input.gibGivenBackOnceItSaysItWaits ?? 0) * KIB_PER_GIB
+    fs.writeFileSync(path.join(vm, 'given-back-kib'), `${givenBack}\n`)
   })
-  const { stderr } = run()
+  const seenBeforeTheCopy = path.join(vm, 'free-kib-seen-before-the-copy')
+  const copyStarted = fs.existsSync(seenBeforeTheCopy)
   return {
-    message: stderr,
+    message,
+    saidItWaits,
     copiesLeft: fs.readdirSync(copies).sort(),
-    copyStarted: fs.existsSync(path.join(vm, 'copy-started'))
+    copyStarted,
+    freeGibSeenBeforeTheCopy: copyStarted
+      ? Number(fs.readFileSync(seenBeforeTheCopy, 'utf8')) / KIB_PER_GIB
+      : null
   }
 }
 
 describe('a run in a test VM with little free space, each copy in it taking 1 GiB', () => {
-  it('removes idle copies of other worktrees, oldest first and only until enough is free, then goes on', () => {
-    const { copiesLeft, copyStarted } = startRun({
+  it('removes idle copies of other worktrees, oldest first and only until enough is free, then goes on', async () => {
+    const { copiesLeft, copyStarted } = await startRun({
       freeGib: 2.5,
       idleOldestFirst: ['z-oldest', 'm-middle', 'a-newest'],
       mineIsCopied: true
@@ -196,8 +223,8 @@ describe('a run in a test VM with little free space, each copy in it taking 1 Gi
     expect(copyStarted).toBe(true)
   })
 
-  it('stops before the tests, saying how much is free and how much is needed, when removing every idle copy is not enough', () => {
-    const { message, copiesLeft, copyStarted } = startRun({
+  it('stops before the tests, saying how much is free and how much is needed, when removing every idle copy is not enough', async () => {
+    const { message, copiesLeft, copyStarted } = await startRun({
       freeGib: 2,
       idleOldestFirst: ['idle'],
       mineIsCopied: true
@@ -207,11 +234,39 @@ describe('a run in a test VM with little free space, each copy in it taking 1 Gi
     expect(copyStarted).toBe(false)
   })
 
-  it('needs room for the copy too when the worktree has none in the VM yet', () => {
-    const roomForTheRunsAlone = { freeGib: 4.5, idleOldestFirst: [] }
-    expect(startRun({ ...roomForTheRunsAlone, mineIsCopied: true }).copyStarted).toBe(true)
-    const firstCopy = startRun({ ...roomForTheRunsAlone, mineIsCopied: false })
+  it('needs room for the copy too when the worktree has none in the VM yet', async () => {
+    const freeGib = 4.5
+    expect((await startRun({ freeGib, mineIsCopied: true })).copyStarted).toBe(true)
+    const firstCopy = await startRun({ freeGib, mineIsCopied: false })
     expect(firstCopy.message).toMatch(/\b4\.5 GiB free\b/)
     expect(firstCopy.copyStarted).toBe(false)
+  })
+
+  it('says it waits while another run has tests running in the VM, and goes on once that run gives enough room back', async () => {
+    const run = await startRun({
+      freeGib: 3,
+      mineIsCopied: true,
+      otherRuns: { testing: { pid: process.pid, workers: 8 } },
+      gibGivenBackOnceItSaysItWaits: 2
+    })
+    expect(run.saidItWaits).toBe(true)
+    expect(run.freeGibSeenBeforeTheCopy).toBe(5)
+    expect(run.copiesLeft).toEqual([MINE, 'testing'])
+  })
+
+  it('stops at once, not waiting, when the other runs are only copying or waiting themselves, or have died', async () => {
+    const diedPid = spawnSync('/usr/bin/true').pid
+    const run = await startRun({
+      freeGib: 2,
+      mineIsCopied: true,
+      otherRuns: {
+        copying: { pid: process.pid, workers: 0 },
+        waiting: { pid: process.pid, workers: 0, waitingSince: Date.now() },
+        died: { pid: diedPid, workers: 8 }
+      }
+    })
+    expect(run.message).toMatch(/GiB free/)
+    expect(run.saidItWaits).toBe(false)
+    expect(run.copyStarted).toBe(false)
   })
 })

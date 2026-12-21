@@ -556,16 +556,17 @@ function removeCopiesOfGoneWorktrees(ip, cwd) {
   )
 }
 
+const tooLittle = (room) => room && room.freeGib < room.neededGib
+
 async function makeRoomFromIdleCopies(stop, ip, cwd) {
-  const short = (room) => room && room.freeGib < room.neededGib
   let room = roomForTheCopy(ip, cwd)
   const folder = copiesFolder(cwd)
-  if (!folder || !short(room)) return room
+  if (!folder || !tooLittle(room)) return room
   const removed = []
   const failed = new Set()
   const removeOldestIdle = () => {
     room = roomForTheCopy(ip, cwd)
-    if (!short(room)) return false
+    if (!tooLittle(room)) return false
     const listed = ssh(ip, KIT, `ls -1tr ${quote(folder)}`)
     if (listed.status !== 0) return false
     const inUse = processesInVm(ip, 'idle copies')
@@ -591,6 +592,20 @@ async function makeRoomFromIdleCopies(stop, ip, cwd) {
       `e2e: made room in ${VM_NAME} by removing idle copies of other worktrees, oldest first: ${removed.join(', ')}`
     )
   return room
+}
+
+async function waitForRoomForTheCopy(stop, ip, cwd) {
+  let told = false
+  for (;;) {
+    const room = await makeRoomFromIdleCopies(stop, ip, cwd)
+    if (!tooLittle(room)) return
+    const free = `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
+    if (!liveRuns().some((run) => testsHeldBy(run) > 0)) throw new Error(free)
+    if (!told) console.log(`e2e: ${free}; waiting for other runs in it to give some back`)
+    told = true
+    await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
+    stopIfAsked(stop)
+  }
 }
 
 function roomForTheCopy(ip, cwd) {
@@ -621,11 +636,7 @@ async function copyIntoVm(stop, ip, cwd) {
   await withLock(
     stop,
     async () => {
-      const room = await makeRoomFromIdleCopies(stop, ip, cwd)
-      if (room && room.freeGib < room.neededGib)
-        throw new Error(
-          `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
-        )
+      await waitForRoomForTheCopy(stop, ip, cwd)
       const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
       if (r.status !== 0)
         throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)

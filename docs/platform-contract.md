@@ -5112,7 +5112,9 @@ Koloft dependents: the script that stops a Claude Code background command
   after a boot it is gone. macOS's own disk-write reports in
   `/Library/Logs/DiagnosticReports` had it writing 8.6 GB in the 20 minutes before a run
   that ended with `ENOSPC`. The rest of the 2.6 GiB is mostly that file itself, the packed app
-  (0.5 GiB) and the tests' home folders (0.1-0.4 GiB together). A `du` of the usual folders also misses
+  (0.5 GiB) and the tests' home folders (0.1-0.4 GiB together). All runs in the VM
+  together hold at most 1.5 times one run's tests, so up to about 4 GiB (scaled, not
+  measured). A `du` of the usual folders also misses
   the 3.6 GiB macOS itself downloads into `/System/Library/AssetsV2` (language data 1.8
   GiB, fonts 1.0 GiB); with that folder counted, `du` and the volume's use were 0.4 GiB
   apart. (2026-12-21, guest macOS 27.2, 24 GB and 15 CPUs, Electron 43.9.1; `df`, `du` and
