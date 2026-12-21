@@ -194,6 +194,36 @@ describe('planResume: the resume start follows the transcript slug (§1✎)', ()
   })
 })
 
+describe('planResume: the machine the session lives on cannot be reached (a probe fails)', () => {
+  const unreachable = { action: 'unavailable', reason: 'unreachable' }
+  const sshFailed = async (): Promise<never> => {
+    throw new Error('ssh: connect to host lab port 22: Connection refused')
+  }
+
+  it('says unreachable, not that the folder is gone, when the folder probe fails', async () => {
+    expect(await planResume(row({ cwd: '/gone' }), probes({ dirExists: sshFailed }))).toEqual(
+      unreachable
+    )
+  })
+
+  it('says unreachable rather than rebuilding a worktree it could not look at', async () => {
+    expect(
+      await planResume(row({ cwd: WT, worktree: 'session-tab' }), probes({ dirExists: sshFailed }))
+    ).toEqual(unreachable)
+    expect(
+      await planResume(row({ worktreeState: binding }), probes({ dirExists: sshFailed }))
+    ).toEqual(unreachable)
+  })
+
+  it('says unreachable when the machine drops during a later git probe', async () => {
+    const plan = await planResume(
+      row({ worktreeState: binding }),
+      probes({ dirExists: (p) => p === REPO, branchExists: sshFailed })
+    )
+    expect(plan).toEqual(unreachable)
+  })
+})
+
 describe('worktreeHomeRoot', () => {
   it('derives the repo root of a claude worktree checkout', () => {
     expect(worktreeHomeRoot(WT)).toBe(REPO)

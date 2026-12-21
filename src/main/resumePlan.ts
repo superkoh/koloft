@@ -102,7 +102,18 @@ async function planUnboundRebuild(cwd: string, probes: ResumeProbes): Promise<Re
   return { action: 'rebuild', worktreeName, worktreePath: cwd, branch, baseRef, resumeCwd: cwd }
 }
 
-export async function planResume(
+export function planResume(
+  row: BackendSessionRow | undefined,
+  probes: ResumeProbes,
+  bucketDir?: string
+): Promise<ResumePlan> {
+  return planWithProbes(row, probes, bucketDir).catch((): ResumePlan => ({
+    action: 'unavailable',
+    reason: 'unreachable'
+  }))
+}
+
+async function planWithProbes(
   row: BackendSessionRow | undefined,
   probes: ResumeProbes,
   bucketDir?: string
