@@ -3773,6 +3773,16 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   namespaces each got their own token back. `erase` with the provider's own rules leaves
   Gitea's refresh token behind; an `erase` naming the host `refresh_token.<host>` (Gitea)
   or `oauth-refresh-token.<host>` (GitLab) removes it.
+- **A quiet `erase` exits 0 when there is nothing to erase** and exits 255 with
+  `fatal: Access to the path '…' is denied.` when the store refuses, leaving the entry in
+  place; so exit 0 from each erase means none is left. Measured 2026-12-17 with the
+  bundled GCM 3.0.1 on macOS 27.2, generic provider, plaintext store in a temporary
+  folder made read-only for the refused case. The Keychain store was not run (the real
+  Keychain is off limits to probes); read in the GCM 3.0.1 source instead:
+  `src/Core/Interop/MacOS/MacOSKeychain.cs` `Remove` returns `false` on
+  `errSecItemNotFound` and throws on any other search or delete error, and
+  `src/Core/GenericHostProvider.cs` `EraseCredentialAsync` only traces `No credential was
+  erased.` when `Remove` is `false`.
 - **A quiet `get`** (`GCM_INTERACTIVE=never`, `GIT_TERMINAL_PROMPT=0`) with nothing it can
   use exits 255 with `fatal: Cannot prompt because user interactivity has been
   disabled.`; with the server down GitLab still hands back its stored token, while a
