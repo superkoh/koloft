@@ -54,6 +54,7 @@ import { problemOf, sshLinkBroke } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
   CODEX_ASKS_AND_WAITS,
+  commandsKeepKoloftsVariables,
   developerInstructions,
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
@@ -1173,6 +1174,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       configOverrides: [
         ...(builtInStatusLine ? [STATUS_LINE_CONFIG] : []),
         ...browser,
+        ...commandsKeepKoloftsVariables(config?.shell_environment_policy),
         SANDBOX_NETWORK,
         ...(instructions.length
           ? [developerInstructions(instructions, config?.developer_instructions)]

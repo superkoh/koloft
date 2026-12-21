@@ -7058,7 +7058,28 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   `BASH_ENV` too.** With `-c shell_environment_policy.inherit=core` the same command saw no
   `KOLOFT_TAB_PASS`, no `KOLOFT_TAB_ID`, no `ZDOTDIR` and no `BASH_ENV`, so the shell never
   reads the files that put Koloft's shim folder on `PATH` (§12) and `koloft` is not found
-  there at all.
+  there at all, unless the `PATH` the app-server was started with already holds that folder.
+- **How the policy is worked out** (`populate_env`, `codex-rs/protocol/src/shell_environment.rs`
+  at `rust-v0.169.0`, the same at `rust-v0.177.3`): `inherit` picks the start (`core` = `PATH
+  SHELL TMPDIR TEMP TMP HOME LANG LC_ALL LC_CTYPE LOGNAME USER`), then the default excludes
+  (`*KEY*`, `*SECRET*`, `*TOKEN*`, only with `ignore_default_excludes = false`), then
+  `exclude`, then `set` is added, then only names matching `include_only` stay, those from
+  `set` too. `filters` (`{"<pattern>" = "include" | "exclude"}`) is the newer way to write
+  both lists; a config with `filters` and either list is refused ("cannot mix `filters`
+  with legacy `exclude` or `include_only`"). Patterns take `*` and ignore case.
+- **`inherit="all"` with `include_only` naming the core variables gives what `core` gives,
+  plus any name added, with no value on the command line.** 2026-12-21, codex-cli 0.169.0
+  and 0.177.3 (macOS 27.2, arm64), `codex app-server --stdio` in a temp `CODEX_HOME`, a
+  stand-in Responses API answering one `exec_command` that prints the names in `env`. With
+  the owner's `inherit = "core"` alone, `KOLOFT_TAB_PASS` and `ZDOTDIR` were gone; with
+  `-c shell_environment_policy.inherit="all"` and `-c
+  shell_environment_policy.include_only=[<core>,<names in set>,"KOLOFT_*","ZDOTDIR"]` they
+  were there, and a private variable of the owner's still was not. The same held for an
+  owner's `include_only` (the list repeated with ours added; `-c` replaces it) and
+  `filters` (`-c 'shell_environment_policy.filters.KOLOFT_*="include"'`, merged into the
+  owner's table).
+- `config/read` hands the policy back as `config.shell_environment_policy`, every field
+  there, `null` when not set.
 - Measured 2026-11-21: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), `codex exec -s
   read-only` in a temp `CODEX_HOME` against a fake Responses API (`env_key` provider) that
   answered with one `exec_command`. The app-server Koloft runs gets `KOLOFT_TAB_PASS` in the
@@ -7067,7 +7088,8 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   that, not run.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-server in
-`src/agents/codex/main/codexSessions.ts`.
+`src/agents/codex/main/codexSessions.ts`; `commandsKeepKoloftsVariables` in
+`src/agents/codex/main/codexLaunchConfig.ts`.
 
 ## 39. A model error inside a turn: the `error` notification and `systemError`
 
