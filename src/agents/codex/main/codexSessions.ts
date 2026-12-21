@@ -105,6 +105,7 @@ import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/lefto
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
 import { codexSessionKey } from './codexSessionKey'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
+import { TurnsLeftRunning } from './turnsLeftRunning'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../shared/codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
@@ -1118,7 +1119,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? shellWritesFrom(shellWrote, async () => {
             if (machine) await this.machineDeps().nextPull(machine)
           })
-        : undefined
+        : undefined,
+      machine ? TurnsLeftRunning.besideTheStore(this.store.filePath) : undefined
     )
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]

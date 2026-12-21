@@ -3918,6 +3918,19 @@ account); one run of each case unless a bullet says more.
     went out as `turn/steer` of it; refused the same way, the TUI sent the words as
     `turn/start`.
 
+**A turn left with no client finishes, and a later server's `thread/resume` hands it back
+`completed` under the same id.** Checked 2026-12-21 with codex-cli 0.177.3 on macOS, one
+run each, a throwaway `CODEX_HOME` with a made-up API key and a local stand-in Responses
+server that answered after 6 s: `app-server --listen ws://…`, `thread/start`, `turn/start`
+(its reply's `turn.id`), the WebSocket closed 0.8 s later. With the server left 10 s, the
+stand-in answered, and after a SIGKILL to the server's process group a fresh stdio
+`app-server`'s `thread/resume` answered the thread `idle` and that turn
+`{id: <the same id>, status: "completed", completedAt, items: [userMessage, agentMessage
+"LAST-WORDS-1"]}`. With the server SIGKILLed 1 s after the close, before the answer, the
+same resume held the turn `status: "interrupted"`, `completedAt: null`, only its
+`userMessage`. So the id `turn/started` gave says, on the next resume, whether that turn
+ran to its end while nobody watched.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it
