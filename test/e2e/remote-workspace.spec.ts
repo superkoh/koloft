@@ -121,6 +121,13 @@ const PAGE_HOST_THAT_IS_NOT_THE_MAC = 'remote-page.test'
 const NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST = 'mac-only.localhost'
 const TURN_LONGER_THAN_ONE_MIRROR_PULL = '/busy'
 const YES_THROUGH_A_LINE_MODE_TMUX = '1\r'
+const PAST_THE_32_MB_A_MACHINE_FILE_IS_PREVIEWED_UP_TO = 32 * 1024 * 1024 + 1
+const COULD_NOT_REACH_THE_MACHINE = `Could not reach ${REMOTE_HOST} to read this file.`
+
+function writeTooLargeToPreview(file: string, head: Buffer | string): void {
+  fs.writeFileSync(file, head)
+  fs.truncateSync(file, PAST_THE_32_MB_A_MACHINE_FILE_IS_PREVIEWED_UP_TO)
+}
 
 const heartbeats = (env: E2EEnv): string[] =>
   sshCommands(env, 'end').filter((c) => c.includes('tmux -L koloft ls'))
@@ -1430,6 +1437,112 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       expect(loadEnds).toBe('refused')
       expect(sshCalls(env).some((c) => c.argv.includes(REMOTE_HOST))).toBe(true)
       expect(sshCalls(env).some((c) => c.argv.includes(elsewhere))).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-65: a picture on the machine that cannot be shown says why in the reading area, as a text file does — too large, the machine out of reach, or gone with Close tab — never a broken picture, and Reload shows it again once the machine answers', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      const pic = path.join(dir, 'pic.png')
+      fs.writeFileSync(pic, Buffer.from(PNG_1X1, 'base64'))
+      writeTooLargeToPreview(path.join(dir, 'big.png'), Buffer.from(PNG_1X1, 'base64'))
+      await openRemoteSessionWorkbench(page, env)
+
+      const picture = page.locator(`${WORKBENCH.readingBody} .img-wrap img`)
+      const why = page.locator(WORKBENCH.readingState)
+      const reload = page.locator(WORKBENCH.readingReload)
+      const pictureShown = (): Promise<void> =>
+        expect
+          .poll(() => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
+            timeout: 30_000
+          })
+          .toBe(1)
+
+      await openInBrowse(page, `${remoteKey(env)}/big.png`)
+      await expect(why).toHaveText('File too large to preview.', { timeout: 30_000 })
+      await expect(picture).toHaveCount(0)
+
+      await openInBrowse(page, `${remoteKey(env)}/pic.png`)
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('pic.png', {
+        timeout: 30_000
+      })
+      await pictureShown()
+      await expect(why).toHaveCount(0)
+
+      breakConnection(env)
+      await reload.click()
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+      await expect(picture).toHaveCount(0)
+
+      healConnection(env)
+      await reload.click()
+      await pictureShown()
+      await expect(why).toHaveCount(0)
+
+      fs.rmSync(pic)
+      await reload.click()
+      await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
+      await expect(picture).toHaveCount(0)
+      await why.getByRole('button', { name: 'Close tab' }).click()
+      await expect(page.locator(`${WORKBENCH.panel} .fv-read .fv-empty`)).toBeVisible()
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-66: a PDF on the machine that cannot be shown says why in the reading area in place of the PDF view — too large, the machine out of reach on its first open, or gone with Close tab — and Reload shows it once the machine answers', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      const pdf = path.join(dir, 'tiny.pdf')
+      const aPdf = '%PDF-1.4\n%%EOF\n'
+      fs.writeFileSync(pdf, aPdf)
+      writeTooLargeToPreview(path.join(dir, 'big.pdf'), aPdf)
+      await openRemoteSessionWorkbench(page, env)
+
+      const pdfView = page.locator(`${WORKBENCH.readingBody} webview`)
+      const why = page.locator(WORKBENCH.readingState)
+      const reload = page.locator(WORKBENCH.readingReload)
+
+      await openInBrowse(page, `${remoteKey(env)}/big.pdf`)
+      await expect(why).toHaveText('File too large to preview.', { timeout: 30_000 })
+      await expect(pdfView).toHaveCount(0)
+
+      breakConnection(env)
+      await openInBrowse(page, `${remoteKey(env)}/tiny.pdf`)
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('tiny.pdf', {
+        timeout: 30_000
+      })
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+      await expect(pdfView).toHaveCount(0)
+
+      healConnection(env)
+      await reload.click()
+      await expect(pdfView).toHaveCount(1, { timeout: 30_000 })
+      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf$/, {
+        timeout: 30_000
+      })
+      expect(
+        await viewer.evaluate(() =>
+          fetch(location.href).then((r) => [r.status, r.headers.get('content-type')])
+        )
+      ).toEqual([200, 'application/pdf'])
+      await expect(why).toHaveCount(0)
+
+      fs.rmSync(pdf)
+      await reload.click()
+      await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
+      await expect(why.getByRole('button', { name: 'Close tab' })).toBeVisible()
+      await expect(pdfView).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }

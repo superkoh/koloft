@@ -40,6 +40,8 @@ export const WORKBENCH = {
 
   readingTitle: '.wb-panel .fv-artifact-hd .wb-title',
   readingBody: '.wb-panel .fv-read .wb-artifact',
+  readingReload: '.wb-panel .fv-artifact-hd .icobtn[aria-label="Reload"]',
+  readingState: '.wb-panel .fv-read .wb-artifact .code-state',
 
   browseSection: '.wb-panel .bv-sec',
   browseRows: '.wb-panel .bv-body .ft-node',

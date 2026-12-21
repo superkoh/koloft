@@ -1,4 +1,5 @@
 import type { PreloadIpc } from '@core/ipc'
+import type { PreviewProblem } from '@shared/preview'
 import type {
   BrowserAudioState,
   BrowserAuthChallenge,
@@ -41,6 +42,7 @@ export interface WorkbenchBridge {
   }
   preview: {
     readText(path: string): Promise<string>
+    problem(path: string): Promise<PreviewProblem | null>
     openFileDialog(): Promise<string | null>
     onOpenRequest(cb: (r: OpenRequest) => void): () => void
   }
@@ -159,6 +161,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
   },
   preview: {
     readText: (p) => ipc.invoke(CHANNELS.readText, p),
+    problem: (p) => ipc.invoke(CHANNELS.previewProblem, p),
     openFileDialog: () => ipc.invoke(CHANNELS.openFileDialog),
     onOpenRequest: (cb) => ipc.listen(CHANNELS.openFile, cb)
   },

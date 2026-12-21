@@ -1231,6 +1231,34 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await expect(filesBody(page)).toHaveAttribute('data-view', 'browse', { timeout: 20_000 })
     await expect(readingTitle(page)).toHaveText('backlink-links.md', { timeout: 20_000 })
   })
+
+  test('WB-R22: a picture on this Mac deleted while Browse’s reading area shows it says "This file no longer exists." with Close tab, as a deleted text file does, never a broken picture', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.binary)
+    await browseRow(page, fx.paths.binary).click()
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+    const picture = readingBody(page).locator('.img-wrap img')
+    await expect
+      .poll(() => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
+        timeout: 25_000
+      })
+      .toBe(1)
+
+    fs.rmSync(fx.paths.binary)
+    await page.locator(WORKBENCH.readingReload).click()
+    const why = page.locator(WORKBENCH.readingState)
+    await expect(why).toContainText('This file no longer exists.', { timeout: 25_000 })
+    await expect(picture).toHaveCount(0)
+    await why.getByRole('button', { name: 'Close tab' }).click()
+    await expect(page.locator(`${WORKBENCH.panel} .fv-read .fv-empty`)).toBeVisible()
+  })
 })
 
 const filesBody = (page: Page): Locator => page.locator('.wb-panel .fv')
