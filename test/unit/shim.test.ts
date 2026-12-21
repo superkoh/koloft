@@ -16,7 +16,13 @@ import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './he
 import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
-import { perlIsOn, systemToolsWithoutPerl } from './helpers/toolsWithoutPerl'
+import {
+  PERL5OPT_THAT_KILLS_PERL,
+  aPerlThatCannotRun,
+  perlIsOn,
+  perlRunsOn,
+  systemToolsWithoutPerl
+} from './helpers/perlOnPath'
 
 let shimDir: string
 let regDir: string
@@ -372,23 +378,46 @@ describe('claude shim (the Fable advisor)', () => {
   })
 
   let noPerl: string
+  let brokenPerl: string
   beforeAll(() => {
     noPerl = systemToolsWithoutPerl()
+    brokenPerl = aPerlThatCannotRun()
   })
-  afterAll(() => fs.rmSync(noPerl, { recursive: true, force: true }))
+  afterAll(() => {
+    fs.rmSync(noPerl, { recursive: true, force: true })
+    fs.rmSync(brokenPerl, { recursive: true, force: true })
+  })
 
   it.for([
-    { machine: 'a Mac with perl', perl: true },
-    { machine: 'a machine without perl', perl: false }
+    { machine: 'a Mac with perl', tools: 'perl', perlOn: true, perlRuns: true },
+    { machine: 'a machine without perl', tools: 'no perl', perlOn: false, perlRuns: false },
+    {
+      machine: 'a machine whose perl is there but cannot run',
+      tools: 'broken perl',
+      perlOn: true,
+      perlRuns: false
+    },
+    {
+      machine: 'a Mac with perl and a PERL5OPT in the environment that makes perl die',
+      tools: 'perl',
+      env: { PERL5OPT: PERL5OPT_THAT_KILLS_PERL },
+      perlOn: true,
+      perlRuns: false
+    }
   ])(
     "reads a resumed session's model from the last model record its transcript names, else from its last reply, never from an advisor's model, and turns the advisor off only when that is Fable — on $machine",
-    ({ perl }) => {
-      const PATH = `${shimDir}:${realBin}:${perl ? '/usr/bin:/bin' : noPerl}`
-      expect(perlIsOn(PATH)).toBe(perl)
+    ({ tools, env = {}, perlOn, perlRuns }) => {
+      const machineTools: Record<string, string> = {
+        perl: '/usr/bin:/bin',
+        'no perl': noPerl,
+        'broken perl': `${brokenPerl}:/usr/bin:/bin`
+      }
+      const PATH = `${shimDir}:${realBin}:${machineTools[tools]}`
+      expect([perlIsOn(PATH), perlRunsOn(PATH, env)]).toEqual([perlOn, perlRuns])
       const replies = (model: string): string =>
         JSON.stringify({ type: 'assistant', message: { model, content: [] } })
       const resumed = (transcript: string[]): string =>
-        advisorOff(['--resume', 's9'], configDir('opus', transcript), { PATH })
+        advisorOff(['--resume', 's9'], configDir('opus', transcript), { PATH, ...env })
       const fable = 'claude-fable-5-2'
       const opus = 'claude-opus-5-5'
       expect(resumed([modelRecord(opus), modelRecord(fable), advisorRecord])).toBe('1')

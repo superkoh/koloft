@@ -22,11 +22,12 @@ export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
   done
   [ -n "$am" ] || am="$ANTHROPIC_MODEL"
   acfg="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-  if [ -z "$am" ] && [ -n "$ar" ] && command -v perl >/dev/null 2>&1; then
-    am="$(perl -ne 'while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } END { print defined $named ? $named : $replied }' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null)"
-  elif [ -z "$am" ] && [ -n "$ar" ]; then
-    am="$(grep -h -o '"modelId":"[^"]*"' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null | tail -n 1)"
-    [ -n "$am" ] || am="$(grep -h -o '"message":{"model":"claude-[^"]*"' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null | tail -n 1)"
+  if [ -z "$am" ] && [ -n "$ar" ]; then
+    set -- "$acfg"/projects/*/"$ar".jsonl
+    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } } print defined $named ? $named : $replied' "$@" 2>/dev/null)" || {
+      am="$(grep -h -o '"modelId":"[^"]*"' "$@" 2>/dev/null | tail -n 1)"
+      [ -n "$am" ] || am="$(grep -h -o '"message":{"model":"claude-[^"]*"' "$@" 2>/dev/null | tail -n 1)"
+    }
   elif [ -z "$am" ] && [ "$resumed" = 0 ]; then
     am="$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$acfg/settings.json" 2>/dev/null | head -n 1)"
   fi

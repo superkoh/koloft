@@ -25,7 +25,12 @@ import {
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
-import { perlIsOn, systemToolsWithoutPerl } from './helpers/toolsWithoutPerl'
+import {
+  aPerlThatCannotRun,
+  perlIsOn,
+  perlRunsOn,
+  systemToolsWithoutPerl
+} from './helpers/perlOnPath'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -1195,14 +1200,21 @@ describe('U-TAB-*: the tab script on the machine', () => {
       claudeArgs: ['--resume', 's9'],
       files: RESUMED_LAST_ON_FABLE,
       off: '1',
-      withoutPerl: true
+      perl: 'missing'
     },
     {
       asked: 'resumed, last on Opus, on a machine without perl',
       claudeArgs: ['--resume', 's9'],
       files: RESUMED_LAST_ON_OPUS,
       off: '',
-      withoutPerl: true
+      perl: 'missing'
+    },
+    {
+      asked: 'resumed, last on Fable, on a machine whose perl is there but cannot run',
+      claudeArgs: ['--resume', 's9'],
+      files: RESUMED_LAST_ON_FABLE,
+      off: '1',
+      perl: 'cannot run'
     },
     {
       asked: '--model opus over a Fable default',
@@ -1212,9 +1224,15 @@ describe('U-TAB-*: the tab script on the machine', () => {
     }
   ])(
     "turns the advisor off for a Fable claude on the machine — asked by --model, by the resumed session's last model, or by the machine's own Claude default — and leaves it on for any other: $asked",
-    ({ claudeArgs, files, off, throughTheStatusRelay = false, withoutPerl = false }, ctx) => {
+    ({ claudeArgs, files, off, throughTheStatusRelay = false, perl = 'runs' }, ctx) => {
       if (throughTheStatusRelay && !PYTHON_WITH_PTY) ctx.skip()
-      const machineTools = withoutPerl ? systemToolsWithoutPerl() : undefined
+      const perlDir =
+        perl === 'missing'
+          ? systemToolsWithoutPerl()
+          : perl === 'cannot run'
+            ? aPerlThatCannotRun()
+            : undefined
+      const machineTools = perl === 'cannot run' ? `${perlDir}:/usr/bin:/bin` : perlDir
       try {
         const b = box(spec({ claudeArgs }), { machineTools })
         if (!throughTheStatusRelay) onAMachineWherePython3CannotRun(b)
@@ -1224,10 +1242,13 @@ describe('U-TAB-*: the tab script on the machine', () => {
         }
         expect(b.run().status).toBe(0)
         expect(b.onATerminal()).toBe(throughTheStatusRelay)
-        expect(perlIsOn(b.env().PATH)).toBe(!withoutPerl)
+        expect([perlIsOn(b.env().PATH), perlRunsOn(b.env().PATH)]).toEqual([
+          perl !== 'missing',
+          perl === 'runs'
+        ])
         expect(b.env().CLAUDE_CODE_DISABLE_ADVISOR_TOOL ?? '').toBe(off)
       } finally {
-        if (machineTools) fs.rmSync(machineTools, { recursive: true, force: true })
+        if (perlDir) fs.rmSync(perlDir, { recursive: true, force: true })
       }
     }
   )
