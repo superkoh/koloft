@@ -3,7 +3,7 @@ import { isAUtilTerminalGuard } from '../../../main/utilTerminalGuard'
 export const ADVISOR_SWITCH_ENV = 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL'
 export const KOLOFT_TURNED_THE_ADVISOR_OFF = 'KOLOFT_ADVISOR_OFF'
 
-// CC§29
+// CC§29 PLATFORM§3
 export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
   am=""; ar=""; aw=""; resumed=0
   for a in "$@"; do
@@ -22,7 +22,9 @@ export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
   done
   [ -n "$am" ] || am="$ANTHROPIC_MODEL"
   acfg="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-  if [ -z "$am" ] && [ -n "$ar" ]; then
+  if [ -z "$am" ] && [ -n "$ar" ] && command -v perl >/dev/null 2>&1; then
+    am="$(perl -ne 'while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } END { print defined $named ? $named : $replied }' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null)"
+  elif [ -z "$am" ] && [ -n "$ar" ]; then
     am="$(grep -h -o '"modelId":"[^"]*"' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null | tail -n 1)"
     [ -n "$am" ] || am="$(grep -h -o '"message":{"model":"claude-[^"]*"' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null | tail -n 1)"
   elif [ -z "$am" ] && [ "$resumed" = 0 ]; then
