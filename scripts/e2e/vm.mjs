@@ -63,7 +63,8 @@ const NOT_COPIED_INTO_THE_VM = [
   '/test-results',
   '/.claude',
   `/${BATCH_CHECKOUT_FOLDER}`,
-  '/dist'
+  '/dist',
+  '/node_modules/.vitest-cache'
 ]
 const PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM = '/release/mac-arm64'
 // PLATFORM§85
