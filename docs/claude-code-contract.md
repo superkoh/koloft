@@ -1611,7 +1611,7 @@ key, a stand-in Messages API that logged each request's model, one run per case:
   model a resume takes, not the last `modelId`.
 
 Koloft dependent: a resume with no model named passes the alias of the family the last
-reply names, unless the user's settings say `opusplan`
+reply names, unless the user's settings say `opusplan` or name one version
 (`src/agents/claude/main/resumeModel.ts`).
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be

@@ -1032,7 +1032,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (typeof last !== 'string' || thread.modelProvider !== CODEX_OWN_PROVIDER) return undefined
     const newest = newestNamed(this.id, shortModelName(this.id, last), listed)
     if (!newest || isNewer(last, newest.id)) return undefined
-    if (newest.id === last && home === lastHome) return undefined
+    if (newest.id === last && (!lastHome || home === lastHome)) return undefined
     return ownPickOf(newest.id, effort ?? newest.efforts.find((e) => e === thread.reasoningEffort))
   }
 

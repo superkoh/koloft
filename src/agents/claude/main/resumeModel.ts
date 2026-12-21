@@ -11,11 +11,11 @@ import {
 } from './sessionTracker'
 
 // CC§3
-const SETTINGS_SWITCH_MODELS_BY_PLAN_MODE = /"model"\s*:\s*"opusplan"/
+const SETTINGS_KEEP_ONE_VERSION_OR_OPUSPLAN = /"model"\s*:\s*"(opusplan|claude-)/
 
 // CC§3
 const LAST_REPLIES_ON_THE_MACHINE = `cd "$HOME/.claude" || exit 0
-grep -q '"model"[[:space:]]*:[[:space:]]*"opusplan"' settings.json 2>/dev/null && exit 0
+grep -Eq '"model"[[:space:]]*:[[:space:]]*"(opusplan|claude-)' settings.json 2>/dev/null && exit 0
 grep -h '"type":"assistant"' projects/*/"$1".jsonl 2>/dev/null | grep -v '"model":"<synthetic>"' | tail -n 5`
 
 const newestOfItsFamily = (model: string | undefined): string | undefined =>
@@ -23,7 +23,7 @@ const newestOfItsFamily = (model: string | undefined): string | undefined =>
 
 async function lastModelHere(sessionId: string): Promise<string | undefined> {
   const settings = await textOrNull(path.join(path.dirname(PROJECTS_ROOT), 'settings.json'))
-  if (settings && SETTINGS_SWITCH_MODELS_BY_PLAN_MODE.test(settings)) return undefined
+  if (settings && SETTINGS_KEEP_ONE_VERSION_OR_OPUSPLAN.test(settings)) return undefined
   const file = findTranscript(PROJECTS_ROOT, sessionId)
   return file ? lastModelThatAnswered(file) : undefined
 }
