@@ -306,7 +306,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const canTerminal = !sessionCold && !ofWorkspace
   const category = categoryOfKind(activeKind)
   useEffect(() => setNewMenuOpen(false), [ownerTab, category, canTerminal])
-  useEffect(() => closeFilesMenu(null), [bodyKind, filesView, closeFilesMenu])
   const liveTabsRef = useRef(liveTabs)
   liveTabsRef.current = liveTabs
 
@@ -483,12 +482,24 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       } else if (promoted?.kind === 'web' && promoted.url && !sessionCold) {
         if (els.current.has(promoted.id)) makeLive(promoted.id)
         else if (visible) applyLive(promoted.id, promoted.url)
+      } else if (promoted?.id === FILES_TAB_ID) {
+        closeFilesMenu(null)
       }
       setLive((prev) => prev.filter((x) => x !== id))
       unstage(id)
       setVisited((prev) => prev.filter((x) => x !== id))
     },
-    [ownerTab, sessionCold, visible, onUpdate, applyLive, makeLive, keepCaret, unstage]
+    [
+      ownerTab,
+      sessionCold,
+      visible,
+      onUpdate,
+      applyLive,
+      makeLive,
+      keepCaret,
+      unstage,
+      closeFilesMenu
+    ]
   )
 
   const close = useCallback(
@@ -1003,14 +1014,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
-    const browseOnScreen = bodyKind === 'files' && files.view === 'browse'
     const anyMenu =
       menuOpen ||
       dlOpen ||
       newMenuOpen ||
       partMenuOpen ||
       !!files.menu ||
-      (browseOnScreen && files.outlineOpen) ||
+      files.outlineOpen ||
       (!!activeTab && !!outlineOpen[activeTab.id])
     if (anyMenu) {
       setMenuOpen(false)
@@ -1023,7 +1033,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       rootRef.current?.focus()
       return
     }
-    if (browseOnScreen && files.searchOpen) {
+    if (files.searchOpen) {
       const inSearchRow = !!document.activeElement?.closest?.('.ft-search')
       if (!inSearchRow) files.toggleSearch()
       rootRef.current?.focus()
@@ -1034,7 +1044,6 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     zoom,
     findOpen,
     closeFind,
-    bodyKind,
     menuOpen,
     dlOpen,
     newMenuOpen,
@@ -1098,11 +1107,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
         openFind()
         break
       case 'find-files':
-        if (set.activeId === FILES_TAB_ID) files.toggleSearch()
-        else {
-          activate(FILES_TAB_ID)
-          files.openSearch()
-        }
+        if (set.activeId !== FILES_TAB_ID) activate(FILES_TAB_ID)
+        files.toggleSearch()
         break
       case 'cycle-next':
       case 'cycle-prev': {
@@ -1622,7 +1628,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
                       onClick={() => {
                         activate(backlink)
                         const from = activeTab?.sourcePath
-                        if (backlink === CHANGES_TAB_ID && from) {
+                        if (isPinnedTab(backlink) && from) {
                           files.scrollToFile(relOf(from, treeRoot))
                         }
                       }}
