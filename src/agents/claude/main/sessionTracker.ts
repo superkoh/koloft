@@ -471,7 +471,10 @@ export function lastTurnsOfLines(
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
 
-export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+async function readFromTheEnd<T>(
+  file: string,
+  found: (lines: string[], wholeFile: boolean) => T | undefined
+): Promise<T | undefined> {
   const fh = await fs.promises.open(file, 'r')
   try {
     let start = (await fh.stat()).size
@@ -483,13 +486,38 @@ export async function transcriptTurns(file: string, n: number): Promise<TalkTurn
       tail = Buffer.concat([head, tail])
       start = from
       const lines = tail.toString('utf8').split('\n')
-      const whole = start === 0 ? lines : lines.slice(1)
-      const { turns, started } = lastTurnsOfLines(whole, n)
-      if (start === 0 || started > n) return turns
+      const answer = found(start === 0 ? lines : lines.slice(1), start === 0)
+      if (start === 0 || answer !== undefined) return answer
     }
   } finally {
     await fh.close()
   }
+}
+
+export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+  const read = await readFromTheEnd(file, (lines, wholeFile) => {
+    const { turns, started } = lastTurnsOfLines(lines, n)
+    return wholeFile || started > n ? turns : undefined
+  })
+  return read ?? []
+}
+
+function modelThatAnswered(line: string): string | undefined {
+  if (!line.includes('"assistant"')) return undefined
+  const obj = parseRecord(line)
+  const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
+  return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
+}
+
+// CC§3
+export function lastModelThatAnswered(file: string): Promise<string | undefined> {
+  return readFromTheEnd(file, (lines) => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const model = modelThatAnswered(lines[i]!)
+      if (model) return model
+    }
+    return undefined
+  })
 }
 
 // CC§2

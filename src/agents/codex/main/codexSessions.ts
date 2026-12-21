@@ -9,7 +9,8 @@ import {
   type BackendSessionRow,
   type CreateTabOptions,
   type LaunchPermission,
-  type ModelOnAccounts
+  type ModelOnAccounts,
+  type OwnPick
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
@@ -114,7 +115,9 @@ import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import { bashEnvFileIn, loginShellIsBash } from '../../../main/openShimScript'
 import { aboveItsTools } from '../../../main/agentLift'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
-import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
+import { knownEfforts, ownPickOf, type ListedModel } from '@shared/sessionPicks'
+import { isNewer, newestNamed, shortModelName } from '@shared/modelNames'
+import { within } from '@core/within'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
@@ -152,6 +155,11 @@ export function codexListedModels(reply: unknown): ListedModel[] {
 }
 
 const MACHINE_HISTORY_FRESH_MS = 15_000
+
+const A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS = 5000
+
+// CODEX§14
+const CODEX_OWN_PROVIDER = 'openai'
 
 const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
@@ -998,6 +1006,34 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
+  // CODEX§14
+  private async newerModelToResumeOn(
+    { resumeSessionId: key, model, effort }: CreateTabOptions,
+    home: string
+  ): Promise<OwnPick | undefined> {
+    if (!key || model) return undefined
+    const read = (rpc: CodexRpc): Promise<unknown> =>
+      rpc.request('thread/read', { threadId: this.nativeId(key), includeTurns: false })
+    const machine = hostOfKey(key)
+    const both = Promise.all([
+      machine ? this.withMachineRpc(machine, read) : this.withRpc(this.deps.homeOf(key), read),
+      this.listedModels(home)
+    ])
+    const answered = await within(
+      both,
+      A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS,
+      'the newest model'
+    ).catch(() => undefined)
+    if (!answered) return undefined
+    const [reply, listed] = answered
+    const thread = record(record(reply).thread)
+    const last = thread.model
+    if (typeof last !== 'string' || thread.modelProvider !== CODEX_OWN_PROVIDER) return undefined
+    const newest = newestNamed(this.id, shortModelName(this.id, last), listed)
+    if (!newest || !isNewer(newest.id, last)) return undefined
+    return ownPickOf(newest.id, effort ?? newest.efforts.find((e) => e === thread.reasoningEffort))
+  }
+
   // CODEX§2
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
     const file = this.history.get(key)?.path
@@ -1026,8 +1062,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     ctx: StartContext,
     { picked, binary, processEnv }: CodexLaunch
   ): Promise<CodexRun> {
-    const { opts, cwd, resource, freshWorktree, workspace } = ctx
+    const { cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
+    const opts = { ...ctx.opts, ...(await this.newerModelToResumeOn(ctx.opts, home)) }
     const machine = parseRemoteKey(cwd)?.host
     const trustedOnMachine: string[] = []
     const trust = (dir: string, env: NodeJS.ProcessEnv | undefined): void => {

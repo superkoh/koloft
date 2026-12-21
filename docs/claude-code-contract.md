@@ -1585,6 +1585,30 @@ not checked. The TUI's `--resume` was not run. Koloft dependent: the butler
 (`src/plugins/butler/main/butler.ts`) remembers the model and thinking it last carried, and
 starts a new conversation when it is set back to the tool's own.
 
+**What a bare resume runs is the exact version that wrote the last reply; an alias given
+on the resume moves it to that family's newest.** 2026-12-21, CC 2.1.354 darwin-arm64, a
+throwaway `CLAUDE_CONFIG_DIR` with `"model": "opus"` in `settings.json`, an `apiKeyHelper`
+key, a stand-in Messages API that logged each request's model, one run per case:
+- A fresh `-p` asked for `claude-opus-5-6`. A session started `--model claude-opus-5-5`
+  asked for `claude-opus-5-5` again on a bare `--resume <id>`, with `-p` and in the TUI
+  alike. `--resume <id> --model opus` asked for `claude-opus-5-6`, no question shown in the
+  TUI, and the next bare resume stayed on it.
+- The same with `-p` for `claude-sonnet-5` and `sonnet` (`claude-sonnet-5-6`),
+  `claude-fable-5-1` and `fable` (`claude-fable-5-2`), `claude-haiku-4-5-20251001` and
+  `haiku` (`claude-haiku-5-5`). A session started `--model opusplan` wrote and resumed on
+  `claude-sonnet-5-6`; one started `gw-model-x` resumed on `gw-model-x`.
+- `--effort low` on the start was gone on a bare resume (`medium`, the default), and with
+  `--model opus` too.
+- `[1m]` on the start (`opus[1m]`, `claude-opus-5-5[1m]`) left no trace in the transcript's
+  model names, and no request carried a `context-1m` beta, before or after a resume.
+- A Fable session whose turn was refused (`stop_reason: "refusal"`) finished that turn on
+  `claude-opus-4-8`; the reply's `message.model` says so, with no new `modelId`
+  attachment, and the next bare resume ran `claude-opus-4-8`. So the last reply names the
+  model a resume takes, not the last `modelId`.
+
+Koloft dependent: a resume with no model named passes the alias of the family the last
+reply names (`newestOfTheModelItRanOn`, `src/agents/claude/main/backend.ts`).
+
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a
 python pty: a transcript cut after its last assistant record, that record's `timestamp`

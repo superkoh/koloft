@@ -24,6 +24,8 @@ import {
   parseRemoteKey
 } from '@shared/remoteKey'
 import { hasUsableAccount } from '@shared/accountUsage'
+import { namedModel } from '@shared/cronModels'
+import { shortModelName } from '@shared/modelNames'
 import type { Turn } from '@shared/turns'
 import { isValidWorktreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import type {
@@ -124,6 +126,7 @@ import { rootsWithClaude } from './claudeLiveness'
 import { sharedProcessTable } from '../../../main/processTable'
 import {
   findTranscript,
+  lastModelThatAnswered,
   parseReportedTasks,
   PROJECTS_ROOT,
   sessionEventFromHook,
@@ -731,6 +734,13 @@ export class ClaudeBackend implements SessionBackend {
     if (live) return live
     const file = this.storedTranscript(key)
     return file ? transcriptTurns(file, n) : []
+  }
+
+  // CC§3
+  private async newestOfTheModelItRanOn(resumed?: string): Promise<string | undefined> {
+    const file = resumed && this.storedTranscript(resumed)
+    const model = file ? await lastModelThatAnswered(file) : undefined
+    return model && namedModel('claude', shortModelName('claude', model))?.id
   }
 
   private storedTranscript(key: string): string | null {
@@ -1702,6 +1712,7 @@ export class ClaudeBackend implements SessionBackend {
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
     const launch: ClaudeLaunch = {
       ...spec,
+      model: spec.model ?? (await this.newestOfTheModelItRanOn(spec.resumeSessionId)),
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
     }
