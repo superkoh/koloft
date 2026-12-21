@@ -353,7 +353,7 @@ describe.each(EVERY_AGENT)(
       const verb = cronVerb({
         runner: () => runner,
         pinnedWorkspaceOf: () => '/ws/a',
-        resolveWorkspace: () => ({ ok: false, error: '' }),
+        resolveWorkspace: async () => ({ ok: false, error: '' }),
         toast: () => {},
         now: () => new Date(A_RUN_AT)
       })
@@ -386,7 +386,7 @@ describe.each(EVERY_AGENT)(
       const rm = cronVerb({
         runner: () => second,
         pinnedWorkspaceOf: () => '/ws/a',
-        resolveWorkspace: () => ({ ok: false, error: '' }),
+        resolveWorkspace: async () => ({ ok: false, error: '' }),
         toast: () => {},
         now: () => new Date(A_RUN_AT)
       })
