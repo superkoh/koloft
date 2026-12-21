@@ -16,10 +16,17 @@ import {
 } from '../../../main/touchedFiles'
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
 import type { CodexFrameHead } from './codexTransport'
-import { TurnLog, turnErrorLine, type SaidLine, type TurnCutShort } from '@shared/turns'
+import {
+  TurnLog,
+  turnErrorLine,
+  type SaidLine,
+  type TurnCutShort,
+  type Turn as TalkTurn
+} from '@shared/turns'
 import type { Question } from '@core/agent/ask'
 import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
+import type { TurnsLeftRunning } from './turnsLeftRunning'
 
 export function jsonRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string') return record(value)
@@ -88,6 +95,20 @@ const TURN_CUT_SHORT: Record<string, TurnCutShort | undefined> = {
   interrupted: 'interrupted'
 }
 
+// CODEX§16
+const RAN_TO_ITS_END = ['completed', 'failed']
+
+function failedWithNoWords(turn: Record<string, unknown>): TalkTurn {
+  const error = turnErrorLine(nonEmptyString(record(turn.error).message))
+  return {
+    said: [],
+    reply: '',
+    at: typeof turn.completedAt === 'number' ? turn.completedAt * 1000 : Date.now(),
+    cutShort: 'failed',
+    ...(error && { error })
+  }
+}
+
 function patchDelta(kind: unknown, diff: string): { added: number; removed: number } {
   const lines = diff.split('\n')
   if (lines[lines.length - 1] === '') lines.pop()
@@ -142,6 +163,7 @@ export function codexTurns(turns: unknown): TurnLog {
     for (const item of Array.isArray(turn.items) ? turn.items.map(record) : []) {
       const line = codexTurnLine(item, at)
       if (line) log.add(line, true)
+      else if (isCodexToolStart(item)) log.toolUsed()
     }
     const open = log.open()
     if (open) {
@@ -277,6 +299,7 @@ export class CodexObservation {
   private generation = 0
   private threadId?: string
   private liveTurns = new Set<string>()
+  private turnsStarted = 0
   private model?: string
   private pricedThrough = 0
   private longContextSurchargeUsd = 0
@@ -305,7 +328,11 @@ export class CodexObservation {
 
   constructor(
     private emit: (event: CodexEvent) => void,
-    private takeShellWrites: () => Promise<string[]> = async () => []
+    private takeShellWrites: () => Promise<string[]> = async () => [],
+    private leftRunning?: {
+      turns: TurnsLeftRunning
+      readTurns: (threadId: string) => Promise<unknown>
+    }
   ) {}
 
   private async noteShellWrites(): Promise<void> {
@@ -498,6 +525,7 @@ export class CodexObservation {
       // CODEX§34
       const reopened = thread.id === this.threadId
       if (!reopened) {
+        if (this.threadId && this.liveTurns.size) this.leftRunning?.turns.over(this.threadId)
         this.unanswered = false
         this.serverWasReplaced = false
         this.queuedByKoloft.clear()
@@ -529,6 +557,7 @@ export class CodexObservation {
         this.turns = codexTurns(record(result.thread).turns)
       }
       this.status(thread.status)
+      if (!reopened) void this.tellTheTurnThatEndedUnwatched(thread.id)
       return
     }
     this.observeActivity(method, p)
@@ -602,7 +631,11 @@ export class CodexObservation {
       this.status(p.status)
     } else if (method === 'turn/started') {
       const turn = record(p.turn)
-      if (typeof turn.id === 'string') this.liveTurns.add(turn.id)
+      this.turnsStarted++
+      if (typeof turn.id === 'string') {
+        this.liveTurns.add(turn.id)
+        this.leftRunning?.turns.started(this.threadId, turn.id)
+      }
       this.waitingForInput = false
       this.unanswered = false
       this.lastTurnError = undefined
@@ -620,7 +653,13 @@ export class CodexObservation {
           if (sent.started && (sent.turnId ?? turn.id) === turn.id)
             this.queuedByKoloft.delete(clientId)
       const fresh = typeof turn.id === 'string' && this.liveTurns.delete(turn.id)
-      if (!fresh) return
+      if (!fresh) {
+        if (typeof turn.id === 'string') this.leftRunning?.turns.forget(this.threadId, turn.id)
+        return
+      }
+      const stillLive = [...this.liveTurns].at(-1)
+      if (stillLive) this.leftRunning?.turns.started(this.threadId, stillLive)
+      else this.leftRunning?.turns.over(this.threadId)
       void this.noteShellWrites()
       for (const [id, owner] of this.approvalThreads) {
         if (owner === this.threadId) {
@@ -704,6 +743,35 @@ export class CodexObservation {
         message
       })
     }
+  }
+
+  // CODEX§16
+  private async tellTheTurnThatEndedUnwatched(threadId: string): Promise<void> {
+    const left = this.leftRunning
+    const turnId = left?.turns.of(threadId)
+    if (!left || !turnId) return
+    const startedBeforeTheRead = this.turnsStarted
+    const turns = await left.readTurns(threadId).catch(() => undefined)
+    if (!Array.isArray(turns) || threadId !== this.threadId) return
+    const found = turns.map(record).find((t) => t.id === turnId)
+    if (found?.status === 'inProgress') return
+    left.turns.forget(threadId, turnId)
+    if (!found || !RAN_TO_ITS_END.includes(String(found.status))) return
+    if (this.turnsStarted !== startedBeforeTheRead || this.publishedTurn !== 'ended') return
+    const log = codexTurns([found])
+    const turn =
+      log.last(1)[0] ?? (found.status === 'failed' ? failedWithNoWords(found) : undefined)
+    if (!turn) return
+    const lastReply = log.lastReply(turn)
+    this.emit({ type: 'prompt' })
+    this.emit(
+      turn.cutShort === 'failed' ? { type: 'stop', failed: turn.error ?? '' } : { type: 'stop' }
+    )
+    this.emit({
+      type: 'turn-ended',
+      turn: { ...turn, said: [...turn.said] },
+      ...(lastReply !== turn.reply && { lastReply })
+    })
   }
 
   // CODEX§12
