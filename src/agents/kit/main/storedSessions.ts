@@ -939,11 +939,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       )
       this.runs.set(run.tabId, run)
     } catch (error) {
-      if (madeForThisLaunch) {
+      if (madeForThisLaunch && !this.shuttingDown) {
         place.folder = undefined
-        const tree = madeForThisLaunch.worktreePath
-        await this.deps.leftWorktree(madeForThisLaunch).catch((e) => this.deps.error(String(e)))
-        if (!(await this.dirThere(tree))) this.store.removeUnusedResourcesAt(tree)
+        await this.takeBackTheWorktree(madeForThisLaunch).catch((e) => this.deps.error(String(e)))
       }
       throw error
     } finally {
@@ -952,6 +950,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.changed()
     this.warnUntestedVersion(available)
     return { id: run.tabId, cwd }
+  }
+
+  private async takeBackTheWorktree(resource: WorktreeResource): Promise<void> {
+    await this.deps.leftWorktree(resource)
+    if (!(await this.dirThere(resource.worktreePath)))
+      this.store.removeUnusedResourcesAt(resource.worktreePath)
   }
 
   watchAsks(mayHaveChanged: (tabId: string) => void): () => void {

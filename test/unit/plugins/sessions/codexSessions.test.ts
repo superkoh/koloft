@@ -1485,6 +1485,34 @@ describe('CodexSessions', () => {
     expect(fs.existsSync(path.join(tree, 'file.txt'))).toBe(true)
   })
 
+  it('a launch in a new worktree that Koloft quitting cancels leaves the worktree it made alone, so no removal races the quit (the shared stored-sessions launch, so Antigravity too)', async () => {
+    gitIn(repo, 'init', '-q', '--initial-branch=main')
+    fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
+    gitIn(repo, 'add', 'file.txt')
+    gitIn(repo, 'commit', '-q', '-m', 'base')
+    const leftWorktree = vi.fn(closeTheOtherTabIn)
+    deps.leftWorktree = leftWorktree
+    const held = deferred<void>()
+    const reached = deferred<void>()
+    deps.workspaceInstructions = async () => {
+      reached.resolve()
+      await held.promise
+      return []
+    }
+    const tree = path.join(repo, '.claude', 'worktrees', 'foo')
+
+    const starting = sessions.launch({ kind: 'codex', cwd: repo, worktree: 'foo' })
+    await reached.promise
+    const quitting = sessions.stopAll()
+    held.resolve()
+
+    await expect(starting).rejects.toThrow(/Koloft is shutting down/)
+    await quitting
+    expect(leftWorktree).not.toHaveBeenCalled()
+    expect(fs.existsSync(path.join(tree, 'file.txt'))).toBe(true)
+    expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).not.toBe('')
+  })
+
   it.each([
     { where: 'on this Mac', machine: undefined },
     { where: 'on another machine', machine: 'box' }
