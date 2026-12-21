@@ -4,6 +4,7 @@ const HL_ALL = 'find-all'
 const HL_ACTIVE = 'find-active'
 const DIFF_GUTTER_NOT_FILE_CONTENT = '.idiff-num, .idiff-sign'
 const DIFF_LINES_DRAWN_OR_NOT = '.idiff-code, .cv-undrawn-code'
+export const FIND_WANTS_HIDDEN_TEXT_SHOWN = 'koloft-find-show-hidden'
 
 export interface FindCount {
   current: number
@@ -112,22 +113,15 @@ function hasOwnBox(r: DOMRect): boolean {
 function shownBoxOf(range: Range): DOMRect {
   const r = range.getBoundingClientRect()
   if (hasOwnBox(r)) return r
-  let hidden: HTMLElement | null = null
   let el = range.startContainer.parentElement
-  while (el && el.getClientRects().length === 0) {
-    hidden = el
-    el = el.parentElement
-  }
-  if (!el) return r
-  const box = el.getBoundingClientRect()
-  if (!hidden) return box
-  const before = document.createRange()
-  before.setStart(hidden, 0)
-  before.setEnd(range.startContainer, range.startOffset)
-  const lines = (hidden.textContent ?? '').split('\n').length
-  const line = before.toString().split('\n').length - 1
-  const lineHeight = box.height / lines
-  return new DOMRect(box.left, box.top + line * lineHeight, box.width, lineHeight)
+  while (el && el.getClientRects().length === 0) el = el.parentElement
+  return el ? el.getBoundingClientRect() : r
+}
+
+function askThePageToShow(range: Range): boolean {
+  const hidden = range.startContainer
+  hidden.parentElement?.dispatchEvent(new Event(FIND_WANTS_HIDDEN_TEXT_SHOWN, { bubbles: true }))
+  return !hidden.isConnected
 }
 
 function scrollRangeIntoViewLanding(range: Range, container: HTMLElement): boolean {
@@ -204,6 +198,8 @@ export function useDomFind(getRoot: () => HTMLElement | null): FindBackend {
 
     setCountIfChanged(active + 1, ranges.length)
     if (!jumpPendingRef.current) return
+    const target = ranges[active]
+    if (!hasOwnBox(target.getBoundingClientRect()) && askThePageToShow(target)) return
     const root = getRoot()
     const scroller = root ? nearestVerticalScroller(ranges[active], root) : null
     if (!scroller) return

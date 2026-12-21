@@ -22,6 +22,7 @@ import { InlineDiff, MAX_INLINE_ROWS } from './InlineDiff'
 import { GIT_LETTER, type ChangeFilters } from './filesModel'
 import { installSlideOnHover } from './filesSide'
 import { keepCaretInSessionTerminal } from '../keys'
+import { FIND_WANTS_HIDDEN_TEXT_SHOWN } from '../useDomFind'
 import { CommentBox, type CommentTarget } from './CommentBox'
 import {
   CHANGES_MSG,
@@ -445,8 +446,27 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       })
       if (due.length) flushSync(() => markVisible(due))
     }
+    const drawTheBlockFindLandsIn = (e: Event): void => {
+      const block = (e.target as Element).closest<HTMLElement>('.cv-blk')
+      const p = block?.dataset.abs
+      if (!block || !p || seenRef.current[p]) return
+      block.style.contentVisibility = 'visible'
+      block.style.contain = 'layout style paint'
+      lookedAt.current.set(p, ++looks.current)
+      flushSync(() => setSeen((prev) => (prev[p] ? prev : { ...prev, [p]: true })))
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          block.style.removeProperty('content-visibility')
+          block.style.removeProperty('contain')
+        })
+      )
+    }
     stream.addEventListener('scroll', drawBeforeThisFramePaints, { passive: true })
-    return () => stream.removeEventListener('scroll', drawBeforeThisFramePaints)
+    stream.addEventListener(FIND_WANTS_HIDDEN_TEXT_SHOWN, drawTheBlockFindLandsIn)
+    return () => {
+      stream.removeEventListener('scroll', drawBeforeThisFramePaints)
+      stream.removeEventListener(FIND_WANTS_HIDDEN_TEXT_SHOWN, drawTheBlockFindLandsIn)
+    }
   }, [markVisible])
 
   // PLATFORM§24
