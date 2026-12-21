@@ -121,7 +121,7 @@ function afterTheLastQuestion(text: string): string {
   return text.slice(end)
 }
 
-const EVERY_WHOLE_SETTINGS_QUESTION =/\x1bP[$+]q[^\x1b]*(?:\x1b\\)?/g
+const EVERY_WHOLE_SETTINGS_QUESTION = /\x1bP[$+]q[^\x1b]*(?:\x1b\\)?/g
 
 export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 256 * 1024
 const KEPT_PIECES_JOINED_BELOW = 16 * 1024
