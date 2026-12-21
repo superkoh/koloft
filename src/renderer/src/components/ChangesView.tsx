@@ -119,6 +119,24 @@ function scrollStreamOnly(stream: HTMLElement, block: HTMLElement): void {
   stream.scrollTop = block.offsetTop
 }
 
+function blocksNearView(stream: HTMLElement, view: DOMRect): HTMLElement[] {
+  const kids = stream.children
+  let lo = 0
+  let hi = kids.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (kids[mid].getBoundingClientRect().bottom < view.top - HIGHLIGHT_LEAD_IN) lo = mid + 1
+    else hi = mid
+  }
+  const near: HTMLElement[] = []
+  for (let i = lo; i < kids.length; i++) {
+    const el = kids[i] as HTMLElement
+    if (!nearViewport(el.getBoundingClientRect(), view)) break
+    near.push(el)
+  }
+  return near
+}
+
 export function ChangesView(props: ChangesViewProps): JSX.Element {
   const {
     root,
@@ -352,9 +370,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         !!document.getSelection()?.containsNode(el, true)
       )
     }
-    const onScreenNow = new Set(hit)
-    for (const p of Object.keys(seenRef.current)) if (stays(p)) onScreenNow.add(p)
-    for (const p of onScreenNow) lookedAt.current.set(p, ++looks.current)
+    for (const el of blocksNearView(stream, view)) {
+      const p = el.dataset.abs
+      if (p) lookedAt.current.set(p, ++looks.current)
+    }
     setSeen((prev) => {
       const next = { ...prev }
       let changed = false
@@ -420,22 +439,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     const stream = streamEl.current
     if (!stream) return
     const drawBeforeThisFramePaints = (): void => {
-      const view = stream.getBoundingClientRect()
-      const kids = stream.children
-      let lo = 0
-      let hi = kids.length
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        if (kids[mid].getBoundingClientRect().bottom < view.top - HIGHLIGHT_LEAD_IN) lo = mid + 1
-        else hi = mid
-      }
-      const due: HTMLElement[] = []
-      for (let i = lo; i < kids.length; i++) {
-        const el = kids[i] as HTMLElement
-        if (!nearViewport(el.getBoundingClientRect(), view)) break
+      const due = blocksNearView(stream, stream.getBoundingClientRect()).filter((el) => {
         const p = el.dataset.abs
-        if (p && el.dataset.ready === '1' && !seenRef.current[p]) due.push(el)
-      }
+        return p && el.dataset.ready === '1' && !seenRef.current[p]
+      })
       if (due.length) flushSync(() => markVisible(due))
     }
     stream.addEventListener('scroll', drawBeforeThisFramePaints, { passive: true })
