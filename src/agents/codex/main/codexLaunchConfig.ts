@@ -24,7 +24,7 @@ export const STATUS_LINE_CONFIG = `tui.status_line=${JSON.stringify([
   'current-dir'
 ])}`
 
-const HALF_OF_A_CHARACTER_ALONE = /[\ud800-\udfff]/gu
+const HALF_OF_A_CHARACTER_ALONE_OR_DEL = /[\ud800-\udfff\u007f]/gu
 const STANDS_FOR_A_BROKEN_CHARACTER = '�'
 
 // CODEX§17
@@ -32,7 +32,7 @@ export function developerInstructions(lines: string[], ownersOwn: unknown): stri
   const own = typeof ownersOwn === 'string' && ownersOwn ? [ownersOwn] : []
   const text = [...own, ...lines]
     .join('\n\n')
-    .replace(HALF_OF_A_CHARACTER_ALONE, STANDS_FOR_A_BROKEN_CHARACTER)
+    .replace(HALF_OF_A_CHARACTER_ALONE_OR_DEL, STANDS_FOR_A_BROKEN_CHARACTER)
   return `developer_instructions=${JSON.stringify(text)}`
 }
 

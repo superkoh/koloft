@@ -25,6 +25,8 @@ export type ResumeStep =
   | { kind: 'notice'; message: string }
 
 export const UNAVAILABLE_NOTICE = "This session's directory no longer exists — transcript only."
+export const UNREACHABLE_NOTICE =
+  "This session's machine cannot be reached — try again once it is back."
 export function stillRunningNotice(backend: SessionBackend): string {
   return `This session is still running in another ${backend} process — resuming it would start a second copy.`
 }
@@ -42,7 +44,11 @@ export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
       return {
         kind: 'notice',
         message:
-          plan.reason === 'running' ? stillRunningNotice(target.backendId) : UNAVAILABLE_NOTICE
+          plan.reason === 'running'
+            ? stillRunningNotice(target.backendId)
+            : plan.reason === 'unreachable'
+              ? UNREACHABLE_NOTICE
+              : UNAVAILABLE_NOTICE
       }
   }
 }

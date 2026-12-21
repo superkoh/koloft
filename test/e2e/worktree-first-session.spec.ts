@@ -22,7 +22,13 @@ import {
   wsRows,
   type AgentName
 } from './helpers/p1'
-import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
+import {
+  agySessionCalls,
+  codexTrustsWorkspaceAAndAsksAnywhereElse,
+  installAgentFor,
+  seedSettings,
+  type E2EEnv
+} from './helpers/env'
 import { expectBranchGone } from './helpers/gitFixture'
 import { codexCalls, startCodex } from './helpers/codex'
 import { koloftInSession } from './helpers/remoteTab'
@@ -42,14 +48,7 @@ const AGENTS_BUT_CLAUDE: Record<
   }
 > = {
   codex: {
-    asksTrustOutsideTheWorkspace: (env) => {
-      fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-      fs.writeFileSync(
-        path.join(env.home, '.codex', 'config.toml'),
-        `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-      )
-      fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
-    },
+    asksTrustOutsideTheWorkspace: codexTrustsWorkspaceAAndAsksAnywhereElse,
     startIn: async (page, env) => void (await startCodex(page, env)),
     launchedIn: (env, dir) =>
       codexCalls(env).some((c) => same(c.cwd, dir) && same(c.effectiveCwd, dir))

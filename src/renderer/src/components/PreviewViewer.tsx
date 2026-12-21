@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { previewFileUrl } from '@shared/browserRoute'
+import type { PreviewProblem } from '@shared/preview'
 import type { PreviewItem } from '@shared/types'
 import { WebView } from './WebView'
 import { cleanBlock, renderMarkdown, type RenderedDoc } from '../markdown'
@@ -192,12 +193,14 @@ export function PreviewViewer({
   item,
   tick = 0,
   onHeadings,
-  comment
+  comment,
+  onUnreadable
 }: {
   item: PreviewItem
   tick?: number
   onHeadings?: (h: MdHeading[]) => void
   comment?: PassageComment
+  onUnreadable?: (problem: PreviewProblem) => void
 }): JSX.Element {
   const [doc, setDoc] = useState<DrawnDoc | null>(null)
   const [zoom, setZoom] = useState<{ code: string; svg: string } | null>(null)
@@ -216,6 +219,13 @@ export function PreviewViewer({
   const pipeline = useRef({ busy: false, again: false, read: () => {} })
   const tellHeadings = useRef(onHeadings)
   tellHeadings.current = onHeadings
+  const shownTick = useRef<number | null>(null)
+  useEffect(() => {
+    shownTick.current = tick
+    return () => {
+      shownTick.current = null
+    }
+  }, [tick])
 
   useEffect(() => {
     if (item.kind !== 'markdown') return
@@ -552,6 +562,13 @@ export function PreviewViewer({
   // PLATFORM§25
   const zoomHtml = useMemo(() => ({ __html: zoom?.svg ?? '' }), [zoom])
 
+  const tellWhyUnreadable = (): void => {
+    const askedAt = tick
+    void window.api.preview.problem(item.src).then((p) => {
+      if (p && shownTick.current === askedAt) onUnreadable?.(p)
+    })
+  }
+
   switch (item.kind) {
     case 'markdown':
       return (
@@ -613,11 +630,21 @@ export function PreviewViewer({
     case 'image':
       return (
         <div className="img-wrap">
-          <img src={previewFileUrl(item.src) + (tick ? `?v=${tick}` : '')} alt={item.label} />
+          <img
+            src={previewFileUrl(item.src) + (tick ? `?v=${tick}` : '')}
+            alt={item.label}
+            onError={tellWhyUnreadable}
+          />
         </div>
       )
     case 'pdf':
-      return <WebView src={previewFileUrl(item.src)} reloadToken={tick} />
+      return (
+        <WebView
+          src={previewFileUrl(item.src)}
+          reloadToken={tick}
+          onStopLoading={tellWhyUnreadable}
+        />
+      )
     default:
       return <div className="hint">Unsupported preview type.</div>
   }
