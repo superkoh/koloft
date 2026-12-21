@@ -105,6 +105,15 @@ ${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
 }
+log_shell_wrote() {
+  [ -n "$1" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$1" >> "$log"
+}
+# CC§28
+shell_wrote_by_finished_background_commands() {
+  for key in $(printf '%s' "$input" | grep -o '<tool-use-id>[A-Za-z0-9_-]*</tool-use-id>' | sed 's/<[^>]*>//g'); do
+    log_shell_wrote "$(shell_wrote "$(head -n 1 "\${TMPDIR:-/tmp}/koloft-shell-$key" 2>/dev/null)" "$key")"
+  done
+}
 case "$event" in
   start|end)
     sid="$(session_id)"
@@ -184,9 +193,10 @@ case "$event" in
     ;;
   shell-before) ${shellCall('tool_use_id')}; shell_before "$where" "$key" ;;
   shell-after)
+    # CC§28
+    case "$input" in *',"backgroundTaskId":"'*) exit 0 ;; esac
     ${shellCall('tool_use_id')}
-    wrote="$(shell_wrote "$where" "$key")"
-    [ -n "$wrote" ] && printf '{"tabId":"%s","event":"${SHELL_WROTE_EVENT}","sessionId":"%s","tmux":"%s"%s}\\n' "$tab" "$(session_id)" "$tm" "$wrote" >> "$log"
+    log_shell_wrote "$(shell_wrote "$where" "$key")"
     ;;
   prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0
@@ -290,6 +300,7 @@ case "$event" in
     esac
     printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s"%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
+      shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028
       flag=""
       id="$(printf '%s' "$input" | LC_ALL=C sed -n -E 's/.*\\\\n\\(Koloft message ([A-Za-z0-9-]+)\\)\\\\n<\\/cross-session-message>".*/\\1/p')"
