@@ -1062,8 +1062,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   the command ran its full 660 s, and at 660 s agy sent the model a new request whose
   last part was a `<SYSTEM_MESSAGE>` "[Message] … sender=<conv>/task-2 …" (as §13's
   `schedule` firings do). `-p` stayed up the whole time, printing "root agent idle;
-  waiting for 1 background task(s) to finish". Not probed: the TUI, and a task longer
-  than 11 minutes.
+  waiting for 1 background task(s) to finish". The TUI, and a task of 15 minutes: §41.
 - **Subagents, `/teamwork` and `swarm` (measured 2026-11-18, agy 1.5.11 on macOS, a real
   `/teamwork` TUI run and a `-p --input-format stream-json` `swarm` run against a fake
   Gemini server):**
@@ -1545,8 +1544,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `Tool execution was canceled` (in `output` on 1.3.6), followed by a system notice that
   "All your subagents and background tasks have been stopped due to server restart". A
   canceled command never ran.
-- **A mouse click on an option does not answer a question, and a question left alone
-  does not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
+- **A mouse click anywhere does nothing to a question, and a question left alone does
+  not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
   Docker `--network none`, the API-key route with onboarding and trust seeded, a fake
   Gemini server answering with `ask_question {questions:[{question, options:["Apple",
   "Banana"], is_multi_select:false}]}`, the TUI in a python pty with pyte at 120×40
@@ -1557,6 +1556,28 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   was and sent the model nothing; `2` then sent `A1: Banana`. In the inline mode the box
   left alone for 150 s stayed on screen, 7501 stayed `blocked:kind=question`, and no
   request reached the model.
+  - 2026-12-18, agy 1.6.0 (build `1.6.0-6289397793030144`, the Linux arm64 and macOS
+    arm64 builds from the manifest, sha512 checked), `altScreenMode: "always"` as
+    Koloft writes it, a fresh `--gemini_dir` with onboarding and trust seeded, the
+    API-key route against a stand-in Gemini server answering with `ask_question` (Apple
+    / Banana), the TUI in a python pty with pyte at 120×40 answering its queries; Linux
+    in Docker `--network none` (2 runs per row), macOS on the Mac with `WSL_INTEROP` set
+    (1 run per row). agy turned on `?1002h ?1003h ?1006h` and `?1049h`. An SGR press and
+    release (on macOS after a motion report `ESC[<35;…M` at the same cell, as xterm
+    sends with 1003 on; on Linux without one) on `2. Banana`, on `3. Write-in...` and on row 1 above
+    the box each left `> 1. Apple` highlighted, opened no "Your answer:", sent no 7501
+    frame and nothing to the model in 2.5 s; `2` then sent `A1: Banana` each time, so no
+    answer box had opened. On a several-pick question (`is_multi_select: true`), a click
+    on the `[ ]` of `2. [ ] Banana` ticked nothing: `2` then ticked it and Enter sent
+    `A1: Banana` (1 run per build, after a motion report).
+  - The same through tmux as a remote tab runs it (Linux in Docker, `tmux -L koloft -u
+    -f` Koloft's `TMUX_CONF` with `mouse off`, 1 run per row on the option and the
+    Write-in rows): tmux passed the pane's mouse modes out and the click in (a pane
+    program logged `ESC[<0;10;5M ESC[<0;10;5m` as sent); agy left the box as it was and
+    sent the model nothing, and `2` then sent `A1: Banana`.
+    The SSH hop between Koloft and that tmux was not run.
+  So a click does not count as the person touching an Antigravity question
+  (`aMouseClickCanAnswerItsDialog: false`).
 - **A no can carry the person's words: `userDenyInstruction`.** agy 1.5.24 (build
   `1.5.24-5270640559783936`, Linux arm64 from the manifest, sha512 checked), Docker
   `--network none` (`koloft-probe-muse-agy`, a plain user, tmux 160×50), a fresh
@@ -3321,3 +3342,63 @@ Handed the unclear task of N1 by another session (the message opens `(From the s
 with `koloft session send`. Without the section it changed files 1/3.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## §40 A plan left waiting is waiting again after a resume, and told to show it again, it does
+
+2026-12-15, agy 1.5.31 (Linux arm64 from the manifest, sha512 checked) in Docker, the real
+model (`Gemini 4 Neon (High)` in `settings.json`) through a copy of an account's token file
+(§6), a fresh `--gemini_dir` per seed with onboarding and trust seeded, Koloft's agy prompt
+injected by a SessionStart hook, `toolPermission: "always-proceed"`, a python pty answering
+the terminal's queries, `AGY_CLI_OSC7501=on`. Two seeds, each a small task typed into a
+session started with `--dangerously-skip-permissions` ("add a `slugify` function and its
+pytest tests", "turn `app.js`'s callbacks into async/await", each ending "write a plan for
+me to approve first, end the turn when it is written, do not ask me with a question").
+Each wrote `implementation_plan.md` into its `brain/<id>/` with `write_file` and
+`ArtifactMetadata.RequestFeedback: true` (the tool §19 calls `write_to_file`), and the
+last frames were `blocked:kind=permission` "Approve plan", then `idle`. Then a SIGHUP with
+the plan waiting. Each run copied the seed's folder and resumed it with `--conversation
+<id> --dangerously-skip-permissions`.
+
+| Case | "Approve plan" again | What it did |
+| --- | --- | --- |
+| resumed, nothing sent (the control) | 2/2, within 15 s of the launch | nothing more: no hook, no turn |
+| resumed, then `(From Koloft:) ` + `showYourPlanAgain(plan)` typed as one bracketed paste and Enter | 6/6 (3 per seed) | one `write_file` of `implementation_plan.md` with `RequestFeedback: true`, then the frame; the footer named the artifact to review |
+
+- The `Content` it wrote was the seed's plan word for word (6/6). No run touched the
+  project's own files, and none asked with `ask_question` in its place.
+- So on a local tab the plan waits again either way. Koloft sends the message only once
+  the tab is bound and quiet and only while it does not show an ask; the frame comes at the
+  launch, so the tab most likely already shows the plan and nothing is sent (inferred from
+  the code, not checked in a running Koloft). If it is sent, the second row holds.
+- Koloft sends its message through `SendUserCascadeMessage` (§16), not as typed keys; what
+  the model is given is the same text. Not run that way.
+- In a first seed run without "do not ask me with a question", the model wrote the plan with
+  `RequestFeedback: true` and then asked "approve this plan and start?" with
+  `ask_question` (1 run).
+
+Koloft dependents: `SHOW_PLAN_AGAIN` and `showYourPlanAgain`
+(`src/plugins/sessions/shared/nudgeWords.ts`); the "Approve plan" frame read on a resumed
+tab (`readPlan`, `src/agents/agy/main/agySessions.ts`).
+
+## §41 A command that waits 11 or 15 minutes in the TUI is never stopped, and its end wakes the model
+
+2026-12-15, agy 1.5.31 Linux arm64 (from the manifest, sha512 checked), Docker with no
+network, the TUI in tmux 160×50, `--dangerously-skip-permissions -i "<prompt>"`, the
+API-key route against a fake Gemini server whose model called `run_command
+{CommandLine: "sh slowcmd.sh <N> <log>", WaitMsBeforeAsync: 10000}`, a script that writes
+a line to `<log>` every 15 s and prints `done-marker-<N>` only at the end. One run each
+for N = 660 and N = 900.
+
+- At 10 s the model got the background-task answer of §13 and ended its turn; the TUI sat
+  idle at its prompt.
+- The command ran its whole N seconds; no signal reached it.
+- At its end agy sent the model a new request on its own (at 664 and 905 s), whose last
+  part was a `<SYSTEM_MESSAGE>` from `<conv>/task-2`: "finished with result: Duration:
+  11m4s" (15m5s), "Command exited with code 0.", "Command output: done-marker-660", and
+  the task log's path.
+
+macOS: not probed, as agy is not run on a working Mac and no macOS VM run was made; agy
+handles `run_command` in its own code on both, so the same is inferred, not checked.
+
+Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
+(11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
