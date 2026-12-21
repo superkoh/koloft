@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
   bracketedPaste,
-  charactersLeftUnsent,
   clicksTheMouse,
   pasteFor,
   pressesAKey,
@@ -34,63 +33,6 @@ describe('what the owner sends a terminal', () => {
     expect(clicksTheMouse('\x1b[<0;5;21M\x1b[<0;5;21m')).toBe(true)
     for (const report of ['\x1b[<35;5;21M', '\x1b[<65;5;19M', '\x1b[B'])
       expect(clicksTheMouse(report)).toBe(false)
-  })
-})
-
-describe('what the owner typed into the input box and has not sent yet', () => {
-  const INTO_THE_BOX = false
-  const INTO_A_DIALOG = true
-  const afterWrites = (writes: string[], intoADialog = INTO_THE_BOX, left = 0): number =>
-    writes.reduce((n, data) => charactersLeftUnsent(n, data, intoADialog), left)
-
-  it('is nothing left once the owner types a few letters and takes each back with Backspace', () => {
-    expect(afterWrites(['h', 'e', 'y'])).toBe(3)
-    expect(afterWrites(['h', 'e', 'y', '\x7f', '\x7f', '\x7f'])).toBe(0)
-    expect(afterWrites(['h', 'i', '\b', '\b'])).toBe(0)
-  })
-
-  it('still holds the letters Backspace has not taken back', () => {
-    expect(afterWrites(['h', 'e', 'y', '\x7f'])).toBe(2)
-    expect(afterWrites(['hey\x7f'])).toBe(2)
-  })
-
-  it('takes back one whole character per Backspace, also one not in English', () => {
-    expect(afterWrites(['你好', '\x7f'])).toBe(1)
-    expect(afterWrites(['你好', '\x7f', '\x7f'])).toBe(0)
-  })
-
-  it('is nothing left once Ctrl+U empties the line, however much was typed', () => {
-    expect(afterWrites(['hello world', '\x15'])).toBe(0)
-    expect(afterWrites(['hello\x15'])).toBe(0)
-  })
-
-  it('is nothing left once Enter sends it, and counts what is typed after that Enter', () => {
-    expect(afterWrites(['hello', '\r'])).toBe(0)
-    expect(afterWrites(['hello\r'])).toBe(0)
-    expect(afterWrites(['hello\rok'])).toBe(2)
-  })
-
-  it('never goes below nothing, so Backspace on an empty box does not hide letters typed after it', () => {
-    expect(afterWrites(['\x7f', '\x7f', '\x7f'])).toBe(0)
-    expect(afterWrites(['a', '\x7f', '\x7f', '\x7f', 'b'])).toBe(1)
-  })
-
-  it('is not changed by arrows, Esc or other escape sequences', () => {
-    for (const key of ['\x1b[D', '\x1b[C', '\x1b[A', '\x1b[B', '\x1b', '\x1b[H', '\x1b[F'])
-      expect(charactersLeftUnsent(3, key, INTO_THE_BOX)).toBe(3)
-  })
-
-  it('counts nothing typed into a question or dialog the session shows, only Enter there', () => {
-    expect(afterWrites(['1', '2', 'yes'], INTO_A_DIALOG)).toBe(0)
-    expect(afterWrites(['1', '\x7f', '\x15'], INTO_A_DIALOG, 4)).toBe(4)
-    expect(afterWrites(['\r'], INTO_A_DIALOG, 4)).toBe(0)
-  })
-
-  it('adds the characters of a paste the terminal brackets (Cmd+V), and a line break inside it sends nothing', () => {
-    expect(charactersLeftUnsent(0, '\x1b[200~hello\x1b[201~', INTO_THE_BOX)).toBe(5)
-    expect(
-      charactersLeftUnsent(0, '\x1b[200~line one\rline two\x1b[201~', INTO_THE_BOX)
-    ).toBeGreaterThan(0)
   })
 })
 

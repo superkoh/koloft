@@ -204,6 +204,7 @@ import {
   worktreeNameAround,
   type ResumeProbes
 } from './resumePlan'
+import { EmptiedInputBox } from './emptiedInputBox'
 import { worktreeNameTaken, type GitOut, type TidyResult } from '@core/worktree'
 import { shq } from '@shared/shellQuote'
 import { ResourceGuard, ownerTyped } from './resourceGuard'
@@ -339,13 +340,7 @@ import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
-import {
-  charactersLeftUnsent,
-  clicksTheMouse,
-  pressesAKey,
-  typeKeys,
-  typesWords
-} from '@core/typeKeys'
+import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import type { McpServer } from '@shared/types'
@@ -712,7 +707,9 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
   timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
   ownerTypedWordsSince: (tabId, at) => (wordsTypedAt.get(tabId) ?? 0) >= at,
-  ownerHasUnsentWords: (tabId) => (charactersUnsent.get(tabId) ?? 0) > 0,
+  ownerHasUnsentWords: (tabId) =>
+    (wordsTypedAt.get(tabId) ?? 0) >
+    Math.max(enterPressedAt.get(tabId) ?? 0, emptiedInputBox.seenAt(tabId)),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: (tabId, keys, stillWanted) =>
@@ -2969,7 +2966,7 @@ app.whenReady().then(() => {
     keyPressedAt.delete(e.id)
     enterPressedAt.delete(e.id)
     wordsTypedAt.delete(e.id)
-    charactersUnsent.delete(e.id)
+    emptiedInputBox.forget(e.id)
     promptSentAt.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
@@ -4834,7 +4831,11 @@ function askUnreadablySoon(tabId: string): void {
 const keyPressedAt = new Map<string, number>()
 const enterPressedAt = new Map<string, number>()
 const wordsTypedAt = new Map<string, number>()
-const charactersUnsent = new Map<string, number>()
+const emptiedInputBox = new EmptiedInputBox(async (tabId) => {
+  const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
+  const lines = backend && (await screenLines(tabId))
+  return lines ? agentManifest(backend).pureFunctions.draftInItsInputBox(lines) : undefined
+})
 const ownerTouchedAt = new Map<string, number>()
 
 // CC§14
@@ -5136,8 +5137,8 @@ function registerIpc(): void {
     if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
     if (typesWords(data) && !asksTheOwner(live)) wordsTypedAt.set(live, now)
-    const left = charactersUnsent.get(live) ?? 0
-    charactersUnsent.set(live, charactersLeftUnsent(left, data, asksTheOwner(live)))
+    else if (pressesAKey(data) && slashDeps.ownerHasUnsentWords(live))
+      emptiedInputBox.lookSoon(live)
     sleepers.write(id, data)
   })
   ipcMain.handle(
@@ -5154,8 +5155,6 @@ function registerIpc(): void {
     ownerTouchedAt.set(live, now)
     keyPressedAt.set(live, now)
     wordsTypedAt.set(live, now)
-    const pasted = (charactersUnsent.get(live) ?? 0) + [...text].length
-    charactersUnsent.set(live, charactersLeftUnsent(pasted, typedAfter ?? '', false))
     if (sleepers.heldPaste(id, text, typedAfter)) return
     return ptyMgr.paste(live, text, typedAfter)
   })

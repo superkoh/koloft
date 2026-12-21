@@ -1,6 +1,6 @@
 import type { TabKind } from '@shared/types'
 import { backendIdOf, pasteKeepsItsLastLineFeeds } from '@shared/sessionBackend'
-import { CLEAR_TO_LINE_START, ESC } from '@shared/lineEditKeys'
+import { ESC } from '@shared/lineEditKeys'
 import { sleep } from './sleep'
 
 // CC§12 CC§18
@@ -68,27 +68,6 @@ const A_CHARACTER_THAT_SHOWS = /[^\x00-\x1f\x7f]/
 
 export function typesWords(data: string): boolean {
   return !data.startsWith(ESC) && A_CHARACTER_THAT_SHOWS.test(data)
-}
-
-const ERASES_ONE_BEFORE = new Set(['\x7f', '\b'])
-
-const A_BRACKETED_PASTE_THEN_KEYS = /^\x1b\[200~([\s\S]*?)\x1b\[201~([\s\S]*)$/
-
-export function charactersLeftUnsent(left: number, data: string, intoADialog: boolean): number {
-  const paste = A_BRACKETED_PASTE_THEN_KEYS.exec(data)
-  if (paste) {
-    const pasted = intoADialog ? 0 : [...paste[1]].length
-    return charactersLeftUnsent(left + pasted, paste[2], intoADialog)
-  }
-  if (data.startsWith(ESC)) return left
-  for (const key of data) {
-    if (key === '\r') left = 0
-    else if (intoADialog) continue
-    else if (key === CLEAR_TO_LINE_START) left = 0
-    else if (ERASES_ONE_BEFORE.has(key)) left = Math.max(0, left - 1)
-    else if (A_CHARACTER_THAT_SHOWS.test(key)) left++
-  }
-  return left
 }
 
 export function pressesAKey(data: string): boolean {
