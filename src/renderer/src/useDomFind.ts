@@ -104,12 +104,31 @@ function hasOwnBox(r: DOMRect): boolean {
   return r.height !== 0 || r.width !== 0
 }
 
+function lineCount(text: string): number {
+  let n = 1
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) n++
+  return n
+}
+
 function shownBoxOf(range: Range): DOMRect {
   const r = range.getBoundingClientRect()
   if (hasOwnBox(r)) return r
+  let hidden: HTMLElement | null = null
   let el = range.startContainer.parentElement
-  while (el && el.getClientRects().length === 0) el = el.parentElement
-  return el ? el.getBoundingClientRect() : r
+  while (el && el.getClientRects().length === 0) {
+    hidden = el
+    el = el.parentElement
+  }
+  if (!el) return r
+  const box = el.getBoundingClientRect()
+  if (!hidden) return box
+  const before = document.createRange()
+  before.setStart(hidden, 0)
+  before.setEnd(range.startContainer, range.startOffset)
+  const lines = lineCount(hidden.textContent ?? '')
+  const line = lineCount(before.toString()) - 1
+  const lineHeight = box.height / lines
+  return new DOMRect(box.left, box.top + line * lineHeight, box.width, lineHeight)
 }
 
 function scrollRangeIntoViewLanding(range: Range, container: HTMLElement): boolean {

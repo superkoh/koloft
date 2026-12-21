@@ -12,6 +12,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type RefObject
 } from 'react'
+import { flushSync } from 'react-dom'
 import type { ArtifactView, GitNumstatMap, GitStatusMap, SessionInfo } from '@shared/types'
 import { opensAsWebTab } from '@shared/browserRoute'
 import { parseUnifiedDiff, type ParsedDiff } from '@shared/unifiedDiff'
@@ -323,6 +324,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
   const obs = useRef<IntersectionObserver | null>(null)
   const watched = useRef(new Map<string, HTMLElement>())
+  const lookedAt = useRef(new Map<string, number>())
+  const looks = useRef(0)
+  const seenRef = useRef(seen)
+  seenRef.current = seen
 
   const markVisible = useCallback((els: Iterable<HTMLElement>): void => {
     const stream = streamEl.current
@@ -355,7 +360,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         next[p] = true
         changed = true
       }
-      for (const p of blocksPastBudget(Object.keys(next), rowsOf, stays)) {
+      const lookedLongestAgoFirst = Object.keys(next).sort(
+        (a, b) => (lookedAt.current.get(a) ?? 0) - (lookedAt.current.get(b) ?? 0)
+      )
+      for (const p of blocksPastBudget(lookedLongestAgoFirst, rowsOf, stays)) {
         delete next[p]
         changed = true
       }
@@ -368,7 +376,14 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     const stream = streamEl.current
     if (!stream) return null
     obs.current = new IntersectionObserver(
-      (records) => markVisible(records.map((r) => r.target as HTMLElement)),
+      (records) => {
+        const crossed = records.map((r) => r.target as HTMLElement)
+        for (const el of crossed) {
+          const p = el.dataset.abs
+          if (p) lookedAt.current.set(p, ++looks.current)
+        }
+        markVisible(crossed)
+      },
       { root: stream, rootMargin: `${HIGHLIGHT_LEAD_IN}px 0px` }
     )
     return obs.current
@@ -380,7 +395,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       watched.current.set(p, el)
       ensureObs()?.observe(el)
       return () => {
-        if (watched.current.get(p) === el) watched.current.delete(p)
+        if (watched.current.get(p) === el) {
+          watched.current.delete(p)
+          lookedAt.current.delete(p)
+        }
         obs.current?.unobserve(el)
       }
     },
@@ -401,6 +419,43 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     },
     []
   )
+
+  useEffect(() => {
+    const stream = streamEl.current
+    if (!stream) return
+    const drawBeforeThisFramePaints = (): void => {
+      const view = stream.getBoundingClientRect()
+      const due = [...watched.current.values()].filter(
+        (el) =>
+          el.dataset.ready === '1' &&
+          !seenRef.current[el.dataset.abs ?? ''] &&
+          nearViewport(el.getBoundingClientRect(), view)
+      )
+      if (due.length) flushSync(() => markVisible(due))
+    }
+    stream.addEventListener('scroll', drawBeforeThisFramePaints, { passive: true })
+    return () => stream.removeEventListener('scroll', drawBeforeThisFramePaints)
+  }, [markVisible])
+
+  // PLATFORM§24
+  useEffect(() => {
+    const copyUndrawnToo = (e: ClipboardEvent): void => {
+      const stream = streamEl.current
+      const sel = document.getSelection()
+      if (!stream || !sel || sel.isCollapsed || !e.clipboardData) return
+      const undrawn = [...stream.querySelectorAll<HTMLElement>('.cv-undrawn-code')].filter((el) =>
+        sel.containsNode(el, true)
+      )
+      if (!undrawn.length) return
+      for (const el of undrawn) el.hidden = false
+      const text = sel.toString()
+      for (const el of undrawn) el.hidden = true
+      e.clipboardData.setData('text/plain', text)
+      e.preventDefault()
+    }
+    document.addEventListener('copy', copyUndrawnToo)
+    return () => document.removeEventListener('copy', copyUndrawnToo)
+  }, [])
 
   const anchored = useRef(0)
   const landed = useRef<{ rel: string; scrollTop: number } | null>(null)
@@ -937,8 +992,8 @@ function UndrawnRows({
     () =>
       rows
         .slice(0, shown)
-        .map((r) => r.text || ' ')
-        .join(''),
+        .map((r) => r.text)
+        .join('\n'),
     [rows, shown]
   )
   return (
