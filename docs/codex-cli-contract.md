@@ -3798,7 +3798,12 @@ stand-in answered, and after a SIGKILL to the server's process group a fresh std
 "LAST-WORDS-1"]}`. With the server SIGKILLed 1 s after the close, before the answer, the
 same resume held the turn `status: "interrupted"`, `completedAt: null`, only its
 `userMessage`. So the id `turn/started` gave says, on the next resume, whether that turn
-ran to its end while nobody watched.
+ran to its end while nobody watched. The TUI's own first resume does not show it: the
+real TUI (`--remote ws://<relay> -C <dir> resume <id>`, in a Python pty, the same day and
+build) sent `thread/resume` with `excludeTurns: true`, and the reply's `thread.turns` was
+`[]`; it then paged with `thread/turns/list` and `thread/items/list`. A `thread/read
+{threadId, includeTurns: true}` from another stdio `app-server` on that home answered the
+turn `completed` with its 2 items.
 
 **`--listen` refuses a socket folder others can write.** Measured 2026-10-17 on an Ubuntu
 24.04.5 VM (tart, arm64, kernel 7.0), `@openai/codex@0.162.0` by npm, login umask `0002`:

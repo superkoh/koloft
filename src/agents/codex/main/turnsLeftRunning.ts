@@ -19,10 +19,12 @@ export class TurnsLeftRunning {
     this.change(threadId, undefined)
   }
 
-  take(threadId: string): string | undefined {
-    const turnId = this.read()[threadId]
-    if (turnId !== undefined) this.change(threadId, undefined)
-    return turnId
+  of(threadId: string): string | undefined {
+    return this.read()[threadId]
+  }
+
+  forget(threadId: string, turnId: string): void {
+    if (this.of(threadId) === turnId) this.over(threadId)
   }
 
   private read(): Record<string, string> {
@@ -41,8 +43,10 @@ export class TurnsLeftRunning {
     if (all[threadId] === turnId) return
     if (turnId === undefined) delete all[threadId]
     else all[threadId] = turnId
+    const next = `${this.file}.${process.pid}.next`
     try {
-      fs.writeFileSync(this.file, JSON.stringify(all), { mode: 0o600 })
+      fs.writeFileSync(next, JSON.stringify(all), { mode: 0o600 })
+      fs.renameSync(next, this.file)
     } catch {}
   }
 }

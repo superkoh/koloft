@@ -1120,7 +1120,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
             if (machine) await this.machineDeps().nextPull(machine)
           })
         : undefined,
-      machine ? TurnsLeftRunning.besideTheStore(this.store.filePath) : undefined
+      machine ? this.turnsLeftRunningOn(machine) : undefined
     )
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]
@@ -1286,6 +1286,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       if (machine)
         fs.rmSync(this.machine(machine).tabFiles(tabId).dir, { recursive: true, force: true })
       throw error
+    }
+  }
+
+  // CODEX§16 CODEX§19
+  private turnsLeftRunningOn(machine: string): {
+    turns: TurnsLeftRunning
+    readTurns: (threadId: string) => Promise<unknown>
+  } {
+    return {
+      turns: TurnsLeftRunning.besideTheStore(this.store.filePath),
+      readTurns: (threadId) =>
+        this.withMachineRpc(machine, (rpc) =>
+          rpc.request('thread/read', { threadId, includeTurns: true })
+        ).then((reply) => record(record(reply).thread).turns)
     }
   }
 
