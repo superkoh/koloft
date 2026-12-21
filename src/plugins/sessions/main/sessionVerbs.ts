@@ -1068,15 +1068,14 @@ function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
 }
 
 const CODE_OR_A_PATH = /`[^`]*`|\S*\/\S*/g
-const HAN_KANA_OR_HANGUL =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+const A_LETTER_OUTSIDE_LATIN = /[^\P{L}\p{Script=Latin}]/u
 const A_WORD = /[\p{L}\p{M}]{2,}/gu
 const WORDS_THAT_SHOW_A_LANGUAGE = 3
 
 // ADR-0031
 function showsALanguage(words: string): boolean {
   return (
-    HAN_KANA_OR_HANGUL.test(words) ||
+    A_LETTER_OUTSIDE_LATIN.test(words) ||
     (words.replace(CODE_OR_A_PATH, ' ').match(A_WORD)?.length ?? 0) >= WORDS_THAT_SHOW_A_LANGUAGE
   )
 }
