@@ -16,6 +16,7 @@ import {
   REMIND_REPLY_LANGUAGE_FN,
   SHELL_WRITES_FNS,
   SHELL_WROTE_EVENT,
+  SHELL_WROTE_SINCE_SNAPSHOT_FN,
   shellCall,
   STALE_PR_STATUS_FN,
   type WhatTheUserReads
@@ -101,6 +102,7 @@ session_taking_messages() {
 ${QUOTE_PROMPT_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
+${SHELL_WROTE_SINCE_SNAPSHOT_FN}
 ${NAME_THE_TMUX_SESSION_FN}
 log_ask() {
   printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
@@ -110,8 +112,9 @@ log_shell_wrote() {
 }
 # CC§28
 shell_wrote_by_finished_background_commands() {
+  case "$input" in *'<tool-use-id>'*) ;; *) return 0 ;; esac
   for key in $(printf '%s' "$input" | grep -o '<tool-use-id>[A-Za-z0-9_-]*</tool-use-id>' | sed 's/<[^>]*>//g'); do
-    log_shell_wrote "$(shell_wrote "$(head -n 1 "\${TMPDIR:-/tmp}/koloft-shell-$key" 2>/dev/null)" "$key")"
+    log_shell_wrote "$(shell_wrote_since_snapshot "$key")"
   done
 }
 case "$event" in
@@ -193,10 +196,14 @@ case "$event" in
     ;;
   shell-before) ${shellCall('tool_use_id')}; shell_before "$where" "$key" ;;
   shell-after)
-    # CC§28
-    case "$input" in *',"backgroundTaskId":"'*) exit 0 ;; esac
     ${shellCall('tool_use_id')}
-    log_shell_wrote "$(shell_wrote "$where" "$key")"
+    still_running=""
+    # CC§28
+    case "$input" in
+      *'"run_in_background":true'*) ;;
+      *',"backgroundTaskId":"'*) still_running=1 ;;
+    esac
+    log_shell_wrote "$(shell_wrote "$where" "$key" "$still_running")"
     ;;
   prompt|stop|stop-failed|notify)
     [ "$event" = "stop" ] && keep_going_for_the_notice && exit 0

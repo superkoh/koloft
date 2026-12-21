@@ -8037,10 +8037,15 @@ echo end`, one run per row.
 | `timeout: 3000`, the model then ran a foreground `sleep 14` | the same `UserPromptSubmit`, after that call's `PostToolUse` at 17 s, inside the same `claude -p` run |
 | `run_in_background: true` | `PostToolUse` at once with `backgroundTaskId` and `stdout: ""`, then the same `UserPromptSubmit` at 8 s |
 
-No `PostToolUse` came for the call at its end in any row. So Koloft keeps the call's
-`shell_before` snapshot when its `PostToolUse` holds `backgroundTaskId`, and runs
-`shell_wrote` for each `<tool-use-id>` a `UserPromptSubmit` names; Koloft's hook script with
-that change, in the same three runs, logged a `shell-wrote` naming `late.txt` each time. Not
+No `PostToolUse` came for the call at its end in any row. So when a call's `PostToolUse`
+holds `backgroundTaskId` and its `tool_input` has no `run_in_background: true`, Koloft logs
+what that look found and keeps the folder state it read as the call's snapshot, and runs `shell_wrote` for each
+`<tool-use-id>` a `UserPromptSubmit` names. A moved call is stopped 10 minutes after the move
+(the move's tool result above), so that look spans at most that long; a `run_in_background`
+call has no such stop, so Koloft still looks only at its start. Koloft's hook script so
+changed, the three runs again with the command's first `echo` writing `early.txt`, logged
+`early.txt` at the move and `late.txt` at the notification in the first two rows, and
+`early.txt` alone, at the call's start, in the third. Not
 probed: the TUI (the 2.1.352 runs above saw the end as a `<task-notification>` turn, and
 §19 swept `UserPromptSubmit` firing for 1,224 such turns), a command stopped at 10 minutes
 (`<status>killed</status>`), and two notifications in one prompt.
