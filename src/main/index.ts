@@ -200,6 +200,7 @@ import {
 import {
   dirExistsSync,
   gitProbes,
+  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -510,6 +511,7 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    const owedAsItsTextCame = attention.owesItsReply(tabId)
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
       const error = turn.error ?? ''
       runtime.markFailedIfEnded(tabId, error)
@@ -525,6 +527,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
       ...res,
       ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
     })
+    if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
   prompted: (tabId) => {
@@ -607,7 +610,8 @@ function whereItsReplyWent(tabId: string): {
   const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
   if (!starterTab)
     return {
-      replyWentElsewhere: attention.turnTakenElsewhere(tabId),
+      replyWentElsewhere:
+        turnTakenOtherThanByAHandOver(tabId) || attention.turnTakenElsewhere(tabId),
       replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
     }
   return {
@@ -1729,7 +1733,10 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) => host.dirExists(host.keyed(p)),
+    dirExists: (p) =>
+      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
+        throw new MachineOutOfReach(errorText(error))
+      }),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
@@ -2120,7 +2127,7 @@ const sessionDeps: SessionVerbDeps = {
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
   allSessions: () => allSessions().filter((s) => !s.overseer),
   tabOpen: (tabId) => sessionBackends.ownerOfTab(tabId) !== undefined,
-  pinnedWorkspaces: () => workspaceMgr?.pinnedPaths() ?? [],
+  pinnedWorkspaces: pinnedPathsChecked,
   peerNames: () => sessionBackends.peerNames(),
   turnedOff: turnedOffNow,
   sessionMethods: () => loadSettings().sessionMethods,
@@ -2274,8 +2281,8 @@ const sessionsCommands: PluginStartDeps['sessions']['commands'] = {
 
 const cronCommand: PluginStartDeps['scheduled-tasks']['command'] = {
   pinnedWorkspaceOf: pinnedWorkspaceOfTab,
-  resolveWorkspace: (ref) => {
-    const found = resolveWorkspace(ref, workspaceMgr?.pinnedPaths() ?? [])
+  resolveWorkspace: async (ref) => {
+    const found = resolveWorkspace(ref, await pinnedPathsChecked())
     return found.ok ? { ok: true, value: found.value.path } : found
   },
   toast: (text) => sendToRenderer(CH.toast.show, text),
@@ -3207,7 +3214,8 @@ app.whenReady().then(() => {
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOtherThanByAHandOver(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+    turnTakenOnDiscord(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+  attention.owesItsReply = (tabId) => sessionCommand.owesItsReply(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,
@@ -3756,11 +3764,6 @@ app.whenReady().then(() => {
         return
       if (hiddenByClose) return
       sendToRenderer(CH.shortcut.browser, cmd)
-    },
-    (cmd, from) => {
-      if (pageRouting.keptBySignInWindow(from, 'acts-on-the-app')) return
-      if (hiddenByClose) return
-      sendToRenderer(CH.shortcut.workbench, cmd)
     },
     loadSettings().keepAwake
   )
@@ -4703,7 +4706,9 @@ async function resumeRow(
       error:
         plan.reason === 'running'
           ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : `Could not start “${row.title}” — its folder is gone.`
+          : plan.reason === 'unreachable'
+            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
+            : `Could not start “${row.title}” — its folder is gone.`
     }
   }
   const res = await sessionBackends.resume({

@@ -227,13 +227,6 @@ export class WorkspaceManager {
     return this.layout.workspaces.some((ws) => ws.path === wsPath)
   }
 
-  pinnedPaths(): { path: string; missing: boolean }[] {
-    return this.layout.workspaces.map((ws) => ({
-      path: ws.path,
-      missing: !isRemoteKey(ws.path) && !dirExistsSync(ws.path)
-    }))
-  }
-
   pinnedPathList(): string[] {
     return this.layout.workspaces.map((ws) => ws.path)
   }

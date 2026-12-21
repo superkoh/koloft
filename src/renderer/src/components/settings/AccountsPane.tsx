@@ -424,7 +424,7 @@ export function LoginDialog(): JSX.Element | null {
 
       <span className="field-hint">
         Koloft runs the official <code>{command}</code> in the <b>background</b> — no terminal tab.
-        Once you authorize in the browser, the token goes straight into your Keychain and the
+        Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the
         account joins the pool: no copy-paste, and you never leave this panel.
         {reauthName &&
           ' The new token replaces the existing entry; this row keeps its place and its enabled state.'}
