@@ -137,6 +137,8 @@ export interface KoloftMachines {
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
   newInTheMirrorSince(host: string): number
+  sizeInTheMirrorBeforeThisRun(file: string): number
+  mirrorPulledThisRun(host: string): boolean
   pokeNow(host: string): void
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined

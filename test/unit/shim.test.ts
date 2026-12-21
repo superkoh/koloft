@@ -22,7 +22,7 @@ let regDir: string
 let pickDir: string
 let base: string
 let realBin: string
-let fakeKeychainDir: string
+let secretsKoloftHolds: string
 let gitAuthDir: string
 let gitHelper: string
 let ghWrapper: string
@@ -47,29 +47,20 @@ beforeAll(() => {
     )
     fs.chmodSync(path.join(realBin, bin), 0o755)
   }
-  fakeKeychainDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-fakekc-'))
-  fs.writeFileSync(
-    path.join(realBin, 'security'),
-    '#!/usr/bin/env bash\nacct=""; svc=""; prev=""\n' +
-      'for a in "$@"; do [ "$prev" = "-a" ] && acct="$a"; [ "$prev" = "-s" ] && svc="$a"; prev="$a"; done\n' +
-      'case "$svc" in koloft-dev-*) ;; *) exit 44;; esac\n' +
-      'if [ -n "$KOLOFT_FAKE_SECURITY_HANG" ]; then echo $$ > "$KOLOFT_FAKE_KEYCHAIN_DIR/.hangpid"; sleep 30; exit 0; fi\n' +
-      'f="$KOLOFT_FAKE_KEYCHAIN_DIR/$acct"\n' +
-      '[ -f "$f" ] && cat "$f" && exit 0\nexit 44\n',
-    { mode: 0o755 }
-  )
+  secretsKoloftHolds = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-handed-'))
+  fs.writeFileSync(path.join(realBin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o755 })
   fs.chmodSync(path.join(realBin, 'security'), 0o755)
 })
 
 afterAll(() => {
   fs.rmSync(base, { recursive: true, force: true })
   fs.rmSync(realBin, { recursive: true, force: true })
-  fs.rmSync(fakeKeychainDir, { recursive: true, force: true })
+  fs.rmSync(secretsKoloftHolds, { recursive: true, force: true })
   fs.rmSync(gitAuthDir, { recursive: true, force: true })
 })
 
 beforeEach(() => {
-  for (const d of [regDir, pickDir, fakeKeychainDir]) {
+  for (const d of [regDir, pickDir, secretsKoloftHolds]) {
     for (const f of fs.readdirSync(d)) fs.rmSync(path.join(d, f), { force: true, recursive: true })
   }
 })
@@ -100,7 +91,6 @@ function pinnedShimEnvNeverSpreadingProcessEnv(
     KOLOFT_ARGS_OUT: argsOut,
     KOLOFT_ARGS0_OUT: `${argsOut}.0`,
     KOLOFT_ENV_OUT: envOut,
-    KOLOFT_FAKE_KEYCHAIN_DIR: fakeKeychainDir,
     ...extra
   }
 }
@@ -143,6 +133,11 @@ const ACCOUNT_MAIN_ALREADY_PICKED = {
 }
 const NO_ACCOUNT_PICKED_YET = { KOLOFT_ACCOUNT_PICKED: '', CLAUDE_CODE_OAUTH_TOKEN: '' }
 
+const PICK_NEVER_GIVES_UP_BEFORE_MS = 8_000
+const PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS = 14_000
+const A_HUNG_SHIM_IS_KILLED_AFTER_MS = 25_000
+const A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS = 35_000
+
 function runShim(
   args: string[],
   extraEnv: Record<string, string> = {},
@@ -182,6 +177,8 @@ function runShimPick(
     if (!req) return
     clearInterval(responder)
     const id = req.slice('req-'.length, -'.json'.length)
+    const handed = path.join(secretsKoloftHolds, String(answer.account))
+    if (fs.existsSync(handed)) fs.copyFileSync(handed, path.join(pickDir, `tok-${id}`))
     const resPath = path.join(pickDir, `res-${id}.json`)
     fs.writeFileSync(`${resPath}.tmp`, JSON.stringify(answer))
     fs.renameSync(`${resPath}.tmp`, resPath)
@@ -387,58 +384,8 @@ describe('claude shim (the Fable advisor)', () => {
 
 describe('claude shim (multi-account pick section — U5)', () => {
   const token = (name: string, tok: string): void => {
-    fs.writeFileSync(path.join(fakeKeychainDir, name), tok)
+    fs.writeFileSync(path.join(secretsKoloftHolds, name), tok)
   }
-
-  const CAPPED_NOT_HUNG_BOUND_FOR_A_SLOW_CI_RUNNER_MS = 25_000
-
-  // PLATFORM§3
-  // ADR-0030
-  it('a HANGING Keychain read gives up inside the ~5s cap and does not start — a locked keychain must never hang every launch, nor run it on another login', async () => {
-    token('bravo', 'tok-never-read')
-    const t0 = Date.now()
-    const r = await runShimPick(
-      [],
-      { account: 'bravo', kind: 'oauth', banner: 'koloft: bravo' },
-      { KOLOFT_FAKE_SECURITY_HANG: '1' }
-    )
-    const elapsed = Date.now() - t0
-    expect(elapsed).toBeGreaterThan(4_000)
-    expect(elapsed).toBeLessThan(CAPPED_NOT_HUNG_BOUND_FOR_A_SLOW_CI_RUNNER_MS)
-    expect(r.stderr).toContain('could not read the sign-in of bravo')
-    expect(startedClaude(r)).toBe(false)
-    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-  }, 30_000)
-
-  // PLATFORM§2
-  it('leaves no orphaned `security` behind after giving up, still holding the dialog that blocked the launch', async () => {
-    token('bravo', 'tok-never-read')
-    await runShimPick(
-      [],
-      { account: 'bravo', kind: 'oauth', banner: 'koloft: bravo' },
-      { KOLOFT_FAKE_SECURITY_HANG: '1' }
-    )
-    const pidFile = path.join(fakeKeychainDir, '.hangpid')
-    expect(fs.existsSync(pidFile)).toBe(true)
-    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim())
-    let alive = true
-    try {
-      process.kill(pid, 0)
-    } catch {
-      alive = false
-    }
-    if (alive) process.kill(pid, 'SIGKILL')
-    expect(alive).toBe(false)
-  }, 30_000)
-
-  it("bakes THIS build's Keychain namespace into all three service names — the shim resolves it alone, and a drift would read another build's store", () => {
-    const script = fs.readFileSync(path.join(shimDir, 'claude'), 'utf8')
-    expect(script).toContain('psvc="koloft-dev-claude-oauth"')
-    expect(script).toContain('psvc="koloft-dev-anthropic-api"')
-    expect(script).toContain('psvc="koloft-dev-custom-endpoint"')
-    expect(script).not.toContain('__KOLOFT_KEYCHAIN_NS__')
-    expect(script).not.toContain('"koloft-claude-oauth"')
-  })
 
   // ADR-0030
   it('a token a login shell exported is dropped before the pick, so it never stands in for a Koloft account', async () => {
@@ -649,28 +596,114 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.realArgs).not.toContain('--dangerously-skip-permissions')
   })
 
-  // ADR-0030
-  it('res timeout → refused with the reason, and the req best-effort removed', () => {
-    const t0 = Date.now()
-    const r = runShim([], {
-      ...NO_ACCOUNT_PICKED_YET,
-      KOLOFT_PICK_DIR: pickDir,
-      KOLOFT_PID: String(process.pid)
+  type UnansweredRun = ShimRun & { elapsed: number; reqsLeft: string[] }
+
+  const unanswered = (
+    fakesFirst: string,
+    bin: 'claude' | 'codex' | 'agy',
+    args: string[],
+    extra: Record<string, string>
+  ): Promise<UnansweredRun> => {
+    const cwd = os.tmpdir()
+    const ownPickDir = fs.mkdtempSync(path.join(base, `pick-${bin}-`))
+    const argsOut = path.join(base, `args-${bin}-unanswered`)
+    const envOut = path.join(base, `env-${bin}-unanswered`)
+    const env = pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
+      PATH: `${shimDir}:${fakesFirst}:${realBin}:/usr/bin:/bin`,
+      KOLOFT_PICK_DIR: ownPickDir,
+      KOLOFT_PID: String(process.pid),
+      ...extra
     })
-    const elapsed = Date.now() - t0
-    expect(elapsed).toBeGreaterThan(2500)
-    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-    expect(startedClaude(r)).toBe(false)
-    expect(r.stderr).toContain('took too long')
-    expect(fs.readdirSync(pickDir).filter((f) => f.startsWith('req-'))).toHaveLength(0)
-  }, 15_000)
+    const t0 = Date.now()
+    const child = spawn(path.join(shimDir, bin), args, { cwd, env })
+    const hung = setTimeout(() => child.kill('SIGKILL'), A_HUNG_SHIM_IS_KILLED_AFTER_MS)
+    let stderr = ''
+    child.stderr.on('data', (c) => (stderr += c))
+    return new Promise((resolve) => {
+      child.on('close', (status) => {
+        clearTimeout(hung)
+        const elapsed = Date.now() - t0
+        const reqsLeft = fs.readdirSync(ownPickDir).filter((f) => f.startsWith('req-'))
+        fs.rmSync(ownPickDir, { recursive: true, force: true })
+        resolve({ ...collect(cwd, argsOut, envOut, status ?? -1, stderr), elapsed, reqsLeft })
+      })
+    })
+  }
+
+  const everyAgentUnansweredWith = async (
+    fakes: Record<string, string>
+  ): Promise<Record<'claude' | 'codex' | 'agy', UnansweredRun>> => {
+    const fakesFirst = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-fakes-first-'))
+    for (const [name, text] of Object.entries(fakes)) {
+      fs.writeFileSync(path.join(fakesFirst, name), text, { mode: 0o755 })
+    }
+    try {
+      const [claude, codex, agy] = await Promise.all([
+        unanswered(fakesFirst, 'claude', [], NO_ACCOUNT_PICKED_YET),
+        unanswered(fakesFirst, 'codex', ['exec', 'say hi'], { KOLOFT_UTIL: '1' }),
+        unanswered(fakesFirst, 'agy', ['-p', 'say hi'], { KOLOFT_UTIL: '1' })
+      ])
+      return { claude, codex, agy }
+    } finally {
+      fs.rmSync(fakesFirst, { recursive: true, force: true })
+    }
+  }
+
+  const refusedAsTooLongWithoutStarting = (
+    runs: Record<'claude' | 'codex' | 'agy', UnansweredRun>
+  ): void => {
+    for (const r of Object.values(runs)) {
+      expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+      expect(r.stderr).toContain('picking an account took too long')
+      expect(r.reqsLeft).toHaveLength(0)
+    }
+    expect(startedClaude(runs.claude)).toBe(false)
+    expect(runs.codex.realArgs).toBeNull()
+    expect(runs.agy.realArgs).toBeNull()
+  }
+
+  // ADR-0030
+  it(
+    'Koloft never answers → claude, codex and agy each wait about 8 s of real time, never less, even on a Mac where every sleep step takes twice as long, then refuse with the reason rather than hanging, and the req best-effort removed',
+    async () => {
+      const runs = await everyAgentUnansweredWith({
+        sleep: '#!/bin/sh\n/bin/sleep "$@"\nexec /bin/sleep "$@"\n'
+      })
+      for (const r of Object.values(runs)) {
+        expect(r.elapsed).toBeGreaterThanOrEqual(PICK_NEVER_GIVES_UP_BEFORE_MS)
+        expect(r.elapsed).toBeLessThan(PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS)
+      }
+      refusedAsTooLongWithoutStarting(runs)
+    },
+    A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
+  )
+
+  // ADR-0030
+  it(
+    'the Mac clock set back an hour while claude, codex and agy wait for Koloft → the wait does not stretch by the hour; each still refuses as taking too long, no later than an unanswered wait',
+    async () => {
+      const runs = await everyAgentUnansweredWith({
+        date:
+          '#!/bin/sh\n' +
+          'for req in "$KOLOFT_PICK_DIR"/req-*.json; do\n' +
+          '  if [ -f "$req" ] && [ "$*" = "+%s" ]; then echo $(( $(/bin/date +%s) - 3600 )); exit 0; fi\n' +
+          'done\n' +
+          'exec /bin/date "$@"\n'
+      })
+      for (const r of Object.values(runs)) {
+        expect(r.elapsed).toBeLessThan(PICK_GIVES_UP_ON_A_SLOW_MAC_BY_MS)
+      }
+      refusedAsTooLongWithoutStarting(runs)
+    },
+    A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
+  )
 
   // ADR-0030
   it('missing keychain entry → refused with the reason, claude never starts', async () => {
     const r = await runShimPick([], { account: 'ghost', kind: 'oauth', banner: 'koloft: → ghost' })
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
     expect(startedClaude(r)).toBe(false)
-    expect(r.stderr).toContain('could not read the sign-in of ghost')
+    expect(r.stderr).toContain('could not open the sign-in of ghost')
   })
 
   // ADR-0030
@@ -679,6 +712,15 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
     expect(startedClaude(r)).toBe(false)
     expect(r.stderr).toContain(NO_USABLE_ACCOUNT.claude)
+  })
+
+  // ADR-0052
+  it('a start Koloft refuses for its tab pass says so, not that no account is usable', async () => {
+    const r = await runShimPick([], { refused: 'the tab pass is not this tab’s' })
+    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+    expect(startedClaude(r)).toBe(false)
+    expect(r.stderr).toContain('the tab pass is not this tab’s')
+    expect(r.stderr).not.toContain(NO_USABLE_ACCOUNT.claude)
   })
 
   it('hostile account name in the res: quoted everywhere, no side effects, never starts', async () => {
@@ -786,7 +828,7 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
   })
 
   it('an allow-listed `-p` still gets a balanced account injected', async () => {
-    fs.writeFileSync(path.join(fakeKeychainDir, 'bravo'), 'sk-ant-oat01-UTIL-P')
+    fs.writeFileSync(path.join(secretsKoloftHolds, 'bravo'), 'sk-ant-oat01-UTIL-P')
     const r = await runShimPick(
       ['-p', 'hi'],
       { account: 'bravo', kind: 'oauth', banner: 'koloft: → bravo' },
@@ -948,8 +990,8 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
   })
 
-  it('agy -p on a key account gets the key from this build’s Keychain, never on stdio', async () => {
-    fs.writeFileSync(path.join(fakeKeychainDir, 'k1'), 'AIza-NEVER-ON-STDIO')
+  it('agy -p on a key account gets the key Koloft hands over, never on stdio', async () => {
+    fs.writeFileSync(path.join(secretsKoloftHolds, 'k1'), 'AIza-NEVER-ON-STDIO')
     const r = await runShimPick(
       ['-p', 'say hi'],
       { account: 'k1', home: '/koloft/agy-homes/k1', banner: 'koloft: → k1', kind: 'apikey' },
@@ -959,7 +1001,6 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     expect(r.status).toBe(0)
     expect(r.realEnv?.GEMINI_API_KEY).toBe('AIza-NEVER-ON-STDIO')
     expect(r.stderr).not.toContain('NEVER-ON-STDIO')
-    expect(fs.readFileSync(path.join(shimDir, 'agy'), 'utf8')).toContain('"koloft-dev-agy-home"')
   })
 
   it('agy -p on a key account whose key is missing is refused', async () => {
@@ -970,7 +1011,7 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
       'agy'
     )
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-    expect(r.stderr).toContain('could not read the key of ghost')
+    expect(r.stderr).toContain('could not open the key of ghost')
     expect(r.realArgs).toBeNull()
   })
 })
@@ -1128,7 +1169,7 @@ describe('claude shim (scheduled jobs: first prompt + session name ride env vars
   })
 
   it('BB-E19 `-w install` still gets an account injected (the value is not `install`)', async () => {
-    fs.writeFileSync(path.join(fakeKeychainDir, 'bravo'), 'sk-ant-oat01-VALUE-SKIP')
+    fs.writeFileSync(path.join(secretsKoloftHolds, 'bravo'), 'sk-ant-oat01-VALUE-SKIP')
     const r = await runShimPick(
       ['-w', 'install'],
       { account: 'bravo', kind: 'oauth', banner: 'koloft: → bravo' },
@@ -1139,7 +1180,7 @@ describe('claude shim (scheduled jobs: first prompt + session name ride env vars
   }, 30_000)
 
   it('BB-E19 an explicit --permission-mode still suppresses the injected skip flag', async () => {
-    fs.writeFileSync(path.join(fakeKeychainDir, 'bravo'), 'tok-bravo')
+    fs.writeFileSync(path.join(secretsKoloftHolds, 'bravo'), 'tok-bravo')
     const r = await runShimPick(
       ['--permission-mode', 'acceptEdits', '-w', 'n1'],
       { account: 'bravo', kind: 'oauth', banner: 'koloft: → bravo', skipFlag: true },

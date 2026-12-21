@@ -24,6 +24,7 @@ let directory: string
 let binary: string
 const cleanups: (() => Promise<void>)[] = []
 const CHILD_SIGTERM_HANDLER_INSTALL_MS = 100
+const TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS = 2 * PROCESS_SAMPLE_MS + 2000
 const LINEAR_SLACK_FAR_BELOW_THE_SQUARE_OF_THE_RATIO = 3
 const RUNS_SO_ONE_BUSY_MOMENT_CANNOT_DECIDE = 3
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
@@ -336,6 +337,60 @@ require(${JSON.stringify(binary)});
     }
     await client.close()
     expect(() => process.kill(tree.child, 0)).toThrow()
+  })
+
+  // CODEX§5
+  it('a stop whose every read of the process list fails, as one past the five-second limit of ps does, ends the app-server and succeeds; the detached tool child an older sample saw gets no signal until a later sample confirms it is still that process, and then ends', async () => {
+    const client = rpc()
+    const tree = await client.request<{ pid: number; child: number }>('thread/read', {
+      mode: 'tree'
+    })
+    await Promise.all([
+      aProcessSampleSees(tree.child),
+      new Promise((resolve) => setTimeout(resolve, CHILD_SIGTERM_HANDLER_INSTALL_MS))
+    ])
+    const psThatFails = path.join(directory, 'ps-that-fails')
+    await fs.mkdir(psThatFails)
+    await fs.writeFile(path.join(psThatFails, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const pathBefore = process.env.PATH
+    const psAnswersAgain = (): void => {
+      process.env.PATH = pathBefore
+    }
+    process.env.PATH = `${psThatFails}:${pathBefore}`
+    cleanups.push(async () => psAnswersAgain())
+    expect(await sharedProcessTable.fresh()).toBeNull()
+    const signalsToTheChild: (string | number | undefined)[] = []
+    const realKill = process.kill.bind(process)
+    const killing = vi.spyOn(process, 'kill').mockImplementation((pid, sig) => {
+      if (pid === tree.child && sig !== 0) signalsToTheChild.push(sig)
+      return realKill(pid, sig)
+    })
+    try {
+      await client.close()
+    } finally {
+      killing.mockRestore()
+    }
+    expect(processAlive(tree.pid)).toBe(false)
+    expect(signalsToTheChild).toEqual([])
+    psAnswersAgain()
+    await vi.waitFor(() => expect(processAlive(tree.child)).toBe(false), {
+      timeout: TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS,
+      interval: 100
+    })
+  })
+
+  it('a stop of an app-server whose processes all stay in its own group reads the process list once, so a slow ps delays it by one read, not one per check that it ended', async () => {
+    const client = rpc()
+    await client.request('thread/list')
+    const readFromNow = sharedProcessTable.fresh
+    const readStartedByNow = sharedProcessTable.startedByNow
+    const reads = [
+      vi.spyOn(sharedProcessTable, 'fresh').mockImplementation(() => readFromNow()),
+      vi.spyOn(sharedProcessTable, 'startedByNow').mockImplementation(() => readStartedByNow())
+    ]
+    cleanups.push(async () => reads.forEach((read) => read.mockRestore()))
+    await client.close()
+    expect(reads.reduce((sum, read) => sum + read.mock.calls.length, 0)).toBe(1)
   })
 })
 

@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { spawnSync } from 'child_process'
 
@@ -22,6 +21,7 @@ import { REMOTE_GIT_DIR, remoteShCommand } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
 import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import type { GitAccount } from '../../src/shared/types'
 
 const MACHINE = 'devbox'
@@ -92,7 +92,9 @@ function service(): GitAccountService {
 
 beforeEach(async () => {
   await BackgroundFile.whenAllWritten()
-  machineHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-machine-')))
+  machineHome = fs.realpathSync(
+    tempFolderGoneAfterTheTest('koloft-machine-', () => BackgroundFile.whenAllWritten())
+  )
   fs.mkdirSync(path.dirname(tokenFile()), { recursive: true })
   fs.writeFileSync(tokenFile(), 'carol-token')
   rereadSettingsOnNextLoad()

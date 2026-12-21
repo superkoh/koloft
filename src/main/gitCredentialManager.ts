@@ -4,6 +4,7 @@ import path from 'path'
 import type { GitPlatform } from '@shared/types'
 import type { GitCredential } from './gitAuthRequests'
 import { withoutConfigEntries } from './gitConfigFile'
+import { shippedNode } from './shippedFiles'
 
 const GCM_SIGN_IN_TIMEOUT_MS = 10 * 60_000
 const GCM_QUIET_TIMEOUT_MS = 20_000
@@ -123,7 +124,6 @@ export class CredentialManager {
           : { GCM_CREDENTIAL_STORE: 'keychain' }),
       ...(signIn ? { GCM_TRACE: '1' } : { GCM_INTERACTIVE: 'never', GIT_TERMINAL_PROMPT: '0' })
     })
-    if (process.env.KOLOFT_TEST_GCM) out.ELECTRON_RUN_AS_NODE = '1'
     return out
   }
 
@@ -136,7 +136,7 @@ export class CredentialManager {
   ): { ran: Promise<Ran>; kill(): void } {
     const fake = process.env.KOLOFT_TEST_GCM
     const child = fake
-      ? spawn(process.execPath, [fake, op], { env, cwd: this.d.stateDir })
+      ? spawn(shippedNode(), [fake, op], { env, cwd: this.d.stateDir })
       : spawn(this.d.bin!, [op], { env, cwd: this.d.stateDir })
     let stdout = ''
     let stderr = ''
