@@ -526,6 +526,12 @@ const onlyWaits = (activity: ShellActivity | undefined): boolean =>
 const quietMsOf = (activity: ShellActivity | undefined): number | undefined =>
   activity?.quietSince === undefined ? undefined : wholeMinutes(quietFor(activity))
 
+interface KeptStop {
+  at: number
+  failed?: string
+  itsTurn?: TalkTurn
+}
+
 interface Tracked {
   info: SessionInfo
   compacting?: boolean
@@ -568,7 +574,7 @@ interface Tracked {
   turns: TurnLog
   replyDone: boolean
   endingTurn?: { turn: TalkTurn; deadline: ReturnType<typeof setTimeout> }
-  stopsBeforeTheirLines: { at: number; failed?: string }[]
+  stopsBeforeTheirLines: KeptStop[]
   lastTurnError?: string
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
@@ -891,23 +897,37 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     const turnsAfterIt = t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds
     t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = undefined
+    const sessionItCameFor = t.info.sessionId
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
+    const itsSessionIsStillBound = t.info.sessionId === sessionItCameFor
     if (turnsAfterIt !== undefined) {
       if (turnsAfterIt === 0) t.historyTurnAwaitsItsStop = false
-      const readAsHistory = this.turnReadAsHistory(t, turnsAfterIt)
+      const readAsHistory = itsSessionIsStillBound && this.turnReadAsHistory(t, turnsAfterIt)
       if (!readAsHistory) return
       this.markStopFailed(readAsHistory, failed)
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
     }
-    const turn = this.turnItsStopEnds(t, openWhenItsPromptCame)
+    const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
-    if (turn) {
+    const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
+    if (
+      turn &&
+      !itsOwnStopCameAlready &&
+      (failed !== undefined || !this.itsWordsMayStillBeOnTheirWay(t, turn))
+    ) {
       this.markStopFailed(turn, failed)
       this.endOpenTurn(t, turn)
-    } else if (t.remote && hasAPromptOfItsOwn && !itsTurnWasCaughtUpAsHistory) {
+    } else if (turn && !itsOwnStopCameAlready) {
+      t.stopsBeforeTheirLines.push({ at: Date.now(), failed, itsTurn: turn })
+    } else if (
+      t.remote &&
+      itsSessionIsStillBound &&
+      hasAPromptOfItsOwn &&
+      !itsTurnWasCaughtUpAsHistory
+    ) {
       t.stopsBeforeTheirLines.push({ at: Date.now(), failed })
     } else if (failed !== undefined) {
       this.emit('turn-ended', {
@@ -944,6 +964,10 @@ export class SessionTracker extends EventEmitter<{
     })
   }
 
+  private itsWordsMayStillBeOnTheirWay(t: Tracked, turn: TalkTurn): boolean {
+    return !!t.remote && saidNothing(turn)
+  }
+
   private turnItsStopEnds(
     t: Tracked,
     openWhenItsPromptCame: TalkTurn | undefined
@@ -968,7 +992,7 @@ export class SessionTracker extends EventEmitter<{
   private closeTheTurnItsStopEnded(t: Tracked): void {
     const open = t.turns.open()
     if (t.endingTurn && !t.remote) this.finishTurn(t, t.endingTurn.turn)
-    else if (open && t.replyDone) {
+    else if (open && (t.replyDone || this.itsWordsMayStillBeOnTheirWay(t, open))) {
       const stop = this.takeStopBeforeItsLines(t, open)
       if (stop) {
         this.markStopFailed(open, stop.failed)
@@ -978,18 +1002,22 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private aStopAwaitsItsLines(t: Tracked): boolean {
-    const kept = t.stopsBeforeTheirLines
     const now = Date.now()
-    while (kept.length && now - kept[0].at >= A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS) kept.shift()
-    return kept.length > 0
+    t.stopsBeforeTheirLines = t.stopsBeforeTheirLines.filter((s) =>
+      s.itsTurn
+        ? t.turns.holdsUnended(s.itsTurn)
+        : now - s.at < A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS
+    )
+    return t.stopsBeforeTheirLines.length > 0
   }
 
-  private takeStopBeforeItsLines(
-    t: Tracked,
-    turn: TalkTurn
-  ): { at: number; failed?: string } | undefined {
+  private takeStopBeforeItsLines(t: Tracked, turn: TalkTurn): KeptStop | undefined {
+    const kept = t.stopsBeforeTheirLines
+    const itsOwn = kept.findIndex((s) => s.itsTurn === turn)
+    if (itsOwn >= 0) return kept.splice(itsOwn, 1)[0]
     if (!this.aStopAwaitsItsLines(t) || !(t.fresh || turn.at >= t.bindMs)) return undefined
-    return t.stopsBeforeTheirLines.shift()
+    const oldest = t.stopsBeforeTheirLines.findIndex((s) => !s.itsTurn)
+    return oldest >= 0 ? t.stopsBeforeTheirLines.splice(oldest, 1)[0] : undefined
   }
 
   private finishTurn(t: Tracked, turn: TalkTurn): void {
@@ -1749,7 +1777,7 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private async ingestMainAppend(t: Tracked, p: string, st: fs.Stats): Promise<boolean> {
-    const linesOfATurnItsStopEnded = this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
+    const aStopHadComeBeforeTheseLines = this.aStopCameBeforeItsLines(t)
     let sawLines = false
     let sawUserPrompt = false
     let sawAssistant = false
@@ -1775,9 +1803,7 @@ export class SessionTracker extends EventEmitter<{
     if (!sawLines) return false
     if (t.rootPinAwaitingCatchup) this.setTreeRoot(t, t.info.cwd)
     this.followWorktreeState(t)
-    if (sawInterrupt) await this.interruptTurn(t)
-    else if (t.caughtUp && !linesOfATurnItsStopEnded)
-      this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
+    const caughtUpBeforeTheseLines = t.caughtUp
     if (!t.caughtUp) {
       const history = t.turns.open()
       if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
@@ -1787,14 +1813,23 @@ export class SessionTracker extends EventEmitter<{
       t.caughtUp = true
     }
     const open = t.turns.open()
-    if (open) {
-      const stop = this.takeStopBeforeItsLines(t, open)
-      if (stop) {
-        this.markStopFailed(open, stop.failed)
-        this.endOpenTurn(t, open)
-      }
+    const stop = open && this.takeStopBeforeItsLines(t, open)
+    if (stop && this.itsWordsMayStillBeOnTheirWay(t, open)) {
+      t.stopsBeforeTheirLines.push({ ...stop, itsTurn: open })
+    } else if (stop) {
+      this.markStopFailed(open, stop.failed)
+      this.endOpenTurn(t, open)
     }
+    const linesOfATurnItsStopEnded =
+      aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
+    if (sawInterrupt) await this.interruptTurn(t)
+    else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
+      this.resumeWorkingIfStale(t, sawUserPrompt, sawAssistant)
     return true
+  }
+
+  private aStopCameBeforeItsLines(t: Tracked): boolean {
+    return this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
   }
 
   private async interruptTurn(t: Tracked): Promise<void> {
@@ -2006,7 +2041,7 @@ export class SessionTracker extends EventEmitter<{
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
     if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
-    if (!t.remote && aTaskNotificationOpensATurn(obj)) {
+    if (aTaskNotificationOpensATurn(obj)) {
       if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
       const before = t.turns.open()
       t.turns.promptWithNoLine(recordTime(obj))
