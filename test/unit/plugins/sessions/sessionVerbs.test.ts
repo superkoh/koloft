@@ -224,7 +224,7 @@ function harness(
       workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
       allSessions: () => sessions,
       tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
-      pinnedWorkspaces: () => conducting.pinnedWorkspaces ?? PINNED,
+      pinnedWorkspaces: async () => conducting.pinnedWorkspaces ?? PINNED,
       peerNames:
         () =>
         async ({ sessionId }) =>
