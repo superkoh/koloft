@@ -1,6 +1,6 @@
 {
   "name": "koloft",
-  "version": "0.84.1",
+  "version": "0.85.0",
   "description": "A macOS app that runs and manages your Claude Code sessions — every session in a folder, with a Workbench beside it.",
   "main": "./out/main/boot.js",
   "author": {
@@ -51,7 +51,7 @@
     "ccstatusline": "2.2.34",
     "electron-chrome-extensions": "^4.9.0",
     "electron-chrome-web-store": "^0.13.0",
-    "node-pty": "^1.0.0",
+    "node-pty": "^1.2.0-beta.19",
     "ws": "^8.23.0"
   },
   "devDependencies": {
@@ -93,7 +93,7 @@
     "react-icons": "^5.7.0",
     "shiki": "^4.6.0",
     "typescript": "^7.0.2",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vitest": "^5.1.2",
     "zustand": "^5.1.0"
   },

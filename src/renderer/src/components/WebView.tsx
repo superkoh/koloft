@@ -9,13 +9,25 @@ type ReloadableWebview = HTMLElement & {
 
 export function WebView({
   src,
-  reloadToken = 0
+  reloadToken = 0,
+  onStopLoading
 }: {
   src: string
   reloadToken?: number
+  onStopLoading?: () => void
 }): JSX.Element {
   const ref = useRef<ReloadableWebview | null>(null)
   const mounted = useRef(false)
+  const stopped = useRef(onStopLoading)
+  stopped.current = onStopLoading
+
+  useEffect(() => {
+    const wv = ref.current
+    if (!wv) return
+    const onStop = (): void => stopped.current?.()
+    wv.addEventListener('did-stop-loading', onStop)
+    return () => wv.removeEventListener('did-stop-loading', onStop)
+  }, [])
 
   useEffect(() => {
     if (!mounted.current) {
