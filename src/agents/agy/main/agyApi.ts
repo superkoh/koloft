@@ -245,13 +245,13 @@ export class AgyApi {
   }
 
   // AGY§16
-  private async call(method: string, body: unknown): Promise<unknown> {
+  private async call(method: string, body: unknown, postedOnlyOnce = false): Promise<unknown> {
     let lost = ''
     if (this.port) {
       try {
         return await post(this.port, this.token, method, body)
       } catch (error) {
-        if (error instanceof NoAnswerAfterPosting) throw error
+        if (postedOnlyOnce && error instanceof NoAnswerAfterPosting) throw error
         if (error instanceof ApiError && error.status !== 404) throw error
         lost = `port ${this.port} failed (${errorText(error)}), then `
         this.port = undefined
@@ -285,11 +285,11 @@ export class AgyApi {
   async send(conversationId: string, text: string): Promise<void> {
     const cascadeConfig = latestUserConfig(await this.trajectory(conversationId))
     if (!cascadeConfig) throw new Error('its conversation holds no settings to send with')
-    await this.call('SendUserCascadeMessage', {
-      cascadeId: conversationId,
-      items: [{ text }],
-      cascadeConfig
-    }).catch((error: unknown) => {
+    await this.call(
+      'SendUserCascadeMessage',
+      { cascadeId: conversationId, items: [{ text }], cascadeConfig },
+      true
+    ).catch((error: unknown) => {
       if (!(error instanceof NoAnswerAfterPosting)) throw error
     })
   }
