@@ -552,7 +552,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         machine,
         machineAppServerCmd(this.machineDeps().instance)
       ],
-      cwd: os.homedir()
+      cwd: os.homedir(),
+      started: (ssh) => this.machine(machine).noteRoomWhenItEnds(ssh)
     })
   }
 
@@ -1035,7 +1036,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     // ADR-0026 CODEX§11
     const trustNow = freshWorktree
       ? [workspace, cwd]
-      : opts.scheduled && resource?.managed && (await this.trustsFolder(workspace))
+      : resource?.managed && (await this.trustsFolder(workspace))
         ? [cwd]
         : []
     for (const dir of trustNow) trust(dir, processEnv)
@@ -1329,10 +1330,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
     return {
-      connect: () =>
-        spawn('ssh', [...there.sshArgs(true), machine, proxyCmd(instance, tabId)], {
+      connect: () => {
+        const ssh = spawn('ssh', [...there.sshArgs(true), machine, proxyCmd(instance, tabId)], {
           stdio: 'pipe'
-        }),
+        })
+        there.noteRoomWhenItEnds(ssh)
+        return ssh
+      },
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),

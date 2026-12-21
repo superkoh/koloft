@@ -743,6 +743,24 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   again, and the same note's claim for a finished background command did not hold here.
   `!cmd` sends no `working`. No OSC 9, OSC 777 or bare BEL was seen; no OSC 0/2
   unless a title script is set (§11).
+- **The turn's reply is in the transcript before `done` arrives (Linux build).**
+  2026-11-25, agy 1.5.10, Linux arm64, Docker `--network none`, the API-key route against
+  a fake Gemini server, onboarding and trust seeded (§5), a python pty answering the
+  terminal's queries, `AGY_CLI_OSC7501=on`. The driver typed a line, then Enter; it
+  timestamped every `state=done` frame it read from the pty and polled
+  `transcript.jsonl` (§8) every ~3 ms for the `PLANNER_RESPONSE` line holding the reply.
+
+  | Batch | Model delay | Reply size | Turns | Reply line seen, relative to `done` |
+  |---|---|---|---|---|
+  | 1 | 300 ms | 31 chars | 5 | −9.5 … −20.4 ms |
+  | 2 | 0 ms | 31 chars | 10 | −0.9 … −20.5 ms |
+  | 3 | 500 ms | ~30 KB | 4 | −9.1 … −21.3 ms |
+
+  In all 19 turns the reply line was on disk before `done`; the narrowest gap was 0.9 ms.
+  So Koloft reads an Antigravity turn's reply from the transcript at `done` without
+  waiting for it. A remote tab runs this Linux build. Not measured: the macOS build (a
+  local tab on a Mac), agy 1.5.17 and later, a turn that ends after tool calls, a real
+  Google model.
 
 ## §11 Status line and window title scripts
 

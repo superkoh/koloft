@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
 import net from 'net'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import {
   PageForwards,
   macPortFree,
@@ -42,7 +42,7 @@ const takenOnMac = (port: number): boolean =>
   [...m.heldByOthers, ...[...m.live].map(keyOf)].some((k) => k.endsWith(` ${port}`))
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-page-forward-'))
+  dir = tempFolderGoneAfterTheTest('koloft-page-forward-')
   m = {
     pid: '4242',
     live: new Set(),
