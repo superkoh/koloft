@@ -30,6 +30,8 @@ const A_WORKING_BELL_LIVES_AT_LEAST_MS = 10_000
 const BELL_TRIED_AGAIN_AFTER_A_QUICK_END_MS = 60_000
 const LONGEST_WAIT_FOR_A_FRESH_GIT_ANSWER_MS = 3000
 const EXTRA_PULLS_BESIDE_THE_TRANSCRIPTS_AND_HOOKS = 2
+// PLATFORM§34
+const RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES = new Set([0, 23, 24])
 
 const failedRun = (e: unknown): RunResult => ({ code: null, stdout: '', stderr: String(e) })
 
@@ -516,7 +518,10 @@ export class RemoteSync {
         ]
         const failed = pulls.find((r) => r && r.code !== 0)
         st.problem = failed && problemOf(failed)
-        if (!hooks || hooks.code === 0) {
+        if (
+          !hooks ||
+          (hooks.code !== null && RSYNC_CODES_THAT_STILL_COPIED_THE_OTHER_FILES.has(hooks.code))
+        ) {
           st.lookedAt = askedAt
           this.mirrorsPulledThisRun.add(host)
           this.deps.onHooksPulled?.(host)

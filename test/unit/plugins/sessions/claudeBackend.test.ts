@@ -182,6 +182,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
+      theTurnOpenAtTheCatchUpGoesOn: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },

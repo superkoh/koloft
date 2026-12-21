@@ -1420,7 +1420,8 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       sid: string,
       transcript: unknown[],
       beforeTheQuit: object[],
-      whileClosed: object[]
+      whileClosed: object[],
+      firstPull: { records: unknown[]; readBeforeTheHookLogAsWords?: string } = { records: [] }
     ): Promise<{
       tracker: SessionTracker
       itsClaudeGoesOn(statusLines: object[], records: unknown[]): void
@@ -1444,6 +1445,15 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       tracker.bindSession(TAB, file, sid, RCWD)
       await waitFor(tracker, (x) => x.tabId === TAB && x.title === 'an older question')
       markAttached(TAB, true)
+      if (firstPull.records.length)
+        fs.appendFileSync(file, firstPull.records.map((l) => JSON.stringify(l) + '\n').join(''))
+      const words = firstPull.readBeforeTheHookLogAsWords
+      if (words)
+        await expect
+          .poll(() => tracker.turnsOf(sid, MAX_READ_TURNS)?.some((x) => x.reply.includes(words)), {
+            timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
+          })
+          .toBe(true)
       const mirror = mirrorHookDir(userData, 'devbox')
       const log = path.join(mirror, 'pty-of-the-last-run.status.jsonl')
       const lines = (of: object[]): string => of.map((l) => JSON.stringify(l) + '\n').join('')
@@ -1552,11 +1562,104 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         said: ['the question open at the quit'],
         reply: 'the answer to it'
       })
-      expect(ended[1].reply).toBe('a later answer')
+      expect(ended[1]).toEqual({ said: ['a later question'], reply: 'a later answer' })
       await settled()
       expect(ended).toHaveLength(2)
       expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
     })
+
+    const QUESTION = 'the question open at the quit'
+    const writtenNow = (record: unknown): unknown => ({
+      ...(record as object),
+      timestamp: new Date().toISOString()
+    })
+    const runningAtTheQuit: [string, unknown[], string][] = [
+      ['only its prompt', [human(QUESTION, 3)], 'Found it.'],
+      [
+        'its prompt and the first words of its reply',
+        [human(QUESTION, 3), said(text('Looking.'), 4)],
+        'Looking.\n\nFound it.'
+      ]
+    ]
+    for (const [atTheQuit, itsLines, wholeReply] of runningAtTheQuit)
+      for (const readBeforeTheHookLog of [false, true])
+        it(`reports a turn still running when Koloft quit, whose transcript then held ${atTheQuit}, once at its own Stop after the reopen, with the owner’s words and its whole reply, when the rest of its reply is read ${readBeforeTheHookLog ? 'before the hook log and its Stop comes a pull later' : 'after the hook log, in one pull with its Stop'}`, async () => {
+          const sid = `c1c1c1c1-0000-4000-8000-0000000001${readBeforeTheHookLog ? 1 : 0}${itsLines.length}`
+          const { tracker, itsClaudeGoesOn } = await takenBack(
+            sid,
+            [...OLDER, ...itsLines],
+            [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+            [],
+            readBeforeTheHookLog
+              ? {
+                  records: [writtenNow(said(text('Found it.'), 0))],
+                  readBeforeTheHookLogAsWords: 'Found it.'
+                }
+              : { records: [] }
+          )
+          await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+          await settled()
+          expect(ended).toEqual([])
+
+          itsClaudeGoesOn(
+            [statusLine(sid, 'stop')],
+            readBeforeTheHookLog ? [] : [said(text('Found it.'), 0)]
+          )
+          await expect
+            .poll(() => ended, untilEnded)
+            .toEqual([{ said: [QUESTION], reply: wholeReply }])
+          await settled()
+          expect(ended).toHaveLength(1)
+          expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+        })
+
+    for (const readBeforeTheHookLog of [false, true])
+      it(`reports the turn open when Koloft quit, which ended while it was closed and whose last words come in the first pull after the reopen, once, with the owner’s words and its whole reply, when those words are read ${readBeforeTheHookLog ? 'before' : 'with'} the hook log`, async () => {
+        const sid = `c1c1c1c1-0000-4000-8000-00000000020${readBeforeTheHookLog ? 1 : 0}`
+        const { tracker } = await takenBack(
+          sid,
+          [...OLDER, human(QUESTION, 3), said(text('Looking.'), 4)],
+          [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+          [statusLine(sid, 'stop')],
+          {
+            records: [said(text('Found it.'), 5)],
+            ...(readBeforeTheHookLog && { readBeforeTheHookLogAsWords: 'Found it.' })
+          }
+        )
+        await expect
+          .poll(() => ended, untilEnded)
+          .toEqual([{ said: [QUESTION], reply: 'Looking.\n\nFound it.' }])
+        await settled()
+        expect(ended).toHaveLength(1)
+        expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+      })
+
+    // CC§2
+    for (const taskSays of [false, true])
+      it(`reports the turn open when Koloft quit, and not the older turn before it, when a turn Claude Code opened for a finished background task ${taskSays ? 'and answered with words' : 'and answered only with a tool call'} ran after it while Koloft was closed`, async () => {
+        const sid = `c1c1c1c1-0000-4000-8000-00000000030${taskSays ? 1 : 0}`
+        const { tracker } = await takenBack(
+          sid,
+          [
+            ...OLDER,
+            turnEnd(1000),
+            ...OPEN_AT_THE_QUIT,
+            turnEnd(1000),
+            { ...(taskNotice as object), timestamp: at(7) },
+            ...toolCallAndItsResult('toolu_task_done'),
+            ...(taskSays ? [said(text('task done'), 8)] : []),
+            turnEnd(10)
+          ],
+          [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+          [statusLine(sid, 'stop'), statusLine(sid, 'prompt'), statusLine(sid, 'stop')]
+        )
+        await expect
+          .poll(() => ended, untilEnded)
+          .toEqual([{ said: [QUESTION], reply: 'the answer to it' }])
+        await settled()
+        expect(ended).toHaveLength(1)
+        expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+      })
   })
 
   // CC§2
