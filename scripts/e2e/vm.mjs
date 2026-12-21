@@ -35,6 +35,7 @@ const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
+const COPYING_LOCKS = path.join(KIT, 'copying')
 const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
 const STOPPED_FILE = 'stopped'
@@ -64,6 +65,9 @@ const NOT_COPIED_INTO_THE_VM = [
   `/${BATCH_CHECKOUT_FOLDER}`,
   '/dist'
 ]
+const PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM = '/release/mac-arm64'
+// PLATFORM§85
+const NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY = ['/release/*', '/release-beta']
 const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
 const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
 const KIB_PER_GIB = 1024 * 1024
@@ -283,18 +287,17 @@ export async function ensureVm(stop) {
   })
 }
 
-function rsync(from, to) {
+const LEFT_OUT = NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`)
+const RULES_OF_THE_COPY_INTO_THE_VM = [
+  `--include=${PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM}`,
+  ...LEFT_OUT,
+  ...NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY.map((p) => `--filter=-s ${p}`)
+]
+
+function rsync(from, to, rules = RULES_OF_THE_COPY_INTO_THE_VM) {
   return spawnSync(
     RSYNC,
-    [
-      '-a',
-      '--delete',
-      ...NOT_COPIED_INTO_THE_VM.map((p) => `--exclude=${p}`),
-      '-e',
-      ['ssh', ...SSH_OPTIONS].join(' '),
-      from,
-      to
-    ],
+    ['-a', '--delete', ...rules, '-e', ['ssh', ...SSH_OPTIONS].join(' '), from, to],
     { env: sshEnv(KIT), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' }
   )
 }
@@ -614,13 +617,26 @@ async function copyIntoVm(stop, ip, cwd) {
   const owned = foldersTheGuestOwns(cwd, worktreeOf(cwd).mainRoot).map(quote).join(' ')
   ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${owned}`)
   removeCopiesOfGoneWorktrees(ip, cwd)
-  const room = await makeRoomFromIdleCopies(stop, ip, cwd)
-  if (room && room.freeGib < room.neededGib)
-    throw new Error(
-      `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
-    )
-  const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
-  if (r.status !== 0) throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
+  await withLock(
+    stop,
+    async () => {
+      const room = await makeRoomFromIdleCopies(stop, ip, cwd)
+      if (room && room.freeGib < room.neededGib)
+        throw new Error(
+          `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
+        )
+      const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
+      if (r.status !== 0)
+        throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
+    },
+    copyingLock(cwd),
+    `copying ${cwd} into ${VM_NAME}`
+  )
+}
+
+function copyingLock(cwd) {
+  const id = crypto.createHash('sha256').update(cwd).digest('hex').slice(0, 16)
+  return path.join(COPYING_LOCKS, `${id}.lock`)
 }
 
 // PLATFORM§85
@@ -706,7 +722,7 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     },
     collectOutput: () => {
       fs.mkdirSync(output, { recursive: true })
-      rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`)
+      rsync(`${GUEST_LOGIN}@${ip}:${quote(output)}/`, `${output}/`, LEFT_OUT)
     },
     forget: () => guestRunStillGoing || forget()
   }

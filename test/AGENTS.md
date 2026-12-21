@@ -42,8 +42,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   per-tab state, so give each case its own tab ids (restartSession.test.ts); a module
   with a one-shot latch is imported fresh per test with `vi.resetModules`
   (updater.test.ts).
-- node-pty is built for Electron and cannot load under plain Node: `vi.mock('node-pty')`
-  and check what reaches `spawn` (ptyManager.test.ts).
+- node-pty loads in plain Node: mock it (ptyManager.test.ts) or spawn real ones
+  (ptyManagerRealTerminals.test.ts).
 - A suite that covers a script Koloft writes to disk (`shim`, `openShim`, `hooks`)
   or a process it inspects (`claudeLiveness`) executes the real thing, with fake
   binaries on PATH recording argv. Never reimplement the script logic inside a test.
