@@ -200,6 +200,7 @@ import {
 import {
   dirExistsSync,
   gitProbes,
+  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -214,7 +215,7 @@ import { giveWay, readTaggedTable } from './machineTrees'
 import { isRunFolderOf, worktreeHomeOf } from '@shared/cronNames'
 import { GitFreshnessEngine } from './gitFreshness'
 import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
-import { GithubRepos, parseGithubFixture, type GithubReposOptions } from './githubRepos'
+import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
 import { removeStaleLoginDirs } from './githubLogin'
@@ -229,7 +230,7 @@ import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
-import { basename, extOf } from '@shared/preview'
+import { basename, extOf, previewProblemOf, type PreviewProblem } from '@shared/preview'
 import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
@@ -510,6 +511,7 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    const owedAsItsTextCame = attention.owesItsReply(tabId)
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
       const error = turn.error ?? ''
       runtime.markFailedIfEnded(tabId, error)
@@ -525,6 +527,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
       ...res,
       ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
     })
+    if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
   prompted: (tabId) => {
@@ -607,7 +610,8 @@ function whereItsReplyWent(tabId: string): {
   const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
   if (!starterTab)
     return {
-      replyWentElsewhere: attention.turnTakenElsewhere(tabId),
+      replyWentElsewhere:
+        turnTakenOtherThanByAHandOver(tabId) || attention.turnTakenElsewhere(tabId),
       replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
     }
   return {
@@ -1729,7 +1733,10 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) => host.dirExists(host.keyed(p)),
+    dirExists: (p) =>
+      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
+        throw new MachineOutOfReach(errorText(error))
+      }),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
@@ -2120,7 +2127,7 @@ const sessionDeps: SessionVerbDeps = {
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
   allSessions: () => allSessions().filter((s) => !s.overseer),
   tabOpen: (tabId) => sessionBackends.ownerOfTab(tabId) !== undefined,
-  pinnedWorkspaces: () => workspaceMgr?.pinnedPaths() ?? [],
+  pinnedWorkspaces: pinnedPathsChecked,
   peerNames: () => sessionBackends.peerNames(),
   turnedOff: turnedOffNow,
   sessionMethods: () => loadSettings().sessionMethods,
@@ -2274,8 +2281,8 @@ const sessionsCommands: PluginStartDeps['sessions']['commands'] = {
 
 const cronCommand: PluginStartDeps['scheduled-tasks']['command'] = {
   pinnedWorkspaceOf: pinnedWorkspaceOfTab,
-  resolveWorkspace: (ref) => {
-    const found = resolveWorkspace(ref, workspaceMgr?.pinnedPaths() ?? [])
+  resolveWorkspace: async (ref) => {
+    const found = resolveWorkspace(ref, await pinnedPathsChecked())
     return found.ok ? { ok: true, value: found.value.path } : found
   },
   toast: (text) => sendToRenderer(CH.toast.show, text),
@@ -2734,9 +2741,15 @@ app.whenReady().then(() => {
   presence.macLastUsed()
   protocol.handle(PREVIEW_FILE_SCHEME, async (request) => {
     const file = previewFileOf(request.url)
-    const data = file === null ? null : await bytesOfAFileHere(file)
-    if (!file || !data) return new Response('Not found', { status: 404 })
-    return new Response(bodyOf(data), { headers: { 'content-type': mimeOf(file) } })
+    if (!file) return new Response('Not found', { status: 404 })
+    try {
+      const data = await bytesOfAFileHere(file)
+      previewProblems.delete(file)
+      return new Response(bodyOf(data), { headers: { 'content-type': mimeOf(file) } })
+    } catch (e) {
+      previewProblems.set(file, previewProblemOf(String((e as Error)?.message ?? '')))
+      return new Response('Not found', { status: 404 })
+    }
   })
 
   setUpBrowserPartition({
@@ -3201,7 +3214,8 @@ app.whenReady().then(() => {
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOtherThanByAHandOver(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+    turnTakenOnDiscord(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+  attention.owesItsReply = (tabId) => sessionCommand.owesItsReply(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,
@@ -3751,11 +3765,6 @@ app.whenReady().then(() => {
       if (hiddenByClose) return
       sendToRenderer(CH.shortcut.browser, cmd)
     },
-    (cmd, from) => {
-      if (pageRouting.keptBySignInWindow(from, 'acts-on-the-app')) return
-      if (hiddenByClose) return
-      sendToRenderer(CH.shortcut.workbench, cmd)
-    },
     loadSettings().keepAwake
   )
   applyKeepAwake(loadSettings().keepAwake)
@@ -4024,13 +4033,13 @@ const MACHINE_PAGE_HEADERS = {
     'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock allow-presentation'
 }
 
-async function bytesOfAFileHere(file: string): Promise<Buffer | null> {
+const previewProblems = new Map<string, PreviewProblem>()
+
+async function bytesOfAFileHere(file: string): Promise<Buffer> {
   const machine = parseRemoteKey(file)?.host
-  if (machine && !workspaceMgr?.remoteTargets().some((t) => t.host === machine)) return null
-  return hosts
-    .of(file)
-    .readBytes(file)
-    .catch(() => null)
+  if (machine && !workspaceMgr?.remoteTargets().some((t) => t.host === machine))
+    throw new Error('KOLOFT_NO_WORKSPACE_ON_MACHINE')
+  return hosts.of(file).readBytes(file)
 }
 
 function bodyOf(data: Buffer): Uint8Array {
@@ -4039,7 +4048,8 @@ function bodyOf(data: Buffer): Uint8Array {
 
 async function machinePageResponse(request: Request): Promise<Response> {
   const page = machinePageOf(request.url)
-  const body = page && (await bytesOfAFileHere(formatRemoteKey(page.host, page.path)))
+  const body =
+    page && (await bytesOfAFileHere(formatRemoteKey(page.host, page.path)).catch(() => null))
   if (!page || !body)
     return new Response(fileNotFoundHtml(page?.path ?? request.url), {
       status: 404,
@@ -4696,7 +4706,9 @@ async function resumeRow(
       error:
         plan.reason === 'running'
           ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : `Could not start “${row.title}” — its folder is gone.`
+          : plan.reason === 'unreachable'
+            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
+            : `Could not start “${row.title}” — its folder is gone.`
     }
   }
   const res = await sessionBackends.resume({
@@ -5023,19 +5035,22 @@ function commitSettings(patch: Partial<Settings>): Settings {
 
 const BAD_GIT_STEP: { ok: false; reason: string } = { ok: false, reason: 'bad request' }
 
-const githubOptions: GithubReposOptions = {
-  fixture: parseGithubFixture(process.env.KOLOFT_GITHUB_FIXTURE),
-  gh: async (args, root) => {
-    await loginEnvReady()
-    return (await gitAccounts?.machineGh(root, args)) ?? runGh(args, await gitAccounts?.ghEnv(root))
-  }
-}
+const githubFixture = parseGithubFixture(process.env.KOLOFT_GITHUB_FIXTURE)
 
 const hosts = new Hosts(
-  localHost(new GithubRepos(githubOptions), {
-    moreSkillFoldersEveryAccountReads: (backend) =>
-      agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
-  }),
+  localHost(
+    new GithubRepos({
+      fixture: githubFixture,
+      gh: async (args, root) => {
+        await loginEnvReady()
+        return runGh(args, await gitAccounts?.ghEnv(root))
+      }
+    }),
+    {
+      moreSkillFoldersEveryAccountReads: (backend) =>
+        agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
+    }
+  ),
   (machine) =>
     new SshHost(machine, {
       run: (cmd, opts) =>
@@ -5065,7 +5080,13 @@ const hosts = new Hosts(
           }
         }
       },
-      github: githubOptions,
+      github: {
+        fixture: githubFixture,
+        gh: async (args, root) => {
+          await loginEnvReady()
+          return (await gitAccounts?.machineGh(root, args)) ?? runGh(args)
+        }
+      },
       tabs: {
         userData: app.getPath('userData'),
         controlDir: remoteControlDir,
@@ -5785,6 +5806,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       readerDocs: workbenchReaderDocs,
       channels: {
         files: (p) => hosts.of(p),
+        previewProblem: (file) => previewProblems.get(file) ?? null,
         base: sanitizeBase,
         notesFile: notesFileOfScope,
         pickFile: async () => {

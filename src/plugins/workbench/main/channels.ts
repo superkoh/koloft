@@ -14,6 +14,7 @@ import type {
   SearchHit,
   SessionWorkbenchState
 } from '@shared/types'
+import type { PreviewProblem } from '@shared/preview'
 import { barePath, isAbsoluteOnHost } from '@shared/remoteKey'
 import { CHANNELS } from '../shared/ipc'
 
@@ -70,12 +71,13 @@ export interface Files {
 
 export interface ChannelDeps {
   files(p: string): Files
+  previewProblem(file: string): PreviewProblem | null
   base(b: unknown): string | undefined
   notesFile(scope: string): string | undefined
   pickFile(): Promise<string | null>
   state(sessionId: string): SessionWorkbenchState | undefined
   setState(sessionId: string, state: SessionWorkbenchState): void
-  setAvailable(available: boolean, terminal: boolean, newTab: boolean, closeTab: boolean): void
+  setAvailable(available: boolean, terminal: boolean): void
   setFindAvailable(available: boolean): void
   setSaveAvailable(available: boolean): void
   setDirtyTabs(ids: string[]): void
@@ -89,12 +91,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (!state || typeof state !== 'object' || !Array.isArray(state.tabs)) return
     deps.setState(sessionId, state)
   })
-  ipc.on(
-    CHANNELS.available,
-    (available: unknown, terminal: unknown, newTab: unknown, closeTab: unknown) => {
-      deps.setAvailable(available === true, terminal === true, newTab === true, closeTab === true)
-    }
-  )
+  ipc.on(CHANNELS.available, (available: unknown, terminal: unknown) => {
+    deps.setAvailable(available === true, terminal === true)
+  })
   ipc.on(CHANNELS.findAvailable, (available: unknown) => {
     deps.setFindAvailable(available === true)
   })
@@ -110,6 +109,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (typeof p !== 'string' || !p) throw new Error('KOLOFT_READ_FAILED')
     return files(p).readText(p)
   })
+  ipc.handle(CHANNELS.previewProblem, (p: unknown) =>
+    typeof p === 'string' ? deps.previewProblem(p) : null
+  )
   ipc.handle(CHANNELS.listDir, (p: string, opts?: ShowIgnored) => files(p).listDir(p, opts))
   ipc.handle(CHANNELS.dirExists, (p: string) =>
     typeof p === 'string' && p ? files(p).dirExistsOrThrow(p) : false

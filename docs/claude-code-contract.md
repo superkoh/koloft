@@ -1175,10 +1175,9 @@ Unless a bullet below says more, it is inferred, not checked.
     "stopped_during_run"`; on 2.1.352 the text goes on "Correction to the text above: this
     call was stopped while running, not refused before it ran. It may have run in part or
     in full, and its changes may have been written. …". A box refused before the call ran
-    carries `toolDenialBeforeRun: true` instead, on both. `neverRan` (`sessionTracker.ts`)
-    matches the text's start, so on both builds Koloft takes a call stopped mid-run for
-    one that never ran (no `did`, no live-write count) though it may have written files;
-    `toolCallEnded` tells the two apart (read from the code, not run in Koloft).
+    carries `toolDenialBeforeRun: true` instead, on both. So a Bash result whose record has
+    `toolCallEnded: "stopped_during_run"` is a call that ran, whatever its text says. A
+    Write or Edit stopped mid-run was not probed.
 - **A `-p` turn killed as its reply ends is lost the same way on 2.1.323 and 2.1.325.**
   2026-11-14, CC 2.1.323 and 2.1.325 linux-arm64 in Docker with no network, a stand-in
   Messages API: `claude -p --resume <id>` sent `SIGKILL` as the reply ended lost that

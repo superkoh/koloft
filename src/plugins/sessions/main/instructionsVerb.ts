@@ -38,7 +38,7 @@ export interface InstructionsVerbDeps {
   isOverseer(tabId: string): boolean
   overseerBlock(): InstructionsBlock
   workspaceOf(tabId: string): string | undefined
-  pinnedWorkspaces(): PinnedWorkspace[]
+  pinnedWorkspaces(): Promise<PinnedWorkspace[]>
   workspaceBlock(workspace: string): InstructionsBlock
   everyWorkspaceBlock(): InstructionsBlock
   nameOf(session: SessionInfo): string
@@ -85,12 +85,12 @@ function parsed(
   return { ok: false }
 }
 
-function blockOf(
+async function blockOf(
   d: InstructionsVerbDeps,
   caller: AgentCaller,
   { workspace: ref, everyWorkspace }: Target,
   editing: boolean
-): { ok: true; block: InstructionsBlock } | { ok: false; reply: AgentReply } {
+): Promise<{ ok: true; block: InstructionsBlock } | { ok: false; reply: AgentReply }> {
   if (everyWorkspace) return { ok: true, block: d.everyWorkspaceBlock() }
   const overseerSide = d.overseerSide(caller.tabId)
   if (ref === undefined) {
@@ -102,7 +102,7 @@ function blockOf(
   }
   if (editing && overseerSide && !d.isOverseer(caller.tabId))
     return { ok: false, reply: refused(A_HELPER_ONLY_PROPOSES_FOR_THE_BUTLER) }
-  const found = resolveWorkspace(ref, d.pinnedWorkspaces())
+  const found = resolveWorkspace(ref, await d.pinnedWorkspaces())
   if (!found.ok) return { ok: false, reply: refused(`koloft instructions: ${found.error}`) }
   if (!overseerSide && found.value.path !== d.workspaceOf(caller.tabId))
     return { ok: false, reply: refused(ONLY_ITS_OWN_WORKSPACE) }
@@ -119,7 +119,7 @@ export function instructionsVerb(d: InstructionsVerbDeps): AgentVerb {
   return async (args, caller) => {
     const p = parsed(args)
     if (!p.ok) return refused(USAGE, EXIT_USAGE)
-    const target = blockOf(d, caller, p, p.edit !== undefined)
+    const target = await blockOf(d, caller, p, p.edit !== undefined)
     if (!target.ok) return target.reply
     const { block } = target
     if (!p.edit) {

@@ -120,6 +120,7 @@ export const agent = {
     questionToolTakesNoOptionDescriptions: true,
     // AGY§35
     removesItsWorktreeAsItExits: false,
+    // AGY§10
     turnEndCanComeBeforeItsReplyIsWritten: false,
     // AGY§23
     writesWhatASlashCommandPrintsToItsTranscript: false,

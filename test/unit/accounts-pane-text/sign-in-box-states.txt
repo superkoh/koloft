@@ -7,7 +7,7 @@
 <div class="acct-add-actions">
 <button class="mini">Cancel sign-in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === failed, no terminal, no output ===
@@ -21,7 +21,7 @@
 <button class="mini">Try again</button>
 </div>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === failed, with a terminal ===
@@ -36,7 +36,7 @@
 <button class="mini">Try again</button>
 </div>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === terminal shown ===
@@ -51,5 +51,5 @@ tab opened: "Sign in: night" login-tab in /home
 <button class="mini">Cancel</button>
 <button class="mini">Sign in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel. The new token replaces the existing entry; this row keeps its place and its enabled state.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel. The new token replaces the existing entry; this row keeps its place and its enabled state.</span>
 </div>
