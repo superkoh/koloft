@@ -915,10 +915,13 @@ Unless a bullet below says more, it is inferred, not checked.
   `tool_result` with `is_error: true`. An Esc before any text came back writes no
   interrupt record and no assistant record, only the prompt (4 runs per build). Since
   2.1.335 an `Interrupt` hook also fires (§1).
-- **The interrupt record carries a `promptId`, the same id the turn's UserPromptSubmit
-  hook got as `prompt_id`; a line typed while a turn runs fires its hook at once with
-  the running turn's id, and when it later runs as a turn of its own it gets a new id
-  that no hook carries.** 2026-12-21, CC 2.1.293 (the minimum) and 2.1.353,
+- **The interrupt record carries a `promptId`: the stopped turn's, the same id its
+  UserPromptSubmit hook got as `prompt_id` — except on 2.1.293 when a typed line waits
+  in the queue, where it is the waiting line's new id. A line typed while a turn runs
+  fires its UserPromptSubmit at once with the running turn's id; when it later runs as a
+  turn of its own, that turn has a new id and no UserPromptSubmit of its own (its later
+  hooks, `Stop` and `Interrupt`, and the hook of a line typed during it, carry the new
+  id).** 2026-12-21, CC 2.1.293 (the minimum) and 2.1.353,
   darwin-arm64, the TUI in a python pty, a throwaway `HOME`, a stand-in Messages API, a
   hook logging the input of UserPromptSubmit, Stop, PreToolUse, PostToolUse,
   PermissionRequest and, on 2.1.353 only, Interrupt; one run per case per build (two for
@@ -930,12 +933,19 @@ Unless a bullet below says more, it is inferred, not checked.
     id. On 2.1.353 the `Interrupt` hook carried A's id too.
   - A line typed during a Bash call (`perl -e 'sleep 30'`): its UserPromptSubmit fired
     at once with the running turn's `prompt_id`. On 2.1.353 the command moved to the
-    background (§13), the line joined the turn as a `queued_command` attachment, and an
-    Esc 1 s later wrote the interrupt record with that same id. On 2.1.293 the line
+    background ("Command was moved to the background…", unlike the `perl` command on
+    2.1.351 in §8), the line joined the turn as a `queued_command` attachment, and an
+    Esc 1 s later wrote the interrupt record with that same id and stopped the moved
+    command too (a `<task-notification>` with `<status>killed</status>`, "stopped by the
+    user"). On 2.1.293 the line
     waited in the queue; the Esc wrote the `tool_result` and the interrupt record with a
     **new** id, then, 8 ms later, the line's own record with that same new id, and the
-    line ran as a turn of its own with no UserPromptSubmit of its own. A prompt typed
-    during that turn fired its hook with that new id.
+    line ran as a turn of its own with no UserPromptSubmit of its own; its `Stop` carried
+    the new id. A prompt typed during that turn fired its hook with that new id.
+  - A turn opened by a `<task-notification>` (a background `sleep 3` ending after the
+    turn's `Stop`): its UserPromptSubmit, its record (`origin.kind:
+    "task-notification"`) and, after an Esc in it, the interrupt record all carried one
+    new id, on both builds.
   - A line typed while text streamed, with no tool call: on both builds its hook fired at
     once with the running turn's id, and the line waited in the queue. After turn A's
     `Stop` it ran as a turn of its own under a new `promptId` that no hook carried; an
@@ -3480,7 +3490,8 @@ inferred, not checked.
   `Stop` listed the command `running` (`shell`); at 40 s a `<task-notification>` turn
   (`origin.kind: "task-notification"`) ended with `background_tasks: []`. A `perl` 40 s
   command was not moved on either build: the line waited and `PostToolUse` came at about
-  41 s. So the files such a command writes after the move are not counted as the
+  41 s. 2.1.353 moved a `perl -e 'sleep 30'` command as well (2026-12-21, §2, one run);
+  which build between the two changed this was not probed. So the files such a command writes after the move are not counted as the
   session's (`shell_wrote`, §28), and a message Koloft types into a busy tab would move
   it too (inferred, not checked).
 - **Ctrl+C at an idle prompt leaves a background shell running on 2.1.348 and 2.1.351.**
