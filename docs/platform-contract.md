@@ -2016,6 +2016,26 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   process group, so `kill -9 -<pid>` reaches it and whatever it started in that group;
   a job an interactive shell put in a group of its own is not in it. macOS `pgrep` has
   no session-id filter (`-s`), so the whole session cannot be listed that way.
+- **`write()` text a program does not read stays in node-pty's own queue, and only
+  emptying that queue stops it.** Read in the node-pty 1.2.0-beta.19 source and measured
+  2026-12-21 (Electron 43.9.1 run as node, macOS 27.2): on Unix `write()` goes through
+  `CustomWriteStream` (`lib/unixTerminal.js`), which on `EAGAIN` tries the raw fd number
+  again on the next `setImmediate`, about 100 000 times a second; it gives up only on
+  another error, which it logs as `Unhandled pty write error`. A terminal in raw mode
+  (`stty raw`) whose program does not read fills after about 1 KB and answers `EAGAIN`;
+  one in line mode throws the extra text away and never answers `EAGAIN`.
+  - `kill()` alone: the queue goes on for 13–21 more writes, then logs the error:
+    `EIO` once the terminal is gone, or `EBADF`, a write to the fd number after
+    node-pty had closed it, as timing falls. A bare node-pty probe got `EIO` in 19 of
+    20 runs; the same paste and close through Koloft's `PtyManager` got `EBADF` in each
+    of its runs.
+  - `destroy()`: it clears only the pending `setImmediate`; the write already in flight
+    comes back `EAGAIN` and queues the next one, on the fd `destroy()` just closed —
+    `EBADF` in 10 of 10 runs.
+  - Emptying `_writeStream._writeQueue` before `kill()`: 0 writes after it and no error,
+    10 of 10 runs.
+
+  No run of 40+ saw the queued text reach a new pty given the same fd number.
 
 ## §30 git
 
