@@ -9,7 +9,7 @@
     - text: "ws-a Tidy the release notes Claude · 2h ago Tidy the release notes Claude · ws-a · 2h ago Changes Web Shell What a session changes shows up here. Workbench files it changed · web · shell ⌘P say it in plain words # alfred"
     - img
     - text: Alfred
-    - paragraph: Hi, I’m Alfred. Connect Discord any time, and I’ll ask you here when a session needs you.
+    - paragraph: Hi, I’m Alfred. Connect Discord any time, then tell me what you need here and I’ll get a session on it.
     - text: Alfred on your phone, once you connect Discord
   - contentinfo:
     - button "Resume “Tidy the release notes” ↩"
