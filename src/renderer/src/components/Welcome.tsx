@@ -670,12 +670,14 @@ export function Welcome({
                       <div>
                         <b>{butler}</b>
                         {phoneConnected ? (
-                          <p>{`Hi, I’m ${butler}. I’ll ask you here when a session needs you.`}</p>
+                          <p>{`Hi, I’m ${butler}. Tell me what you need here, and I’ll get a session on it.`}</p>
                         ) : (
                           <p>
                             {`Hi, I’m ${butler}. Connect `}
                             {phoneReach.name}
-                            {' any time, and I’ll ask you here when a session needs you.'}
+                            {
+                              ' any time, then tell me what you need here and I’ll get a session on it.'
+                            }
                           </p>
                         )}
                       </div>

@@ -11,14 +11,7 @@ import {
   sendShortcut,
   startSessionIn
 } from './helpers/p1'
-import {
-  answerFileDialog,
-  showCategory,
-  shownCategory,
-  wbActiveTab,
-  wbTabs,
-  workbenchPanel
-} from './helpers/workbench'
+import { answerFileDialog, wbActiveTab, wbTabs, workbenchPanel } from './helpers/workbench'
 
 const A_LATE_LOAD_WOULD_STILL_HAVE_ARRIVED_BY_MS = 10_000
 
@@ -45,9 +38,9 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
     page: Page,
     absPath: string
   ): Promise<void> {
-    await showCategory(page, 'files')
     await workbenchPanel(page).click({ position: { x: 5, y: 5 } })
     await page.keyboard.press('Meta+t')
+    await page.locator('.wb-newmenu .mi', { hasText: 'Open file…' }).click()
     await expect(wbActiveTab(page)).toHaveText(
       new RegExp(path.basename(absPath).replace('.', '\\.'))
     )
@@ -60,13 +53,12 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
     server.reset()
 
     await agentOpen(page, url)
-    await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('web')
-    await expect(wbTabs(page)).toHaveCount(1)
+    await expect(wbTabs(page)).toHaveCount(2)
     await expect.poll(() => server.count('/agent-target'), { timeout: 25_000 }).toBeGreaterThan(0)
 
     await page.waitForTimeout(A_LATE_LOAD_WOULD_STILL_HAVE_ARRIVED_BY_MS)
     expect(server.faviconHits).toHaveLength(0)
-    await expect(wbTabs(page).nth(0).locator('img')).toHaveCount(0)
+    await expect(wbTabs(page).nth(1).locator('img')).toHaveCount(0)
   })
 
   test('WB-W01: the web kind bar carries the address row, and only for a web tab — switching to files removes it', async ({
@@ -79,8 +71,7 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
     await expect(page.locator('.baddr')).toHaveCount(0)
 
     await agentOpen(page, url)
-    await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
-    await wbTabs(page).nth(0).click()
+    await wbTabs(page).nth(1).click()
 
     await expect(page.locator('.wb-panel')).toHaveAttribute('data-kind', 'web')
     await expect(page.locator('.baddr .url')).toHaveCount(1)
@@ -88,7 +79,7 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
     await expect(page.locator('.baddr .bnav[aria-label="Forward"]')).toHaveCount(1)
     await expect(page.locator('.baddr .bnav[aria-label="More"]')).toHaveCount(1)
 
-    await showCategory(page, 'files')
+    await wbTabs(page).nth(0).click()
     await expect(page.locator('.wb-panel')).toHaveAttribute('data-kind', 'files')
     await expect(page.locator('.baddr .url')).toHaveCount(0)
   })
@@ -101,8 +92,7 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
     await startSessionIn(page, 'ws-a')
     const url = server.page('/w02', '<!doctype html><title>W02</title><p>page')
     await agentOpen(page, url)
-    await expect(wbTabs(page)).toHaveCount(1, { timeout: 20_000 })
-    await wbTabs(page).nth(0).click()
+    await wbTabs(page).nth(1).click()
     await expect(page.locator('.baddr .url')).toHaveCount(1)
 
     await focusPanel(page)
@@ -111,7 +101,7 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
       .poll(() => page.evaluate(() => document.activeElement?.className ?? ''))
       .toContain('url')
 
-    await showCategory(page, 'files')
+    await wbTabs(page).nth(0).click()
     await focusPanel(page)
     await clickAppMenuItem(app, page, 'browser-focus-address')
     await expect
@@ -119,28 +109,28 @@ test.describe('Workbench web tab chrome, and the panel shortcut arbitration agai
       .not.toContain('url')
   })
 
-  test('WB-K03: ⌘⌥←/→ cycle the tabs of the category on screen, wrapping both ways, and only while the panel is focused', async ({
+  test('WB-K03: ⌘⌥←/→ cycle the strip including the pinned tab, wrapping both ways, and only while the panel is focused', async ({
     page
   }) => {
     test.setTimeout(180_000)
     await startSessionIn(page, 'ws-a')
     await agentOpen(page, server.page('/k03a', '<!doctype html><title>K03A</title>'))
     await agentOpen(page, server.page('/k03b', '<!doctype html><title>K03B</title>'))
-    await expect(wbTabs(page)).toHaveCount(2)
+    await expect(wbTabs(page)).toHaveCount(3)
 
     const k03aDerivedOrTitled = /k03a/i
     const k03bDerivedOrTitled = /k03b/i
     await wbTabs(page).nth(0).click()
-    await expect(wbActiveTab(page)).toHaveText(k03aDerivedOrTitled)
     await focusPanel(page)
 
     await page.keyboard.press('Meta+Alt+ArrowRight')
+    await expect(wbActiveTab(page)).toHaveText(k03aDerivedOrTitled)
+    await page.keyboard.press('Meta+Alt+ArrowRight')
     await expect(wbActiveTab(page)).toHaveText(k03bDerivedOrTitled)
     await page.keyboard.press('Meta+Alt+ArrowRight')
-    await expect(wbActiveTab(page)).toHaveText(k03aDerivedOrTitled)
+    await expect(wbActiveTab(page)).toHaveClass(/pinned/)
     await page.keyboard.press('Meta+Alt+ArrowLeft')
     await expect(wbActiveTab(page)).toHaveText(k03bDerivedOrTitled)
-    await expect.poll(() => shownCategory(page)).toBe('web')
 
     await centerTerm(page).click()
     await page.keyboard.press('Meta+Alt+ArrowRight')

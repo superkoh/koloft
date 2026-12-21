@@ -128,6 +128,15 @@ method. A recheck adds its date, version and command to the bullet.
   powerlevel10k's instant prompt writes the signal at the top of `.zshrc`, before the
   rest of it runs; two short lines written then, with 2 s of `.zshrc` still to go, both
   ran in order once zsh's own prompt came.
+- **A line typed while the rc files still run comes back as its exact text and CR LF.**
+  Two lines written together (`export …; clear` CR, `printf …; echo …` CR) 1.6 s into a
+  `.zshrc` or `.bash_profile` that was still running came back at once as each line's
+  exact bytes followed by `\r\n`, with no colour or cursor codes, before the shell read
+  them; text the rc printed later followed after them. An rc line left unfinished
+  (`printf 'Loading...'`) got the first typed line glued onto its end. `/bin/sh` (bash
+  3.2) that had reached its prompt instead wrote `ESC [ ? 1034 h`, then its prompt,
+  then drew the typed line itself. (2026-12-18, macOS 27.2, Python `pty` probe with a scratch HOME:
+  `/bin/zsh` 5.9, `/bin/bash` and `/bin/sh` 3.2.57.)
 - **A busy tty keeps at most 1023 bytes of a typed line.** While the tty is in canonical
   mode — the rc files are still running, or the line before is still running — a line
   of 1023 bytes before its Enter ran, and one of 1024 was lost with everything after
@@ -2028,6 +2037,26 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   process group, so `kill -9 -<pid>` reaches it and whatever it started in that group;
   a job an interactive shell put in a group of its own is not in it. macOS `pgrep` has
   no session-id filter (`-s`), so the whole session cannot be listed that way.
+- **`write()` text a program does not read stays in node-pty's own queue, and only
+  emptying that queue stops it.** Read in the node-pty 1.2.0-beta.19 source and measured
+  2026-12-21 (Electron 43.9.1 run as node, macOS 27.2): on Unix `write()` goes through
+  `CustomWriteStream` (`lib/unixTerminal.js`), which on `EAGAIN` tries the raw fd number
+  again on the next `setImmediate`, about 100 000 times a second; it gives up only on
+  another error, which it logs as `Unhandled pty write error`. A terminal in raw mode
+  (`stty raw`) whose program does not read fills after about 1 KB and answers `EAGAIN`;
+  one in line mode throws the extra text away and never answers `EAGAIN`.
+  - `kill()` alone: the queue goes on for 13–21 more writes, then logs the error:
+    `EIO` once the terminal is gone, or `EBADF`, a write to the fd number after
+    node-pty had closed it, as timing falls. A bare node-pty probe got `EIO` in 19 of
+    20 runs; the same paste and close through Koloft's `PtyManager` got `EBADF` in each
+    of its runs.
+  - `destroy()`: it clears only the pending `setImmediate`; the write already in flight
+    comes back `EAGAIN` and queues the next one, on the fd `destroy()` just closed —
+    `EBADF` in 10 of 10 runs.
+  - Emptying `_writeStream._writeQueue` before `kill()`: 0 writes after it and no error,
+    10 of 10 runs.
+
+  No run of 40+ saw the queued text reach a new pty given the same fd number.
 
 ## §30 git
 
@@ -2488,6 +2517,29 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
   OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
   lab image reached on a published port, a scratch node script.)
+- **`ssh -W <socket>` is not a session: a full master still carries it, and its only
+  "refused" means the socket is not there.** With `MaxSessions 2` and two `sleep`
+  sessions held on the master (a plain command then printed the refusal line), `-W` to a
+  socket a program listened on exited 0 and the bytes arrived, as it did with room. `-W`
+  to a path with nothing behind it printed `Stdio forwarding request failed: Session
+  open refused by peer` and exited 255 both with room and with the master full — the
+  same words a full master gives a session. So how a `-W` ends says nothing about the
+  master's room.
+- **An ssh riding a ControlMaster exits 255 when sent SIGTERM, printing nothing**, the
+  same code as a broken link. A `sleep 30` and a `cat` riding the master, and a `cat`
+  whose process group got SIGTERM just after its stdin was closed, each exited 255
+  within 2 ms with empty stderr (Node saw code 255, no signal); an ssh that had made a
+  connection of its own after the refusal also exited 255, its stderr holding only the
+  refusal lines from before. A `-W` held open exited 0. Node's
+  `close` for the `sleep 30` came 28 s later, when the command ended on the machine,
+  as the master still held the stdio passed to it; for the `cat`, at once. Closing the
+  `cat`'s stdin alone made it exit 0. So only the caller knows that a 255 after its own
+  SIGTERM is not a broken link.
+
+  (2026-12-18, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm, the e2e
+  Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
+  opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
+  with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
 - **A reverse forward can be added to a live ControlMaster.** `ssh -O forward -R
   0:127.0.0.1:<port> host` prints the port sshd picked on **stdout** and exits 0; the
   machine listens on its 127.0.0.1 and ::1 only, and normal commands keep riding the
@@ -2668,6 +2720,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   OpenSSH_10.3p1 to rsync 3.2.7 in the e2e sshd image, reached directly on a published
   port with Koloft's own ssh options, delay added with `tc netem` in the container; a
   scratch node script.)
+- **A pull that could not copy one file still copies the others, and exits 23 or 24.**
+  With the hook pull's flags (`-a -I --inplace --delete`), a source folder holding one
+  file the user cannot read: openrsync (protocol 29) and GNU rsync 3.5.2 both exited 23
+  and copied the readable file. A file deleted while the pull ran (a second file held
+  back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
+  and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
+  rsync 3.5.2, local folders, a scratch script.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
@@ -3726,6 +3785,16 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   namespaces each got their own token back. `erase` with the provider's own rules leaves
   Gitea's refresh token behind; an `erase` naming the host `refresh_token.<host>` (Gitea)
   or `oauth-refresh-token.<host>` (GitLab) removes it.
+- **A quiet `erase` exits 0 when there is nothing to erase** and exits 255 with
+  `fatal: Access to the path '…' is denied.` when the store refuses, leaving the entry in
+  place; so exit 0 from each erase means none is left. Measured 2026-12-17 with the
+  bundled GCM 3.0.1 on macOS 27.2, generic provider, plaintext store in a temporary
+  folder made read-only for the refused case. The Keychain store was not run (the real
+  Keychain is off limits to probes); read in the GCM 3.0.1 source instead:
+  `src/Core/Interop/MacOS/MacOSKeychain.cs` `Remove` returns `false` on
+  `errSecItemNotFound` and throws on any other search or delete error, and
+  `src/Core/GenericHostProvider.cs` `EraseCredentialAsync` only traces `No credential was
+  erased.` when `Remove` is `false`.
 - **A quiet `get`** (`GCM_INTERACTIVE=never`, `GIT_TERMINAL_PROMPT=0`) with nothing it can
   use exits 255 with `fatal: Cannot prompt because user interactivity has been
   disabled.`; with the server down GitLab still hands back its stored token, while a

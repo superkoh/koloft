@@ -23,7 +23,6 @@ import {
   openViaAgent,
   tabTitles
 } from './helpers/browser'
-import { railButton, showCategory } from './helpers/workbench'
 import { openPluginPage } from './helpers/extensions'
 import { startEchoServer } from './helpers/fixtureServer'
 
@@ -109,7 +108,6 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
         expect(await driven.title()).toBe('Driven')
 
         await openBrowser(page)
-        await showCategory(page, 'web')
         await openTabs(page).first().click()
         await expect(page.locator(BROWSER.tabActive)).toHaveCount(1, { timeout: 30_000 })
         await clickAppMenuItem(app, page, BROWSER_MENU_IDS.devtools)
@@ -217,12 +215,9 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
             .toEqual(expect.arrayContaining([blank, win]))
           await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
           await openBrowser(page)
-          await showCategory(page, 'web')
-          await expect(openTabs(page)).toHaveCount(1)
+          await expect(openTabs(page)).toHaveCount(0)
 
           await wsRows(page, 'ws-a').first().click()
-          await expect(railButton(page, 'changes')).toHaveClass(/\bon\b/, { timeout: 30_000 })
-          await showCategory(page, 'web')
           await expect
             .poll(() => tabTitles(page), { timeout: 30_000 })
             .toEqual(expect.arrayContaining(['Opener', 'PopBlank', 'PopWin']))
@@ -249,18 +244,12 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
         const p = await browser.contexts()[0].newPage()
         await p.goto(server.url('/a'))
         await openBrowser(page)
-        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
 
         const gone = new Promise<void>((r) => p.on('close', () => r()))
         await page.locator(BROWSER.tabClose).first().click()
 
         await gone
-        await expect(page.locator(BROWSER.surface).first()).not.toHaveAttribute(
-          'data-category',
-          'web',
-          { timeout: 30_000 }
-        )
         await expect(openTabs(page)).toHaveCount(0, { timeout: 30_000 })
         expect(browser.isConnected()).toBe(true)
         await expect(p.title()).rejects.toThrow()

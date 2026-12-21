@@ -2025,7 +2025,23 @@ no key.
   the real binary, with `[projects."<repo real path>"]` `trust_level = "trusted"` in its
   `CODEX_HOME/config.toml` (written by the test and by Koloft), showed "Folder access …
   Trust this folder?" for `<repo>/.claude/worktrees/<name>`. A second table for the
-  worktree path itself stopped it.
+  worktree path itself stopped it. Whether that run's TUI went over `--remote` was not
+  recorded, so it did not tell a version change from `--remote` (next entry).
+- **Codex CLI 0.177.3 (2026-12-17): the repository's table covers its linked worktree
+  without `--remote`, and not with it.** Homebrew cask build (standalone, macOS arm64),
+  a Python PTY at 120×40 answering the cursor, colour and keyboard queries, a throwaway
+  `HOME` and `CODEX_HOME` holding an API-key `auth.json` and a test provider on an unused
+  localhost port, `-c check_for_update_on_startup=false`, a one-commit repository with a
+  `git worktree add` at `<repo>/.claude/worktrees/wt`, the screen read at 12 s, no key
+  pressed. With `[projects."<repo real path>"]` `trust_level = "trusted"` alone: plain
+  `codex -C <worktree>` showed the composer and no question (3 runs of 3); `codex
+  --remote unix://<sock> -C <worktree>` against a `codex app-server --listen
+  unix://<sock>` in the same home showed "Folder access", the worktree path, "Trust this
+  folder?" (3 runs of 3). In the repository itself neither asked; a table for the
+  worktree path stopped the question both ways; with no table, plain `codex` in the
+  worktree asked with an extra line, "Note: You’re in a subdirectory of a Git project.
+  Trusting will apply to the repository root: <repo>", which the `--remote` question
+  does not show. Linux and the remote machine's Codex: not probed.
 - Unanswered, the question left `config.toml` byte-for-byte unchanged.
 - **Codex CLI 0.162.0 (2026-10-26) has no No**: in a git repository the question
   offers "1. Trust and continue / 2. Back to Agent Command Center". Picking 2 (↓ then
@@ -3787,6 +3803,24 @@ is open in another app" (§5). SIGKILL to every process of the tree ended them, 
 resume then worked. Debian's `sh` (dash) refuses `kill -KILL -- -<pgid>` ("Illegal number:
 -"); `kill -- -<pgid>` and `kill -s KILL <pid> …` work.
 
+**A turn left with no client finishes, and a later server's `thread/resume` hands it back
+`completed` under the same id.** Checked 2026-12-21 with codex-cli 0.177.3 on macOS, one
+run each, a throwaway `CODEX_HOME` with a made-up API key and a local stand-in Responses
+server that answered after 6 s: `app-server --listen ws://…`, `thread/start`, `turn/start`
+(its reply's `turn.id`), the WebSocket closed 0.8 s later. With the server left 10 s, the
+stand-in answered, and after a SIGKILL to the server's process group a fresh stdio
+`app-server`'s `thread/resume` answered the thread `idle` and that turn
+`{id: <the same id>, status: "completed", completedAt, items: [userMessage, agentMessage
+"LAST-WORDS-1"]}`. With the server SIGKILLed 1 s after the close, before the answer, the
+same resume held the turn `status: "interrupted"`, `completedAt: null`, only its
+`userMessage`. So the id `turn/started` gave says, on the next resume, whether that turn
+ran to its end while nobody watched. The TUI's own first resume does not show it: the
+real TUI (`--remote ws://<relay> -C <dir> resume <id>`, in a Python pty, the same day and
+build) sent `thread/resume` with `excludeTurns: true`, and the reply's `thread.turns` was
+`[]`; it then paged with `thread/turns/list` and `thread/items/list`. A `thread/read
+{threadId, includeTurns: true}` from another stdio `app-server` on that home answered the
+turn `completed` with its 2 items.
+
 **`--listen` refuses a socket folder others can write.** Measured 2026-10-17 on an Ubuntu
 24.04.5 VM (tart, arm64, kernel 7.0), `@openai/codex@0.162.0` by npm, login umask `0002`:
 with the socket's folder made `drwxrwxr-x` by `mkdir -p`, `codex app-server --listen
@@ -4550,6 +4584,17 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
   same, and so after `/compact` (one `compacted` record with the same keys). The
   compaction request differs only by `client_metadata.originator: "codex-tui"` on
   0.179.0 (openai/codex#68053); its text is the same.
+- **An MCP tool call is a `mcpToolCall` item.** 2026-12-18, `codex app-server
+  generate-json-schema` of 0.177.3 and of 0.179.0 (`npm pack
+  @openai/codex@0.179.0-darwin-arm64`), `definitions.ThreadItem` in
+  `codex_app_server_protocol.v2.schemas.json`, the same on both: required `type:
+  "mcpToolCall"`, `id`, `server`, `tool` (strings), `arguments` (any JSON) and `status`
+  (`inProgress`, `completed` or `failed`); optional `result` (`{content[],
+  structuredContent?, _meta?}`), `error` (`{message}`), `durationMs`, `appContext`
+  (`{connectorId, appName?, actionName?, linkId?, resourceUri?}`), `pluginId`,
+  `environmentId`, `readOnlyHint`, `mcpAppUi`, `mcpAppResourceUri`. Read from the schema;
+  no real turn with an MCP server was run for this. Koloft names a finished call by its
+  `tool` alone ("Used <tool>"), as it names a Claude Code MCP tool without its server.
 
 ## 20. A question the model asks, and an MCP server's form
 

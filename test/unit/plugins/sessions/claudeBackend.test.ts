@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -78,7 +79,7 @@ function backendWithDirs(
   writeShimRegistration(): void
   watch(): void
 } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-dirs-'))
+  const root = tempFolderGoneAfterTheTest('koloft-backend-dirs-')
   const shimRegDir = path.join(root, 'sessions')
   const hookRegDir = path.join(root, 'hook-sessions')
   fs.mkdirSync(shimRegDir)
@@ -145,8 +146,8 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   attachAnotherTab(tabId: string, tmuxName: string, sid: string): void
   closeTab(tabId: string): void
 } {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-machine-'))
-  const transcripts = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-transcripts-'))
+  const userData = tempFolderGoneAfterTheTest('koloft-backend-machine-')
+  const transcripts = tempFolderGoneAfterTheTest('koloft-backend-transcripts-')
   const tabs = { ...MACHINE_TABS }
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const binds: [string, string][] = []
@@ -182,6 +183,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
+      theTurnOpenAtTheCatchUpGoesOn: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
@@ -850,7 +852,7 @@ function turnsOf(events: unknown[], tab: string): string[] {
 // ADR-0031
 describe('ClaudeBackend: the owner’s words its hooks quote', () => {
   it('quotes them from the hook folder for a tab on this Mac and from the machine’s mirror for a remote one, and still answers, with no words, for a tab that has none or no tab at all, so nobody looks further', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-quotes-'))
+    const root = tempFolderGoneAfterTheTest('koloft-backend-quotes-')
     const regDir = path.join(root, 'hook-sessions')
     fs.mkdirSync(regDir)
     const backend = new ClaudeBackend({
@@ -1173,7 +1175,7 @@ describe('ClaudeBackend: Force Close of a session still running on a machine wit
 
 describe('ClaudeBackend: the resume check before a restart', () => {
   it('takes a transcript the session list already found without listing every project folder, and asks the tracker once that file is gone', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-listed-'))
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-listed-')
     const listed = path.join(dir, `${sessionId}.jsonl`)
     fs.writeFileSync(listed, '{}\n')
     const swept: string[] = []
