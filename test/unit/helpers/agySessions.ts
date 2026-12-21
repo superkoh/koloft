@@ -3,8 +3,8 @@ import fs from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
-import { execFileSync } from 'child_process'
 import { EventEmitter } from 'events'
+import { runWithATimeLimit } from './childWithATimeLimit'
 import {
   AgySessions,
   type AgyHomePick,
@@ -99,8 +99,17 @@ export let machine: {
   attach: boolean
   tmuxThere: string | null
   sh: { script: string; args: string[] }[]
+  mirrorPulledThisRun: boolean
+  mirrorBeforeThisRun: Map<string, number>
 }
 export let mirror: string
+
+export function koloftQuitWithTheMirrorAsItIsNow(): void {
+  for (const name of fs.readdirSync(mirror)) {
+    const file = path.join(mirror, name)
+    machine.mirrorBeforeThisRun.set(file, fs.statSync(file).size)
+  }
+}
 
 export let server: http.Server
 export let apiCalls: { method: string; body: unknown }[]
@@ -135,10 +144,9 @@ export function hook(tabId: string, event: string, input: Record<string, unknown
   ).koloft
   const [first] = hooks[event]
   const command: string = (first.hooks ?? [first])[0].command
-  return execFileSync('/bin/sh', ['-c', command], {
+  return runWithATimeLimit('/bin/sh', ['-c', command], {
     input: JSON.stringify({ conversationId: A, workspacePaths: [repo], ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
+    env: tabEnv(tabId)
   })
 }
 
@@ -149,10 +157,9 @@ export function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
     fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
   )
-  execFileSync('/bin/sh', ['-c', settings.title.command], {
+  runWithATimeLimit('/bin/sh', ['-c', settings.title.command], {
     input: JSON.stringify({ agent_state: 'idle', ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
+    env: tabEnv(tabId)
   })
 }
 
@@ -324,7 +331,9 @@ export function useAgySessions(): void {
       alive: new Set(),
       attach: false,
       tmuxThere: null,
-      sh: []
+      sh: [],
+      mirrorPulledThisRun: true,
+      mirrorBeforeThisRun: new Map()
     }
     mirror = path.join(home, 'mirror-hooks')
     fs.mkdirSync(mirror)
@@ -415,6 +424,8 @@ export function useAgySessions(): void {
         connected: () => machine.connected,
         nextPull: async () => undefined,
         newInTheMirrorSince: () => fake.mirrorLookedBefore,
+        sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
+        mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
         setupLine: () => undefined,
         hookSettings: () => undefined
       }

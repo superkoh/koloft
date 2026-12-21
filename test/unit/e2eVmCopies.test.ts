@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 // @ts-expect-error
 import * as untyped from '../../scripts/e2e/vm.mjs'
 
-const { copiesOfGoneWorktrees, idleCopies } = untyped as {
+const { copiesOfGoneWorktrees, idleCopies, foldersTheGuestOwns } = untyped as {
+  foldersTheGuestOwns: (cwd: string, mainRoot: string) => string[]
   copiesOfGoneWorktrees: (input: {
     folder: string
     listed: string
@@ -48,6 +49,45 @@ describe('which copies in the test VM are removed before a copy', () => {
   it('does not take a copy whose name starts another one for that one in use', () => {
     expect(picked(['issue-1', 'issue-14'], [`n${FOLDER}/issue-14`])).toEqual([`${FOLDER}/issue-1`])
     expect(picked(['issue-1', 'issue-14'], [`n${FOLDER}/issue-1`])).toEqual([`${FOLDER}/issue-14`])
+  })
+})
+
+describe('which folders of a copy the test VM hands to its login user', () => {
+  const MAIN = '/Users/x/Projects/koloft'
+  const owned = (cwd: string, mainRoot: string): string[] =>
+    [...foldersTheGuestOwns(cwd, mainRoot)].sort()
+
+  it('hands over every folder from below the main checkout down to a worktree copy, so the main copy can still write into .claude', () => {
+    expect(owned(`${MAIN}/.claude/worktrees/feat`, MAIN)).toEqual([
+      `${MAIN}/.claude`,
+      `${MAIN}/.claude/worktrees`,
+      `${MAIN}/.claude/worktrees/feat`
+    ])
+  })
+
+  it('never hands over a folder above the main checkout, nor the main checkout when a worktree is the copy', () => {
+    const folders = owned(`${MAIN}/.claude/worktrees/feat`, MAIN)
+    expect(folders).not.toContain(MAIN)
+    expect(folders).not.toContain('/Users/x/Projects')
+    expect(folders.every((f) => f.startsWith(`${MAIN}/`))).toBe(true)
+  })
+
+  it('hands over the main checkout itself when it is the copy', () => {
+    expect(owned(MAIN, MAIN)).toEqual([MAIN])
+  })
+
+  it('hands over only its own folder for a worktree that does not sit under the main checkout', () => {
+    expect(owned('/Users/x/elsewhere/feat', MAIN)).toEqual(['/Users/x/elsewhere/feat'])
+  })
+
+  it('does not take a sibling folder whose name starts with the main checkout name for a folder under it', () => {
+    expect(owned(`${MAIN}-other/.claude/worktrees/feat`, MAIN)).toEqual([
+      `${MAIN}-other/.claude/worktrees/feat`
+    ])
+  })
+
+  it('hands over only the folder itself when it is not in a checkout', () => {
+    expect(owned('/Users/x/scratch/thing', '')).toEqual(['/Users/x/scratch/thing'])
   })
 })
 

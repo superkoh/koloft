@@ -296,7 +296,7 @@ const boundAgyOn = (page: Page, alias: LabAlias): Promise<{ tabId: string; id: s
 
 test.describe('Antigravity sessions on real sshd machines behind a company jump host (Docker)', () => {
   // AGY§4 AGY§25 AGY§29
-  test('E-SSH-A1: an Antigravity session on a Linux machine behind the jump host runs agy there in tmux, in the project, with the key of the account named above its screen; its row binds and goes working then done; koloft run by agy there answers from this Koloft; closing its tab ends the tmux session and every process of it there, leaves in ~/.koloft/tabs only the tab’s script, start words and tmux name, and the key in no file; its row stays, cold, and a click resumes the same conversation there', async ({
+  test('E-SSH-A1: an Antigravity session on a Linux machine behind the jump host runs agy there in tmux, in the project, with the key of the account named above its screen; its row binds and goes working then done; koloft run by agy there answers from this Koloft; closing its tab ends the tmux session and every process of it there, leaves in ~/.koloft/tabs only the tab’s script, tmux name and the tab that started its session, and the key in no file; its row stays, cold, and a click resumes the same conversation there', async ({
     env
   }) => {
     await withLab(
@@ -334,7 +334,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         await nothingOfTheTabRunsOn(lab, 'kuser')
         await expect
           .poll(() => tabFilesOn(lab, 'kuser'), { timeout: 10_000 })
-          .toEqual([`${tabId}.sh`, `${tabId}.tmux`])
+          .toEqual([`${tabId}.sh`, `${tabId}.started-by`, `${tabId}.tmux`])
         expect(filesHoldingTheKeyOn(lab, 'kuser')).toEqual([])
 
         const cold = wsRows(page, 'kt-key')

@@ -157,6 +157,17 @@ function whenSettled<T>(value: MaybeAsync<T>, then: (settled: T) => void): void 
   else then(value)
 }
 
+const UNKNOWN_TRUST_READS_AS = true
+
+function orIfFailed<T>(ask: () => MaybeAsync<T>, fallback: T): MaybeAsync<T> {
+  try {
+    const value = ask()
+    return value instanceof Promise ? value.catch(() => fallback) : value
+  } catch {
+    return fallback
+  }
+}
+
 export interface RunnerDeps {
   now(): number
   bootTime: number
@@ -374,6 +385,7 @@ export class CronRunner {
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
+  private deadlineLinesToWrite = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
   private inFlight = new Set<string>()
@@ -555,23 +567,23 @@ export class CronRunner {
 
       if (!(await this.d.dirExists(job.workspacePath))) {
         if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
-        this.fail(job, dueAt, manual, 'the folder is missing', undefined, epoch)
+        this.refuse(job, dueAt, manual, 'the folder is missing', undefined, epoch)
         return { ok: false, reason: 'folder-missing' }
       }
 
       const backend = cronBackend(job)
       if (!backend) {
-        this.fail(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, undefined, epoch)
+        this.refuse(job, dueAt, manual, AGENT_NO_LONGER_SUPPORTED_NOTE, undefined, epoch)
         return { ok: false, reason: 'turned-off', why: AGENT_NO_LONGER_SUPPORTED_NOTE }
       }
       const turnedOff = this.d.turnedOff(backend)
       if (turnedOff) {
-        this.fail(job, dueAt, manual, turnedOff, undefined, epoch)
+        this.refuse(job, dueAt, manual, turnedOff, undefined, epoch)
         return { ok: false, reason: 'turned-off', why: turnedOff }
       }
       const noAccount = this.d.noUsableAccount(backend)
       if (noAccount) {
-        this.fail(job, dueAt, manual, noAccount, { at: 'accounts' }, epoch)
+        this.refuse(job, dueAt, manual, noAccount, { at: 'accounts' }, epoch)
         return { ok: false, reason: 'no-account', why: noAccount }
       }
 
@@ -605,14 +617,16 @@ export class CronRunner {
       })
       if (!res.ok) {
         if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'failed' }
-        this.fail(
-          job,
-          dueAt,
-          manual,
-          res.refused?.text ?? `${BACKEND_LABEL[backend]} exited before it started`,
-          res.refused?.opens,
-          epoch
-        )
+        if (res.refused) this.refuse(job, dueAt, manual, res.refused.text, res.refused.opens, epoch)
+        else
+          this.fail(
+            job,
+            dueAt,
+            manual,
+            `${BACKEND_LABEL[backend]} exited before it started`,
+            undefined,
+            epoch
+          )
         return res.refused
           ? { ok: false, reason: 'model', why: res.refused.text }
           : { ok: false, reason: 'failed' }
@@ -712,6 +726,35 @@ export class CronRunner {
     if (!manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, opens)
   }
 
+  private refuse(
+    job: CronJob,
+    dueAt: number,
+    manual: boolean,
+    note: string,
+    opens: SettingToOpen | undefined,
+    epoch: number
+  ): void {
+    const same = manual ? undefined : this.sameRefusalAsTheNewestLine(job, note)
+    if (!same) return this.fail(job, dueAt, manual, note, opens, epoch)
+    this.restartWait(job.id)
+    same.count = (same.count ?? 1) + 1
+    same.until = dueAt
+    this.d.store.save(this.jobs)
+    this.push()
+    if (this.isCurrentRun(job, epoch)) this.postFailedCard(job, dueAt, note, opens)
+  }
+
+  private sameRefusalAsTheNewestLine(job: CronJob, note: string): HistoryLine | undefined {
+    const newest = job.history[0]
+    if (newest?.state !== 'failed' || newest.note !== note || newest.manual) return undefined
+    const ranSince =
+      [...this.live.values()].some((r) => r.jobId === job.id && r.dueAt > newest.dueAt) ||
+      [...this.deadlineLinesToWrite.values()].includes(job.id)
+    const cardFrom = this.openJobCard(job.id, 'failed')?.firstDueAt
+    const itsCardIsOpen = cardFrom !== undefined && cardFrom <= newest.dueAt
+    return ranSince || !itsCardIsOpen ? undefined : newest
+  }
+
   private postJobCard(
     job: CronJob,
     kind: 'failed' | 'missed',
@@ -719,22 +762,31 @@ export class CronRunner {
     delta: number,
     buildCard: (key: string, firstDueAt: number, count: number) => InboxCardInput
   ): void {
-    const prefix = `${kind}:${job.id}:`
-    const open = this.inboxHandle.list({ state: 'needs-you' }).find((c) => c.key.startsWith(prefix))
-    const parsed = open ? Number(open.key.slice(prefix.length)) : NaN
-    const firstDueAt = Number.isFinite(parsed) ? parsed : currentDueAt
+    const open = this.openJobCard(job.id, kind)
+    const firstDueAt = open?.firstDueAt ?? currentDueAt
     if (open && currentDueAt < firstDueAt) return
-    const key = open ? open.key : `${prefix}${currentDueAt}`
+    const key = open ? open.key : `${kind}:${job.id}:${currentDueAt}`
     let sum = 0
     for (const line of job.history) {
       if (line.state !== kind || line.dueAt < firstDueAt) continue
       if (kind === 'failed' && line.manual) continue
-      sum += kind === 'missed' ? (line.count ?? 1) : 1
+      sum += line.count ?? 1
     }
     const prev = open ? (this.cardCounts.get(key) ?? 0) : 0
     const count = Math.max(1, sum, prev + delta)
     this.cardCounts.set(key, count)
     this.inboxHandle.post(buildCard(key, firstDueAt, count))
+  }
+
+  private openJobCard(
+    jobId: string,
+    kind: 'failed' | 'missed'
+  ): { key: string; firstDueAt?: number } | undefined {
+    const prefix = `${kind}:${jobId}:`
+    const open = this.inboxHandle.list({ state: 'needs-you' }).find((c) => c.key.startsWith(prefix))
+    if (!open) return undefined
+    const parsed = Number(open.key.slice(prefix.length))
+    return { key: open.key, ...(Number.isFinite(parsed) ? { firstDueAt: parsed } : {}) }
   }
 
   private postFailedCard(job: CronJob, dueAt: number, note: string, opens?: SettingToOpen): void {
@@ -814,6 +866,13 @@ export class CronRunner {
     }
   }
 
+  private withdrawFailedCard(jobId: string, reason: string): void {
+    const open = this.openJobCard(jobId, 'failed')
+    if (!open) return
+    this.cardCounts.delete(open.key)
+    this.inboxHandle.withdraw(open.key, reason)
+  }
+
   private armTimer(tabId: string, ms: number, then: () => void): void {
     this.clearTimer(tabId)
     const t = this.d.setTimeout(() => {
@@ -847,8 +906,14 @@ export class CronRunner {
       return
     }
     const label = BACKEND_LABEL[backend]
+    this.deadlineLinesToWrite.set(tabId, job.id)
     // CC§9 CODEX§14
-    whenSettled(this.d.trusted(job.workspacePath, backend), (trusted) => {
+    const trust = orIfFailed(
+      () => this.d.trusted(job.workspacePath, backend),
+      UNKNOWN_TRUST_READS_AS
+    )
+    whenSettled(trust, (trusted) => {
+      this.deadlineLinesToWrite.delete(tabId)
       if (this.byId(job.id) !== job) return
       const note = trusted
         ? `${label} did not start`
@@ -1511,6 +1576,8 @@ export class CronRunner {
       if (wasEnabled && !job.enabled) {
         this.bumpEpoch(job.id)
         this.withdrawJobCards(job.id, 'Task turned off')
+      } else {
+        this.withdrawFailedCard(job.id, 'Task changed')
       }
     } else {
       job = {
