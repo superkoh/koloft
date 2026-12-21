@@ -1208,6 +1208,7 @@ export class ClaudeBackend implements SessionBackend {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
     if (openTurnFrom >= 0) {
+      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
       for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
       return
     }

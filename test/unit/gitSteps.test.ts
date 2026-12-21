@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { execFileSync } from 'child_process'
 import {
   addPrWorktree,
@@ -23,7 +23,7 @@ function git(dir: string, ...args: string[]): string {
 }
 
 beforeEach(() => {
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-steps-')))
+  const tmp = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-steps-'))
   origin = path.join(tmp, 'origin.git')
   repo = path.join(tmp, 'repo')
   git(tmp, 'init', '-q', '--bare', origin)
@@ -154,7 +154,7 @@ describe('what the Workbench git menu asks git when it opens', () => {
   })
 
   it('answers nothing outside a git repository', async () => {
-    const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-plain-')))
+    const plain = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-plain-'))
     expect(await readReadiness((args) => localGitRun(plain, args))).toBeNull()
   })
 })
