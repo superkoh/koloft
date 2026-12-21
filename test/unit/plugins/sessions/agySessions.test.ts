@@ -13,7 +13,12 @@ import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/m
 import type { Machine } from '../../../../src/main/host/machine'
 import { PROGRAM_STATUS_REPLY } from '../../../../src/main/programStatus'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
-import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
+import {
+  appendConversation,
+  ownerTyped,
+  writeSummaries,
+  type StepFixture
+} from '../../helpers/agyStore'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
 
 const overSsh = vi.hoisted(() => ({
@@ -93,6 +98,7 @@ import {
   writesBeforeTheResume,
   storedMember,
   server,
+  koloftQuitWithTheMirrorAsItIsNow,
   useAgySessions
 } from '../../helpers/agySessions'
 
@@ -385,6 +391,35 @@ describe('AgySessions launch', () => {
     }
     const [trusted, ...after] = await trustedThere()
     expect(after).toContain(trusted)
+  })
+
+  it('a launch in a new worktree on a remote machine whose terminal fails to start says why it failed, even when taking the worktree back fails because the machine is out of reach', async () => {
+    const tree = `${REMOTE_WS}/.claude/worktrees/foo`
+    const made = {
+      id: crypto.randomUUID(),
+      originalCwd: REMOTE_WS,
+      worktreePath: tree,
+      worktreeName: 'foo',
+      worktreeBranch: 'worktree-foo',
+      originalHeadCommit: '0'.repeat(40),
+      state: 'ready' as const,
+      managed: true
+    }
+    vi.spyOn(sessions.worktrees, 'create').mockResolvedValueOnce(made)
+    const leftWorktree = vi.fn(async () => {})
+    sessions['deps'].leftWorktree = leftWorktree
+    sessions['deps'].remoteDirExists = async (dir) => {
+      if (dir === tree) throw new Error('devbox is out of reach')
+      return true
+    }
+    vi.mocked(sessions['deps'].pty.create).mockImplementationOnce(() => {
+      throw new Error('posix_spawnp failed.')
+    })
+
+    await expect(sessions.launch({ kind: 'agy', cwd: REMOTE_WS, worktree: 'foo' })).rejects.toThrow(
+      'posix_spawnp failed.'
+    )
+    expect(leftWorktree).toHaveBeenCalledWith(made)
   })
 
   it("hands agy Koloft's instructions when a conversation starts only when agent tools are on", async () => {
@@ -2218,6 +2253,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       { type: 'USER_INPUT', content: ownerTyped('before the restart') },
       { type: 'PLANNER_RESPONSE', content: 'Already told.' }
     ])
+    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({
       sessionId: agySessionKey(A, 'devbox'),
       cwd: REMOTE_WS
@@ -2234,6 +2270,218 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(
       vi.mocked(sessions['deps'].events).mock.calls.filter(([, e]) => e.type === 'turn-ended')
     ).toEqual([])
+  })
+
+  describe('a conversation that ran on there while Koloft was closed, taken back once Koloft reopens', () => {
+    const AGY_LOG_END_READ_ON_ATTACH_BYTES = 256 * 1024
+    const logLines = (lines: unknown[]): string =>
+      lines.map((l) => JSON.stringify(l) + '\n').join('')
+    const hookLine = (event: string, input: Record<string, unknown> = {}): unknown => ({
+      event,
+      input: { conversationId: A, ...input }
+    })
+    const promptSent = hookLine('PreInvocation')
+    const turnEnded = hookLine('Stop', { fullyIdle: true })
+    const turnFailed = hookLine('Stop', {
+      terminationReason: 'ERROR',
+      error: 'API error 429: rate limit exceeded',
+      fullyIdle: true
+    })
+    const asked = (words: string): StepFixture => ({
+      type: 'USER_INPUT',
+      content: ownerTyped(words)
+    })
+    const answered = (words: string): StepFixture => ({ type: 'PLANNER_RESPONSE', content: words })
+    const OLDER = [asked('an older question'), answered('an older answer')]
+    const OPEN_AT_THE_QUIT = [asked('the question open at the quit'), answered('the answer to it')]
+    const RUN_WHILE_CLOSED = [asked('a later question'), answered('a later answer')]
+    const BEFORE_THE_QUIT = [hookLine('SessionStart'), promptSent, turnEnded, promptSent]
+    const oldLog = (): string => path.join(mirror, 'pty-old.agy.jsonl')
+    const reported = (): unknown[] =>
+      events('turn-ended').map((e) => {
+        const { turn } = e as Extract<SessionEvent, { type: 'turn-ended' }>
+        return {
+          said: turn.said.map((l) => l.text),
+          reply: turn.reply,
+          ...(turn.cutShort && { cutShort: turn.cutShort, error: turn.error })
+        }
+      })
+    const theOneOpenAtTheQuit = {
+      said: ['the question open at the quit'],
+      reply: 'the answer to it'
+    }
+
+    function koloftQuitThenTheConversationRanOn(
+      beforeTheQuit: unknown[],
+      whileClosed: unknown[],
+      conversation: StepFixture[]
+    ): void {
+      machine.attach = true
+      machine.alive.add(A)
+      machine.held = true
+      remoteMember(A)
+      fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
+      fs.writeFileSync(oldLog(), logLines(beforeTheQuit))
+      appendConversation(path.join(home, 'mirror-gemini'), A, conversation)
+      koloftQuitWithTheMirrorAsItIsNow()
+      fs.appendFileSync(oldLog(), logLines(whileClosed))
+    }
+
+    async function takeItBack(): Promise<string> {
+      const { id } = await sessions.resume({
+        sessionId: agySessionKey(A, 'devbox'),
+        cwd: REMOTE_WS
+      })
+      await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+      return id
+    }
+
+    function aLiveTurn(words: string): void {
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        asked(words),
+        answered(`Answer to: ${words}`)
+      ])
+      fs.appendFileSync(oldLog(), logLines([promptSent, turnEnded]))
+      sessions.mirrorPulled('devbox')
+    }
+
+    it('reports the turn that was open when Koloft quit and ended while it was closed once, with its own words, as a turn just ended, and then the turns that run after the attach as they come', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      const id = await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      expect(shown()).toEqual([{ type: 'prompt' }, { type: 'stop' }])
+      expect(runtime.statusOf(id)).not.toBe('working')
+      aLiveTurn('a live question')
+      await vi.waitFor(() =>
+        expect(reported()).toEqual([
+          theOneOpenAtTheQuit,
+          { said: ['a live question'], reply: 'Answer to: a live question' }
+        ])
+      )
+    })
+
+    // AGY§12 AGY§22
+    it('reports the turn that was open when Koloft quit and ended with an error while it was closed as failed, with that error', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnFailed],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      const id = await takeItBack()
+      await vi.waitFor(() =>
+        expect(reported()).toEqual([
+          {
+            ...theOneOpenAtTheQuit,
+            cutShort: 'failed',
+            error: 'API error 429: rate limit exceeded'
+          }
+        ])
+      )
+      expect(runtime.failedTurn(id)).toBe('API error 429: rate limit exceeded')
+    })
+
+    it('of the turns that ran while Koloft was closed, reports only the end of the one open when Koloft quit, with its own words, never one that started after it', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded, promptSent, turnEnded, promptSent, turnFailed],
+        [...OLDER, ...OPEN_AT_THE_QUIT, ...RUN_WHILE_CLOSED, ...RUN_WHILE_CLOSED]
+      )
+      await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).toHaveLength(2))
+      expect(reported()).toEqual([
+        theOneOpenAtTheQuit,
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+
+    it('reports the end of the turn open when Koloft quit with its own words, and leaves a turn started after it while Koloft was closed running and unreported', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded, promptSent],
+        [...OLDER, ...OPEN_AT_THE_QUIT, RUN_WHILE_CLOSED[0]]
+      )
+      const id = await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      expect(runtime.statusOf(id)).toBe('working')
+      expect(shown().at(-1)).toEqual({ type: 'prompt' })
+    })
+
+    it('reports nothing of a turn open when Koloft quit that was stopped with Esc while it was closed, and does not take the end of the turn after it as its end', async () => {
+      koloftQuitThenTheConversationRanOn(
+        [...BEFORE_THE_QUIT, { conversation_id: A, agent_state: 'working' }],
+        [{ conversation_id: A, agent_state: 'idle' }, promptSent, turnEnded],
+        [...OLDER, asked('the question open at the quit'), ...RUN_WHILE_CLOSED]
+      )
+      await takeItBack()
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).not.toEqual([]))
+      expect(reported()).toEqual([
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+
+    it('reports the turn that was open when Koloft quit even when the log grew by more than one read of its end while Koloft was closed', async () => {
+      const cronFiringsLongerThanOneReadOfTheLog = logLines([turnEnded]).repeat(
+        LOTS_OF_CRON_FIRINGS
+      )
+      expect(cronFiringsLongerThanOneReadOfTheLog.length).toBeGreaterThan(
+        AGY_LOG_END_READ_ON_ATTACH_BYTES
+      )
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      fs.appendFileSync(oldLog(), cronFiringsLongerThanOneReadOfTheLog)
+      await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+    })
+
+    it('when the first pull of the hook folder in this run failed and the mirror still holds the log as it was before Koloft quit, reports of what the next good pull brings only the end of the turn open when Koloft quit', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [],
+        [...OLDER, ...OPEN_AT_THE_QUIT, ...RUN_WHILE_CLOSED]
+      )
+      machine.mirrorPulledThisRun = false
+      await takeItBack()
+      fs.appendFileSync(oldLog(), logLines([turnEnded, promptSent, turnEnded]))
+      machine.mirrorPulledThisRun = true
+      sessions.mirrorPulled('devbox')
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).toHaveLength(2))
+      expect(reported()).toEqual([
+        theOneOpenAtTheQuit,
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
+
+    it('does not report again the end of the turn open when Koloft quit when the same conversation is taken back a second time in the same run', async () => {
+      koloftQuitThenTheConversationRanOn(
+        BEFORE_THE_QUIT,
+        [turnEnded],
+        [...OLDER, ...OPEN_AT_THE_QUIT]
+      )
+      const first = await takeItBack()
+      await vi.waitFor(() => expect(reported()).toEqual([theOneOpenAtTheQuit]))
+      await sessions.stop(first)
+      const itsTmuxStillRunsThere = (): void => void machine.ended.splice(0)
+      itsTmuxStillRunsThere()
+      await takeItBack()
+      aLiveTurn('a live question')
+      await vi.waitFor(() => expect(reported()).toHaveLength(2))
+      expect(reported()).toEqual([
+        theOneOpenAtTheQuit,
+        { said: ['a live question'], reply: 'Answer to: a live question' }
+      ])
+    })
   })
 
   // AGY§8
@@ -2285,6 +2533,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         .map((l) => JSON.stringify(l) + '\n')
         .join('')
     )
+    koloftQuitWithTheMirrorAsItIsNow()
     await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
     expect(sessions.list()[0].background).toEqual([
@@ -2311,6 +2560,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         line('Stop', { fullyIdle: true }).repeat(LOTS_OF_CRON_FIRINGS) +
         line('Stop', { fullyIdle: true })
     )
+    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(shown()).toEqual([{ type: 'stop' }]))
     expect(await runtime.stillWorking(id)).toBe(true)
@@ -2450,6 +2700,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         .map((l) => JSON.stringify(l) + '\n')
         .join('')
     )
+    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({ sessionId: agySessionKey(A, 'devbox'), cwd: REMOTE_WS })
     await vi.waitFor(() => expect(sessions.openApproval(id)).toMatchObject({ command: 'ls' }))
     expect(shown()).toEqual([{ type: 'notify', need: 'approval' }])
