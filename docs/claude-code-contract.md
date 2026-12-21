@@ -1595,19 +1595,24 @@ key, a stand-in Messages API that logged each request's model, one run per case:
   TUI, and the next bare resume stayed on it.
 - The same with `-p` for `claude-sonnet-5` and `sonnet` (`claude-sonnet-5-6`),
   `claude-fable-5-1` and `fable` (`claude-fable-5-2`), `claude-haiku-4-5-20251001` and
-  `haiku` (`claude-haiku-5-5`). A session started `--model opusplan` wrote and resumed on
-  `claude-sonnet-5-6`; one started `gw-model-x` resumed on `gw-model-x`.
+  `haiku` (`claude-haiku-5-5`). One started `gw-model-x` resumed on `gw-model-x`.
+- `"model": "opusplan"` in `settings.json` still rules a bare resume: a session whose first
+  turn ran under `--permission-mode plan` on `claude-opus-5-6` ran its next turn, out of
+  plan mode, on `claude-sonnet-5-6`. With `--model opus` that turn stayed on Opus.
 - `--effort low` on the start was gone on a bare resume (`medium`, the default), and with
   `--model opus` too.
 - `[1m]` on the start (`opus[1m]`, `claude-opus-5-5[1m]`) left no trace in the transcript's
-  model names, and no request carried a `context-1m` beta, before or after a resume.
+  model names, and no request carried a `context-1m` beta, before or after a resume. The
+  `-p --output-format json` `modelUsage` gave `contextWindow` 1000000 for each run with
+  `opus`, `sonnet` or `haiku`, `[1m]` written or not, on a resume with the bare alias too.
 - A Fable session whose turn was refused (`stop_reason: "refusal"`) finished that turn on
   `claude-opus-4-8`; the reply's `message.model` says so, with no new `modelId`
   attachment, and the next bare resume ran `claude-opus-4-8`. So the last reply names the
   model a resume takes, not the last `modelId`.
 
 Koloft dependent: a resume with no model named passes the alias of the family the last
-reply names (`newestOfTheModelItRanOn`, `src/agents/claude/main/backend.ts`).
+reply names, unless the user's settings say `opusplan`
+(`src/agents/claude/main/resumeModel.ts`).
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a

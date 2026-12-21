@@ -502,7 +502,7 @@ export async function transcriptTurns(file: string, n: number): Promise<TalkTurn
   return read ?? []
 }
 
-function modelThatAnswered(line: string): string | undefined {
+export function modelThatAnswered(line: string): string | undefined {
   if (!line.includes('"assistant"')) return undefined
   const obj = parseRecord(line)
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model

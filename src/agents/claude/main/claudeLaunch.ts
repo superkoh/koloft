@@ -27,6 +27,7 @@ import {
 import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
+import { modelToResumeOn } from './resumeModel'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import {
   acceptClaudeTrust,
@@ -114,10 +115,16 @@ export interface ClaudeOnMachineDeps {
   hookSettings(tabId: string, machineDir: string, allowKoloft: boolean): Record<string, unknown>
 }
 
+async function onTheNewestOfItsModel(spec: ClaudeLaunch, machine?: Machine): Promise<ClaudeLaunch> {
+  if (!spec.resumeSessionId || spec.model) return spec
+  return { ...spec, model: await modelToResumeOn(spec.resumeSessionId, machine) }
+}
+
 export async function launchClaudeHere(
   d: ClaudeHereDeps,
-  spec: ClaudeLaunch
+  asked: ClaudeLaunch
 ): Promise<ClaudeLaunchPlan> {
+  const spec = await onTheNewestOfItsModel(asked)
   const args = claudeArgv(process.env.KOLOFT_CLAUDE_CMD || 'claude', {
     resumeSessionId: spec.resumeSessionId,
     worktree: spec.worktree,
@@ -337,10 +344,11 @@ export async function launchClaudeOnMachine(
   machine: Machine,
   d: ClaudeOnMachineDeps,
   userData: string,
-  spec: ClaudeLaunch
+  asked: ClaudeLaunch
 ): Promise<ClaudeLaunchPlan> {
   await machine.ready()
   await machine.reachOrThrow()
+  const spec = await onTheNewestOfItsModel(asked, machine)
   const settings = d.settings()
   const agentTools = d.agentTools()
   const sid = spec.resumeSessionId ?? crypto.randomUUID()

@@ -1015,8 +1015,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const read = (rpc: CodexRpc): Promise<unknown> =>
       rpc.request('thread/read', { threadId: this.nativeId(key), includeTurns: false })
     const machine = hostOfKey(key)
+    const lastHome = machine ? home : this.deps.homeOf(key)
     const both = Promise.all([
-      machine ? this.withMachineRpc(machine, read) : this.withRpc(this.deps.homeOf(key), read),
+      machine ? this.withMachineRpc(machine, read) : this.withRpc(lastHome, read),
       this.listedModels(home)
     ])
     const answered = await within(
@@ -1030,7 +1031,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const last = thread.model
     if (typeof last !== 'string' || thread.modelProvider !== CODEX_OWN_PROVIDER) return undefined
     const newest = newestNamed(this.id, shortModelName(this.id, last), listed)
-    if (!newest || !isNewer(newest.id, last)) return undefined
+    if (!newest || isNewer(last, newest.id)) return undefined
+    if (newest.id === last && home === lastHome) return undefined
     return ownPickOf(newest.id, effort ?? newest.efforts.find((e) => e === thread.reasoningEffort))
   }
 

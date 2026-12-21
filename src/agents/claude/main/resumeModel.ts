@@ -1,0 +1,49 @@
+import path from 'path'
+import { namedModel } from '@shared/cronModels'
+import { shortModelName } from '@shared/modelNames'
+import type { Machine } from '../../../main/host/machine'
+import { textOrNull } from '../../../main/mcpServers'
+import {
+  findTranscript,
+  lastModelThatAnswered,
+  modelThatAnswered,
+  PROJECTS_ROOT
+} from './sessionTracker'
+
+// CC§3
+const SETTINGS_SWITCH_MODELS_BY_PLAN_MODE = /"model"\s*:\s*"opusplan"/
+
+// CC§3
+const LAST_REPLIES_ON_THE_MACHINE = `cd "$HOME/.claude" || exit 0
+grep -q '"model"[[:space:]]*:[[:space:]]*"opusplan"' settings.json 2>/dev/null && exit 0
+grep -h '"type":"assistant"' projects/*/"$1".jsonl 2>/dev/null | grep -v '"model":"<synthetic>"' | tail -n 5`
+
+const newestOfItsFamily = (model: string | undefined): string | undefined =>
+  model && namedModel('claude', shortModelName('claude', model))?.id
+
+async function lastModelHere(sessionId: string): Promise<string | undefined> {
+  const settings = await textOrNull(path.join(path.dirname(PROJECTS_ROOT), 'settings.json'))
+  if (settings && SETTINGS_SWITCH_MODELS_BY_PLAN_MODE.test(settings)) return undefined
+  const file = findTranscript(PROJECTS_ROOT, sessionId)
+  return file ? lastModelThatAnswered(file) : undefined
+}
+
+async function lastModelOnMachine(
+  machine: Pick<Machine, 'sh'>,
+  sessionId: string
+): Promise<string | undefined> {
+  const { stdout } = await machine.sh(LAST_REPLIES_ON_THE_MACHINE, [sessionId])
+  return stdout
+    .toString('utf8')
+    .split('\n')
+    .map(modelThatAnswered)
+    .findLast((model) => model !== undefined)
+}
+
+export async function modelToResumeOn(
+  sessionId: string,
+  machine?: Pick<Machine, 'sh'>
+): Promise<string | undefined> {
+  const last = machine ? lastModelOnMachine(machine, sessionId) : lastModelHere(sessionId)
+  return newestOfItsFamily(await last.catch(() => undefined))
+}
