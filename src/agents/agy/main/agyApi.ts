@@ -26,6 +26,8 @@ class ApiError extends Error {
   }
 }
 
+class NoAnswerAfterPosting extends Error {}
+
 function post(port: number, token: string, method: string, body: unknown): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -51,7 +53,15 @@ function post(port: number, token: string, method: string, body: unknown): Promi
         })
       }
     )
-    req.on('timeout', () => req.destroy(new Error('agy API timed out')))
+    let posted = false
+    req.on('finish', () => (posted = true))
+    req.on('timeout', () =>
+      req.destroy(
+        posted
+          ? new NoAnswerAfterPosting(`agy API took ${method} but did not answer`)
+          : new Error('agy API timed out')
+      )
+    )
     req.on('error', reject)
     req.end(JSON.stringify(body))
   })
@@ -241,6 +251,7 @@ export class AgyApi {
       try {
         return await post(this.port, this.token, method, body)
       } catch (error) {
+        if (error instanceof NoAnswerAfterPosting) throw error
         if (error instanceof ApiError && error.status !== 404) throw error
         lost = `port ${this.port} failed (${errorText(error)}), then `
         this.port = undefined
@@ -278,6 +289,8 @@ export class AgyApi {
       cascadeId: conversationId,
       items: [{ text }],
       cascadeConfig
+    }).catch((error: unknown) => {
+      if (!(error instanceof NoAnswerAfterPosting)) throw error
     })
   }
 
