@@ -599,7 +599,8 @@ function whereItsReplyWent(tabId: string): {
   const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
   if (!starterTab)
     return {
-      replyWentElsewhere: attention.turnTakenElsewhere(tabId) || attention.owesItsReply(tabId),
+      replyWentElsewhere:
+        turnTakenOtherThanByAHandOver(tabId) || attention.turnTakenElsewhere(tabId),
       replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
     }
   return {

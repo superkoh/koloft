@@ -860,15 +860,40 @@ describe('attention — a turn that ends while its tab owes a reply to another s
     expect(announced(other.changes)).toHaveLength(said)
   })
 
-  it('a question the session asks before its text is in stays the mark when the text comes', () => {
+  it('a mark raised before its text is in — a question, a failed turn, an exit — is newer than the held turn and stays as it is when the text comes, with nothing said again', () => {
+    const newer: [string, (t: AttentionTracker) => void, Partial<AttentionEvent>][] = [
+      [
+        'a question',
+        (t) => t.asking('tab-A', true, { asked: 'Which fix?' }),
+        { kind: 'approval', asked: 'Which fix?' }
+      ],
+      [
+        'a failed turn',
+        (t) => t.onTurnFailed('tab-A', '429 limit', { sessionId: 'sid-A' }),
+        { kind: 'turn-failed', error: '429 limit' }
+      ],
+      ['an exit', (t) => t.onExited('tab-A', { sessionId: 'sid-A' }), { kind: 'exited' }]
+    ]
+    for (const [what, raise, mark] of newer) {
+      const { t, changes, owes } = owingTracker()
+      owes.add('tab-A')
+      t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' })
+      raise(t)
+      const said = announced(changes).length
+      t.turnTextArrived('tab-A')
+      expect(t.list(), what).toEqual([expect.objectContaining({ tabId: 'tab-A', ...mark })])
+      expect(announced(changes), what).toHaveLength(said)
+    }
+  })
+
+  it('a turn after which the tab no longer owes the reply was not the owner’s, even when nothing marked it handed over: no ring, nothing said', () => {
     const { t, changes, owes } = owingTracker()
     owes.add('tab-A')
-    t.onStatusChange('tab-A', 'working', 'waiting')
-    t.asking('tab-A', true, { asked: 'Which fix?' })
-    const said = announced(changes).length
+    t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' })
+    owes.delete('tab-A')
     t.turnTextArrived('tab-A')
-    expect(t.list()).toEqual([expect.objectContaining({ kind: 'approval', asked: 'Which fix?' })])
-    expect(announced(changes)).toHaveLength(said)
+    expect(t.list()).toEqual([])
+    expect(announced(changes)).toEqual([])
   })
 })
 

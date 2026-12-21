@@ -14,6 +14,7 @@ export type ReaskPayload =
 const PARKED_WHILE_ITS_TAB_RESTARTS = ':restarting'
 const STOPPED_BY_A_RESTART = { kind: 'turn-done', wasAsking: true, stoppedByRestart: true } as const
 const SEEN = { seen: true } as const
+const ITS_TEXT_CAME_FIRST = 'its text came first'
 
 function itsAskMayStillShow(e: AttentionEvent | undefined): e is AttentionEvent {
   return !!e && asksTheOwner(e) && !e.stoppedByRestart
@@ -32,8 +33,7 @@ export class AttentionTracker {
   private askKeptThroughWorking = new Set<string>()
   private readonly marksOfLastRun = new Set<AttentionEvent>()
   private readonly sessionItAttachedTo = new Map<string, string>()
-  private readonly heldTillItsTurnText = new Map<string, AttentionSubject>()
-  private readonly turnTextCame = new Set<string>()
+  private readonly heardOfTheTurn = new Map<string, AttentionSubject | typeof ITS_TEXT_CAME_FIRST>()
   asleep: (tabId: string) => boolean = () => false
   waitsOnAnother: (tabId: string) => boolean = () => false
   turnIsItsStarters: (tabId: string) => boolean = () => false
@@ -155,10 +155,7 @@ export class AttentionTracker {
     subject: AttentionSubject = {},
     failedError?: string
   ): void {
-    if (next === 'working') {
-      this.heldTillItsTurnText.delete(tabId)
-      this.turnTextCame.delete(tabId)
-    }
+    if (next === 'working') this.heardOfTheTurn.delete(tabId)
     const cur = this.pending.get(tabId)
     if (cur?.kind === 'approval') return
     if (next === 'working') {
@@ -173,18 +170,21 @@ export class AttentionTracker {
       return
     }
     if (this.notTheOwnersToLookAt(tabId)) return this.clear(tabId)
-    if (this.owesItsReply(tabId) && !this.turnTextCame.has(tabId)) {
-      this.heldTillItsTurnText.set(tabId, subject)
+    if (this.owesItsReply(tabId) && this.heardOfTheTurn.get(tabId) !== ITS_TEXT_CAME_FIRST) {
+      this.heardOfTheTurn.set(tabId, subject)
       return this.clear(tabId)
     }
     this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
   }
 
   turnTextArrived(tabId: string): void {
-    const subject = this.heldTillItsTurnText.get(tabId)
-    if (!subject) return void this.turnTextCame.add(tabId)
-    this.heldTillItsTurnText.delete(tabId)
-    if (this.pending.get(tabId)?.kind === 'approval' || this.notTheOwnersToLookAt(tabId)) return
+    const subject = this.heardOfTheTurn.get(tabId)
+    if (!subject || subject === ITS_TEXT_CAME_FIRST)
+      return void this.heardOfTheTurn.set(tabId, ITS_TEXT_CAME_FIRST)
+    this.heardOfTheTurn.delete(tabId)
+    const aNewerMark = this.pending.has(tabId)
+    const itsTextTookTheDebt = !this.owesItsReply(tabId)
+    if (aNewerMark || itsTextTookTheDebt || this.notTheOwnersToLookAt(tabId)) return
     this.raise(tabId, 'turn-done', subject, this.onlyAnsweredANudge(tabId))
   }
 
@@ -298,6 +298,7 @@ export class AttentionTracker {
 
   tabStopping(tabId: string, restarting: boolean): void {
     this.sessionItAttachedTo.delete(tabId)
+    this.heardOfTheTurn.delete(tabId)
     const cur = this.pending.get(tabId)
     const parked = tabId + PARKED_WHILE_ITS_TAB_RESTARTS
     if (!restarting) this.drop(parked)
