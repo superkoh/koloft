@@ -455,7 +455,7 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     await fail('finding its API took over ${NO_SEND_STARTS_AFTER_MS} ms, too late to send')
   await post(port, 'SendUserCascadeMessage', { cascadeId, items: [{ text }], cascadeConfig }).then(
     () => process.exit(0),
-    (e) => fail(why(e))
+    (e) => (e.name === 'TimeoutError' ? process.exit(0) : fail(why(e)))
   )
 }
 await fail('no port of agy ' + agy.pid + ' took it' + (refused.length ? ': ' + refused.join('; ') : ', as it listens on none'))

@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { ListeningPort } from '@shared/types'
-import { IconCopyLink, IconWebPage } from '../icons'
+import { IconCopyLink, IconFile, IconTerminal, IconWebPage } from '../icons'
 
 function SessionPorts({
   tabId,
@@ -48,15 +48,19 @@ function SessionPorts({
   )
 }
 
-export function NewWebTabMenu({
+export function NewTabMenu({
   liveSession,
   onClose,
   onWeb,
+  onFile,
+  onTerminal,
   onPort
 }: {
-  liveSession: string
+  liveSession: string | null
   onClose: () => void
   onWeb: () => void
+  onFile: () => void
+  onTerminal: () => void
   onPort: (port: number) => void
 }): JSX.Element {
   return (
@@ -83,13 +87,39 @@ export function NewWebTabMenu({
         <IconWebPage size={14} />
         New web tab
       </button>
-      <SessionPorts
-        tabId={liveSession}
-        onPort={(port) => {
+      <button
+        className="mi"
+        role="menuitem"
+        onClick={() => {
           onClose()
-          onPort(port)
+          onFile()
         }}
-      />
+      >
+        <IconFile size={14} />
+        Open file…
+      </button>
+      {liveSession && (
+        <button
+          className="mi"
+          role="menuitem"
+          onClick={() => {
+            onClose()
+            onTerminal()
+          }}
+        >
+          <IconTerminal size={14} />
+          New terminal
+        </button>
+      )}
+      {liveSession && (
+        <SessionPorts
+          tabId={liveSession}
+          onPort={(port) => {
+            onClose()
+            onPort(port)
+          }}
+        />
+      )}
     </div>
   )
 }

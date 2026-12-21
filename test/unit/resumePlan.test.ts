@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import path from 'path'
 import {
+  MachineOutOfReach,
   occupantName,
   planResume,
   worktreeHomeRoot,
@@ -8,6 +9,7 @@ import {
   type ResumeProbes
 } from '../../src/main/resumePlan'
 import { PLACEHOLDER_TITLES, type SessionRow, type WorktreeStateMeta } from '@shared/types'
+import { formatRemoteKey } from '@shared/remoteKey'
 
 const REPO = '/repo'
 const WT = '/repo/.claude/worktrees/session-tab'
@@ -191,6 +193,47 @@ describe('planResume: the resume start follows the transcript slug (§1✎)', ()
       cwd: REPO
     })
     expect(await planResume(bound, probes())).toMatchObject({ cwd: REPO })
+  })
+})
+
+describe('planResume: the machine a remote session lives on cannot be reached (its folder probe fails)', () => {
+  const unreachable = { action: 'unavailable', reason: 'unreachable' }
+  const sshFailed = async (): Promise<never> => {
+    throw new MachineOutOfReach('ssh: connect to host lab port 22: Connection refused')
+  }
+  const onTheMachine = (p: string): string => formatRemoteKey('lab', p)
+
+  it('says unreachable, not that the folder is gone, when the folder probe fails', async () => {
+    expect(
+      await planResume(row({ cwd: onTheMachine('/gone') }), probes({ dirExists: sshFailed }))
+    ).toEqual(unreachable)
+  })
+
+  it('says unreachable rather than rebuilding a worktree it could not look at', async () => {
+    expect(
+      await planResume(
+        row({ cwd: onTheMachine(WT), worktree: 'session-tab' }),
+        probes({ dirExists: sshFailed })
+      )
+    ).toEqual(unreachable)
+    expect(
+      await planResume(
+        row({ cwd: onTheMachine(REPO), worktreeState: binding }),
+        probes({ dirExists: sshFailed })
+      )
+    ).toEqual(unreachable)
+  })
+
+  it('only the machine being out of reach reads as unreachable: any other probe error is passed on as an error', async () => {
+    const lookupBroke = (): string | null => {
+      throw new TypeError('occupant lookup broke')
+    }
+    await expect(
+      planResume(
+        row({ cwd: onTheMachine(REPO), worktreeState: binding }),
+        probes({ occupantOf: lookupBroke })
+      )
+    ).rejects.toThrow('occupant lookup broke')
   })
 })
 
