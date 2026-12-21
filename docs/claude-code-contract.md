@@ -915,6 +915,49 @@ Unless a bullet below says more, it is inferred, not checked.
   `tool_result` with `is_error: true`. An Esc before any text came back writes no
   interrupt record and no assistant record, only the prompt (4 runs per build). Since
   2.1.335 an `Interrupt` hook also fires (§1).
+- **The interrupt record carries a `promptId`, the same id the turn's UserPromptSubmit
+  hook got as `prompt_id`; a line typed while a turn runs fires its hook at once with
+  the running turn's id, and when it later runs as a turn of its own it gets a new id
+  that no hook carries.** 2026-12-21, CC 2.1.293 (the minimum) and 2.1.353,
+  darwin-arm64, the TUI in a python pty, a throwaway `HOME`, a stand-in Messages API, a
+  hook logging the input of UserPromptSubmit, Stop, PreToolUse, PostToolUse,
+  PermissionRequest and, on 2.1.353 only, Interrupt; one run per case per build (two for
+  the first case). 2.1.353 linux-arm64 in Docker with no network, driven through tmux,
+  gave the same ids in the first and the fourth case (one run each).
+  - Esc during a Bash call, while text streamed, or on a permission dialog, then a new
+    prompt typed about 0.5 s later: the interrupt record, and the `tool_result` before
+    it, carried turn A's `promptId`; the new prompt's hook and its record carried a new
+    id. On 2.1.353 the `Interrupt` hook carried A's id too.
+  - A line typed during a Bash call (`perl -e 'sleep 30'`): its UserPromptSubmit fired
+    at once with the running turn's `prompt_id`. On 2.1.353 the command moved to the
+    background (§13), the line joined the turn as a `queued_command` attachment, and an
+    Esc 1 s later wrote the interrupt record with that same id. On 2.1.293 the line
+    waited in the queue; the Esc wrote the `tool_result` and the interrupt record with a
+    **new** id, then, 8 ms later, the line's own record with that same new id, and the
+    line ran as a turn of its own with no UserPromptSubmit of its own. A prompt typed
+    during that turn fired its hook with that new id.
+  - A line typed while text streamed, with no tool call: on both builds its hook fired at
+    once with the running turn's id, and the line waited in the queue. After turn A's
+    `Stop` it ran as a turn of its own under a new `promptId` that no hook carried; an
+    Esc in it wrote the interrupt record with that new id (and the `Interrupt` hook on
+    2.1.353 too). An Esc in turn A while the line still waited: 2.1.353 wrote A's id on
+    the interrupt record, 2.1.293 the waiting line's new id; on both builds the line's
+    record came right after and the line ran as its own turn. Which build between the
+    two changed this was not probed.
+  - Two lines typed during `!sleep 6`: their hooks fired only when the `!` command ended,
+    each with its own id. On 2.1.353 they ran as one turn (§13) whose `Stop`, interrupt
+    record and `Interrupt` hook carried the second line's id; on 2.1.293 they ran as two
+    turns, each ending under its own line's id.
+  - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
+    UserPromptSubmit.
+
+  Koloft dependents: the Esc guard (`interruptTurn` in
+  `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
+  the turn's time on this Mac (issues #3342 and #3748); the hook script's log line does
+  not carry `prompt_id` today. A remote machine runs the same hook script
+  (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
+  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
+  reach a remote tab the same way (read from the code, not run in a remote tab).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
