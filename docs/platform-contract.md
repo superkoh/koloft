@@ -128,6 +128,15 @@ method. A recheck adds its date, version and command to the bullet.
   powerlevel10k's instant prompt writes the signal at the top of `.zshrc`, before the
   rest of it runs; two short lines written then, with 2 s of `.zshrc` still to go, both
   ran in order once zsh's own prompt came.
+- **A line typed while the rc files still run comes back as its exact text and CR LF.**
+  Two lines written together (`export …; clear` CR, `printf …; echo …` CR) 1.6 s into a
+  `.zshrc` or `.bash_profile` that was still running came back at once as each line's
+  exact bytes followed by `\r\n`, with no colour or cursor codes, before the shell read
+  them; text the rc printed later followed after them. An rc line left unfinished
+  (`printf 'Loading...'`) got the first typed line glued onto its end. `/bin/sh` (bash
+  3.2) that had reached its prompt instead wrote `ESC [ ? 1034 h`, then its prompt,
+  then drew the typed line itself. (2026-12-18, macOS 27.2, Python `pty` probe with a scratch HOME:
+  `/bin/zsh` 5.9, `/bin/bash` and `/bin/sh` 3.2.57.)
 - **A busy tty keeps at most 1023 bytes of a typed line.** While the tty is in canonical
   mode — the rc files are still running, or the line before is still running — a line
   of 1023 bytes before its Enter ran, and one of 1024 was lost with everything after
