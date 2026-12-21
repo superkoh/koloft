@@ -7956,9 +7956,9 @@ read so far (`stdout` `before-sleep` for `echo before-sleep; sleep 200 && …`, 
 both) plus `backgroundTaskId`, `backgroundOutputPath` and `timedOutAfterMs`, and no hook
 when it ends. Koloft's `shell_before` / `shell_wrote` (`SHELL_WRITES_FNS` in
 `hookScriptParts.ts`), copied into the probe's hook, reported no file for such a call on
-both builds, so a file the command writes after the move never reaches the session's
-written files; 2.1.351 only lets `sleep N && …` reach that path too. The `Agent` + `sleep
-15 && git commit` case above was not rerun.
+both builds, so a file the command wrote after the move did not reach the session's
+written files (until the end-of-command look below); 2.1.351 only lets `sleep N && …`
+reach that path too. The `Agent` + `sleep 15 && git commit` case above was not rerun.
 
 Rechecked 2026-12-18 on CC 2.1.351 and 2.1.352 darwin-arm64 in the interactive TUI (a
 python pty, bypass mode, a throwaway `HOME`, a stand-in Messages API at
@@ -7986,7 +7986,7 @@ was run, a `sleep` behind an `echo`; other waits (a leading `sleep`, not refused
 2.1.349, §8; a `perl` wait) were not tried. Such a move
 reaches Koloft as the paragraph above says:
 `backgroundLedger.ts` takes the `backgroundTaskId`, and a file the command writes after
-the move does not reach the session's written files.
+the move reaches the session's written files only at the command's end (below).
 
 A foreground command over a minute old moves to the background when a background subagent
 has a message: on 2.1.351 once the server's flags are cached, on 2.1.352 without them too.
@@ -8019,11 +8019,38 @@ Vertex, Foundry, telemetry off); on 2.1.351 the fresh `HOME`s with telemetry on 
 run. No fresh-`HOME` run here wrote `cachedFeatureFlags`. A tab on Anthropic's own server
 (no `ANTHROPIC_BASE_URL`) was not probed; neither were `-p` (the changelog
 excludes it) nor `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. Koloft: `shell-after`
-(`SHELL_WRITES_FNS`) runs at the move and finds no file, so a file such a command writes
-later never reaches the tab's written files, as at the 120 s move above, now after about a
-minute and whenever a background subagent reports; `isBackgroundSpawnAck`
+(`SHELL_WRITES_FNS`) runs at the move and would find no file, as at the 120 s move above,
+now after about a minute and whenever a background subagent reports; `isBackgroundSpawnAck`
 (`backgroundLedger.ts`) sees `backgroundTaskId` and counts the call as a background shell
 (read from the code, not run through Koloft).
+
+The command's end reaches the hooks as a `UserPromptSubmit` naming the call. 2026-12-21,
+CC 2.1.353 darwin-arm64, `-p --permission-mode bypassPermissions`, a throwaway `HOME`, a
+stand-in Messages API at `ANTHROPIC_BASE_URL`, an `apiKeyHelper` key, hooks logging every
+event, a scratch git repo; the Bash call `echo before; sleep 8; echo late > late.txt;
+echo end`, one run per row.
+
+| how the call went to the background | what came at its end |
+| --- | --- |
+| `timeout: 3000`, the model ended its turn at the move | at 8 s a `UserPromptSubmit` whose `prompt` was `<task-notification>\n<task-id>…</task-id>\n<tool-use-id>` + the Bash call's `tool_use_id` + `</tool-use-id>…<status>completed</status>…`, then `Stop` |
+| `timeout: 3000`, the model then ran a foreground `sleep 14` | the same `UserPromptSubmit`, after that call's `PostToolUse` at 17 s, inside the same `claude -p` run |
+| `run_in_background: true` | `PostToolUse` at once with `backgroundTaskId` and `stdout: ""`, then the same `UserPromptSubmit` at 8 s |
+
+No `PostToolUse` came for the call at its end in any row. So when a call's `PostToolUse`
+holds `backgroundTaskId` and its `tool_input` has no `run_in_background: true`, Koloft logs
+what that look found and keeps the folder state it read as the call's snapshot, and runs `shell_wrote` for each
+`<tool-use-id>` a `UserPromptSubmit` names. Neither kind is stopped (§43), so that look
+spans the command's whole run and takes in any file changed in the folder meanwhile, by
+whoever. A moved call is one the model ran to wait for (a build, a test run); a
+`run_in_background` call is also how a model starts a server that runs as long as the
+session, whose end would bring every change of those hours, so Koloft still looks at such a
+call only at its start. Koloft's hook script so
+changed, the three runs again with the command's first `echo` writing `early.txt`, logged
+`early.txt` at the move and `late.txt` at the notification in the first two rows, and
+`early.txt` alone, at the call's start, in the third. Not
+probed: the TUI (the 2.1.352 runs above saw the end as a `<task-notification>` turn, and
+§19 swept `UserPromptSubmit` firing for 1,224 such turns), a command stopped at 10 minutes
+(`<status>killed</status>`), and two notifications in one prompt.
 
 Koloft dependents: the 9 minutes Koloft waits for the owner's answer to `koloft
 instructions add` / `set` (`OWNER_TYPES_A_SECRET_WITHIN_MS`) still reach a Claude Code
