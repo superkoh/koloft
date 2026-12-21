@@ -200,6 +200,7 @@ import {
 import {
   dirExistsSync,
   gitProbes,
+  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -1729,7 +1730,10 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) => hosts.machineOf(cwd)!.sessionDirThere(host.keyed(p)),
+    dirExists: (p) =>
+      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
+        throw new MachineOutOfReach(errorText(error))
+      }),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)

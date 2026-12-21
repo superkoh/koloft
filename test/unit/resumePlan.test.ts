@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import path from 'path'
 import {
+  MachineOutOfReach,
   occupantName,
   planResume,
   worktreeHomeRoot,
@@ -198,7 +199,7 @@ describe('planResume: the resume start follows the transcript slug (§1✎)', ()
 describe('planResume: the machine a remote session lives on cannot be reached (its folder probe fails)', () => {
   const unreachable = { action: 'unavailable', reason: 'unreachable' }
   const sshFailed = async (): Promise<never> => {
-    throw new Error('ssh: connect to host lab port 22: Connection refused')
+    throw new MachineOutOfReach('ssh: connect to host lab port 22: Connection refused')
   }
   const onTheMachine = (p: string): string => formatRemoteKey('lab', p)
 
@@ -223,10 +224,16 @@ describe('planResume: the machine a remote session lives on cannot be reached (i
     ).toEqual(unreachable)
   })
 
-  it('never calls a local session unreachable: a failing probe there is passed on as an error', async () => {
+  it('only the machine being out of reach reads as unreachable: any other probe error is passed on as an error', async () => {
+    const lookupBroke = (): string | null => {
+      throw new TypeError('occupant lookup broke')
+    }
     await expect(
-      planResume(row({ cwd: '/gone' }), probes({ dirExists: sshFailed }))
-    ).rejects.toThrow('Connection refused')
+      planResume(
+        row({ cwd: onTheMachine(REPO), worktreeState: binding }),
+        probes({ occupantOf: lookupBroke })
+      )
+    ).rejects.toThrow('occupant lookup broke')
   })
 })
 

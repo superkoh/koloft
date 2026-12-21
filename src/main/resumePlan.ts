@@ -3,7 +3,6 @@ import path from 'path'
 import { isPlaceholderSessionTitle } from '@shared/types'
 import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
-import { isRemoteKey } from '@shared/remoteKey'
 import type {
   BackendSessionRow,
   ResumeFailure,
@@ -12,6 +11,8 @@ import type {
 } from '@shared/types'
 
 export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
+
+export class MachineOutOfReach extends Error {}
 
 export class ResumeRefused extends Error {
   constructor(
@@ -109,7 +110,7 @@ export function planResume(
   bucketDir?: string
 ): Promise<ResumePlan> {
   return planWithProbes(row, probes, bucketDir).catch((error): ResumePlan => {
-    if (!row || !isRemoteKey(row.cwd)) throw error
+    if (!(error instanceof MachineOutOfReach)) throw error
     return { action: 'unavailable', reason: 'unreachable' }
   })
 }
