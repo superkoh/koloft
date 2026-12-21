@@ -913,6 +913,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       }
     this.starting.add(starting)
     let run: R
+    let madeForThisLaunch: WorktreeResource | undefined
     try {
       let freshWorktree = false
       if (opts.worktreeResourceId) {
@@ -923,6 +924,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         cwd = resource.worktreePath
       } else if (opts.worktree) {
         resource = await this.worktrees.create(workspace, opts.worktree)
+        madeForThisLaunch = resource
         cwd = resource.worktreePath
         freshWorktree = !opts.scheduled
       } else if (!resource && this.deps.projectInfo(cwd).worktreeName) {
@@ -936,6 +938,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         prepared
       )
       this.runs.set(run.tabId, run)
+    } catch (error) {
+      if (madeForThisLaunch) {
+        place.folder = undefined
+        const tree = madeForThisLaunch.worktreePath
+        await this.deps.leftWorktree(madeForThisLaunch).catch((e) => this.deps.error(String(e)))
+        if (!(await this.dirThere(tree))) this.store.removeUnusedResourcesAt(tree)
+      }
+      throw error
     } finally {
       this.starting.delete(starting)
     }

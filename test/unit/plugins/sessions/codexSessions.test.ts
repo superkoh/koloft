@@ -1462,6 +1462,29 @@ describe('CodexSessions', () => {
     }
   )
 
+  it('a launch in a new worktree whose terminal fails to start removes the worktree and branch it made and says why, so the next try of the same name gets that name (the shared stored-sessions launch, so Antigravity too)', async () => {
+    gitIn(repo, 'init', '-q', '--initial-branch=main')
+    fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
+    gitIn(repo, 'add', 'file.txt')
+    gitIn(repo, 'commit', '-q', '-m', 'base')
+    deps.leftWorktree = closeTheOtherTabIn
+    vi.mocked(deps.pty.create).mockImplementationOnce(() => {
+      throw new Error('posix_spawnp failed.')
+    })
+    const tree = path.join(repo, '.claude', 'worktrees', 'foo')
+
+    await expect(sessions.launch({ kind: 'codex', cwd: repo, worktree: 'foo' })).rejects.toThrow(
+      'posix_spawnp failed.'
+    )
+    expect(fs.existsSync(tree)).toBe(false)
+    expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).toBe('')
+
+    await expect(
+      sessions.launch({ kind: 'codex', cwd: repo, worktree: 'foo' })
+    ).resolves.toMatchObject({ cwd: tree })
+    expect(fs.existsSync(path.join(tree, 'file.txt'))).toBe(true)
+  })
+
   it.each([
     { where: 'on this Mac', machine: undefined },
     { where: 'on another machine', machine: 'box' }
