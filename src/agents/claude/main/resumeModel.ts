@@ -16,7 +16,7 @@ const SETTINGS_KEEP_ONE_VERSION_OR_OPUSPLAN = /"model"\s*:\s*"(opusplan|claude-)
 // CC§3
 const LAST_REPLIES_ON_THE_MACHINE = `cd "$HOME/.claude" || exit 0
 grep -Eq '"model"[[:space:]]*:[[:space:]]*"(opusplan|claude-)' settings.json 2>/dev/null && exit 0
-grep -h '"type":"assistant"' projects/*/"$1".jsonl 2>/dev/null | grep -v '"model":"<synthetic>"' | tail -n 5`
+grep -h '"type":"assistant"' projects/*/"$1".jsonl 2>/dev/null | grep -v -e '"model":"<synthetic>"' -e '"isSidechain":true' | tail -n 1`
 
 const newestOfItsFamily = (model: string | undefined): string | undefined =>
   model && namedModel('claude', shortModelName('claude', model))?.id

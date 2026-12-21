@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
@@ -12,7 +13,17 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
+const homeOfThisMac = await vi.hoisted(async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  return (process.env.HOME = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-claude-home-')))
+})
+
+afterAll(() => {
+  for (const dir of [app.getPath('userData'), homeOfThisMac])
+    fs.rmSync(dir, { recursive: true, force: true })
+})
 
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { CreateTabOptions } from '@shared/types'
@@ -360,5 +371,126 @@ describe('a Claude Code session started on another machine', () => {
     const tabId = await startedThere(backend, { resumeSessionId: stillRunning })
     expect(bindSession).toHaveBeenCalledWith(tabId, '', stillRunning, MACHINE_FOLDER)
     expect(movePick).not.toHaveBeenCalled()
+  })
+})
+
+// CC§3
+describe.each([
+  { where: 'on this Mac', machine: false },
+  { where: 'on another machine', machine: true }
+])('a Claude Code conversation opened again $where', ({ machine }) => {
+  const READS_CLAUDES_OWN_FILES = /\.claude\b[\s\S]*\bprojects\b/
+  const PAST_THE_FIRST_READ_FROM_THE_END = 'x'.repeat(200 * 1024)
+  const prompt = (content: string): object => ({ type: 'user', message: { role: 'user', content } })
+  const reply = (model: string, more: object = {}): object => ({
+    type: 'assistant',
+    isSidechain: false,
+    ...more,
+    message: { role: 'assistant', model, content: [{ type: 'text', text: 'ok' }] }
+  })
+  const claudeFolder = (): string => path.join(machine ? world.home : homeOfThisMac, '.claude')
+  const transcriptIn = (projects: string, sessionId: string): string => {
+    const folder = path.join(projects, '-work')
+    fs.mkdirSync(folder, { recursive: true })
+    return path.join(folder, `${sessionId}.jsonl`)
+  }
+  const write = (file: string, records: object[]): void =>
+    fs.writeFileSync(file, records.map((r) => `${JSON.stringify(r)}\n`).join(''))
+  const conversation = (records: object[]): string => {
+    const sessionId = randomUUID()
+    write(transcriptIn(path.join(claudeFolder(), 'projects'), sessionId), records)
+    if (machine)
+      write(transcriptIn(mirrorProjectsRoot(world.userData, MACHINE), sessionId), [
+        reply('claude-fable-5-1')
+      ])
+    return sessionId
+  }
+  const modelNamedFor = async (
+    sessionId: string,
+    asked: { model?: string } = {}
+  ): Promise<string> => {
+    const overSsh = recordingSsh()
+    const inItsShell = shellOnThisMacAsTheMachine(
+      () => world.home,
+      () => loginShell
+    )
+    const { started, pty } = recordingPty(TAB)
+    const cwd = machine ? ON_THE_MACHINE : world.repo
+    const backend = claudeBackendIn(world, pty, {
+      machine: {
+        run: (cmd, opts) => {
+          const script = Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
+          return (READS_CLAUDES_OWN_FILES.test(script) ? inItsShell : overSsh.run)(cmd, opts)
+        }
+      }
+    })
+    expect(await backend.resume({ sessionId, cwd, ...asked })).toMatchObject({ ok: true })
+    const line = machine
+      ? fs.readFileSync(path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`), 'utf8')
+      : started[0].typedLine!
+    expect(line).toMatch(new RegExp(`--resume'? '?${sessionId}`))
+    return /--model'? '?([\w.-]+)/.exec(line)?.[1] ?? 'no model'
+  }
+
+  it.each([
+    {
+      ran: 'last answered by an old Opus, after an earlier part on Sonnet and before a helper’s reply, a made-up one and a long tool result',
+      records: [
+        reply('claude-sonnet-5-6'),
+        reply('claude-opus-5-5'),
+        reply('claude-haiku-5-5', { isSidechain: true }),
+        reply('<synthetic>'),
+        prompt(PAST_THE_FIRST_READ_FROM_THE_END)
+      ],
+      named: 'opus'
+    },
+    {
+      ran: 'the owner moved from Opus to Sonnet',
+      records: [reply('claude-opus-5-6'), prompt('go on'), reply('claude-sonnet-5')],
+      named: 'sonnet'
+    },
+    {
+      ran: 'on a Haiku whose name ends in its date',
+      records: [reply('claude-haiku-4-5-20251001')],
+      named: 'haiku'
+    },
+    {
+      ran: 'on a model of a custom endpoint, of no family Koloft knows',
+      records: [reply('claude-opus-5-5'), reply('gw-model-x')],
+      named: 'no model'
+    },
+    { ran: 'that has no reply yet', records: [prompt('hello')], named: 'no model' }
+  ])('one $ran names $named', async ({ records, named }) => {
+    expect(await modelNamedFor(conversation(records))).toBe(named)
+  })
+
+  it('keeps the model its caller names', async () => {
+    expect(await modelNamedFor(conversation([reply('claude-opus-5-5')]), { model: 'haiku' })).toBe(
+      'haiku'
+    )
+  })
+
+  it.each([
+    { inSettings: 'opusplan', named: 'no model' },
+    { inSettings: 'claude-opus-5-5', named: 'no model' },
+    { inSettings: 'opus', named: 'opus' }
+  ])(
+    'one that ran on Opus, while Claude Code’s own settings there say $inSettings, names $named',
+    async ({ inSettings, named }) => {
+      const sessionId = conversation([reply('claude-opus-5-5')])
+      const settings = path.join(claudeFolder(), 'settings.json')
+      fs.writeFileSync(settings, JSON.stringify({ model: inSettings }, null, 2))
+      try {
+        expect(await modelNamedFor(sessionId)).toBe(named)
+      } finally {
+        fs.rmSync(settings)
+      }
+    }
+  )
+
+  it('still starts, naming no model, when its file cannot be read', async () => {
+    const sessionId = randomUUID()
+    fs.mkdirSync(transcriptIn(path.join(claudeFolder(), 'projects'), sessionId))
+    expect(await modelNamedFor(sessionId)).toBe('no model')
   })
 })
