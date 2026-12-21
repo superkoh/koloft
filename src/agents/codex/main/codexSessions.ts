@@ -1081,9 +1081,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
-    // CODEX§17
-    const config =
-      !machine && (endpoint || instructions.length) ? await this.configAt(home, cwd) : undefined
+    // CODEX§17 CODEX§38
+    const config = machine ? undefined : await this.configAt(home, cwd)
     const browser = endpoint && config ? this.browserOverrides(config) : []
     this.assertStarting()
     let bound: CodexRun | undefined

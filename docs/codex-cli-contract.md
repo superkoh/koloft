@@ -4440,7 +4440,8 @@ Codex's own full-screen screen from one that prints and exits.
   `features.default_mode_request_user_input`, `model_reasoning_effort`), the server's
   (`mcp_servers.<name>.env_vars`, `mcp_servers.<name>.default_tools_approval_mode`,
   `sandbox_workspace_write.writable_roots` and `.network_access`,
-  `developer_instructions`, a resume's `approval_policy` and `sandbox_mode`, and the four
+  `developer_instructions`, `shell_environment_policy.inherit`, `.include_only` and
+  `.filters.<pattern>` (§38), a resume's `approval_policy` and `sandbox_mode`, and the four
   `hooks.<Event>=[{matcher=…,hooks=[{type="command",command=…}]}]`, one per event, five
   hooks in all), and Assist's
   `approval_policy="never"`. Each one alone and all of them at once on `exec` exited 0.
@@ -7068,8 +7069,8 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   both lists; a config with `filters` and either list is refused ("cannot mix `filters`
   with legacy `exclude` or `include_only`"). Patterns take `*` and ignore case.
 - **`inherit="all"` with `include_only` naming the core variables gives what `core` gives,
-  plus any name added, with no value on the command line.** 2026-12-21, codex-cli 0.169.0
-  and 0.177.3 (macOS 27.2, arm64), `codex app-server --stdio` in a temp `CODEX_HOME`, a
+  plus any name added, with no value on the command line.** 2026-12-21, codex-cli 0.169.0,
+  0.177.3 and 0.179.0 (macOS 27.2, arm64), `codex app-server --stdio` in a temp `CODEX_HOME`, a
   stand-in Responses API answering one `exec_command` that prints the names in `env`. With
   the owner's `inherit = "core"` alone, `KOLOFT_TAB_PASS` and `ZDOTDIR` were gone; with
   `-c shell_environment_policy.inherit="all"` and `-c
