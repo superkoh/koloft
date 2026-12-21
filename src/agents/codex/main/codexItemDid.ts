@@ -6,7 +6,8 @@ import {
   read,
   searchedTheWeb,
   startedAHelper,
-  str
+  str,
+  used
 } from '@core/whatItDid'
 
 const SHELL_WRAPPED = /^\S*sh -lc '([\s\S]*)'$/
@@ -55,13 +56,17 @@ function codexHelperDid(item: Record<string, unknown>): string | undefined {
   return startedAHelper(codexTaskName(item.agentPath) ?? 'helper')
 }
 
-// CODEX§4 CODEX§12 CODEX§32
+// CODEX§4 CODEX§12 CODEX§19 CODEX§32
 export function codexItemDid(item: Record<string, unknown>): string | undefined {
   if (item.type === 'fileChange') {
     const file = codexEditTarget(item)
     return file && edited(file)
   }
   if (item.type === 'webSearch') return codexWebSearchDid(item)
+  if (item.type === 'mcpToolCall') {
+    const tool = str(item.tool)
+    return tool && used(tool)
+  }
   if (item.type === 'collabAgentToolCall' || item.type === 'subAgentActivity')
     return codexHelperDid(item)
   if (item.type !== 'commandExecution') return undefined
