@@ -6,7 +6,7 @@ import { usage } from './usage'
 import './ui.css'
 
 const VERIFIED_THEN_LOCKED_ON_THIS_MAC =
-  'What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.'
+  'What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.'
 
 const accounts = {
   emptyLine: `No accounts yet — add one below. ${agent.name} sessions start only once there is one.`,

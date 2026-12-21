@@ -17,4 +17,4 @@ div.acct-add
       "Verify and save"
   span.field-hint
     {display: block; color: rgb(189, 185, 178); font-size: 12.5px; line-height: 1.6}
-    "What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED."
+    "What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED."

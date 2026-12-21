@@ -3,4 +3,4 @@
 - textbox "sk-ant-oat01-… (from claude setup-token)"
 - button "Cancel"
 - button "Verify and save" [disabled]
-- text: What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.
+- text: What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.

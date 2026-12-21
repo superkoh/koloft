@@ -9,7 +9,7 @@
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 
 === filled ===
@@ -23,7 +23,7 @@
 <button class="mini">Cancel</button>
 <button class="mini">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 
 === busy ===
@@ -37,7 +37,7 @@
 <button class="mini" disabled="">Cancel</button>
 <button class="mini" disabled="">Verifying…</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.example.invalid/v1","model":"house-model"}
 
@@ -53,7 +53,7 @@ added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.ex
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 
 === refused: duplicate ===
@@ -68,7 +68,7 @@ added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.ex
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.example.invalid/v1","model":"house-model"}
 
@@ -84,7 +84,7 @@ added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.ex
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.example.invalid/v1","model":"house-model"}
 
@@ -100,7 +100,7 @@ added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.ex
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.example.invalid/v1","model":"house-model"}
 
@@ -115,7 +115,7 @@ added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.ex
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.example.invalid/v1","model":"house-model"}
 form closed
@@ -131,7 +131,7 @@ form closed
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED. A custom endpoint exposes no quota to measure, so it is used only when every subscription is rate-limited — and it switches the session to that endpoint’s own model.</span>
 </div>
 added: custom "acct" with a secret of 11 characters at {"baseUrl":"https://gw.example.invalid/v1","model":"house-model"}
 form closed

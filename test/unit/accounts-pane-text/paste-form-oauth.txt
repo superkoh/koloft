@@ -7,7 +7,7 @@
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 
 === filled ===
@@ -19,7 +19,7 @@
 <button class="mini">Cancel</button>
 <button class="mini">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 
 === busy ===
@@ -31,7 +31,7 @@
 <button class="mini" disabled="">Cancel</button>
 <button class="mini" disabled="">Verifying…</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 added: oauth "acct" with a secret of 11 characters
 
@@ -45,7 +45,7 @@ added: oauth "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 
 === refused: duplicate ===
@@ -58,7 +58,7 @@ added: oauth "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 added: oauth "acct" with a secret of 11 characters
 
@@ -72,7 +72,7 @@ added: oauth "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 added: oauth "acct" with a secret of 11 characters
 
@@ -86,7 +86,7 @@ added: oauth "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 added: oauth "acct" with a secret of 11 characters
 
@@ -99,7 +99,7 @@ added: oauth "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 added: oauth "acct" with a secret of 11 characters
 form closed
@@ -113,7 +113,7 @@ form closed
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Verify and save</button>
 </div>
-<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.</span>
+<span class="field-hint">What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac, and it is never echoed. A failed check still saves the account, marked UNVERIFIED.</span>
 </div>
 added: oauth "acct" with a secret of 11 characters
 form closed
