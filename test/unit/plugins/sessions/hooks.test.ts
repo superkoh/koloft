@@ -37,6 +37,7 @@ import {
 } from '../../../../src/main/hookFiles'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 import { ownerSays } from '../../../../src/shared/agentGuide'
 import {
   OWNER_WORDS_QUOTED_CHARS,
@@ -72,7 +73,10 @@ beforeAll(() => {
     mode: 0o755
   })
 })
-afterAll(() => fs.rmSync(base, { recursive: true, force: true }))
+afterAll(() => {
+  fs.rmSync(base, { recursive: true, force: true })
+  fs.rmSync(stubBin, { recursive: true, force: true })
+})
 beforeEach(() => {
   for (const f of fs.readdirSync(regDir)) fs.rmSync(path.join(regDir, f), { force: true })
 })
@@ -784,7 +788,7 @@ esac
 
     // ADR-0031 CC§19 CODEX§27
     it('when the last note to the user is not in the owner’s named language, the reminder quotes that note back and says so; a note in that language, or too short to tell, gets the plain reminder', () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-transcript-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-transcript-')
       const transcript = (...records: unknown[]): string => {
         const file = path.join(dir, `t${fs.readdirSync(dir).length}.jsonl`)
         fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n')
@@ -1171,7 +1175,7 @@ esac
 
     // CODEX§27
     it('a Codex tab gets the same reminder from its own hook script: the owner’s prompt is quoted at the prompt and after every tool, a message from another session keeps it, and a Codex child starts from the owner’s words its parent handed over, not from its English task', () => {
-      const said = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-codex-said-')), 'said')
+      const said = path.join(tempFolderGoneAfterTheTest('koloft-codex-said-'), 'said')
       const codex = (event: string, payload: unknown): string => {
         const res = spawnSync('bash', [codexReplyLanguage, event], {
           input: JSON.stringify(payload),
@@ -1206,7 +1210,7 @@ esac
       )
       expect(reminder(codexPrompt('先看看侧栏'), 'UserPromptSubmit')).toMatch(writesIn('Chinese'))
 
-      const seeded = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-codex-said-')), 'said')
+      const seeded = path.join(tempFolderGoneAfterTheTest('koloft-codex-said-'), 'said')
       seedHandedOverOwnerWords(seeded, 'have a look at the sidebar')
       const child = (event: string, payload: unknown): string =>
         spawnSync('bash', [codexReplyLanguage, event], {
@@ -1248,7 +1252,7 @@ esac
       expect(reminder(tool('tabNotice'), 'PostToolUse')).toMatch(/^\(From Koloft:\) origin/)
       expect(fs.existsSync(left)).toBe(false)
 
-      const notice = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-codex-')), 'n')
+      const notice = path.join(tempFolderGoneAfterTheTest('koloft-codex-'), 'n')
       const codexTool = (input: unknown): string =>
         spawnSync('bash', [codexReplyLanguage, 'tool'], {
           input: JSON.stringify(input),
@@ -1442,7 +1446,7 @@ esac
     const mtime = (p: string): number => fs.statSync(p).mtimeMs
 
     beforeEach(() => {
-      home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-posttool-home-'))
+      home = tempFolderGoneAfterTheTest('koloft-posttool-home-')
       cacheDir = path.join(home, '.cache', 'ccstatusline', 'git-review')
       fs.mkdirSync(cacheDir, { recursive: true })
       fs.writeFileSync(entry('git-review-aaaa.json'), '{"version":1,"data":null}')

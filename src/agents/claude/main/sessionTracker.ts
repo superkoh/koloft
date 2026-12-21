@@ -402,12 +402,16 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
-function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
-  if (pieces.length || obj.type !== 'user' || obj.isSidechain === true) return false
-  if (obj.isMeta || compactionSummary(obj)) return false
+function aMainThreadUserRecordThatIsNoToolResult(obj: TranscriptRecord): boolean {
+  if (obj.type !== 'user' || obj.isSidechain === true) return false
   const content = obj.message?.content
-  if (Array.isArray(content) && content.some((b) => b?.type === 'tool_result')) return false
-  const raw = messageText(content)
+  return !(Array.isArray(content) && content.some((b) => b?.type === 'tool_result'))
+}
+
+function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
+  if (pieces.length || !aMainThreadUserRecordThatIsNoToolResult(obj)) return false
+  if (obj.isMeta || compactionSummary(obj)) return false
+  const raw = messageText(obj.message?.content)
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
@@ -583,6 +587,9 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
+  openAtTheCatchUpAndEndedAsHistory?: TalkTurn
+  linesMayGoOnWithTheTurnOpenAtTheCatchUp: boolean
+  aStopIsComingForTheTurnOpenAtTheCatchUp: boolean
   turnsAfterTheTurnReadAsHistoryTheNextStopEnds?: number
   inode?: number
   swept?: boolean
@@ -709,6 +716,8 @@ export class SessionTracker extends EventEmitter<{
       promptedSinceBind: false,
       fresh: false,
       historyTurnAwaitsItsStop: false,
+      linesMayGoOnWithTheTurnOpenAtTheCatchUp: false,
+      aStopIsComingForTheTurnOpenAtTheCatchUp: false,
       remote
     }
     this.tracked.set(tabId, t)
@@ -903,8 +912,10 @@ export class SessionTracker extends EventEmitter<{
     const itsSessionIsStillBound = t.info.sessionId === sessionItCameFor
     if (turnsAfterIt !== undefined) {
       if (turnsAfterIt === 0) t.historyTurnAwaitsItsStop = false
-      const readAsHistory = itsSessionIsStillBound && this.turnReadAsHistory(t, turnsAfterIt)
+      const readAsHistory = itsSessionIsStillBound && t.turns.withTurnsAfterIt(turnsAfterIt)
       if (!readAsHistory) return
+      if (readAsHistory === t.openAtTheCatchUpAndEndedAsHistory)
+        this.forgetTheTurnOpenAtTheCatchUp(t)
       this.markStopFailed(readAsHistory, failed)
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
@@ -948,9 +959,36 @@ export class SessionTracker extends EventEmitter<{
     if (t) t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = turnsAfterIt
   }
 
-  private turnReadAsHistory(t: Tracked, turnsAfterIt: number): TalkTurn | undefined {
-    const fromIt = t.turns.last(turnsAfterIt + 1)
-    return fromIt.length === turnsAfterIt + 1 ? fromIt[0] : undefined
+  theTurnOpenAtTheCatchUpGoesOn(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    t.aStopIsComingForTheTurnOpenAtTheCatchUp = true
+    if (t.caughtUp) this.reopenTheTurnAStopIsComingFor(t)
+  }
+
+  private reopenTheTurnAStopIsComingFor(t: Tracked): void {
+    const turn = t.openAtTheCatchUpAndEndedAsHistory
+    if (turn && (t.turns.reopen(turn) || t.turns.open() === turn))
+      t.historyTurnAwaitsItsStop = false
+  }
+
+  private forgetTheTurnOpenAtTheCatchUp(t: Tracked): void {
+    t.openAtTheCatchUpAndEndedAsHistory = undefined
+    t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
+  }
+
+  private linesAfterTheCatchUpGoOnWithItsOpenTurn(t: Tracked, piece: TurnPiece): void {
+    const turn = t.openAtTheCatchUpAndEndedAsHistory
+    if (!turn || !t.linesMayGoOnWithTheTurnOpenAtTheCatchUp) return
+    if (piece === 'tool' || piece.midTurn || piece.line.who === 'assistant') t.turns.reopen(turn)
+    else this.forgetTheTurnOpenAtTheCatchUp(t)
+  }
+
+  private theTurnOpenAtTheCatchUpEndedOnDisk(t: Tracked): void {
+    t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
+    const turn = t.openAtTheCatchUpAndEndedAsHistory
+    if (turn && !t.aStopIsComingForTheTurnOpenAtTheCatchUp && t.turns.open() === turn)
+      t.turns.end(turn)
   }
 
   private emitTurnEnded(t: Tracked, turn: TalkTurn, endedAfterTheNextBegan: boolean): void {
@@ -1543,8 +1581,11 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = undefined
     t.stopsBeforeTheirLines = []
     t.historyTurnEnded = undefined
+    t.openAtTheCatchUpAndEndedAsHistory = undefined
+    t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
     if (!keepBindMs) {
+      t.aStopIsComingForTheTurnOpenAtTheCatchUp = false
       t.bindMs = Date.now()
       t.promptedSinceBind = false
       t.fresh = false
@@ -1809,8 +1850,13 @@ export class SessionTracker extends EventEmitter<{
       if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
+        if (t.remote && history !== t.historyTurnEnded) {
+          t.openAtTheCatchUpAndEndedAsHistory = history
+          t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = true
+        }
       }
       t.caughtUp = true
+      if (t.aStopIsComingForTheTurnOpenAtTheCatchUp) this.reopenTheTurnAStopIsComingFor(t)
     }
     const open = t.turns.open()
     const stop = open && this.takeStopBeforeItsLines(t, open)
@@ -2006,7 +2052,10 @@ export class SessionTracker extends EventEmitter<{
       }
     }
     const pieces = claudeTurnPieces(obj)
+    if (aMainThreadUserRecordThatIsNoToolResult(obj)) this.forgetTheTurnOpenAtTheCatchUp(t)
+    else if (theTurnEndsHere(obj)) this.theTurnOpenAtTheCatchUpEndedOnDisk(t)
     for (const piece of pieces) {
+      this.linesAfterTheCatchUpGoOnWithItsOpenTurn(t, piece)
       if (piece === 'tool') {
         t.replyDone = false
         t.turns.toolUsed()
