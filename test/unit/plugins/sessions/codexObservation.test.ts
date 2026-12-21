@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   CodexObservation,
   userThread,
   type CodexEvent
 } from '../../../../src/agents/codex/main/codexObservation'
+import { TurnsLeftRunning } from '../../../../src/agents/codex/main/turnsLeftRunning'
 import { SessionRuntime, turnOf, type StatusEdge } from '../../../../src/core/agent/sessionRuntime'
 import { AttentionTracker } from '../../../../src/plugins/sessions/main/attention'
 import { PLAN_READY, type AttentionKind, type BackgroundItem } from '../../../../src/shared/types'
@@ -14,7 +18,7 @@ const thread = (id = A) => ({ id, cwd: '/repo', status: { type: 'idle' }, source
 
 const TAB = 'tab'
 
-function fixture() {
+function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]) {
   const runtime = new SessionRuntime()
   const events: CodexEvent[] = []
   const edges: StatusEdge[] = []
@@ -27,14 +31,18 @@ function fixture() {
     attention.asking(edge.tabId, edge.next === 'approval')
     attention.onStatusChange(edge.tabId, edge.prev, edge.next)
   })
-  const observer = new CodexObservation((event) => {
-    events.push(event)
-    if (event.type === 'bound') return runtime.forget(TAB)
-    if (event.type === 'turn-failed') return
-    const turn = turnOf(event)
-    if (turn) runtime.recordTurn(TAB, turn)
-    else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
-  })
+  const observer = new CodexObservation(
+    (event) => {
+      events.push(event)
+      if (event.type === 'bound') return runtime.forget(TAB)
+      if (event.type === 'turn-failed') return
+      const turn = turnOf(event)
+      if (turn) runtime.recordTurn(TAB, turn)
+      else if (event.type === 'background-changed') runtime.setBackground(TAB, event.items)
+    },
+    undefined,
+    leftRunning
+  )
   const bound = () =>
     events.flatMap((e) => (e.type === 'bound' ? [{ thread: e.thread, change: e.change }] : []))
   const background = (): BackgroundItem[] | undefined =>
@@ -1473,5 +1481,336 @@ describe('CodexObservation — what each turn said', () => {
         error: undefined
       }
     ])
+  })
+})
+
+// CODEX§16
+describe('CodexObservation: a turn on a machine that ended while Koloft was closed', () => {
+  const folders: string[] = []
+  afterEach(() => {
+    for (const dir of folders.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const sessionStore = (): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-turns-left-'))
+    folders.push(dir)
+    return path.join(dir, 'sessions.json')
+  }
+  const machineFor = (store: string) => {
+    let there: () => Promise<unknown> = async () => []
+    const m = {
+      reads: [] as string[],
+      start: () =>
+        fixture({
+          turns: TurnsLeftRunning.besideTheStore(store),
+          readTurns: (threadId: string) => {
+            m.reads.push(threadId)
+            return there()
+          }
+        }),
+      holds: (turns: object[]) => {
+        there = async () => turns
+      },
+      answers: (read: () => Promise<unknown>) => {
+        there = read
+      }
+    }
+    return m
+  }
+  const settled = () => new Promise((resolve) => setImmediate(resolve))
+
+  const said = (id: string, text: string) => ({
+    type: 'userMessage',
+    id,
+    clientId: null,
+    content: [{ type: 'text', text, text_elements: [] }]
+  })
+  const spoke = (id: string, text: string, phase = 'final_answer') => ({
+    type: 'agentMessage',
+    id,
+    text,
+    phase
+  })
+  const earlier = {
+    id: 'earlier',
+    status: 'completed',
+    completedAt: 1791012000,
+    items: [said('u0', 'say hi'), spoke('a0', 'hi')]
+  }
+  const leftRunning = (status: string, extra: object = {}) =>
+    status === 'interrupted'
+      ? { id: 'left', status, completedAt: null, items: [said('u1', 'check the logs')], ...extra }
+      : {
+          id: 'left',
+          status,
+          completedAt: 1791012578,
+          items: [
+            said('u1', 'check the logs'),
+            spoke('a1', 'Looking.', 'commentary'),
+            { type: 'commandExecution', id: 'c1', status: 'completed', command: 'tail log' },
+            spoke('a2', 'All clear.')
+          ],
+          ...extra
+        }
+  const later = {
+    id: 'later',
+    status: 'completed',
+    completedAt: 1791012600,
+    items: [said('u2', 'and the queue?'), spoke('a3', 'Empty.')]
+  }
+
+  type Machine = ReturnType<typeof machineFor>
+  const workWhenKoloftQuits = (m: Machine) => {
+    const f = m.start()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'earlier' } })
+    f.server('turn/completed', { turn: { id: 'earlier', status: 'completed' } })
+    f.server('turn/started', { turn: { id: 'left' } })
+    return f
+  }
+  const quitWhile = (m: Machine, leftTurnEnds?: string) => {
+    const f = workWhenKoloftQuits(m)
+    if (leftTurnEnds) f.server('turn/completed', { turn: { id: 'left', status: leftTurnEnds } })
+  }
+  const resumeA = (m: Machine) => {
+    const f = m.start()
+    f.observer.receive('client', {
+      id: 1,
+      method: 'thread/resume',
+      params: { threadId: A, excludeTurns: true }
+    })
+    f.observer.receive('server', { id: 1, result: { thread: { ...thread(), turns: [] } } })
+    return f
+  }
+  const reopen = async (m: Machine) => {
+    const f = resumeA(m)
+    await settled()
+    return f
+  }
+  const told = (f: ReturnType<typeof fixture>) =>
+    f.events.flatMap((e) =>
+      e.type === 'turn-ended'
+        ? [
+            {
+              said: e.turn.said.map((line) => [line.who, line.text]),
+              reply: e.turn.reply,
+              lastReply: e.lastReply,
+              cutShort: e.turn.cutShort,
+              error: e.turn.error
+            }
+          ]
+        : []
+    )
+  const wentWorkingThenEnded = (f: ReturnType<typeof fixture>) =>
+    f.edges.map((edge) => edge.next).slice(-2)
+
+  it('the turn working when Koloft quit, which ran to its end with no screen, is told when the reopened tab resumes its thread, whose resume reply carries no turns: working, then ended, with the owner’s prompt, the reply and the last words after its last tool', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('completed')])
+    const f = await reopen(m)
+    expect(m.reads).toEqual([A])
+    expect(wentWorkingThenEnded(f)).toEqual(['working', 'waiting'])
+    expect(f.status()).toBe('waiting')
+    expect(f.turnDone()).toBe(1)
+    expect(f.events.filter((e) => e.type === 'stop').at(-1)).toEqual({ type: 'stop' })
+    expect(told(f)).toEqual([
+      {
+        said: [['owner', 'check the logs']],
+        reply: 'Looking.\n\nAll clear.',
+        lastReply: 'All clear.',
+        cutShort: undefined,
+        error: undefined
+      }
+    ])
+  })
+
+  it('a turn working when Koloft quit that failed with no screen is told as ended with that failure', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('failed', { error: { message: 'stream disconnected' } })])
+    const f = await reopen(m)
+    expect(wentWorkingThenEnded(f)).toEqual(['working', 'waiting'])
+    expect(f.turnDone()).toBe(1)
+    expect(f.events.filter((e) => e.type === 'stop').at(-1)).toEqual({
+      type: 'stop',
+      failed: 'stream disconnected'
+    })
+    expect(told(f)).toEqual([
+      {
+        said: [['owner', 'check the logs']],
+        reply: 'Looking.\n\nAll clear.',
+        lastReply: 'All clear.',
+        cutShort: 'failed',
+        error: 'stream disconnected'
+      }
+    ])
+  })
+
+  it('a turn working when Koloft quit that failed with no screen before it said anything is still told, as a failed turn with no words', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([
+      earlier,
+      {
+        id: 'left',
+        status: 'failed',
+        completedAt: 1791012578,
+        error: { message: 'quota hit' },
+        items: []
+      }
+    ])
+    const f = await reopen(m)
+    expect(f.turnDone()).toBe(1)
+    expect(f.events.filter((e) => e.type === 'stop').at(-1)).toEqual({
+      type: 'stop',
+      failed: 'quota hit'
+    })
+    expect(told(f)).toEqual([
+      { said: [], reply: '', lastReply: undefined, cutShort: 'failed', error: 'quota hit' }
+    ])
+  })
+
+  it('is told once only: resuming that thread again after another restart tells nothing', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('completed')])
+    expect(told(await reopen(m))).toHaveLength(1)
+    const again = await reopen(m)
+    expect(told(again)).toEqual([])
+    expect(again.turnDone()).toBe(0)
+    expect(again.events.some((e) => e.type === 'prompt')).toBe(false)
+  })
+
+  it('a turn working when Koloft quit that came back interrupted, cut off by the next start ending the server left behind, is not told', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('interrupted')])
+    const f = await reopen(m)
+    expect(m.reads).toEqual([A])
+    expect(told(f)).toEqual([])
+    expect(f.turnDone()).toBe(0)
+    expect(f.events.some((e) => e.type === 'prompt')).toBe(false)
+    expect(f.status()).toBe('waiting')
+  })
+
+  it('only the turn open at the quit is told, never an earlier turn of the thread nor one the thread ran after it', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('completed'), later])
+    const f = await reopen(m)
+    expect(f.turnDone()).toBe(1)
+    expect(told(f).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+  })
+
+  it('a turn that ended while Koloft watched it tells nothing more when Koloft quits and the tab is reopened', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m, 'completed')
+    m.holds([earlier, leftRunning('completed')])
+    const f = await reopen(m)
+    expect(told(f)).toEqual([])
+    expect(f.turnDone()).toBe(0)
+    expect(f.events.some((e) => e.type === 'prompt')).toBe(false)
+  })
+
+  it('a turn the machine still runs at the reopen, or one whose turns could not be read, is not told yet, and is told once a later resume finds it ended', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('inProgress')])
+    const running = await reopen(m)
+    expect(told(running)).toEqual([])
+    expect(running.turnDone()).toBe(0)
+    m.answers(async () => {
+      throw new Error('ssh: connect to host box: timed out')
+    })
+    const unreadable = await reopen(m)
+    expect(told(unreadable)).toEqual([])
+    m.holds([earlier, leftRunning('completed')])
+    const ended = await reopen(m)
+    expect(m.reads).toEqual([A, A, A])
+    expect(ended.turnDone()).toBe(1)
+    expect(told(ended).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+  })
+
+  const readHeldBack = (m: Machine): (() => void) => {
+    let answer!: () => void
+    m.answers(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve([earlier, leftRunning('completed')])
+        })
+    )
+    return () => answer()
+  }
+
+  it('is not told when a newer turn starts on the tab while its turns are read, even one that already ended by then', async () => {
+    for (const meanwhile of [
+      (f: ReturnType<typeof fixture>) => f.server('turn/started', { turn: { id: 'next' } }),
+      (f: ReturnType<typeof fixture>) => {
+        f.server('turn/started', { turn: { id: 'next' } })
+        f.server('turn/completed', { turn: { id: 'next', status: 'completed' } })
+      }
+    ]) {
+      const m = machineFor(sessionStore())
+      quitWhile(m)
+      const answer = readHeldBack(m)
+      const f = resumeA(m)
+      meanwhile(f)
+      const turnsDoneBefore = f.turnDone()
+      answer()
+      await settled()
+      expect(m.reads).toEqual([A])
+      expect(told(f).map((turn) => turn.said)).not.toContainEqual([['owner', 'check the logs']])
+      expect(f.turnDone()).toBe(turnsDoneBefore)
+    }
+  })
+
+  it('is not told while the tab has moved to another thread by the time its turns are read, and is told on that thread’s next resume', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    const answer = readHeldBack(m)
+    const f = resumeA(m)
+    f.bind(B, 2)
+    answer()
+    await settled()
+    expect(told(f)).toEqual([])
+    expect(f.turnDone()).toBe(0)
+    m.holds([earlier, leftRunning('completed')])
+    const back = await reopen(m)
+    expect(back.turnDone()).toBe(1)
+    expect(told(back).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
+  })
+
+  it('a turn the machine still ran at the reopen, which then ends while the owner watches the tab, is not told again after another restart', async () => {
+    const m = machineFor(sessionStore())
+    quitWhile(m)
+    m.holds([earlier, leftRunning('inProgress')])
+    const watching = await reopen(m)
+    expect(told(watching)).toEqual([])
+    watching.server('turn/completed', { turn: { id: 'left', status: 'completed' } })
+    m.holds([earlier, leftRunning('completed')])
+    const later = await reopen(m)
+    expect(told(later)).toEqual([])
+    expect(later.turnDone()).toBe(0)
+  })
+
+  it('a turn the tab moved away from while it worked, to another thread, is not told when Koloft quits and the tab is reopened on its thread', async () => {
+    const m = machineFor(sessionStore())
+    const f = workWhenKoloftQuits(m)
+    f.bind(B, 2)
+    m.holds([earlier, leftRunning('completed')])
+    const back = await reopen(m)
+    expect(told(back)).toEqual([])
+    expect(back.turnDone()).toBe(0)
+  })
+
+  it('with two turns live, the one still working after the other ended is the one told after the quit', async () => {
+    const m = machineFor(sessionStore())
+    const f = workWhenKoloftQuits(m)
+    f.server('turn/started', { turn: { id: 'later' } })
+    f.server('turn/completed', { turn: { id: 'later', status: 'completed' } })
+    m.holds([earlier, leftRunning('completed'), later])
+    const back = await reopen(m)
+    expect(back.turnDone()).toBe(1)
+    expect(told(back).map((turn) => turn.said)).toEqual([[['owner', 'check the logs']]])
   })
 })
