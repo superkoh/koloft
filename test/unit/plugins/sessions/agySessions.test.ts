@@ -393,6 +393,35 @@ describe('AgySessions launch', () => {
     expect(after).toContain(trusted)
   })
 
+  it('a launch in a new worktree on a remote machine whose terminal fails to start says why it failed, even when taking the worktree back fails because the machine is out of reach', async () => {
+    const tree = `${REMOTE_WS}/.claude/worktrees/foo`
+    const made = {
+      id: crypto.randomUUID(),
+      originalCwd: REMOTE_WS,
+      worktreePath: tree,
+      worktreeName: 'foo',
+      worktreeBranch: 'worktree-foo',
+      originalHeadCommit: '0'.repeat(40),
+      state: 'ready' as const,
+      managed: true
+    }
+    vi.spyOn(sessions.worktrees, 'create').mockResolvedValueOnce(made)
+    const leftWorktree = vi.fn(async () => {})
+    sessions['deps'].leftWorktree = leftWorktree
+    sessions['deps'].remoteDirExists = async (dir) => {
+      if (dir === tree) throw new Error('devbox is out of reach')
+      return true
+    }
+    vi.mocked(sessions['deps'].pty.create).mockImplementationOnce(() => {
+      throw new Error('posix_spawnp failed.')
+    })
+
+    await expect(sessions.launch({ kind: 'agy', cwd: REMOTE_WS, worktree: 'foo' })).rejects.toThrow(
+      'posix_spawnp failed.'
+    )
+    expect(leftWorktree).toHaveBeenCalledWith(made)
+  })
+
   it("hands agy Koloft's instructions when a conversation starts only when agent tools are on", async () => {
     fake.agentTools = true
     const on = await launch()
