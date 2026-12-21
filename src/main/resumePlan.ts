@@ -12,6 +12,8 @@ import type {
 
 export const THE_SESSION_FOLDER_IS_MISSING = 'The session folder is missing.'
 
+export class MachineOutOfReach extends Error {}
+
 export class ResumeRefused extends Error {
   constructor(
     readonly code: ResumeFailure,
@@ -102,7 +104,18 @@ async function planUnboundRebuild(cwd: string, probes: ResumeProbes): Promise<Re
   return { action: 'rebuild', worktreeName, worktreePath: cwd, branch, baseRef, resumeCwd: cwd }
 }
 
-export async function planResume(
+export function planResume(
+  row: BackendSessionRow | undefined,
+  probes: ResumeProbes,
+  bucketDir?: string
+): Promise<ResumePlan> {
+  return planWithProbes(row, probes, bucketDir).catch((error): ResumePlan => {
+    if (!(error instanceof MachineOutOfReach)) throw error
+    return { action: 'unavailable', reason: 'unreachable' }
+  })
+}
+
+async function planWithProbes(
   row: BackendSessionRow | undefined,
   probes: ResumeProbes,
   bucketDir?: string

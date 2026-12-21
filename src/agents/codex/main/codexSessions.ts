@@ -105,6 +105,7 @@ import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/lefto
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
 import { codexSessionKey } from './codexSessionKey'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
+import { TurnsLeftRunning } from './turnsLeftRunning'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../shared/codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
@@ -1119,7 +1120,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? shellWritesFrom(shellWrote, async () => {
             if (machine) await this.machineDeps().nextPull(machine)
           })
-        : undefined
+        : undefined,
+      machine ? this.turnsLeftRunningOn(machine) : undefined
     )
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]
@@ -1285,6 +1287,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       if (machine)
         fs.rmSync(this.machine(machine).tabFiles(tabId).dir, { recursive: true, force: true })
       throw error
+    }
+  }
+
+  // CODEX§16 CODEX§19
+  private turnsLeftRunningOn(machine: string): {
+    turns: TurnsLeftRunning
+    readTurns: (threadId: string) => Promise<unknown>
+  } {
+    return {
+      turns: TurnsLeftRunning.besideTheStore(this.store.filePath),
+      readTurns: (threadId) =>
+        this.withMachineRpc(machine, (rpc) =>
+          rpc.request('thread/read', { threadId, includeTurns: true })
+        ).then((reply) => record(record(reply).thread).turns)
     }
   }
 
