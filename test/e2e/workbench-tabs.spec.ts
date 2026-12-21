@@ -11,6 +11,7 @@ import {
   trustInAgy
 } from './helpers/env'
 import { startCodex } from './helpers/codex'
+import { closeSettings, openSettings } from './helpers/extensions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   type AgentName,
@@ -72,6 +73,7 @@ async function agentOpen(page: Page, target: string): Promise<void> {
 
 const leaveTimeToCollapseBeforeOpenLands = 'sleep 3; '
 const WAITING_TO_IDLE_MS = 1000
+const MENU_COMMAND_SETTLE_MS = 1500
 const IDLE_TO_SLEEP_MS = 3000
 
 const serverWithPidFile = (env: E2EEnv, port: number, pidFile: string): string =>
@@ -682,6 +684,94 @@ test.describe('Workbench commands and the panel’s first mount', () => {
       await expect(page.locator(WORKBENCH.newMenu)).toBeVisible()
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  test('with a dialog open, View ▸ New Tab and Close Browser Tab do nothing to the Workbench, and work again once it closes', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await newWebTab(page)
+    await expect(workbenchPanel(page)).toHaveAttribute('data-kind', 'web', { timeout: 20_000 })
+    await expect(wbTabs(page)).toHaveCount(2)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+    await expect(wbTabs(page)).toHaveCount(2)
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-new-tab')
+    await expect(wbTabs(page)).toHaveCount(3)
+
+    await openSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+    await expect(wbTabs(page)).toHaveCount(3)
+    await closeSettings(page)
+    await clickAppMenuItem(app, page, 'browser-close-tab')
+    await expect(wbTabs(page)).toHaveCount(2)
+  })
+
+  test('with a dialog open, View ▸ New Tab leaves a shut Workbench shut', async ({ env }) => {
+    test.setTimeout(120_000)
+    seedWorkbenchDefault(env, false)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await startSessionIn(page, 'ws-a')
+      await expect.poll(() => layoutState(page), { timeout: 20_000 }).toBe('T1')
+
+      await openSettings(page)
+      await clickAppMenuItem(app, page, 'browser-new-tab')
+      await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+      expect(await layoutState(page)).toBe('T1')
+      await closeSettings(page)
+      await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+      expect(await layoutState(page)).toBe('T1')
+      await expect(page.locator(WORKBENCH.newMenu)).toHaveCount(0)
+
+      await clickAppMenuItem(app, page, 'browser-new-tab')
+      await expect(workbenchPanel(page)).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator(WORKBENCH.newMenu)).toBeVisible()
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('⌘T opens no tab while a web page’s own dialog holds the caret in the panel', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(120_000)
+    const srv = await startEchoServer()
+    try {
+      const url = srv.page('/asks', '<!doctype html><html><head><title>Asks</title></head></html>')
+      await startSessionIn(page, 'ws-a')
+      await agentOpen(page, url)
+      await expect(workbenchPanel(page)).toHaveAttribute('data-kind', 'web', { timeout: 30_000 })
+      await expect(wbTabs(page)).toHaveCount(2)
+      const guest = await guestByUrl(app, '/asks')
+
+      void guest.evaluate(() => prompt('your name?')).catch(() => {})
+      const modal = page.locator(BROWSER.modal)
+      await modal.locator('.bmodal-field').click()
+      await expect(modal.locator('.bmodal-field')).toBeFocused()
+      await newTab(page)
+      await page.waitForTimeout(MENU_COMMAND_SETTLE_MS)
+      await expect(wbTabs(page)).toHaveCount(2)
+
+      await modal.locator('.btn-primary').first().click()
+      await expect(modal).toHaveCount(0, { timeout: 20_000 })
+      await wbActiveTab(page).click()
+      await expect.poll(() => focusOwner(page), { timeout: 15_000 }).toBe('panel')
+      await newTab(page)
+      await expect(wbTabs(page)).toHaveCount(3)
+    } finally {
+      await srv.close()
     }
   })
 })

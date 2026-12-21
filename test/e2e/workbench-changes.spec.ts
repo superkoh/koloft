@@ -652,6 +652,31 @@ test.describe('Workbench files tab: the Changes half — one diff stream beside 
     expect(await scrollTop(page)).toBe(anchoredTop)
   })
 
+  test('WB-C09b: after a row click in one session’s Changes, the first row click in another session’s Changes scrolls the stream to that file', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    setupChangeFixture(env.workspaces.a).modifyTracked(5)
+    setupChangeFixture(env.workspaces.b).modifyTracked(7)
+
+    await openChanges(page, 'ws-a')
+    await waitStream(page, 5)
+    await rowOf(page, 'src/change-4.ts').click()
+    await expect.poll(() => scrollTop(page), { timeout: 20_000 }).toBeGreaterThan(0)
+
+    await openChanges(page, 'ws-b')
+    await waitStream(page, 7)
+    const target = 'src/change-2.ts'
+    const offTarget = async (): Promise<number> =>
+      Math.abs((await scrollTop(page)) - (await blockTop(page, target)))
+    expect(await offTarget()).toBeGreaterThan(2)
+
+    await rowOf(page, target).click()
+    await expect(rowOf(page, target)).toHaveClass(/\bactive\b/)
+    await expect.poll(offTarget, { timeout: 20_000 }).toBeLessThanOrEqual(2)
+  })
+
   test('WB-C10: the badge counts every change, not the filtered ones, and survives ↻', async ({
     page,
     env

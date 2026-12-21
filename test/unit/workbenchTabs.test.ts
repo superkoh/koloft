@@ -522,6 +522,89 @@ describe('the ← Back to source backlink (FR-56)', () => {
     })
     expect(closeTab(r.set, FILES_TAB_ID).tabs[1].sourceTabId).toBe(FILES_TAB_ID)
   })
+
+  it('a page already open with no source — typed in, opened by the agent, or restored — takes the Files tab it is opened again from as its source', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const typed = openTab(emptyTabSet(), page)
+    const fromFiles = openTab(typed.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    expect(fromFiles.created).toBe(false)
+    expect(fromFiles.tabId).toBe(typed.tabId)
+    expect(fromFiles.set.activeId).toBe(typed.tabId)
+    expect(fromFiles.set.tabs[1]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+  })
+
+  it('a page opened again from the Files tab keeps the file tab it was first opened from', () => {
+    const source = openTab(emptyTabSet(), { kind: 'file', path: '/ws/page.md', source: 'user' })
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const first = openTab(source.set, { ...page, sourceTabId: source.tabId })
+    const again = openTab(first.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md',
+      openedFromChanges: true
+    })
+    expect(again.created).toBe(false)
+    expect(again.set.tabs.find((t) => t.id === first.tabId)).toMatchObject({
+      sourceTabId: source.tabId,
+      sourcePath: undefined,
+      openedFromChanges: undefined
+    })
+  })
+
+  it('a page opened from Changes remembers it came from Changes, and one opened from Browse does not', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const fromChanges = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+    expect(fromChanges.set.tabs[1].openedFromChanges).toBe(true)
+    const fromBrowse = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      openedFromChanges: false
+    })
+    expect(fromBrowse.set.tabs[1].openedFromChanges).toBeUndefined()
+  })
+
+  it('a page opened again from the other Files view takes that view as where it came from, with its file', () => {
+    const page = { kind: 'web', url: 'file:///ws/page.html', source: 'user' } as const
+    const fromChanges = openTab(emptyTabSet(), {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+    const fromLink = openTab(fromChanges.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md'
+    })
+    expect(fromLink.created).toBe(false)
+    expect(fromLink.set.tabs[1]).toMatchObject({
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/a.md',
+      openedFromChanges: undefined
+    })
+    const backFromChanges = openTab(fromLink.set, {
+      ...page,
+      sourceTabId: FILES_TAB_ID,
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+    expect(backFromChanges.set.tabs[1]).toMatchObject({
+      sourcePath: '/ws/page.html',
+      openedFromChanges: true
+    })
+  })
 })
 
 describe('retargetTab (FR-34)', () => {
