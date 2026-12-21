@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const HL_ALL = 'find-all'
 const HL_ACTIVE = 'find-active'
 const DIFF_GUTTER_NOT_FILE_CONTENT = '.idiff-num, .idiff-sign'
+const DIFF_LINES_DRAWN_OR_NOT = '.idiff-code, .cv-undrawn-code'
 
 export interface FindCount {
   current: number
@@ -49,7 +50,11 @@ export function computeMatchRanges(root: HTMLElement, query: string): Range[] {
 
   const spans: NodeSpan[] = []
   let full = ''
+  let lastLine: Element | null = null
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    const line = n.parentElement?.closest(DIFF_LINES_DRAWN_OR_NOT) ?? null
+    if (line !== lastLine && (line || lastLine) && full) full += '\n'
+    lastLine = line
     spans.push({ node: n, start: full.length, end: full.length + n.data.length })
     full += n.data
   }

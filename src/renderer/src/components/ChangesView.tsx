@@ -352,6 +352,9 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         !!document.getSelection()?.containsNode(el, true)
       )
     }
+    const onScreenNow = new Set(hit)
+    for (const p of Object.keys(seenRef.current)) if (stays(p)) onScreenNow.add(p)
+    for (const p of onScreenNow) lookedAt.current.set(p, ++looks.current)
     setSeen((prev) => {
       const next = { ...prev }
       let changed = false
@@ -376,14 +379,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     const stream = streamEl.current
     if (!stream) return null
     obs.current = new IntersectionObserver(
-      (records) => {
-        const crossed = records.map((r) => r.target as HTMLElement)
-        for (const el of crossed) {
-          const p = el.dataset.abs
-          if (p) lookedAt.current.set(p, ++looks.current)
-        }
-        markVisible(crossed)
-      },
+      (records) => markVisible(records.map((r) => r.target as HTMLElement)),
       { root: stream, rootMargin: `${HIGHLIGHT_LEAD_IN}px 0px` }
     )
     return obs.current
@@ -425,12 +421,21 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     if (!stream) return
     const drawBeforeThisFramePaints = (): void => {
       const view = stream.getBoundingClientRect()
-      const due = [...watched.current.values()].filter(
-        (el) =>
-          el.dataset.ready === '1' &&
-          !seenRef.current[el.dataset.abs ?? ''] &&
-          nearViewport(el.getBoundingClientRect(), view)
-      )
+      const kids = stream.children
+      let lo = 0
+      let hi = kids.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (kids[mid].getBoundingClientRect().bottom < view.top - HIGHLIGHT_LEAD_IN) lo = mid + 1
+        else hi = mid
+      }
+      const due: HTMLElement[] = []
+      for (let i = lo; i < kids.length; i++) {
+        const el = kids[i] as HTMLElement
+        if (!nearViewport(el.getBoundingClientRect(), view)) break
+        const p = el.dataset.abs
+        if (p && el.dataset.ready === '1' && !seenRef.current[p]) due.push(el)
+      }
       if (due.length) flushSync(() => markVisible(due))
     }
     stream.addEventListener('scroll', drawBeforeThisFramePaints, { passive: true })
@@ -992,7 +997,7 @@ function UndrawnRows({
     () =>
       rows
         .slice(0, shown)
-        .map((r) => r.text)
+        .map((r) => r.text || ' ')
         .join('\n'),
     [rows, shown]
   )
