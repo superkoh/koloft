@@ -158,7 +158,6 @@ import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
 import {
   categoryShown,
-  shownTabCloses,
   tabLabel,
   type WorkbenchTab,
   type WorkbenchTabSet
@@ -598,7 +597,7 @@ export default function App(): JSX.Element {
       }
       if (e.key !== 't' && e.key !== 'T') return
       if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      if (!focusedWorkbench() || aDialogIsOpen()) return
+      if (!focusedWorkbench()) return
       e.preventDefault()
       dispatchPanel('browser-new-tab')
     }
@@ -624,7 +623,6 @@ export default function App(): JSX.Element {
         else toggleFull()
       } else if (target.to === 'browser') {
         if (target.cmd === 'browser-new-tab' || target.cmd === 'browser-close-tab') {
-          if (aDialogIsOpen()) return
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
@@ -1393,16 +1391,13 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
-  const panelSet = panelTab ? workbench[panelTab] : undefined
-  const shownCategory = categoryShown(panelSet)
+  const shownCategory = categoryShown(panelTab ? workbench[panelTab] : undefined)
   const newTabReady =
     shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
-  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
-  const closeTabReady = panelReady && panelOpen && shownTabCloses(panelSet)
 
   useEffect(() => {
-    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady, closeTabReady)
-  }, [panelReady, terminalReady, newTabReady, closeTabReady])
+    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady)
+  }, [panelReady, terminalReady, newTabReady])
 
   useEffect(() => {
     return subscribeMenuFlags(({ editing, anyDirty }) => {
@@ -1429,6 +1424,7 @@ export default function App(): JSX.Element {
     welcomeRoot
   )
 
+  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
   const panelShown = panelOpen || panelFull
   // ADR-0011
