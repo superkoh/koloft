@@ -533,8 +533,8 @@ export function findTranscript(projectsRoot: string, sessionId: string): string 
     .filter((file) => fs.existsSync(file))
   if (hits.length < 2) return hits[0] ?? null
   return hits
-    .map((file) => ({ file, size: fs.statSync(file, { throwIfNoEntry: false })?.size ?? -1 }))
-    .reduce((a, b) => (b.size > a.size ? b : a)).file
+    .map((file) => ({ file, mtime: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? -1 }))
+    .reduce((a, b) => (b.mtime > a.mtime ? b : a)).file
 }
 
 interface ShellActivity {
