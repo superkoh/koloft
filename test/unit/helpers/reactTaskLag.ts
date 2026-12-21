@@ -27,10 +27,8 @@ export const stopLaggingReactTasks = (): void => {
   reactTasksLag = false
   const stillHeld = [...heldBack]
   heldBack.clear()
-  for (const [timer, run] of stillHeld) {
-    clearTimeout(timer)
-    run()
-  }
+  for (const [timer] of stillHeld) clearTimeout(timer)
+  for (const [, run] of stillHeld) run()
 }
 
 export const expectReactTasksLagged = (): void =>
