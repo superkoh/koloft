@@ -1,14 +1,18 @@
 import { Fragment, useCallback, useEffect, useState, type JSX } from 'react'
-import type {
-  ConnectorAccountView,
-  ConnectorServiceView,
-  ConnectorsSnapshot
+import {
+  connectorPasteModalTitle,
+  type ConnectorAccountView,
+  type ConnectorServiceView,
+  type ConnectorSetupMode,
+  type ConnectorsSnapshot
 } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
 import { basename } from '@shared/preview'
 import { IconClose } from '../../icons'
 import { useDoes, usePluginStates } from '../../pluginSwitches'
+import { useStore } from '../../store'
+import { ConnectorSecretModal } from '../ConnectorSecretModal'
 import { useEscConsumer } from './escScope'
 import { GitAccountsSection } from './GitAccountsSection'
 import { NeedsLine, PluginSwitch } from './PluginsPane'
@@ -78,18 +82,42 @@ interface RemovalState {
   problem?: string
 }
 
+interface SetupErrorState {
+  connectorId: string
+  mode: ConnectorSetupMode
+  targetAccountId?: string
+  targetAccountLabel?: string
+  noAiAccount: boolean
+  message: string
+}
+
+interface PasteModalState {
+  service: ConnectorServiceView
+  mode: ConnectorSetupMode
+  targetAccountId?: string
+  targetAccountLabel?: string
+}
+
 const unlessBusy = (cur: RemovalState | null): RemovalState | null => (cur?.busy ? cur : null)
 
 function ConnectorAccountRow({
   account,
+  canReconnect,
+  reconnecting,
+  disableReconnect,
   removal,
+  onReconnect,
   onAskRemove,
   onCancelRemove,
   onRemove,
   onMakeDefault
 }: {
   account: ConnectorAccountView
+  canReconnect: boolean
+  reconnecting: boolean
+  disableReconnect: boolean
   removal: RemovalState | null
+  onReconnect(): void
   onAskRemove(): void
   onCancelRemove(): void
   onRemove(): void
@@ -129,6 +157,16 @@ function ConnectorAccountRow({
             onClick={onMakeDefault}
           >
             Make default
+          </button>
+        )}
+        {canReconnect && (
+          <button
+            className="mini"
+            disabled={disableReconnect}
+            title="Reconnect this account"
+            onClick={onReconnect}
+          >
+            {reconnecting ? 'Starting…' : 'Reconnect'}
           </button>
         )}
         <button
@@ -176,6 +214,11 @@ export function ConnectorsPane(): JSX.Element {
   const [snapshot, setSnapshot] = useState<ConnectorsSnapshot>(EMPTY_SNAPSHOT)
   const [loaded, setLoaded] = useState(false)
   const [removal, setRemoval] = useState<RemovalState | null>(null)
+  const [startingKey, setStartingKey] = useState<string | null>(null)
+  const [setupError, setSetupError] = useState<SetupErrorState | null>(null)
+  const [pasteModal, setPasteModal] = useState<PasteModalState | null>(null)
+  const openSettingsPane = useStore((s) => s.openSettingsPane)
+  const setSettingsOpen = useStore((s) => s.setSettingsOpen)
 
   useEffect(() => {
     let alive = true
@@ -234,6 +277,65 @@ export function ConnectorsPane(): JSX.Element {
     }
   }
 
+  const startGuidedSetup = async (
+    service: ConnectorServiceView,
+    mode: ConnectorSetupMode,
+    account?: ConnectorAccountView
+  ): Promise<void> => {
+    const key = `${service.id}:${mode}:${account?.id ?? ''}`
+    setStartingKey(key)
+    setSetupError(null)
+    try {
+      const result = await window.api.connectors.startSetup({
+        connectorId: service.id,
+        mode,
+        ...(account && { targetAccountId: account.id })
+      })
+      if (result.ok) {
+        setSettingsOpen(false)
+      } else {
+        setSetupError({
+          connectorId: service.id,
+          mode,
+          ...(account && {
+            targetAccountId: account.id,
+            targetAccountLabel: account.label
+          }),
+          noAiAccount: result.code === 'no-ai-account',
+          message: result.error
+        })
+      }
+    } catch {
+      setSetupError({
+        connectorId: service.id,
+        mode,
+        ...(account && {
+          targetAccountId: account.id,
+          targetAccountLabel: account.label
+        }),
+        noAiAccount: false,
+        message: 'Could not start guided setup. Try again.'
+      })
+    } finally {
+      setStartingKey((cur) => (cur === key ? null : cur))
+    }
+  }
+
+  const openPasteModal = (
+    service: ConnectorServiceView,
+    mode: ConnectorSetupMode,
+    targetAccountId?: string,
+    targetAccountLabel?: string
+  ): void => {
+    setSetupError(null)
+    setPasteModal({
+      service,
+      mode,
+      ...(targetAccountId && { targetAccountId }),
+      ...(targetAccountLabel && { targetAccountLabel })
+    })
+  }
+
   const registeredIds = new Set(snapshot.services.map((s) => s.id))
   const unbridgedConnectorPlugins = loaded
     ? PLUGINS.filter((p) => p.kind === 'connector' && !registeredIds.has(p.id))
@@ -255,33 +357,126 @@ export function ConnectorsPane(): JSX.Element {
       ))}
       <GitAccountsSection />
 
-      {snapshot.services.map((service) => (
-        <Fragment key={service.id}>
-          <div className="set-grp">{service.name}</div>
-          <ServiceSwitchRow service={service} />
-          <div className="acct-section">
-            {service.accounts.length === 0 ? (
-              <div className="acct-empty">No {service.name} accounts connected yet.</div>
-            ) : (
-              <div className="acct-list">
-                {service.accounts.map((account) => (
-                  <ConnectorAccountRow
-                    key={account.id}
-                    account={account}
-                    removal={activeRemoval?.id === account.id ? activeRemoval : null}
-                    onAskRemove={() => setRemoval((cur) => unlessBusy(cur) ?? { id: account.id })}
-                    onCancelRemove={() => setRemoval(null)}
-                    onRemove={() => void remove(account.id)}
-                    onMakeDefault={() =>
-                      void window.api.connectors.makeDefault(service.id, account.id)
-                    }
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </Fragment>
-      ))}
+      {snapshot.services.map((service) => {
+        const addingKey = `${service.id}:add:`
+        const serviceError = setupError?.connectorId === service.id ? setupError : null
+        return (
+          <Fragment key={service.id}>
+            <div className="set-grp">{service.name}</div>
+            <ServiceSwitchRow service={service} />
+            <div className="acct-section">
+              {service.accounts.length === 0 ? (
+                <div className="acct-empty">No {service.name} accounts connected yet.</div>
+              ) : (
+                <div className="acct-list">
+                  {service.accounts.map((account) => {
+                    const reconnectKey = `${service.id}:reconnect:${account.id}`
+                    return (
+                      <ConnectorAccountRow
+                        key={account.id}
+                        account={account}
+                        canReconnect={service.supportsGuidedSetup}
+                        reconnecting={startingKey === reconnectKey}
+                        disableReconnect={startingKey !== null}
+                        removal={activeRemoval?.id === account.id ? activeRemoval : null}
+                        onReconnect={() => void startGuidedSetup(service, 'reconnect', account)}
+                        onAskRemove={() =>
+                          setRemoval((cur) => unlessBusy(cur) ?? { id: account.id })
+                        }
+                        onCancelRemove={() => setRemoval(null)}
+                        onRemove={() => void remove(account.id)}
+                        onMakeDefault={() =>
+                          void window.api.connectors.makeDefault(service.id, account.id)
+                        }
+                      />
+                    )
+                  })}
+                </div>
+              )}
+              {service.supportsGuidedSetup && (
+                <div className="acct-foot">
+                  <button
+                    type="button"
+                    className="mini"
+                    disabled={startingKey !== null}
+                    onClick={() => void startGuidedSetup(service, 'add')}
+                  >
+                    {startingKey === addingKey ? 'Starting…' : 'Connect account'}
+                  </button>
+                  <button
+                    type="button"
+                    className="mini"
+                    onClick={() => openPasteModal(service, 'add')}
+                  >
+                    I already have a key
+                  </button>
+                </div>
+              )}
+              {serviceError && (
+                <div className="acct-add" role="alert">
+                  <span className="acct-login-state bad">{serviceError.message}</span>
+                  <div className="acct-foot">
+                    {serviceError.noAiAccount && (
+                      <button
+                        type="button"
+                        className="mini"
+                        onClick={() => openSettingsPane('accounts')}
+                      >
+                        Open Accounts
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="mini"
+                      onClick={() =>
+                        openPasteModal(
+                          service,
+                          serviceError.mode,
+                          serviceError.targetAccountId,
+                          serviceError.targetAccountLabel
+                        )
+                      }
+                    >
+                      Paste or import key
+                    </button>
+                    <button type="button" className="mini" onClick={() => setSetupError(null)}>
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </Fragment>
+        )
+      })}
+      {pasteModal && (
+        <ConnectorSecretModal
+          title={connectorPasteModalTitle(
+            pasteModal.service.name,
+            pasteModal.mode,
+            pasteModal.targetAccountLabel,
+            pasteModal.service.paste?.title
+          )}
+          hint={
+            pasteModal.service.paste?.hint ??
+            `Paste your ${pasteModal.service.name} credential or choose a .json file. Koloft stores it straight in your Keychain.`
+          }
+          placeholder={pasteModal.service.paste?.placeholder ?? 'Paste key or token…'}
+          acceptJsonFile={pasteModal.service.paste?.acceptJsonFile ?? true}
+          submitLabel={pasteModal.service.paste?.submitLabel ?? 'Save credential'}
+          onSubmit={async (rawSecret) => {
+            const result = await window.api.connectors.submitSecret({
+              connectorId: pasteModal.service.id,
+              mode: pasteModal.mode,
+              ...(pasteModal.targetAccountId && { targetAccountId: pasteModal.targetAccountId }),
+              rawSecret
+            })
+            if (result.ok) setPasteModal(null)
+            return result
+          }}
+          onCancel={() => setPasteModal(null)}
+        />
+      )}
     </>
   )
 }

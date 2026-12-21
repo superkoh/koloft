@@ -21,7 +21,7 @@ import {
   SESSION_TAB_BIN_DIRS,
   UTIL_BIN_DIR
 } from '../../../main/remote/paths'
-import { answerStreamOf, SSH_LINK_BROKE_EXIT } from '../../../main/remote/ssh'
+import { answerStreamOf, markEndedByKoloft, SSH_LINK_BROKE_EXIT } from '../../../main/remote/ssh'
 import {
   asError,
   KOLOFT_INITIALIZE,
@@ -534,6 +534,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.stopping ??= (async () => {
       for (const answer of this.own.values()) answer(undefined)
       this.own.clear()
+      if (this.child) markEndedByKoloft(this.child)
       this.ws?.terminate()
       this.child?.kill('SIGTERM')
       await this.o.stopServer().catch((error) => this.o.report(asError(error)))
@@ -731,6 +732,7 @@ export class MachineCodexUpstream implements CodexUpstream {
       if (lost) return
       lost = true
       ws.terminate()
+      markEndedByKoloft(child)
       child.kill('SIGTERM')
       if (this.ws === ws) this.ws = undefined
       this.connecting = false

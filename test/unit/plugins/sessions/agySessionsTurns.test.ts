@@ -42,7 +42,7 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
     )
   },
   agyConversations: async () => machine.rows as SummaryRow[],
-  agySend: async () => false
+  agySend: async () => undefined
 }))
 
 import {

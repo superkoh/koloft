@@ -13,7 +13,7 @@ koloft: → g1
 every account is at its limit
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"agy"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"agy"}
 --- the real agy got these arguments ---
 --gemini_dir=/koloft/agy-homes/g1
 -p
@@ -26,27 +26,23 @@ GEMINI_API_KEY (taken away)
 --- exit code ---
 0
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"agy"}
---- asked the Keychain ---
-find-generic-password -s koloft-dev-agy-home -a acct1 -w
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"agy"}
 --- the real agy got these arguments ---
 --gemini_dir=/koloft/agy-homes/acct1
 -p
 say hi
 --- its environment, where it differs from what the shim was given ---
-GEMINI_API_KEY=secret-from-the-fake-keychain
+GEMINI_API_KEY=secret-koloft-hands-over
 WSL_INTEROP=koloft
 
 ##### the key account’s key is not in the Keychain
 --- exit code ---
 78
 --- stderr ---
-koloft: could not read the key of ghost from the Keychain. Try again, or add it again in Settings ▸ Accounts.
+koloft: Koloft could not open the key of ghost. Try again, or add it again in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"agy"}
---- asked the Keychain ---
-find-generic-password -s koloft-dev-agy-home -a ghost -w
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"agy"}
 
 ##### no usable account
 --- exit code ---
@@ -55,7 +51,7 @@ find-generic-password -s koloft-dev-agy-home -a ghost -w
 koloft: No Antigravity account in Koloft can be used. Add one, or fix the one you have, in Settings ▸ Accounts.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"agy"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"agy"}
 
 ##### Koloft never answers the pick
 --- exit code ---
@@ -64,7 +60,7 @@ koloft: No Antigravity account in Koloft can be used. Add one, or fix the one yo
 koloft: picking an account took too long. Try again.
 
 --- asked Koloft for an account ---
-{"tabId":"tab-pinned","ts":<ts>,"backend":"agy"}
+{"tabId":"tab-pinned","pass":"","ts":<ts>,"backend":"agy"}
 
 ##### outside a Koloft tab
 --- exit code ---

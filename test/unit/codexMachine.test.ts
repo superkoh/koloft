@@ -3,6 +3,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -139,7 +140,7 @@ describe('the tab script of a Codex session on a machine', () => {
 
   // ADR-0028
   it("tells the tab's reply-language hook where Koloft notes the words it hands that tab on the machine, so a Koloft or [Discord] message there is not flagged as forged", () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     const envLine = tabScript(false)
       .split('\n')
       .find((line) => line.includes(`${CODEX_SENT_WORDS_ENV}=`))!
@@ -564,7 +565,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   // ADR-0039 CODEX§16
   it("signs the server in with the Mac account's token once the TUI says initialized, holds the TUI's frames until that login completes, answers a token refresh itself, and runs the TUI's command in the machine's folder", async () => {
     const machine = await machineServer()
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     const toTui: Frame[] = []
     const upstream = new MachineCodexUpstream(
       {
@@ -645,7 +646,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   // CODEX§1
   it('hands the TUI a reply past 32 MB from the machine whole, as the plugin list a signed-in TUI asks for (24 MB and growing) would be, without dropping the line', async () => {
     const machine = await machineServer()
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     const toTui: Frame[] = []
     const errors: Error[] = []
     let lines = 0
@@ -693,7 +694,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     machineSends(frame: Frame): void
   }> {
     const machine = await machineServer()
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     let line: ChildProcessWithoutNullStreams | undefined
     const upstream = new MachineCodexUpstream(
       {
