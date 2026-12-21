@@ -21,6 +21,40 @@ export function restorePath(): void {
   process.env.PATH = ORIGINAL_PATH
 }
 
+const WRITES_OF_A_STOPPED_CHECKOUT = 40
+
+export function gitWhoseNextWorktreeAddIsStoppedMidCheckout(tmp: string, tree: string): string {
+  const stopped = path.join(tmp, 'worktree-add-was-stopped')
+  gitOnPath(
+    tmp,
+    `#!/bin/sh
+real="${realGit()}"
+tree="${tree}"
+stopped="${stopped}"
+case " $* " in *" worktree add "*)
+  if [ ! -e "$stopped" ]; then
+    : > "$stopped"
+    "$real" "$@" >/dev/null 2>&1 || exit $?
+    rm -f "$tree/.git"
+    "$real" -C "$2" worktree prune
+    (
+      i=0
+      while [ -d "$tree" ] && [ $i -lt ${WRITES_OF_A_STOPPED_CHECKOUT} ]; do
+        : > "$tree/written-after-the-stop-$i"
+        i=$((i + 1))
+        sleep 0.01
+      done
+    ) >/dev/null 2>&1 &
+    echo "fatal: the checkout was stopped" >&2
+    exit 128
+  fi ;;
+esac
+exec "$real" "$@"
+`
+  )
+  return stopped
+}
+
 export const recordArgv = (log: string): string =>
   `__ifs=$IFS; IFS=$'\\t'; __line="$*"; IFS=$__ifs\n` + `printf '%s\\n' "$__line" >> "${log}"\n`
 
