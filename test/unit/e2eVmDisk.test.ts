@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { spawn, spawnSync, execFileSync } from 'child_process'
+import { describe, it, expect, vi } from 'vitest'
+import { spawn, execFileSync } from 'child_process'
 import { once } from 'events'
 import fs from 'fs'
 import path from 'path'
@@ -12,6 +12,7 @@ const VM_IP = '192.0.2.1'
 const WANTED_DISK_GB = 60
 const KIB_PER_GIB = 1024 * 1024
 const CHILD_DEADLINE_MS = 20_000
+const PID_ABOVE_ANY_A_SYSTEM_GIVES_OUT = 2 ** 31 - 1
 
 const FAKE_TART = `#!/bin/sh
 cd "$FAKE_VM" || exit 1
@@ -50,7 +51,12 @@ exit 99
 
 const FAKE_GUEST_TOOLS = {
   rsync: `#!/bin/sh
+for copy; do :; done
+name=$(/usr/bin/basename "$copy")
 /bin/cp "$FAKE_VM/free-kib-last-seen" "$FAKE_VM/free-kib-seen-before-the-copy"
+echo "$name starts its copy" >> "$FAKE_VM/events"
+while [ -f "$FAKE_VM/hold-copies" ]; do /bin/sleep 0.05; done
+echo "$name ends its copy" >> "$FAKE_VM/events"
 exit 1
 `,
   ls: `#!/bin/sh
@@ -60,6 +66,7 @@ exec /bin/ls "$@"
 echo /sbin/launchd
 `,
   df: `#!/bin/sh
+echo "$(/usr/bin/basename "$2") looks at the free space" >> "$FAKE_VM/events"
 copies=$(/bin/ls "$FAKE_COPIES" | /usr/bin/wc -l)
 given_back=0
 [ -f "$FAKE_VM/given-back-kib" ] && read -r given_back < "$FAKE_VM/given-back-kib"
@@ -69,13 +76,17 @@ echo "Filesystem 1024-blocks Used Available Capacity Mounted"
 echo "/dev/disk3s5 62000000 0 $free 50% /"
 `,
   sudo: `#!/bin/sh
-[ "$1" = rm ] || exit 0
-[ "$2" = -rf ] || exit 99
-shift 2
-for target in "$@"; do
-  case "$target" in *..*) exit 99 ;; "$FAKE_COPIES"/?*) ;; *) exit 99 ;; esac
-done
-exec /bin/rm -rf "$@"
+refuse() { echo "$*" >> "$FAKE_VM/refused-sudo"; exit 99; }
+case "$1 $2" in
+  "rm -rf"|"mkdir -p")
+    for target in "$@"; do
+      case "$target" in rm|mkdir|-rf|-p) ;; *..*) refuse "$@" ;; "$FAKE_COPIES"/?*) ;; *) refuse "$@" ;; esac
+    done
+    exec "/bin/$@" ;;
+  "chown admin"|"lsof -d") exit 0 ;;
+  "/bin/zsh "*/prepare.sh) exit 0 ;;
+  *) refuse "$@" ;;
+esac
 `
 }
 
@@ -88,7 +99,11 @@ function tmp(): string {
   return fs.realpathSync(tempFolderGoneAfterTheTest('koloft-e2e-vm-disk-'))
 }
 
-function onAFakeMac(call: string, env: Record<string, string> = {}) {
+function linesOf(file: string): string[] {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trimEnd().split('\n') : []
+}
+
+function onAFakeMac(env: Record<string, string> = {}) {
   const home = tmp()
   const vm = tmp()
   const bin = path.join(home, 'bin')
@@ -96,7 +111,7 @@ function onAFakeMac(call: string, env: Record<string, string> = {}) {
   writeCommand(bin, 'ssh', FAKE_SSH_RUNNING_THE_COMMAND_WITH_GUEST_TOOLS_ONLY)
   for (const [name, text] of Object.entries(FAKE_GUEST_TOOLS))
     writeCommand(path.join(vm, 'guest-bin'), name, text)
-  const run = async (onOutput: (soFar: string) => void = () => {}) => {
+  const run = async (call: string, onOutput: (soFar: string) => void = () => {}) => {
     const child = spawn(
       process.execPath,
       [
@@ -121,15 +136,16 @@ try { await ${call} } catch (error) { process.stderr.write(error.message) }`
     })
     child.stderr.setEncoding('utf8').on('data', (text: string) => (stderr += text))
     await once(child, 'close')
+    expect(linesOf(path.join(vm, 'refused-sudo'))).toEqual([])
     return stderr
   }
   return { home, vm, run }
 }
 
 async function startVm(diskGb: number | 'no VM yet') {
-  const { vm, run } = onAFakeMac('vm.ensureVm(stop)')
+  const { vm, run } = onAFakeMac()
   if (diskGb !== 'no VM yet') fs.writeFileSync(path.join(vm, 'disk'), String(diskGb))
-  expect(await run()).toBe('')
+  expect(await run('vm.ensureVm(stop)')).toBe('')
   return {
     diskGbAtStart: Number(fs.readFileSync(path.join(vm, 'disk-at-start'), 'utf8')),
     resized: fs.readFileSync(path.join(vm, 'tart-calls'), 'utf8').includes('--disk-size')
@@ -156,6 +172,28 @@ describe('the disk the test VM starts with', () => {
 
 const MINE = 'mine'
 
+function vmHoldingCopies(input: { freeGib: number; oldestFirst: string[]; copied: string[] }) {
+  const repo = tmp()
+  execFileSync('git', ['init', '-q', repo])
+  const copies = path.join(repo, '.claude', 'worktrees')
+  input.oldestFirst.forEach((name, i) => {
+    const copy = path.join(copies, name)
+    fs.mkdirSync(copy, { recursive: true })
+    if (input.copied.includes(name)) fs.mkdirSync(path.join(copy, 'node_modules'))
+    fs.utimesSync(copy, 1_000_000 + i * 1000, 1_000_000 + i * 1000)
+  })
+  const { home, vm, run } = onAFakeMac({
+    FAKE_COPIES: copies,
+    FAKE_FREE_KIB_WITH_NO_COPIES: String((input.freeGib + input.oldestFirst.length) * KIB_PER_GIB)
+  })
+  const runFrom = (name: string, onOutput?: (soFar: string) => void) =>
+    run(
+      `vm.runInVm({ stop, ip: '${VM_IP}', cwd: ${JSON.stringify(path.join(copies, name))} })`,
+      onOutput
+    )
+  return { copies, home, vm, runFrom }
+}
+
 type OtherRun = { pid: number; workers: number; waitingSince?: number }
 
 async function startRun(input: {
@@ -165,25 +203,12 @@ async function startRun(input: {
   otherRuns?: Record<string, OtherRun>
   gibGivenBackOnceItSaysItWaits?: number
 }) {
-  const repo = tmp()
-  execFileSync('git', ['init', '-q', repo])
-  const copies = path.join(repo, '.claude', 'worktrees')
-  const mine = path.join(copies, MINE)
   const otherRuns = Object.entries(input.otherRuns ?? {})
-  const oldestFirst = [MINE, ...otherRuns.map(([name]) => name), ...(input.idleOldestFirst ?? [])]
-  oldestFirst.forEach((name, i) => {
-    const copy = path.join(copies, name)
-    fs.mkdirSync(copy, { recursive: true })
-    if (name === MINE && input.mineIsCopied) fs.mkdirSync(path.join(copy, 'node_modules'))
-    fs.utimesSync(copy, 1_000_000 + i * 1000, 1_000_000 + i * 1000)
+  const { copies, home, vm, runFrom } = vmHoldingCopies({
+    freeGib: input.freeGib,
+    oldestFirst: [MINE, ...otherRuns.map(([name]) => name), ...(input.idleOldestFirst ?? [])],
+    copied: input.mineIsCopied ? [MINE] : []
   })
-  const { home, vm, run } = onAFakeMac(
-    `vm.runInVm({ stop, ip: '${VM_IP}', cwd: ${JSON.stringify(mine)} })`,
-    {
-      FAKE_COPIES: copies,
-      FAKE_FREE_KIB_WITH_NO_COPIES: String((input.freeGib + oldestFirst.length) * KIB_PER_GIB)
-    }
-  )
   const runs = path.join(home, 'Library', 'Caches', 'koloft-e2e-vm', 'shared', 'runs')
   for (const [name, holder] of otherRuns) {
     fs.mkdirSync(path.join(runs, name), { recursive: true })
@@ -193,7 +218,7 @@ async function startRun(input: {
     )
   }
   let saidItWaits = false
-  const message = await run((output) => {
+  const message = await runFrom(MINE, (output) => {
     if (saidItWaits || !/GiB free.*waiting/.test(output)) return
     saidItWaits = true
     const givenBack = (input.gibGivenBackOnceItSaysItWaits ?? 0) * KIB_PER_GIB
@@ -255,18 +280,42 @@ describe('a run in a test VM with little free space, each copy in it taking 1 Gi
   })
 
   it('stops at once, not waiting, when the other runs are only copying or waiting themselves, or have died', async () => {
-    const diedPid = spawnSync('/usr/bin/true').pid
     const run = await startRun({
       freeGib: 2,
       mineIsCopied: true,
       otherRuns: {
         copying: { pid: process.pid, workers: 0 },
         waiting: { pid: process.pid, workers: 0, waitingSince: Date.now() },
-        died: { pid: diedPid, workers: 8 }
+        died: { pid: PID_ABOVE_ANY_A_SYSTEM_GIVES_OUT, workers: 8 }
       }
     })
     expect(run.message).toMatch(/GiB free/)
     expect(run.saidItWaits).toBe(false)
     expect(run.copyStarted).toBe(false)
+  })
+})
+
+describe('two runs from different worktrees that copy into the test VM at the same time', () => {
+  it('the later one looks at the free space only once the first has ended its copy', async () => {
+    const { vm, runFrom } = vmHoldingCopies({
+      freeGib: 20,
+      oldestFirst: ['first', 'later'],
+      copied: ['first', 'later']
+    })
+    const events = () => linesOf(path.join(vm, 'events'))
+    const hold = path.join(vm, 'hold-copies')
+    fs.writeFileSync(hold, '')
+    const first = runFrom('first')
+    await vi.waitFor(() => expect(events()).toContain('first starts its copy'), CHILD_DEADLINE_MS)
+    let laterSaid = ''
+    const later = runFrom('later', (output) => (laterSaid = output))
+    const laterWaitsOrLooks = () =>
+      /waiting for another e2e run/.test(laterSaid) || events().some((e) => e.startsWith('later'))
+    await vi.waitFor(() => expect(laterWaitsOrLooks()).toBe(true), CHILD_DEADLINE_MS)
+    fs.rmSync(hold)
+    await Promise.all([first, later])
+    const eventsOnceTheFirstCopyEnded = events().slice(events().indexOf('first ends its copy') + 1)
+    expect(events().filter((e) => e.startsWith('later'))).toEqual(eventsOnceTheFirstCopyEnded)
+    expect(eventsOnceTheFirstCopyEnded).toContain('later starts its copy')
   })
 })

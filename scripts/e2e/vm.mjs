@@ -35,7 +35,7 @@ const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
-const COPYING_LOCKS = path.join(KIT, 'copying')
+const COPYING_LOCK_FILE = path.join(KIT, 'copying.lock')
 const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
 const STOPPED_FILE = 'stopped'
@@ -641,14 +641,9 @@ async function copyIntoVm(stop, ip, cwd) {
       if (r.status !== 0)
         throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
     },
-    copyingLock(cwd),
-    `copying ${cwd} into ${VM_NAME}`
+    COPYING_LOCK_FILE,
+    `copying its checkout into ${VM_NAME}`
   )
-}
-
-function copyingLock(cwd) {
-  const id = crypto.createHash('sha256').update(cwd).digest('hex').slice(0, 16)
-  return path.join(COPYING_LOCKS, `${id}.lock`)
 }
 
 // PLATFORM§85
