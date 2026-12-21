@@ -11,6 +11,7 @@ import {
 } from '@core/agent/worktreeRecords'
 import {
   copyWorktreeIncludes,
+  dropAHalfMadeWorktree,
   TREE_IO_ON_THIS_MAC,
   type TreeIo
 } from '../../../main/sessionWorktrees'
@@ -355,7 +356,10 @@ export class SessionWorktrees {
           ? ['worktree', 'add', tree, branch]
           : ['worktree', 'add', '-b', branch, tree, resource.originalHeadCommit]
         : ['worktree', 'add', '--detach', tree, resource.originalHeadCommit]
-      await io.git(root, args)
+      await io.git(root, args).catch(async (error: unknown) => {
+        await dropAHalfMadeWorktree(resource.worktreePath, String(error), io.machine)
+        throw error
+      })
       await copyWorktreeIncludes(root, resource.worktreePath, io.machine)
       const ready: WorktreeResource = { ...pending, state: 'ready' }
       this.store.putResource(ready)

@@ -125,7 +125,7 @@ function seedGcmAccount(
   login: string,
   token: string,
   picks: string[]
-): void {
+): string {
   const namespace = `koloft-dev-git-e2e-${login}`
   fs.writeFileSync(
     fakeGcmStoreFile(env),
@@ -138,6 +138,7 @@ function seedGcmAccount(
     ],
     gitPicks: picks.map((ws) => ({ repo: fs.realpathSync(path.join(ws, '.git')), account: id }))
   })
+  return namespace
 }
 
 function rowOn(page: Page, login: string, hostLabel: string): Locator {
@@ -822,6 +823,38 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     } finally {
       await quitAndClose(app)
       await github.close()
+    }
+  })
+
+  test('GA-16: an account signed in through the login tool, whose sign-in the login tool cannot erase, stays in the list and says so, offering only Try again, which removes it once the login tool can erase', async ({
+    env
+  }) => {
+    withFakeGcm(env)
+    const forge = await startFakeForge('gitea')
+    const namespace = seedGcmAccount(env, 'gitea', forge.url, 'bob', GITEA_BOB_TOKEN, [])
+    const { app, page } = await launched(env)
+    try {
+      await openConnectorsPane(page)
+      const row = rowOn(page, 'bob', `${new URL(forge.url).host} · Gitea`)
+      await row.locator('.acct-x').click()
+      fs.chmodSync(fakeGcmStoreFile(env), 0o400)
+      try {
+        await row.getByRole('button', { name: 'Remove', exact: true }).click()
+        await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
+          'could not remove'
+        )
+        await expect(row.getByRole('button', { name: 'Remove from list anyway' })).toHaveCount(0)
+        expect(gcmCalls(env).some((c) => c.op === 'erase' && c.namespace === namespace)).toBe(true)
+        expect(gcmStore(env)[namespace]).toBeDefined()
+      } finally {
+        fs.chmodSync(fakeGcmStoreFile(env), 0o600)
+      }
+      await row.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(row).toHaveCount(0)
+      expect(gcmStore(env)[namespace]).toBeUndefined()
+    } finally {
+      await quitAndClose(app)
+      await forge.close()
     }
   })
 })

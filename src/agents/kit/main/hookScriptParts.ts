@@ -253,7 +253,14 @@ shell_wrote() {
       awk -v top="$top" '{ print top "/" $0 }' | LC_ALL=C grep -v '["\\\\[:cntrl:]]' | sed 's/.*/"&"/' | paste -s -d , -)"
     [ -n "$wrote" ] && printf ',"${SHELL_WROTE_FIELD}":[%s]' "$wrote"
   fi
-  rm -f "$was" "$was.now"
+  if [ -n "$3" ]; then mv -f "$was.now" "$was"; else rm -f "$was" "$was.now"; fi
+}`
+
+export const SHELL_WROTE_SINCE_SNAPSHOT_FN = `shell_wrote_since_snapshot() {
+  snapshot="\${TMPDIR:-/tmp}/koloft-shell-$1"
+  [ -f "$snapshot" ] || return 0
+  IFS= read -r snapshot_top < "$snapshot"
+  shell_wrote "$snapshot_top" "$1"
 }`
 
 // ADR-0031

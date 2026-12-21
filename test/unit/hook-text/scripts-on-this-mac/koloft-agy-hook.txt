@@ -91,7 +91,7 @@ shell_wrote() {
       awk -v top="$top" '{ print top "/" $0 }' | LC_ALL=C grep -v '["\\[:cntrl:]]' | sed 's/.*/"&"/' | paste -s -d , -)"
     [ -n "$wrote" ] && printf ',"wrote":[%s]' "$wrote"
   fi
-  rm -f "$was" "$was.now"
+  if [ -n "$3" ]; then mv -f "$was.now" "$was"; else rm -f "$was" "$was.now"; fi
 }
 start_step_once_compacted() {
   [ -f "$KOLOFT_AGY_START" ] || return 0
