@@ -22,6 +22,7 @@ import {
   pathsWithTheirFolders,
   persistableExpansion,
   relTo,
+  rowsOnScreen,
   sameEntries,
   scratchpadEntries,
   sessionIndex,
@@ -455,6 +456,52 @@ describe('pageOfEntries', () => {
     expect(notShown).toBe(list.length - DIR_PAGE_ROWS - 2)
     expect(firstHidden).toBe(big[DIR_PAGE_ROWS + 1].path)
     expect(pageOfEntries(list, 2, keep).rows.length - rows.length).toBe(DIR_PAGE_ROWS)
+  })
+})
+
+describe('rowsOnScreen', () => {
+  const ROW = 26
+  const VIEW = 20 * ROW
+  const MANY = 10_000
+
+  it('a long run of rows scrolled to its middle draws the rows in sight and a little around them, never the thousands above and below', () => {
+    const firstInSight = 5000
+    const { start, end } = rowsOnScreen({
+      runTop: 0,
+      rowPx: ROW,
+      count: MANY,
+      scrollTop: firstInSight * ROW,
+      viewPx: VIEW
+    })
+    expect(start).toBeGreaterThan(0)
+    expect(start).toBeLessThanOrEqual(firstInSight)
+    expect(end).toBeGreaterThanOrEqual(firstInSight + VIEW / ROW)
+    expect(end).toBeLessThan(MANY)
+    expect(end - start).toBeLessThan(200)
+  })
+
+  it('a run that starts far below the screen draws none of its rows', () => {
+    const { start, end } = rowsOnScreen({
+      runTop: 5000 * ROW,
+      rowPx: ROW,
+      count: MANY,
+      scrollTop: 0,
+      viewPx: VIEW
+    })
+    expect(end - start).toBe(0)
+  })
+
+  it('a Browse view with no height (its tab hidden) still draws the first rows of a run on top of the screen', () => {
+    const { start, end } = rowsOnScreen({
+      runTop: 0,
+      rowPx: ROW,
+      count: MANY,
+      scrollTop: 0,
+      viewPx: 0
+    })
+    expect(start).toBe(0)
+    expect(end).toBeGreaterThan(0)
+    expect(end).toBeLessThan(200)
   })
 })
 

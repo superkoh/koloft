@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -52,7 +52,7 @@ function machineBackend(): {
   release(): void
   drop(name: string, body: unknown): void
 } {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-machine-requests-'))
+  const userData = tempFolderGoneAfterTheTest('koloft-machine-requests-')
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const answeredFor: (string | undefined)[] = []
   const sent: [string, string, string | null][] = []

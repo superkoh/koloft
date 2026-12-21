@@ -150,7 +150,11 @@ import type {
 } from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
-import { copyWorktreeIncludes, type ScriptRunner } from '../../../main/sessionWorktrees'
+import {
+  copyWorktreeIncludes,
+  dropAHalfMadeWorktree,
+  type ScriptRunner
+} from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
@@ -293,7 +297,11 @@ export async function rebuildWorktree(
   const args = branchLives
     ? ['worktree', 'add', spec.worktreePath, spec.branch]
     : ['worktree', 'add', '-b', spec.branch, spec.worktreePath, spec.baseRef]
-  if ((await host.gitRun(at, args)).code !== 0) return false
+  const added = await host.gitRun(at, args)
+  if (added.code !== 0) {
+    await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
+    return false
+  }
   await copyWorktreeIncludes(root, spec.worktreePath, machine)
   return true
 }
@@ -1211,6 +1219,7 @@ export class ClaudeBackend implements SessionBackend {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
     if (openTurnFrom >= 0) {
+      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
       for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
       return
     }

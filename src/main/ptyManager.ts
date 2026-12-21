@@ -105,6 +105,16 @@ function killLaterIfStillOurs(pids: number[]): void {
     .unref()
 }
 
+interface NodePtysOwnWriteQueue {
+  _writeStream?: { _writeQueue: unknown[] }
+}
+
+// PLATFORM§29
+function forgetWhatIsStillToBeWritten(proc: pty.IPty): void {
+  const queue = (proc as unknown as NodePtysOwnWriteQueue)._writeStream?._writeQueue
+  if (queue) queue.length = 0
+}
+
 const TYPE_EVEN_WITHOUT_A_SIGNAL_AFTER_MS = 1600
 
 // PLATFORM§2
@@ -539,6 +549,7 @@ export class PtyManager extends EventEmitter {
 
   // PLATFORM§29
   hangUp(proc: pty.IPty): void {
+    forgetWhatIsStillToBeWritten(proc)
     try {
       proc.kill()
     } catch {}

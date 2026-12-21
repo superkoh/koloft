@@ -249,17 +249,17 @@ beforeEach(() => {
 })
 
 describe('pinned paths before the first rescan', () => {
-  it('lists every pin, with missing derived, before rows() has anything', () => {
+  it('lists every pin, with missing derived, before rows() has anything', async () => {
     expect(mgr.rows()).toEqual([])
-    expect(mgr.pinnedPaths()).toEqual([
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toEqual([
       { path: repo, missing: false },
       { path: plain, missing: false }
     ])
   })
 
-  it('marks a pin whose directory is gone as missing', () => {
+  it('marks a pin whose directory is gone as missing', async () => {
     fs.rmSync(plain, { recursive: true, force: true })
-    expect(mgr.pinnedPaths()).toEqual([
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toEqual([
       { path: repo, missing: false },
       { path: plain, missing: true }
     ])
@@ -1801,7 +1801,10 @@ describe('remote workspace: pinning', () => {
 
   it('never calls a remote pin missing, and offers no worktrees until the machine speaks', async () => {
     mgr.add(RKEY)
-    expect(mgr.pinnedPaths()).toContainEqual({ path: RKEY, missing: false })
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toContainEqual({
+      path: RKEY,
+      missing: false
+    })
     expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 

@@ -66,7 +66,7 @@ function world(answer: OwnersAnswer = 'agreed') {
       ),
     workspaceOf: (tabId) =>
       tabId === 'tab-b' ? WS_B : tabId === BUTLER_TAB || tabId === HELPER_TAB ? undefined : WS_A,
-    pinnedWorkspaces: () => [
+    pinnedWorkspaces: async () => [
       { path: WS_A, missing: false },
       { path: WS_B, missing: false }
     ],

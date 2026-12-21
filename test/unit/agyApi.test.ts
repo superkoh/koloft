@@ -9,6 +9,7 @@ import { AgyApi, agentStateUpdate, type PendingInteraction } from '../../src/age
 
 const TOKEN = 'csrf-123'
 const SERVICE = '/exa.language_server_pb.LanguageServerService/'
+const OUTLASTS_THE_CALL_TIME_LIMIT_MS = 30_000
 
 interface Call {
   method: string
@@ -19,6 +20,7 @@ interface Call {
 let calls: Call[]
 let trajectory: unknown
 let backgroundTasksReply: unknown
+let takesSendsWithoutAnswering: boolean
 let stream: (res: http.ServerResponse) => void
 let httpsPort: http.Server
 let apiPort: http.Server
@@ -49,6 +51,7 @@ beforeAll(async () => {
         res.writeHead(401)
         return res.end('invalid CSRF token')
       }
+      if (method === 'SendUserCascadeMessage' && takesSendsWithoutAnswering) return
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         method === 'GetCascadeTrajectory'
@@ -70,6 +73,7 @@ beforeEach(() => {
   calls = []
   trajectory = { trajectoryId: 't1', steps: [] }
   backgroundTasksReply = {}
+  takesSendsWithoutAnswering = false
   stream = (res) => res.end()
 })
 
@@ -113,6 +117,20 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
     await expect(api().send('c1', 'hello')).rejects.toThrow()
     expect(sent('SendUserCascadeMessage')).toEqual([])
   })
+
+  it(
+    'counts a message agy took but did not answer in time as sent: it posts it once and does not fail, so Koloft neither posts it again nor types it (AGY§16)',
+    async () => {
+      trajectory = {
+        trajectoryId: 't1',
+        steps: [{ userInput: { userConfig: { plannerConfig: { planModel: 'M36' } } } }]
+      }
+      takesSendsWithoutAnswering = true
+      await expect(api().send('c1', 'hello')).resolves.toBeUndefined()
+      expect(sent('SendUserCascadeMessage')).toHaveLength(1)
+    },
+    OUTLASTS_THE_CALL_TIME_LIMIT_MS
+  )
 
   it('reads a waiting step as a command, a file or a question, and a conversation with nothing waiting as no ask', async () => {
     trajectory = waiting({ permission: { resource: { action: 'command', target: 'ls -la' } } })
