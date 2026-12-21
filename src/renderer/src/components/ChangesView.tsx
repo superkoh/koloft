@@ -12,6 +12,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type RefObject
 } from 'react'
+import { flushSync } from 'react-dom'
 import type { ArtifactView, GitNumstatMap, GitStatusMap, SessionInfo } from '@shared/types'
 import { opensAsWebTab } from '@shared/browserRoute'
 import { parseUnifiedDiff, type ParsedDiff } from '@shared/unifiedDiff'
@@ -21,6 +22,7 @@ import { InlineDiff, MAX_INLINE_ROWS } from './InlineDiff'
 import { GIT_LETTER, type ChangeFilters } from './filesModel'
 import { installSlideOnHover } from './filesSide'
 import { keepCaretInSessionTerminal } from '../keys'
+import { FIND_WANTS_HIDDEN_TEXT_SHOWN } from '../useDomFind'
 import { CommentBox, type CommentTarget } from './CommentBox'
 import {
   CHANGES_MSG,
@@ -100,6 +102,24 @@ const IDLE_LOAD: LoadState = {
 
 function scrollStreamOnly(stream: HTMLElement, block: HTMLElement): void {
   stream.scrollTop = block.offsetTop
+}
+
+function blocksNearView(stream: HTMLElement, view: DOMRect): HTMLElement[] {
+  const kids = stream.children
+  let lo = 0
+  let hi = kids.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (kids[mid].getBoundingClientRect().bottom < view.top - HIGHLIGHT_LEAD_IN) lo = mid + 1
+    else hi = mid
+  }
+  const near: HTMLElement[] = []
+  for (let i = lo; i < kids.length; i++) {
+    const el = kids[i] as HTMLElement
+    if (!nearViewport(el.getBoundingClientRect(), view)) break
+    near.push(el)
+  }
+  return near
 }
 
 export function ChangesView(props: ChangesViewProps): JSX.Element {
@@ -306,6 +326,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
   const obs = useRef<IntersectionObserver | null>(null)
   const watched = useRef(new Map<string, HTMLElement>())
+  const lookedAt = useRef(new Map<string, number>())
+  const looks = useRef(0)
+  const seenRef = useRef(seen)
+  seenRef.current = seen
 
   const markVisible = useCallback((els: Iterable<HTMLElement>): void => {
     const stream = streamEl.current
@@ -330,6 +354,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         !!document.getSelection()?.containsNode(el, true)
       )
     }
+    for (const el of blocksNearView(stream, view)) {
+      const p = el.dataset.abs
+      if (p) lookedAt.current.set(p, ++looks.current)
+    }
     setSeen((prev) => {
       const next = { ...prev }
       let changed = false
@@ -338,7 +366,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         next[p] = true
         changed = true
       }
-      for (const p of blocksPastBudget(Object.keys(next), rowsOf, stays)) {
+      const lookedLongestAgoFirst = Object.keys(next).sort(
+        (a, b) => (lookedAt.current.get(a) ?? 0) - (lookedAt.current.get(b) ?? 0)
+      )
+      for (const p of blocksPastBudget(lookedLongestAgoFirst, rowsOf, stays)) {
         delete next[p]
         changed = true
       }
@@ -363,7 +394,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       watched.current.set(p, el)
       ensureObs()?.observe(el)
       return () => {
-        if (watched.current.get(p) === el) watched.current.delete(p)
+        if (watched.current.get(p) === el) {
+          watched.current.delete(p)
+          lookedAt.current.delete(p)
+        }
         obs.current?.unobserve(el)
       }
     },
@@ -384,6 +418,59 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     },
     []
   )
+
+  useEffect(() => {
+    const stream = streamEl.current
+    if (!stream) return
+    const drawBeforeThisFramePaints = (): void => {
+      const due = blocksNearView(stream, stream.getBoundingClientRect()).filter((el) => {
+        const p = el.dataset.abs
+        return p && el.dataset.ready === '1' && !seenRef.current[p]
+      })
+      if (due.length) flushSync(() => markVisible(due))
+    }
+    const drawTheBlockFindLandsIn = (e: Event): void => {
+      const block = (e.target as Element).closest<HTMLElement>('.cv-blk')
+      const p = block?.dataset.abs
+      if (!block || !p || seenRef.current[p]) return
+      block.style.contentVisibility = 'visible'
+      block.style.contain = 'layout style paint'
+      lookedAt.current.set(p, ++looks.current)
+      flushSync(() => setSeen((prev) => (prev[p] ? prev : { ...prev, [p]: true })))
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          block.style.removeProperty('content-visibility')
+          block.style.removeProperty('contain')
+        })
+      )
+    }
+    stream.addEventListener('scroll', drawBeforeThisFramePaints, { passive: true })
+    stream.addEventListener(FIND_WANTS_HIDDEN_TEXT_SHOWN, drawTheBlockFindLandsIn)
+    return () => {
+      stream.removeEventListener('scroll', drawBeforeThisFramePaints)
+      stream.removeEventListener(FIND_WANTS_HIDDEN_TEXT_SHOWN, drawTheBlockFindLandsIn)
+    }
+  }, [markVisible])
+
+  // PLATFORM§24
+  useEffect(() => {
+    const copyUndrawnToo = (e: ClipboardEvent): void => {
+      const stream = streamEl.current
+      const sel = document.getSelection()
+      if (!stream || !sel || sel.isCollapsed || !e.clipboardData) return
+      const undrawn = [...stream.querySelectorAll<HTMLElement>('.cv-undrawn-code')].filter((el) =>
+        sel.containsNode(el, true)
+      )
+      if (!undrawn.length) return
+      for (const el of undrawn) el.hidden = false
+      const text = sel.toString()
+      for (const el of undrawn) el.hidden = true
+      e.clipboardData.setData('text/plain', text)
+      e.preventDefault()
+    }
+    document.addEventListener('copy', copyUndrawnToo)
+    return () => document.removeEventListener('copy', copyUndrawnToo)
+  }, [])
 
   const anchored = useRef(0)
   useEffect(() => {
@@ -902,7 +989,7 @@ function UndrawnRows({
       rows
         .slice(0, shown)
         .map((r) => r.text || ' ')
-        .join(''),
+        .join('\n'),
     [rows, shown]
   )
   return (

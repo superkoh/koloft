@@ -1673,6 +1673,88 @@ describe('CodexSessions', () => {
     expect(sessions.members().has(codexSessionKey(A))).toBe(false)
   })
 
+  // CODEX§16
+  it.each([
+    { where: 'on another machine', machine: 'box', told: [['owner', 'check the logs']] },
+    { where: 'on this Mac', machine: undefined, told: [] }
+  ])(
+    'a Codex tab $where whose turn was working when Koloft quit, and whose thread holds that turn completed, tells it once reopened only when its app-server ran on the machine',
+    async ({ machine, told }) => {
+      if (machine) {
+        deps.machine = fakeMachine({
+          tabFiles: (tabId) => ({ dir: path.join(directory, tabId), pushedLine: () => '' })
+        })
+        deps.remoteDirExists = async () => true
+      }
+      const leftTurn = {
+        id: 'left',
+        status: 'completed',
+        completedAt: 1791012578,
+        items: [
+          {
+            type: 'userMessage',
+            id: 'u1',
+            content: [{ type: 'text', text: 'check the logs', text_elements: [] }]
+          },
+          { type: 'agentMessage', id: 'a1', text: 'All clear.', phase: 'final_answer' }
+        ]
+      }
+      mocks.request.mockImplementation(async (method: string, params: Record<string, unknown>) =>
+        method === 'thread/read'
+          ? { thread: { id: A, cwd: '/srv/repo', turns: params.includeTurns ? [leftTurn] : [] } }
+          : historyOrTrustedHooks(method)
+      )
+      vi.mocked(sessions.availability).mockRestore()
+      const folder = machine ? '/srv/repo' : repo
+      const cwd = keyedOn(machine, folder)!
+      await sessions.launch({ kind: 'codex', cwd })
+      bind(0, A, folder)
+      transports[0].options.onFrame('server', {
+        method: 'turn/started',
+        params: { threadId: A, turn: { id: 'left' } }
+      })
+      await sessions.stopAll()
+      await BackgroundFile.whenAllWritten()
+
+      sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
+      const reopened = await sessions.resume({ sessionId: codexSessionKey(A, machine), cwd })
+      const receive = transports[1].options.onFrame
+      receive('client', {
+        id: 1,
+        method: 'thread/resume',
+        params: { threadId: A, excludeTurns: true }
+      })
+      receive('server', {
+        id: 1,
+        result: {
+          thread: {
+            id: A,
+            cwd: folder,
+            name: 'A session',
+            createdAt: 1,
+            status: { type: 'idle' },
+            turns: []
+          }
+        }
+      })
+      const ended = () =>
+        vi
+          .mocked(deps.events)
+          .mock.calls.flatMap(([tab, event]) =>
+            tab === reopened.id && event.type === 'turn-ended'
+              ? [event.turn.said.map((line) => [line.who, line.text])]
+              : []
+          )
+      if (told.length) await vi.waitFor(() => expect(ended()).toEqual([told]))
+      else {
+        await new Promise((resolve) =>
+          setTimeout(resolve, A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS)
+        )
+        expect(ended()).toEqual([])
+      }
+    }
+  )
+
   it('a waiting Codex session turns idle after 4 minutes and closes itself 30 minutes later, but not while a background command is still open', async () => {
     vi.useFakeTimers()
     const closes: string[] = []

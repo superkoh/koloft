@@ -488,19 +488,23 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     const tree = page.locator('.wb-panel .bv-sec[data-section="tree"]')
     const kids = tree.locator(`.ft-node[data-path^="${dir}/"]`)
     const more = tree.locator('.ft-node[data-kind="more"]')
+    const lastFile = path.join(dir, `f${String(BIG_FOLDER_FILES - 1).padStart(4, '0')}.txt`)
     await browseRow(page, dir).click()
-    await expect(kids).toHaveCount(500, { timeout: 30_000 })
-    await expect(more).toHaveText(/Show 500 more · 703 not shown/)
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 30_000 })
     await more.click()
-    await expect(kids).toHaveCount(1000)
+    await expect(more).toHaveText(/Show 203 more · 203 not shown/)
     await more.click()
-    await expect(kids).toHaveCount(BIG_FOLDER_FILES)
     await expect(more).toHaveCount(0)
+    await page.locator('.wb-panel .bv-body').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await expect(browseRow(page, lastFile)).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => rowInsideScrollingTreeBody(page, lastFile)).toBe(true)
 
     await browseRow(page, dir).click()
     await expect(kids).toHaveCount(0)
     await browseRow(page, dir).click()
-    await expect(kids).toHaveCount(500, { timeout: 30_000 })
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 30_000 })
 
     const late = path.join(dir, 'f1100.txt')
     await searchToggle(page).click()
@@ -510,10 +514,13 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await searchToggle(page).click()
     const revealed = browseRow(page, late)
     await expect(revealed).toHaveClass(/\bactive\b/, { timeout: 25_000 })
-    await expect(kids).toHaveCount(501)
+    await expect.poll(() => rowInsideScrollingTreeBody(page, late), { timeout: 15_000 }).toBe(true)
+    await expect(more).toHaveText(/Show 500 more · 702 not shown/)
 
     const written = path.join(dir, 'a-new.txt')
     fs.writeFileSync(written, 'n\n')
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 25_000 })
+    await browseRow(page, dir).evaluate((el) => el.scrollIntoView({ block: 'start' }))
     await expect(browseRow(page, written)).toBeVisible({ timeout: 25_000 })
   })
 

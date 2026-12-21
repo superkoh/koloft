@@ -1133,6 +1133,84 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
+  // ADR-0039 CODEX§16
+  test('E-RC-27: a remote Codex tab whose turn was working when Koloft quit, and that finished on the machine while Koloft was closed, comes back after the relaunch with a new hollow ring on its row for that turn; the idle tab beside it keeps only the ring it already had', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    fs.writeFileSync(
+      path.join(machineHome(env), 'fake-codex-busy-ms'),
+      String(TURN_OUTLIVES_THE_QUIT_MS)
+    )
+    const answers = (): string[] =>
+      codexAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+    const sessionOfTab = async (page: Page, tabId: string): Promise<string | undefined> =>
+      (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+        ?.sessionId
+    const ringsBySession = async (page: Page): Promise<Record<string, number>> =>
+      Object.fromEntries(
+        (await pendingAttention(page)).flatMap((mark) =>
+          mark.kind === 'turn-done' && mark.sessionId ? [[mark.sessionId, mark.at]] : []
+        )
+      )
+    const first = await launchWithRemote(env)
+    let idleSession: string | undefined
+    let workingSession: string | undefined
+    let idleRingAt = 0
+    let quitAt = 0
+    try {
+      await addRemoteWorkspace(first.page, env)
+      await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+      await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(1)
+      await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+      await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(2)
+      const [idleTab, workingTab] = machineServers(env).map((s) => s.tabId!)
+      const rows = wsRows(first.page, REMOTE_WS_NAME)
+      await expect(rows.and(first.page.locator('.st-waiting'))).toHaveCount(2, {
+        timeout: 60_000
+      })
+      await expect.poll(() => sessionOfTab(first.page, idleTab)).toBeTruthy()
+      await expect.poll(() => sessionOfTab(first.page, workingTab)).toBeTruthy()
+      idleSession = await sessionOfTab(first.page, idleTab)
+      workingSession = await sessionOfTab(first.page, workingTab)
+      await first.page.evaluate(
+        ([id, line]) => window.api.terminal.write(id, line),
+        [workingTab, '/busy\r']
+      )
+      await expect(rows.and(first.page.locator('.st-working'))).toHaveCount(1, {
+        timeout: 30_000
+      })
+      await expect
+        .poll(async () => Object.keys(await ringsBySession(first.page)), { timeout: 30_000 })
+        .toEqual([idleSession])
+      idleRingAt = (await ringsBySession(first.page))[idleSession!]
+      quitAt = Date.now()
+    } finally {
+      await quitAndClose(first.app)
+    }
+    await expect
+      .poll(answers, { timeout: TURN_OUTLIVES_THE_QUIT_MS + 30_000 })
+      .toContain('Codex fixture answered: /busy')
+
+    const again = await launchWithRemote(env)
+    try {
+      await expect
+        .poll(async () => Object.keys(await ringsBySession(again.page)).sort(), {
+          timeout: 90_000
+        })
+        .toEqual([idleSession, workingSession].sort())
+      const rings = await ringsBySession(again.page)
+      expect(rings[idleSession!]).toBe(idleRingAt)
+      expect(rings[workingSession!]).toBeGreaterThan(quitAt)
+      await expect(
+        wsRows(again.page, REMOTE_WS_NAME).locator('.ws-tab-unread.just-done')
+      ).toHaveCount(2)
+    } finally {
+      await quitAndClose(again.app)
+    }
+  })
+
   test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, the hollow ring of its unseen turn and its tab stay — and clicking it wakes the same thread on a new server there', async ({
     env
   }) => {
