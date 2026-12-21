@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { stopToolShellHere, whyNotStopped } from '../../src/agents/claude/main/stopShell'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const SID = 'sid-1'
 const started: ChildProcess[] = []
@@ -19,7 +19,7 @@ const groupAlive = (pid: number): boolean => {
 
 // CC§8
 function toolShell(taskId: string): { pid: number; output: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-shell-'))
+  const root = tempFolderGoneAfterTheTest('stop-shell-')
   const tasks = path.join(root, SID, 'tasks')
   fs.mkdirSync(tasks, { recursive: true })
   const output = path.join(tasks, `${taskId}.output`)

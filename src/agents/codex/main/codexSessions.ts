@@ -1035,7 +1035,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     // ADR-0026 CODEX§11
     const trustNow = freshWorktree
       ? [workspace, cwd]
-      : opts.scheduled && resource?.managed && (await this.trustsFolder(workspace))
+      : resource?.managed && (await this.trustsFolder(workspace))
         ? [cwd]
         : []
     for (const dir of trustNow) trust(dir, processEnv)

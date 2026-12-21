@@ -47,6 +47,9 @@ export function formatFailedTurnReply(
 
 export const MAX_READ_TURNS = 20
 
+export const saidNothing = (turn: Turn): boolean =>
+  !turn.said.length && !turn.reply && !turn.cutShort
+
 export class ReplyTails {
   private states = new WeakMap<Turn, { afterTool: string; lastNonEmpty: string }>()
 
@@ -72,6 +75,7 @@ export class ReplyTails {
 export class TurnLog {
   private turns: Turn[] = []
   private ended = new WeakSet<Turn>()
+  private silentTurnsDroppedAfter = new WeakMap<Turn, number>()
   private tails = new ReplyTails()
 
   add(line: SaidLine, joinsOpenTurn = false, recordTail = true): void {
@@ -83,9 +87,14 @@ export class TurnLog {
       turn.at = line.at
       return
     }
-    const turn = open && (joinsOpenTurn || !open.reply) ? open : this.start()
+    const turn =
+      open && (joinsOpenTurn || (!open.reply && !saidNothing(open))) ? open : this.start()
     turn.said.push(line)
     turn.at = line.at
+  }
+
+  promptWithNoLine(at: number): void {
+    if (!this.open()) this.start().at = at
   }
 
   toolUsed(): void {
@@ -112,12 +121,39 @@ export class TurnLog {
     return true
   }
 
+  reopen(turn: Turn): boolean {
+    if (turn !== this.turns[this.turns.length - 1]) return false
+    return this.ended.delete(turn)
+  }
+
   last(n: number): Turn[] {
-    return this.turns.slice(-n)
+    return this.turns.filter((turn) => !saidNothing(turn)).slice(-n)
+  }
+
+  withTurnsAfterIt(turnsAfterIt: number): Turn | undefined {
+    let left = turnsAfterIt
+    for (let i = this.turns.length - 1; i >= 0; i--) {
+      const turn = this.turns[i]
+      left -= this.silentTurnsDroppedAfter.get(turn) ?? 0
+      if (left < 0) return undefined
+      if (left === 0) return turn
+      left--
+    }
+    return undefined
   }
 
   private start(): Turn {
     const turn: Turn = { said: [], reply: '', at: 0 }
+    const latest = this.turns[this.turns.length - 1]
+    if (latest && saidNothing(latest)) {
+      this.turns.pop()
+      const before = this.turns[this.turns.length - 1]
+      if (before)
+        this.silentTurnsDroppedAfter.set(
+          before,
+          (this.silentTurnsDroppedAfter.get(before) ?? 0) + 1
+        )
+    }
     this.turns.push(turn)
     if (this.turns.length > MAX_READ_TURNS) this.turns.shift()
     return turn

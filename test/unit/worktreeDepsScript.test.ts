@@ -3,8 +3,18 @@ import { spawnSync, execFileSync, type SpawnSyncReturns } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-
-const script = path.resolve(__dirname, '../../scripts/worktree-deps.mjs')
+import {
+  FETCH_VENDOR_CALL,
+  copyWorktreeDepsScripts,
+  fakeNode,
+  fetchFromNowOn,
+  killLeftovers,
+  killMidway,
+  locksIn,
+  sessionStartWhoseFetchHangs,
+  vendorBehind,
+  vendorUpToDate
+} from './helpers/vendorFetch'
 
 const GIT_ENV = {
   ...process.env,
@@ -16,6 +26,7 @@ const GIT_ENV = {
 
 const createdDirs: string[] = []
 afterEach(() => {
+  killLeftovers()
   for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -28,9 +39,14 @@ function tmp(prefix: string): string {
 function repoWithWorktree(): { main: string; worktree: string } {
   const main = tmp('koloft-wtdeps-')
   execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', main], { env: GIT_ENV })
-  execFileSync('git', ['-C', main, 'commit', '-q', '--allow-empty', '-m', 'init'], { env: GIT_ENV })
+  copyWorktreeDepsScripts(main)
+  fs.writeFileSync(path.join(main, '.gitignore'), 'node_modules\nvendor\n')
+  execFileSync('git', ['-C', main, 'add', '-A'], { env: GIT_ENV })
+  execFileSync('git', ['-C', main, 'commit', '-q', '-m', 'init'], { env: GIT_ENV })
   const worktree = path.join(main, 'wt')
   execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'wt', worktree], { env: GIT_ENV })
+  vendorUpToDate(main)
+  vendorUpToDate(worktree)
   return { main, worktree }
 }
 
@@ -43,13 +59,12 @@ function fakeBins(failingNpmArg?: string): { bin: string; calls: string } {
     `#!/bin/sh\necho "npm $*" >> "${calls}"\n[ "$1" = ci ] && mkdir node_modules\n${npmFails}exit 0\n`,
     { mode: 0o755 }
   )
-  fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\necho "node $*" >> "${calls}"\nexit 0\n`, {
-    mode: 0o755
-  })
+  fakeNode(bin, calls)
   return { bin, calls }
 }
 
 function runHook(cwd: string, bin: string, { here = false } = {}): SpawnSyncReturns<string> {
+  const script = path.join(cwd, 'scripts', 'worktree-deps.mjs')
   return spawnSync(process.execPath, [script, ...(here ? ['--here'] : [])], {
     cwd,
     input: here ? '' : JSON.stringify({ cwd }),
@@ -78,14 +93,14 @@ describe('worktree-deps SessionStart hook', () => {
     ])
   })
 
-  it('does nothing in the main checkout', () => {
+  it('does nothing in the main checkout whose vendor/ is up to date', () => {
     const { main } = repoWithWorktree()
     const { bin, calls } = fakeBins()
     expect(runHook(main, bin).status).toBe(0)
     expect(callsIn(calls)).toEqual([])
   })
 
-  it('does nothing in a worktree that already has node_modules', () => {
+  it('does nothing in a worktree that already has node_modules and an up-to-date vendor/', () => {
     const { worktree } = repoWithWorktree()
     fs.mkdirSync(path.join(worktree, 'node_modules'))
     const { bin, calls } = fakeBins()
@@ -149,5 +164,88 @@ describe('worktree-deps SessionStart hook', () => {
     const { bin, calls } = fakeBins()
     expect(runHook(worktree, bin).status).toBe(0)
     expect(callsIn(calls)).toEqual([])
+  })
+
+  describe('when only vendor/ is behind', () => {
+    const CHECKOUTS = ['the main checkout', 'a linked worktree that has node_modules'] as const
+    type Checkout = (typeof CHECKOUTS)[number]
+
+    function checkoutWithVendorBehind(kind: Checkout): {
+      root: string
+      gitDir: string
+      kept: string
+    } {
+      const { main, worktree } = repoWithWorktree()
+      const root = kind === 'the main checkout' ? main : worktree
+      const kept = path.join(root, 'node_modules', 'kept')
+      fs.mkdirSync(kept, { recursive: true })
+      vendorBehind(root)
+      return { root, gitDir: root === main ? path.join(main, '.git') : gitDirOf(main), kept }
+    }
+
+    it.each(CHECKOUTS)('runs only the vendor/ fetch in %s', (kind) => {
+      const { root, kept } = checkoutWithVendorBehind(kind)
+      const { bin, calls } = fakeBins()
+      expect(runHook(root, bin).status).toBe(0)
+      expect(callsIn(calls)).toEqual([FETCH_VENDOR_CALL])
+      expect(fs.existsSync(kept)).toBe(true)
+    })
+
+    it.each(
+      CHECKOUTS.flatMap((kind) => [
+        [kind, 'its process is gone'],
+        [kind, 'it was not touched for longer than the silent-lock limit']
+      ])
+    )(
+      'after a vendor/ fetch in %s is killed midway, the next session start fetches again, and only that, once the lock is dead because %s',
+      async (kind, death) => {
+        const { root, gitDir, kept } = checkoutWithVendorBehind(kind)
+        const { bin, calls } = fakeBins()
+        await killMidway(await sessionStartWhoseFetchHangs(root, bin))
+        if (death !== 'its process is gone') {
+          const left = locksIn(gitDir)
+          expect(left).toHaveLength(1)
+          const lock = path.join(gitDir, left[0])
+          fs.writeFileSync(lock, String(process.pid))
+          const longAgo = new Date(Date.now() - 10 * 60_000)
+          fs.utimesSync(lock, longAgo, longAgo)
+        }
+        fetchFromNowOn(bin, 'works')
+        expect(runHook(root, bin).status).toBe(0)
+        expect(callsIn(calls)).toEqual([FETCH_VENDOR_CALL, FETCH_VENDOR_CALL])
+        expect(fs.existsSync(kept)).toBe(true)
+      }
+    )
+
+    it.each(CHECKOUTS)(
+      'while a vendor/ fetch in %s is really still running, a second session start does not start another',
+      async (kind) => {
+        const { root } = checkoutWithVendorBehind(kind)
+        const { bin, calls } = fakeBins()
+        await sessionStartWhoseFetchHangs(root, bin)
+        fetchFromNowOn(bin, 'works')
+        expect(runHook(root, bin).status).toBe(0)
+        expect(callsIn(calls)).toEqual([FETCH_VENDOR_CALL])
+      }
+    )
+
+    it.each(CHECKOUTS)('a vendor/ fetch that finishes in %s leaves no lock behind', (kind) => {
+      const { root, gitDir } = checkoutWithVendorBehind(kind)
+      const { bin, calls } = fakeBins()
+      runHook(root, bin)
+      expect(callsIn(calls)).toEqual([FETCH_VENDOR_CALL])
+      expect(locksIn(gitDir)).toEqual([])
+    })
+
+    it('a vendor/ fetch that fails says so, and the worktree is not counted as failed: the next session start keeps node_modules, runs no npm ci and fetches again', () => {
+      const { root, kept } = checkoutWithVendorBehind('a linked worktree that has node_modules')
+      const { bin, calls } = fakeBins()
+      fetchFromNowOn(bin, 'fails')
+      expect(runHook(root, bin).stderr).toMatch(/fetching vendor\/ failed/i)
+      fetchFromNowOn(bin, 'works')
+      runHook(root, bin)
+      expect(callsIn(calls)).toEqual([FETCH_VENDOR_CALL, FETCH_VENDOR_CALL])
+      expect(fs.existsSync(kept)).toBe(true)
+    })
   })
 })
