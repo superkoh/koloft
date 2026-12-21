@@ -506,7 +506,7 @@ function claudeTokenFromKeychain(): string {
   if (!account) return ''
   try {
     return keychainSecret(
-      process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth',
+      process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth',
       account
     )
   } catch {

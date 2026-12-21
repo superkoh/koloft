@@ -38,12 +38,12 @@ async function callAgyApi(
   conversationId: string,
   action: AgyApiAction,
   text: string
-): Promise<boolean> {
+): Promise<void> {
   const r = await machine.run(agyApiCmd(tmuxName, conversationId, action), {
     input: Buffer.from(text),
     timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
   })
-  return r.code === 0
+  if (r.code !== 0) throw new Error(`its API on ${machine.name} did not take it: ${problemOf(r)}`)
 }
 
 export const agySend = (
@@ -51,22 +51,21 @@ export const agySend = (
   tmuxName: string,
   conversationId: string,
   text: string
-): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'send', text)
+): Promise<void> => callAgyApi(machine, tmuxName, conversationId, 'send', text)
 
 export const agyRename = (
   machine: Machine,
   tmuxName: string,
   conversationId: string,
   title: string
-): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'rename', title)
+): Promise<void> => callAgyApi(machine, tmuxName, conversationId, 'rename', title)
 
 export const agyCancelStep = (
   machine: Machine,
   tmuxName: string,
   conversationId: string,
   stepIndex: number
-): Promise<boolean> =>
-  callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
+): Promise<void> => callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
 
 // AGY§13
 export async function agyBackgroundTasks(

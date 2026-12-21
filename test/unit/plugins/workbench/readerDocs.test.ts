@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 import type { PreviewItem, SessionInfo } from '@shared/types'
 import type { Turn } from '@shared/turns'
 import type { AssistJob } from '../../../../src/core/assistModels'
@@ -25,7 +26,7 @@ const turn = (reply: string): Turn => ({
 
 let dir: string
 beforeEach(() => {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'reader-docs-')))
+  dir = fs.realpathSync(tempFolderGoneAfterTheTest('reader-docs-'))
 })
 
 function setup(opts: {

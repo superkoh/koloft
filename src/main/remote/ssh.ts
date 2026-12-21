@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { pipeline, Transform, type Readable, type TransformCallback } from 'stream'
@@ -63,11 +63,12 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
   movesAtStart: number,
-  r: R
+  r: R,
+  endedByKoloft = false
 ): R {
   if (movesOf(host) !== movesAtStart) return r
   const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
-  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT
+  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return r
 }
@@ -245,25 +246,44 @@ export function listenOverSsh(
   onEnd: () => void
 ): () => void {
   const sent = markedFirst(remoteCmd)
-  const movesAtStart = movesOf(host)
   const child = spawn('ssh', ['-n', ...backgroundOptions(host, opts.controlDir), host, sent], {
     stdio: ['ignore', 'pipe', 'pipe']
   })
-  let stderr = ''
+  noteMasterRoomWhenItEnds(host, child)
   let answering = false
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (answering) onLine(line)
     else answering = line.endsWith(ANSWER_STARTS)
   })
-  child.stderr
-    .setEncoding('utf8')
-    .on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_KEPT)))
   child.on('error', () => {})
-  child.on('close', (code) => {
-    noteMasterRoom(host, movesAtStart, { code, stderr })
-    onEnd()
+  child.on('close', onEnd)
+  return () => {
+    markEndedByKoloft(child)
+    child.kill()
+  }
+}
+
+const endedByKoloft = new WeakSet<ChildProcess>()
+
+// PLATFORM§33
+export function markEndedByKoloft(ssh: ChildProcess): void {
+  const stillRunning =
+    ssh.exitCode === null && ssh.signalCode === null && !ssh.stdout?.readableEnded
+  if (stillRunning) endedByKoloft.add(ssh)
+}
+
+// PLATFORM§33
+export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): void {
+  const movesAtStart = movesOf(host)
+  if (child.spawnargs.some((a) => a.endsWith(`/${SPILL_MASTER}`)) !== onSpill(movesAtStart)) return
+  let stderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
+    if (refusedByAFullMaster({ stderr })) noteMasterRoom(host, movesAtStart, { code: null, stderr })
   })
-  return () => child.kill()
+  child.on('close', (code) =>
+    noteMasterRoom(host, movesAtStart, { code, stderr }, endedByKoloft.has(child))
+  )
 }
 
 // PLATFORM§33 CC§13

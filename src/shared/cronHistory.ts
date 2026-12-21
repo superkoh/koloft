@@ -39,8 +39,8 @@ function histBase(h: HistoryLine): string {
   if (h.state === 'quit') return 'Agent quit'
   if (h.state === 'finished') return 'Done — closed itself'
   if (h.state === 'ended') return 'Ended — Koloft quit'
-  if (h.state === 'failed') return 'Could not start'
   const n = h.count ?? 1
+  if (h.state === 'failed') return n > 1 ? `Could not start ${n} times` : 'Could not start'
   if (h.state === 'missed') {
     return n > 1
       ? `Missed ${n} times — Koloft was closed or asleep`

@@ -506,6 +506,15 @@ describe('TerminalOutput — a tab off screen gets its output in fewer, larger b
     expect(sent.map((s) => s.data)).toEqual(['a', 'b\x1b]4;15;?\x07'])
   })
 
+  it('a question whose start comes right after a whole question in one read, and whose end comes in the next, is not kept waiting', () => {
+    const { out, sent } = offScreenTab()
+    out.push('t', 'a')
+    vi.advanceTimersByTime(1)
+    out.push('t', 'b\x1b[6n\x1b]11;')
+    out.push('t', '?\x07')
+    expect(sent.map((s) => s.data)).toEqual(['a', 'b\x1b[6n\x1b]11;', '?\x07'])
+  })
+
   it('output after a question that went out waits for the batch again', () => {
     const { out, sent } = offScreenTab()
     out.push('t', 'a')
