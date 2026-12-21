@@ -3,6 +3,7 @@ import path from 'path'
 import { isPlaceholderSessionTitle } from '@shared/types'
 import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
+import { isRemoteKey } from '@shared/remoteKey'
 import type {
   BackendSessionRow,
   ResumeFailure,
@@ -107,10 +108,10 @@ export function planResume(
   probes: ResumeProbes,
   bucketDir?: string
 ): Promise<ResumePlan> {
-  return planWithProbes(row, probes, bucketDir).catch((): ResumePlan => ({
-    action: 'unavailable',
-    reason: 'unreachable'
-  }))
+  return planWithProbes(row, probes, bucketDir).catch((error): ResumePlan => {
+    if (!row || !isRemoteKey(row.cwd)) throw error
+    return { action: 'unavailable', reason: 'unreachable' }
+  })
 }
 
 async function planWithProbes(

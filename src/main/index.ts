@@ -1729,7 +1729,7 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) => host.dirExistsOrThrow(host.keyed(p)),
+    dirExists: (p) => hosts.machineOf(cwd)!.sessionDirThere(host.keyed(p)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)

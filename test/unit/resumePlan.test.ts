@@ -8,6 +8,7 @@ import {
   type ResumeProbes
 } from '../../src/main/resumePlan'
 import { PLACEHOLDER_TITLES, type SessionRow, type WorktreeStateMeta } from '@shared/types'
+import { formatRemoteKey } from '@shared/remoteKey'
 
 const REPO = '/repo'
 const WT = '/repo/.claude/worktrees/session-tab'
@@ -194,33 +195,38 @@ describe('planResume: the resume start follows the transcript slug (§1✎)', ()
   })
 })
 
-describe('planResume: the machine the session lives on cannot be reached (a probe fails)', () => {
+describe('planResume: the machine a remote session lives on cannot be reached (its folder probe fails)', () => {
   const unreachable = { action: 'unavailable', reason: 'unreachable' }
   const sshFailed = async (): Promise<never> => {
     throw new Error('ssh: connect to host lab port 22: Connection refused')
   }
+  const onTheMachine = (p: string): string => formatRemoteKey('lab', p)
 
   it('says unreachable, not that the folder is gone, when the folder probe fails', async () => {
-    expect(await planResume(row({ cwd: '/gone' }), probes({ dirExists: sshFailed }))).toEqual(
-      unreachable
-    )
+    expect(
+      await planResume(row({ cwd: onTheMachine('/gone') }), probes({ dirExists: sshFailed }))
+    ).toEqual(unreachable)
   })
 
   it('says unreachable rather than rebuilding a worktree it could not look at', async () => {
     expect(
-      await planResume(row({ cwd: WT, worktree: 'session-tab' }), probes({ dirExists: sshFailed }))
+      await planResume(
+        row({ cwd: onTheMachine(WT), worktree: 'session-tab' }),
+        probes({ dirExists: sshFailed })
+      )
     ).toEqual(unreachable)
     expect(
-      await planResume(row({ worktreeState: binding }), probes({ dirExists: sshFailed }))
+      await planResume(
+        row({ cwd: onTheMachine(REPO), worktreeState: binding }),
+        probes({ dirExists: sshFailed })
+      )
     ).toEqual(unreachable)
   })
 
-  it('says unreachable when the machine drops during a later git probe', async () => {
-    const plan = await planResume(
-      row({ worktreeState: binding }),
-      probes({ dirExists: (p) => p === REPO, branchExists: sshFailed })
-    )
-    expect(plan).toEqual(unreachable)
+  it('never calls a local session unreachable: a failing probe there is passed on as an error', async () => {
+    await expect(
+      planResume(row({ cwd: '/gone' }), probes({ dirExists: sshFailed }))
+    ).rejects.toThrow('Connection refused')
   })
 })
 
