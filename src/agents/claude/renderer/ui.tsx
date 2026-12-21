@@ -5,8 +5,8 @@ import { SHIM_FOUND_NO_ACCOUNT_NOTICE } from '../shared/shimFoundNoAccount'
 import { usage } from './usage'
 import './ui.css'
 
-const VERIFIED_IN_THE_KEYCHAIN =
-  'What you paste is used only to verify and to write the Keychain entry — never echoed, never written to a file. A failed check still saves the account, marked UNVERIFIED.'
+const VERIFIED_THEN_LOCKED_ON_THIS_MAC =
+  'What you paste is used only to verify it, then Koloft locks it and keeps it on this Mac — never echoed, never written in plain text. A failed check still saves the account, marked UNVERIFIED.'
 
 const accounts = {
   emptyLine: `No accounts yet — add one below. ${agent.name} sessions start only once there is one.`,
@@ -27,13 +27,17 @@ const accounts = {
     oauth: {
       title: 'Paste token',
       placeholder: `sk-ant-oat01-… (from ${agent.signInCommand})`,
-      hint: VERIFIED_IN_THE_KEYCHAIN
+      hint: VERIFIED_THEN_LOCKED_ON_THIS_MAC
     },
-    apikey: { title: 'Add API key', placeholder: 'sk-ant-api03-…', hint: VERIFIED_IN_THE_KEYCHAIN },
+    apikey: {
+      title: 'Add API key',
+      placeholder: 'sk-ant-api03-…',
+      hint: VERIFIED_THEN_LOCKED_ON_THIS_MAC
+    },
     custom: {
       title: 'Add custom endpoint',
       placeholder: 'Key issued by that endpoint',
-      hint: VERIFIED_IN_THE_KEYCHAIN
+      hint: VERIFIED_THEN_LOCKED_ON_THIS_MAC
     }
   },
   baseUrlPlaceholders: { custom: 'Base URL (e.g. https://example.com/api/anthropic)' }
