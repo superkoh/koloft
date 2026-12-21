@@ -45,12 +45,14 @@ const linesIn = (slot: string, lines: readonly string[]): string =>
   composePrompt(slot, { values: { lines: lines.join('') } })
 
 export const pluginsChangedNews = (
-  now: readonly { name: string; on: boolean }[],
+  now: readonly { name: string; on: boolean; where: string }[],
   lines: readonly string[] = []
 ): string =>
   composePrompt('butler-plugins-changed', {
     values: {
-      'plugins-now': now.map(({ name, on }) => `${name} is now ${on ? 'on' : 'off'}`).join(', '),
+      'plugins-now': now
+        .map(({ name, on, where }) => `${name} is now ${on ? 'on' : 'off'} ${where}`)
+        .join(', '),
       'lines-gained': lines.length > 0 ? linesIn('butler-lines-gained', lines) : ''
     }
   })
