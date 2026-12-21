@@ -3787,6 +3787,19 @@ is open in another app" (§5). SIGKILL to every process of the tree ended them, 
 resume then worked. Debian's `sh` (dash) refuses `kill -KILL -- -<pgid>` ("Illegal number:
 -"); `kill -- -<pgid>` and `kill -s KILL <pid> …` work.
 
+**A turn left with no client finishes, and a later server's `thread/resume` hands it back
+`completed` under the same id.** Checked 2026-12-21 with codex-cli 0.177.3 on macOS, one
+run each, a throwaway `CODEX_HOME` with a made-up API key and a local stand-in Responses
+server that answered after 6 s: `app-server --listen ws://…`, `thread/start`, `turn/start`
+(its reply's `turn.id`), the WebSocket closed 0.8 s later. With the server left 10 s, the
+stand-in answered, and after a SIGKILL to the server's process group a fresh stdio
+`app-server`'s `thread/resume` answered the thread `idle` and that turn
+`{id: <the same id>, status: "completed", completedAt, items: [userMessage, agentMessage
+"LAST-WORDS-1"]}`. With the server SIGKILLed 1 s after the close, before the answer, the
+same resume held the turn `status: "interrupted"`, `completedAt: null`, only its
+`userMessage`. So the id `turn/started` gave says, on the next resume, whether that turn
+ran to its end while nobody watched.
+
 **`--listen` refuses a socket folder others can write.** Measured 2026-10-17 on an Ubuntu
 24.04.5 VM (tart, arm64, kernel 7.0), `@openai/codex@0.162.0` by npm, login umask `0002`:
 with the socket's folder made `drwxrwxr-x` by `mkdir -p`, `codex app-server --listen
@@ -3917,19 +3930,6 @@ account); one run of each case unless a bullet says more.
     `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
     went out as `turn/steer` of it; refused the same way, the TUI sent the words as
     `turn/start`.
-
-**A turn left with no client finishes, and a later server's `thread/resume` hands it back
-`completed` under the same id.** Checked 2026-12-21 with codex-cli 0.177.3 on macOS, one
-run each, a throwaway `CODEX_HOME` with a made-up API key and a local stand-in Responses
-server that answered after 6 s: `app-server --listen ws://…`, `thread/start`, `turn/start`
-(its reply's `turn.id`), the WebSocket closed 0.8 s later. With the server left 10 s, the
-stand-in answered, and after a SIGKILL to the server's process group a fresh stdio
-`app-server`'s `thread/resume` answered the thread `idle` and that turn
-`{id: <the same id>, status: "completed", completedAt, items: [userMessage, agentMessage
-"LAST-WORDS-1"]}`. With the server SIGKILLed 1 s after the close, before the answer, the
-same resume held the turn `status: "interrupted"`, `completedAt: null`, only its
-`userMessage`. So the id `turn/started` gave says, on the next resume, whether that turn
-ran to its end while nobody watched.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
