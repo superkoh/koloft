@@ -286,9 +286,20 @@ unsigned build.
 Everything lives in **Settings** (⌘, or the gear at the left of the title bar):
 
 - **Welcome** — the first-run walkthrough and the tips, re-openable any time.
-- **Sessions** — which tool a new session runs by default: Claude Code, or OpenAI's Codex
-  CLI once it is installed (on by default; a switch here turns it off).
-- **Accounts** — turn on multi-account mode and add accounts.
+- **Sessions** — three parts:
+  - Session methods: the default method a new session starts with (⏎ starts it; ⇧⏎
+    picks another), and a switch for each of Claude, Codex and Antigravity. All three
+    are on by default; the last one on cannot be turned off. Each row says which
+    account it runs on (from Accounts) and what Koloft found on this Mac: the version,
+    or why it is not there.
+  - Default model: for each method that is on, the model and thinking a new session
+    starts on, unless its workspace's Session defaults, a scheduled task, you or your
+    instructions name another. `Default` and `Same as usual` leave it to the agent.
+  - Instructions for every workspace: rules you write that every session in every
+    workspace follows, before that workspace's own. A workspace can leave them out in
+    its Session defaults; the butler does not get them.
+- **Accounts** — the accounts sessions run on. Every session runs on an account added
+  here, never on the login already on this Mac.
   - Claude: run the official `claude setup-token` login from inside the app, or paste an
     OAuth token. An API key or custom endpoint (another server that speaks the same API)
     added by an older Koloft still works as a backup, used only when you have no
@@ -306,6 +317,10 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   - Antigravity: `Sign in with Google` runs the agent's own sign-in in a terminal tab,
     and each account keeps it in its own folder. A pasted Gemini API key is the same
     backup as Codex's.
+- **Connectors** — outside services Koloft works with. Under "Code hosting (Git &
+  GitHub)":
+  - the GitHub switch: off stops the agents' GitHub commands and the pull request views
+    in the sidebar and the Workbench; git push and pull in a terminal keep working;
   - Git accounts: add one for GitHub or GitHub Enterprise (a one-time code and the
     server's sign-in page in your own browser, or a pasted token), GitLab.com, Bitbucket
     or Gitea / Forgejo / Codeberg (sign in on the site), your own GitLab or Azure DevOps
@@ -313,9 +328,6 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     without checking). Tokens live in the Keychain. Pick one per repository in its git
     panel's `Account` part; a folder with no pick keeps the machine's own git and gh
     setup.
-
-  With the mode off, sessions run a bare `claude` or `codex` on whatever login the
-  machine already has.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.

@@ -68,6 +68,8 @@ import {
   remoteSentIdsFile,
   remoteSentWordsFile,
   sentWordsLine,
+  SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
   type NoticeFile
 } from '../hookFiles'
 import type { SentNote } from '@core/agent/sessionBackends'
@@ -499,8 +501,21 @@ const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
 cat > "$d/res-$1.json.tmp" && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`
+const NOTE_LOCK_GIVEN_UP_AFTER_TENTHS_OF_A_SECOND = 30
 const appendToTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
-  `for t in "$@"; do set -- "$@" "${fileOf('$t')}"; shift; done; mkdir -p "${REMOTE_HOOK_DIR}" && tee -a "$@" >/dev/null`
+  `IFS= read -r l; mkdir -p "${REMOTE_HOOK_DIR}" || exit 1; r=0
+for t in "$@"; do
+  f="${fileOf('$t')}"; w=0
+  until ln -s "$$" "$f.lock" 2>/dev/null; do
+    w=$((w+1)); [ $w -gt ${NOTE_LOCK_GIVEN_UP_AFTER_TENTHS_OF_A_SECOND} ] && { r=1; continue 2; }
+    p=$(readlink "$f.lock" 2>/dev/null) && { kill -0 "$p" 2>/dev/null || rm -f "$f.lock"; }
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+  printf '%s\\n' "$l" >> "$f" || r=1
+  [ $(wc -l < "$f") -gt ${SENT_NOTES_TRIMMED_ONCE_PAST} ] && tail -n ${SENT_NOTES_KEPT_PER_TAB} "$f" > "$f.new" && mv "$f.new" "$f"
+  rm -f "$f.lock"
+done
+exit $r`
 const NOTE_SENT_ID = appendToTheFileOfEveryTab(remoteSentIdsFile)
 const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
 const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
@@ -803,9 +818,14 @@ export class SshHost implements Host, Machine {
     return this.git.gitFileDiffFull(this.bare(file), base, untracked)
   }
 
-  private async readWithHeader(file: string, maxBytes: number, timeoutMs?: number) {
+  private async readWithHeader(
+    file: string,
+    maxBytes: number,
+    timeoutMs?: number,
+    outOfReach = 'KOLOFT_READ_FAILED'
+  ) {
     const r = await this.sh(READ_TEXT, [this.bare(file), String(maxBytes)], { timeoutMs })
-    if (r.code !== 0) throw failure(r, 'KOLOFT_READ_FAILED')
+    if (r.code !== 0) throw failure(r, machineOutOfReach(r) ? outOfReach : 'KOLOFT_READ_FAILED')
     const { header, body } = headerAndBody(r.stdout)
     const parts = header.split(' ')
     const fp = parseFingerprint(header)
@@ -826,7 +846,12 @@ export class SshHost implements Host, Machine {
       await new Promise<void>((free) => this.wholeReadsWaiting.push(free))
     this.wholeReads++
     try {
-      const read = this.readWithHeader(file, WHOLE_FILE_MAX_BYTES, WHOLE_FILE_READ_MS)
+      const read = this.readWithHeader(
+        file,
+        WHOLE_FILE_MAX_BYTES,
+        WHOLE_FILE_READ_MS,
+        'KOLOFT_UNREACHABLE'
+      )
       return (await read).body
     } finally {
       this.wholeReads--

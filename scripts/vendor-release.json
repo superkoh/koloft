@@ -10,6 +10,10 @@
     "macArm64Sha256": "f9dc64635a5b62fbd7ad95db73268bbb8912255ac516d65d37bf7af22fcb8ffe",
     "copyingSha256": "5b2198d1645f767585e8a88ac0499b04472164c0d2da22e75ecf97ef443ab32e"
   },
+  "node": {
+    "version": "24.23.0",
+    "macArm64Sha256": "fceeebf57c1f4f18aa6aa92114e60e3a55fa8a31210fffac52a2886b24a957c6"
+  },
   "gcm": {
     "version": "3.0.1",
     "macArm64Sha256": "d285292475efe756e12a572a51a59cf6dd90edd562a77f5f64edd3636be4486e",
