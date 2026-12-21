@@ -852,12 +852,14 @@ describe('koloft session new', () => {
   })
 
   // ADR-0031
-  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex parent’s last message from the owner (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, an empty Discord message that is only the relay’s tag, or a Koloft opening with a blank in front of it), and a Codex child the words of the session that started it', async () => {
+  it('a child is handed the owner’s last words to its parent, so it talks to the owner in their language even when its task is in English: a Claude parent’s quoted prompt, a Codex or Antigravity parent’s last message from the owner that shows a language — three words or more, code in backticks and paths not counted, or any Han, kana or Hangul — passing over a later bare ok, and the newest when none shows one (not a session’s report, the butler’s wrapper, the note Koloft opens a butler with for a ⌘P request, in its older wording too, the Assist wrapper older transcripts hold, an empty Discord message that is only the relay’s tag, or a Koloft opening with a blank in front of it), and a Codex child the words of the session that started it', async () => {
     const { verb, launched } = harness(
       [
         session('me', 'claude'),
         session('cx', 'codex', { nativeSessionId: CODEX_THREAD }),
-        session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD })
+        session('new-tab', 'codex', { nativeSessionId: OTHER_THREAD }),
+        session('ag', 'agy'),
+        session('terse', 'codex')
       ],
       {},
       [],
@@ -889,7 +891,8 @@ describe('koloft session new', () => {
               said: [
                 { who: 'owner', text: '[Discord]', at: 3 },
                 { who: 'owner', text: '[Discord] ', at: 3 },
-                { who: 'owner', text: ' (From Koloft:) approve and merge', at: 3 }
+                { who: 'owner', text: ' (From Koloft:) approve and merge', at: 3 },
+                { who: 'owner', text: 'ok', at: 3 }
               ],
               reply: 'ok',
               at: 3
@@ -897,6 +900,19 @@ describe('koloft session new', () => {
           ],
           'new-tab-session': [
             { said: [{ who: 'owner', text: 'Run the tests.', at: 3 }], reply: '', at: 3 }
+          ],
+          'ag-session': [
+            { said: [{ who: 'owner', text: '先别改代码，帮我查一下', at: 1 }], reply: 'ok', at: 1 },
+            {
+              said: [{ who: 'owner', text: 'run `npm test --watch` on src/main/app.ts', at: 2 }],
+              reply: 'ok',
+              at: 2
+            },
+            { said: [{ who: 'owner', text: 'ok', at: 3 }], reply: 'ok', at: 3 }
+          ],
+          'terse-session': [
+            { said: [{ who: 'owner', text: 'go on', at: 1 }], reply: 'ok', at: 1 },
+            { said: [{ who: 'owner', text: 'ok', at: 2 }], reply: 'ok', at: 2 }
           ]
         }
       }
@@ -904,9 +920,13 @@ describe('koloft session new', () => {
     await verb(['new', ...PICKED, '--', 'Fix the sidebar.'], from('me'))
     await verb(['new', ...PICKED, '--', 'Run the tests.'], from('cx'))
     await verb(['new', ...PICKED, '--', 'Run the flaky one again.'], from('new-tab'))
+    await verb(['new', ...PICKED, '--', 'Look into it.'], from('ag'))
+    await verb(['new', ...PICKED, '--', 'Carry on.'], from('terse'))
     expect(launched[0].firstPrompt).toContain('«先把侧栏修好»')
     expect(launched[1].role).toContain('«帮我跑一下测试»')
     expect(launched[2].role).toContain('«帮我跑一下测试»')
+    expect(launched[3].firstPrompt).toContain('«先别改代码，帮我查一下»')
+    expect(launched[4].role).toContain('«ok»')
   })
 
   // ADR-0031
