@@ -171,6 +171,17 @@ function transcriptWithANote(note: string): string {
   return file
 }
 
+const taskNotification = (taskId: string, toolUseId: string): string =>
+  [
+    '<task-notification>',
+    `<task-id>${taskId}</task-id>`,
+    `<tool-use-id>${toolUseId}</tool-use-id>`,
+    `<output-file>${path.join(tmp, `${taskId}.output`)}</output-file>`,
+    '<status>completed</status>',
+    `<summary>Background task ${taskId} completed (exit code 0)</summary>`,
+    '</task-notification>'
+  ].join('\n')
+
 describe("Claude Code's hook script on this Mac, run as Claude Code runs it for each event", () => {
   let script: string
   const claudeEnv = (): NodeJS.ProcessEnv => cleanEnv({ ANT_ACCOUNT: ACCOUNT })
@@ -256,6 +267,47 @@ describe("Claude Code's hook script on this Mac, run as Claude Code runs it for 
     fs.writeFileSync(path.join(repo, 'written.txt'), 'new\n')
     r.step('shell-after (that Bash call wrote written.txt)', () =>
       fire('shell-after', { hook_event_name: 'PostToolUse', tool_use_id: 'toolu_1', cwd: repo })
+    )
+    r.step('shell-before (a Bash call that will outlive its timeout)', () =>
+      fire('shell-before', { hook_event_name: 'PreToolUse', tool_use_id: 'toolu_2', cwd: repo })
+    )
+    r.step(
+      'shell-after, at the moment Claude Code moved that call to the background, before it wrote anything',
+      () =>
+        fire('shell-after', {
+          hook_event_name: 'PostToolUse',
+          tool_use_id: 'toolu_2',
+          cwd: repo,
+          tool_response: {
+            stdout: 'before',
+            stderr: '',
+            interrupted: false,
+            isImage: false,
+            noOutputExpected: false,
+            backgroundTaskId: 'b3otk5w32',
+            backgroundOutputPath: path.join(tmp, 'b3otk5w32.output'),
+            timedOutAfterMs: 3000
+          }
+        })
+    )
+    fs.writeFileSync(path.join(repo, 'late.txt'), 'late\n')
+    r.step(
+      'prompt, the task-notification Claude Code sends when that background call ends, after it wrote late.txt',
+      () =>
+        fire('prompt', {
+          hook_event_name: 'UserPromptSubmit',
+          transcript_path: transcript,
+          prompt: taskNotification('b3otk5w32', 'toolu_2')
+        })
+    )
+    r.step(
+      'prompt, the task-notification of a background Agent call, which never ran as a Bash call',
+      () =>
+        fire('prompt', {
+          hook_event_name: 'UserPromptSubmit',
+          transcript_path: transcript,
+          prompt: taskNotification('a7f3k2q9x', 'toolu_3')
+        })
     )
     const prStatus = path.join(home, '.cache', 'ccstatusline', 'git-review', 'cached.json')
     fs.mkdirSync(path.dirname(prStatus), { recursive: true })
