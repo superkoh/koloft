@@ -13,7 +13,8 @@ import {
   resumeInFlight,
   resumeSession,
   runResume,
-  UNAVAILABLE_NOTICE
+  UNAVAILABLE_NOTICE,
+  UNREACHABLE_NOTICE
 } from '../../src/renderer/src/resumeFlow'
 import { resumeFailureMessage } from '../../src/renderer/src/agentUi'
 import { useStore } from '../../src/renderer/src/store'
@@ -75,6 +76,13 @@ describe('planToStep (D6/D8 routing)', () => {
       message: UNAVAILABLE_NOTICE
     })
     expect(UNAVAILABLE_NOTICE).toBe("This session's directory no longer exists — transcript only.")
+  })
+
+  it('says the machine cannot be reached, never that the folder is gone, when the session’s machine is unreachable', () => {
+    const step = planToStep({ action: 'unavailable', reason: 'unreachable' }, target)
+    expect(step).toMatchObject({ kind: 'notice', message: UNREACHABLE_NOTICE })
+    expect(UNREACHABLE_NOTICE).toMatch(/cannot be reached/)
+    expect(UNREACHABLE_NOTICE).not.toBe(UNAVAILABLE_NOTICE)
   })
 
   it('a session still running in another process is never opened a second time, and the notice names the process of that session’s own agent', () => {

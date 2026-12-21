@@ -489,19 +489,23 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     const tree = page.locator('.wb-panel .bv-sec[data-section="tree"]')
     const kids = tree.locator(`.ft-node[data-path^="${dir}/"]`)
     const more = tree.locator('.ft-node[data-kind="more"]')
+    const lastFile = path.join(dir, `f${String(BIG_FOLDER_FILES - 1).padStart(4, '0')}.txt`)
     await browseRow(page, dir).click()
-    await expect(kids).toHaveCount(500, { timeout: 30_000 })
-    await expect(more).toHaveText(/Show 500 more · 703 not shown/)
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 30_000 })
     await more.click()
-    await expect(kids).toHaveCount(1000)
+    await expect(more).toHaveText(/Show 203 more · 203 not shown/)
     await more.click()
-    await expect(kids).toHaveCount(BIG_FOLDER_FILES)
     await expect(more).toHaveCount(0)
+    await page.locator('.wb-panel .bv-body').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await expect(browseRow(page, lastFile)).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => rowInsideScrollingTreeBody(page, lastFile)).toBe(true)
 
     await browseRow(page, dir).click()
     await expect(kids).toHaveCount(0)
     await browseRow(page, dir).click()
-    await expect(kids).toHaveCount(500, { timeout: 30_000 })
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 30_000 })
 
     const late = path.join(dir, 'f1100.txt')
     await searchToggle(page).click()
@@ -511,10 +515,13 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
     await searchToggle(page).click()
     const revealed = browseRow(page, late)
     await expect(revealed).toHaveClass(/\bactive\b/, { timeout: 25_000 })
-    await expect(kids).toHaveCount(501)
+    await expect.poll(() => rowInsideScrollingTreeBody(page, late), { timeout: 15_000 }).toBe(true)
+    await expect(more).toHaveText(/Show 500 more · 702 not shown/)
 
     const written = path.join(dir, 'a-new.txt')
     fs.writeFileSync(written, 'n\n')
+    await expect(more).toHaveText(/Show 500 more · 703 not shown/, { timeout: 25_000 })
+    await browseRow(page, dir).evaluate((el) => el.scrollIntoView({ block: 'start' }))
     await expect(browseRow(page, written)).toBeVisible({ timeout: 25_000 })
   })
 
@@ -1163,6 +1170,34 @@ test.describe('Workbench files tab: the Browse half — lazy tree, virtual roots
       timeout: 25_000
     })
     await expect(zoomed).toHaveCount(0)
+  })
+
+  test('WB-R22: a picture on this Mac deleted while Browse’s reading area shows it says "This file no longer exists." with Close tab, as a deleted text file does, never a broken picture', async ({
+    page,
+    env
+  }) => {
+    test.slow()
+    const fx = setupChangeFixture(env.workspaces.a)
+    await startSessionIn(page, 'ws-a')
+    await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
+    await browseReady(page, fx.root)
+    await expandTo(page, fx.root, fx.paths.binary)
+    await browseRow(page, fx.paths.binary).click()
+    await expect(readingTitle(page)).toHaveText(/logo\.png$/, { timeout: 25_000 })
+    const picture = readingBody(page).locator('.img-wrap img')
+    await expect
+      .poll(() => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth), {
+        timeout: 25_000
+      })
+      .toBe(1)
+
+    fs.rmSync(fx.paths.binary)
+    await page.locator(WORKBENCH.readingReload).click()
+    const why = page.locator(WORKBENCH.readingState)
+    await expect(why).toContainText('This file no longer exists.', { timeout: 25_000 })
+    await expect(picture).toHaveCount(0)
+    await why.getByRole('button', { name: 'Close tab' }).click()
+    await expect(page.locator(`${WORKBENCH.panel} .fv-read .fv-empty`)).toBeVisible()
   })
 })
 

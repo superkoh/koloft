@@ -69,7 +69,9 @@ export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
 
 // ADR-0028
 export function opensAsOnlyKoloftSends(text: string): boolean {
-  return openingsKoloftMustHaveSent().some((o) => text.startsWith(o))
+  return openingsKoloftMustHaveSent().some(
+    (o) => text.startsWith(o) || text === o.trimEnd() || text.startsWith(`${o.trimEnd()}\n`)
+  )
 }
 
 export function noteSent(regDir: string, tabId: string, note: SentNote): void {
