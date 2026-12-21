@@ -1,7 +1,7 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist, type AssistDeps } from '../../src/main/assist'
 import { agyTokenFile, oneShotAgyHome } from '../../src/agents/agy/main/agyAccounts'
 import type { BackendId } from '../../src/shared/types'
@@ -9,7 +9,7 @@ import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 import { everyAccountHasTheJobsModel } from './helpers/assistModels'
 
 function recordingBinary(name: string, reply: string): { bin: string; log: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-assist-')
   const bin = path.join(dir, name)
   const log = path.join(dir, 'calls')
   const replyFile = path.join(dir, 'reply')
@@ -136,7 +136,7 @@ describe('Koloft Assist', () => {
   })
 
   it('runs on the next agent when a run fails, without running the failed agent again', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-fails-'))
+    const dir = tempFolderGoneAfterTheTest('koloft-assist-fails-')
     const claude = path.join(dir, 'claude')
     const runs = path.join(dir, 'runs')
     fs.writeFileSync(
@@ -281,7 +281,7 @@ describe('Koloft Assist', () => {
   })
 
   it('removes the throwaway folder, and the copy of the sign-in token in it, of a job cancelled while its target was being made', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-cancelled-'))
+    const root = tempFolderGoneAfterTheTest('koloft-assist-cancelled-')
     const home = path.join(root, 'agy-homes', 'work')
     fs.mkdirSync(path.dirname(agyTokenFile(home)), { recursive: true })
     fs.writeFileSync(agyTokenFile(home), 'made-up token', { mode: 0o600 })
@@ -313,7 +313,7 @@ describe('Koloft Assist', () => {
   describe('one time limit for the whole job', () => {
     it('runs on the next agent when one gives no answer within its own time limit', async () => {
       const LIMIT_MS = 3000
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-silent-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-silent-')
       const claude = path.join(dir, 'claude')
       fs.writeFileSync(claude, '#!/bin/sh\ncat > /dev/null\nexec sleep 30\n', { mode: 0o755 })
       const codex = recordingBinary('codex', codexAnswers('From Codex'))
@@ -393,7 +393,7 @@ describe('Koloft Assist', () => {
     })
 
     it('stops the run as soon as it says so and runs the job on the next agent', async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-busy-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-busy-')
       const codex = path.join(dir, 'codex')
       const runs = path.join(dir, 'runs')
       fs.writeFileSync(
@@ -423,7 +423,7 @@ describe('Koloft Assist', () => {
     const LIMIT_MS = 2500
 
     function codexThatAnswersOnTry(answers: string[]): { bin: string; tries: () => number } {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-late-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-late-')
       const bin = path.join(dir, 'codex')
       const count = path.join(dir, 'tries')
       const cases = answers.map((step, i) => `  ${i + 1}) ${step} ;;`).join('\n')

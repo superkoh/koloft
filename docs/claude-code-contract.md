@@ -915,6 +915,59 @@ Unless a bullet below says more, it is inferred, not checked.
   `tool_result` with `is_error: true`. An Esc before any text came back writes no
   interrupt record and no assistant record, only the prompt (4 runs per build). Since
   2.1.335 an `Interrupt` hook also fires (§1).
+- **The interrupt record carries a `promptId`: the stopped turn's, the same id its
+  UserPromptSubmit hook got as `prompt_id` — except on 2.1.293 when a typed line waits
+  in the queue, where it is the waiting line's new id. A line typed while a turn runs
+  fires its UserPromptSubmit at once with the running turn's id; when it later runs as a
+  turn of its own, that turn has a new id and no UserPromptSubmit of its own (its later
+  hooks, `Stop` and `Interrupt`, and the hook of a line typed during it, carry the new
+  id).** 2026-12-21, CC 2.1.293 (the minimum) and 2.1.353,
+  darwin-arm64, the TUI in a python pty, a throwaway `HOME`, a stand-in Messages API, a
+  hook logging the input of UserPromptSubmit, Stop, PreToolUse, PostToolUse,
+  PermissionRequest and, on 2.1.353 only, Interrupt; one run per case per build (two for
+  the first case). 2.1.353 linux-arm64 in Docker with no network, driven through tmux,
+  gave the same ids in the first and the fourth case (one run each).
+  - Esc during a Bash call, while text streamed, or on a permission dialog, then a new
+    prompt typed about 0.5 s later: the interrupt record, and the `tool_result` before
+    it, carried turn A's `promptId`; the new prompt's hook and its record carried a new
+    id. On 2.1.353 the `Interrupt` hook carried A's id too.
+  - A line typed during a Bash call (`perl -e 'sleep 30'`): its UserPromptSubmit fired
+    at once with the running turn's `prompt_id`. On 2.1.353 the command moved to the
+    background ("Command was moved to the background…", unlike the `perl` command on
+    2.1.351 in §8), the line joined the turn as a `queued_command` attachment, and an
+    Esc 1 s later wrote the interrupt record with that same id and stopped the moved
+    command too (a `<task-notification>` with `<status>killed</status>`, "stopped by the
+    user"). On 2.1.293 the line
+    waited in the queue; the Esc wrote the `tool_result` and the interrupt record with a
+    **new** id, then, 8 ms later, the line's own record with that same new id, and the
+    line ran as a turn of its own with no UserPromptSubmit of its own; its `Stop` carried
+    the new id. A prompt typed during that turn fired its hook with that new id.
+  - A turn opened by a `<task-notification>` (a background `sleep 3` ending after the
+    turn's `Stop`): its UserPromptSubmit, its record (`origin.kind:
+    "task-notification"`) and, after an Esc in it, the interrupt record all carried one
+    new id, on both builds.
+  - A line typed while text streamed, with no tool call: on both builds its hook fired at
+    once with the running turn's id, and the line waited in the queue. After turn A's
+    `Stop` it ran as a turn of its own under a new `promptId` that no hook carried; an
+    Esc in it wrote the interrupt record with that new id (and the `Interrupt` hook on
+    2.1.353 too). An Esc in turn A while the line still waited: 2.1.353 wrote A's id on
+    the interrupt record, 2.1.293 the waiting line's new id; on both builds the line's
+    record came right after and the line ran as its own turn. Which build between the
+    two changed this was not probed.
+  - Two lines typed during `!sleep 6`: their hooks fired only when the `!` command ended,
+    each with its own id. On 2.1.353 they ran as one turn (§13) whose `Stop`, interrupt
+    record and `Interrupt` hook carried the second line's id; on 2.1.293 they ran as two
+    turns, each ending under its own line's id.
+  - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
+    UserPromptSubmit.
+
+  Koloft dependents: the Esc guard (`interruptTurn` in
+  `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
+  the turn's time on this Mac (issues #3342 and #3748); the hook script's log line does
+  not carry `prompt_id` today. A remote machine runs the same hook script
+  (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
+  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
+  reach a remote tab the same way (read from the code, not run in a remote tab).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
@@ -1122,10 +1175,9 @@ Unless a bullet below says more, it is inferred, not checked.
     "stopped_during_run"`; on 2.1.352 the text goes on "Correction to the text above: this
     call was stopped while running, not refused before it ran. It may have run in part or
     in full, and its changes may have been written. …". A box refused before the call ran
-    carries `toolDenialBeforeRun: true` instead, on both. `neverRan` (`sessionTracker.ts`)
-    matches the text's start, so on both builds Koloft takes a call stopped mid-run for
-    one that never ran (no `did`, no live-write count) though it may have written files;
-    `toolCallEnded` tells the two apart (read from the code, not run in Koloft).
+    carries `toolDenialBeforeRun: true` instead, on both. So a Bash result whose record has
+    `toolCallEnded: "stopped_during_run"` is a call that ran, whatever its text says. A
+    Write or Edit stopped mid-run was not probed.
 - **A `-p` turn killed as its reply ends is lost the same way on 2.1.323 and 2.1.325.**
   2026-11-14, CC 2.1.323 and 2.1.325 linux-arm64 in Docker with no network, a stand-in
   Messages API: `claude -p --resume <id>` sent `SIGKILL` as the reply ended lost that
@@ -3437,7 +3489,8 @@ inferred, not checked.
   `Stop` listed the command `running` (`shell`); at 40 s a `<task-notification>` turn
   (`origin.kind: "task-notification"`) ended with `background_tasks: []`. A `perl` 40 s
   command was not moved on either build: the line waited and `PostToolUse` came at about
-  41 s. So the files such a command writes after the move are not counted as the
+  41 s. 2.1.353 moved a `perl -e 'sleep 30'` command as well (2026-12-21, §2, one run);
+  which build between the two changed this was not probed. So the files such a command writes after the move are not counted as the
   session's (`shell_wrote`, §28), and a message Koloft types into a busy tab would move
   it too (inferred, not checked).
 - **Ctrl+C at an idle prompt leaves a background shell running on 2.1.348 and 2.1.351.**
