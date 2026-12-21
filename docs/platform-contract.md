@@ -2505,6 +2505,29 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
   OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
   lab image reached on a published port, a scratch node script.)
+- **`ssh -W <socket>` is not a session: a full master still carries it, and its only
+  "refused" means the socket is not there.** With `MaxSessions 2` and two `sleep`
+  sessions held on the master (a plain command then printed the refusal line), `-W` to a
+  socket a program listened on exited 0 and the bytes arrived, as it did with room. `-W`
+  to a path with nothing behind it printed `Stdio forwarding request failed: Session
+  open refused by peer` and exited 255 both with room and with the master full — the
+  same words a full master gives a session. So how a `-W` ends says nothing about the
+  master's room.
+- **An ssh riding a ControlMaster exits 255 when sent SIGTERM, printing nothing**, the
+  same code as a broken link. A `sleep 30` and a `cat` riding the master, and a `cat`
+  whose process group got SIGTERM just after its stdin was closed, each exited 255
+  within 2 ms with empty stderr (Node saw code 255, no signal); an ssh that had made a
+  connection of its own after the refusal also exited 255, its stderr holding only the
+  refusal lines from before. A `-W` held open exited 0. Node's
+  `close` for the `sleep 30` came 28 s later, when the command ended on the machine,
+  as the master still held the stdio passed to it; for the `cat`, at once. Closing the
+  `cat`'s stdin alone made it exit 0. So only the caller knows that a 255 after its own
+  SIGTERM is not a broken link.
+
+  (2026-12-18, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm, the e2e
+  Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
+  opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
+  with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
 - **A reverse forward can be added to a live ControlMaster.** `ssh -O forward -R
   0:127.0.0.1:<port> host` prints the port sshd picked on **stdout** and exits 0; the
   machine listens on its 127.0.0.1 and ::1 only, and normal commands keep riding the
