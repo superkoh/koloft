@@ -1,9 +1,13 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
+import type { ClaudeBackend, ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { encodeCwd } from '@shared/cwdKey'
 import { MAX_READ_TURNS } from '@shared/turns'
+import type { SessionEvent } from '@shared/sessionEvent'
+import { markAttached } from '../../../../src/main/tabIds'
+import { mirrorHookDir } from '../../../../src/main/remote/paths'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -896,9 +900,17 @@ describe('SessionTracker — what each turn said: the owner, another session, an
 
   const A_FEW_TENS_OF_MS = 40
   const ABOUT_A_SECOND_MS = 1000
+  const LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS = TURN_TEXT_WAIT_SHORTENED_MS * 2
   const lastWordsLateBy: [string, number][] = [
     ['a few tens of milliseconds', A_FEW_TENS_OF_MS],
     ['about a second', ABOUT_A_SECOND_MS]
+  ]
+  const remoteLastWordsLateBy: [string, number][] = [
+    ...lastWordsLateBy,
+    [
+      'several seconds, longer than a turn waits for its last words',
+      LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS
+    ]
   ]
   const THE_OWNER_TYPES_A_MOMENT_LATER_MS = 300
   const ITS_NEXT_TOOL_CALL_COMES_LATER_MS = 1200
@@ -933,7 +945,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
   describe('a remote tab, whose Stop can come one mirror pull before its turn’s lines', () => {
     const RCWD = '/home/koh/app'
     const ended: {
-      turn: { said: { text: string }[]; reply: string }
+      turn: { said: { text: string }[]; reply: string; cutShort?: string; error?: string }
       endedAfterTheNextBegan?: boolean
     }[] = []
     let file = ''
@@ -1116,12 +1128,215 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     })
 
     // CC§2 CC§8
-    lastWordsLateBy.forEach(([late, lateMs], n) =>
+    remoteLastWordsLateBy.forEach(([late, lateMs], n) =>
       it(`a turn Claude Code opens for a finished background task, whose only words land ${late} after its Stop, ends once with them as its reply, and the next such turn ends with its own`, async () => {
         const tracker = await remoteTurnTab(`52410000-001${n}-4000-8222-222222222222`)
         await taskTurnsWhoseOnlyWordsLandAfterTheirStop(tracker, 'tabRT', file, lateMs)
       })
     )
+
+    const ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS = 300
+    const THE_TYPED_TURN_GOES_ON_AFTER_THE_WAIT_FOR_LAST_WORDS_MS =
+      TURN_TEXT_WAIT_SHORTENED_MS * 1.5
+    const ITS_STOP_COMES_A_MOMENT_AFTER_ITS_LAST_LINES_MS = 300
+    const endedTurns = (): { said: string[]; reply: string; endedAfterTheNextBegan: boolean }[] =>
+      ended.map((e) => ({
+        said: e.turn.said.map((l) => l.text),
+        reply: e.turn.reply,
+        endedAfterTheNextBegan: !!e.endedAfterTheNextBegan
+      }))
+
+    async function silentTaskTurnWithItsStopBeforeItsLines(
+      tracker: SessionTracker,
+      id: string
+    ): Promise<void> {
+      await stopBeforeAnyLine(tracker)
+      await new Promise((r) => setTimeout(r, ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS))
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult(id))
+    }
+
+    async function aTurnThatGoesOnPastTheWaitForLastWords(
+      tracker: SessionTracker,
+      typed: string,
+      first: string,
+      then: string,
+      id: string
+    ): Promise<void> {
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human(typed, 0), said(text(first), 0))
+      await new Promise((r) =>
+        setTimeout(r, THE_TYPED_TURN_GOES_ON_AFTER_THE_WAIT_FOR_LAST_WORDS_MS)
+      )
+      append(...toolCallAndItsResult(id), said(text(then), 0))
+      await new Promise((r) => setTimeout(r, ITS_STOP_COMES_A_MOMENT_AFTER_ITS_LAST_LINES_MS))
+      tracker.receive('tabRT', { type: 'stop' })
+    }
+
+    const silentTaskTurnStopOrders: [string, string, (t: SessionTracker) => Promise<void>][] = [
+      [
+        'its Stop comes after its lines',
+        '52410000-0030-4000-8222-222222222222',
+        (t) => taskTurnUpToItsStop(t, 'tabRT', file, 'toolu_silent')
+      ],
+      [
+        'its Stop comes a mirror pull before its lines',
+        '52410000-0031-4000-8222-222222222222',
+        (t) => silentTaskTurnWithItsStopBeforeItsLines(t, 'toolu_silent')
+      ]
+    ]
+
+    // CC§2 CC§8
+    for (const [order, sid, silentTaskTurn] of silentTaskTurnStopOrders)
+      it(`after a turn Claude Code opened for a finished background task ends without a word, and ${order}, the next turn the owner types ends once, at its own Stop, with all its words`, async () => {
+        const tracker = await remoteTurnTab(sid)
+        await silentTaskTurn(tracker)
+        await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+        await aTurnThatGoesOnPastTheWaitForLastWords(
+          tracker,
+          'fix it',
+          'Looking.',
+          'Done.',
+          'toolu_fix'
+        )
+
+        await expect
+          .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+          .toBeGreaterThan(0)
+        await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+        expect(endedTurns()).toEqual([
+          { said: ['fix it'], reply: 'Looking.\n\nDone.', endedAfterTheNextBegan: false }
+        ])
+      })
+
+    const THE_ROW_READS_WORKING_ONCE_THE_LINES_LAND_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 2
+
+    // CC§2
+    it('after a turn Claude Code opened for a finished background task ends without a word, the next turn’s lines read as working again even when that turn’s prompt hook never came', async () => {
+      const tracker = await remoteTurnTab('52410000-0032-4000-8222-222222222222')
+      await taskTurnUpToItsStop(tracker, 'tabRT', file, 'toolu_silent')
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+      append(human('fix it', 0), said(text('Looking.'), 0))
+      await waitFor(
+        tracker,
+        (x) => x.tabId === 'tabRT' && x.status === 'working',
+        THE_ROW_READS_WORKING_ONCE_THE_LINES_LAND_WITHIN_MS
+      )
+    })
+
+    it('a Stop handled right next to a swap to a new transcript, as when the Stop and /clear land in the same mirror pull, ends nothing in the new transcript: its first turn ends once, at its own Stop, with all its words', async () => {
+      const tracker = await remoteTurnTab('31520000-0021-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('old task', 0), said(text('Old reply.'), 0))
+      await expect
+        .poll(() =>
+          tracker
+            .turnsOf('31520000-0021-4000-8222-222222222222', 5)
+            ?.some((t) => t.said[0]?.text === 'old task')
+        )
+        .toBe(true)
+
+      const newSid = '31520000-0022-4000-8222-222222222222'
+      const newFile = path.join(path.dirname(file), newSid + '.jsonl')
+      fs.writeFileSync(newFile, '')
+      tracker.receive('tabRT', { type: 'stop' })
+      tracker.bindSession('tabRT', newFile, newSid, RCWD, '', 'clear')
+      file = newFile
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      const endedBeforeTheNewTurn = ended.length
+
+      await aTurnThatGoesOnPastTheWaitForLastWords(
+        tracker,
+        'new one',
+        'First.',
+        'Second.',
+        'toolu_new'
+      )
+      await expect
+        .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBeGreaterThan(endedBeforeTheNewTurn)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(endedTurns().slice(endedBeforeTheNewTurn)).toEqual([
+        { said: ['new one'], reply: 'First.\n\nSecond.', endedAfterTheNextBegan: false }
+      ])
+    })
+
+    // CC§2 CC§8
+    it('after two finished background tasks back to back, the first answered without a word and the second with words, the second ends with its words and the next turn the owner types ends once, at its own Stop, with all its words', async () => {
+      const tracker = await remoteTurnTab('52410000-0033-4000-8222-222222222222')
+      await taskTurnUpToItsStop(tracker, 'tabRT', file, 'toolu_silent')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult('toolu_spoken'), said(text('Done'), 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status !== 'working')
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+      await aTurnThatGoesOnPastTheWaitForLastWords(
+        tracker,
+        'fix it',
+        'Looking.',
+        'Fixed.',
+        'toolu_fix'
+      )
+
+      await expect
+        .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toBeGreaterThan(1)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(endedTurns().map(({ said, reply }) => ({ said, reply }))).toEqual([
+        { said: [], reply: 'Done' },
+        { said: ['fix it'], reply: 'Looking.\n\nFixed.' }
+      ])
+      expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
+    })
+
+    const A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 3
+
+    // CC§2 CC§8
+    it('a turn Claude Code opens for a finished background task that fails after a tool call and before any word ends at once, failed with its error, without waiting for the next turn, and only once', async () => {
+      const tracker = await remoteTurnTab('52410000-0034-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_TASK_NOTIFICATION, ...toolCallAndItsResult('toolu_failing'))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop', failed: 'API Error: 500 overloaded' })
+
+      await expect
+        .poll(() => ended.length, { timeout: A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS })
+        .toBeGreaterThan(0)
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(
+        ended.map((e) => ({
+          said: e.turn.said.map((l) => l.text),
+          cutShort: e.turn.cutShort,
+          error: e.turn.error
+        }))
+      ).toEqual([{ said: [], cutShort: 'failed', error: 'API Error: 500 overloaded' }])
+    })
+
+    const THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS = 300
+
+    it('a Stop that comes as the mirrored transcript of the same session is rewritten shorter, so it is read again from the start, still ends its turn, whose prompt and reply the rewritten file holds, with its reply', async () => {
+      const tracker = await remoteTurnTab('66660000-0001-4000-8222-222222222222')
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('pick a colour', 0), said(text('Picked: Green'), 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      await new Promise((r) => setTimeout(r, THE_TURN_RUNS_A_WHILE_BEFORE_ITS_STOP_MS))
+
+      const bytesRead = fs.statSync(file).size
+      const now = new Date().toISOString()
+      const rewritten =
+        [human('pick a colour', 0), said(text('Picked: Green'), 0)]
+          .map((l) => JSON.stringify({ ...(l as object), timestamp: now }))
+          .join('\n') + '\n'
+      expect(Buffer.byteLength(rewritten)).toBeLessThan(bytesRead)
+      fs.writeFileSync(file, rewritten)
+      tracker.receive('tabRT', { type: 'stop' })
+
+      await expect
+        .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
+        .toEqual(['Picked: Green'])
+      await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+      expect(replies()).toEqual(['Picked: Green'])
+    })
 
     function bindAsItsPromptedTurnReachesTheMirror(sid: string): SessionTracker {
       ended.length = 0
@@ -1177,6 +1392,170 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       await expect
         .poll(() => replies(), { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
         .toEqual(['Picked: Green'])
+    })
+  })
+
+  describe('a remote tab Koloft takes back after a restart, whose claude ran on there while Koloft was closed', () => {
+    const RCWD = '/home/koh/app'
+    const TAB = 'tabTakenBack'
+    const OLDER = [human('an older question', 1), said(text('an older answer'), 2)]
+    const OPEN_AT_THE_QUIT = [
+      human('the question open at the quit', 3),
+      said(text('the answer to it'), 4)
+    ]
+    const RUN_WHILE_CLOSED = [human('a later question', 5), said(text('a later answer'), 6)]
+    const ended: { said: string[]; reply: string; cutShort?: string; error?: string }[] = []
+
+    const statusLine = (sid: string, event: string, more: object = {}): object => ({
+      tabId: 'pty-of-the-last-run',
+      event,
+      sessionId: sid,
+      message: '',
+      tmux: `k-${sid}`,
+      ...(event === 'start' && { source: 'startup' }),
+      ...more
+    })
+
+    async function takenBack(
+      sid: string,
+      transcript: unknown[],
+      beforeTheQuit: object[],
+      whileClosed: object[]
+    ): Promise<{
+      tracker: SessionTracker
+      itsClaudeGoesOn(statusLines: object[], records: unknown[]): void
+    }> {
+      ended.length = 0
+      const userData = fs.mkdtempSync(path.join(home, 'user-data-'))
+      const projects = path.join(home, 'remote', sid, 'projects')
+      const file = path.join(projects, encodeCwd(RCWD), sid + '.jsonl')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, transcript.map((l) => JSON.stringify(l) + '\n').join(''))
+      const tracker = newTracker()
+      tracker.on('turn-ended', ({ turn }) =>
+        ended.push({
+          said: turn.said.map((l) => l.text),
+          reply: turn.reply,
+          ...(turn.cutShort && { cutShort: turn.cutShort }),
+          ...(turn.error && { error: turn.error })
+        })
+      )
+      tracker.track(TAB, RCWD, { host: 'devbox', projectsRoot: projects, tmuxName: `k-${sid}` })
+      tracker.bindSession(TAB, file, sid, RCWD)
+      await waitFor(tracker, (x) => x.tabId === TAB && x.title === 'an older question')
+      markAttached(TAB, true)
+      const mirror = mirrorHookDir(userData, 'devbox')
+      const log = path.join(mirror, 'pty-of-the-last-run.status.jsonl')
+      const lines = (of: object[]): string => of.map((l) => JSON.stringify(l) + '\n').join('')
+      fs.mkdirSync(mirror, { recursive: true })
+      fs.writeFileSync(log, lines(beforeTheQuit))
+      const whenKoloftQuit = fs.statSync(log).size
+      fs.appendFileSync(log, lines(whileClosed))
+      const { ClaudeBackend } = await import('../../../../src/agents/claude/main/backend')
+      const backend: ClaudeBackend = new ClaudeBackend({
+        pty: {
+          get: (id: string) => (id === TAB ? { alive: true } : undefined),
+          clearResumeIntent: () => {}
+        },
+        tracker,
+        hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
+        remoteTargets: () => [{ host: 'devbox', paths: [] }],
+        machines: {
+          newInTheMirrorSince: () => 0,
+          sizeInTheMirrorBeforeThisRun: (f: string) => (f === log ? whenKoloftQuit : 0),
+          mirrorPulledThisRun: () => true
+        },
+        sessionRebound: () => {},
+        store: () => ({ onSessionStart: () => {}, onSessionBound: () => {} }),
+        userData: () => userData,
+        events: (id: string, event: SessionEvent) => backend.observe(id, event)
+      } as unknown as ClaudeBackendDeps)
+      backend.watchRemoteHookMirrors()
+      return {
+        tracker,
+        itsClaudeGoesOn: (statusLines, records) => {
+          appendLive(file, ...records)
+          fs.appendFileSync(log, lines(statusLines))
+          backend.mirrorPulled('devbox')
+        }
+      }
+    }
+
+    const untilEnded = { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS }
+    const settled = (): Promise<void> =>
+      new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
+
+    afterEach(() => markAttached(TAB, false))
+
+    it('reports the turn that was open when Koloft quit and ended while it was closed once, with its own words, as a turn just ended, and not the turn run after it while Koloft was closed', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000001'
+      const { tracker } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT, ...RUN_WHILE_CLOSED],
+        [
+          statusLine(sid, 'start'),
+          statusLine(sid, 'prompt'),
+          statusLine(sid, 'stop'),
+          statusLine(sid, 'prompt')
+        ],
+        [statusLine(sid, 'stop'), statusLine(sid, 'prompt'), statusLine(sid, 'stop')]
+      )
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([{ said: ['the question open at the quit'], reply: 'the answer to it' }])
+      await settled()
+      expect(ended).toHaveLength(1)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
+    })
+
+    // CC§34
+    it('reports the turn that was open when Koloft quit and ended with an API error while it was closed as failed, with that error', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000002'
+      const { tracker } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+        [statusLine(sid, 'stop-failed', { message: 'API Error: 529 Overloaded' })]
+      )
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([
+          {
+            said: ['the question open at the quit'],
+            reply: 'the answer to it',
+            cutShort: 'failed',
+            error: expect.stringContaining('529')
+          }
+        ])
+      expect(runtimeOf(tracker).failedTurn(TAB)).toContain('529')
+    })
+
+    it('reports the end of the turn open when Koloft quit with its own words, leaves a turn started after it while Koloft was closed running and unreported, and reports that turn once, with its reply, when its own Stop comes', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000003'
+      const { tracker, itsClaudeGoesOn } = await takenBack(
+        sid,
+        [...OLDER, ...OPEN_AT_THE_QUIT, RUN_WHILE_CLOSED[0]],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt')],
+        [statusLine(sid, 'stop'), statusLine(sid, 'prompt')]
+      )
+      await expect
+        .poll(() => ended, untilEnded)
+        .toEqual([{ said: ['the question open at the quit'], reply: 'the answer to it' }])
+      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+      await settled()
+      expect(ended).toHaveLength(1)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).toBe('working')
+
+      itsClaudeGoesOn([statusLine(sid, 'stop')], [said(text('a later answer'), 0)])
+      await expect.poll(() => ended.length, untilEnded).toBe(2)
+      expect(ended[0]).toEqual({
+        said: ['the question open at the quit'],
+        reply: 'the answer to it'
+      })
+      expect(ended[1].reply).toBe('a later answer')
+      await settled()
+      expect(ended).toHaveLength(2)
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
     })
   })
 

@@ -99,8 +99,17 @@ export let machine: {
   attach: boolean
   tmuxThere: string | null
   sh: { script: string; args: string[] }[]
+  mirrorPulledThisRun: boolean
+  mirrorBeforeThisRun: Map<string, number>
 }
 export let mirror: string
+
+export function koloftQuitWithTheMirrorAsItIsNow(): void {
+  for (const name of fs.readdirSync(mirror)) {
+    const file = path.join(mirror, name)
+    machine.mirrorBeforeThisRun.set(file, fs.statSync(file).size)
+  }
+}
 
 export let server: http.Server
 export let apiCalls: { method: string; body: unknown }[]
@@ -324,7 +333,9 @@ export function useAgySessions(): void {
       alive: new Set(),
       attach: false,
       tmuxThere: null,
-      sh: []
+      sh: [],
+      mirrorPulledThisRun: true,
+      mirrorBeforeThisRun: new Map()
     }
     mirror = path.join(home, 'mirror-hooks')
     fs.mkdirSync(mirror)
@@ -415,6 +426,8 @@ export function useAgySessions(): void {
         connected: () => machine.connected,
         nextPull: async () => undefined,
         newInTheMirrorSince: () => fake.mirrorLookedBefore,
+        sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
+        mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
         setupLine: () => undefined,
         hookSettings: () => undefined
       }
