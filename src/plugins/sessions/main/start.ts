@@ -31,6 +31,7 @@ type BackendHooks = Partial<
     SessionBackends,
     | 'isKoloftsOwnSession'
     | 'endsItsTurnsQuietly'
+    | 'ownerWantsWhatIsNextAsked'
     | 'turnOver'
     | 'askingOf'
     | 'modelBusy'
@@ -55,7 +56,9 @@ export interface SessionsStartDeps {
   backendLifecycle: SessionLifecycle
   backendHooks: BackendHooks
   startedSessionsFile: ConstructorParameters<typeof StartedSessions>[0]
-  nudge: StoppedNudgeDeps & { lastRunOwed?: Iterable<string> }
+  nudge: StoppedNudgeDeps & {
+    lastRun?: { owed: Iterable<string>; repliedToItsStarter: Iterable<string> }
+  }
   onlyWaiting: OnlyWaitingDeps
   slash: SlashDeps
   sleepers: SleepingTabsDeps
@@ -104,7 +107,11 @@ export const start: PluginStart<
   const sessionBackends = Object.assign(new SessionBackends(lifecycle), d.backendHooks)
   wireRunState(runtime, sessionBackends)
   const startedSessions = new StartedSessions(d.startedSessionsFile)
-  const nudge = new StoppedNudge(d.nudge, d.nudge.lastRunOwed)
+  const nudge = new StoppedNudge(
+    d.nudge,
+    d.nudge.lastRun?.owed,
+    d.nudge.lastRun?.repliedToItsStarter
+  )
   const onlyWaiting = new OnlyWaiting(d.onlyWaiting)
   const slash = new SlashCommands(d.slash)
   const tabLifecycle = new TabLifecycle()

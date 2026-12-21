@@ -43,7 +43,6 @@ export const codexOneShot: AgentOneShot = {
   argv: (_job, launch) => CODEX_ONE_SHOT(launch),
   stdin: withSystemFirst,
   answerFrom: lastAgentMessage,
-  saysItHasNoSuchModel: /model is not supported/,
   // CODEX§43
   stdoutSaysItsModelIsAtCapacity: new RegExp(
     `^\\{"type":"error","message":"[^\\n]*${WORDS_OF_A_MODEL_AT_CAPACITY}`,
@@ -69,7 +68,7 @@ export function codexServers(configToml: string | null): McpServer[] {
 
 export const codexCatalog = (
   sharedConfig: () => string,
-  listedModels: () => Promise<ListedModel[] | undefined>
+  listedModelsOf: (account: string) => Promise<ListedModel[] | undefined>
 ): AgentCatalog => ({
   // CODEX§15 CODEX§17
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [
@@ -77,6 +76,6 @@ export const codexCatalog = (
   ],
   // CODEX§15
   mcpServersOn: async () => codexServers(await textOrNull(sharedConfig())),
-  listedModels,
+  listedModelsOf,
   oneShot: codexOneShot
 })

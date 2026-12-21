@@ -1,4 +1,5 @@
 import path from 'path'
+import { modelOnTheAccount } from './homeAccountPicker'
 import type {
   AccountMeta,
   BackendAvailability,
@@ -118,7 +119,6 @@ export interface StoredSessionDeps {
   pty: PtyManager
   runtime: SessionRuntime
   projectInfo(p: string): ProjectInfo
-  projectRules(workspace: string): Promise<string | undefined>
   workspaceInstructions(workspace: string): Promise<string[]>
   changed(): void
   pinnedWorkspaces(): string[]
@@ -128,7 +128,7 @@ export interface StoredSessionDeps {
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
-  koloftPrompt(backend: BackendId, rules?: string, quietTurnEnds?: boolean): string
+  koloftPrompt(backend: BackendId, quietTurnEnds?: boolean): string
   fallbackBin?: string
   gitBin?: string
   gitAccounts: { configEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv }
@@ -146,7 +146,6 @@ export interface StartContext {
   workspace: string
   resource?: WorktreeResource
   freshWorktree: boolean
-  rules?: string
   workspaceParts?: string[]
 }
 
@@ -344,7 +343,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
-  abstract endOnTheMachine(host: string, key: string): void
+  abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>
 
@@ -907,8 +906,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
     const starting = { tabId: '', account: this.launchAccount(prepared) }
+    if (starting.account && opts.modelOnAccounts)
+      opts = {
+        ...opts,
+        model: modelOnTheAccount(opts.model, opts.modelOnAccounts, starting.account)
+      }
     this.starting.add(starting)
     let run: R
+    let madeForThisLaunch: WorktreeResource | undefined
     try {
       let freshWorktree = false
       if (opts.worktreeResourceId) {
@@ -919,26 +924,38 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         cwd = resource.worktreePath
       } else if (opts.worktree) {
         resource = await this.worktrees.create(workspace, opts.worktree)
+        madeForThisLaunch = resource
         cwd = resource.worktreePath
         freshWorktree = !opts.scheduled
       } else if (!resource && this.deps.projectInfo(cwd).worktreeName) {
         resource = await this.worktrees.adopt(workspace, this.deps.projectInfo(cwd).treeRoot)
       }
       place.folder = resource?.worktreePath ?? cwd
-      const rules = await this.deps.projectRules(workspace)
       const workspaceParts = await this.deps.workspaceInstructions(workspace)
       this.assertStarting()
       run = await this.startRun(
-        { opts, cwd, workspace, resource, freshWorktree, rules, workspaceParts },
+        { opts, cwd, workspace, resource, freshWorktree, workspaceParts },
         prepared
       )
       this.runs.set(run.tabId, run)
+    } catch (error) {
+      if (madeForThisLaunch && !this.shuttingDown) {
+        place.folder = undefined
+        await this.takeBackTheWorktree(madeForThisLaunch).catch((e) => this.deps.error(String(e)))
+      }
+      throw error
     } finally {
       this.starting.delete(starting)
     }
     this.changed()
     this.warnUntestedVersion(available)
     return { id: run.tabId, cwd }
+  }
+
+  private async takeBackTheWorktree(resource: WorktreeResource): Promise<void> {
+    await this.deps.leftWorktree(resource)
+    if (!(await this.dirThere(resource.worktreePath)))
+      this.store.removeUnusedResourcesAt(resource.worktreePath)
   }
 
   watchAsks(mayHaveChanged: (tabId: string) => void): () => void {

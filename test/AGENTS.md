@@ -42,8 +42,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   per-tab state, so give each case its own tab ids (restartSession.test.ts); a module
   with a one-shot latch is imported fresh per test with `vi.resetModules`
   (updater.test.ts).
-- node-pty is built for Electron and cannot load under plain Node: `vi.mock('node-pty')`
-  and check what reaches `spawn` (ptyManager.test.ts).
+- node-pty loads in plain Node: mock it (ptyManager.test.ts) or spawn real ones
+  (ptyManagerRealTerminals.test.ts).
 - A suite that covers a script Koloft writes to disk (`shim`, `openShim`, `hooks`)
   or a process it inspects (`claudeLiveness`) executes the real thing, with fake
   binaries on PATH recording argv. Never reimplement the script logic inside a test.
@@ -67,6 +67,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   block with the app down instead (workbench-layout
   `unseedWorkbenchDefaultWhileAppDown`) — a seeded `false` would pass against a build
   that still ships it open.
+- In the test VM a spec's cases are spread over several workers and run at the same time
+  as each other (the entry runs that half with `--fully-parallel`, as many at once as the
+  VM's size allows); on this Mac, and on a machine without the VM, a file's cases run in
+  order in one worker. So a case never counts on another case of its file having run
+  first; cases that must run in order in one worker go in a describe with
+  `test.describe.configure({ mode: 'default' })`.
 - The `app`/`page` fixtures launch before the test body runs. Main reads its launch
   env, its Chromium args and layout.json/userData once at startup, so a case that
   needs `env.launchEnv`, `env.extraArgs`, a seeder (`seedWorkbench*`, `seedJsonl`,
@@ -388,7 +394,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   (real-window layer, which also writes `active` to the presence file, so the real
   window's focus alone says what the owner sees),
   `KOLOFT_AWAY_LOOK_MS` (how long after a session starts to need the away owner Koloft
-  looks again, and only then opens its room on Discord), `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
+  looks again, and only then opens its room on Discord), `KOLOFT_HELD_ASKS_CHECK_MS` (how
+  often a Discord card held while the owner was at the Mac is checked again),
+  `KOLOFT_MAIN_STUCK_MS` (how long the main thread takes no new work before
   the stuck watch writes it down), the session timing knobs
   (`KOLOFT_*_MS`, see Unit layer), and the fakes' `KOLOFT_FAKE_*` inputs. The files behind
   `KOLOFT_FILE_DIALOG_FILE`, `KOLOFT_UPDATE_FIXTURE`, `KOLOFT_TEST_MACHINE_FILE` and
@@ -406,13 +414,15 @@ A hand test is a case no suite answers. Split it into steps, and give each step 
 first of these that can do it; only a step none of them can do goes to the owner:
 
 1. The hand-test sandbox, `npm run handtest` (test/handtest/sandbox.ts; its usage text
-   says how). It lends a Claude account from the installed Koloft: the token goes into
+   says how). It runs on a Claude token from the test-only Keychain item
+   `test-koloft-claude-oauth`, which no Koloft build reads (an app's own sign-ins are
+   sealed and open to it alone, ADR-0001): the token goes into
    a 0600 file in the sandbox's home, is never printed, and goes with `stop`. Local
    Claude tabs run there; local Codex tabs only when `start`'s `codex` says `lent:` (a
    Codex login is lent only while sharing it cannot sign the installed Koloft out,
-   CODEX§15); a remote Claude tab with `--remote`; a remote
-   Codex tab there is not set up, as the lab machine has no CA certificates, so Codex on
-   it cannot reach OpenAI (CODEX§16). `--discord` puts it on the real Discord as the dev
+   CODEX§15); a remote Claude tab with `--remote`; a remote Codex tab there is not
+   probed yet (the lab machine reaches OpenAI, CODEX§16; E-SSH-24, E-SSH-25).
+   `--discord` puts it on the real Discord as the dev
    build's test bot, so the owner's only step is a press on the phone. Drive it with
    `npm run handtest -- drive <home> <script.ts>`: the script, kept in your scratch folder,
    default-exports a function of test/handtest/driver.ts's `Driver`, and what it returns

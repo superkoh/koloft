@@ -35,6 +35,8 @@ const SPEC_OPT_IN_PANEL_EXPANDED_NOT_SHIPPED_DEFAULT = { defaultOpen: true }
 const FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT = '--use-fake-device-for-media-stream'
 // PLATFORM§85
 const NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS = '--disable-accelerated-video-decode'
+// PLATFORM§88
+const DRAWN_IN_SRGB_WHATEVER_THE_DISPLAY_PROFILE = '--force-color-profile=srgb'
 
 const NO_STOPPED_SESSION_IS_NUDGED_WITHIN_A_TEST_MS = 24 * 60 * 60 * 1000
 
@@ -110,21 +112,13 @@ export function setupE2EEnv(): E2EEnv {
     })
   )
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
-  const fakeSecuritySrc =
-    `#!/usr/bin/env bash\n` +
-    `acct=""; svc=""; prev=""\n` +
-    `for a in "$@"; do\n` +
-    `  [ "$prev" = "-a" ] && acct="$a"\n` +
-    `  [ "$prev" = "-s" ] && svc="$a"\n` +
-    `  prev="$a"\n` +
-    `done\n` +
-    `node -e 'const fs=require("fs");try{const d=JSON.parse(fs.readFileSync(process.env.KOLOFT_KEYCHAIN_FILE,"utf8"));const t=(d[process.argv[1]]||{})[process.argv[2]];if(t){process.stdout.write(t);process.exit(0)}}catch(e){};process.exit(44)' "$svc" "$acct"\n`
+  const securityThatFindsNothing = `#!/bin/sh\nexit 44\n`
   fs.mkdirSync(shimDir, { recursive: true })
   // PLATFORM§2
   const dirsAheadOfRealSecurityInEitherPathShape = [fakeBin, shimDir]
   for (const dir of dirsAheadOfRealSecurityInEitherPathShape) {
     const f = path.join(dir, 'security')
-    fs.writeFileSync(f, fakeSecuritySrc, { mode: 0o755 })
+    fs.writeFileSync(f, securityThatFindsNothing, { mode: 0o755 })
     fs.chmodSync(f, 0o755)
   }
 
@@ -232,7 +226,8 @@ export function setupE2EEnv(): E2EEnv {
     gitCalls: path.join(home, 'git-calls.txt'),
     extraArgs: [
       FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT,
-      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS
+      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS,
+      DRAWN_IN_SRGB_WHATEVER_THE_DISPLAY_PROFILE
     ],
     claudeCalls: path.join(home, 'fake-claude-calls.jsonl'),
     wrapperCalls: path.join(home, 'wrapper-calls.txt'),
@@ -429,7 +424,7 @@ export function agyApiCalls(env: E2EEnv, home = env.home): AgyApiCall[] {
     .map((line) => JSON.parse(line) as AgyApiCall)
 }
 
-const readsTheModelList = (c: AgyCall): boolean =>
+export const readsTheModelList = (c: AgyCall): boolean =>
   c.argv.find((a) => !a.startsWith('-')) === 'models'
 
 export const agySessionCalls = (env: E2EEnv): AgyCall[] =>

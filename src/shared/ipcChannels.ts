@@ -35,14 +35,16 @@ export const CH = {
   },
   tab: {
     killedByMain: 'tab:killedByMain',
-    slept: 'tab:slept'
+    slept: 'tab:slept',
+    promptBeforeBind: 'tab:promptBeforeBind'
   },
   usage: {
     read: 'usage:read',
     changed: 'usage:changed'
   },
   toast: {
-    show: 'toast:show'
+    show: 'toast:show',
+    notice: 'toast:notice'
   },
   machine: {
     state: 'machine:state',
@@ -86,6 +88,9 @@ export const CH = {
     get: 'settings:get',
     set: 'settings:set',
     update: 'settings:update'
+  },
+  models: {
+    choices: 'models:choices'
   },
   accounts: {
     list: 'accounts:list',
@@ -166,7 +171,15 @@ export const CH = {
     remove: 'connectors:remove',
     check: 'connectors:check',
     setBinding: 'connectors:set-binding',
-    workspaceBindings: 'connectors:workspace-bindings'
+    workspaceBindings: 'connectors:workspace-bindings',
+    startSetup: 'connectors:start-setup',
+    submitSecret: 'connectors:submit-secret',
+    listSetupSessions: 'connectors:setup-sessions-list',
+    setupSessions: 'connectors:setup-sessions',
+    listPasteAsks: 'connectors:paste-asks-list',
+    pasteAsks: 'connectors:paste-asks',
+    submitPasteAsk: 'connectors:submit-paste-ask',
+    cancelPasteAsk: 'connectors:cancel-paste-ask'
   }
 } as const
 

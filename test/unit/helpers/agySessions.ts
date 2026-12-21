@@ -72,7 +72,6 @@ export let created: {
 }[]
 export const fake = { letTheTrajectoryGo: (): void => {} } as {
   agentTools: boolean
-  projectRules: string | undefined
   browserEndpoint: string
   picked: AgyHomePick | undefined
   apiKey: string | undefined
@@ -94,13 +93,23 @@ export let machine: {
   rows: unknown[]
   titles: Record<string, string | undefined>
   titleReads: number
+  connected: boolean
   held: boolean
   alive: Set<string>
   attach: boolean
   tmuxThere: string | null
   sh: { script: string; args: string[] }[]
+  mirrorPulledThisRun: boolean
+  mirrorBeforeThisRun: Map<string, number>
 }
 export let mirror: string
+
+export function koloftQuitWithTheMirrorAsItIsNow(): void {
+  for (const name of fs.readdirSync(mirror)) {
+    const file = path.join(mirror, name)
+    machine.mirrorBeforeThisRun.set(file, fs.statSync(file).size)
+  }
+}
 
 export let server: http.Server
 export let apiCalls: { method: string; body: unknown }[]
@@ -292,7 +301,6 @@ export function useAgySessions(): void {
     })
     created = []
     fake.agentTools = false
-    fake.projectRules = undefined
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
@@ -320,11 +328,14 @@ export function useAgySessions(): void {
       rows: [],
       titles: {},
       titleReads: 0,
+      connected: true,
       held: false,
       alive: new Set(),
       attach: false,
       tmuxThere: null,
-      sh: []
+      sh: [],
+      mirrorPulledThisRun: true,
+      mirrorBeforeThisRun: new Map()
     }
     mirror = path.join(home, 'mirror-hooks')
     fs.mkdirSync(mirror)
@@ -383,7 +394,6 @@ export function useAgySessions(): void {
       skipPermissions: () => fake.skipPermissions,
       assistOf: () => fake.assist,
       agent: { enabled: () => fake.agentTools, answer: vi.fn() },
-      projectRules: async () => fake.projectRules,
       gitAccounts: { configEnv: (env) => env, ghWrapper: path.join(tools, 'gh') },
       remote: {
         machine: () =>
@@ -413,9 +423,11 @@ export function useAgySessions(): void {
         mirrorDir: () => mirror,
         mirrorGemini: () => path.join(home, 'mirror-gemini'),
         alive: () => machine.alive,
-        connected: () => true,
+        connected: () => machine.connected,
         nextPull: async () => undefined,
         newInTheMirrorSince: () => fake.mirrorLookedBefore,
+        sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
+        mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
         setupLine: () => undefined,
         hookSettings: () => undefined
       }

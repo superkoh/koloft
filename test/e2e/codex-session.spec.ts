@@ -68,6 +68,7 @@ import {
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  modelPicks,
   startCodex,
   toolApprovalAnswers,
   type CodexCall,
@@ -120,6 +121,10 @@ const LONGER_THAN_OLD_15S_RESUME_DEADLINE_MS = 16_000
 const SLOW_VERSION_PROBE_MS = 10_000
 const LAUNCH_MUST_NOT_WAIT_FOR_PROBE_MS = 4000
 const CODEX_TRANSPORT_STOP_WORST_CASE_MS = 4000
+const PS_SLOW_BUT_IN_TIME_S = 3
+const PS_PAST_ITS_LIMIT_S = 7
+const ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS = 5000
+const WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS = 30_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_REMOVAL_WOULD_HAVE_FINISHED_MS = 3000
@@ -176,6 +181,50 @@ async function newIn(
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
   const item = worktree ? 'New worktree session' : method ? `New ${method} session` : 'New session'
   await page.locator('.menu .mi', { hasText: item }).click()
+}
+async function closeACodexTabWhilePsTakes(env: E2EEnv, seconds: number): Promise<number> {
+  installCodex(env)
+  seedSettings(env, { hintsOff: true })
+  const slowPs = path.join(env.fakeBin, 'ps')
+  const slowReads = path.join(env.home, 'ps-slow-reads.txt')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startCodex(page, env)
+    const servingTheTab = (): number[] =>
+      fakeCodexLog<{ pid: number; tabId: string | null }>(env, 'fake-codex-server-calls.jsonl')
+        .filter((call) => call.tabId && processAlive(call.pid))
+        .map((call) => call.pid)
+    await expect.poll(servingTheTab).toHaveLength(1)
+    const [server] = servingTheTab()
+    fs.writeFileSync(
+      slowPs,
+      `#!/bin/sh\necho slow >> '${slowReads}'\nsleep ${seconds}\nexec /bin/ps "$@"\n`,
+      { mode: 0o755 }
+    )
+    const closedAt = Date.now()
+    await sendShortcut(app, 'shortcut:close-tab')
+    const failed = page.locator('.toast-msg', { hasText: 'Could not read the process table' })
+    let saidItFailed = false
+    await expect
+      .poll(
+        async () => {
+          if (await failed.count()) saidItFailed = true
+          return /\bcold\b/.test((await codexRows(page).getAttribute('class')) ?? '')
+        },
+        { timeout: WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS, intervals: [200] }
+      )
+      .toBe(true)
+    const msToCold = Date.now() - closedAt
+    expect(saidItFailed).toBe(false)
+    expect(fs.readFileSync(slowReads, 'utf8')).toContain('slow')
+    await expect.poll(() => processAlive(server)).toBe(false)
+    return msToCold
+  } finally {
+    fs.rmSync(slowPs, { force: true })
+    await quitAndClose(app)
+  }
 }
 test.describe('Codex sessions through the real method chooser, process transport, saved history and UI lifecycle, with only the external CLI faked', () => {
   test('two saved Codex sessions remain switchable through native startup prompts and a new session', async ({
@@ -284,6 +333,24 @@ test.describe('Codex sessions through the real method chooser, process transport
         sessionId: before.sessionId
       })
       await expect(codexRows(page)).toHaveCount(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§14
+  test('a Codex tab whose start stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts and binds', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    fs.writeFileSync(path.join(env.home, 'fake-codex-retiring-model'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const started = await startCodex(page, env)
+      expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
     } finally {
       await quitAndClose(app)
     }
@@ -1458,6 +1525,19 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  test('closing a local Codex tab on a Mac so busy that ps takes 3 s to answer takes its row cold after one such read, sooner than two would take, says nothing failed, and stops its app-server', async ({
+    env
+  }) => {
+    const msToCold = await closeACodexTabWhilePsTakes(env, PS_SLOW_BUT_IN_TIME_S)
+    expect(msToCold).toBeLessThan(ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS)
+  })
+
+  test('closing a local Codex tab on a Mac so busy that ps takes 7 s, past the 5 s Koloft gives one read, still takes its row cold, says nothing failed, and stops its app-server', async ({
+    env
+  }) => {
+    await closeACodexTabWhilePsTakes(env, PS_PAST_ITS_LIMIT_S)
+  })
+
   // CODEX§3 CODEX§25
   test('Esc on a Codex approval takes its row off waiting for approval at once, and Esc in the middle of a turn takes it off working at once', async ({
     env
@@ -2348,13 +2428,14 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill(TASK)
-      await dlg.locator('.chip', { hasText: /^GPT-6-Luna$/ }).click()
+      await dlg.locator('.chip', { hasText: /^Luna$/ }).click()
       await dlg.locator('.chip', { hasText: /^High$/ }).click()
       await expect(dlg.locator('.chip', { hasText: 'Opus' })).toHaveCount(0)
+      await expect(dlg.locator('.chip', { hasText: /^(GPT-|Other…)/ })).toHaveCount(0)
       await expect(dlg.locator('.chip.on', { hasText: 'Same as my other sessions' })).toHaveCount(1)
       await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
-      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · gpt-6-luna · high`)
+      await expect(dlg.locator('.job-task')).toHaveText(`${TASK} · luna · high`)
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)

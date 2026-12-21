@@ -71,6 +71,7 @@ import type { Machine } from '../../../main/host/machine'
 import type { KoloftMachines } from '../../../main/agentServices'
 import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
+import { sizesOfTheFilesIn } from '../../../main/remote/mirrorSizes'
 import { errorText } from '@core/errorText'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
@@ -123,6 +124,7 @@ import { rootsWithClaude } from './claudeLiveness'
 import { sharedProcessTable } from '../../../main/processTable'
 import {
   findTranscript,
+  parseReportedTasks,
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns
@@ -180,7 +182,15 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  machines: Pick<KoloftMachines, 'connected' | 'alive' | 'pokeNow' | 'newInTheMirrorSince'>
+  machines: Pick<
+    KoloftMachines,
+    | 'connected'
+    | 'alive'
+    | 'pokeNow'
+    | 'newInTheMirrorSince'
+    | 'sizeInTheMirrorBeforeThisRun'
+    | 'mirrorPulledThisRun'
+  >
   userData(): string
   setupLine(): string | undefined
   hookSettings(
@@ -199,7 +209,6 @@ export interface ClaudeBackendDeps {
   error(message: string): void
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
-  projectRules?(workspace: string): Promise<string | undefined>
   workspaceInstructions?(workspace: string): Promise<string[]>
   showsDialogsClosing(tabId: string): boolean
 }
@@ -218,6 +227,48 @@ const A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS = 5000
 const LIVENESS_SWEEP_MS = 2500
 const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
+
+type StatusLine = HookReport & { tabId?: string; tmux?: string; crons?: unknown; bgl?: string }
+type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
+
+const endsATurn = (line: StatusLine): boolean =>
+  line.event === 'stop' || line.event === 'stop-failed'
+
+// CC§2
+function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
+  openTurnFrom: number
+  lastStop?: StatusLine
+} {
+  let openTurnFrom = -1
+  let lastStop: StatusLine | undefined
+  linesOfItsSession.forEach((line, i) => {
+    if (line.event === 'prompt') openTurnFrom = i
+    else if (endsATurn(line)) {
+      openTurnFrom = -1
+      lastStop = line
+    }
+  })
+  return { openTurnFrom, lastStop }
+}
+
+function theTurnOpenAtTheQuitThatEnded(
+  linesOfItsSession: StatusLine[],
+  fromBeforeThisRun: ReadonlySet<StatusLine>
+): { itsPromptAndStop: [StatusLine, StatusLine]; turnsAfterIt: number } | undefined {
+  const { openTurnFrom } = whereItsTurnsStand(
+    linesOfItsSession.filter((line) => fromBeforeThisRun.has(line))
+  )
+  if (openTurnFrom < 0) return undefined
+  const endAt = linesOfItsSession.findIndex(
+    (line, i) => i > openTurnFrom && (line.event === 'prompt' || endsATurn(line))
+  )
+  const end = linesOfItsSession[endAt]
+  if (!end || end.event === 'prompt') return undefined
+  return {
+    itsPromptAndStop: [linesOfItsSession[openTurnFrom], end],
+    turnsAfterIt: linesOfItsSession.slice(endAt).filter((line) => line.event === 'prompt').length
+  }
+}
 
 function startTakenFromTheStatusLog(note: unknown): boolean {
   const n = note as { event?: string; [START_IN_STATUS_LOG]?: unknown } | null
@@ -287,6 +338,14 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, boolean>()
+  private statusLogsHeld = new Map<
+    string,
+    { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
+  >()
+  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
+  private statusLogCaughtUpFor = new Map<string, string>()
+  private statusLogSizeWhenItsTabAttached = new Map<string, number>()
+  private mirrorsAwaitingTheirFirstPull = new Set<string>()
   private watchedHookMirrors = hookMirrorWatches(
     () => this.d.userData(),
     () => this.d.remoteTargets(),
@@ -512,6 +571,9 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   mirrorPulled(host: string): void {
+    const mirror = mirrorHookDir(this.d.userData(), host)
+    if (this.mirrorsAwaitingTheirFirstPull.delete(mirror))
+      this.noteWhereTheStatusLogsStandAsATabAttaches(mirror)
     this.drainMirroredStatusLogs.get(host)?.()
   }
 
@@ -535,8 +597,8 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.store()?.sessionsRunningOnTheMachine(workspace) ?? []
   }
 
-  endOnTheMachine(host: string, sessionId: string): void {
-    this.endRemoteTmux(host, tmuxSessionName(sessionId))
+  endOnTheMachine(host: string, sessionId: string): Promise<boolean> {
+    return this.endRemoteTmux(host, tmuxSessionName(sessionId))
   }
 
   goneFromTheMachine(host: string, sessionId: string): boolean {
@@ -708,7 +770,7 @@ export class ClaudeBackend implements SessionBackend {
     const remote = this.d.tracker.remoteOf(tabId)
     if (sessionId && !remote) this.rememberClosedClaude(sessionId)
     if (remote) {
-      this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
+      void this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
       fs.rmSync(tabPackageDir(this.d.userData(), tabId), { recursive: true, force: true })
     }
     this.d.pty.kill(tabId)
@@ -744,15 +806,20 @@ export class ClaudeBackend implements SessionBackend {
     this.closedClaudes.set(sessionId, { pids, until: now + OLD_CLAUDE_GOES_WITHIN_MS })
   }
 
-  endRemoteTmux(machine: string, tmuxName: string, tabId?: string): void {
+  endRemoteTmux(machine: string, tmuxName: string, tabId?: string): Promise<boolean> {
     const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
     const title = id ? this.d.store()?.findRow(id)?.title : undefined
-    void this.d.hosts
+    return this.d.hosts
       .machine(machine)
       .tmux.end(tmuxName, tabId)
       .then((problem) => {
         if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
+        return !!problem
+      })
+      .catch((error) => {
+        this.d.error(String(error))
+        return true
       })
   }
 
@@ -767,7 +834,7 @@ export class ClaudeBackend implements SessionBackend {
     return (
       (sessionId ? store?.workspaceOf(sessionId) : undefined) ??
       store?.workspaceOf(tabId) ??
-      (launchedIn && store?.isPinnedWorkspace(launchedIn) ? launchedIn : undefined)
+      (launchedIn && store?.isListedWorkspace(launchedIn) ? launchedIn : undefined)
     )
   }
 
@@ -979,6 +1046,10 @@ export class ClaudeBackend implements SessionBackend {
     fs.rmSync(full, { force: true })
     this.statusLogCursors.delete(full)
     this.statusLogDraining.delete(full)
+    this.statusLogsHeld.delete(full)
+    this.statusLogWriters.delete(full)
+    this.statusLogCaughtUpFor.delete(full)
+    this.statusLogSizeWhenItsTabAttached.delete(full)
   }
 
   private beforeItsShimRegistration(statusLog: string): boolean {
@@ -988,7 +1059,12 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private async drainStatusLog(full: string): Promise<void> {
-    if (this.statusLogDraining.get(full) || this.beforeItsShimRegistration(full)) return
+    if (
+      this.statusLogDraining.get(full) ||
+      this.beforeItsShimRegistration(full) ||
+      this.mirrorsAwaitingTheirFirstPull.has(path.dirname(full))
+    )
+      return
     this.statusLogDraining.set(full, true)
     try {
       let again = true
@@ -1001,28 +1077,142 @@ export class ClaudeBackend implements SessionBackend {
           return
         }
         let cur = this.statusLogCursors.get(full)
+        const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
         if (!cur) {
           cur = { offset: 0, tail: [] }
           this.statusLogCursors.set(full, cur)
         }
-        if (size < cur.offset) {
+        if (size < cur.offset || readAgainFromItsStart) {
           cur.offset = 0
           cur.tail = []
+          if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
+            const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
+            this.statusLogsHeld.set(full, {
+              upTo: Math.min(size, whenItsTabAttached),
+              beforeThisRun: this.sizeBeforeThisRunNotCaughtUpYet(full),
+              reports: [],
+              readBeforeThisRun: 0
+            })
+          }
         }
         if (size <= cur.offset) return
-        const lines = await readAppendedLines(full, size, cur)
+        const held = this.statusLogsHeld.get(full)
+        const readsFromBeforeThisRun = !!held && cur.offset < held.beforeThisRun
+        const readTo = !held
+          ? size
+          : readsFromBeforeThisRun
+            ? Math.min(held.beforeThisRun, held.upTo)
+            : held.upTo
+        const lines = await readAppendedLines(full, readTo, cur)
         if (!lines) return
-        for (const line of lines) {
-          if (!line) continue
+        const reports = lines.flatMap((line): StatusLine[] => {
           try {
-            this.handleStatusRegistration(JSON.parse(line))
-          } catch {}
+            return line ? [JSON.parse(line)] : []
+          } catch {
+            return []
+          }
+        })
+        const last = reports.at(-1)
+        if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
+        if (!held) this.handleStatusLines(reports)
+        else {
+          held.reports.push(...reports)
+          if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
+          if (cur.offset >= held.upTo) {
+            this.statusLogsHeld.delete(full)
+            this.statusLogSizeWhenItsTabAttached.delete(full)
+            this.handleStatusLinesHeldUntilRead(
+              full,
+              held.reports,
+              new Set(held.reports.slice(0, held.readBeforeThisRun))
+            )
+          }
         }
         again = true
       }
     } finally {
       this.statusLogDraining.set(full, false)
     }
+  }
+
+  private handleStatusLines(reports: StatusLine[]): void {
+    for (const report of reports) this.handleStatusLine(report)
+  }
+
+  private handleStatusLine(report: StatusLine, part: PartOfAStatusLine = 'all'): void {
+    try {
+      this.handleStatusRegistration(report, part)
+    } catch {}
+  }
+
+  private itsClaudeWasAttachedToSinceItsLastRead(full: string): boolean {
+    if (this.statusLogsHeld.has(full)) return false
+    const writer = this.statusLogWriters.get(full)
+    const tab = writer && this.liveTabFor(writer)
+    return !!tab && tab !== writer.tabId && this.statusLogCaughtUpFor.get(full) !== tab
+  }
+
+  private noteWhereTheStatusLogsStandAsATabAttaches(mirror: string): void {
+    const sizes = sizesOfTheFilesIn(mirror, (name) => name.endsWith(STATUS_LOG_SUFFIX))
+    for (const [full, size] of sizes)
+      if (!this.statusLogsHeld.has(full)) this.statusLogSizeWhenItsTabAttached.set(full, size)
+  }
+
+  private sizeBeforeThisRunNotCaughtUpYet(full: string): number {
+    if (path.dirname(full) === this.hookRegDir || this.statusLogCaughtUpFor.has(full)) return 0
+    return this.d.machines.sizeInTheMirrorBeforeThisRun(full)
+  }
+
+  private handleStatusLinesHeldUntilRead(
+    full: string,
+    reports: StatusLine[],
+    fromBeforeThisRun: ReadonlySet<StatusLine>
+  ): void {
+    const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
+    const others: StatusLine[] = []
+    for (const report of reports) {
+      const tab = this.liveTabFor(report)
+      if (!tab || tab === report.tabId) {
+        others.push(report)
+        continue
+      }
+      const itsLines = ofAClaudeThatOutlivedLastRun.get(tab) ?? []
+      itsLines.push(report)
+      ofAClaudeThatOutlivedLastRun.set(tab, itsLines)
+    }
+    this.handleStatusLines(others)
+    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun) {
+      this.statusLogCaughtUpFor.set(full, tabId)
+      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines, fromBeforeThisRun)
+    }
+  }
+
+  private catchUpWithWhatItDidBeforeThisRun(
+    tabId: string,
+    lines: StatusLine[],
+    fromBeforeThisRun: ReadonlySet<StatusLine>
+  ): void {
+    const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
+    for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    const sessionId = this.sessionIdOf(tabId)
+    const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
+    const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
+    if (endedWhileKoloftWasClosed) {
+      this.d.tracker.theNextStopEndsATurnReadAsHistory(
+        tabId,
+        endedWhileKoloftWasClosed.turnsAfterIt
+      )
+      for (const line of endedWhileKoloftWasClosed.itsPromptAndStop)
+        this.handleStatusLine(line, 'itsEvent')
+      this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
+    }
+    if (openTurnFrom >= 0) {
+      for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
+      return
+    }
+    const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
+    if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
@@ -1045,12 +1235,9 @@ export class ClaudeBackend implements SessionBackend {
     return undefined
   }
 
-  private handleStatusRegistration(raw: unknown): void {
-    const obj = raw as HookReport & {
-      tabId?: string
+  private handleStatusRegistration(raw: unknown, part: PartOfAStatusLine): void {
+    const obj = raw as StatusLine & {
       message?: string
-      bgl?: string
-      crons?: unknown
       ask?: unknown
       trigger?: string
       wrote?: unknown
@@ -1059,16 +1246,24 @@ export class ClaudeBackend implements SessionBackend {
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
     // CC§1
     if (obj.event === 'start') {
+      if (part !== 'all') return
       if (obj.source !== 'compact' && obj.sessionId === this.sessionIdOf(obj.tabId)) return
       return this.handleHookRegistration(obj)
     }
     // CC§5
-    if (!ownsHookReport(obj, this.sessionIdOf(obj.tabId)) && !this.followMovedConversation(obj)) {
+    if (
+      !ownsHookReport(obj, this.sessionIdOf(obj.tabId)) &&
+      (part === 'itsEvent' || !this.followMovedConversation(obj))
+    ) {
       return
     }
-    // CC§8
-    if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
-    if (obj.event === SHELL_WROTE_EVENT) return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+    if (part !== 'itsEvent') {
+      // CC§8
+      if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
+      if (obj.event === SHELL_WROTE_EVENT)
+        return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+    }
+    if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
@@ -1086,7 +1281,6 @@ export class ClaudeBackend implements SessionBackend {
       return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
     if (!target) return
-    this.d.messaged(target.tabId, report.sessionId)
     this.d.sentItself(target.tabId, report.sessionId)
   }
 
@@ -1508,7 +1702,6 @@ export class ClaudeBackend implements SessionBackend {
     const launch: ClaudeLaunch = {
       ...spec,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
-      projectRules: await this.d.projectRules?.(spec.root),
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
     }
     const plan = onMachine
@@ -1549,6 +1742,9 @@ export class ClaudeBackend implements SessionBackend {
       tracker.track(handle.id, machine.cwd, machine.tracking)
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
+        if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
+          this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
+        else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
         tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
         store?.onSessionBound(machine.attachTo)
         this.emit(handle.id, { type: 'bound', key: machine.attachTo })
@@ -1566,7 +1762,7 @@ export class ClaudeBackend implements SessionBackend {
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
     const workspace =
-      launch.fallbackCwd ?? (store?.isPinnedWorkspace(spec.root) ? spec.root : undefined)
+      launch.fallbackCwd ?? (store?.isListedWorkspace(spec.root) ? spec.root : undefined)
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     else this.launchedInWorkspace.delete(handle.id)
     this.d.ptysChanged()
