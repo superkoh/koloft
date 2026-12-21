@@ -1258,16 +1258,15 @@ describe.each([
   {
     where: 'on another machine over ssh',
     reach: (world: World): { host: Host; machine: SshHost | undefined } => {
-      const loginShell = path.join(world.home, 'login-shell')
-      fs.writeFileSync(
-        loginShell,
-        `#!/bin/sh\nPATH="${path.join(world.home, 'bin')}:$PATH"\nexport PATH\nexec /bin/sh "$@"\n`,
-        { mode: 0o755 }
-      )
+      const firstOnTheMachinesPath = path.join(world.home, '.local', 'bin')
+      if (!fs.existsSync(path.dirname(firstOnTheMachinesPath))) {
+        fs.mkdirSync(path.dirname(firstOnTheMachinesPath))
+        fs.symlinkSync(path.join(world.home, 'bin'), firstOnTheMachinesPath)
+      }
       const machine = machineIn(world, REMOTE_MACHINE, {
         run: shellOnThisMacAsTheMachine(
           () => world.home,
-          () => loginShell
+          () => '/bin/sh'
         )
       })
       return { host: machine, machine }

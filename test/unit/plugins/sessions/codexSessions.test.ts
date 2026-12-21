@@ -26,6 +26,7 @@ import type {
 import {
   HAS_CODEX_HOME_CMD,
   realDirAndConfigCmd,
+  stopCodexServerCmd,
   type MachineLogin
 } from '../../../../src/agents/codex/main/codexMachine'
 import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
@@ -83,10 +84,11 @@ vi.mock('../../../../src/agents/codex/main/codexRuntime', async (importOriginal)
   updateCodex: mocks.update
 }))
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
-  const real = (
+  const actual =
     await importOriginal<typeof import('../../../../src/agents/codex/main/codexTransport')>()
-  ).CodexRpc
+  const real = actual.CodexRpc
   return {
+    DEFAULT_MAX_FRAME: actual.DEFAULT_MAX_FRAME,
     createCodexTransport: mocks.create,
     CodexRpc: class {
       private home?: string
@@ -2917,5 +2919,158 @@ describe('CodexSessions', () => {
       'A Codex session is required'
     )
     expect(mocks.create).not.toHaveBeenCalled()
+  })
+})
+
+// ADR-0039 CODEX§16
+describe('a remote Codex tab closed while its ssh link is down', () => {
+  const MACHINE = 'box'
+  const LINK_DOWN = { code: 255, stderr: 'ssh: connect to host box port 22: Connection refused' }
+  const TITLE = 'A session'
+  const STILL_RUNNING_THERE = `Could not stop “${TITLE}” on ${MACHINE}: ssh: connect to host box port 22: Connection refused. It is still running there.`
+  const key = codexSessionKey(A, MACHINE)
+  let linkUp: boolean
+  let tabsStarted: string[]
+  let serversStopped: string[]
+  let happened: string[]
+  let remoteRepo: string
+
+  const stoppedTab = (cmd: string): string | undefined =>
+    tabsStarted.find((tabId) => cmd === stopCodexServerCmd('test', tabId))
+
+  async function closeTab(index: number): Promise<void> {
+    const upstream = transports[index].options.upstream!(
+      () => {},
+      () => {}
+    )
+    transports[index].stop.mockImplementation(() => upstream.stop())
+    await sessions.stop(tabsStarted[index])
+  }
+
+  const tellings = (): unknown[] => vi.mocked(deps.error).mock.calls.map(([said]) => said)
+
+  beforeEach(async () => {
+    vi.mocked(sessions.availability).mockRestore()
+    await sessions.availability()
+    linkUp = true
+    tabsStarted = []
+    serversStopped = []
+    happened = []
+    remoteRepo = keyedOn(MACHINE, repo)!
+    deps.remoteDirExists = async () => true
+    deps.pinnedWorkspaces = () => [remoteRepo]
+    deps.projectInfo = (p) => ({ root: p === remoteRepo ? remoteRepo : repo, treeRoot: p })
+    deps.machine = fakeMachine({
+      tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
+      run: (cmd) => {
+        const tabId = stoppedTab(cmd)
+        if (!tabId) return { code: 0 }
+        if (!linkUp) return LINK_DOWN
+        serversStopped.push(tabId)
+        happened.push(`stopped ${tabId}`)
+        return { code: 0 }
+      }
+    })
+    let reserved = 0
+    vi.mocked(deps.pty.nextId).mockImplementation(() => `pty-there-${++reserved}`)
+    vi.mocked(deps.pty.create).mockImplementation((options) => {
+      const id = options.id!
+      tabsStarted.push(id)
+      happened.push(`started ${id}`)
+      return { id } as ReturnType<CodexSessionDeps['pty']['create']>
+    })
+    sessions.store.upsertMember({
+      id: A,
+      key,
+      workspacePath: remoteRepo,
+      cwd: remoteRepo,
+      title: TITLE,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    await sessions.refreshHistory()
+  })
+
+  async function aTabLeftItsServerRunning(): Promise<string> {
+    await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    const [tabId] = tabsStarted
+    bind(0, A, repo, 1, 'thread/resume')
+    linkUp = false
+    await closeTab(0)
+    return tabId
+  }
+
+  it('says the session is still running on the machine, and its row reads running with no tab until a Force Close there ends its server', async () => {
+    const tabId = await aTabLeftItsServerRunning()
+
+    expect(tellings()).toContain(STILL_RUNNING_THERE)
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([key])
+    expect(sessions.goneFromTheMachine(MACHINE, key)).toBe(false)
+
+    linkUp = true
+    await expect(sessions.endOnTheMachine(MACHINE, key)).resolves.toBe(false)
+    expect(serversStopped).toEqual([tabId])
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([])
+    expect(sessions.goneFromTheMachine(MACHINE, key)).toBe(true)
+  })
+
+  it('a Force Close while the link is still down says why it could not stop the server, and the row keeps reading running', async () => {
+    await aTabLeftItsServerRunning()
+    vi.mocked(deps.error).mockClear()
+
+    await expect(sessions.endOnTheMachine(MACHINE, key)).resolves.toBe(true)
+    expect(tellings()).toEqual([STILL_RUNNING_THERE])
+    expect(serversStopped).toEqual([])
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([key])
+    expect(sessions.goneFromTheMachine(MACHINE, key)).toBe(false)
+  })
+
+  it('resuming that session stops its left server on the machine before the new tab starts there', async () => {
+    const leftTab = await aTabLeftItsServerRunning()
+    linkUp = true
+
+    await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+
+    expect(tabsStarted).toHaveLength(2)
+    expect(happened).toEqual([
+      `started ${leftTab}`,
+      `stopped ${leftTab}`,
+      `started ${tabsStarted[1]}`
+    ])
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([])
+  })
+
+  it('resuming that session while the link is still down starts nothing and says the server is still running there', async () => {
+    await aTabLeftItsServerRunning()
+    const transportsBefore = transports.length
+
+    await expect(
+      sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    ).rejects.toThrow(STILL_RUNNING_THERE)
+
+    expect(tabsStarted).toHaveLength(1)
+    expect(transports).toHaveLength(transportsBefore)
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([key])
+  })
+
+  it('a tab closed before its resume bound leaves its row running with no tab the same way', async () => {
+    await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    linkUp = false
+
+    await closeTab(0)
+
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([key])
+    expect(sessions.goneFromTheMachine(MACHINE, key)).toBe(false)
+  })
+
+  it('a tab closed while the link is up leaves no running row', async () => {
+    const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    bind(0, A, repo, 1, 'thread/resume')
+
+    await closeTab(0)
+
+    expect(serversStopped).toEqual([launched.id])
+    expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([])
+    expect(sessions.goneFromTheMachine(MACHINE, key)).toBe(true)
   })
 })

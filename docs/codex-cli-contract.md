@@ -3775,6 +3775,36 @@ scrollback) does not reach a remote tab: its TUI runs on the Mac, in xterm.js.
 **Ending.** A SIGTERM to the ssh client of an idle `--stdio` app-server ended the remote
 process within 0.3 s. Mid-turn: not probed.
 
+**A tab's `--listen` server left working with no client: Koloft's stop ends it, and a
+second server cannot resume its thread meanwhile.** Measured 2026-12-17,
+`@openai/codex@0.178.0-linux-arm64` (from `npm pack`, the native binary run directly) in
+the e2e sshd image (Docker, arm64, `--network none`) as `kuser`, no account: a stand-in
+Responses server in the container as the model provider (made-up key,
+`danger-full-access`, `approval_policy = "never"`) whose first answer was an
+`exec_command` of `sleep 90; touch <file>` (`yield_time_ms` 1000) and every later one a
+`write_stdin` poll (empty `chars`, `yield_time_ms` 20000), so the turn kept working. The
+server ran as `codexTabScript` starts it (`setsid nohup codex app-server --listen
+"unix://~/.koloft/cx/<instance>/<tab>.sock"`, its pid in `<tab>.pid`); a Node client
+(`ws`) sent `initialize`, `thread/start`, `turn/start` and `terminate()`d at the
+command's `item/started`. One run of each case.
+- With no client, 25 s on, the server, the command's `bash` and its `sleep` all still
+  ran and model requests kept coming.
+- `stopCodexServerCmd` and `sweepCodexServersCmd`, rendered from this repo, each ended the
+  server and the command in about 225 ms (exit 0); the file was never written.
+- A second `--listen` server on the same `CODEX_HOME`, asked `thread/resume` of that
+  thread while the first still ran it, answered `-32600 "thread <id> already has an active
+  writer"` (its log: `thread-store conflict`); the first server's `thread/loaded/list`
+  held the thread, the second's was empty. Once the first was stopped with
+  `stopCodexServerCmd`, the same `thread/resume` on the second answered `idle`, its last
+  turn `completed`, since the stand-in answered at once.
+- Whether the stopped turn reads `completed` depends on how fast the model answers the
+  killed command. Measured 2026-12-21 on the same setup, 4 s after the client left, two
+  runs each, the turn read with `thread/read` on a new server: the stop's SIGTERM ended
+  the command (`exited with code 143`) and Codex asked the model once more. An answer after 0
+  or 500 ms ended the turn `completed` with that answer (the stop took 0.23 and 0.65 s);
+  one after 3 s came too late, the stop's SIGKILL ended the server at 1.25 s, and the turn
+  read `interrupted`, `completedAt: null`.
+
 **A `--stdio` app-server outlives a link that drops without a word.** Measured 2026-10-17,
 `@openai/codex@0.162.0` by npm on the Docker SSH lab's Debian 12 target, reached from the
 Mac's OpenSSH through the lab's jump host on one ControlMaster (`ControlPersist=yes`,
