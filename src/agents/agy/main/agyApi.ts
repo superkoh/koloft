@@ -1,6 +1,7 @@
 import http from 'http'
-import { execFile } from 'child_process'
+import { execFile, type ExecFileException } from 'child_process'
 import { promisify } from 'util'
+import { errorText } from '@core/errorText'
 import { nonEmptyString, record } from '@core/unknownValue'
 import type { QuestionAnswer } from '@core/agent/ask'
 
@@ -14,6 +15,7 @@ export const CSRF_ENV = 'ANTIGRAVITY_SERVER_CSRF_TOKEN'
 export const CSRF_ENV_TAKEN_SINCE = '1.5.10'
 const CALL_TIMEOUT_MS = 15_000
 const FIND_TIMEOUT_MS = 5_000
+const LSOF_FOUND_NOTHING = 1
 
 class ApiError extends Error {
   constructor(
@@ -23,6 +25,8 @@ class ApiError extends Error {
     super(`agy API ${status}: ${body.slice(0, 200)}`)
   }
 }
+
+class NoAnswerAfterPosting extends Error {}
 
 function post(port: number, token: string, method: string, body: unknown): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -49,7 +53,15 @@ function post(port: number, token: string, method: string, body: unknown): Promi
         })
       }
     )
-    req.on('timeout', () => req.destroy(new Error('agy API timed out')))
+    let posted = false
+    req.on('finish', () => (posted = true))
+    req.on('timeout', () =>
+      req.destroy(
+        posted
+          ? new NoAnswerAfterPosting(`agy API took ${method} but did not answer`)
+          : new Error('agy API timed out')
+      )
+    )
     req.on('error', reject)
     req.end(JSON.stringify(body))
   })
@@ -61,7 +73,11 @@ async function listeningPorts(pid: number): Promise<number[]> {
     'lsof',
     ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'],
     { timeout: FIND_TIMEOUT_MS }
-  ).catch(() => ({ stdout: '' }))
+  ).catch((error: ExecFileException & { stdout?: string }) => {
+    if (error.code !== LSOF_FOUND_NOTHING)
+      throw new Error(error.killed ? `lsof timed out after ${FIND_TIMEOUT_MS} ms` : error.message)
+    return { stdout: error.stdout ?? '' }
+  })
   return [
     ...new Set(
       stdout
@@ -199,26 +215,29 @@ function latestUserConfig(trajectory: Record<string, unknown>): unknown {
 
 export class AgyApi {
   private port?: number
-  private finding?: Promise<number | undefined>
+  private finding?: Promise<number>
 
   constructor(
     private pid: number,
     private token: string
   ) {}
 
-  private findPort(): Promise<number | undefined> {
+  private findPort(): Promise<number> {
     return (this.finding ??= (async () => {
       try {
+        const refused: string[] = []
         for (const port of await listeningPorts(this.pid)) {
           try {
             await post(port, this.token, 'GetStatus', {})
             this.port = port
             return port
-          } catch {
-            continue
+          } catch (error) {
+            refused.push(`port ${port}: ${errorText(error)}`)
           }
         }
-        return undefined
+        throw new Error(
+          refused.length ? refused.join('; ') : `process ${this.pid} listens on no TCP port`
+        )
       } finally {
         this.finding = undefined
       }
@@ -226,18 +245,22 @@ export class AgyApi {
   }
 
   // AGY§16
-  private async call(method: string, body: unknown): Promise<unknown> {
+  private async call(method: string, body: unknown, postedOnlyOnce = false): Promise<unknown> {
+    let lost = ''
     if (this.port) {
       try {
         return await post(this.port, this.token, method, body)
       } catch (error) {
+        if (postedOnlyOnce && error instanceof NoAnswerAfterPosting) throw error
         if (error instanceof ApiError && error.status !== 404) throw error
+        lost = `port ${this.port} failed (${errorText(error)}), then `
         this.port = undefined
       }
     }
-    const port = await this.findPort()
-    if (port) return post(port, this.token, method, body)
-    throw new Error('agy API not found')
+    const port = await this.findPort().catch((error: unknown) => {
+      throw new Error(`${lost}agy API not found: ${errorText(error)}`)
+    })
+    return post(port, this.token, method, body)
   }
 
   private async trajectory(conversationId: string): Promise<Record<string, unknown>> {
@@ -259,15 +282,16 @@ export class AgyApi {
   }
 
   // AGY§16
-  async send(conversationId: string, text: string): Promise<boolean> {
+  async send(conversationId: string, text: string): Promise<void> {
     const cascadeConfig = latestUserConfig(await this.trajectory(conversationId))
-    if (!cascadeConfig) return false
-    await this.call('SendUserCascadeMessage', {
-      cascadeId: conversationId,
-      items: [{ text }],
-      cascadeConfig
+    if (!cascadeConfig) throw new Error('its conversation holds no settings to send with')
+    await this.call(
+      'SendUserCascadeMessage',
+      { cascadeId: conversationId, items: [{ text }], cascadeConfig },
+      true
+    ).catch((error: unknown) => {
+      if (!(error instanceof NoAnswerAfterPosting)) throw error
     })
-    return true
   }
 
   // AGY§13

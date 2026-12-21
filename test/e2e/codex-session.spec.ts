@@ -26,6 +26,8 @@ import {
 } from './helpers/app'
 import {
   E2E_CODEX_ACCOUNT,
+  codexTrustsWorkspaceA,
+  codexTrustsWorkspaceAAndAsksAnywhereElse,
   installCodex,
   installFakeGh,
   seedNoClaudeAccountButStillSetUp,
@@ -50,11 +52,9 @@ import {
   putCommentOnFirstHunkInSession,
   sendFailingChecks,
   showBrowse,
-  showCategory,
   wbActiveTab,
   wbUnreadTabs,
-  writePlan,
-  filesHalf
+  writePlan
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
@@ -121,6 +121,10 @@ const LONGER_THAN_OLD_15S_RESUME_DEADLINE_MS = 16_000
 const SLOW_VERSION_PROBE_MS = 10_000
 const LAUNCH_MUST_NOT_WAIT_FOR_PROBE_MS = 4000
 const CODEX_TRANSPORT_STOP_WORST_CASE_MS = 4000
+const PS_SLOW_BUT_IN_TIME_S = 3
+const PS_PAST_ITS_LIMIT_S = 7
+const ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS = 5000
+const WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS = 30_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const A_REMOVAL_WOULD_HAVE_FINISHED_MS = 3000
@@ -177,6 +181,50 @@ async function newIn(
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
   const item = worktree ? 'New worktree session' : method ? `New ${method} session` : 'New session'
   await page.locator('.menu .mi', { hasText: item }).click()
+}
+async function closeACodexTabWhilePsTakes(env: E2EEnv, seconds: number): Promise<number> {
+  installCodex(env)
+  seedSettings(env, { hintsOff: true })
+  const slowPs = path.join(env.fakeBin, 'ps')
+  const slowReads = path.join(env.home, 'ps-slow-reads.txt')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startCodex(page, env)
+    const servingTheTab = (): number[] =>
+      fakeCodexLog<{ pid: number; tabId: string | null }>(env, 'fake-codex-server-calls.jsonl')
+        .filter((call) => call.tabId && processAlive(call.pid))
+        .map((call) => call.pid)
+    await expect.poll(servingTheTab).toHaveLength(1)
+    const [server] = servingTheTab()
+    fs.writeFileSync(
+      slowPs,
+      `#!/bin/sh\necho slow >> '${slowReads}'\nsleep ${seconds}\nexec /bin/ps "$@"\n`,
+      { mode: 0o755 }
+    )
+    const closedAt = Date.now()
+    await sendShortcut(app, 'shortcut:close-tab')
+    const failed = page.locator('.toast-msg', { hasText: 'Could not read the process table' })
+    let saidItFailed = false
+    await expect
+      .poll(
+        async () => {
+          if (await failed.count()) saidItFailed = true
+          return /\bcold\b/.test((await codexRows(page).getAttribute('class')) ?? '')
+        },
+        { timeout: WELL_PAST_TWO_FAILED_PS_READS_AND_THE_STOP_MS, intervals: [200] }
+      )
+      .toBe(true)
+    const msToCold = Date.now() - closedAt
+    expect(saidItFailed).toBe(false)
+    expect(fs.readFileSync(slowReads, 'utf8')).toContain('slow')
+    await expect.poll(() => processAlive(server)).toBe(false)
+    return msToCold
+  } finally {
+    fs.rmSync(slowPs, { force: true })
+    await quitAndClose(app)
+  }
 }
 test.describe('Codex sessions through the real method chooser, process transport, saved history and UI lifecycle, with only the external CLI faked', () => {
   test('two saved Codex sessions remain switchable through native startup prompts and a new session', async ({
@@ -804,7 +852,9 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await runIn(page, centerTerm(page), 'open README.md')
-      await filesHalf(page, 'Browse').click()
+      await page
+        .locator('.wb-bar .seg[aria-label="Files view"] button', { hasText: 'Browse' })
+        .click()
       await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('README.md')
       await expect(page.locator(WORKBENCH.readingBody)).toContainText('koloft-e2e-alpha')
       expect(codexOpenOutputs(env)).toEqual(['koloft-open:sent\n'])
@@ -878,7 +928,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       try {
         await first.contexts()[0].newPage()
         await openBrowser(page)
-        await showCategory(page, 'web')
         await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
         await runIn(page, centerTerm(page), '/new')
         await expect.poll(() => sentAway, { timeout: 30_000 }).toBe(true)
@@ -1477,6 +1526,19 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  test('closing a local Codex tab on a Mac so busy that ps takes 3 s to answer takes its row cold after one such read, sooner than two would take, says nothing failed, and stops its app-server', async ({
+    env
+  }) => {
+    const msToCold = await closeACodexTabWhilePsTakes(env, PS_SLOW_BUT_IN_TIME_S)
+    expect(msToCold).toBeLessThan(ONE_3_S_PS_READ_AND_TWO_SECONDS_FOR_THE_STOP_AND_THE_ROW_MS)
+  })
+
+  test('closing a local Codex tab on a Mac so busy that ps takes 7 s, past the 5 s Koloft gives one read, still takes its row cold, says nothing failed, and stops its app-server', async ({
+    env
+  }) => {
+    await closeACodexTabWhilePsTakes(env, PS_PAST_ITS_LIMIT_S)
+  })
+
   // CODEX§3 CODEX§25
   test('Esc on a Codex approval takes its row off waiting for approval at once, and Esc in the middle of a turn takes it off working at once', async ({
     env
@@ -1835,11 +1897,13 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('Codex recovers a worktree preparation interrupted before any session bound', async ({
+  // CODEX§11
+  test('Codex recovers a worktree preparation interrupted before any session bound, and in a workspace Codex trusts it starts there without asking whether to trust the worktree', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
+    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
     const name = 'interrupted-codex'
     const { resourceId, cwd, baseline, saved } = seedWorktreeInterruptedBeforeAnySessionBound(
       env,
@@ -2351,11 +2415,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true, skipPermissions: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2406,11 +2466,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2447,12 +2503,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
-    fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
+    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2489,11 +2540,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     fs.writeFileSync(path.join(env.workspaces.a, '.gitignore'), 'build/\n')
     gitCommitAll(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
-    fs.writeFileSync(
-      path.join(env.home, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
-    )
+    codexTrustsWorkspaceA(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2563,7 +2610,10 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       await startCodex(page, env)
       await showBrowse(page)
-      await filesHalf(page, 'Changes').click()
+      await page
+        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+        .filter({ hasText: 'Changes' })
+        .click()
 
       const note = 'Codex keep the old name'
       const head = await commentOnFirstHunk(page, 'src/change-1.ts', note)
@@ -2683,7 +2733,10 @@ test.describe('Codex sessions through the real method chooser, process transport
       await startCodex(page, env)
       await expect(page.locator('.wb-gh .ci')).toHaveClass(/\bfail\b/, { timeout: 30_000 })
       await showBrowse(page)
-      await filesHalf(page, 'Changes').click()
+      await page
+        .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+        .filter({ hasText: 'Changes' })
+        .click()
 
       const note = 'Codex keep the old name.'
       const head = await putCommentOnFirstHunkInSession(page, 'src/change-1.ts', note)

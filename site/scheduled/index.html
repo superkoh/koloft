@@ -498,6 +498,17 @@
           When a run is missed or skipped more than once in a row, the line says how many times,
           such as "Missed 3 times — Koloft was closed or asleep".
         </p>
+        <p>
+          A run that could not start for the same reason as the line just before it joins that line
+          too, such as "Could not start 3 times — Codex is turned off in Settings ▸ Sessions", and
+          only the first of them pops up a message. This is for runs Koloft turns down before it
+          starts anything, for example because the agent is off, there is no account it can use, the
+          folder is gone, or the model cannot run. It stops once a run of the job starts, or once
+          you dismiss its Inbox card or change the job; then the next one gets a new line. A run you
+          start with
+          <code>Run now</code>, or one whose agent was started but quit before it began, always gets
+          a line of its own.
+        </p>
         <p id="inbox">
           A run that could not start, or was missed, also puts a card in your
           <a href="../sessions/#inbox">Inbox</a>. <code>Scheduled task “…” could not start</code> is

@@ -3,11 +3,18 @@ import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type {
+  ConnectorPasteAskView,
+  ConnectorSecretSubmitResult,
+  ConnectorSetupMeta,
+  ConnectorSetupMode,
+  ConnectorSetupStartResult,
+  ConnectorsSnapshot,
+  WriteAskView
+} from '@core/connector'
 import type { CronEffort } from './efforts'
 import type { ModelChoices } from './modelNames'
 import type { LaunchNotice } from './pickAgain'
-import type { ShowCategoryShortcut } from './workbenchCategories'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -1135,9 +1142,7 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type { ShowCategoryShortcut }
-
-export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
+export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev'
 
 export type WindowCommand =
   'window-devtools' | 'window-zoom-in' | 'window-zoom-out' | 'window-zoom-reset'
@@ -1379,6 +1384,23 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    startSetup(input: {
+      connectorId: string
+      mode: ConnectorSetupMode
+      targetAccountId?: string
+    }): Promise<ConnectorSetupStartResult>
+    submitSecret(input: {
+      connectorId: string
+      mode: ConnectorSetupMode
+      targetAccountId?: string
+      rawSecret: string
+    }): Promise<ConnectorSecretSubmitResult>
+    listSetupSessions(): Promise<ConnectorSetupMeta[]>
+    onSetupSessions(cb: (sessions: ConnectorSetupMeta[]) => void): () => void
+    listPasteAsks(): Promise<ConnectorPasteAskView[]>
+    onPasteAsks(cb: (asks: ConnectorPasteAskView[]) => void): () => void
+    submitPasteAsk(askId: string, rawSecret: string): Promise<ConnectorSecretSubmitResult>
+    cancelPasteAsk(askId: string): void
   }
 }
 
@@ -1505,12 +1527,12 @@ export interface SessionAuxState {
   browser?: SessionBrowserState
 }
 
-export type WorkbenchTabKind = 'changes' | 'files' | 'web' | 'file' | 'terminal'
+export type WorkbenchTabKind = 'files' | 'web' | 'file' | 'terminal'
 
 export type ArtifactView = 'render' | 'diff' | 'source'
 
 export interface PersistedTab {
-  kind: Exclude<WorkbenchTabKind, 'changes' | 'files' | 'terminal'>
+  kind: Exclude<WorkbenchTabKind, 'files' | 'terminal'>
   title: string
   url?: string
   path?: string
@@ -1711,4 +1733,4 @@ export type ResumePlan =
       resumeCwd: string
       renamedName: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' }
+  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' }

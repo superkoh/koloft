@@ -10,7 +10,8 @@ for good.
 `config.toml`, Antigravity `trustedWorkspaces`) when:
 - the person starts a new worktree session — that click counts as their yes; it covers
   the workspace folder and, for Codex and Antigravity, the new worktree's own
-  folder too (Codex 0.159.3 stopped counting the workspace's entry for it);
+  folder too (Codex's TUI over `--remote`, the way Koloft starts it, does not count
+  the workspace's entry for it, `CODEX§11`);
 - a scheduled run makes its new worktree inside a workspace folder the agent already
   trusts: the yes the person gave that folder covers the worktree Koloft makes in it,
   and Codex and agy ask again in a worktree under a trusted folder (`CODEX§11`, `AGY§5`).
@@ -21,11 +22,12 @@ for good.
   nobody is at the terminal to answer. A worktree it starts is trusted by the first
   rule's code; a folder the sidebar does not hold (the caller's own fallback folder,
   home) gets nothing.
-- the person opens an Antigravity session in a worktree Koloft made — a recovered one, a
-  resumed one — whose workspace agy already trusts: that earlier yes covers it, but agy
-  does not carry a folder's trust down to its subfolders and has no flag that trusts for
-  one run (`AGY§5`), so the worktree folder is written as well. A git worktree the person made
-  themselves is not Koloft's and gets agy's own question.
+- the person opens a Codex or Antigravity session in a worktree Koloft made — a
+  recovered one, a resumed one — whose workspace the agent already trusts: that earlier
+  yes covers it, but neither agent carries a folder's trust down to that worktree
+  (`CODEX§11`, `AGY§5`) and agy has no flag that trusts for one run, so the worktree
+  folder is written as well. A git worktree the person made themselves is not Koloft's
+  and gets the agent's own question.
 - an Antigravity resume lands on another Koloft account than one whose home already
   trusts the folder (the first is at its limit, say): agy keeps trust per account home
   and asks again in the new one even for a conversation it already ran there (`AGY§5`),

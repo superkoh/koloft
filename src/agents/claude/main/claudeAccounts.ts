@@ -10,7 +10,12 @@ import {
 } from '@shared/types'
 import { ACCOUNT_KINDS_OF, noAccountLine } from '@shared/accountUsage'
 import { stripTerminalCodes } from '@core/terminalCodes'
-import { NO_SUCH_ACTION, type AgentAccounts, type StartAsk } from '@core/agent/agentsMain'
+import {
+  NO_SUCH_ACTION,
+  type AgentAccounts,
+  type StartAsk,
+  type StartPick
+} from '@core/agent/agentsMain'
 import {
   findAccount,
   keychainRead,
@@ -23,7 +28,9 @@ import {
 import { loadSettings } from '../../../main/settings'
 import {
   MARK_OUTPUT_END,
+  MARK_LAUNCHED,
   MARK_OUTPUT_START,
+  ShellBeforeSignIn,
   afterOutputStart,
   beforeOutputEnd,
   outputStartCarry,
@@ -53,7 +60,7 @@ interface LoginWatch {
   done: boolean
   giveUp: NodeJS.Timeout
   installing: boolean
-  beforeOutput?: { carry: string }
+  beforeOutput?: { carry: string; shell: ShellBeforeSignIn }
 }
 const LOGIN_TIMEOUT_MS = 10 * 60_000
 const LOGIN_TIMED_OUT = 'Sign-in timed out'
@@ -62,6 +69,8 @@ const INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS = 30 * 60_
 const INSTALL_STALLED = `The Claude Code install did not finish: it printed nothing for ${INSTALL_SILENCE_LONGER_THAN_EITHER_SILENT_DOWNLOAD_AT_2_MBIT_MS / 60_000} minutes`
 const INSTALL_FAILED = 'Installing Claude Code failed'
 const ENDED_WITH_NO_TOKEN = 'setup-token exited without printing a token'
+const NEVER_STARTED = 'Sign-in timed out: the shell never started setup-token'
+const SHELL_ENDED_FIRST = 'The shell ended before setup-token started'
 const LOGIN_BUF_MAX = 8192
 const LOGIN_PTY_COLS_WIDER_THAN_TOKEN = 800
 const ACCOUNT_PROBE_TIMEOUT_MS = 10_000
@@ -207,7 +216,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
 
   const shimAccountRefusals = new Map<string, string>()
 
-  async function pickForThisStart(obj: StartAsk): Promise<object> {
+  async function pickForThisStart(obj: StartAsk): Promise<StartPick> {
     const { res, endpoint } = await pickForLaunch(obj.tabId, obj.resumeSessionId)
     const accountIssue = res.account === null && noAccountLine(listAccounts(), 'claude')
     if (accountIssue) shimAccountRefusals.set(obj.tabId, accountIssue)
@@ -220,7 +229,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       payload.model = endpoint.model
       if (claudeCodeGuessesWindowOf(endpoint.model)) payload.disable1mContext = true
     }
-    return payload
+    const secret = res.account ? await keychainRead(res.kind, res.account) : null
+    return { answer: payload, secret: secret ?? undefined }
   }
 
   async function probeAll(): Promise<void> {
@@ -300,10 +310,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       const rest = afterOutputStart(seen)
       if (rest === null) {
         w.beforeOutput.carry = outputStartCarry(seen)
-        if (w.installing) {
-          w.giveUp.refresh()
-          w.buf = (w.buf + stripTerminalCodes(data)).slice(-LOGIN_BUF_MAX)
-        }
+        w.beforeOutput.shell.feed(data)
+        if (w.installing) w.giveUp.refresh()
         return
       }
       if (w.installing) {
@@ -348,12 +356,19 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       w.done = true
       clearTimeout(w.giveUp)
     } else endLoginWatch(tabId, w)
-    const tail = plainTerminalTail(w.buf)
+    const shell = w.beforeOutput?.shell
+    const said =
+      !shell || shell.launched
+        ? why
+        : why === LOGIN_TIMED_OUT || why === INSTALL_STALLED
+          ? NEVER_STARTED
+          : SHELL_ENDED_FIRST
+    const tail = shell ? shell.tail() : plainTerminalTail(w.buf)
     sendLoginProgress(
       {
         phase: 'failed',
         name: w.name,
-        tail: `${why}${tail ? `\n${tail}` : ''}`,
+        tail: `${said}${tail ? `\n${tail}` : ''}`,
         ...(terminalKept && { tabId, cwd: ptyMgr.get(tabId)?.cwd })
       },
       w.again
@@ -384,6 +399,14 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     again: boolean,
     cancelsSeen: number
   ): string {
+    const setupCommand = setupLine()
+    const launchCommand = installFirst
+      ? `${MARK_LAUNCHED}; ${installThen(
+          'claude',
+          (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
+          process.env.KOLOFT_TEST_TOOL_INSTALLER
+        )}`
+      : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
     const handle = ptyMgr.create({
       kind: 'shell',
       koloftShim: PLAIN_KOLOFT_SHIM,
@@ -391,14 +414,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       // CC§7
       cols: LOGIN_PTY_COLS_WIDER_THAN_TOKEN,
       rows: 50,
-      setupCommand: setupLine(),
-      launchCommand: installFirst
-        ? installThen(
-            'claude',
-            (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
-            process.env.KOLOFT_TEST_TOOL_INSTALLER
-          )
-        : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
+      setupCommand,
+      launchCommand
     })
     loginWatchers.set(handle.id, {
       name,
@@ -418,7 +435,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           )
         : giveUpLoginAfter(handle.id, loginTimeoutMs(), LOGIN_TIMED_OUT),
       installing: installFirst,
-      beforeOutput: { carry: '' }
+      beforeOutput: {
+        carry: '',
+        shell: new ShellBeforeSignIn(
+          [setupCommand, launchCommand].filter((line): line is string => !!line)
+        )
+      }
     })
     signInsWithoutATab.opened(handle.id, {
       said: (data) => feedLoginWatcher(handle.id, data),

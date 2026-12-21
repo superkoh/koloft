@@ -106,6 +106,7 @@ import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/lefto
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
 import { codexSessionKey } from './codexSessionKey'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
+import { TurnsLeftRunning } from './turnsLeftRunning'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../shared/codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
@@ -554,7 +555,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         machine,
         machineAppServerCmd(this.machineDeps().instance)
       ],
-      cwd: os.homedir()
+      cwd: os.homedir(),
+      started: (ssh) => this.machine(machine).noteRoomWhenItEnds(ssh)
     })
   }
 
@@ -1060,7 +1062,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     // ADR-0026 CODEX§11
     const trustNow = freshWorktree
       ? [workspace, cwd]
-      : opts.scheduled && resource?.managed && (await this.trustsFolder(workspace))
+      : resource?.managed && (await this.trustsFolder(workspace))
         ? [cwd]
         : []
     for (const dir of trustNow) trust(dir, processEnv)
@@ -1143,7 +1145,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? shellWritesFrom(shellWrote, async () => {
             if (machine) await this.machineDeps().nextPull(machine)
           })
-        : undefined
+        : undefined,
+      machine ? this.turnsLeftRunningOn(machine) : undefined
     )
     const permission = this.permissionOf(opts)
     const permissions = PERMISSIONS[permission]
@@ -1312,6 +1315,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     }
   }
 
+  // CODEX§16 CODEX§19
+  private turnsLeftRunningOn(machine: string): {
+    turns: TurnsLeftRunning
+    readTurns: (threadId: string) => Promise<unknown>
+  } {
+    return {
+      turns: TurnsLeftRunning.besideTheStore(this.store.filePath),
+      readTurns: (threadId) =>
+        this.withMachineRpc(machine, (rpc) =>
+          rpc.request('thread/read', { threadId, includeTurns: true })
+        ).then((reply) => record(record(reply).thread).turns)
+    }
+  }
+
   // CODEX§11
   trustsFolder(dir: string): boolean | Promise<boolean> {
     const onMachine = parseRemoteKey(dir)
@@ -1354,10 +1371,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const there = this.machine(machine)
     const { instance } = this.machineDeps()
     return {
-      connect: () =>
-        spawn('ssh', [...there.sshArgs(true), machine, proxyCmd(instance, tabId)], {
+      connect: () => {
+        const ssh = spawn('ssh', [...there.sshArgs(true), machine, proxyCmd(instance, tabId)], {
           stdio: 'pipe'
-        }),
+        })
+        there.noteRoomWhenItEnds(ssh)
+        return ssh
+      },
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),

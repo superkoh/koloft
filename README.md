@@ -72,25 +72,22 @@ shell.
   butler (Koloft's own AI session, the first row of the sessions list) from your phone:
   it answers you in its channel and reaches your sessions for you. Set up in
   `Settings ▸ Plugins ▸ Discord`.
-- **Workbench panel** — one per session. A column of icons on its left picks one of
-  four parts (⌘1 to ⌘4), and each part has its own tabs:
-  - **Web pages**: a real in-app browser (logins, downloads, popups, Chrome extensions)
-    so an agent's `open <url>` never has to leave the app.
-  - **Changes**: the files this session touched with an inline diff (⌥⌘↓ and ⌥⌘↑ step
-    through them).
-  - **Files**: **Browse**, a tree of the workspace, and the files you opened as tabs:
-    rendered Markdown / images / PDF, a diff view, the source, and an editor with ⌘S
-    save. An HTML file opens as a web tab. A folder the agent keeps outside the project
-    shows in Browse too, as `Scratchpad`: Claude's scratchpad, the pictures a Codex
-    session made, or an Antigravity session's own files (its plans, task lists and
-    `scratch` folder).
-  - **Terminal**: shells in the session's directory (`View ▸ New Terminal Tab`, ⌃`).
+- **Workbench panel** — one per session, with four kinds of tab:
+  - `Files` (pinned): **Changes**, the files this session touched with an inline diff,
+    and **Browse**, a tree of the workspace. A folder the agent keeps outside the project
+    shows there too, as `Scratchpad`: Claude's scratchpad, the pictures a Codex session
+    made, or an Antigravity session's own files (its plans, task lists and `scratch`
+    folder).
+  - File tabs: rendered Markdown / images / PDF, a diff view, the source, and an
+    editor with ⌘S save. An HTML file opens as a web tab.
+  - Web tabs: a real in-app browser (logins, downloads, popups, Chrome extensions) so an
+    agent's `open <url>` never has to leave the app.
+  - Terminal tabs: a shell in the session's directory (`View ▸ New Terminal Tab`, ⌃`).
 
   Each hunk in Changes has `✎ comment` in its header, which puts that hunk and your note
-  into the session's input box. In a GitHub project a GitHub button sits at the foot of
-  the icon column: the pull request and its checks, and a failing check sent to the
-  session. Commit and push sit on the branch button next to it, which every git folder
-  gets. ⇧⌘B folds
+  into the session's input box. In a GitHub project a GitHub button sits next to Files:
+  the pull request and its checks, and a failing check sent to the session. Commit and
+  push sit on the branch button every git folder gets. ⇧⌘B folds
   the Workbench down to a small card beside the terminal.
 
   ![The Workbench's Browse view: the workspace's file tree with a Markdown file shown rendered beside it](.github/assets/screenshot-browse.png)
@@ -286,9 +283,20 @@ unsigned build.
 Everything lives in **Settings** (⌘, or the gear at the left of the title bar):
 
 - **Welcome** — the first-run walkthrough and the tips, re-openable any time.
-- **Sessions** — which tool a new session runs by default: Claude Code, or OpenAI's Codex
-  CLI once it is installed (on by default; a switch here turns it off).
-- **Accounts** — turn on multi-account mode and add accounts.
+- **Sessions** — three parts:
+  - Session methods: the default method a new session starts with (⏎ starts it; ⇧⏎
+    picks another), and a switch for each of Claude, Codex and Antigravity. All three
+    are on by default; the last one on cannot be turned off. Each row says which
+    account it runs on (from Accounts) and what Koloft found on this Mac: the version,
+    or why it is not there.
+  - Default model: for each method that is on, the model and thinking a new session
+    starts on, unless its workspace's Session defaults, a scheduled task, you or your
+    instructions name another. `Default` and `Same as usual` leave it to the agent.
+  - Instructions for every workspace: rules you write that every session in every
+    workspace follows, before that workspace's own. A workspace can leave them out in
+    its Session defaults; the butler does not get them.
+- **Accounts** — the accounts sessions run on. Every session runs on an account added
+  here, never on the login already on this Mac.
   - Claude: run the official `claude setup-token` login from inside the app, or paste an
     OAuth token. An API key or custom endpoint (another server that speaks the same API)
     added by an older Koloft still works as a backup, used only when you have no
@@ -306,6 +314,10 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   - Antigravity: `Sign in with Google` runs the agent's own sign-in in a terminal tab,
     and each account keeps it in its own folder. A pasted Gemini API key is the same
     backup as Codex's.
+- **Connectors** — outside services Koloft works with. Under "Code hosting (Git &
+  GitHub)":
+  - the GitHub switch: off stops the agents' GitHub commands and the pull request views
+    in the sidebar and the Workbench; git push and pull in a terminal keep working;
   - Git accounts: add one for GitHub or GitHub Enterprise (a one-time code and the
     server's sign-in page in your own browser, or a pasted token), GitLab.com, Bitbucket
     or Gitea / Forgejo / Codeberg (sign in on the site), your own GitLab or Azure DevOps
@@ -313,9 +325,6 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
     without checking). Tokens live in the Keychain. Pick one per repository in its git
     panel's `Account` part; a folder with no pick keeps the machine's own git and gh
     setup.
-
-  With the mode off, sessions run a bare `claude` or `codex` on whatever login the
-  machine already has.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.

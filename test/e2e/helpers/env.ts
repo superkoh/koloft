@@ -112,21 +112,13 @@ export function setupE2EEnv(): E2EEnv {
     })
   )
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
-  const fakeSecuritySrc =
-    `#!/usr/bin/env bash\n` +
-    `acct=""; svc=""; prev=""\n` +
-    `for a in "$@"; do\n` +
-    `  [ "$prev" = "-a" ] && acct="$a"\n` +
-    `  [ "$prev" = "-s" ] && svc="$a"\n` +
-    `  prev="$a"\n` +
-    `done\n` +
-    `node -e 'const fs=require("fs");try{const d=JSON.parse(fs.readFileSync(process.env.KOLOFT_KEYCHAIN_FILE,"utf8"));const t=(d[process.argv[1]]||{})[process.argv[2]];if(t){process.stdout.write(t);process.exit(0)}}catch(e){};process.exit(44)' "$svc" "$acct"\n`
+  const securityThatFindsNothing = `#!/bin/sh\nexit 44\n`
   fs.mkdirSync(shimDir, { recursive: true })
   // PLATFORM§2
   const dirsAheadOfRealSecurityInEitherPathShape = [fakeBin, shimDir]
   for (const dir of dirsAheadOfRealSecurityInEitherPathShape) {
     const f = path.join(dir, 'security')
-    fs.writeFileSync(f, fakeSecuritySrc, { mode: 0o755 })
+    fs.writeFileSync(f, securityThatFindsNothing, { mode: 0o755 })
     fs.chmodSync(f, 0o755)
   }
 
@@ -334,6 +326,19 @@ export function installCodexWithNoAccount(env: E2EEnv): void {
 export function installCodex(env: E2EEnv, authJson = '{}'): void {
   installCodexWithNoAccount(env)
   addCodexAccount(env, authJson)
+}
+
+export function codexTrustsWorkspaceA(env: E2EEnv): void {
+  fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
+  fs.writeFileSync(
+    path.join(env.home, '.codex', 'config.toml'),
+    `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
+  )
+}
+
+export function codexTrustsWorkspaceAAndAsksAnywhereElse(env: E2EEnv): void {
+  codexTrustsWorkspaceA(env)
+  fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
 }
 
 export function installAgyWithNoAccount(env: E2EEnv): void {

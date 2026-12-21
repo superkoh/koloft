@@ -670,7 +670,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
             ? { quota, quotaAt: Date.now() }
             : { ...usageViews.get(key), probeError: quota }
         )
-      } else usageViews.set(key, { ...usageViews.get(key), probeError: undefined })
+      } else usageViews.set(key, {})
     } catch (err) {
       console.error(`[koloft] could not probe the Antigravity account ${name}:`, err)
       agyProbedAt.set(name, Date.now())
@@ -750,10 +750,15 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
       cancelSignIn: () => {},
       act: async () => NO_SUCH_ACTION,
       pickForThisStart: () =>
-        answerOfTerminalPick('agy', () => {
-          const picked = terminalPickOf(pickAgyHome())
-          return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
-        }),
+        answerOfTerminalPick(
+          'agy',
+          () => {
+            const picked = terminalPickOf(pickAgyHome())
+            return picked && (agyApiKeyRoute(picked.home) ? { ...picked, kind: 'apikey' } : picked)
+          },
+          (picked) =>
+            picked.kind === 'apikey' ? agyApiKeyOf(picked.account) : Promise.resolve(undefined)
+        ),
       takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeAgyAccounts,
       addSecret: (_kind, name, secret) =>

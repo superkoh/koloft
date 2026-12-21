@@ -44,8 +44,6 @@ import {
   installStallingGit,
   persistedTabsOnDisk,
   sessionWorkbenchOnDisk,
-  showCategory,
-  shownCategory,
   wbTabs
 } from './helpers/workbench'
 import {
@@ -61,6 +59,7 @@ import {
   startRemoteTab,
   type TabKind
 } from './helpers/remoteTab'
+import { EVERY_KIND_OF_TAB } from './helpers/sessionKinds'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 
@@ -172,11 +171,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     await snap(page, 'T-LIFE-04')
 
     await startSession(page, env, { title: 'After the exit' })
-    await expect.poll(() => shownCategory(page)).toBe('changes')
-    await expect(wbTabs(page)).toHaveCount(0)
-    await showCategory(page, 'web')
     await expect(wbTabs(page)).toHaveCount(1)
-    expect(await wbTabs(page).first().getAttribute('title')).toBeNull()
   })
 
   test('a /exit-ed session comes back through Restore session…, resuming the same id', async ({
@@ -798,6 +793,83 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
           await quitAndClose(app)
         }
       })
+  })
+
+  test.describe('A session on screen that ends by itself, or is closed for good, on every kind of session tab', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    const closeForGoodWithCmdW = async (
+      app: ElectronApplication,
+      page: Page,
+      ws: string
+    ): Promise<void> => {
+      await sendShortcut(app, 'shortcut:close-session')
+      const go = page
+        .locator('.modal', { hasText: 'Close session for good?' })
+        .getByRole('button', { name: 'Close for good' })
+      await expect(go).toBeEnabled({ timeout: 30_000 })
+      await go.click()
+      await expect(wsRows(page, ws)).toHaveCount(0, { timeout: 60_000 })
+    }
+    const ENDINGS: {
+      name: string
+      end: (
+        app: ElectronApplication,
+        page: Page,
+        ws: string,
+        pid: number,
+        env: E2EEnv
+      ) => Promise<void>
+    }[] = [
+      {
+        name: 'ends itself with /exit',
+        end: async (_app, page, ws) => {
+          await runIn(page, centerTerm(page), '/exit')
+          await expect(wsRows(page, ws)).toHaveCount(0, { timeout: 90_000 })
+        }
+      },
+      {
+        name: 'is killed and then closed for good with ⌘W',
+        end: async (app, page, ws, pid, env) => {
+          const row = wsRows(page, ws).first()
+          killSession(pid, env)
+          await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
+            timeout: 60_000
+          })
+          await expect(row).toHaveClass(/\bactive\b/)
+          await closeForGoodWithCmdW(app, page, ws)
+        }
+      },
+      {
+        name: 'is closed for good with ⌘W while running',
+        end: closeForGoodWithCmdW
+      }
+    ]
+    for (const kind of EVERY_KIND_OF_TAB)
+      for (const ending of ENDINGS)
+        test(`a ${kind.name} session on screen that ${ending.name} selects the row of its workspace, not the other session still open`, async ({
+          env
+        }) => {
+          test.setTimeout(300_000)
+          kind.install(env)
+          seedSettings(env, { hintsOff: true })
+          const { app, page } = kind.remote ? await launchWithRemote(env) : await launchBooted(env)
+          try {
+            if (kind.remote) await addRemoteWorkspace(page, env)
+            await kind.start(page, env)
+            await expect.poll(() => kind.launches(env).length).toBe(1)
+            const pid = kind.launches(env)[0].pid
+            const onScreen = wsRows(page, kind.ws).first()
+            await startSessionIn(page, 'ws-b')
+            await switchToRow(page, onScreen)
+
+            await ending.end(app, page, kind.ws, pid, env)
+
+            await landsOnTheWorkspaceRow(page, kind.ws)
+            await expect(wsRows(page, 'ws-b').first()).not.toHaveClass(/\bactive\b/)
+          } finally {
+            await quitAndClose(app)
+          }
+        })
   })
 
   test.describe('T-LIFE-09 on every other kind of session tab', () => {

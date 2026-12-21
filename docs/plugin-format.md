@@ -106,7 +106,7 @@ hears are in [Moments](#moments).
 | Plugin | `commands` (`koloft …`) | `channels` | `settings` keys | `ui` entries | `assistJobs` |
 |---|---|---|---|---|---|
 | Inbox | — | yes | — | 2 | — |
-| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox` | yes | — | — | `title`, `handover`, `turn` |
+| Sessions core | `help`, `session`, `workspace`, `instructions`, `inbox`, `connector-setup` | yes | — | — | `title`, `handover`, `turn` |
 | Workbench | `open`, `diff`, `note` | yes | — | — | `docs` |
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
 | Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |
@@ -769,7 +769,7 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `owner-asks` | `{ useWatch, useAsked, useOverTerminal, usePageAsk, useHeldGuests }`: asks that hold a session tab until the owner answers. Each hook gets `on` as its last argument ([Switches](#switches)). `useWatch` is called from one place in the app and starts and stops watching as `on` changes; a tab in `useAsked` shows its row as waiting on the owner; `useOverTerminal` gives the box drawn over that tab's terminal; `usePageAsk` gives the bar above a Workbench page; the pages in `useHeldGuests` stay loaded | Passwords and sign-in |
 | `workspace-line` | `{ useWatch, Line }`: a line under a workspace's head, above its rows | Scheduled tasks |
 | `workspace-git-part` | `{ shows(ws), Mark, fit(heads), Section }`: a part beside a workspace's git mark and in its git panel. `shows` decides whether the mark opens a panel; `Mark` is drawn after the behind badge; `fit` runs in the sidebar's layout effect; `Section` is drawn in the panel, after the branch's freshness | GitHub (the issue and pull request counts) |
-| `workbench-part` | a hook `(ctx) => { button, layer, menuOpen, closeMenu }` the Workbench calls as it draws. `ctx` is `{ visible, treeRoot, session, onReturnFocus, reread, openWeb, closeOtherMenus, gitSteps, push }`; `push` is core's push of this checkout, which a part never runs itself. `button` goes at the foot of the Workbench's icon column after core's branch button, as an icon-sized button (28px square, its words in `title` and `aria-label`), `layer` is where the part's menu and dialogs draw | GitHub (its button, menu and dialogs) |
+| `workbench-part` | a hook `(ctx) => { button, layer, menuOpen, closeMenu }` the Workbench calls as it draws. `ctx` is `{ visible, treeRoot, session, onReturnFocus, reread, openWeb, closeOtherMenus, gitSteps, push }`; `push` is core's push of this checkout, which a part never runs itself. `button` goes in the Workbench's tab strip after core's branch button, `layer` is where the part's menu and dialogs draw | GitHub (its button, menu and dialogs) |
 | `part-hint` | `{ id, part, selector, words }`: the words of a tip shown beside a part on screen ([Tips](#tips)) | GitHub |
 | `worktree-items` | a hook `(wsPath, isGit) => { items, pickWhat, box }`: items the New Worktree Session dialog lists after its worktrees. The fill draws its own box and calls core's `row` for each item | GitHub (open issues and pull requests) |
 | `issue-launch` | `(wsPath, issue) => Promise<LaunchSeed or null>`: the first message, name and trust for a ⌘P session Assist routed to an issue number. With no fill, ⌘P starts `issue-<n>` with what was typed | GitHub |
@@ -1048,11 +1048,15 @@ export const start: PluginStart<
   works out for each tab (`roomOf`, `askChannelOf`, `phoneChannelOf`, `turnTakenOnDiscord`),
   which the app reads to hold a tab open, place a card and tell the attention marks a turn
   was taken on Discord, and one `BuildLater` for each of its parts built once Electron is
-  ready: `buildDiscordBinding`, `buildDiscordLink`, `buildRooms`, `buildOldThreads`,
-  `buildButlerTyping`, `buildAskButtons`, `buildSecretCards`, `buildInstructionCards`,
-  `buildInteractions` and `buildDiscordRelay`. A builder fills in itself the deps that
-  name Discord's own code (the link's events, where a room's message goes, whether a card
-  is wanted, which card a button press is for). It also gives back `startDiscord`, which
+  ready: `buildDiscordBinding`, `buildDiscordLink`, `buildRooms`, `buildAwayRooms`,
+  `buildOldThreads`, `buildButlerTyping`, `buildAskButtons`, `buildSecretCards`,
+  `buildInstructionCards`, `buildWriteCards`, `buildInteractions` and `buildDiscordRelay`.
+  A builder fills in itself the deps that name Discord's own code (the link's events, where
+  a room's message goes, whether a card is wanted, which card a button press is for). The
+  app's code outside its ready block reads six of those parts through a `MadeLater` getter
+  each, which answers `null` until the part is built: `discordBinding`, `discordRelay`,
+  `discordRooms`, `awayRooms`, `instructionCards` and `writeCards`; the ready block itself uses what
+  each builder returns. It also gives back `startDiscord`, which
   the app calls once its parts are built, `followDiscordSwitch`, which it calls whenever
   the switches change, `discordOn`, `discordConnected`, `commandIntoButler`,
   `roomNoteOfKey` and `withoutTheRelayTag` for the app's own code, and the page-picture
@@ -1091,7 +1095,8 @@ export const start: PluginStart<
   calls each at that point, once Koloft has decided to quit. It must do nothing for a part
   not yet built (a quit before Electron is ready). Scheduled tasks' `stop` stops its
   timers and saves the runs still going as ended; the Inbox's `flushInbox` writes its
-  cards to disk.
+  cards to disk; Discord's `stopDiscordLink` closes the bot's connection and lets go of
+  its lock file.
   A switch never stops a start: a part that follows its plugin's switch does that itself
   ([Main-process parts](#main-process-parts)).
 - Inside one start, the order of its `moments.listen` calls is the order that plugin hears a

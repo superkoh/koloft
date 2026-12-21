@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'child_process'
 import type { BytesResult } from '../remote/ssh'
 
 export interface RunOnMachineOptions {
@@ -48,6 +49,7 @@ export interface Machine {
   runScript(script: string, args: string[]): Promise<string | null>
   reachOrThrow(): Promise<void>
   sshArgs(background: boolean): string[]
+  noteRoomWhenItEnds(backgroundSsh: ChildProcess): void
   loginPath(): Promise<string>
   packageName(): string
   tabFiles(tabId: string): { dir: string; pushedLine(): string }

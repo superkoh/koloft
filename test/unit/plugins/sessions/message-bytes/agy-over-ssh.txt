@@ -149,8 +149,12 @@ const holders = procs
   .filter((p) => tree.has(p.pid) && !isTheRelay(p.args))
   .map((p) => ({ ...p, token: tokenOf(p) }))
   .filter((p) => p.token)
+const fail = async (why) => {
+  await new Promise((done) => process.stderr.write(why + '\''\n'\'', done))
+  process.exit(1)
+}
 const agy = holders.find((p) => !holders.some((h) => h.pid === p.ppid))
-if (!agy) process.exit(1)
+if (!agy) await fail('\''no agy with an API token runs in tmux session '\'' + tmuxName)
 const token = agy.token
 function ports() {
   const listed = out('\''lsof'\'', ['\''-nP'\'', '\''-a'\'', '\''-p'\'', agy.pid, '\''-iTCP'\'', '\''-sTCP:LISTEN'\'', '\''-Fn'\''])
@@ -185,9 +189,11 @@ const post = async (port, method, body) => {
     signal: AbortSignal.timeout(3000)
   })
   const t = await r.text()
-  if (r.status !== 200) throw new Error(t)
+  if (r.status !== 200) throw new Error(method + '\'' '\'' + r.status + '\'': '\'' + t.slice(0, 200))
   return t ? JSON.parse(t) : {}
 }
+const why = (e) => e.message + (e.cause?.message ? '\'' ('\'' + e.cause.message + '\'')'\'' : '\'''\'')
+const refused = []
 const oneCall = {
   '\''rename'\'': () => [
     '\''UpdateConversationAnnotations'\'',
@@ -202,7 +208,8 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     try {
       await post(port, '\''GetStatus'\'', {})
       reply = await post(port, ...oneCall())
-    } catch {
+    } catch (e) {
+      refused.push('\''port '\'' + port + '\'': '\'' + why(e))
       continue
     }
     await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
@@ -213,14 +220,17 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     await post(port, '\''GetStatus'\'', {})
     const steps = (await post(port, '\''GetCascadeTrajectory'\'', { cascadeId })).trajectory?.steps ?? []
     cascadeConfig = steps.map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
-  } catch {
+  } catch (e) {
+    refused.push('\''port '\'' + port + '\'': '\'' + why(e))
     continue
   }
-  if (!cascadeConfig || Date.now() - started > 15000) process.exit(1)
+  if (!cascadeConfig) await fail('\''its conversation holds no settings to send with'\'')
+  if (Date.now() - started > 15000)
+    await fail('\''finding its API took over 15000 ms, too late to send'\'')
   await post(port, '\''SendUserCascadeMessage'\'', { cascadeId, items: [{ text }], cascadeConfig }).then(
     () => process.exit(0),
-    () => process.exit(1)
+    (e) => (e.name === '\''TimeoutError'\'' ? process.exit(0) : fail(why(e)))
   )
 }
-process.exit(1)
+await fail('\''no port of agy '\'' + agy.pid + '\'' took it'\'' + (refused.length ? '\'': '\'' + refused.join('\''; '\'') : '\'', as it listens on none'\''))
 ' "$1" "$2" "$3"

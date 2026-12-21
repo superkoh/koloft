@@ -214,7 +214,11 @@
 
         <h3>Good to know</h3>
         <ul class="dash">
-          <li>tokens and keys are kept in the macOS Keychain</li>
+          <li>
+            tokens and keys are locked (encrypted) by Koloft and kept in its own folder on your Mac;
+            the key that unlocks them is kept in the macOS Keychain. Ones an older Koloft kept in
+            the Keychain itself move over on their own when Koloft starts, and you stay signed in
+          </li>
           <li>
             the little bars at the bottom of the sidebar show how much room your Claude, Codex and
             Antigravity (signed in with Google) accounts have left. Hover them for the
@@ -284,11 +288,11 @@
           conversations, rules, plugins and MCP servers (boxes of tools an agent can call) are
           shared by every account. Every Antigravity tab, on your Mac or on another machine, also
           sees the skills you keep in that machine's <code>~/.gemini/config/skills</code>. Or
-          <code>Paste Gemini API key</code>: the key goes into your Keychain and is handed to
-          <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a terminal tab
-          once: pick a colour scheme, answer Google's Terms screen, type <code>/exit</code>, and the
-          account is ready. An account signed in with Google shows how much of its
-          <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
+          <code>Paste Gemini API key</code>: Koloft locks the key away like your other tokens and
+          hands it to <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a
+          terminal tab once: pick a colour scheme, answer Google's Terms screen, type
+          <code>/exit</code>, and the account is ready. An account signed in with Google shows how
+          much of its <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
           <code>Account usage</code> panel. New Antigravity sessions pick their account the way
           Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
           GPT models, so Koloft looks only at the part the session's model uses (a session with no
@@ -674,8 +678,10 @@
           <li>Other server: its address, your username there and a token, kept without checking</li>
         </ul>
         <p>
-          An account for this Mac is kept on this Mac only, in the Keychain like your other tokens.
-          An account for another machine stays on that machine (see
+          An account for this Mac is kept on this Mac only. A token you paste, or one from GitHub's
+          one-time code, is locked like your other tokens; an account you signed in to in your
+          browser is kept in the macOS Keychain. An account for another machine stays on that
+          machine (see
           <a href="#machine-accounts">On another machine</a>). Its row says how many folders use it;
           their names show when you click Remove. <code>Make default</code> makes it the first
           choice when a folder on that host picks one; <code>Remove</code> takes it off this Mac,

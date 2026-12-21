@@ -1,7 +1,7 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 import {
   titleForTask,
   worktreeNameForTask
@@ -11,7 +11,7 @@ import { EVERY_AGENTS_ONE_SHOT } from '../../helpers/agentOneShots'
 import { everyAccountHasTheJobsModel } from '../../helpers/assistModels'
 
 function fakeClaude(body: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-title-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-title-')
   const bin = path.join(dir, 'claude')
   fs.writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   return bin
@@ -91,7 +91,7 @@ describe('the title behind koloft session new', () => {
   ])(
     'a reply of several lines is named by its first line that reads like a title, not like a sentence: %#',
     async (reply, title) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-title-reply-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-title-reply-')
       const replyFile = path.join(dir, 'reply.txt')
       fs.writeFileSync(replyFile, reply)
       const bin = fakeClaude(`cat >/dev/null\ncat '${replyFile}'`)
