@@ -4,12 +4,14 @@ import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
 import { promisify } from 'util'
 import { setTimeout as wait } from 'timers/promises'
+import { errorText } from '@core/errorText'
 import {
   PLACEHOLDER_TITLES,
   type BackendSessionInfo,
   type BackgroundItem,
   type CreateTabOptions,
-  type LaunchPermission
+  type LaunchPermission,
+  type ModelOnAccounts
 } from '@shared/types'
 import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
@@ -192,7 +194,12 @@ export interface AgySessionDeps extends StoredSessionDeps {
   ownersGemini(): string
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
   docsWritingOn(): boolean
-  pickHome(resumeSessionId?: string, onlyAsking?: boolean, model?: string): AgyHomePick | undefined
+  pickHome(
+    resumeSessionId?: string,
+    onlyAsking?: boolean,
+    model?: string,
+    onAccounts?: ModelOnAccounts
+  ): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
@@ -218,6 +225,8 @@ export interface AgyRemoteDeps {
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
   newInTheMirrorSince(host: string): number
+  sizeInTheMirrorBeforeThisRun(file: string): number
+  mirrorPulledThisRun(host: string): boolean
   setupLine(): string | undefined
   hookSettings(tabId: string): string | undefined
 }
@@ -292,9 +301,15 @@ interface AgyRun extends StoredRun {
   statesBeforeBind?: ProgramStatus[]
   firstLine?: string
   log: LineTail
+  logFromBeforeThisRunNotTakenUp?: boolean
   title?: AgyTitleState
   givenTitle?: string
-  titleChase?: { id: string; readsLeft: number; timer?: ReturnType<typeof setTimeout> }
+  titleChase?: {
+    id: string
+    readsLeft: number
+    slowReadsLeft: number
+    timer?: ReturnType<typeof setTimeout>
+  }
   workingTitleChasedFor?: string
   leftForTheResumePicker?: boolean
   readingAsk?: Promise<void>
@@ -340,6 +355,13 @@ interface AgyRun extends StoredRun {
   transcript?: TranscriptFollower
   writeStepsListed?: Set<number>
   lastLiveWrite?: string
+}
+
+function typedInstead(tabId: string, why: string): false {
+  console.error(
+    `[koloft] Antigravity tab ${tabId} takes a message in its terminal, not through its API: ${why}`
+  )
+  return false
 }
 
 function sinceThePrompt(held: ProgramStatus[], arrived: ProgramStatus[]): ProgramStatus[] {
@@ -391,6 +413,8 @@ const CONTEXT_SUMMARY = 'context_summary'
 // AGY§8
 const LISTED_TITLE_AFTER_PROMPT_MS = 1000
 const LISTED_TITLE_REREADS_AFTER_A_TURN = 10
+const A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AGAIN_EVERY_MS = 30_000
+const A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_TURN = 20
 // AGY§16
 const A_RENAME_REACHES_THE_MACHINES_LIST_WITHIN_MS = 30_000
 const REREAD_THE_MACHINES_TITLE_EVERY_MS = 1000
@@ -597,19 +621,39 @@ const LOG_TAIL_READ_ON_ATTACH_BYTES = 256 * 1024
 const REPLAY_LOG_MAX_BYTES = 16 * 1024 * 1024
 const SHORT_ROLE_MAX_CHARS = 80
 
-function logTail(file: string): { size: number; text: string } {
+const READS_NOTHING_UNTIL_TAKEN_UP = Number.POSITIVE_INFINITY
+
+interface LogFromBeforeThisRun {
+  size: number
+  beforeThisRun: string
+  sinceThen: string
+}
+
+function logTail(file: string, sizeBeforeThisRun: number): LogFromBeforeThisRun {
   try {
     const fd = fs.openSync(file, 'r')
     try {
       const size = fs.fstatSync(fd).size
-      const buf = Buffer.alloc(Math.min(size, LOG_TAIL_READ_ON_ATTACH_BYTES))
-      fs.readSync(fd, buf, 0, buf.length, size - buf.length)
-      return { size, text: buf.toString('utf8') }
+      const read = (from: number, to: number): string => {
+        const buf = Buffer.alloc(Math.max(to - from, 0))
+        fs.readSync(fd, buf, 0, buf.length, from)
+        return buf.toString('utf8')
+      }
+      const splitAtTheQuit =
+        sizeBeforeThisRun > 0 &&
+        sizeBeforeThisRun <= size &&
+        size - sizeBeforeThisRun <= REPLAY_LOG_MAX_BYTES
+      const at = splitAtTheQuit ? sizeBeforeThisRun : size
+      return {
+        size,
+        beforeThisRun: read(Math.max(at - LOG_TAIL_READ_ON_ATTACH_BYTES, 0), at),
+        sinceThen: read(at, size)
+      }
     } finally {
       fs.closeSync(fd)
     }
   } catch {
-    return { size: 0, text: '' }
+    return { size: 0, beforeThisRun: '', sinceThen: '' }
   }
 }
 
@@ -776,6 +820,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   readonly id = 'agy'
   readonly historyStore = AGY_HISTORY_STORE
   private parsers = new Map<string, ProgramStatusParser>()
+  private logsTakenUpThisRun = new Set<string>()
   private ticking?: ReturnType<typeof setInterval>
   private unreadable = new Set<string>()
   // AGY§3
@@ -989,7 +1034,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
-    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model)
+    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model, opts.modelOnAccounts)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
     return {
@@ -1048,7 +1093,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     ctx: StartContext,
     { binary, takesTokenFromEnv, pick, env }: AgyLaunch
   ): Promise<AgyRun> {
-    const { opts, cwd, workspace, resource, freshWorktree, rules } = ctx
+    const { opts, cwd, workspace, resource, freshWorktree } = ctx
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
     const firstLine = firstLineToType(opts, resumeId)
     const apiKey = await this.deps.apiKeyOf(pick.account)
@@ -1063,7 +1108,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, rules, opts.quietTurnEnds),
+      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
@@ -1114,8 +1159,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
         userZdotdir: undefined,
         open: (target) => this.deps.events(tabId, { type: 'open', target }),
-        agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw)),
-        rules
+        agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
       }
     )
     const dir = tools.shim.shimDir
@@ -1206,7 +1250,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     { pick }: AgyLaunch,
     where: RemoteKey
   ): Promise<AgyRun> {
-    const { opts, cwd, workspace, resource, freshWorktree, rules } = ctx
+    const { opts, cwd, workspace, resource, freshWorktree } = ctx
     const { remote } = this.deps
     const machine = remote.machine(where.host)
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
@@ -1255,7 +1299,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
     const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, rules, ctx.opts.quietTurnEnds),
+      agentTools && this.deps.koloftPrompt(this.id, ctx.opts.quietTurnEnds),
       opts.role,
       ownerTextFor(ctx, false)
     ).join('\n\n')
@@ -1306,7 +1350,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const attachTo = plan.attach ? resumeId : undefined
     const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabId)
     const logFile = path.join(mirror, logName)
-    const alreadyThere = attachTo ? logTail(logFile) : { size: 0, text: '' }
     const run: AgyRun = {
       tabId: handle.id,
       cwd,
@@ -1325,7 +1368,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tmuxName: plan.tmuxName,
         costFile: agyCostName(tabThatWroteAgyLog(logName))
       },
-      log: new LineTail(logFile, (line) => this.onLogLine(run, line), alreadyThere.size),
+      log: new LineTail(
+        logFile,
+        (line) => this.onLogLine(run, line),
+        attachTo ? READS_NOTHING_UNTIL_TAKEN_UP : 0
+      ),
+      logFromBeforeThisRunNotTakenUp: !!attachTo,
       touched: new Map(),
       liveWrites: 0,
       releaseTools: () => undefined
@@ -1334,7 +1382,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       setImmediate(() => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop || run.stopping) return
         this.bindTo(run, attachTo)
-        this.showLastState(run, alreadyThere.text)
+        if (remote.mirrorPulledThisRun(where.host)) this.takeUpTheLogFromBeforeThisRun(run)
       })
     void remote.nextPull(where.host)
     return run
@@ -1792,8 +1840,23 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§29
   mirrorPulled(host: string): void {
-    for (const run of this.runs.values())
-      if (run.remote?.host === host && !run.explicitStop) run.log.read()
+    for (const run of this.runs.values()) {
+      if (run.remote?.host !== host || run.explicitStop) continue
+      if (run.logFromBeforeThisRunNotTakenUp && run.info) this.takeUpTheLogFromBeforeThisRun(run)
+      run.log.read()
+    }
+  }
+
+  private takeUpTheLogFromBeforeThisRun(run: AgyRun): void {
+    run.logFromBeforeThisRunNotTakenUp = false
+    const file = run.log.file
+    const beforeThisRun = this.logsTakenUpThisRun.has(file)
+      ? 0
+      : this.deps.remote.sizeInTheMirrorBeforeThisRun(file)
+    this.logsTakenUpThisRun.add(file)
+    const log = logTail(file, beforeThisRun)
+    run.log = new LineTail(file, (line) => this.onLogLine(run, line), log.size)
+    this.showLastState(run, log)
   }
 
   noticeRemoteExits(host: string, sessionIds: string[]): void {
@@ -1840,12 +1903,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     )
   }
 
-  endOnTheMachine(host: string, key: string): void {
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
     const id = identityOf(key)?.nativeSessionId
-    if (!id) return
-    void this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) =>
+    if (!id) return false
+    return this.endTmuxThere(host, tmuxSessionName(id), this.findRow(key)?.title).catch((error) => {
       this.deps.error(String(error))
-    )
+      return true
+    })
   }
 
   goneFromTheMachine(host: string, key: string): boolean {
@@ -1862,28 +1926,51 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     name: string,
     title: string | undefined,
     tabId?: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const problem = await this.deps.remote.machine(host).tmux.end(name, tabId)
     if (problem) this.stillRunningOn(host, problem, title)
+    return !!problem
   }
 
   // AGY§11 AGY§12
-  private showLastState(run: AgyRun, earlierLog: string): void {
+  private showLastState(run: AgyRun, log: LogFromBeforeThisRun): void {
     let last: ProgramStatus | undefined
     let reviewing = false
-    for (const read of earlierLog.split('\n').map((line) => agyLogLine(line))) {
-      if (!read) continue
-      if ('hook' in read && read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
-      if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
-        reviewing = read.title.agentState === 'reviewing'
-      last = remoteStatus(run, read) ?? last
-      if (last) run.shown = last.state
+    let lookingForTheEndOfTheTurnOpenAtTheQuit = false
+    let endOfTheTurnOpenAtTheQuit: ProgramStatus | undefined
+    let turnsAfterIt = 0
+    const turnEnds = (status: ProgramStatus | undefined): boolean =>
+      status?.state === 'done' || status?.state === 'error'
+    const aTurnIsOpen = (): boolean => !!last && !turnEnds(last) && last.state !== 'idle'
+    const walk = (text: string): void => {
+      for (const read of text.split('\n').map((line) => agyLogLine(line))) {
+        if (!read) continue
+        if ('hook' in read) {
+          this.learnBrain(run, read.hook.input.artifactDirectoryPath)
+          if (read.hook.event === 'PreToolUse') this.onHook(run, read.hook)
+        }
+        if ('title' in read && read.title.conversationId === run.info?.nativeSessionId)
+          reviewing = read.title.agentState === 'reviewing'
+        const status = remoteStatus(run, read)
+        if (status && lookingForTheEndOfTheTurnOpenAtTheQuit) {
+          if (turnEnds(status)) endOfTheTurnOpenAtTheQuit = status
+          if (turnEnds(status) || status.state === 'idle')
+            lookingForTheEndOfTheTurnOpenAtTheQuit = false
+        } else if (endOfTheTurnOpenAtTheQuit && status?.state === 'working' && !aTurnIsOpen())
+          turnsAfterIt++
+        last = status ?? last
+        if (last) run.shown = last.state
+      }
     }
-    if (last)
-      this.emitState(
-        run,
-        last.state === 'done' || last.state === 'error' ? { state: 'idle' } : last
-      )
+    walk(log.beforeThisRun)
+    lookingForTheEndOfTheTurnOpenAtTheQuit = aTurnIsOpen()
+    walk(log.sinceThen)
+    if (endOfTheTurnOpenAtTheQuit) {
+      run.transcript?.tellATurnReadAsHistoryAgain(turnsAfterIt)
+      this.emitState(run, { state: 'working' })
+      this.emitState(run, endOfTheTurnOpenAtTheQuit)
+      if (aTurnIsOpen()) this.emitState(run, last!)
+    } else if (last) this.emitState(run, turnEnds(last) ? { state: 'idle' } : last)
     // AGY§19
     if (reviewing) void this.readPlan(run)
     this.replayTasks(run)
@@ -2126,7 +2213,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
-    if (!run.info) return
+    // AGY§31
+    if (!run.info)
+      return this.deps.events(run.tabId, {
+        type: 'prompt-before-bind',
+        shown: state.agentState === 'idle' || midTurn(state.agentState)
+      })
     if (
       (state.agentState === 'idle' || state.agentState === 'reviewing') &&
       (!state.conversationId || state.conversationId === run.info.nativeSessionId)
@@ -2233,9 +2325,13 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         seenIds.add(id)
         const existing = run.children?.get(id)
         if (existing) {
-          if (existing.label !== label || existing.state !== nextState) {
-            existing.label = label
+          if (existing.state !== nextState) {
             existing.state = nextState
+            changed = true
+          }
+          // AGY§13
+          if (label !== 'Subagent' && existing.label === 'Subagent') {
+            existing.label = label
             changed = true
           }
           if (nextState === 'working' && run.unattributedBackground) {
@@ -3092,36 +3188,28 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       return
     }
     const { turns, tokens: t } = read
-    const emitTurn = (
-      turn: (typeof turns)[number],
-      extra?: { lastReply?: string; endedAfterTheNextBegan?: true }
-    ): void => {
-      const lastReply = extra?.lastReply
+    const emitTurn = (turn: (typeof turns)[number], lastReply: string): void => {
       this.deps.events(run.tabId, {
         type: 'turn-ended',
         turn,
-        ...(lastReply !== undefined && lastReply !== turn.reply && { lastReply }),
-        ...(extra?.endedAfterTheNextBegan && { endedAfterTheNextBegan: true })
+        ...(lastReply !== turn.reply && { lastReply }),
+        ...(nextBegan && { endedAfterTheNextBegan: true })
       })
     }
     if (failed !== undefined) {
       const last = turns.at(-1)
       for (const turn of turns.slice(0, -1))
-        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+        if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
       emitTurn(
         {
           ...(last ?? { said: [], reply: '', at: Date.now() }),
           cutShort: 'failed',
           ...(failed && { error: failed })
         },
-        {
-          lastReply: last ? run.transcript.lastReply(last) : '',
-          ...(nextBegan && { endedAfterTheNextBegan: true })
-        }
+        last ? run.transcript.lastReply(last) : ''
       )
     } else {
-      for (const turn of turns)
-        if (turn.reply) emitTurn(turn, { lastReply: run.transcript.lastReply(turn) })
+      for (const turn of turns) if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
     }
     const tokens = {
       inTok: t.input,
@@ -3180,6 +3268,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (existing) {
       if (delayFirst) return
       existing.readsLeft = LISTED_TITLE_REREADS_AFTER_A_TURN
+      existing.slowReadsLeft =
+        A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_TURN
       if (!existing.timer) return
       clearTimeout(existing.timer)
       existing.timer = undefined
@@ -3188,7 +3278,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     const chase: NonNullable<AgyRun['titleChase']> = {
       id,
-      readsLeft: LISTED_TITLE_REREADS_AFTER_A_TURN
+      readsLeft: LISTED_TITLE_REREADS_AFTER_A_TURN,
+      slowReadsLeft: A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES_UNTIL_THE_NEXT_TURN
     }
     run.titleChase = chase
     if (delayFirst) this.takeListedTitleSoon(run, id, chase)
@@ -3208,9 +3299,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (run.titleChase !== chase) return
     chase.timer = undefined
     const given = run.givenTitle
-    const listed = run.remote
-      ? this.readRemoteTitle(run.remote.host, id)
-      : readAgyConversationTitle(this.gemini, id)
+    const machineOutOfReach = !!run.remote && !this.deps.remote.connected(run.remote.host)
+    const listed = !run.remote
+      ? readAgyConversationTitle(this.gemini, id)
+      : machineOutOfReach
+        ? Promise.resolve(undefined)
+        : this.readRemoteTitle(run.remote.host, id)
     const name = await listed.catch(() => undefined)
     if (run.titleChase !== chase) return
     const current =
@@ -3219,6 +3313,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       !run.stopping &&
       run.info?.nativeSessionId === id
     if (current && !name && chase.readsLeft-- > 0) return this.takeListedTitleSoon(run, id, chase)
+    if (
+      current &&
+      !name &&
+      run.remote &&
+      run.info?.title === PLACEHOLDER_TITLES.agy &&
+      (machineOutOfReach || chase.slowReadsLeft-- > 0)
+    )
+      return this.takeListedTitleSoon(
+        run,
+        id,
+        chase,
+        A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AGAIN_EVERY_MS
+      )
     this.stopTitleChase(run)
     if (!current || !name || !run.info) return
     if (!given) {
@@ -3262,22 +3369,18 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (!run.api) throw new Error('its local API is not known')
       return run.api.rename(id, title)
     }
-    const machine = this.deps.remote.machine(run.remote.host)
-    if (!(await agyRename(machine, run.remote.tmuxName, id, title)))
-      throw new Error(`its API on ${run.remote.host} did not take it`)
+    return agyRename(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, title)
   }
 
   // AGY§8
   private takeListedTitleSoon(
     run: AgyRun,
     id: string,
-    chase: NonNullable<AgyRun['titleChase']>
+    chase: NonNullable<AgyRun['titleChase']>,
+    afterMs = LISTED_TITLE_AFTER_PROMPT_MS
   ): void {
     if (run.titleChase !== chase) return
-    const timer = setTimeout(
-      () => void this.takeListedTitle(run, id, chase),
-      LISTED_TITLE_AFTER_PROMPT_MS
-    )
+    const timer = setTimeout(() => void this.takeListedTitle(run, id, chase), afterMs)
     timer.unref?.()
     chase.timer = timer
   }
@@ -3523,7 +3626,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
   }
 
-  // AGY§19
+  // AGY§19 AGY§40
   private async readPlan(run: AgyRun): Promise<void> {
     const id = run.info?.nativeSessionId
     if (!id) return
@@ -3683,19 +3786,24 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (!run.api) throw new Error('its local API is not known')
       return run.api.cancelStep(id, step)
     }
-    const machine = this.deps.remote.machine(run.remote.host)
-    if (!(await agyCancelStep(machine, run.remote.tmuxName, id, step)))
-      throw new Error(`its API on ${run.remote.host} did not take it`)
+    return agyCancelStep(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, step)
   }
 
   // AGY§16 AGY§29
   async deliver(tabId: string, text: string): Promise<boolean> {
     const run = this.runs.get(tabId)
     const id = run?.info?.nativeSessionId
-    if (!run || !id) return false
-    const sent = run.remote
+    if (!run) return typedInstead(tabId, 'its tab is not running')
+    if (!id) return typedInstead(tabId, 'it is not bound to a conversation yet')
+    const sending = run.remote
       ? agySend(this.deps.remote.machine(run.remote.host), run.remote.tmuxName, id, text)
       : run.api?.send(id, text)
-    return (await sent?.catch(() => false)) ?? false
+    if (!sending) return typedInstead(tabId, 'its local API is not known')
+    try {
+      await sending
+      return true
+    } catch (error) {
+      return typedInstead(tabId, errorText(error))
+    }
   }
 }

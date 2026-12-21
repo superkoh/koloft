@@ -30,8 +30,7 @@ import {
   waitConductorStarted,
   waitForCalls,
   waitRemoteFakeClaudeStartupTurnsEnded,
-  wsRows,
-  picksFor
+  wsRows
 } from './helpers/p1'
 import {
   callbackText,
@@ -103,6 +102,10 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS = 5_000
+const KOLOFT_LOOKS_AGAIN_LONG_AFTER_AN_ANSWER_CLEARS_MS =
+  3 * A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS
+const A_LOOK_THAT_FOUND_A_QUESTION_OPENS_ITS_ROOM_WITHIN_MS = 3_000
 const LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY = '⌨️ **Alfred** ran /koloft diff '
 const ASKS_WHICH_COLOUR = {
   claude: '/ask Which colour?|Red|Green',
@@ -441,7 +444,14 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   const AGENT_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' } as const
-  for (const [reported, remote, news] of (['fails', 'asks'] as const).flatMap((news) =>
+  const WHAT_HAPPENS = {
+    fails:
+      'whose turn stops on an error gets a room of its own, where the failed turn is told with the reason',
+    asks: 'that asks a question gets a room of its own, with the question in it',
+    answers:
+      'whose question is answered at the Mac before Koloft looks again gets no room and no card for it, and its next question, left unanswered, gets a room with that question in it'
+  } as const
+  for (const [reported, remote, news] of (['fails', 'asks', 'answers'] as const).flatMap((news) =>
     (
       [
         ['claude', false],
@@ -453,10 +463,14 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       ] as const
     ).map(([reported, remote]) => [reported, remote, news] as const)
   ))
-    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room ${news === 'fails' ? 'whose turn stops on an error gets a room of its own, where the failed turn is told with the reason' : 'that asks a question gets a room of its own, with the question in it'}; the turns it only finished opened no room, and the butler is told nothing`, async ({
+    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room ${WHAT_HAPPENS[news]}; the turns it only finished opened no room, and the butler is told nothing`, async ({
       env
     }) => {
-      env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
+      const looksAgainAfterMs =
+        news === 'answers'
+          ? KOLOFT_LOOKS_AGAIN_LONG_AFTER_AN_ANSWER_CLEARS_MS
+          : KOLOFT_LOOKS_AGAIN_AFTER_MS
+      env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(looksAgainAfterMs)
       if (remote) test.setTimeout(REMOTE_ANSWER_CASE_MS)
       const failing = FAILING_TURN[reported]
       const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
@@ -507,7 +521,25 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
             remote ? machineHome(env) : env.home,
             failingTurnShowsWorkingMs(remote)
           )
-        await page.waitForTimeout(2 * KOLOFT_LOOKS_AGAIN_AFTER_MS)
+        if (news === 'answers') {
+          const asking = async (): Promise<boolean> =>
+            (await pendingAttention(page)).some(
+              (e) => e.sessionId === reportedId && e.kind === 'approval'
+            )
+          await runIn(page, centerTerm(page), ASKS_WHICH_COLOUR[reported])
+          await expect.poll(asking, { timeout: 60_000 }).toBe(true)
+          await page.keyboard.press('1')
+          await expect
+            .poll(asking, { timeout: A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS })
+            .toBe(false)
+          await expect
+            .poll(async () => (await reportedSession())?.status, { timeout: 60_000 })
+            .toBe('waiting')
+          await page.waitForTimeout(
+            looksAgainAfterMs + A_LOOK_THAT_FOUND_A_QUESTION_OPENS_ITS_ROOM_WITHIN_MS
+          )
+          expect(fake.posted.map((p) => p.content).join('\n')).not.toMatch(/Which colour/)
+        } else await page.waitForTimeout(2 * looksAgainAfterMs)
         expect(rooms()).toEqual([])
         await runIn(
           page,
@@ -833,10 +865,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         path.join(env.home, 'fake-claude-task-line'),
         '/ask Merge #41?|Merge|Leave it'
       )
-      fake.say(
-        OWNER,
-        `/koloft session new ${picksFor('claude')} --name Tidy -- Sort out the to-dos.`
-      )
+      fake.say(OWNER, '/koloft session new --name Tidy -- Sort out the to-dos.')
       const helper = async () => {
         const all = await page.evaluate(() => window.api.sessions.list())
         return all.find((s) => s.alive && s.title === 'Tidy' && s.sessionId)
@@ -880,10 +909,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     const fake = await startFakeDiscord(env)
     const { app } = await connected(env, fake)
     try {
-      fake.say(
-        OWNER,
-        `/koloft session new ${picksFor('codex')} --backend codex --name Tidy -- please ask me`
-      )
+      fake.say(OWNER, '/koloft session new --backend codex --name Tidy -- please ask me')
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nWhich colour do you prefer?"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
@@ -1115,7 +1141,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect
         .poll(() => said(fake))
         .toContain(
-          '❓ **Alfred** is waiting for you.\nCodex asks to run: echo approved\n-# Reply yes or no, or say what to do instead.'
+          '❓ **Alfred** is waiting for you.\nCodex asks to run:\n```\necho approved\n```\n-# Reply yes or no, or say what to do instead.'
         )
       fake.say(OWNER, 'yes')
       await expect
@@ -1679,7 +1705,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       try {
         fake.say(
           OWNER,
-          `/koloft session new ${picksFor(child)} --backend ${child} --workspace ws-a -- report back when done`
+          `/koloft session new --backend ${child} --workspace ws-a -- report back when done`
         )
         const childRow = wsRows(page, 'ws-a').first()
         await expect(childRow).toHaveClass(/st-(waiting|idle)/, {

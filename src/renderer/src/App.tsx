@@ -27,7 +27,9 @@ import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import {
   IconAddProject,
+  IconAskWhatIsNext,
   IconChevronRight,
+  IconClose,
   IconKeepAwake,
   IconNotifications,
   IconOpenedPage,
@@ -48,6 +50,7 @@ import type {
   WorkspaceRows
 } from '@shared/types'
 import { SIDEBAR_MIN, endedRowNote, sessionsAskingTheOwner } from '@shared/types'
+import { openerLabel } from '@shared/pickAgain'
 import {
   useStore,
   openInterceptedFile,
@@ -63,6 +66,7 @@ import {
   panelTabId,
   panelIsOpen,
   noteWakingOutput,
+  notePromptBeforeBind,
   tabAsItsAgent,
   tabEverBound,
   welcomeWorkbenchKey,
@@ -307,6 +311,8 @@ export default function App(): JSX.Element {
   const workspaceRows = useStore((s) => s.workspaceRows)
   const toast = useStore((s) => s.toast)
   const toastReveal = useStore((s) => s.toastReveal)
+  const notice = useStore((s) => s.notice)
+  const defaultsOf = useStore((s) => s.sessionDefaultsOf)
   const overlay = useStore((s) => s.overlay)
   const showOverlay = useStore((s) => s.showOverlay)
   const closeOverlay = useStore((s) => s.closeOverlay)
@@ -321,6 +327,7 @@ export default function App(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const keepAwake = useStore((s) => s.settings.keepAwake)
+  const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
   const centrePage = useStore((s) => s.centrePage)
@@ -350,7 +357,6 @@ export default function App(): JSX.Element {
   } | null>(null)
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
-  const [defaultsWs, setDefaultsWs] = useState<string | null>(null)
   const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
   const [connectorSetups, setConnectorSetups] = useState<ConnectorSetupMeta[]>([])
   const [addMenu, setAddMenu] = useState(false)
@@ -1001,6 +1007,7 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => window.api.toast.onShow((text) => useStore.getState().showToast(text)), [])
+  useEffect(() => window.api.toast.onNotice((notice) => useStore.getState().showNotice(notice)), [])
 
   useEffect(() => {
     let alive = true
@@ -1028,6 +1035,8 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => window.api.tabs.onSlept((tabId) => useStore.getState().setTabAsleep(tabId)), [])
+
+  useEffect(() => window.api.tabs.onPromptBeforeBind(notePromptBeforeBind), [])
 
   useEffect(() => {
     const tab = useStore.getState().tabs.find((t) => t.id === activeTabId)
@@ -1672,7 +1681,7 @@ export default function App(): JSX.Element {
             launchable={launchable}
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
-            onSessionDefaults={setDefaultsWs}
+            onSessionDefaults={(wsPath) => useStore.getState().setSessionDefaultsOf({ wsPath })}
             onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
@@ -1714,6 +1723,23 @@ export default function App(): JSX.Element {
         </div>
         <div className="side-me">
           <TopbarUsage />
+          <button
+            className={'tb-ico' + (asksWhatIsNext ? ' on' : '')}
+            onClick={() => {
+              const on = !asksWhatIsNext
+              setSettings({ ...useStore.getState().settings, sessionsAskWhatIsNext: on })
+              void window.api.settings.set({ sessionsAskWhatIsNext: on })
+            }}
+            title={
+              asksWhatIsNext
+                ? 'Sessions ask you what’s next after each turn — click to stop (open sessions stop fully once restarted)'
+                : 'Have sessions ask you what’s next after each turn'
+            }
+            aria-label="Sessions ask what’s next"
+            aria-pressed={asksWhatIsNext}
+          >
+            <IconAskWhatIsNext size={20} />
+          </button>
           <button
             className={'tb-ico' + (keepAwake ? ' on' : '')}
             onClick={() => {
@@ -2115,11 +2141,12 @@ export default function App(): JSX.Element {
               onClose={() => setRemoteDialog(false)}
             />
           )}
-          {defaultsWs && (
+          {defaultsOf && (
             <SessionDefaultsDialog
-              key={defaultsWs}
-              wsPath={defaultsWs}
-              onClose={() => setDefaultsWs(null)}
+              key={`${defaultsOf.wsPath}\n${defaultsOf.backend ?? ''}`}
+              wsPath={defaultsOf.wsPath}
+              backend={defaultsOf.backend}
+              onClose={() => useStore.getState().setSessionDefaultsOf(null)}
             />
           )}
           {connectorsWs && (
@@ -2143,7 +2170,7 @@ export default function App(): JSX.Element {
             />
           )}
           <UnsavedDialog />
-          {toast && (
+          {toast ? (
             <div
               className={'toast' + (toastReveal ? ' link' : '')}
               onClick={() => {
@@ -2154,6 +2181,28 @@ export default function App(): JSX.Element {
             >
               <span className="toast-msg">{toast}</span>
             </div>
+          ) : (
+            notice && (
+              <div className="toast notice" role="alert">
+                <span className="toast-msg" title={notice.text}>
+                  {notice.text}
+                </span>
+                <button
+                  className="mini"
+                  onClick={() => useStore.getState().openModelSetting(notice.opens)}
+                >
+                  {openerLabel(notice.opens)}
+                </button>
+                <span
+                  className="modal-close"
+                  role="button"
+                  aria-label="Close"
+                  onClick={() => useStore.getState().dismissNotice()}
+                >
+                  <IconClose size={14} />
+                </span>
+              </div>
+            )
           )}
           {windowDialog && (
             <BrowserModal

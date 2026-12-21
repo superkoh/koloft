@@ -1,6 +1,6 @@
 import { answered, refused, type AgentReply, type Parsed } from '@core/command'
 import type { MadeLater, SessionStarted } from '@core/moment'
-import type { BuildLater, PluginStart } from '@core/pluginStart'
+import type { BuildLater, PluginStart, StopOnQuit } from '@core/pluginStart'
 import type { PlacedRow, Recipient, SlashCommands } from '@plugins/sessions/api'
 import { DISCORD_OFF } from '../shared/types'
 import { AwayRooms, LOOKED_AGAIN_AFTER_MS, quoteOf, type AwayRoomsDeps } from './awayRooms'
@@ -128,6 +128,13 @@ export const start: PluginStart<
       Omit<RelayDeps, 'destinationOf' | 'channels' | 'lobbyLink'>,
       DiscordRelay
     >
+    discordBinding: MadeLater<DiscordBinding>
+    discordRelay: MadeLater<DiscordRelay>
+    discordRooms: MadeLater<Rooms>
+    awayRooms: MadeLater<AwayRooms>
+    instructionCards: MadeLater<InstructionCards>
+    writeCards: MadeLater<WriteCards>
+    stopDiscordLink: StopOnQuit
     discordOn: typeof discordOn
     startDiscord(): Promise<void>
     followDiscordSwitch(): void
@@ -587,6 +594,13 @@ export const start: PluginStart<
           return lobby && roomLink(lobby.channelId)
         }
       })),
+    discordBinding: () => binding,
+    discordRelay: relayBuilt,
+    discordRooms: roomsBuilt,
+    awayRooms: () => awayRooms,
+    instructionCards: () => instructionCards,
+    writeCards: () => writeCards,
+    stopDiscordLink: () => discordLink?.stop(),
     discordOn,
     startDiscord,
     followDiscordSwitch,

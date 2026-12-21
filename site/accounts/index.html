@@ -214,7 +214,11 @@
 
         <h3>Good to know</h3>
         <ul class="dash">
-          <li>tokens and keys are kept in the macOS Keychain</li>
+          <li>
+            tokens and keys are locked (encrypted) by Koloft and kept in its own folder on your Mac;
+            the key that unlocks them is kept in the macOS Keychain. Ones an older Koloft kept in
+            the Keychain itself move over on their own when Koloft starts, and you stay signed in
+          </li>
           <li>
             the little bars at the bottom of the sidebar show how much room your Claude, Codex and
             Antigravity (signed in with Google) accounts have left. Hover them for the
@@ -284,11 +288,11 @@
           conversations, rules, plugins and MCP servers (boxes of tools an agent can call) are
           shared by every account. Every Antigravity tab, on your Mac or on another machine, also
           sees the skills you keep in that machine's <code>~/.gemini/config/skills</code>. Or
-          <code>Paste Gemini API key</code>: the key goes into your Keychain and is handed to
-          <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a terminal tab
-          once: pick a colour scheme, answer Google's Terms screen, type <code>/exit</code>, and the
-          account is ready. An account signed in with Google shows how much of its
-          <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
+          <code>Paste Gemini API key</code>: Koloft locks the key away like your other tokens and
+          hands it to <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a
+          terminal tab once: pick a colour scheme, answer Google's Terms screen, type
+          <code>/exit</code>, and the account is ready. An account signed in with Google shows how
+          much of its <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
           <code>Account usage</code> panel. New Antigravity sessions pick their account the way
           Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
           GPT models, so Koloft looks only at the part the session's model uses (a session with no
@@ -335,7 +339,7 @@
                 height="1078"
               />
               <img
-                src="../img/w-settings-usage2.webp"
+                src="../img/w-settings-usage3.webp"
                 width="1322"
                 height="808"
                 loading="lazy"
@@ -379,10 +383,8 @@
         <p>
           <mark class="hl">Assist</mark> is Koloft's own AI. It does small jobs for Koloft, and it
           is always on. Your butler, the AI you talk to, runs on it too. It runs on your accounts.
-          Until you pick an agent for it, it uses the agent (Claude, Codex or Antigravity) of the
-          first account you added that still works and whose agent is on in Settings ▸ Sessions.
           Each Assist job costs a little of the plan or API balance of the account it runs on: about
-          a cent or less.
+          a cent or less. There is nothing to set up for the small jobs.
         </p>
         <p>The small jobs:</p>
         <ul class="dash">
@@ -403,34 +405,12 @@
             for (see <a href="../sessions/#find">find any session</a>)
           </li>
         </ul>
-        <p>Settings ▸ Assist has:</p>
-        <ul class="dash">
-          <li>
-            <code>Runs on</code>: the agent for every job and for your butler, unless you pick
-            another for that job
-          </li>
-          <li>
-            a row for each small job, and one for your butler, showing its pick (<code
-              >Default</code
-            >
-            until you pick something) and which plugin page it is set on. Click it to open that page
-            in <a href="../agents/#plugins">Settings ▸ Plugins</a>
-          </li>
-        </ul>
         <p>
-          Each job is set on the page of the plugin it belongs to:
-          <code>Name a new session</code> and <code>Translate a handover</code> on Sessions core,
-          <code>Pick the documents to show</code> on Workbench, and
-          <code>Route what you type in ⌘P</code> and your butler on Butler. There, click the job's
-          button to pick its own <code>Runs on</code>, <code>Model</code> and <code>Thinking</code>.
+          Settings ▸ Assist has one row: your butler, with its pick (<code>Default</code> until you
+          pick something). Click it to open Settings ▸ Plugins ▸ Butler (see
+          <a href="#butler">your butler</a>).
         </p>
-        <p>
-          Switch an agent off in Settings ▸ Sessions and the rows that picked it go back to
-          <code>Default</code>.
-        </p>
-        <p>
-          What <code>Default</code> means for the small jobs: the model, then how hard it thinks:
-        </p>
+        <p>Each small job runs on a small, quick model, the same every time:</p>
         <div class="typed-table stacked">
           <table>
             <thead>
@@ -448,43 +428,37 @@
               </tr>
               <tr>
                 <td>Codex</td>
-                <td>GPT-6-Luna, Low</td>
-                <td>GPT-6.1-Sol, Low</td>
+                <td>Luna, Low</td>
+                <td>Sol, Low</td>
               </tr>
               <tr>
                 <td>Antigravity</td>
-                <td>Gemini 4 Hydrogen, Low</td>
-                <td>Gemini 4 Hydrogen, Low</td>
+                <td>Hydrogen, Low</td>
+                <td>Hydrogen, Low</td>
               </tr>
             </tbody>
           </table>
         </div>
         <p>
-          By default, your butler uses its agent's usual model and thinking. A change takes effect
-          the next time the butler starts. A butler set to Gemini 4 Carbon or Gemini 4 Neon starts
-          on another model when your Antigravity account does not have it, or when Koloft cannot
-          read which models the account has, and a note says so as it starts.
+          Your butler is different: you can pick its model. Left on <code>Default</code>, it starts
+          on <a href="../sessions/#default-model">Settings ▸ Sessions ▸ Default model</a>, or, when
+          that is not set, on its agent's usual model and thinking. A change takes effect the next
+          time the butler starts. Koloft never swaps in another model for it: when none of your
+          accounts of its agent that are on and signed in has the model it is set to, or runs it at
+          the thinking it is set to, the butler does not start. A note says why, with a
+          <code>Pick again</code> button.
         </p>
         <p>How the small jobs run:</p>
         <ul class="dash">
           <li>
-            a small job waits 15 seconds for its answer, 30 on Codex. A bigger model or more
-            thinking is slower
+            a job tries Claude first, then Codex, then Antigravity. It skips an agent that is off in
+            Settings ▸ Sessions or has no working account
           </li>
           <li>
-            if its agent cannot run it (no working account, say), the job runs on another of your
-            agents
+            each agent gets about 15 seconds to answer. If it fails or is too slow, the job tries
+            the next one. After 30 seconds in all, the job stops trying
           </li>
-          <li>
-            if the account turns down the model in the table above, the job tries once more on Haiku
-            (Claude) or GPT-6-Luna (Codex), or on the agent's own model, when there is time left
-          </li>
-          <li>
-            a job you set to Gemini 4 Carbon or Gemini 4 Neon runs on another model when your
-            Antigravity account does not have it, or when Koloft cannot read which models the
-            account has. A note that starts <code>Koloft Assist:</code> says so; the same note does
-            not show again while Koloft is open
-          </li>
+          <li>you never see a note about it</li>
           <li>
             when no answer comes, the job goes on its own way: the session is named after the first
             line of its task; the handover note stays in English; the card lists every doc the agent
@@ -515,10 +489,11 @@
         <p>
           Your <mark class="hl">butler</mark> is the AI you talk to in Koloft. It is called Alfred
           until you give it another name. It is one session. It runs on the agent you pick for it in
-          Settings ▸ Plugins ▸ Butler, or the one in Settings ▸ Assist ▸ <code>Runs on</code> if you
-          pick none. It runs on your Mac in a folder of its own, not in one of your projects. Tell
-          it what you want and it reaches your sessions for you (see
-          <a href="#what-it-can-do">what it can do</a>).
+          Settings ▸ Plugins ▸ Butler (<code>Runs on</code>). If you pick none, it uses the agent of
+          the first account you added that still works and whose agent is on in Settings ▸ Sessions.
+          While the agent you picked is off there, it runs on your default agent. It runs on your
+          Mac in a folder of its own, not in one of your projects. Tell it what you want and it
+          reaches your sessions for you (see <a href="#what-it-can-do">what it can do</a>).
         </p>
         <ul class="dash">
           <li>
@@ -602,8 +577,9 @@
             (in your language) asks you about them one at a time, in Koloft or on
             <a href="../discord/">Discord</a>. The one exception: sessions whose work is done come
             up together, as one question: close them all, ask one by one, or leave them for now.
-            This is the Todo plugin. It is on until you turn off Todo or GitHub in
-            <a href="../agents/#plugins">Settings ▸ Plugins</a>
+            This is the Todo plugin. It is on until you turn off Todo in
+            <a href="../agents/#plugins">Settings ▸ Plugins</a>, or GitHub in
+            <a href="#git-accounts">Settings ▸ Connectors</a>
           </li>
           <li>
             hear a session's reply: when it hands work to a session, or answers its question, Koloft
@@ -670,11 +646,12 @@
 
         <h2 id="git-accounts">Git accounts</h2>
         <p>
-          A session that pushes needs a git login too. Settings ▸ Accounts ▸ Git accounts lets you
-          add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
+          A session that pushes needs a git login too. Git accounts, in Settings ▸ Connectors, let
+          you add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
           Forgejo / Codeberg, or any other git server, and
-          <mark class="hl">pick one per repository</mark>. Every Claude Code and Codex session in a
-          folder with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
+          <mark class="hl">pick one per repository</mark>. The <code>Open Connectors</code> button
+          in Settings ▸ Accounts takes you there. Every Claude Code and Codex session in a folder
+          with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
           <code>gh</code> (GitHub's command-line tool) runs as it too. Koloft never touches your own
           git and gh setup: a folder with no pick, and every session in it, keeps using it.
         </p>
@@ -701,8 +678,10 @@
           <li>Other server: its address, your username there and a token, kept without checking</li>
         </ul>
         <p>
-          An account for this Mac is kept on this Mac only, in the Keychain like your other tokens.
-          An account for another machine stays on that machine (see
+          An account for this Mac is kept on this Mac only. A token you paste, or one from GitHub's
+          one-time code, is locked like your other tokens; an account you signed in to in your
+          browser is kept in the macOS Keychain. An account for another machine stays on that
+          machine (see
           <a href="#machine-accounts">On another machine</a>). Its row says how many folders use it;
           their names show when you click Remove. <code>Make default</code> makes it the first
           choice when a folder on that host picks one; <code>Remove</code> takes it off this Mac,
@@ -757,7 +736,7 @@
         <h3 id="machine-accounts">On another machine</h3>
         <p>
           A <a href="../remote/">remote folder</a>'s machine keeps git accounts of its own. Once a
-          remote folder is in the list, Settings ▸ Accounts ▸ Git accounts gets a
+          remote folder is in the list, Git accounts in Settings ▸ Connectors gets a
           <code>Machine</code> row: <code>This Mac</code>, and each machine. Pick a machine and the
           list, <code>Add account</code>, <code>Make default</code> and <code>Remove</code> are that
           machine's. Your Mac's accounts never go to a machine, and a machine's never come to the

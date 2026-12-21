@@ -7,8 +7,8 @@ import {
   worktreeNameForTask
 } from '../../../../src/plugins/sessions/main/sessionTitle'
 import { koloftAssist } from '../../../../src/main/assist'
-import { DEFAULT_SETTINGS } from '../../../../src/shared/settingsOps'
 import { EVERY_AGENTS_ONE_SHOT } from '../../helpers/agentOneShots'
+import { everyAccountHasTheJobsModel } from '../../helpers/assistModels'
 
 function fakeClaude(body: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-title-'))
@@ -21,16 +21,11 @@ const nothingToCleanUp = (): void => {}
 
 function claudeAssist(bin: string, env: NodeJS.ProcessEnv = {}) {
   return koloftAssist({
-    picks: () => ({
-      assist: { backend: 'claude' },
-      sessionMethods: DEFAULT_SETTINGS.sessionMethods,
-      accounts: []
-    }),
     enabled: () => true,
     oneShot: (backend) => EVERY_AGENTS_ONE_SHOT[backend],
-    target: async (backend) =>
-      backend === 'claude' ? { binary: bin, env, done: nothingToCleanUp } : null,
-    onThisAccount: async (_backend, asked) => asked
+    modelFor: everyAccountHasTheJobsModel,
+    target: async (backend, model) =>
+      backend === 'claude' ? { binary: bin, env, model, done: nothingToCleanUp } : null
   })
 }
 

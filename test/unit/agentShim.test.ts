@@ -327,21 +327,6 @@ describe('koloft command in a Codex session', () => {
       expect(guide.stdout).toBe(agentGuide() + '\n')
     }
   })
-
-  it("prints the guide with its project's own rules for picking a model, quotes and $ kept as written", async () => {
-    const rules = 'Code: "opus", high — not $HOME or `whoami`.'
-    writeAgentShim(
-      shimDir,
-      requestDir,
-      'codex',
-      CANNOT_WRITE_THE_REQUEST.codex,
-      writeAgentToolsSudoShims,
-      rules
-    )
-    const guide = await run(path.join(shimDir, 'koloft'), ['help'], {})
-    expect(guide.stdout).toBe(agentGuide(rules) + '\n')
-    expect(guide.stdout).toContain(rules)
-  })
 })
 
 describe('koloft command in a Codex or Antigravity session says which agent it runs in, and what stops it', () => {

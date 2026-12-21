@@ -109,13 +109,13 @@
             a day and time, or a set wait after each run (see <a href="#once-after">below</a>)
           </li>
           <li>
-            the model, and how hard it thinks. Pick a model from a short list, or type another under
-            <code>Other…</code>. Antigravity shows only the thinking levels its model takes. Some
-            Antigravity accounts do not have Gemini 4 Carbon or Gemini 4 Neon. A job set to one of
-            them runs on another model, maybe at a lower thinking level, when your account does not
-            have it, or when Koloft cannot read which models the account has. The note that says the
-            run started tells you so. A model left on <code>Default</code>, or thinking left on
-            <code>Same as usual</code>, is what a new session in this folder would use (see
+            the model, and how hard it thinks. Pick a model from the same list as in a folder's
+            <a href="../sessions/#model-list">Session defaults…</a>, and a thinking level that model
+            takes. Koloft never runs a job on another model than the one it is set to: when none of
+            your accounts of its agent that are on and signed in has that model, or runs it at that
+            thinking level, the run does not start, and History says why. A model left on
+            <code>Default</code>, or thinking left on <code>Same as usual</code>, is what a new
+            session in this folder would use (see
             <a href="../sessions/#session-defaults">Session defaults…</a>).
           </li>
           <li>the permission it gets</li>
@@ -499,12 +499,40 @@
           such as "Missed 3 times — Koloft was closed or asleep".
         </p>
         <p>
+          A run that could not start for the same reason as the line just before it joins that line
+          too, such as "Could not start 3 times — Codex is turned off in Settings ▸ Sessions", and
+          only the first of them pops up a message. This is for runs Koloft turns down before it
+          starts anything, for example because the agent is off, there is no account it can use, the
+          folder is gone, or the model cannot run. It stops once a run of the job starts, or once
+          you dismiss its Inbox card or change the job; then the next one gets a new line. A run you
+          start with
+          <code>Run now</code>, or one whose agent was started but quit before it began, always gets
+          a line of its own.
+        </p>
+        <p id="inbox">
+          A run that could not start, or was missed, also puts a card in your
+          <a href="../sessions/#inbox">Inbox</a>. <code>Scheduled task “…” could not start</code> is
+          marked High and says why. <code>Missed scheduled task “…”</code> has a
+          <code>Run in a new session</code> button, which starts a new session with the job's task.
+          More of the same kind for this job are added to the card that is already there. Once a run
+          of the job starts, or you turn the job off, delete it or remove its folder, the card moves
+          to <code>Done</code>. A run you start with <code>Run now</code> puts up no card. This
+          works for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
+        </p>
+        <p>
           Sometimes a Close it run's turn is over, but it cannot close: for example, closing it
           would lose a change or a commit, or a session it started has stopped but is still open.
           Then, about five seconds later, Koloft sends the run a message. The message says what
           keeps the run open, and tells the run to ask you what to do, unless the task says not to
           ask. This works for all three agents, on your Mac and in a
           <a href="../remote/">remote folder</a>.
+        </p>
+        <p>
+          Koloft may also fail to check whether the run can close at all. After three checks in a
+          row fail, it says so once: a message pops up, and the run's line reads "Done — not closed:
+          could not check whether it can close — …" with the error. The run is told too, with the
+          same kind of message as above. While the run sits still, Koloft checks again each minute.
+          Once its turn is over, a check works and nothing else holds it, the run closes.
         </p>
         <p>
           If you quit Koloft while a run that had started working is open and awake (not asleep),

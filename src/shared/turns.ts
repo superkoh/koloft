@@ -47,6 +47,9 @@ export function formatFailedTurnReply(
 
 export const MAX_READ_TURNS = 20
 
+export const saidNothing = (turn: Turn): boolean =>
+  !turn.said.length && !turn.reply && !turn.cutShort
+
 export class ReplyTails {
   private states = new WeakMap<Turn, { afterTool: string; lastNonEmpty: string }>()
 
@@ -83,9 +86,14 @@ export class TurnLog {
       turn.at = line.at
       return
     }
-    const turn = open && (joinsOpenTurn || !open.reply) ? open : this.start()
+    const turn =
+      open && (joinsOpenTurn || (!open.reply && !saidNothing(open))) ? open : this.start()
     turn.said.push(line)
     turn.at = line.at
+  }
+
+  promptWithNoLine(at: number): void {
+    if (!this.open()) this.start().at = at
   }
 
   toolUsed(): void {
@@ -102,6 +110,10 @@ export class TurnLog {
     return last && !this.ended.has(last) ? last : undefined
   }
 
+  holdsUnended(turn: Turn | undefined): turn is Turn {
+    return !!turn && this.turns.includes(turn) && !this.ended.has(turn)
+  }
+
   end(turn: Turn): boolean {
     if (this.ended.has(turn)) return false
     this.ended.add(turn)
@@ -109,11 +121,13 @@ export class TurnLog {
   }
 
   last(n: number): Turn[] {
-    return this.turns.slice(-n)
+    return this.turns.filter((turn) => !saidNothing(turn)).slice(-n)
   }
 
   private start(): Turn {
     const turn: Turn = { said: [], reply: '', at: 0 }
+    const latest = this.turns[this.turns.length - 1]
+    if (latest && saidNothing(latest)) this.turns.pop()
     this.turns.push(turn)
     if (this.turns.length > MAX_READ_TURNS) this.turns.shift()
     return turn

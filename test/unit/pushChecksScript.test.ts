@@ -3,11 +3,24 @@ import { spawnSync, execFileSync, type SpawnSyncReturns } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import {
+  copyWorktreeDepsScripts,
+  fakeNode,
+  fetchFromNowOn,
+  killLeftovers,
+  killMidway,
+  sessionStart,
+  sessionStartWhoseFetchHangs
+} from './helpers/vendorFetch'
 
 const script = path.resolve(__dirname, '../../scripts/push-checks.mjs')
-const depsStateScript = path.resolve(__dirname, '../../scripts/worktree-deps-state.mjs')
 const devChecksScript = path.resolve(__dirname, '../../scripts/dev-checks.mjs')
-const HOOK_SCRIPTS = ['merge-gate.mjs', 'local-verify/stamp.mjs', 'local-verify/exec.mjs']
+const HOOK_SCRIPTS = [
+  'merge-gate.mjs',
+  'unquoted-globs.mjs',
+  'local-verify/stamp.mjs',
+  'local-verify/exec.mjs'
+]
 const GIT_ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: 'Test',
@@ -18,6 +31,7 @@ const GIT_ENV = {
 
 const createdDirs: string[] = []
 afterEach(() => {
+  killLeftovers()
   for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -32,7 +46,7 @@ function repo({ nodeModules = true } = {}): string {
   execFileSync('git', ['init', '-q', root])
   fs.mkdirSync(path.join(root, 'scripts'))
   fs.copyFileSync(script, path.join(root, 'scripts', 'push-checks.mjs'))
-  fs.copyFileSync(depsStateScript, path.join(root, 'scripts', 'worktree-deps-state.mjs'))
+  copyWorktreeDepsScripts(root)
   fs.copyFileSync(devChecksScript, path.join(root, 'scripts', 'dev-checks.mjs'))
   fs.mkdirSync(path.join(root, 'scripts', 'local-verify'))
   for (const rel of HOOK_SCRIPTS)
@@ -167,13 +181,65 @@ describe('push-checks PreToolUse hook', () => {
     'grep -n "git push" AGENTS.md',
     'git commit -m "then git push; done"',
     'gh pr view 12',
-    'echo git push'
+    'echo git push',
+    "grep -rn foo --include='*.ts' src",
+    'grep -rn foo --include="*.ts" src',
+    'grep -rn foo --include=\\*.ts src',
+    "grep -rn foo '--include=*.ts' src",
+    'git commit -m "say --include=*.ts next time"',
+    'cat <<EOF > notes.txt\ngrep -rn foo --include=*.ts src\nEOF',
+    'ls --color=auto',
+    'echo a=*.ts',
+    'case $1 in --repo=*) echo r;; esac',
+    '[[ $a == --x=* ]] && echo y',
+    'cat <<\\EOF > notes.txt\ngrep -rn foo --foo=* src\nEOF',
+    "printf $'it\\'s --x=*.ts\\n'",
+    'if [[ $a == --x=* ]]; then echo y; fi',
+    "grep -rn foo --include='src/*.ts' .",
+    'true; echo --code=$?',
+    'f=a.ts; echo --out=${f%.*}.js',
+    'echo --name=${PWD##*/}'
   ])('lets `%s` through without running anything', (command) => {
     const root = repo()
     const { bin, calls } = fakeNpm()
     expect(runHook(root, command, bin).status).toBe(0)
     expect(callsIn(calls)).toEqual([])
   })
+
+  it.each([
+    ['grep -rn foo --include=*.ts src', "--include='*.ts'"],
+    ['find . -name x | xargs grep --exclude=?.md foo', "--exclude='?.md'"],
+    ['git status && grep -rn foo --include=*.tsx src | head', "--include='*.tsx'"],
+    ['echo $((1<<2))\ngrep -rn foo --include=*.ts src', "--include='*.ts'"],
+    ['grep -rn case --include=*.ts src', "--include='*.ts'"],
+    ['[[ -d src ]] && grep -rn foo --include=*.ts src', "--include='*.ts'"],
+    ['case $1 in --repo=*) echo r;; esac; grep --include=*.ts x', "--include='*.ts'"],
+    ['grep -rn foo --include=*.[ch] src', "--include='*.[ch]'"]
+  ])(
+    'stops `%s` before zsh finds no file for its unquoted pattern, giving the quoted %s',
+    (command, fix) => {
+      const root = repo()
+      const { bin } = fakeNpm()
+      const r = runHook(root, command, bin)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain(fix)
+    }
+  )
+
+  it.each([
+    ['grep -rn foo --include=*.{ts,tsx} src', '--include=\\*.{ts,tsx}', "'*.{ts,tsx}'"],
+    ['grep -rn foo --include=*$EXT src', '--include=\\*$EXT', "'*$EXT'"]
+  ])(
+    'stops `%s` with the fix %s, which keeps its braces and variables working, never %s',
+    (command, fix, fixThatChangesTheMeaning) => {
+      const root = repo()
+      const { bin } = fakeNpm()
+      const r = runHook(root, command, bin)
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain(fix)
+      expect(r.stderr).not.toContain(fixThatChangesTheMeaning)
+    }
+  )
 
   it('stops the push when format:check finds unformatted files, naming the check and `npm run format`', () => {
     const root = repo()
@@ -298,6 +364,23 @@ describe('push-checks PreToolUse hook', () => {
         expect(r.stderr).not.toContain('these checks fail')
         expect(callsIn(calls)).toEqual([])
       }
+    }
+  )
+
+  it.each(['was killed midway', 'failed'])(
+    'runs the checks for a push in a worktree whose vendor/ fetch %s, as that is no failed install',
+    async (how) => {
+      const { wt } = worktreeOf(repo())
+      const { bin, calls } = fakeNpm()
+      fakeNode(bin, `${calls}.node`)
+      if (how === 'failed') {
+        fetchFromNowOn(bin, 'fails')
+        sessionStart(wt, bin)
+      } else await killMidway(await sessionStartWhoseFetchHangs(wt, bin))
+      expect(callsIn(`${calls}.node`)).toEqual(['node scripts/fetch-vendor.cjs'])
+      const r = runHook(wt, 'git push', bin)
+      expect(r.status).toBe(0)
+      expect(callsIn(calls)).toEqual(ALL_CHECKS)
     }
   )
 

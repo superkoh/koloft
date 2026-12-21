@@ -103,6 +103,7 @@ function managerAndStore({
     sessionsOnDiskOrRunning,
     memberDropped,
     pinnedPaths: () => manager.pinnedPathList(),
+    listedPaths: () => manager.listedPathList(),
     remoteTargets: () => manager.remoteTargets(),
     kept: manager.keptInLayout,
     rereadRows: () => manager.refresh(),

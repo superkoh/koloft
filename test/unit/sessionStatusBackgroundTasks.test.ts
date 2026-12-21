@@ -321,6 +321,44 @@ describe('run-state from the typed task list: each task judged by what it is, an
     }
   }, 12_000)
 
+  it('on a remote tab Koloft attached to again after a restart, a task the last turn before it listed and the machine still finds running holds the tab as working, as the stop that listed it did', async () => {
+    const tracker = await remoteTabWithAShell('tabRA1', 'npm test')
+    const stop = heartbeats(tracker, () => machineSaid([machineShell('btoolu_r')]))
+    try {
+      await sleep(PROCS_SCAN_MS)
+      await tracker.rememberTasksItsLastTurnLeft('tabRA1', [{ id: 'btoolu_r', type: 'shell' }])
+      expect(status(tracker, 'tabRA1')).toBe('working')
+      expect(parked(tracker, 'tabRA1')).toEqual([
+        { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
+      ])
+    } finally {
+      stop()
+    }
+  })
+
+  it('on a remote tab Koloft attached to again after a restart, a task the last turn before it listed that the machine no longer finds does not hold the tab', async () => {
+    const tracker = await remoteTabWithAShell('tabRA2', 'npm test')
+    const stop = heartbeats(tracker, () => machineSaid([]))
+    try {
+      await sleep(PROCS_SCAN_MS)
+      await tracker.rememberTasksItsLastTurnLeft('tabRA2', [{ id: 'btoolu_r', type: 'shell' }])
+      await waitFor(tracker, (s) => s.tabId === 'tabRA2' && s.status === 'waiting', 6000)
+      expect(parked(tracker, 'tabRA2')).toBeUndefined()
+    } finally {
+      stop()
+    }
+  }, 10_000)
+
+  it('on a remote tab Koloft attached to again after a restart, a turn that starts while the tasks the last turn before it listed are looked at stays running', async () => {
+    const tracker = await remoteTabWithAShell('tabRA3', 'npm test')
+    const remembering = tracker.rememberTasksItsLastTurnLeft('tabRA3', [
+      { id: 'd1', type: 'dream' }
+    ])
+    tracker.receive('tabRA3', sessionEventFromHook('prompt')!)
+    await remembering
+    expect(status(tracker, 'tabRA3')).toBe('working')
+  })
+
   it('a fresh teammate spawn counts as activity before its transcript exists', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
@@ -534,6 +572,50 @@ describe('a compaction the owner asked for', () => {
     tracker.receive('tabK5', hook('compacted'))
     expect(status(tracker, 'tabK5')).toBe('waiting')
     expect(edges).toEqual([])
+  })
+
+  it('a session held working by background work after its turn is held again once the compaction ends', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    await bindCaughtUp(tracker, 'tabK6', cwd, initialLines(cwd))
+    tracker.setStatus('tabK6', 'working')
+    await tracker.reportTurnEnd('tabK6', [{ id: 'bunknown', type: 'shell' }])
+    expect(runtimeOf(tracker).isHeldByBackground('tabK6')).toBe(true)
+    tracker.receive('tabK6', hook('compacting'))
+    tracker.receive('tabK6', hook('compacted'))
+    expect(runtimeOf(tracker).isHeldByBackground('tabK6')).toBe(true)
+  })
+
+  it('a dialog and transcript lines during the compaction do not keep the session working once it ends', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabK8', cwd, initialLines(cwd))
+    tracker.setStatus('tabK8', 'waiting')
+    tracker.receive('tabK8', hook('compacting'))
+    runtimeOf(tracker).showDialog('tabK8', true)
+    expect(status(tracker, 'tabK8')).toBe('approval')
+    appendJsonl(file, [
+      {
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'x' }] },
+        cwd
+      }
+    ])
+    await sleep(RESUME_MS * 2)
+    runtimeOf(tracker).showDialog('tabK8', false)
+    tracker.receive('tabK8', hook('compacted'))
+    expect(status(tracker, 'tabK8')).toBe('waiting')
+  })
+
+  it('a second compacting before the first one ends still returns the session to how it was before both', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    await bindCaughtUp(tracker, 'tabK7', cwd, initialLines(cwd))
+    tracker.setStatus('tabK7', 'waiting')
+    tracker.receive('tabK7', hook('compacting'))
+    tracker.receive('tabK7', hook('compacting'))
+    tracker.receive('tabK7', hook('compacted'))
+    expect(status(tracker, 'tabK7')).toBe('waiting')
   })
 
   it('a compaction in the middle of a turn leaves it working', async () => {
