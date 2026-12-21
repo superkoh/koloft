@@ -16,6 +16,7 @@ import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './he
 import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
+import { perlIsOn, systemToolsWithoutPerl } from './helpers/toolsWithoutPerl'
 
 let shimDir: string
 let regDir: string
@@ -370,16 +371,35 @@ describe('claude shim (the Fable advisor)', () => {
     expect(ownersSwitchInAFableTab?.KOLOFT_ADVISOR_OFF).toBeUndefined()
   })
 
-  it('reads the model of a resumed session from its replies when its transcript names none', () => {
-    const replies = (model: string): string =>
-      JSON.stringify({ type: 'assistant', message: { model, content: [] } })
-    expect(
-      advisorOff(
-        ['--resume', 's9'],
-        configDir('opus', [replies('claude-opus-5-5'), replies('claude-fable-5-2')])
-      )
-    ).toBe('1')
+  let noPerl: string
+  beforeAll(() => {
+    noPerl = systemToolsWithoutPerl()
   })
+  afterAll(() => fs.rmSync(noPerl, { recursive: true, force: true }))
+
+  it.for([
+    { machine: 'a Mac with perl', perl: true },
+    { machine: 'a machine without perl', perl: false }
+  ])(
+    "reads a resumed session's model from the last model record its transcript names, else from its last reply, never from an advisor's model, and turns the advisor off only when that is Fable — on $machine",
+    ({ perl }) => {
+      const PATH = `${shimDir}:${realBin}:${perl ? '/usr/bin:/bin' : noPerl}`
+      expect(perlIsOn(PATH)).toBe(perl)
+      const replies = (model: string): string =>
+        JSON.stringify({ type: 'assistant', message: { model, content: [] } })
+      const resumed = (transcript: string[]): string =>
+        advisorOff(['--resume', 's9'], configDir('opus', transcript), { PATH })
+      const fable = 'claude-fable-5-2'
+      const opus = 'claude-opus-5-5'
+      expect(resumed([modelRecord(opus), modelRecord(fable), advisorRecord])).toBe('1')
+      expect(resumed([modelRecord(fable), modelRecord(opus), advisorRecord])).toBe('')
+      expect(resumed([replies(opus), replies(fable)])).toBe('1')
+      expect(resumed([replies(fable), replies(opus)])).toBe('')
+      expect(resumed([modelRecord(fable), replies(opus)])).toBe('1')
+      expect(resumed([replies(fable), modelRecord(opus), replies(fable)])).toBe('')
+      expect(resumed([replies(opus), advisorRecord])).toBe('')
+    }
+  )
 })
 
 describe('claude shim (multi-account pick section — U5)', () => {

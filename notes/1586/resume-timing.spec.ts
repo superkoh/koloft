@@ -105,9 +105,7 @@ async function armMainLag(app: ElectronApplication): Promise<void> {
 }
 
 async function readMainLag(app: ElectronApplication): Promise<number> {
-  return app.evaluate(
-    () => (globalThis as unknown as { __rtLag: { max: number } }).__rtLag.max
-  )
+  return app.evaluate(() => (globalThis as unknown as { __rtLag: { max: number } }).__rtLag.max)
 }
 
 async function termKeys(page: Page): Promise<string[]> {
@@ -126,7 +124,9 @@ async function resumeOnce(
 ): Promise<Record<string, number>> {
   const before = await termKeys(page)
   await page.evaluate(() => {
-    const w = window as unknown as { __rt: { down?: number; seen?: number; downEpoch?: number; seenEpoch?: number } }
+    const w = window as unknown as {
+      __rt: { down?: number; seen?: number; downEpoch?: number; seenEpoch?: number }
+    }
     w.__rt = {}
     document.addEventListener(
       'mousedown',
@@ -172,7 +172,12 @@ async function resumeOnce(
     { polling: 5, timeout: 30_000 }
   )
   const rt = await page.evaluate(
-    () => (window as unknown as { __rt: { down: number; seen: number; downEpoch: number; seenEpoch: number } }).__rt
+    () =>
+      (
+        window as unknown as {
+          __rt: { down: number; seen: number; downEpoch: number; seenEpoch: number }
+        }
+      ).__rt
   )
   await page.waitForTimeout(SETTLE_AFTER_RESUME_MS)
   const mainLagMax = await readMainLag(app)

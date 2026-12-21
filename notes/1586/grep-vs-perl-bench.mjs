@@ -24,14 +24,17 @@ printf '%s' "$am"`,
 printf '%s' "$am"`,
   awkBoth: `am="$(LC_ALL=C awk 'index($0, "\\"modelId\\":\\"") { a = $0 } index($0, "\\"message\\":{\\"model\\":\\"claude-") { b = $0 } END { print (a != "" ? a : b) }' "$acfg"/projects/*/"$ar".jsonl 2>/dev/null | grep -o -e '"modelId":"[^"]*"' -e '"message":{"model":"claude-[^"]*"' | tail -n 1)"
 printf '%s' "$am"`,
-  catOnly:`cat "$acfg"/projects/*/"$ar".jsonl > /dev/null`
+  catOnly: `cat "$acfg"/projects/*/"$ar".jsonl > /dev/null`
 }
 for (const [name, script] of Object.entries(variants)) {
   const times = []
   let out = ''
   for (let i = 0; i < 5; i++) {
     const t0 = process.hrtime.bigint()
-    const r = spawnSync('/bin/sh', ['-c', script], { env: { ...process.env, acfg, ar }, encoding: 'utf8' })
+    const r = spawnSync('/bin/sh', ['-c', script], {
+      env: { ...process.env, acfg, ar },
+      encoding: 'utf8'
+    })
     times.push(Number(process.hrtime.bigint() - t0) / 1e6)
     out = r.stdout
   }
