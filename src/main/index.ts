@@ -339,7 +339,13 @@ import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
-import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
+import {
+  charactersLeftUnsent,
+  clicksTheMouse,
+  pressesAKey,
+  typeKeys,
+  typesWords
+} from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import type { McpServer } from '@shared/types'
@@ -706,7 +712,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
   timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
   ownerTypedWordsSince: (tabId, at) => (wordsTypedAt.get(tabId) ?? 0) >= at,
-  ownerHasUnsentWords: (tabId) => (wordsTypedAt.get(tabId) ?? 0) > (enterPressedAt.get(tabId) ?? 0),
+  ownerHasUnsentWords: (tabId) => (charactersUnsent.get(tabId) ?? 0) > 0,
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: (tabId, keys, stillWanted) =>
@@ -2963,6 +2969,7 @@ app.whenReady().then(() => {
     keyPressedAt.delete(e.id)
     enterPressedAt.delete(e.id)
     wordsTypedAt.delete(e.id)
+    charactersUnsent.delete(e.id)
     promptSentAt.delete(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
@@ -4827,6 +4834,7 @@ function askUnreadablySoon(tabId: string): void {
 const keyPressedAt = new Map<string, number>()
 const enterPressedAt = new Map<string, number>()
 const wordsTypedAt = new Map<string, number>()
+const charactersUnsent = new Map<string, number>()
 const ownerTouchedAt = new Map<string, number>()
 
 // CC§14
@@ -5128,6 +5136,8 @@ function registerIpc(): void {
     if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
     if (pressesAKey(data)) keyPressedAt.set(live, now)
     if (typesWords(data) && !asksTheOwner(live)) wordsTypedAt.set(live, now)
+    const left = charactersUnsent.get(live) ?? 0
+    charactersUnsent.set(live, charactersLeftUnsent(left, data, asksTheOwner(live)))
     sleepers.write(id, data)
   })
   ipcMain.handle(
@@ -5144,6 +5154,8 @@ function registerIpc(): void {
     ownerTouchedAt.set(live, now)
     keyPressedAt.set(live, now)
     wordsTypedAt.set(live, now)
+    const pasted = (charactersUnsent.get(live) ?? 0) + [...text].length
+    charactersUnsent.set(live, charactersLeftUnsent(pasted, typedAfter ?? '', false))
     if (sleepers.heldPaste(id, text, typedAfter)) return
     return ptyMgr.paste(live, text, typedAfter)
   })
