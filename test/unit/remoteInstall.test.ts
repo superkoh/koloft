@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import readline from 'readline'
 import { spawn, spawnSync, type ChildProcess } from 'child_process'
 
@@ -124,7 +125,7 @@ interface Machine {
 }
 
 function machine(): Machine {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-ens-home-'))
+  const home = tempFolderGoneAfterTheTest('koloft-ens-home-')
   const bin = path.join(home, '.local', 'bin')
   const logs = path.join(home, 'logs')
   fs.mkdirSync(bin, { recursive: true })

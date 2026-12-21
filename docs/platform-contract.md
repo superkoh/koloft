@@ -128,6 +128,15 @@ method. A recheck adds its date, version and command to the bullet.
   powerlevel10k's instant prompt writes the signal at the top of `.zshrc`, before the
   rest of it runs; two short lines written then, with 2 s of `.zshrc` still to go, both
   ran in order once zsh's own prompt came.
+- **A line typed while the rc files still run comes back as its exact text and CR LF.**
+  Two lines written together (`export …; clear` CR, `printf …; echo …` CR) 1.6 s into a
+  `.zshrc` or `.bash_profile` that was still running came back at once as each line's
+  exact bytes followed by `\r\n`, with no colour or cursor codes, before the shell read
+  them; text the rc printed later followed after them. An rc line left unfinished
+  (`printf 'Loading...'`) got the first typed line glued onto its end. `/bin/sh` (bash
+  3.2) that had reached its prompt instead wrote `ESC [ ? 1034 h`, then its prompt,
+  then drew the typed line itself. (2026-12-18, macOS 27.2, Python `pty` probe with a scratch HOME:
+  `/bin/zsh` 5.9, `/bin/bash` and `/bin/sh` 3.2.57.)
 - **A busy tty keeps at most 1023 bytes of a typed line.** While the tty is in canonical
   mode — the rc files are still running, or the line before is still running — a line
   of 1023 bytes before its Enter ran, and one of 1024 was lost with everything after
@@ -2016,6 +2025,26 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   process group, so `kill -9 -<pid>` reaches it and whatever it started in that group;
   a job an interactive shell put in a group of its own is not in it. macOS `pgrep` has
   no session-id filter (`-s`), so the whole session cannot be listed that way.
+- **`write()` text a program does not read stays in node-pty's own queue, and only
+  emptying that queue stops it.** Read in the node-pty 1.2.0-beta.19 source and measured
+  2026-12-21 (Electron 43.9.1 run as node, macOS 27.2): on Unix `write()` goes through
+  `CustomWriteStream` (`lib/unixTerminal.js`), which on `EAGAIN` tries the raw fd number
+  again on the next `setImmediate`, about 100 000 times a second; it gives up only on
+  another error, which it logs as `Unhandled pty write error`. A terminal in raw mode
+  (`stty raw`) whose program does not read fills after about 1 KB and answers `EAGAIN`;
+  one in line mode throws the extra text away and never answers `EAGAIN`.
+  - `kill()` alone: the queue goes on for 13–21 more writes, then logs the error:
+    `EIO` once the terminal is gone, or `EBADF`, a write to the fd number after
+    node-pty had closed it, as timing falls. A bare node-pty probe got `EIO` in 19 of
+    20 runs; the same paste and close through Koloft's `PtyManager` got `EBADF` in each
+    of its runs.
+  - `destroy()`: it clears only the pending `setImmediate`; the write already in flight
+    comes back `EAGAIN` and queues the next one, on the fd `destroy()` just closed —
+    `EBADF` in 10 of 10 runs.
+  - Emptying `_writeStream._writeQueue` before `kill()`: 0 writes after it and no error,
+    10 of 10 runs.
+
+  No run of 40+ saw the queued text reach a new pty given the same fd number.
 
 ## §30 git
 
@@ -2476,6 +2505,29 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
   OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
   lab image reached on a published port, a scratch node script.)
+- **`ssh -W <socket>` is not a session: a full master still carries it, and its only
+  "refused" means the socket is not there.** With `MaxSessions 2` and two `sleep`
+  sessions held on the master (a plain command then printed the refusal line), `-W` to a
+  socket a program listened on exited 0 and the bytes arrived, as it did with room. `-W`
+  to a path with nothing behind it printed `Stdio forwarding request failed: Session
+  open refused by peer` and exited 255 both with room and with the master full — the
+  same words a full master gives a session. So how a `-W` ends says nothing about the
+  master's room.
+- **An ssh riding a ControlMaster exits 255 when sent SIGTERM, printing nothing**, the
+  same code as a broken link. A `sleep 30` and a `cat` riding the master, and a `cat`
+  whose process group got SIGTERM just after its stdin was closed, each exited 255
+  within 2 ms with empty stderr (Node saw code 255, no signal); an ssh that had made a
+  connection of its own after the refusal also exited 255, its stderr holding only the
+  refusal lines from before. A `-W` held open exited 0. Node's
+  `close` for the `sleep 30` came 28 s later, when the command ended on the machine,
+  as the master still held the stdio passed to it; for the `cat`, at once. Closing the
+  `cat`'s stdin alone made it exit 0. So only the caller knows that a 255 after its own
+  SIGTERM is not a broken link.
+
+  (2026-12-18, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm, the e2e
+  Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
+  opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
+  with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
 - **A reverse forward can be added to a live ControlMaster.** `ssh -O forward -R
   0:127.0.0.1:<port> host` prints the port sshd picked on **stdout** and exits 0; the
   machine listens on its 127.0.0.1 and ::1 only, and normal commands keep riding the
@@ -2656,6 +2708,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   OpenSSH_10.3p1 to rsync 3.2.7 in the e2e sshd image, reached directly on a published
   port with Koloft's own ssh options, delay added with `tc netem` in the container; a
   scratch node script.)
+- **A pull that could not copy one file still copies the others, and exits 23 or 24.**
+  With the hook pull's flags (`-a -I --inplace --delete`), a source folder holding one
+  file the user cannot read: openrsync (protocol 29) and GNU rsync 3.5.2 both exited 23
+  and copied the readable file. A file deleted while the pull ran (a second file held
+  back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
+  and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
+  rsync 3.5.2, local folders, a scratch script.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
@@ -3523,6 +3582,9 @@ Gateway (the live connection that pushes events):
   headless Chrome's CDP endpoint, outside and inside `codex app-server`'s `command/exec`
   (Codex CLI 0.162.0).
 
+Koloft dependents: none since the packaged app's `RunAsNode` fuse went off (§92);
+playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap applies.
+
 ## §43 Node `fs.renameSync` onto a symbolic link
 
 - **A rename onto a path that is a symbolic link replaces the link, not the file it points
@@ -3711,6 +3773,16 @@ Gateway (the live connection that pushes events):
   namespaces each got their own token back. `erase` with the provider's own rules leaves
   Gitea's refresh token behind; an `erase` naming the host `refresh_token.<host>` (Gitea)
   or `oauth-refresh-token.<host>` (GitLab) removes it.
+- **A quiet `erase` exits 0 when there is nothing to erase** and exits 255 with
+  `fatal: Access to the path '…' is denied.` when the store refuses, leaving the entry in
+  place; so exit 0 from each erase means none is left. Measured 2026-12-17 with the
+  bundled GCM 3.0.1 on macOS 27.2, generic provider, plaintext store in a temporary
+  folder made read-only for the refused case. The Keychain store was not run (the real
+  Keychain is off limits to probes); read in the GCM 3.0.1 source instead:
+  `src/Core/Interop/MacOS/MacOSKeychain.cs` `Remove` returns `false` on
+  `errSecItemNotFound` and throws on any other search or delete error, and
+  `src/Core/GenericHostProvider.cs` `EraseCredentialAsync` only traces `No credential was
+  erased.` when `Remove` is `false`.
 - **A quiet `get`** (`GCM_INTERACTIVE=never`, `GIT_TERMINAL_PROMPT=0`) with nothing it can
   use exits 255 with `fatal: Cannot prompt because user interactivity has been
   disabled.`; with the server down GitLab still hands back its stored token, while a
@@ -4963,6 +5035,29 @@ Koloft dependents: the script that stops a Claude Code background command
   misses its text. A folder shared with `tart run --dir=<name>:<path>` appears at
   `/Volumes/My Shared Files/<name>`. Over SSH, each connection is a process named
   `sshd-session`. (2026-12-11, the same guest, tart 2.43.0.)
+- **The image's 50 GB disk leaves too little room to install the Command Line Tools
+  during the guest's first minute, and `softwareupdate -i` exits 0 when the install
+  fails.** A fresh clone has 10.4-10.6 GiB free at boot. For about a minute it dips to
+  8.2-8.8 GiB (about 1.6 GiB taken and then given back on its own, plus a 1 GiB swap
+  file a 4 GB VM makes under the first boot's load), then settles near 12 GiB. An install
+  that started in the dip failed with `PKInstallErrorDomain Code=107` "There is not
+  enough space available on "Macintosh HD" … An additional 144.9 MB is required" in
+  `/var/log/install.log`; `softwareupdate -i` printed "Error installing updates." and
+  exited 0. One that started after the dip, with about 12 GiB free, installed. With a
+  file filling the disk to 1.9 GiB free, `softwareupdate -i` refuses before downloading,
+  printing "Not enough free disk space: a total of 9.57 GB is required." on stderr; with
+  9.0 GiB free the install worked. `tart set
+  --disk-size` on the stopped clone grows it with nothing to do in the guest: at the
+  next boot the system container is 54.1 GB for 60 and 74.1 GB for 80, with 39.9 GiB
+  free at 80 (the Recovery partition stays at the end of the disk; `diskutil
+  eraseVolume free free disk0s3` is refused outside the Recovery OS and is not needed).
+  A clone set to 60 before its first boot, made through the e2e entry at 4096 MB,
+  installed the tools and passed a spec, and then had 16.5 GiB free with the tools and
+  one worktree's copy in it. `tart set --disk-size` can only grow a disk (its help).
+  (2026-12-18, tart 2.43.0, guest macOS 27.2 26B123, Command Line Tools for Xcode 27.3;
+  clones set to 4096 MB and 8 CPUs; 4 runs through the e2e entry on the 50 GB disk (3 failed), 2 with its steps
+  typed over SSH, 2 through the entry on a grown disk and 3 with a filler file; `df -k /`
+  and `sysctl vm.swapusage` read every 3 s.)
 - **A shared file the host replaces stays "No such file" in the guest.** Once the guest
   has looked a path up, a host-side delete-and-write of that name (`npm run build`
   rewriting `out/`, an editor's save by rename) leaves the guest's name cache pointing at
@@ -4981,9 +5076,44 @@ Koloft dependents: the script that stops a Claude Code background command
   time says when its worktree last changed on the host, not when the copy was last made
   or run. (2026-12-14, `/usr/bin/rsync` on macOS 27.2: a source folder dated 2020 left
   its copy dated 2020.)
+- **`sudo mkdir -p a/b/c` leaves `a/b` owned by root, and rsync as the login user cannot
+  write into it.** A worktree copy made at `<main copy>/.claude/worktrees/<name>` with only
+  `<name>` handed to the login user left `.claude` and `.claude/worktrees` as `root:admin`;
+  the next copy of the main checkout then failed with `.claude/.cc-writes/: mkpathat:
+  Permission denied`; the same happened to `.local-verify` above the merge script's batch
+  checkout (`.local-verify: utimensat: Permission denied`). rsync fixes the mode of a folder its user owns before writing into
+  it, but not of one it does not own; `--exclude=/.claude` makes it leave that folder and
+  everything under it alone, `--delete` included. (2026-12-17, read with `ls -l` in the
+  guest after a failed `make-dmg.sh` run; the exclude checked with `/usr/bin/rsync` on
+  macOS 27.2 against a folder made unwritable with `chflags uchg`.)
+- **`--delete` leaves a file in the copy that an `--exclude` matches, but deletes one a
+  sender-only rule (`--filter=-s <pattern>`) matches.** Old installers in a copy's
+  `release/` stayed after `--exclude=/release/*` was added; with `--filter=-s
+  /release/*` the same sync deleted them, kept `release/mac-arm64` (named by an
+  `--include` before it) and left `test-results`, excluded with a plain `--exclude`,
+  alone. (2026-12-18, `/usr/bin/rsync` on macOS 27.2, between two local folders and into
+  the test VM.)
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
+- **One test at a time per 2 GB of the VM's memory leaves room on a 4 GB and an 8 GB VM
+  too.** The same 188 cases from 20 spec files that open many web pages, extensions,
+  tabs or a flood of terminal output (picked by what they do, not by a memory
+  measurement), with 8 CPUs so the memory rule set the count:
+
+  | VM memory | Tests at once | Result | Time | Lowest free memory | Most swap used |
+  | --- | --- | --- | --- | --- | --- |
+  | 4 GB | 2 | 188 passed, 0 retried | 12.9 min | 22 % | 0.2 GB |
+  | 8 GB | 4 | 188 passed, 0 retried | 6.1 min | 54 % | none |
+  | 24 GB (#3659, whole suite) | 8 | 2272 passed, 0 retried | 47.9 min | 79 % | — |
+
+  Each test ran as fast on 4 GB as on 8 GB (2 × 12.9 ≈ 4 × 6.1 minutes), so the little
+  swapping on 4 GB cost nothing. The first 6 minutes of a whole-suite run on 4 GB (54
+  cases) passed with no retry, swapping up to 0.5 GB. macOS keeps nearly all of a small
+  VM's memory in use whatever runs, so "used" memory does not compare across sizes;
+  `memory_pressure -Q`'s free percentage does. (2026-12-17, tart 2.43.0, guest macOS 27.2
+  26B123, Electron 43.9.1, a VM cloned for the measurement and sized with `tart set`;
+  `memory_pressure -Q`, `sysctl vm.swapusage` and `vm_stat` read in the guest every 10 s.)
 
 Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
 the launch switches in `test/e2e/helpers/env.ts`.
@@ -5056,3 +5186,180 @@ every Claude Code Bash call, and before a Codex or Antigravity shell command tha
 
 Koloft dependents: `test/e2e/helpers/env.ts` launches every e2e app with the switch, so
 the `*-screens` pixel baselines hold on any display.
+
+## §89 macOS Local Network permission: which app it asks for, and what it remembers
+
+- **While apps run, macOS tells them apart by the main executable's Mach-O `LC_UUID`.**
+  Every app built from one Electron release ships the same main executable, so they share
+  one UUID (Electron 43.9.1: `4C4C44EB-5555-3144-A17E-AE16F0BCFCE2`; Koloft 0.79.0's
+  `Contents/MacOS/Koloft` carried it unchanged, signing does not touch it — `dwarfdump
+  --uuid`, 2026-12-10). Apps sharing a UUID get one prompt between them; its title and
+  text can be another app's, the answer can be stored under another app's bundle id, and
+  an app whose own entry was never answered is then refused without a prompt:
+  `connect()` to a LAN address fails with `EHOSTUNREACH`, again on every try. An app with
+  the same bundle and only its UUID changed got its own prompt at once. Apple's TN3179
+  warns of this. (2026-12-09, two macOS 27.2 (26B123) tart VMs joined by a private
+  ethernet link no other machine was on, Electron 43.9.1 apps with hardened runtime,
+  ad-hoc and self-made-certificate signed; read back from
+  `/Library/Preferences/com.apple.networkextension.plist`.)
+- **The stored answer is keyed by bundle id alone.** Each `NEPathRule` holds
+  `SigningIdentifier` (the bundle id), whether it was answered and whether it was denied,
+  with `DesignatedRequirement` empty — no UUID and no certificate. So an app replaced in
+  place by a build with another UUID, same bundle id, is not asked again and keeps its
+  Allow or Don't Allow, whether the UUID changes every build or stays fixed (24 runs, ad-hoc
+  and self-made certificate). Upgrading from Electron's shared UUID to an app-own one:
+  an app that had answered keeps its answer with no prompt; one that had never connected,
+  or had been refused silently because another app with the shared UUID answered first,
+  gets its own prompt once on its first LAN connection (seven fresh VMs, one per case,
+  same date; rechecked 2026-12-10 with Koloft 0.80.0 packed with and without its own UUID,
+  one fresh VM each for Allow, Don't Allow, and another Electron app allowed first).
+  Two certificates signing one bundle id share the answer.
+- **The prompt shows `NSLocalNetworkUsageDescription`** from the app's Info.plist under the
+  title `Allow "<app file name>" to find devices on local networks?`; without the key it
+  shows Apple's own sentence. After Allow the same process's next connection goes
+  through; the answer survives a relaunch and a reboot. The permission covers outgoing
+  connections and Bonjour from the app and every process it starts (a terminal's `ssh`
+  counts as the app); accepting an incoming connection needs no permission. (Same VMs
+  and date.)
+- **A page's request, made by Electron's helper process, is judged as the app's** even
+  though the helper executables keep Electron's own UUIDs: a renderer `fetch` to a LAN
+  address from a Koloft whose main executable alone had its own UUID raised the prompt
+  titled `Koloft` with Koloft's description, failed with `net::ERR_ADDRESS_UNREACHABLE`
+  until Allow and reached the peer after it; after an earlier Allow or Don't Allow it
+  raised no prompt and got that answer. Chromium also reports
+  `net::ERR_INTERNET_DISCONNECTED`, and sends nothing, while the Mac has no default
+  route. (2026-12-10, macOS 27.2 tart VMs on a private link, Koloft 0.80.0 packed
+  unsigned with Electron 43.9.1, `fetch` run over `--remote-debugging-port`.)
+- **Changing a byte of Electron's linker-signed main executable stops it starting**:
+  macOS kills it (exit 137) until it is signed again; `codesign -s - -f` on that one file
+  is enough for it to run. (2026-12-10, Electron 43.9.1, macOS 27.2, `--version`.)
+- **electron-builder's distribution signing keeps the UUID afterPack wrote**: the release
+  command (`electron-builder --mac --arm64 --dir -c.forceCodeSigning=true`) signed the
+  app with hardened runtime, Apple's timestamp and the release entitlements after
+  afterPack, the main executable kept the UUID of the unsigned pack, `codesign --verify
+  --deep --strict` passed, and the app started; that build got its own prompt with its
+  description on a fresh Mac, and after an older build's Allow it got none and connected.
+  (2026-12-10, electron-builder 26.18.0, macOS 27.2 tart VMs, a self-made certificate
+  named like a Developer ID one and trusted only in the signing VM; not notarized.)
+- **Apple's linker writes a version-3 UUID** (the digit after the second dash is `3`):
+  Electron 43.9.1's main and helper executables, every slice of `/usr/bin/true`, and a
+  file `cc` linked on the spot. (2026-12-10, macOS 27.2, `dwarfdump --uuid`.)
+
+Koloft dependents: `scripts/app-identity.cjs` gives the packed main executable a
+version-5 UUID of its own, derived from Electron's UUID and the bundle id, before
+electron-builder signs it; every pack and the release build refuse an app whose UUID is
+not version 5 or whose Info.plist lacks the description.
+
+## §90 macOS login Keychain: who reads an item without a prompt, and across an upgrade
+
+All on a throwaway macOS 27.2 VM (tart, `macos-golden-gate-vanilla`), with random
+31-byte fake values compared in place, never printed; each prompt was screenshotted, then
+refused or its reader killed. Measured 2026-12-10.
+
+- **An item an app writes itself, with no access object, trusts that app's designated
+  requirement, and its partition is `teamid:<team>` when the app is signed with a team
+  ID, `cdhash:<hash>` when it is not.** `security dump-keychain -a`: Git Credential
+  Manager 3.0.1 (Developer ID, hardened runtime) storing a credential got one application
+  (its own path, requirement `identifier … and anchor apple generic and … leaf[subject.OU]
+  = <team>`) and `partition_id` `teamid:<team>`; an ad hoc signed Electron 43.9.1 app's
+  `safeStorage` key got requirement `cdhash H"…"` and partition `cdhash:…`.
+- **A newer build with the same identifier and team reads the older build's item with no
+  prompt.** GCM 3.0.2 (same team, other code, so another cdhash) put in the same path read
+  3.0.1's item in 1 s with the right bytes. The same 3.0.2 re-signed ad hoc waited on a
+  "wants to use your confidential information" prompt, and so did `security
+  find-generic-password -w` on that item. An ad hoc Electron app changed by one byte and
+  re-signed was prompted for its own earlier `safeStorage` key.
+- **Electron `safeStorage` (43.9.1): the async calls use the same Keychain item as the
+  sync ones, named after the app name at the time.** `encryptStringAsync` made one
+  `<name> Safe Storage` item (account `<name> Key`) whose `<name>` followed an
+  `app.setName()` made before `ready`; the bytes it made (prefix `v10`) read back through
+  both `decryptStringAsync` and `decryptString`. Run without that `setName`, the same app
+  failed with `Error while decrypting the ciphertext provided to
+  safeStorage.decryptStringAsync.`
+- **A Developer ID signed Koloft, upgraded in place, opens the `safeStorage` key the
+  release before it made, with no prompt.** Koloft 0.79.0 from its release DMG, with
+  `--inspect`, ran the move of `src/main/accounts.ts` in its own main process: an entry
+  added with `security add-generic-password` was sealed, read back and deleted, and a new
+  start read it. 0.80.0 copied over the same path read it in 38 ms with the right bytes.
+  The same 0.80.0 re-signed ad hoc waited on "Koloft wants to use your confidential
+  information stored in "koloft Safe Storage"". Both releases have the `RunAsNode` and
+  `EnableNodeCliInspectArguments` fuses on.
+- **A packed Koloft's app name is its packed `package.json` `name`, `koloft`**: that file
+  holds no `productName` (read from the installed app's `app.asar`), so `app.getName()`
+  returned `koloft` and the key item is `koloft Safe Storage`; the beta script packs the
+  name `koloft-beta`.
+- **A refused prompt makes `safeStorage` throw; it does not make a new key.** With the
+  prompt refused, `decryptStringAsync` rejected after ~9 s with `safeStorage.
+  decryptStringAsync is temporarily unavailable. Please try again.`, and
+  `encryptStringAsync` with `Error while encrypting the text provided to
+  safeStorage.encryptStringAsync.`; the main thread was not held while the prompt was up.
+
+Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items in
+`src/main/accounts.ts` (ADR-0001).
+
+## §91 Whether a process group still has a process, without reading the process list
+
+- **`process.kill(-pgid, 0)` answers whether any process of that group is left, at the
+  cost of one system call.** A group led by a child Node spawned with `detached: true`
+  (so its pid is its group id) read "there" while its leader and a second member ran,
+  still "there" once the leader was killed and reaped while the member lived, and `ESRCH`
+  only once the member was killed too. A leader killed but not yet reaped (a zombie)
+  still counts: the group read "there" in the same tick as the kill and `ESRCH` once
+  Node's event loop had run and reaped it.
+- **A group's id is not given to a new process while the group has any member**
+  (POSIX: a process group ID is not reused until the group's lifetime ends), so a signal
+  sent to `-pgid` while that check says "there" cannot reach a stranger.
+- Measured 2026-12-17 on macOS 27.2.1 (arm64), Node 24.22.3, with a script that spawned
+  and killed the processes and called `process.kill(…, 0)`.
+
+Koloft dependents: `src/agents/codex/main/codexTransport.ts` waits for a stopping Codex
+app-server's group with this check instead of reading the whole process list again, and
+signals `-pgid` only while the check says the group is there.
+
+## §92 Electron fuses on a packaged app
+
+- **With `RunAsNode` off, `ELECTRON_RUN_AS_NODE=1` starts the app itself.** The binary
+  ignores the variable and boots as usual, with the script path as one more argument; it
+  does not fail, and the variable is still in `process.env`. Anything that still execs
+  the app binary expecting plain Node — a script an older Koloft wrote, still run while
+  that Koloft runs after an update replaced the bundle — starts a second copy of the app.
+- **With `EnableNodeOptionsEnvironmentVariable` off, `NODE_OPTIONS` and
+  `NODE_EXTRA_CA_CERTS` are taken out of the process environment at startup**, not only
+  ignored: `process.env` no longer has them, and `/usr/bin/env` run from main sees
+  neither. A value main writes back into `process.env` afterwards does reach the
+  children it starts, and `tls.setDefaultCACertificates` (Node 24) puts extra roots back
+  for main's own `https` and `fetch`; it throws on a PEM block it cannot decode
+  (`bad base64 decode`). `/bin/launchctl getenv NAME` prints the value launchd hands to
+  apps the Finder or Dock opens; a value only a terminal exported is gone for good.
+- **No fuse shuts the Chromium switches that hand the app to another program.**
+  `--gpu-launcher=<program>` and `--browser-subprocess-path=<program>` on a fused build
+  started that program as Koloft's child; `--renderer-cmd-prefix` and
+  `--utility-cmd-prefix` crashed the app (`Trace/BPT trap`) without running it, and
+  `--remote-debugging-port` opened DevTools' port. `app.commandLine.removeSwitch(name)` in
+  main's first lines, before `ready`, keeps every one of them from taking effect.
+- **`EnableEmbeddedAsarIntegrityValidation` checks the archive header** (and the blocks it
+  lists) against `ElectronAsarIntegrity` in `Info.plist`: bytes changed inside the header
+  stop the app at once, bytes appended after the last file do not.
+- **`OnlyLoadAppFromAsar`** makes the app refuse an `app` folder put where `app.asar`
+  was; without it Electron 43 ran that folder's `main.js`.
+- **`codesign` rewrites a Mach-O file's bytes**, so a digest taken before signing does
+  not match the signed file; `codesign --deep -s -` on the app (what `@electron/fuses`'
+  `resetAdHocDarwinSignature` runs) re-signs the frameworks and helper apps.
+- Measured 2026-12-10 on macOS 27.2 with Electron 43.9.1 (Node 24.23.0), the fuses set by
+  `@electron/fuses` 1.8.0 on a copy of `node_modules/electron` and on an
+  `electron-builder --dir` build; the round-3 identity probes (2026-12-09, a tart VM)
+  measured the same for the header and the debugging port.
+
+## §93 `@electron/osx-sign`: an `ignore` given as an array is dropped
+
+- **`signAsync({ ignore: [a, b] })` ignores nothing.** Its option check turns a single
+  `ignore` (a function, string or RegExp) into a one-item list, and turns a list into
+  `undefined`, so every file it walks is signed with `--force`, the listed ones too. A
+  single function is kept and called with each file's absolute path.
+- electron-builder hands a custom `sign` hook one `ignore` function (its own `.kext`,
+  `Contents/PlugIns` and browser-download rules).
+- Measured 2026-12-18 on macOS 27.2 with `@electron/osx-sign` 1.3.3 and electron-builder
+  26.18.0: an `electron-builder --dir` build with a Developer ID identity and
+  `DEBUG=electron-osx-sign*` logged `Signing...` for node-pty's `pty.node` and
+  `spawn-helper` though the hook listed them in an array `ignore`, and no `Skipped...`
+  line at all; their signed bytes then differed from the digests taken before.

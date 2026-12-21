@@ -11,9 +11,6 @@ import type { LayoutV2, PersistedTab, SessionWorkbenchState } from '../../../src
 export const WORKBENCH = {
   column: '.wb-col',
   panel: '.wb-panel',
-  rail: '.wb-panel .wb-rail',
-  railButton: '.wb-panel .wb-rb',
-  railButtonOn: '.wb-panel .wb-rb.on',
   tabStrip: '.wb-panel .wb-tabs',
   dragHandle: '.wb-panel .wb-tabs .wb-drag',
   tab: '.wb-panel .wb-tab',
@@ -43,6 +40,8 @@ export const WORKBENCH = {
 
   readingTitle: '.wb-panel .fv-artifact-hd .wb-title',
   readingBody: '.wb-panel .fv-read .wb-artifact',
+  readingReload: '.wb-panel .fv-artifact-hd .icobtn[aria-label="Reload"]',
+  readingState: '.wb-panel .fv-read .wb-artifact .code-state',
 
   browseSection: '.wb-panel .bv-sec',
   browseRows: '.wb-panel .bv-body .ft-node',
@@ -85,51 +84,11 @@ export async function activeKind(page: Page): Promise<string | null> {
   return page.locator(WORKBENCH.panel).first().getAttribute('data-kind')
 }
 
-export type RailCategory = 'changes' | 'files' | 'web' | 'terminal'
-
-export function railButton(page: Page, category: RailCategory): Locator {
-  return page.locator(`${WORKBENCH.railButton}[data-category="${category}"]`)
-}
-
-export function filesHalf(page: Page, name: 'Changes' | 'Browse'): Locator {
-  return railButton(page, name === 'Changes' ? 'changes' : 'files')
-}
-
-export async function shownCategory(page: Page): Promise<string | null> {
-  return page.locator(WORKBENCH.panel).first().getAttribute('data-category')
-}
-
-const A_COVERED_TARGET_FAILS_WITHIN_MS = 5_000
-
-export async function expectEveryRailIconClickableUnderTheTip(
-  page: Page,
-  alsoClickable: Locator[] = []
-): Promise<void> {
-  await expect(page.locator('.hint-card')).toBeVisible()
-  const icons = await page.locator(WORKBENCH.railButton).all()
-  expect(icons.length).toBeGreaterThan(0)
-  for (const target of [...icons, ...alsoClickable])
-    await target.click({ trial: true, timeout: A_COVERED_TARGET_FAILS_WITHIN_MS })
-}
-
-export async function showCategory(page: Page, category: RailCategory): Promise<void> {
-  if ((await shownCategory(page)) !== category) await railButton(page, category).click()
-  await expect(page.locator(WORKBENCH.panel).first()).toHaveAttribute('data-category', category, {
-    timeout: 20_000
-  })
-}
-
-export async function showFilesTab(page: Page): Promise<void> {
-  await showCategory(page, 'files')
-  const pinned = page.locator(WORKBENCH.tabFiles)
-  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
-  await expect(pinned).toHaveClass(/\bon\b/)
-}
-
 export async function openFileTab(page: Page, env: E2EEnv, absPath: string): Promise<void> {
   answerFileDialog(env, absPath)
-  await showCategory(page, 'files')
+  await page.locator(WORKBENCH.panel).click({ position: { x: 5, y: 5 } })
   await page.locator(WORKBENCH.newTab).click()
+  await page.locator(WORKBENCH.newMenuItem, { hasText: 'Open file…' }).click()
   await expect.poll(() => pendingFileDialogAnswers(env)).toEqual([])
   await expect.poll(() => activeKind(page)).not.toBe('files')
 }
@@ -159,7 +118,13 @@ export async function showChanges(page: Page): Promise<void> {
     await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
   }
-  await showCategory(page, 'changes')
+  const pinned = page.locator(WORKBENCH.tabFiles)
+  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
+  const changes = page
+    .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+    .filter({ hasText: 'Changes' })
+  await expect(changes).toBeVisible({ timeout: 20_000 })
+  if ((await changes.getAttribute('aria-pressed')) !== 'true') await changes.click()
   await expect(page.locator(`${WORKBENCH.panel} .fv`)).toHaveAttribute('data-view', 'changes', {
     timeout: 20_000
   })
@@ -355,7 +320,13 @@ export async function showBrowse(page: Page, onWelcomePage = false): Promise<voi
     await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
   }
-  await showFilesTab(page)
+  const pinned = page.locator(WORKBENCH.tabFiles)
+  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
+  const browse = page
+    .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+    .filter({ hasText: 'Browse' })
+  await expect(browse).toBeVisible({ timeout: 20_000 })
+  if ((await browse.getAttribute('aria-pressed')) !== 'true') await browse.click()
   await expect(page.locator(`${WORKBENCH.panel} .fv`)).toHaveAttribute('data-view', 'browse', {
     timeout: 20_000
   })

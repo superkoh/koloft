@@ -1,7 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import type { SessionInfo, SessionRow, SessionWorkbenchState, WorkspaceRows } from '@shared/types'
 import {
-  CHANGES_TAB_ID,
   FILES_TAB_ID,
   activateTab,
   cdpVisibleTabs,
@@ -108,21 +107,21 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
     openWeb('http://localhost:1/a', 'user')
 
     const set = strip()
-    expect(set.tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web'])
-    expect(set.activeId).toBe(set.tabs[2].id)
-    expect(set.tabs[2].unread).toBe(false)
+    expect(set.tabs.map((t) => t.kind)).toEqual(['files', 'web'])
+    expect(set.activeId).toBe(set.tabs[1].id)
+    expect(set.tabs[1].unread).toBe(false)
     expect(useStore.getState().workbenchOpen[TAB]).toBe(true)
-    expect(useStore.getState().workbenchLoad[TAB]).toMatchObject({ tabId: set.tabs[2].id })
+    expect(useStore.getState().workbenchLoad[TAB]).toMatchObject({ tabId: set.tabs[1].id })
   })
 
   it('FR-13: a background open (a ⌘-click in a page) builds an unread tab and touches nothing else', () => {
     openWeb('http://localhost:1/a', 'agent')
 
     const set = strip()
-    expect(set.tabs[2].unread).toBe(true)
-    expect(set.tabs[2].url).toBe('http://localhost:1/a')
-    expect(set.tabs[2].title).toBe('')
-    expect(set.activeId).toBe(CHANGES_TAB_ID)
+    expect(set.tabs[1].unread).toBe(true)
+    expect(set.tabs[1].url).toBe('http://localhost:1/a')
+    expect(set.tabs[1].title).toBe('')
+    expect(set.activeId).toBe(FILES_TAB_ID)
     expect(useStore.getState().workbenchOpen[TAB]).toBe(false)
     expect(useStore.getState().workbenchLoad).toEqual({})
   })
@@ -137,7 +136,7 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
     const set = strip(TAB2)
     expect(useStore.getState().activeTabId).toBe(TAB)
     expect(useStore.getState().workbenchOpen[TAB2]).toBe(true)
-    expect(useStore.getState().workbenchLoad[TAB2]).toMatchObject({ tabId: set.tabs[2].id })
+    expect(useStore.getState().workbenchLoad[TAB2]).toMatchObject({ tabId: set.tabs[1].id })
     expect(useStore.getState().workbenchLoad[TAB]).toBeUndefined()
   })
 
@@ -149,7 +148,7 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
     })
     openWeb('http://localhost:1/mine', 'user')
 
-    expect(useStore.getState().workbenchLoad[TAB2]).toMatchObject({ tabId: strip(TAB2).tabs[2].id })
+    expect(useStore.getState().workbenchLoad[TAB2]).toMatchObject({ tabId: strip(TAB2).tabs[1].id })
   })
 
   it('the agent owns a tab only when its open command or a CDP page made it — a user open, and a ⌘-click that opens in the background, stay the user’s', async () => {
@@ -170,27 +169,27 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
 
   it('FR-15: a user re-open focuses the existing tab, never a second one, and re-asks for a load (WB-T06)', () => {
     openWeb('http://localhost:1/a?x=1#frag', 'user')
-    const first = strip().tabs[2].id
+    const first = strip().tabs[1].id
     gesture((prev) => activateTab(prev, FILES_TAB_ID))
 
     openWeb('http://localhost:1/a?x=1', 'user')
 
-    expect(strip().tabs).toHaveLength(3)
+    expect(strip().tabs).toHaveLength(2)
     expect(strip().activeId).toBe(first)
     expect(useStore.getState().workbenchLoad[TAB]?.nonce).toBe(2)
   })
 
   it('FR-15: a background re-open only re-lights unread and never switches away', () => {
     openWeb('http://localhost:1/a', 'agent')
-    const tabId = strip().tabs[2].id
+    const tabId = strip().tabs[1].id
     gesture((prev) => activateTab(prev, tabId))
     gesture((prev) => activateTab(prev, FILES_TAB_ID))
-    expect(strip().tabs[2].unread).toBe(false)
+    expect(strip().tabs[1].unread).toBe(false)
 
     openWeb('http://localhost:1/a', 'agent')
 
-    expect(strip().tabs).toHaveLength(3)
-    expect(strip().tabs[2].unread).toBe(true)
+    expect(strip().tabs).toHaveLength(2)
+    expect(strip().tabs[1].unread).toBe(true)
     expect(strip().activeId).toBe(FILES_TAB_ID)
     expect(useStore.getState().workbenchLoad).toEqual({})
   })
@@ -206,7 +205,7 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
     const set = strip()
     expect(set.tabs.filter((t) => t.kind === 'web')).toHaveLength(8)
     expect(set.tabs.some((t) => t.url?.endsWith('/t1'))).toBe(false)
-    expect(set.tabs[1].kind).toBe('files')
+    expect(set.tabs[0].kind).toBe('files')
     expect(useStore.getState().toast).toBe(tabEvictedNotice('localhost:1/t1'))
   })
 
@@ -227,22 +226,14 @@ describe('openWorkbenchTarget (FR-13/15/57 — one dedup, one cap, one source fo
     openWeb('http://localhost:1/a', 'user')
     openWeb('http://localhost:1/b', 'user', TAB2)
 
-    expect(strip().tabs.map((t) => t.url)).toEqual([undefined, undefined, 'http://localhost:1/a'])
-    expect(strip(TAB2).tabs.map((t) => t.url)).toEqual([
-      undefined,
-      undefined,
-      'http://localhost:1/b'
-    ])
+    expect(strip().tabs.map((t) => t.url)).toEqual([undefined, 'http://localhost:1/a'])
+    expect(strip(TAB2).tabs.map((t) => t.url)).toEqual([undefined, 'http://localhost:1/b'])
   })
 
   it('FR-10/14: the open route carries web targets only — a file has no tab to make', () => {
     openWeb('http://localhost:1/a', 'user')
     expect(strip().tabs.every((t) => t.kind !== 'file')).toBe(true)
-    expect([...new Set(strip().tabs.map((t) => t.kind))].sort()).toEqual([
-      'changes',
-      'files',
-      'web'
-    ])
+    expect([...new Set(strip().tabs.map((t) => t.kind))].sort()).toEqual(['files', 'web'])
   })
 })
 
@@ -252,7 +243,7 @@ describe('a file open shows in its session’s Browse view, the agent’s as muc
       open: false,
       tabs: [{ kind: 'web', title: 'A', url: 'http://localhost:1/a' }]
     })
-    const web = strip(tabId).tabs[2].id
+    const web = strip(tabId).tabs[1].id
     gesture((prev) => activateTab(prev, web), tabId)
     setState.mockClear()
     return web
@@ -279,15 +270,6 @@ describe('a file open shows in its session’s Browse view, the agent’s as muc
     expect(useStore.getState().openFiles[TAB]?.src).toBe('/ws/a.md')
   })
 
-  it('a click on the change count under a session lands its Workbench on Changes and expands it', () => {
-    seedWebActive()
-
-    useStore.getState().openChanges(TAB)
-
-    expect(strip().activeId).toBe(CHANGES_TAB_ID)
-    expect(useStore.getState().workbenchOpen[TAB]).toBe(true)
-  })
-
   it('an agent open in another session readies that session’s Browse view and marks it unseen, without switching sessions', () => {
     seedWebActive(TAB2)
 
@@ -309,17 +291,17 @@ describe('setWorkbenchState (§Data Model — the restore report)', () => {
       .getState()
       .setWorkbenchState(TAB, { open: true, tabs: [{ kind: 'web', title: 'A', url: 'u1' }] })
     const first = strip()
-    expect(first.tabs.map((t) => t.title)).toEqual(['Changes', 'Files', 'A'])
-    expect(first.activeId).toBe(CHANGES_TAB_ID)
+    expect(first.tabs.map((t) => t.title)).toEqual(['Files', 'A'])
+    expect(first.activeId).toBe(FILES_TAB_ID)
     expect(first.tabs.some((t) => t.unread)).toBe(false)
     expect(useStore.getState().workbenchLoad).toEqual({})
     expect(useStore.getState().workbenchOpen[TAB]).toBe(true)
 
-    gesture((prev) => closeTab(prev, first.tabs[2].id))
+    gesture((prev) => closeTab(prev, first.tabs[1].id))
     useStore
       .getState()
       .setWorkbenchState(TAB, { open: true, tabs: [{ kind: 'web', title: 'A', url: 'u1' }] })
-    expect(strip().tabs.map((t) => t.kind)).toEqual(['changes', 'files'])
+    expect(strip().tabs.map((t) => t.kind)).toEqual(['files'])
   })
 
   it('a restore is a read, never an echo back to disk', () => {
@@ -371,7 +353,7 @@ describe('updateWorkbenchTabs writes only when the projection moved (§Data Mode
   }
 
   it('a pure activation does NOT reach disk', () => {
-    const [, , a] = seed()
+    const [, a] = seed()
 
     gesture((prev) => activateTab(prev, a))
 
@@ -380,7 +362,7 @@ describe('updateWorkbenchTabs writes only when the projection moved (§Data Mode
   })
 
   it('an updater that changed nothing leaves the map itself alone', () => {
-    const [, , a] = seed()
+    const [, a] = seed()
     gesture((prev) => activateTab(prev, a))
     const before = useStore.getState().workbench
 
@@ -391,7 +373,7 @@ describe('updateWorkbenchTabs writes only when the projection moved (§Data Mode
   })
 
   it('a close DOES reach disk', () => {
-    const [, , a] = seed()
+    const [, a] = seed()
 
     gesture((prev) => closeTab(prev, a))
 
@@ -402,9 +384,9 @@ describe('updateWorkbenchTabs writes only when the projection moved (§Data Mode
   })
 
   it('a reorder DOES reach disk (FR-21, WB-T09)', () => {
-    const [, , , b] = seed()
+    const [, , b] = seed()
 
-    gesture((prev) => moveTab(prev, b, 2))
+    gesture((prev) => moveTab(prev, b, 1))
 
     expect(setState).toHaveBeenCalledWith(SID, {
       open: true,
@@ -481,7 +463,7 @@ describe('an unfetched session is read before anything is written (the data-loss
 
     expect(get).toHaveBeenCalledTimes(1)
     expect(setState.mock.calls).toEqual([[SID, { open: true, tabs: SAVED.tabs }]])
-    expect(strip().tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web', 'file'])
+    expect(strip().tabs.map((t) => t.kind)).toEqual(['files', 'web', 'file'])
     expect(strip().activeId).toBe(FILES_TAB_ID)
   })
 
@@ -560,7 +542,7 @@ describe('an unfetched session is read before anything is written (the data-loss
 
     await useStore.getState().ensureWorkbench(TAB2)
 
-    expect(strip(TAB2).tabs.map((t) => t.title)).toEqual(['Changes', 'Files', 'A', 'b.md'])
+    expect(strip(TAB2).tabs.map((t) => t.title)).toEqual(['Files', 'A', 'b.md'])
     expect(get).toHaveBeenCalledTimes(1)
     expect(setState).not.toHaveBeenCalled()
   })
@@ -574,7 +556,7 @@ describe('an unfetched session is read before anything is written (the data-loss
     await flush()
 
     expect(after).toHaveBeenCalledTimes(1)
-    expect(after.mock.results[0].value).toBe(4)
+    expect(after.mock.results[0].value).toBe(3)
   })
 
   it('ensureWorkbench reads once per session — concurrent callers share it, a fetched one is never re-read', async () => {
@@ -597,7 +579,7 @@ describe('an unfetched session is read before anything is written (the data-loss
     openWeb('http://localhost:1/c', 'agent', 'pty-3')
     expect(get).toHaveBeenCalledTimes(1)
     expect(setState).toHaveBeenCalledTimes(1)
-    expect(strip('pty-3').tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web'])
+    expect(strip('pty-3').tabs.map((t) => t.kind)).toEqual(['files', 'web'])
   })
 
   it('an unbound tab is not marked fetched, and its first bind reads once — the read hangs off the bind, not the tab existing (D8/R1)', async () => {
@@ -630,7 +612,7 @@ describe('an unfetched session is read before anything is written (the data-loss
     expect(get).toHaveBeenCalledTimes(1)
     expect(get).toHaveBeenCalledWith('sess-fresh')
     expect(useStore.getState().workbenchFetched['pty-new']).toBe(true)
-    expect(strip('pty-new').tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web'])
+    expect(strip('pty-new').tabs.map((t) => t.kind)).toEqual(['files', 'web'])
     expect(useStore.getState().workbenchOpen['pty-new']).toBe(true)
 
     await useStore.getState().ensureWorkbench('pty-new')
@@ -666,7 +648,6 @@ describe('an unfetched session is read before anything is written (the data-loss
     await flush()
 
     expect(strip('pty-new').tabs.map((t) => t.url)).toEqual([
-      undefined,
       undefined,
       'u1',
       'http://localhost:1/c'
@@ -717,8 +698,8 @@ describe('openWebPage (FR-11 — an .html file renders in a `web` tab)', () => {
     openWebPage('/ws/docs/page.html')
 
     const set = strip()
-    expect(set.tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web'])
-    expect(set.tabs[2].url).toBe('file:///ws/docs/page.html')
+    expect(set.tabs.map((t) => t.kind)).toEqual(['files', 'web'])
+    expect(set.tabs[1].url).toBe('file:///ws/docs/page.html')
     expect(useStore.getState().workbenchOpen[TAB]).toBe(true)
     expect(osOpen).not.toHaveBeenCalled()
   })
@@ -726,7 +707,7 @@ describe('openWebPage (FR-11 — an .html file renders in a `web` tab)', () => {
   it('carries the FR-56 backlink when the open came from an artifact', () => {
     openWebPage('/ws/docs/page.html', FILES_TAB_ID)
 
-    expect(strip().tabs[2].sourceTabId).toBe(FILES_TAB_ID)
+    expect(strip().tabs[1].sourceTabId).toBe(FILES_TAB_ID)
   })
 
   it('with no session selected and no workspace to show, the global overlay takes it — never the OS', () => {
@@ -769,7 +750,6 @@ describe('a workspace row’s own Workbench', () => {
     expect(s.lastWsPath).toBe(WS)
     expect(githubTarget).toHaveBeenCalledWith(WS, 'issues')
     expect(strip(WS_KEY).tabs.map((t) => t.url ?? t.path ?? t.kind)).toEqual([
-      'changes',
       'files',
       '/repo/a.md',
       'https://github.com/acme/repo/issues'
@@ -839,8 +819,8 @@ describe('openCdpTab (§4.1c): the same fetch gate as every other write', () => 
     const tabId = await useStore.getState().openCdpTab(TAB, 'http://localhost:1/b')
 
     expect(get).toHaveBeenCalledTimes(1)
-    expect(strip().tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web', 'web'])
-    expect(tabId).toBe(strip().tabs[3].id)
+    expect(strip().tabs.map((t) => t.kind)).toEqual(['files', 'web', 'web'])
+    expect(tabId).toBe(strip().tabs[2].id)
   })
 
   it('in a tab that follows its agent’s browser, opens the panel at once and brings each page the agent opens to the front; elsewhere it stays in the background', async () => {
@@ -926,8 +906,8 @@ describe('a session that goes cold keeps its panel STATE (FR-25/FR-04)', () => {
     openWebPage('/ws/docs/page.html')
 
     expect(osOpen).not.toHaveBeenCalled()
-    expect(strip().tabs.map((t) => t.kind)).toEqual(['changes', 'files', 'web'])
-    expect(strip().tabs[2].url).toBe('file:///ws/docs/page.html')
+    expect(strip().tabs.map((t) => t.kind)).toEqual(['files', 'web'])
+    expect(strip().tabs[1].url).toBe('file:///ws/docs/page.html')
   })
 })
 
@@ -951,7 +931,7 @@ describe('what reaches disk is keyed by the claude session id (D8/R1, R11)', () 
 
     openWeb('http://localhost:1/a', 'user', 'pty-new')
 
-    expect(strip('pty-new').tabs).toHaveLength(3)
+    expect(strip('pty-new').tabs).toHaveLength(2)
     expect(setState).not.toHaveBeenCalled()
   })
 
@@ -1061,6 +1041,6 @@ describe('removeTab clears the tab’s panel state — the tab going away is the
     await useStore.getState().ensureWorkbench('pty-resumed')
 
     expect(get).toHaveBeenCalledWith(SID)
-    expect(strip('pty-resumed').tabs.map((t) => t.kind)).toEqual(['changes', 'files'])
+    expect(strip('pty-resumed').tabs.map((t) => t.kind)).toEqual(['files'])
   })
 })

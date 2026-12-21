@@ -110,7 +110,6 @@ import {
 import { browserOpenTargetSession, overlayPresentation } from './browserOpenTarget'
 
 const FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE = { width: 1000, height: 700 }
-const WORKBENCH_RAIL_PX = 40
 const LAST_SCREEN_LINES_LOGGED = 20
 import {
   rearmResume,
@@ -149,19 +148,14 @@ import { RestoreDialog } from './components/RestoreDialog'
 import { PastSessions } from './components/PastSessions'
 import { SessionDefaultsDialog } from './components/SessionDefaultsDialog'
 import { WorkspaceConnectorsDialog } from './components/WorkspaceConnectorsPicker'
+import type { ConnectorSetupMeta } from '@core/connector'
 import { RemoteWorkspaceDialog } from './components/RemoteWorkspaceDialog'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { WorkbenchPane } from './components/WorkbenchPane'
 import { WorkbenchPreview } from './components/WorkbenchPreview'
 import type { WorkbenchCommandSignal } from './components/workbenchCommands'
 import { ExtensionConfirm } from './components/ExtensionConfirm'
-import {
-  categoryShown,
-  shownTabCloses,
-  tabLabel,
-  type WorkbenchTab,
-  type WorkbenchTabSet
-} from './components/workbenchTabs'
+import { tabLabel, type WorkbenchTab, type WorkbenchTabSet } from './components/workbenchTabs'
 import { SettingsModal } from './components/settings/SettingsModal'
 import {
   loginClearDelay,
@@ -203,10 +197,6 @@ function caretInShell(): boolean {
 
 function focusedWorkbench(): HTMLElement | null {
   return (document.activeElement?.closest('.wb-panel[data-surface]') as HTMLElement | null) ?? null
-}
-
-function changesOnScreen(): boolean {
-  return !!document.querySelector('.wb-panel[data-surface][data-category="changes"]')
 }
 
 const NOTES_ISLAND = '.isl-notes'
@@ -357,6 +347,7 @@ export default function App(): JSX.Element {
   const [newProject, setNewProject] = useState<{ id: number; seed: ProjectSeed } | null>(null)
   const [restoreWs, setRestoreWs] = useState<string | null>(null)
   const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
+  const [connectorSetups, setConnectorSetups] = useState<ConnectorSetupMeta[]>([])
   const [addMenu, setAddMenu] = useState(false)
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -581,13 +572,6 @@ export default function App(): JSX.Element {
         dispatchPanel(e.key === 'ArrowRight' ? 'cycle-next' : 'cycle-prev')
         return
       }
-      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.metaKey && e.altKey && !e.shiftKey) {
-        if (!changesOnScreen() || aDialogIsOpen()) return
-        e.preventDefault()
-        e.stopPropagation()
-        dispatchPanel(e.key === 'ArrowDown' ? 'next-change' : 'prev-change')
-        return
-      }
       if (e.key === 'Escape') {
         if (!focusedWorkbench() || caretInShell()) return
         e.preventDefault()
@@ -626,8 +610,6 @@ export default function App(): JSX.Element {
           const tabId = panelActionTab()
           if (!tabId) return
           const st = useStore.getState()
-          if (target.cmd === 'browser-new-tab' && categoryShown(st.workbench[tabId]) === 'changes')
-            return
           if (!panelIsOpen(st, tabId)) {
             if (target.cmd === 'browser-close-tab') return
             st.setWorkbenchOpen(tabId, true)
@@ -640,18 +622,7 @@ export default function App(): JSX.Element {
 
   // PLATFORM§7
   useEffect(() => {
-    return window.api.shortcuts.onWorkbenchShortcut((cmd) => {
-      if (cmd === 'cycle-next' || cmd === 'cycle-prev') {
-        dispatchPanel(cmd)
-        return
-      }
-      if (aDialogIsOpen()) return
-      const tabId = cmd === 'show-terminal' ? terminalActionTab() : panelActionTab()
-      if (!tabId) return
-      const st = useStore.getState()
-      if (!panelIsOpen(st, tabId)) st.setWorkbenchOpen(tabId, true)
-      dispatchPanel(cmd)
-    })
+    return window.api.shortcuts.onWorkbenchShortcut(dispatchPanel)
   }, [dispatchPanel])
 
   useEffect(() => {
@@ -1008,6 +979,22 @@ export default function App(): JSX.Element {
   useEffect(() => window.api.toast.onNotice((notice) => useStore.getState().showNotice(notice)), [])
 
   useEffect(() => {
+    let alive = true
+    let gotUpdate = false
+    const off = window.api.connectors.onSetupSessions((next) => {
+      gotUpdate = true
+      if (alive) setConnectorSetups(next)
+    })
+    void window.api.connectors.listSetupSessions().then((next) => {
+      if (alive && !gotUpdate) setConnectorSetups(next)
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  useEffect(() => {
     return window.api.tabs.onKilledByMain((tabId) => {
       const st = useStore.getState()
       const tab = st.tabs.find((t) => t.id === tabId)
@@ -1342,6 +1329,9 @@ export default function App(): JSX.Element {
     activeTab ? s.sessions.find((x) => x.tabId === activeTab.id)?.title : undefined
   )
   const signInTabId = useStore((s) => s.signIn?.tabId)
+  const activeConnectorSetup = activeTab
+    ? connectorSetups.find((s) => s.tabId === activeTab.id)
+    : undefined
   const landedTab = tabs.find((t) => t.id === shown.id) ?? activeTab
   const landed = useStore(
     useShallow((s) => {
@@ -1372,16 +1362,10 @@ export default function App(): JSX.Element {
   const panelReady = panelBound && !landedTab?.resuming
 
   const terminalReady = panelReady && !!(landed.alive && landed.sessionId)
-  const panelSet = panelTab ? workbench[panelTab] : undefined
-  const shownCategory = categoryShown(panelSet)
-  const newTabReady =
-    shownCategory === 'terminal' ? terminalReady : panelReady && shownCategory !== 'changes'
-  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
-  const closeTabReady = panelReady && panelOpen && shownTabCloses(panelSet)
 
   useEffect(() => {
-    window.api.workbench.setAvailable(panelReady, terminalReady, newTabReady, closeTabReady)
-  }, [panelReady, terminalReady, newTabReady, closeTabReady])
+    window.api.workbench.setAvailable(panelReady, terminalReady)
+  }, [panelReady, terminalReady])
 
   useEffect(() => {
     return subscribeMenuFlags(({ editing, anyDirty }) => {
@@ -1408,6 +1392,7 @@ export default function App(): JSX.Element {
     welcomeRoot
   )
 
+  const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
   const panelShown = panelOpen || panelFull
   // ADR-0011
@@ -1768,6 +1753,39 @@ export default function App(): JSX.Element {
                   </button>
                 </div>
               )}
+              {activeConnectorSetup && (
+                <div className="wb-bar connector-setup-bar" role="status">
+                  <span className="wb-title">
+                    {activeConnectorSetup.completed ? (
+                      <>
+                        <span className="acct-badge good">Connected</span>
+                        <span className="nm">{activeConnectorSetup.completed.label}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="nm">
+                          {activeTab?.title ?? activeConnectorSetup.connectorName}
+                        </span>
+                        <span className="acct-note">
+                          Guided setup · credentials go straight to Keychain
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  {activeConnectorSetup.completed ? (
+                    <button
+                      className="btn-primary mini"
+                      onClick={() => closeTab(activeConnectorSetup.tabId)}
+                    >
+                      Close setup tab
+                    </button>
+                  ) : (
+                    <button className="mini" onClick={() => closeTab(activeConnectorSetup.tabId)}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="terminals">
                 {tabs.flatMap((t) => {
                   const overTerminal = overTerminalOf(t.id)
@@ -1947,7 +1965,7 @@ export default function App(): JSX.Element {
                     ? { width: liveWidth.current ?? panelWidth }
                     : staged
                       ? {
-                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width + WORKBENCH_RAIL_PX,
+                          width: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.width,
                           height: FIXED_VIEWPORT_FOR_OFFSCREEN_DRIVEN_PAGE.height
                         }
                       : { width: 0 })

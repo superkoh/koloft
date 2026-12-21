@@ -623,7 +623,7 @@ async function stage(kind: Kind): Promise<Stage> {
       workspaceOf: (tab) => sessionOfTab(tab)?.cwd,
       allSessions: everyone,
       tabOpen: (tab) => everyone().some((s) => s.tabId === tab),
-      pinnedWorkspaces: () => [{ path: world.repo, missing: false }],
+      pinnedWorkspaces: async () => [{ path: world.repo, missing: false }],
       peerNames: () => async () => null,
       turnedOff: () => null,
       sessionMethods: () => ({

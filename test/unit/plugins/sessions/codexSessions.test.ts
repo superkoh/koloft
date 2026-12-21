@@ -25,8 +25,10 @@ import type {
 } from '../../../../src/agents/codex/main/codexTransport'
 import {
   HAS_CODEX_HOME_CMD,
+  realDirAndConfigCmd,
   type MachineLogin
 } from '../../../../src/agents/codex/main/codexMachine'
+import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
 import { CODEX_ASKS_AND_WAITS } from '../../../../src/agents/codex/main/codexLaunchConfig'
 import { trustCodexFolder } from '../../../../src/agents/codex/main/codexTrust'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
@@ -133,6 +135,9 @@ function bind(index = 0, id = A, cwd = repo, requestId = 1, method = 'thread/sta
     result: { thread: { id, cwd, name: 'A session', createdAt: 1, status: { type: 'idle' } } }
   })
 }
+
+const trustedTable = (dir: string): string =>
+  `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`
 
 const HOOK_HASH = 'sha256:' + 'f'.repeat(64)
 
@@ -1462,6 +1467,57 @@ describe('CodexSessions', () => {
     }
   )
 
+  it('a launch in a new worktree whose terminal fails to start removes the worktree and branch it made and says why, so the next try of the same name gets that name (the shared stored-sessions launch, so Antigravity too)', async () => {
+    gitIn(repo, 'init', '-q', '--initial-branch=main')
+    fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
+    gitIn(repo, 'add', 'file.txt')
+    gitIn(repo, 'commit', '-q', '-m', 'base')
+    deps.leftWorktree = closeTheOtherTabIn
+    vi.mocked(deps.pty.create).mockImplementationOnce(() => {
+      throw new Error('posix_spawnp failed.')
+    })
+    const tree = path.join(repo, '.claude', 'worktrees', 'foo')
+
+    await expect(sessions.launch({ kind: 'codex', cwd: repo, worktree: 'foo' })).rejects.toThrow(
+      'posix_spawnp failed.'
+    )
+    expect(fs.existsSync(tree)).toBe(false)
+    expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).toBe('')
+
+    await expect(
+      sessions.launch({ kind: 'codex', cwd: repo, worktree: 'foo' })
+    ).resolves.toMatchObject({ cwd: tree })
+    expect(fs.existsSync(path.join(tree, 'file.txt'))).toBe(true)
+  })
+
+  it('a launch in a new worktree that Koloft quitting cancels leaves the worktree it made alone, so no removal races the quit (the shared stored-sessions launch, so Antigravity too)', async () => {
+    gitIn(repo, 'init', '-q', '--initial-branch=main')
+    fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
+    gitIn(repo, 'add', 'file.txt')
+    gitIn(repo, 'commit', '-q', '-m', 'base')
+    const leftWorktree = vi.fn(closeTheOtherTabIn)
+    deps.leftWorktree = leftWorktree
+    const held = deferred<void>()
+    const reached = deferred<void>()
+    deps.workspaceInstructions = async () => {
+      reached.resolve()
+      await held.promise
+      return []
+    }
+    const tree = path.join(repo, '.claude', 'worktrees', 'foo')
+
+    const starting = sessions.launch({ kind: 'codex', cwd: repo, worktree: 'foo' })
+    await reached.promise
+    const quitting = sessions.stopAll()
+    held.resolve()
+
+    await expect(starting).rejects.toThrow(/Koloft is shutting down/)
+    await quitting
+    expect(leftWorktree).not.toHaveBeenCalled()
+    expect(fs.existsSync(path.join(tree, 'file.txt'))).toBe(true)
+    expect(gitIn(repo, 'branch', '--list', 'worktree-foo')).not.toBe('')
+  })
+
   it.each([
     { where: 'on this Mac', machine: undefined },
     { where: 'on another machine', machine: 'box' }
@@ -1616,6 +1672,88 @@ describe('CodexSessions', () => {
     await sessions.stop(second.id, 0)
     expect(sessions.members().has(codexSessionKey(A))).toBe(false)
   })
+
+  // CODEX§16
+  it.each([
+    { where: 'on another machine', machine: 'box', told: [['owner', 'check the logs']] },
+    { where: 'on this Mac', machine: undefined, told: [] }
+  ])(
+    'a Codex tab $where whose turn was working when Koloft quit, and whose thread holds that turn completed, tells it once reopened only when its app-server ran on the machine',
+    async ({ machine, told }) => {
+      if (machine) {
+        deps.machine = fakeMachine({
+          tabFiles: (tabId) => ({ dir: path.join(directory, tabId), pushedLine: () => '' })
+        })
+        deps.remoteDirExists = async () => true
+      }
+      const leftTurn = {
+        id: 'left',
+        status: 'completed',
+        completedAt: 1791012578,
+        items: [
+          {
+            type: 'userMessage',
+            id: 'u1',
+            content: [{ type: 'text', text: 'check the logs', text_elements: [] }]
+          },
+          { type: 'agentMessage', id: 'a1', text: 'All clear.', phase: 'final_answer' }
+        ]
+      }
+      mocks.request.mockImplementation(async (method: string, params: Record<string, unknown>) =>
+        method === 'thread/read'
+          ? { thread: { id: A, cwd: '/srv/repo', turns: params.includeTurns ? [leftTurn] : [] } }
+          : historyOrTrustedHooks(method)
+      )
+      vi.mocked(sessions.availability).mockRestore()
+      const folder = machine ? '/srv/repo' : repo
+      const cwd = keyedOn(machine, folder)!
+      await sessions.launch({ kind: 'codex', cwd })
+      bind(0, A, folder)
+      transports[0].options.onFrame('server', {
+        method: 'turn/started',
+        params: { threadId: A, turn: { id: 'left' } }
+      })
+      await sessions.stopAll()
+      await BackgroundFile.whenAllWritten()
+
+      sessions = new CodexSessions(path.join(directory, 'sessions.json'), deps)
+      const reopened = await sessions.resume({ sessionId: codexSessionKey(A, machine), cwd })
+      const receive = transports[1].options.onFrame
+      receive('client', {
+        id: 1,
+        method: 'thread/resume',
+        params: { threadId: A, excludeTurns: true }
+      })
+      receive('server', {
+        id: 1,
+        result: {
+          thread: {
+            id: A,
+            cwd: folder,
+            name: 'A session',
+            createdAt: 1,
+            status: { type: 'idle' },
+            turns: []
+          }
+        }
+      })
+      const ended = () =>
+        vi
+          .mocked(deps.events)
+          .mock.calls.flatMap(([tab, event]) =>
+            tab === reopened.id && event.type === 'turn-ended'
+              ? [event.turn.said.map((line) => [line.who, line.text])]
+              : []
+          )
+      if (told.length) await vi.waitFor(() => expect(ended()).toEqual([told]))
+      else {
+        await new Promise((resolve) =>
+          setTimeout(resolve, A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS)
+        )
+        expect(ended()).toEqual([])
+      }
+    }
+  )
 
   it('a waiting Codex session turns idle after 4 minutes and closes itself 30 minutes later, but not while a background command is still open', async () => {
     vi.useFakeTimers()
@@ -1959,10 +2097,7 @@ describe('CodexSessions', () => {
     expect(trustCodexFolder).toHaveBeenCalledTimes(2)
 
     fs.mkdirSync(path.join(directory, '.codex'))
-    fs.writeFileSync(
-      path.join(directory, '.codex', 'config.toml'),
-      `[projects.${JSON.stringify(repo)}]\ntrust_level = "trusted"\n`
-    )
+    fs.writeFileSync(path.join(directory, '.codex', 'config.toml'), trustedTable(repo))
     await sessions.launch({ kind: 'codex', cwd: repo, worktree: 'w1', scheduled: true })
     expect(
       vi
@@ -1971,6 +2106,98 @@ describe('CodexSessions', () => {
         .map(([dir]) => dir)
     ).toEqual([worktree])
   })
+
+  it.each([
+    { where: 'on this Mac', machine: undefined },
+    { where: 'on a remote machine, written into its config there', machine: 'box' }
+  ])(
+    'recovering a worktree Koloft made trusts that worktree folder alone once Codex trusts its workspace folder, as a new worktree session does, so Codex starts there without its trust question; in a workspace Codex does not trust it trusts nothing, and a worktree the person made with git is left to Codex’s own question, $where',
+    async ({ machine }) => {
+      const at = (p: string): string => keyedOn(machine, p)!
+      const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
+      const own = path.join(directory, 'own-checkout')
+      fs.mkdirSync(worktree, { recursive: true })
+      fs.mkdirSync(own)
+      let machineConfig = ''
+      const codexTrustsTheWorkspace = (): void => {
+        const table = trustedTable(repo)
+        if (machine) machineConfig = table
+        else {
+          fs.mkdirSync(path.join(directory, '.codex'), { recursive: true })
+          fs.writeFileSync(path.join(directory, '.codex', 'config.toml'), table)
+        }
+      }
+      const projectInfo = deps.projectInfo
+      deps.projectInfo = (p) =>
+        p === at(own)
+          ? { root: at(repo), treeRoot: at(own), worktreeName: 'own-checkout' }
+          : machine
+            ? { root: at(repo), treeRoot: p }
+            : projectInfo(p)
+      if (machine) {
+        vi.mocked(sessions.availability).mockRestore()
+        deps.remoteDirExists = async () => true
+        deps.machine = fakeMachine({
+          run: (cmd) =>
+            cmd === realDirAndConfigCmd(repo)
+              ? { code: 0, stdout: `${repo}\n${machineConfig}` }
+              : { code: 0 }
+        })
+      }
+      const trustedByTheLaunch = (): string[] => {
+        if (!machine) {
+          const dirs = vi.mocked(trustCodexFolder).mock.calls.map(([dir]) => dir)
+          vi.mocked(trustCodexFolder).mockClear()
+          return dirs
+        }
+        const scriptFile = path.join(directory, 'pty-reserved.sh')
+        const script = fs.readFileSync(scriptFile, 'utf8')
+        fs.rmSync(scriptFile)
+        const from = script.indexOf('set_table_line() {')
+        const to = script.indexOf('\nS="', from)
+        expect(from).toBeGreaterThanOrEqual(0)
+        expect(to).toBeGreaterThan(from)
+        const machineHome = fs.mkdtempSync(path.join(directory, 'machine-codex-home-'))
+        const trustPart = script.slice(from, to)
+        execFileSync('/bin/sh', ['-c', `H=${JSON.stringify(machineHome)}\n${trustPart}`])
+        const config = fs.readFileSync(path.join(machineHome, 'config.toml'), 'utf8')
+        return [repo, worktree].filter((dir) => folderTrustLevel(config, dir) === 'trusted')
+      }
+      const resource: WorktreeResource = {
+        id: randomUUID(),
+        originalCwd: at(repo),
+        worktreePath: at(worktree),
+        worktreeName: 'w1',
+        worktreeBranch: 'worktree-w1',
+        originalHeadCommit: 'a'.repeat(40),
+        state: 'creating',
+        managed: true
+      }
+      sessions.store.putResource(resource)
+      vi.spyOn(sessions.worktrees, 'rebuild').mockResolvedValue({ ...resource, state: 'ready' })
+      vi.spyOn(sessions.worktrees, 'adopt').mockResolvedValue({
+        ...resource,
+        id: randomUUID(),
+        worktreePath: at(own),
+        worktreeName: 'own-checkout',
+        worktreeBranch: 'mine',
+        state: 'ready',
+        managed: false
+      })
+      const recover = () =>
+        sessions.launch({ kind: 'codex', cwd: at(repo), worktreeResourceId: resource.id })
+
+      await recover()
+      expect(trustedByTheLaunch()).toEqual([])
+
+      codexTrustsTheWorkspace()
+      await recover()
+      expect(trustedByTheLaunch()).toEqual([worktree])
+
+      await sessions.launch({ kind: 'codex', cwd: at(own) })
+      expect(trustedByTheLaunch()).toEqual([])
+    }
+  )
 
   it("a worktree launch's app-server gets that worktree's port offset, and a launch in the main checkout gets none", async () => {
     const worktree = path.join(repo, '.claude', 'worktrees', 'w1')

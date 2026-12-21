@@ -329,7 +329,7 @@ export interface CronRunnerApi {
 export interface CronVerbDeps {
   runner(): CronRunnerApi | null
   pinnedWorkspaceOf(tabId: string): string | undefined
-  resolveWorkspace(ref: string): Parsed<string>
+  resolveWorkspace(ref: string): Promise<Parsed<string>>
   toast(text: string): void
   now(): Date
 }
@@ -343,7 +343,7 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     const parsed = parseCronArgs(args)
     if (!parsed.ok) return refused(`koloft cron: ${parsed.error}`, EXIT_USAGE)
     const named = parsed.value.workspace
-    const resolved = named === undefined ? undefined : d.resolveWorkspace(named)
+    const resolved = named === undefined ? undefined : await d.resolveWorkspace(named)
     if (resolved && !resolved.ok) return refused(`koloft cron: ${resolved.error}`)
     const workspace = resolved ? resolved.value : d.pinnedWorkspaceOf(caller.tabId)
     if (!workspace) return refused(CRON_NEEDS_A_WORKSPACE)

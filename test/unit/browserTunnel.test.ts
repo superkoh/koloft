@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawnSync } from 'child_process'
 import {
   BrowserTunnels,
@@ -91,7 +91,7 @@ function restartKoloft(relayPort: number): void {
 }
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-tunnel-'))
+  dir = tempFolderGoneAfterTheTest('koloft-tunnel-')
   m = {
     pid: '100',
     nextPort: 40001,
