@@ -54,6 +54,7 @@ const api: KoloftApi = {
   isDev: ipcRenderer.sendSync(CH.app.isDev) as boolean,
   domRenderer: process.env.KOLOFT_DOM_RENDERER === '1',
   testMode: process.env.KOLOFT_TEST_BACKGROUND === '1',
+  mergeWheelReportsPerFrame: process.env.KOLOFT_MERGE_WHEEL_REPORTS === '1',
   home: ipcRenderer.sendSync(CH.app.home) as string,
   app: {
     onQuitRequested: (cb) => {

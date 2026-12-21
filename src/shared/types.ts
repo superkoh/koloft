@@ -1202,6 +1202,7 @@ export interface CoreApi {
   isDev: boolean
   domRenderer: boolean
   testMode: boolean
+  mergeWheelReportsPerFrame: boolean
   home: string
   // PLATFORM§5
   app: {

@@ -33,6 +33,8 @@ const SYNC_FRAME_NEVER_CLOSED_AFTER_MS = 1000
 const ACK_FLUSH_AT_UTF16_UNITS = 64 * 1024
 const ACK_FLUSH_AFTER_MS = 100
 const CAP_SLACK_AGAINST_FIT_ROUNDING_PX = 1
+const ONE_FRAME_MS = 16
+const ONLY_SGR_WHEEL_REPORTS = /^(?:\x1b\[<6[45];\d+;\d+M)+$/
 export const NO_FOCUS_SIGNAL = 0
 
 // CC§12 CODEX§25 AGY§15 PLATFORM§2 PLATFORM§21
@@ -452,8 +454,24 @@ function LiveTerminal({
     })
     window.api.terminal.attach(id)
     // PLATFORM§22
+    let heldWheelReports = ''
+    let wheelFlushTimer: ReturnType<typeof setTimeout> | undefined
+    const flushWheelReports = (): void => {
+      if (wheelFlushTimer) clearTimeout(wheelFlushTimer)
+      wheelFlushTimer = undefined
+      if (!heldWheelReports) return
+      const reports = heldWheelReports
+      heldWheelReports = ''
+      window.api.terminal.write(id, reports)
+    }
     const inputSub = term.onData((data) => {
       if (composing || commitGrace) return
+      if (window.api.mergeWheelReportsPerFrame && ONLY_SGR_WHEEL_REPORTS.test(data)) {
+        heldWheelReports += data
+        if (!wheelFlushTimer) wheelFlushTimer = setTimeout(flushWheelReports, ONE_FRAME_MS)
+        return
+      }
+      flushWheelReports()
       window.api.terminal.write(id, data)
     })
 
@@ -502,6 +520,7 @@ function LiveTerminal({
       offData()
       flushAck()
       inputSub.dispose()
+      flushWheelReports()
       stopWaitingForSyncFrame()
       cancelAnimationFrame(clampRaf)
       clearTimeout(clearTimer)
