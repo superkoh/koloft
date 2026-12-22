@@ -52,6 +52,16 @@ import {
   type World
 } from './helpers/agentTabs'
 import { trackerWiredAsTheAppWiresIt } from './helpers/claudeRunState'
+import {
+  modelTold,
+  replyFrom as reply,
+  skillPermissions,
+  skillTurnThatCallsATool,
+  skillTyped,
+  toolAnswered,
+  turnOpenedBy,
+  userRecord as prompt
+} from './helpers/skillTurn'
 
 const TAB = 'pty-t1'
 let world: World
@@ -385,13 +395,6 @@ describe.each([
 ])('a Claude Code conversation opened again $where', ({ machine }) => {
   const READS_CLAUDES_OWN_FILES = /\.claude\b[\s\S]*\bprojects\b/
   const PAST_THE_FIRST_READ_FROM_THE_END = 'x'.repeat(200 * 1024)
-  const prompt = (content: string): object => ({ type: 'user', message: { role: 'user', content } })
-  const reply = (model: string, more: object = {}): object => ({
-    type: 'assistant',
-    isSidechain: false,
-    ...more,
-    message: { role: 'assistant', model, content: [{ type: 'text', text: 'ok' }] }
-  })
   const claudeFolder = (): string => path.join(machine ? world.home : homeOfThisMac, '.claude')
   const transcriptIn = (projects: string, sessionId: string): string => {
     const folder = path.join(projects, '-work')
@@ -477,7 +480,101 @@ describe.each([
       records: [reply('claude-opus-5-5'), reply('gw-model-x')],
       named: 'no model'
     },
-    { ran: 'that has no reply yet', records: [prompt('hello')], named: 'no model' }
+    { ran: 'that has no reply yet', records: [prompt('hello')], named: 'no model' },
+    {
+      ran: 'on Opus whose last turn was a long skill that names Haiku and starts a helper',
+      records: [
+        prompt('hello'),
+        modelTold('claude-opus-5-6'),
+        reply('claude-opus-5-6'),
+        ...skillTurnThatCallsATool(
+          { skillsModel: 'claude-haiku-5-5', helpersTask: 'Read the log.' },
+          PAST_THE_FIRST_READ_FROM_THE_END
+        )
+      ],
+      named: 'opus'
+    },
+    {
+      ran: 'on Opus that was compacted in the middle of a last turn whose skill names Haiku',
+      records: [
+        prompt('hello'),
+        reply('claude-opus-5-6'),
+        ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
+        prompt('This session is being continued from a previous conversation.', {
+          isCompactSummary: true,
+          turnOrigin: 'scheduled'
+        }),
+        reply('claude-haiku-5-5')
+      ],
+      named: 'opus'
+    },
+    {
+      ran: 'on Opus whose very first message was a skill that names Haiku',
+      records: skillTurnThatCallsATool({
+        skillsModel: 'claude-haiku-5-5',
+        sessionsModelToldFirst: 'claude-opus-5-6'
+      }),
+      named: 'opus'
+    },
+    {
+      ran: 'moved from Opus to Sonnet just before a last turn whose skill names Haiku',
+      records: [
+        prompt('hello'),
+        reply('claude-opus-5-6'),
+        ...skillTurnThatCallsATool({
+          skillsModel: 'claude-haiku-5-5',
+          sessionsModelToldFirst: 'claude-sonnet-5-6'
+        })
+      ],
+      named: 'sonnet'
+    },
+    {
+      ran: 'moved from Opus to Sonnet, which answered, after a turn whose skill names Haiku',
+      records: [
+        prompt('hello'),
+        reply('claude-opus-5-6'),
+        ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
+        prompt('go on'),
+        modelTold('claude-sonnet-5-6'),
+        reply('claude-sonnet-5-6')
+      ],
+      named: 'sonnet'
+    },
+    {
+      ran: 'on Opus whose skill turn, naming Haiku, was followed by a message from another session that Sonnet answered',
+      records: [
+        prompt('hello'),
+        reply('claude-opus-5-6'),
+        ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
+        turnOpenedBy('peer'),
+        modelTold('claude-sonnet-5-6'),
+        reply('claude-sonnet-5-6')
+      ],
+      named: 'sonnet'
+    },
+    {
+      ran: 'moved from Sonnet to Opus, which in its last turn ran by itself a skill that names Haiku',
+      records: [
+        prompt('hello'),
+        reply('claude-sonnet-5-6'),
+        prompt('go on'),
+        modelTold('claude-opus-5-6'),
+        reply('claude-opus-5-6'),
+        toolAnswered('Launching skill: hk'),
+        prompt('Do what the skill says.', { isMeta: true }),
+        skillPermissions('claude-haiku-5-5'),
+        reply('claude-opus-5-6')
+      ],
+      named: 'opus'
+    },
+    {
+      ran: 'on Fable whose refused turn, a skill that names no model, was finished by Opus 4.8',
+      records: [
+        ...skillTyped({ sessionsModelToldFirst: 'claude-fable-5-2' }),
+        reply('claude-opus-4-8')
+      ],
+      named: 'opus'
+    }
   ])('one $ran names $named', async ({ records, named }) => {
     expect(await modelNamedFor(conversation(records))).toBe(named)
   })
@@ -680,6 +777,15 @@ describe.each([
         was: 'moved with /model to Sonnet and then to Opus in plan mode, before any reply, names the model of its last reply',
         records: [...OPUS_ANSWERED, MODEL_SONNET, OPUS_PLAN],
         named: ['model opus']
+      },
+      {
+        was: 'moved with /model to Sonnet after a turn whose skill names Haiku, with no reply since, names Sonnet',
+        records: [
+          ...OPUS_ANSWERED,
+          ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
+          MODEL_SONNET
+        ],
+        named: ['model sonnet']
       },
       {
         was: 'opened with Haiku named and closed before its first reply names Haiku',

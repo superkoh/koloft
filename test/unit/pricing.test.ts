@@ -26,9 +26,9 @@ describe('resolvePricing — exact then longest-prefix match', () => {
     expect(resolvePricing('claude-sonnet-4-99')).toBeUndefined()
   })
 
-  it('falls back to a family row only for a date stamp, so the next minor version (5-6 after 5) is unknown, never priced as its elder', () => {
-    expect(resolvePricing('claude-opus-5-6')).toBeUndefined()
-    expect(resolvePricing('claude-sonnet-5-6')).toBeUndefined()
+  it('falls back to a family row only for a date stamp, so a newer minor version with no row (5-99 after 5) is unknown, never priced as its elder', () => {
+    expect(resolvePricing('claude-opus-5-99')).toBeUndefined()
+    expect(resolvePricing('claude-sonnet-5-99')).toBeUndefined()
     expect(resolvePricing('claude-fable-5-3')).toBeUndefined()
   })
 
@@ -194,7 +194,9 @@ describe('resolvePricing — exact then longest-prefix match', () => {
     const OWN_CACHE_READ: Record<string, number> = {
       'claude-fable-5-2': 0.2,
       'claude-fable-5-1': 0.25,
+      'claude-opus-5-6': 0.2,
       'claude-opus-5-5': 0.2,
+      'claude-sonnet-5-6': 0.1,
       'claude-sonnet-5-5': 0.1
     }
     for (const [id, p] of Object.entries(MODEL_PRICING)) {
