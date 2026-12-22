@@ -239,6 +239,22 @@ export function gitWorktreeAdd(repo: string, name: string): string {
   return fs.realpathSync(wt)
 }
 
+export function worktreesGitMakesFromNowOn(repo: string): () => string[] {
+  assertFixtureDir('worktreesGitMakesFromNowOn', repo)
+  const made = path.join(repo, '.git', 'worktrees-made')
+  fs.mkdirSync(path.join(repo, '.git', 'hooks'), { recursive: true })
+  fs.writeFileSync(
+    path.join(repo, '.git', 'hooks', 'post-checkout'),
+    `#!/bin/sh
+head_before=$1
+case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
+`,
+    { mode: 0o755 }
+  )
+  return () =>
+    fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
+}
+
 export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
   const wt = gitWorktreeAdd(repo, name)
   execFileSync(
