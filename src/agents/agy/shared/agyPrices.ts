@@ -1,23 +1,33 @@
 import type { ModelPricing } from '@shared/pricing'
 
 const GEMINI_WINDOW_TOKENS = 1_048_576
+const OTHER_MAKERS_WINDOW_TOKENS = 1_000_000
 
-function gemini(inPerM: number, cacheReadPerM: number, outPerM: number): ModelPricing {
+function withNoCacheWrites(
+  inPerM: number,
+  cacheReadPerM: number,
+  outPerM: number,
+  windowTokens: number
+): ModelPricing {
   return {
     inPerM,
     outPerM,
     cacheWritePerM: 0,
     cacheWrite1hPerM: 0,
     cacheReadPerM,
-    windowTokens: GEMINI_WINDOW_TOKENS
+    windowTokens
   }
 }
+
+const gemini = (inPerM: number, cacheReadPerM: number, outPerM: number): ModelPricing =>
+  withNoCacheWrites(inPerM, cacheReadPerM, outPerM, GEMINI_WINDOW_TOKENS)
 
 // AGY§21
 export const GEMINI_PRICING: Record<string, ModelPricing> = {
   'gemini-4-carbon': gemini(4, 0.2, 20),
   'gemini-4-argon': gemini(4, 0.2, 20),
   'gemini-4-neon': gemini(3, 0.15, 15),
+  'gemini-helium': gemini(1.5, 0.075, 7.5),
   'gemini-4-hydrogen': gemini(1.5, 0.075, 7.5),
   'gemini-3.1-pro': gemini(2, 0.2, 12),
   'gemini-3.8-flash': gemini(0.75, 0.075, 3.75),
@@ -26,10 +36,17 @@ export const GEMINI_PRICING: Record<string, ModelPricing> = {
 }
 
 // AGY§21
-const GEMINI_VARIANT = /-(?:preview|low|medium|high|xhigh|max|tiered|d)$/
+const AGY_PRICING: Record<string, ModelPricing> = {
+  ...GEMINI_PRICING,
+  'claude-opus-5-5': withNoCacheWrites(4, 0.2, 20, OTHER_MAKERS_WINDOW_TOKENS),
+  'claude-sonnet-5-5': withNoCacheWrites(2, 0.1, 10, OTHER_MAKERS_WINDOW_TOKENS)
+}
 
-export function geminiPricing(model: string): ModelPricing | undefined {
+// AGY§21
+const VARIANT = /-(?:preview|low|medium|high|xhigh|max|tiered|d)$/
+
+export function agyPriceOf(model: string): ModelPricing | undefined {
   let base = model
-  while (GEMINI_VARIANT.test(base)) base = base.replace(GEMINI_VARIANT, '')
-  return Object.hasOwn(GEMINI_PRICING, base) ? GEMINI_PRICING[base] : undefined
+  while (VARIANT.test(base)) base = base.replace(VARIANT, '')
+  return Object.hasOwn(AGY_PRICING, base) ? AGY_PRICING[base] : undefined
 }

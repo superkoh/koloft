@@ -622,6 +622,8 @@ function writeStep(c, record) {
     created_at: stepTime()
   }
   if (record.error) full.error = record.error
+  // AGY§21
+  if (record.type === 'PLANNER_RESPONSE') full.model = model.id
   if (record.tokens) {
     full.input_tokens = record.tokens.input
     full.cache_read_tokens = record.tokens.cacheRead
@@ -838,6 +840,13 @@ function sendFrame(state, kind, message) {
   term.lastFrame = frame
   if (term.statusOn) process.stdout.write(frame)
 }
+// AGY§21
+function modelAsScriptsAreTold() {
+  const label = fs.existsSync(sentinel('fake-agy-model-names-without-version'))
+    ? model.display_name.replace(/ \d+(\.\d+)?(?= )/, '')
+    : model.display_name
+  return { ...model, id: label, display_name: label }
+}
 function statusInput() {
   const c = conversation
   const t = c?.totals ?? { input: 0, output: 0, cacheRead: 0, lastInput: 0 }
@@ -863,7 +872,7 @@ function statusInput() {
     cwd: process.cwd(),
     exceeds_200k_tokens: false,
     // AGY§21
-    model: term.agentState === 'authenticating' ? null : { ...model, id: model.display_name },
+    model: term.agentState === 'authenticating' ? null : modelAsScriptsAreTold(),
     product: 'antigravity',
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',

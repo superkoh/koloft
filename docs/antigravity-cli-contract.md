@@ -589,7 +589,8 @@ only downloaded the public release.
       the resumed turn went on from `step_index` 12, with a `SYSTEM_MESSAGE` step ("All
       your subagents and background tasks have been stopped due to server restart")
       before its reply.
-    - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`).
+    - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`), and
+      so do 1.5.10's (§21, "Where the version is").
     - The TUI writes the same lines (same day and build, the TUI in tmux 160×50 in its
       default mode, a `PreToolUse` and `PostToolUse` hook logging every input; one
       run): a `write_file` the owner allowed with `1` on "Allow creation of this
@@ -2249,6 +2250,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   without `effort`, then `Gemini Neon (Low)` with `effort: "low"` for the same model once
   the account's list was in. So a change counts only between inputs that have `effort`,
   compared by family and effort.
+- **Where the version is when the label has none.** 2026-12-21, agy 1.6.1 (the
+  manifest's Linux arm64 build, sha512 checked) and 1.5.10, Docker `--network none`, the
+  Google route against a stand-in Google server with a made-up token, whose
+  `fetchAvailableModels` gave the id `gemini-4-neon-low` the `displayName` `Gemini Neon
+  (Low)`; one `-p` run and one TUI run with a `/model gemini-3.8-flash-high` between two
+  turns, on each version, all alike. `agy models` printed `gemini-4-neon-low\tGemini Neon
+  (Low)`. The title script's `model` had `Gemini Neon (Low)` as `id` and `display_name`,
+  and nothing in its input named the version. Each `PLANNER_RESPONSE` line of
+  `transcript.jsonl` had the id of the model that call was sent to: `"model":
+  "gemini-4-neon-low"` before the pick, `"gemini-3.8-flash-high"` after it, the earlier
+  line unchanged. In `conversations/<id>.db`, `executor_metadata` had the same ids, and
+  `gen_metadata` `[1, 19]` whatever `modelVersion` the server answered with (measured on
+  1.6.1). On a real Google account the lines carry the versioned id too: 492 of 492 in 83
+  transcripts of throwaway account folders (2026-11-21, 1.5.13) read
+  `gemini-4-neon-medium`. 1.3.6 had no `model` there (§8); 1.4.0 to 1.5.9 were not
+  probed. Not probed: a real account that shows `Gemini Neon` after a turn has run (its
+  id is `gemini-4-neon`, as `--model gemini-4-neon` started it, so the line is expected to
+  say so). Koloft dependent: a tab's cost prices each call by its line's `model`, and only
+  a line without one by the label.
 - **Turn judgement on Neon** (2026-11-19, agy 1.5.13, same bench and route, three runs
   each, four at a time): `gemini-4-argon` `medium` 83 / 82 / 82 right, 3 asks read as
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;
@@ -2310,6 +2330,30 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   1,048,576 tokens. 3.8 and 3.6 Flash
   read 0.75 / 0.075 / 3.75 through 2026-12-31 and 1.50 / 0.15 / 7.50 from 2027-01-01;
   3.7 Flash and the `gemini-pro-orchestrator` ids have no row there.
+- **Gemini Helium has no version in its id, and what the listed models cost** (2026-12-21,
+  agy 1.6.1 on macOS, the copied-token route of the 2026-11-12 entry, one `agy models`
+  run and no model call: exit 0 in 2.4 s, `Fetching available models...` on stderr). 23
+  rows: `gemini-4-neon-{high,xhigh,medium,low}`, `gemini-4-carbon-{medium,high,low}`,
+  `gemini-helium-{high,xhigh,medium,low}`, `gemini-4-hydrogen-{high,xhigh,medium,low}`,
+  `gemini-pro-orchestrator-neon` ("Orchestrator (Neon)"), `gemini-pro-orchestrator`
+  ("Orchestrator (Carbon)"), `claude-opus-5-5-{low,medium,high}`,
+  `claude-sonnet-5-5-{low,medium,high}`. Every Gemini label now has no version (`Gemini
+  Neon (High)`, `Gemini Helium (High)`); Claude's keep theirs (`Claude Opus 5.5 (High)`).
+  Google's price page (aistudio.google.com/docs/pricing, read that day, Standard paid
+  tier, USD per 1M tokens, input / cached input / output): `gemini-helium` 1.50 / 0.075 /
+  7.50, no prompt-size tiers and no end date; Carbon, Neon and Hydrogen as on 2026-12-09;
+  Argon has no row any more, and neither do the `gemini-pro-orchestrator` ids. Helium's
+  own page (aistudio.google.com/docs/models/gemini-helium) names one id, `gemini-helium`,
+  and a context window of 1,048,576 tokens. A box at the top of the price page says that
+  from 2027-01-12 cache writes on all Gemini 4 models cost 1.25 times the input price; no
+  agy record Koloft reads holds a cache-write count (§8). Anthropic's price page
+  (platform.claude.com/docs/en/about-claude/pricing, read the same day, input / cache read
+  / output, no long-context price): Opus 5.5 4 / 0.20 / 20, Sonnet 5.5 2 / 0.10 / 10. agy
+  records a Claude call under its id with the effort (`claude-opus-5-5-high`, the
+  2026-12-09 entry), so that is priced with the effort cut off too. Inferred, not checked,
+  as no Helium or Sonnet session was run: that a Helium call is recorded as
+  `gemini-helium`, alone or with an ending the other Gemini models have had (an effort,
+  `-tiered`, `-d`), and a Sonnet one as `claude-sonnet-5-5-<effort>`.
 
 ## §22 Errors and retries
 
