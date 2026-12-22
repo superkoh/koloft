@@ -98,7 +98,12 @@ import {
   TO_SESSION_FIELD
 } from './claudeHooks'
 import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
-import { quotedPrompt, STATUS_LOG_SUFFIX, statusLogOf } from '../../../main/hookFiles'
+import {
+  LEVEL_CHANGED_EVENT,
+  quotedPrompt,
+  STATUS_LOG_SUFFIX,
+  statusLogOf
+} from '../../../main/hookFiles'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
@@ -1269,6 +1274,8 @@ export class ClaudeBackend implements SessionBackend {
       ask?: unknown
       trigger?: string
       wrote?: unknown
+      level?: unknown
+      at?: unknown
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
@@ -1290,6 +1297,7 @@ export class ClaudeBackend implements SessionBackend {
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
         return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+      if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)

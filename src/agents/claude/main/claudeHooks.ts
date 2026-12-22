@@ -22,6 +22,7 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  levelShownFile,
   NOTICE_SUFFIX,
   SENT_IDS_SUFFIX,
   STATUS_LOG_SUFFIX,
@@ -415,7 +416,11 @@ export function hookSettings(
       PostToolUseFailure: [shellAfter]
     }
   }
-  if (statusLine) settings.statusLine = statusLine
+  if (statusLine)
+    settings.statusLine = {
+      ...statusLine,
+      command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
+    }
   return settings
 }
 
@@ -455,6 +460,7 @@ export function writeTabHookSettings(
 ): string {
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
+  fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
   const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {

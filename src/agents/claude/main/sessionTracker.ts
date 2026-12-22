@@ -45,7 +45,7 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
-import { pickAfterCommand } from './claudeOwnPick'
+import { levelSetByTheOwner, pickAfterCommand, setsLevelToAuto } from './claudeOwnPick'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -624,6 +624,7 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  levelSetToAutoMs?: number
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
@@ -1422,12 +1423,20 @@ export class SessionTracker extends EventEmitter<{
 
   private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
     const before = t.info.ownPick
+    if (printed && setsLevelToAuto(printed)) t.levelSetToAutoMs = recordTime(obj)
     const now = printed
       ? pickAfterCommand(printed, before)
       : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
         ? { ...before, model: undefined }
         : before
     if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+  }
+
+  // CC§3
+  noteLevelChanged(tabId: string, report: { level?: unknown; at?: unknown }): void {
+    const t = this.tracked.get(tabId)
+    const effort = t && levelSetByTheOwner(report, t.levelSetToAutoMs)
+    if (effort) this.setOwnPick(tabId, { ...t.info.ownPick, effort })
   }
 
   movePick(from: string, to: string): void {

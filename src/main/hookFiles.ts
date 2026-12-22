@@ -17,6 +17,13 @@ export const HANDED_OVER_TASK_COMES_FIRST = '.task-first'
 
 export const STATUS_LOG_SUFFIX = '.status.jsonl'
 
+export const LEVEL_CHANGED_EVENT = 'level'
+export const LEVEL_SHOWN_SUFFIX = '.level'
+
+export function levelShownFile(regDir: string, tabId: string): string {
+  return path.join(regDir, `${tabId}${LEVEL_SHOWN_SUFFIX}`)
+}
+
 export function statusLogOf(regDir: string, tabId: string): string {
   return path.join(regDir, `${tabId}${STATUS_LOG_SUFFIX}`)
 }
