@@ -426,6 +426,20 @@ function promptCacheAfterTheLastReply() {
   }
 }
 
+// CC§3
+const LEVEL_WHEN_NONE_IS_NAMED = 'xhigh'
+const LEVELS_THE_KEYS_REACH = ['low', 'medium', 'high', 'xhigh']
+let level = argVal('--effort') || LEVEL_WHEN_NONE_IS_NAMED
+function setLevel(next) {
+  if (next === level) return
+  level = next
+  renderStatuslineWithoutBlockingSessionStart()
+}
+function moveLevel(by) {
+  const at = LEVELS_THE_KEYS_REACH.indexOf(level)
+  if (at >= 0) setLevel(LEVELS_THE_KEYS_REACH[at + by] ?? level)
+}
+
 // CC§6 PLATFORM§36
 function renderStatuslineWithoutBlockingSessionStart() {
   if (!statusLine || statusLine.type !== 'command' || !statusLine.command) return
@@ -435,7 +449,7 @@ function renderStatuslineWithoutBlockingSessionStart() {
     transcript_path: transcript,
     cwd,
     model: { id: PRICED_MODEL_ID, display_name: 'Opus 4.8' },
-    effort: { level: 'xhigh' },
+    effort: { level },
     workspace: { current_dir: cwd, project_dir: cwd, added_dirs: [] },
     version: FAKE_CLAUDE_VERSION,
     cost: {
@@ -476,7 +490,7 @@ function renderStatuslineWithoutBlockingSessionStart() {
         } catch {}
       }
     )
-    child.stdin.write(JSON.stringify(payload))
+    child.stdin.write(JSON.stringify(payload) + '\n')
     child.stdin.end()
   } catch {}
 }
@@ -1146,6 +1160,8 @@ const ERASE_KEYS = ['\x7f', '\b']
 const CLEAR_THE_LINE = '\x15'
 const CTRL_C = '\x03'
 const CTRL_D = '\x04'
+// CC§3
+const KEYS_THAT_MOVE_THE_LEVEL = { '\x1b[1;2A': 1, '\x1b[1;2B': -1 }
 const SECOND_QUIT_PRESS_WITHIN_MS = 800
 let typed = ''
 let pasting = false
@@ -1179,7 +1195,9 @@ function takeKeys(chunk) {
       break
     }
     if (rest[0] === ESC_ALONE && !pasting) {
-      rest = rest.slice(rest.match(ESCAPE_SEQUENCE)[0].length)
+      const [sequence] = rest.match(ESCAPE_SEQUENCE)
+      if (sequence in KEYS_THAT_MOVE_THE_LEVEL) moveLevel(KEYS_THAT_MOVE_THE_LEVEL[sequence])
+      rest = rest.slice(sequence.length)
       continue
     }
     const key = String.fromCodePoint(rest.codePointAt(0))
@@ -1368,13 +1386,14 @@ function handleLine(line, peerMessage) {
   }
   // CC§3
   if (text.startsWith('/effort ')) {
-    const level = text.slice('/effort '.length).trim()
-    const kept = level === 'max' ? 'this session only' : 'saved as your default for new sessions'
+    const asked = text.slice('/effort '.length).trim()
+    const kept = asked === 'max' ? 'this session only' : 'saved as your default for new sessions'
     const said =
-      level === 'auto' ? 'Effort level set to auto' : `Set effort level to ${level} (${kept})`
+      asked === 'auto' ? 'Effort level set to auto' : `Set effort level to ${asked} (${kept})`
     append([
       {
         type: 'user',
+        timestamp: new Date().toISOString(),
         message: {
           role: 'user',
           content: `<local-command-stdout>${said}</local-command-stdout>`
@@ -1382,6 +1401,7 @@ function handleLine(line, peerMessage) {
         cwd
       }
     ])
+    setLevel(asked === 'auto' ? LEVEL_WHEN_NONE_IS_NAMED : asked)
     process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
     return
   }

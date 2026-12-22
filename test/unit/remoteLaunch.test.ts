@@ -2019,7 +2019,7 @@ ${meanwhile}
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess1'])
   })
 
-  it("clears the tab's leftover hook reports and tmux name before starting, since tab ids are reused across Koloft runs and a close ends the session that name file names, but not on a reconnect", () => {
+  it("clears the tab's leftover hook reports, the level its status line last showed and its tmux name before starting, since tab ids are reused across Koloft runs and a close ends the session that name file names, but not on a reconnect", () => {
     const b = box(spec())
     const hooks = path.join(b.home, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -2027,15 +2027,16 @@ ${meanwhile}
     const stale = [
       path.join(hooks, 'T.json'),
       path.join(hooks, 'T.status.jsonl'),
+      path.join(hooks, 'T.level'),
       path.join(b.home, '.koloft', 'tabs', 'T.tmux')
     ]
     for (const f of stale) fs.writeFileSync(f, '{"event":"end"}\n')
     expect(b.run().status).toBe(0)
-    expect(stale.map((f) => fs.existsSync(f))).toEqual([false, false, false])
+    expect(stale.filter((f) => fs.existsSync(f))).toEqual([])
 
     for (const f of stale) fs.writeFileSync(f, '{"event":"start"}\n')
     b.run('attach')
-    expect(stale.map((f) => fs.existsSync(f))).toEqual([true, true, true])
+    expect(stale.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 
   // CC§10

@@ -4025,8 +4025,12 @@ const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   sessionForTab: (tabId) => sessionOfTab(tabId)?.sessionId ?? null,
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
-    return port !== null && pageForwards.carries(guestId, port)
+    return (
+      port !== null &&
+      webPages.pagesThatReachEachOther(guestId).some((page) => pageForwards.carries(page, port))
+    )
   },
+  addressItWasOpenedFrom: (guestId) => webPages.addressItWasOpenedFrom(guestId),
   pagesThatReachEachOther: (guestId) => webPages.pagesThatReachEachOther(guestId)
 }
 
@@ -4038,6 +4042,7 @@ function drivenFromAnotherMachine(pageId: number): boolean {
 const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   activeTab: () => uiActiveTabId,
   machineOfTab,
+  popupSharesForwards: (popupId, openerId) => pageForwards.shareWithPopup(popupId, openerId),
   openExternally: openUrlExternally,
   allowFullscreen: allowPageFullscreenWithoutTheWindow,
   driverOf: (guestId) => sessionDrivingGuest(guestId),

@@ -15,7 +15,7 @@ import {
   type BrowserOverlayOpen,
   type OpenRequest
 } from '@shared/types'
-import { routeFor, schemeOf } from '@shared/browserRoute'
+import { madeInsideAPage, routeFor, schemeOf } from '@shared/browserRoute'
 import { guestMenuItems } from './pageRules'
 import { awaitGuestFor } from './extensionManager'
 import { openSignInWindow, type PopupWindowOptions } from './signInWindow'
@@ -49,7 +49,7 @@ const POPUP_WINDOW_FEATURES = /(^|[\s,])(popup|(inner)?width|(inner)?height)\s*(
 // PLATFORM§8
 function aPageMayOpen(url: string, opener: string): boolean {
   const scheme = schemeOf(url)
-  if (scheme === 'http:' || scheme === 'https:') return true
+  if (scheme === 'http:' || scheme === 'https:' || madeInsideAPage(url)) return true
   return scheme === schemeOf(opener) && scheme !== 'data:' && routeFor(url, 'user').target === url
 }
 
@@ -188,7 +188,7 @@ export class PageRouting {
   private becomesATab(popup: WebContents, opener: WebContents, details: HandlerDetails): void {
     const { url, postBody } = details
     watchItsStart(popup)
-    if (!popup.opener && !postBody) {
+    if (!popup.opener && !postBody && !madeInsideAPage(url)) {
       this.openedAgainAsOrdinaryTabs.add(popup.id)
       closeOnceItStarted(popup)
       if (url !== BLANK_PAGE) this.routeGuestPopup(url, opener)

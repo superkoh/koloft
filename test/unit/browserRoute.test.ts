@@ -104,14 +104,15 @@ describe('routeFor — the §05B routing table', () => {
     }
   })
 
-  it('hard-blocks javascript:, chrome://, devtools:// and koloft-file: from every source', () => {
+  it('hard-blocks javascript:, chrome://, devtools://, koloft-file: and blob: from every source', () => {
     for (const source of ['agent', 'user', 'address'] as const) {
       for (const target of [
         'javascript:alert(1)',
         'JavaScript:alert(1)',
         'chrome://settings',
         'devtools://devtools/bundled/x.html',
-        'koloft-file://localhost/Users/x/.ssh/id_rsa'
+        'koloft-file://localhost/Users/x/.ssh/id_rsa',
+        'blob:http://localhost:3000/0b8a3c52-9d1f'
       ]) {
         expect(routeFor(target, source)).toEqual({
           dest: 'drop',

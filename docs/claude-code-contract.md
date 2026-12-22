@@ -1789,12 +1789,32 @@ levels read from each request's `output_config.effort`:
   `model.id`. The `Stop` hook's `effort.level` and the `assistant` record's `effort` take
   the skill's level in its turn; that turn has a `command_permissions` attachment, which
   names no level.
+- **While `model.id` stays the same, `effort.level` there moves only when the person moves
+  it.** 2026-12-22, CC 2.1.356 darwin-arm64, the same setup, one run per case:
+  - Each of the keys ran the command 0.35 to 0.4 s later with the new level. `/effort high`
+    and `/effort auto` did too, 0.33 to 0.35 s after the time on their transcript record;
+    after `auto` it shows the default, so that run looks like a key press. A second
+    `/effort auto`, which changed nothing, ran it not at all.
+  - `/effort medium` typed while a turn ran was not in the transcript at all, not after the
+    turn's end, the next prompt or `/exit` either (two plain turns and one skill's turn);
+    the status line had the level within a second. Haiku 5.5 has an `effort.level` too.
+  - Another writer putting a `modelSettings` level for the running model in
+    `settings.json`, twice, changed neither `effort.level` nor the level of the next
+    request, with or without a key pressed before.
+  - `/model` ran it within 0.1 s of its record, with the new `model.id`. `xhigh` set with
+    the keys on Opus stayed `xhigh` on Sonnet.
+  - After `/clear` it came with the new `session_id` and the same level. `/effort
+    ultracode` left the level at `medium` and ran nothing.
+  - The JSON was one line ending in a newline, stdin was closed at once, and the command
+    had the variables of Claude Code's own environment (`TMUX`, `TMUX_PANE` and one of
+    Koloft's were read back).
 - The `/effort` and `/model` lines above read the same on 2.1.355 as on 2.1.353
   (2026-12-22, one run each: `/effort high`, `max` and `auto`, `/model sonnet` and `haiku`,
   `s` and Enter in the `/model` picker, `s` in the `/effort` one).
 
 Koloft dependents: Koloft keeps the level each session was launched with, follows the lines
-above (`src/agents/claude/main/claudeOwnPick.ts`) and passes the last one on a resume.
+above (`src/agents/claude/main/claudeOwnPick.ts`) and the level its own status line is given
+(`report_a_changed_level` in `src/main/statusline.ts`), and passes the last one on a resume.
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a

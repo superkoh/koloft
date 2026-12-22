@@ -42,8 +42,10 @@ import {
   itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   launchWithRemote,
-  machineAgyCalls
+  machineAgyCalls,
+  machineHome
 } from './helpers/remote'
+import { COLD_STATUS_LINE_DRAW_TIMEOUT_MS, statusLineDrawnInto } from './helpers/statusline'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -106,6 +108,43 @@ async function newClaudeCall(env: E2EEnv, before: number): Promise<ClaudeCall> {
 
 const claudeResumes = (env: E2EEnv): ClaudeCall[] =>
   readAllCalls(env).filter((c) => c.argv.includes('--resume'))
+
+async function closeFromItsTabAndOpenAgainFromItsRow(
+  app: ElectronApplication,
+  page: Page,
+  row: Locator
+): Promise<void> {
+  await tabOf(row)
+  await switchToRow(page, row)
+  await closeActiveTab(app, page)
+  await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+  await row.click()
+}
+
+function rememberedPicks(env: E2EEnv): unknown[] {
+  const file = path.join(env.userData, 'session-own-picks.json')
+  return fs.existsSync(file) ? Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))) : []
+}
+
+async function thinkingRaisedFromLowWithShiftUp(
+  env: E2EEnv,
+  page: Page,
+  claudesHome: string,
+  levels: string[]
+): Promise<void> {
+  const shown = (): string =>
+    statusLineDrawnInto(path.join(claudesHome, 'fake-claude-statusline.out'))
+  const drawn = { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
+  await expect.poll(shown, drawn).toContain('low')
+  await centerTerm(page).click()
+  for (const level of levels) {
+    await page.keyboard.press('Shift+ArrowUp')
+    await expect.poll(shown, drawn).toContain(level)
+  }
+  await expect
+    .poll(() => rememberedPicks(env), { timeout: 30_000 })
+    .toEqual([{ effort: levels.at(-1) }])
+}
 
 async function tabOf(row: Locator): Promise<string> {
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
@@ -345,14 +384,12 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       expect(flagAfter(machineAgyCalls(env)[0].argv, '--model')).toBe('gemini-4-neon')
       expect(flagAfter(machineAgyCalls(env)[0].argv, '--effort')).toBe('high')
 
-      const closeAndOpenAgain = async (agent: AgentName): Promise<void> => {
-        const row = rows.filter({ has: page.getByRole('img', { name: agent, exact: true }) })
-        await tabOf(row)
-        await switchToRow(page, row)
-        await closeActiveTab(app, page)
-        await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
-        await row.click()
-      }
+      const closeAndOpenAgain = (agent: AgentName): Promise<void> =>
+        closeFromItsTabAndOpenAgainFromItsRow(
+          app,
+          page,
+          rows.filter({ has: page.getByRole('img', { name: agent, exact: true }) })
+        )
       await closeAndOpenAgain('Antigravity')
       await expect.poll(() => machineAgyCalls(env).length, { timeout: 90_000 }).toBe(2)
       const agyAgain = machineAgyCalls(env)[1].argv
@@ -400,15 +437,8 @@ test('a Claude session whose thinking was changed with /effort and an Antigravit
     await itsFirstTurnHasEndedOnItsRow(page, await tabOf(wsRows(page, 'ws-b').first()))
     await runIn(page, centerTerm(page), '/model gemini-3.8-flash-low')
 
-    const remembered = path.join(env.userData, 'session-own-picks.json')
     await expect
-      .poll(
-        () =>
-          fs.existsSync(remembered)
-            ? Object.values(JSON.parse(fs.readFileSync(remembered, 'utf8')))
-            : [],
-        { timeout: 30_000 }
-      )
+      .poll(() => rememberedPicks(env), { timeout: 30_000 })
       .toEqual(
         expect.arrayContaining([{ effort: 'max' }, { model: 'gemini-3.8-flash', effort: 'low' }])
       )
@@ -430,6 +460,55 @@ test('a Claude session whose thinking was changed with /effort and an Antigravit
     expect(agyAgain.join(' ')).toContain('--conversation=')
     expect(flagAfter(agyAgain, '--model')).toBe('gemini-3.8-flash')
     expect(flagAfter(agyAgain, '--effort')).toBe('low')
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+// CC§3
+test('a Claude session whose thinking was moved up twice with Shift+Up comes back on that level after Koloft is quit and opened again, with nothing sent since', async ({
+  env
+}) => {
+  test.setTimeout(240_000)
+  seedSettings(env, { hintsOff: true, koloftPicks: { claude: { model: 'opus', effort: 'low' } } })
+  let app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const [claude] = await waitForCalls(env, 1, 60_000)
+    expect(flagAfter(claude.argv, '--effort')).toBe('low')
+    await tabOf(wsRows(page, 'ws-a').first())
+    await thinkingRaisedFromLowWithShiftUp(env, page, env.home, ['medium', 'high'])
+    await quitAndClose(app)
+
+    app = await launchApp(env)
+    await waitBooted(await app.firstWindow())
+    await expect.poll(() => claudeResumes(env).length, { timeout: 60_000 }).toBe(1)
+    expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('high')
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+// CC§3
+test('a remote Claude session whose thinking was moved up with Shift+Up comes back on that level when its tab is closed and it is opened again from its row', async ({
+  env
+}) => {
+  test.setTimeout(300_000)
+  seedSettings(env, { hintsOff: true, koloftPicks: { claude: { model: 'opus', effort: 'low' } } })
+  const { app, page } = await launchWithRemote(env)
+  try {
+    await addRemoteWorkspace(page, env)
+    await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+    const claude = await newClaudeCall(env, 0)
+    expect(flagAfter(claude.argv, '--effort')).toBe('low')
+    const row = wsRows(page, REMOTE_WS_NAME).first()
+    await tabOf(row)
+    await thinkingRaisedFromLowWithShiftUp(env, page, machineHome(env), ['medium'])
+    await closeFromItsTabAndOpenAgainFromItsRow(app, page, row)
+    await expect.poll(() => claudeResumes(env).length, { timeout: 90_000 }).toBe(1)
+    expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('medium')
   } finally {
     await quitAndClose(app)
   }

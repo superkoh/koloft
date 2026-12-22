@@ -150,23 +150,22 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     open until a lone Esc, which ends it with `[Request interrupted by user]` and no
     Stop), `/need-approval`,
     `/scratch <name>`, `/later <line>` (takes `<line>` as typed once `<home>/go-later`
-    exists, then deletes that file — for a line that must run at a moment the spec
-    picks, with nothing typed then), `/move-to-background` (a start for a session that never writes a
+    exists, then deletes that file, so the spec picks the moment), `/move-to-background` (a start for a session that never writes a
     transcript, then `continued-in` to a new id whose Stop follows), `/open <target>`, `/open-later <target>` (fires once
     `<home>/go-open` exists), `/koloft <args>` (runs the agent command, then prints its
     output and `koloft exit=<code>`, with no hook and no transcript line), `/sh <command>`
-    (the same for any shell command, as Claude's Bash tool would run it with the
-    session's env, ending `sh exit=<code>`), `/run <command>` (the same command as a
+    (any shell command, as Claude's Bash tool runs it with the session's env,
+    ending `sh exit=<code>`), `/run <command>` (the same command as a
     Bash tool call: its PreToolUse and PostToolUse hooks around it, then Stop; ends
     `ran <command>`), `/send-message uds:<socket> <text>` (a SendMessage, CC§13: writes
     `<text>` to that socket as another session's message from its own, then its
     PostToolUse, and its Stop 0.7 s later, the shortest gap measured), `/clear`,
     `/compact` (PreCompact, a compact SessionStart, then the "Compacted" line Claude
     writes), `/compact-while-idle` (Claude compacting a finished session on its own:
-    the `idle_prompt` Notification, then an `auto` PreCompact and a compact
-    SessionStart, with no prompt and no Stop around them), `/context` (the two records Claude writes for it),
-    `/effort <level>` (only the record of what the real one prints, CC§3: its own argv and
-    the `settings.json` the real one writes stay as they were), `/resume <id>`, `/exit` (also
+    the `idle_prompt` Notification, an `auto` PreCompact and a compact SessionStart,
+    no prompt and no Stop), `/context` (the two records Claude writes),
+    `/effort <level>` (the record the real one prints, CC§3, and a status line run with
+    that level, `xhigh` for `auto`; argv and `settings.json` stay as they were), `/resume <id>`, `/exit` (also
     `exit` and `/quit`; in a `-w` worktree with uncommitted files it first asks keep or
     remove, and a typed `2` removes; a removal prints what CC prints, CC§4),
     `/enter-worktree <name>`, `/exit-worktree`, `/bg-work`, `/bg-reported`,
@@ -178,11 +177,11 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     the real one does, and writes `ESC[?2004h` as it starts (CC§12): Enter (`\r`) sends
     the line (a line sent before it binds waits for the bind), Shift+Enter (`\n`) adds a
     new line to it, Backspace and Ctrl+U erase, Ctrl+C empties a line, and Ctrl+C or
-    Ctrl+D pressed twice within 0.8 s on an empty line quits as `/exit` does. Esc and
-    escape sequences (arrows, focus reports, OSC replies) are dropped. A bracketed paste
-    (`ESC[200~` … `ESC[201~`) waits, as in the real input box, until the Enter after
-    it, and is then one prompt together with what was typed after it; fake-codex
-    keeps one in its composer the same way.
+    Ctrl+D pressed twice within 0.8 s on an empty line quits as `/exit` does. Shift+Up
+    and Shift+Down move the level its status line shows (`--effort`, else `xhigh`; CC§3)
+    one step. Esc and other escape sequences (arrows, focus reports, OSC replies) are
+    dropped. A bracketed paste (`ESC[200~` … `ESC[201~`) waits, as in the real box, for the
+    next Enter and is then one prompt with what was typed after it; fake-codex does the same.
   - every launch writes one line to `env.claudeCalls` (argv, cwd, session id,
     injected auth, every account variable as `account`, the terminal width it started at)
     before any delay — except a `-p` Koloft runs itself (the title
