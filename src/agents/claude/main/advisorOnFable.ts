@@ -3,6 +3,10 @@ import { isAUtilTerminalGuard } from '../../../main/utilTerminalGuard'
 export const ADVISOR_SWITCH_ENV = 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL'
 export const KOLOFT_TURNED_THE_ADVISOR_OFF = 'KOLOFT_ADVISOR_OFF'
 
+// CC§3
+const NO_NEW_TURN = '"isMeta":true|"isCompactSummary":true|"type":"tool_result"|"type":"assistant"'
+const SKILL_NAMES_A_MODEL = '"type":"command_permissions".*"model":"'
+
 // CC§29 PLATFORM§3
 export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
   am=""; ar=""; aw=""; resumed=0
@@ -24,10 +28,8 @@ export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
   acfg="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   if [ -z "$am" ] && [ -n "$ar" ]; then
     set -- "$acfg"/projects/*/"$ar".jsonl
-    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } } print defined $named ? $named : $replied' "$@" 2>/dev/null)" || {
-      am="$(grep -h -o '"modelId":"[^"]*"' "$@" 2>/dev/null | tail -n 1)"
-      [ -n "$am" ] || am="$(grep -h -o '"message":{"model":"claude-[^"]*"' "$@" 2>/dev/null | tail -n 1)"
-    }
+    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { if (/"type":"user"/ && !/${NO_NEW_TURN}/) { $skill = 0 } if (/${SKILL_NAMES_A_MODEL}/) { $skill = 1 } next if $skill; while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } } print defined $named ? $named : $replied' "$@" 2>/dev/null)" ||
+      am="$(LC_ALL=C awk '/"type":"user"/ && !/${NO_NEW_TURN}/ { skill = 0 } /${SKILL_NAMES_A_MODEL}/ { skill = 1 } skill { next } match($0, /"modelId":"[^"]*"/) { named = substr($0, RSTART, RLENGTH) } match($0, /"message":[{]"model":"claude-[^"]*"/) { replied = substr($0, RSTART, RLENGTH) } END { print (named != "" ? named : replied) }' "$@" 2>/dev/null)"
   elif [ -z "$am" ] && [ "$resumed" = 0 ]; then
     am="$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$acfg/settings.json" 2>/dev/null | head -n 1)"
   fi

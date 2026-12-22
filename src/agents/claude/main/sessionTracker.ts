@@ -515,9 +515,6 @@ export async function transcriptTurnsInOrder(file: string, n: number): Promise<T
   return (await readBack(file, n))?.inOrder ?? []
 }
 
-export const modelThatAnswered = (line: string): string | undefined =>
-  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
-
 function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
@@ -527,13 +524,47 @@ const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
   !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
 
 // CC§3
-export function lastModelThatAnswered(file: string): Promise<string | undefined> {
-  return readFromTheEnd(file, (lines) => {
+const modelToldToTheAgent = (obj: TranscriptRecord | null): string | undefined =>
+  obj?.attachment?.type === 'model' ? obj.attachment.identity?.modelId : undefined
+
+export function modelNamedIn(line: string): string | undefined {
+  const obj = parseRecord(line)
+  return modelThatWrote(obj) ?? modelToldToTheAgent(obj)
+}
+
+// CC§3
+const MAY_TELL_THE_MODEL = /"type":"(assistant|user|command_permissions|model)"/
+const HOLDS_A_TOOL_RESULT = '"type":"tool_result"'
+
+// CC§3
+const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
+  obj.attachment?.type === 'command_permissions' && !!obj.attachment.model
+
+const opensATurn = (obj: TranscriptRecord): boolean =>
+  obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)
+
+// CC§3
+export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
+  return readFromTheEnd(file, (lines, wholeFile) => {
+    let model: string | undefined
+    let beforeTheSkillInItsTurn = false
     for (let i = lines.length - 1; i >= 0; i--) {
-      const model = modelThatAnswered(lines[i]!)
-      if (model) return model
+      const line = lines[i]!
+      if (!MAY_TELL_THE_MODEL.test(line) || line.includes(HOLDS_A_TOOL_RESULT)) continue
+      const obj = parseRecord(line)
+      if (!obj || obj.isSidechain === true) continue
+      if (aSkillNamesTheModelOfItsTurn(obj)) {
+        model = undefined
+        beforeTheSkillInItsTurn = true
+      } else if (opensATurn(obj)) {
+        if (model) return model
+        beforeTheSkillInItsTurn = false
+      } else {
+        model ??=
+          modelThatWrote(obj) ?? (beforeTheSkillInItsTurn ? modelToldToTheAgent(obj) : undefined)
+      }
     }
-    return undefined
+    return wholeFile ? model : undefined
   })
 }
 
