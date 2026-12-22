@@ -458,7 +458,11 @@ function backendFor(client: Client): RelayBackend {
           params,
           sessionId
         )
-      : send(method, swapIds(params, targetId, frameId) as object, sessionId)
+      : send(
+          method,
+          swapIds(leavesServiceWorkersAlone(method, params), targetId, frameId) as object,
+          sessionId
+        )
     let timer: NodeJS.Timeout | undefined
     try {
       const result = await Promise.race([
@@ -505,6 +509,13 @@ function noteFrameSession(
       if (session === p.sessionId) frameSessions.delete(frame)
   }
   return null
+}
+
+// PLATFORM§16
+function leavesServiceWorkersAlone(method: string, params: unknown): unknown {
+  const p = params as { autoAttach: boolean; filter?: object[] }
+  if (method !== 'Target.setAutoAttach' || !p.autoAttach) return params
+  return { ...p, filter: [{ type: 'service_worker', exclude: true }, ...(p.filter ?? [{}])] }
 }
 
 function publishAttached(client: Client): void {
