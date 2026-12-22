@@ -5788,7 +5788,7 @@ function registerIpc(): void {
     clearQuitFallback()
     approveAndRun(() => app.quit(), sessionsRunOn === true)
   })
-  ipcMain.on(CH.app.openLoginItems, () => void shell.openExternal(LOGIN_ITEMS_PAGE))
+  ipcMain.on(CH.app.openLoginItems, () => void leaveForOS(LOGIN_ITEMS_PAGE, 'url'))
   ipcMain.on(CH.app.quitHeld, () => {
     clearQuitFallback()
     resetQuitGuard()
