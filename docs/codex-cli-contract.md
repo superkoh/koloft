@@ -5046,7 +5046,9 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   - The `item_completed` events of `UserMessage` and `AgentMessage` items carry the same
     `id` as the items of `thread/read` and of the live `item/completed` frames, in the
     order they happened, so they give a question its place among the messages.
-  - Not probed: 0.161.0, and a rollout compressed to `.jsonl.zst` (§15).
+  - Not probed: 0.161.0, and a rollout compressed to `.jsonl.zst` (§15);
+    `local_thread_store_compression` is still `under development false` in `codex features
+    list` on 0.177.3 and 0.179.0.
 
 ## 21. Slash commands typed into the TUI
 
