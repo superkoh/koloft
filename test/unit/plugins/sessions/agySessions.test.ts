@@ -21,6 +21,7 @@ import {
   writeSummaries,
   type StepFixture
 } from '../../helpers/agyStore'
+import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
 
 const overSsh = vi.hoisted(() => ({
@@ -99,6 +100,7 @@ import {
   launch,
   boundTab,
   FLASH_HIGH_AS_AGY_REPORTS_IT,
+  namedWithNoVersion,
   writesBeforeTheResume,
   storedMember,
   server,
@@ -1959,6 +1961,60 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await closed
     await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
     expect(costCalls()).toEqual(['keep', 'drop'])
+  })
+
+  // AGY§8 AGY§21
+  it("a remote tab whose model agy names with no version has, in the tab's cost file there, what the version its calls ran on costs, and no cost once a turn runs on a version with no price", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const tabsThere = path.join(home, '.koloft', 'tabs')
+    fs.mkdirSync(tabsThere, { recursive: true })
+    const { remote } = sessions['deps']
+    const there = remote.machine('devbox')
+    vi.spyOn(remote, 'machine').mockReturnValue({
+      ...there,
+      sh: async (script: string, args: string[], opts?: { input?: Buffer }) => ({
+        code: 0,
+        stdout: Buffer.from(
+          runWithATimeLimit('/bin/sh', ['-c', script, 'sh', ...args], {
+            input: opts?.input?.toString('utf8'),
+            env: { HOME: home, PATH: '/usr/bin:/bin' }
+          })
+        ),
+        stderr: ''
+      })
+    } as unknown as Machine)
+    const costThere = (): string => {
+      const file = path.join(tabsThere, `${id}.agy-cost`)
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    }
+    const turnOn = async (family: string, model: string): Promise<void> => {
+      const before = events('usage').length
+      appendConversation(path.join(home, 'mirror-gemini'), A, [
+        { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+        {
+          type: 'PLANNER_RESPONSE',
+          content: 'Done.',
+          model,
+          input_tokens: 1000,
+          output_tokens: 200
+        }
+      ])
+      mirrored(id, [
+        {
+          conversation_id: A,
+          agent_state: 'working',
+          model: namedWithNoVersion(family, 'low')
+        },
+        { event: 'PreInvocation', input: { conversationId: A } },
+        { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+      ])
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(before + 1))
+    }
+
+    await turnOn('Neon', 'gemini-4-neon-low')
+    await vi.waitFor(() => expect(Number(costThere())).toBeCloseTo((1000 * 3 + 200 * 15) / 1e6, 10))
+    await turnOn('Flash', 'gemini-3.7-flash-low')
+    await vi.waitFor(() => expect(costThere()).toBe(''))
   })
 
   // AGY§12 AGY§22

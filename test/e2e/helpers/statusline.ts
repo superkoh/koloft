@@ -85,6 +85,18 @@ export async function agyStatusLineShowsTheSessionCostOnTheNextTurn(
     .toMatch(A_COST_OF_A_DOLLAR_OR_MORE)
 }
 
+// AGY§21
+export function agyNamesItsModelsWithNoVersion(agyHome: string): void {
+  fs.writeFileSync(path.join(agyHome, 'fake-agy-model-names-without-version'), '')
+}
+
+export async function agyRunsOnNeon(page: Page, tabId: string): Promise<void> {
+  await runIn(page, centerTerm(page), '/model gemini-4-neon-low')
+  await expect
+    .poll(() => terminalText(page, tabId), { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS })
+    .toContain('Model: Gemini 4 Neon (Low)')
+}
+
 export async function agyStatusLineDrawnAgainAfterItsFolderIsRemoved(
   page: Page,
   tabId: string,
