@@ -20,7 +20,7 @@ import {
   type ToHost
 } from './wire'
 
-const A_KOLOFT_PROVES_ITSELF_WITHIN_MS = 5000
+const A_KOLOFT_PROVES_ITSELF_WITHIN_MS = 10_000
 
 function serve(): void {
   process.on('uncaughtException', (error) => console.error(error))

@@ -5372,7 +5372,9 @@ function registerIpc(): void {
   })
   ipcMain.on(
     CH.terminal.kill,
-    (_e, id: string, restarting: unknown) => void killTabPty(id, restarting === true)
+    (_e, id: string, restarting: unknown) => {
+      if (!terminalsRunOn) void killTabPty(id, restarting === true)
+    }
   )
   ipcMain.on(CH.tabs.moved, (_e, oldTabId: unknown, newTabId: unknown) => {
     if (typeof oldTabId !== 'string' || typeof newTabId !== 'string') return

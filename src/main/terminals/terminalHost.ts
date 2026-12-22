@@ -1,13 +1,15 @@
-import { execFileSync, spawn, spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import net from 'net'
 import { constants } from 'os'
 import path from 'path'
+import { setTimeout as sleep } from 'timers/promises'
 import { connect } from 'tls'
 import { EventEmitter } from 'events'
 import type { Duplex } from 'stream'
 import { aboveItsTools } from '../agentLift'
 import { pidAlive } from '../leftovers'
+import { sharedProcessTable } from '../processTable'
 import { inFolder } from './inFolder'
 import {
   BOTH_ENDS_PROVE_THE_KEY,
@@ -163,7 +165,7 @@ const HOST_IS_GONE = '\r\nKoloft’s terminal host stopped, and this terminal en
 const WAIT_UNTIL_THEY_HAVE_ENDED =
   'for p; do while s=$(ps -o stat= -p "$p"); do case $s in Z*) break;; esac; sleep 0.05; done; done'
 
-const AN_ANSWERING_HOST_TAKES_AT_MOST_MS = 3000
+const AN_ANSWERING_HOST_TAKES_AT_MOST_MS = 10_000
 const A_HOSTS_SOCKET = /^(\d+)\.sock$/
 
 class HostLink {
@@ -324,7 +326,7 @@ export class TerminalHost implements Terminals {
       left.map(async (pid) => {
         const met = key && (await this.meet(folder, key, pid, each))
         if (met === 'back' || heldByALiveKoloft(folder, pid)) return
-        endTheHost(folder, pid)
+        await endTheHostAndItsTerminals(folder, pid)
         for (const name of [socketOf, holderFileOf])
           fs.rmSync(path.join(folder, name(pid)), { force: true })
       })
@@ -442,9 +444,17 @@ function heldByALiveKoloft(folder: string, hostPid: number): boolean {
   }
 }
 
-function endTheHost(folder: string, pid: number): void {
-  try {
-    const command = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
-    if (command.includes(folder)) process.kill(pid, 'SIGKILL')
-  } catch {}
+async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<void> {
+  const running = await sharedProcessTable.fresh()
+  if (!running?.byPid.get(pid)?.command.includes(folder)) return
+  const itsGroups = (running.childrenOf.get(pid) ?? []).map((child) => -child)
+  const kill = (pidOrGroup: number): void => {
+    try {
+      process.kill(pidOrGroup, 'SIGKILL')
+    } catch {}
+  }
+  kill(pid)
+  const deadline = Date.now() + HANGUP_GRACE_MS
+  while (itsGroups.some(pidAlive) && Date.now() < deadline) await sleep(50)
+  itsGroups.forEach(kill)
 }

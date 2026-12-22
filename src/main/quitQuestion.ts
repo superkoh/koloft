@@ -48,6 +48,6 @@ export function commandsRunIn(shells: number[]): string[] {
     const first = processes
       .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
       .find((found) => Number(found?.[1]) === shell)
-    return first ? [first[2]] : []
+    return first ? [first[2].replace(/^\((.*)\)$/, '$1')] : []
   })
 }
