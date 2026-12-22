@@ -77,11 +77,21 @@ export function openAndHear(
 
 const WITHOUT_THE_CARRIAGE_RETURNS_MACOS_NOW_AND_THEN_DOUBLES = 'stty -opost'
 
+const numberedLines = (count: number): string =>
+  `perl -CS -Mutf8 -e 'print "$_ 长行 é🙂\\n" for 1..${count}'`
+
 export const saysNumberedLines = (terminals: Terminals, count: number): Heard =>
   openAndHear(terminals, '/bin/sh', [
     '-c',
-    `${WITHOUT_THE_CARRIAGE_RETURNS_MACOS_NOW_AND_THEN_DOUBLES}; exec perl -CS -Mutf8 -e 'print "$_ 长行 é🙂\\n" for 1..${count}'`
+    `${WITHOUT_THE_CARRIAGE_RETURNS_MACOS_NOW_AND_THEN_DOUBLES}; exec ${numberedLines(count)}`
   ])
+
+export const READY = 'ready\n'
+
+export const saysNumberedLinesOnceEnterIsPressed = (count: number, then: string): string[] => [
+  '-c',
+  `${WITHOUT_THE_CARRIAGE_RETURNS_MACOS_NOW_AND_THEN_DOUBLES} -echo; echo ready; read -r enter; ${numberedLines(count)}; ${then}`
+]
 
 export const linesIn = (text: string): number => text.split('\n').length - 1
 

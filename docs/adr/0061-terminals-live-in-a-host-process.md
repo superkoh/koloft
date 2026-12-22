@@ -11,7 +11,12 @@ text means stays in Koloft. Today the host still ends with Koloft: when the sock
 closes, for a quit or a crash, it hangs up every terminal, kills what ignores that after
 the grace, and exits; at a quit Koloft waits for it, since a session reopened while its
 old agent still lives is refused. The host sits at Koloft's own priority (ADR-0042):
-every key and every line of output goes through it. It is one file built on its own,
+every key and every line of output goes through it. When
+Koloft is too busy to read, the host keeps each terminal's output in a line of its own
+and sends from them in turns: one line for all would make a key typed in one tab wait for
+another tab's flood, and pausing the terminal instead loses the last words of a program
+that exits while paused (PLATFORM§29). A line is still paused at 1 MB, to bound memory, so
+a program that exits right there while Koloft is stuck can lose about its last 1 KB. It is one file built on its own,
 because the shipped Node cannot read inside `app.asar`, and it stays out of
 `app.asar.unpacked`: node-pty turns the first `app.asar` in its own path into
 `app.asar.unpacked`, so from there it looks for `spawn-helper` in a folder that is not

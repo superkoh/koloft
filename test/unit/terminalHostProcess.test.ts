@@ -9,18 +9,25 @@ import { processAlive } from '../e2e/helpers/processAlive'
 import {
   linesIn,
   openAndHear,
+  READY,
   saysNumberedLines,
+  saysNumberedLinesOnceEnterIsPressed,
   whereNumberedLinesGoWrong,
   whileNobodyCatchesErrors
 } from './helpers/realTerminals'
 
 const REPO = path.resolve(__dirname, '..', '..')
 const MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT = 600_000
+const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 15_000
+const LINES_OF_A_FEW_HUNDRED_KB = 20_000
 const KOLOFT_IS_BUSY_FOR_MS = 1500
 const CLEANS_UP_AFTER_A_HANG_UP_FOR_S = 0.7
 const HUNG_UP_AT_ONCE_MS = 3000
 const GRACE_AND_A_MARGIN_MS = 15_000
 const SIGHUP = 1
+
+const eventually = <T>(read: () => T, { timeout = A_CROWDED_MAC_GETS_THERE_WITHIN_MS } = {}) =>
+  expect.poll(read, { timeout })
 
 let dir: string
 let hostProgram: string
@@ -72,12 +79,34 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     const terminals = aHostOfItsOwn()
     try {
       const heard = saysNumberedLines(terminals, MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT)
-      await expect.poll(() => heard.text).not.toBe('')
+      await eventually(() => heard.text).not.toBe('')
       koloftIsTooBusyToReadFor(KOLOFT_IS_BUSY_FOR_MS)
       expect(linesIn(heard.text)).toBeLessThan(MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT)
-      await expect.poll(() => heard.end, { timeout: 15_000 }).toMatchObject({ exitCode: 0 })
+      await eventually(() => heard.end).toMatchObject({ exitCode: 0 })
       expect(whereNumberedLinesGoWrong(heard.text)).toBeUndefined()
       expect(linesIn(heard.text)).toBe(MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT)
+    } finally {
+      terminals.endAllAndWait()
+    }
+  })
+
+  it('gives Koloft every word of a program that said a few hundred KB and exited while Koloft was too busy to read, and only then says it ended', async () => {
+    const terminals = aHostOfItsOwn()
+    try {
+      const heard = openAndHear(
+        terminals,
+        '/bin/sh',
+        saysNumberedLinesOnceEnterIsPressed(LINES_OF_A_FEW_HUNDRED_KB, 'exit 7')
+      )
+      let linesHeardWhenItEnded: number | undefined
+      heard.terminal.onExit(() => (linesHeardWhenItEnded = linesIn(heard.text) - linesIn(READY)))
+      await eventually(() => heard.text).toBe(READY)
+      heard.terminal.write('\r')
+      koloftIsTooBusyToReadFor(KOLOFT_IS_BUSY_FOR_MS)
+      expect(heard.text).toBe(READY)
+      await eventually(() => heard.end).toMatchObject({ exitCode: 7 })
+      expect(whereNumberedLinesGoWrong(heard.text.slice(READY.length))).toBeUndefined()
+      expect(linesHeardWhenItEnded).toBe(LINES_OF_A_FEW_HUNDRED_KB)
     } finally {
       terminals.endAllAndWait()
     }
@@ -98,21 +127,21 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
         failing.terminal[listen](() => {
           throw new Error(`the tab failed in ${listen}`)
         })
-      await expect.poll(() => open.every(({ terminal }) => terminal.pid)).toBe(true)
+      await eventually(() => open.every(({ terminal }) => terminal.pid)).toBe(true)
       const died = terminals.pid!
       const uncaught = await whileNobodyCatchesErrors(async () => {
         process.kill(died, 'SIGKILL')
-        await expect
-          .poll(() => open.map(({ end }) => end))
-          .toEqual(open.map(() => ({ exitCode: 0, signal: SIGHUP })))
-        await expect.poll(() => wentWrong).toEqual(['was killed by SIGKILL'])
+        await eventually(() => open.map(({ end }) => end)).toEqual(
+          open.map(() => ({ exitCode: 0, signal: SIGHUP }))
+        )
+        await eventually(() => wentWrong).toEqual(['was killed by SIGKILL'])
       })
       for (const { saidBefore } of open) expect(saidBefore).toContain('terminal host stopped')
       expect(uncaught).toEqual(['the tab failed in onData', 'the tab failed in onExit'])
-      await expect.poll(() => open.some(({ terminal }) => processAlive(terminal.pid!))).toBe(false)
+      await eventually(() => open.some(({ terminal }) => processAlive(terminal.pid!))).toBe(false)
 
       const next = openAndHear(terminals, '/bin/echo', ['in a new host'])
-      await expect.poll(() => next.text).toContain('in a new host')
+      await eventually(() => next.text).toContain('in a new host')
       expect(terminals.pid).not.toBe(died)
     } finally {
       terminals.endAllAndWait()
@@ -129,17 +158,17 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     ] as const) {
       const wentWrong: string[] = []
       const waited = openAndHear(aHostOfItsOwn(wentWrong, node, program), '/bin/cat', [])
-      await expect.poll(() => wentWrong).toEqual([expect.stringMatching(told)])
-      await expect.poll(() => waited.end).toEqual({ exitCode: 0, signal: SIGHUP })
+      await eventually(() => wentWrong).toEqual([expect.stringMatching(told)])
+      await eventually(() => waited.end).toEqual({ exitCode: 0, signal: SIGHUP })
     }
 
     const wentWrong: string[] = []
     const terminals = aHostOfItsOwn(wentWrong)
     const heard = openAndHear(terminals, '/bin/cat', [])
-    await expect.poll(() => heard.terminal.pid).toBeDefined()
+    await eventually(() => heard.terminal.pid).toBeDefined()
     const { pid } = terminals
     terminals.endAllAndWait()
-    await expect.poll(() => nodeHasSeenItEnd(pid!)).toBe(true)
+    await eventually(() => nodeHasSeenItEnd(pid!)).toBe(true)
     expect(wentWrong).toEqual([])
   })
 
@@ -150,8 +179,8 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       `trap 'sleep ${CLEANS_UP_AFTER_A_HANG_UP_FOR_S}; exit 0' HUP; echo ready; while :; do sleep 0.05; done`
     ])
     const ordinary = openAndHear(terminals, '/bin/cat', [])
-    await expect.poll(() => cleansUp.text).toContain('ready')
-    await expect.poll(() => ordinary.terminal.pid).toBeDefined()
+    await eventually(() => cleansUp.text).toContain('ready')
+    await eventually(() => ordinary.terminal.pid).toBeDefined()
     const pids = [terminals.pid!, cleansUp.terminal.pid!, ordinary.terminal.pid!]
     expect(pids.every(processAlive)).toBe(true)
     try {
@@ -168,22 +197,20 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     })
     let said = ''
     koloft.stdout.on('data', (chunk: Buffer) => (said += chunk.toString()))
-    await expect.poll(() => said, { timeout: 10_000 }).toContain('\n')
+    await eventually(() => said).toContain('\n')
     const { host, ordinary, ignoresTheHangUp, heldBackMidOutput } = JSON.parse(said) as Record<
       string,
       number
     >
     try {
       koloft.kill('SIGKILL')
-      await expect
-        .poll(() => [ordinary, heldBackMidOutput].some(processAlive), {
-          timeout: HUNG_UP_AT_ONCE_MS
-        })
-        .toBe(false)
+      await eventually(() => [ordinary, heldBackMidOutput].some(processAlive), {
+        timeout: HUNG_UP_AT_ONCE_MS
+      }).toBe(false)
       expect([ignoresTheHangUp, host].map(processAlive)).toEqual([true, true])
-      await expect
-        .poll(() => [ignoresTheHangUp, host].some(processAlive), { timeout: GRACE_AND_A_MARGIN_MS })
-        .toBe(false)
+      await eventually(() => [ignoresTheHangUp, host].some(processAlive), {
+        timeout: GRACE_AND_A_MARGIN_MS
+      }).toBe(false)
     } finally {
       killWhatIsLeftOf([host, ordinary, ignoresTheHangUp, heldBackMidOutput])
     }

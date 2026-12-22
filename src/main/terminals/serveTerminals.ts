@@ -7,11 +7,15 @@ import {
   SAID,
   said,
   told,
+  type TerminalEnd,
   type TerminalToOpen,
   type ToHost
 } from './wire'
 
 const PROGRAM_NAME_POLL_MS = 1500
+// PLATFORM§29
+const KEPT_FOR_A_BUSY_KOLOFT_UNITS = 1024 * 1024
+const ONE_TURN_UNITS = 16 * 1024
 
 interface NodePtysOwnWriteQueue {
   _writeStream?: { _writeQueue: unknown[] }
@@ -24,20 +28,19 @@ function forgetWhatIsStillToBeWritten(proc: pty.IPty): void {
 }
 
 interface Served {
+  id: number
   proc: pty.IPty
   koloftTakesMore: boolean
-  roomToSend: boolean
+  unsent: string[]
+  unsentUnits: number
+  ended?: TerminalEnd
 }
 
 // ADR-0061
 export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
   const served = new Map<number, Served>()
+  const waitingForATurn = new Set<Served>()
   let sendingTogether = false
-
-  const flow = (t: Served): void => {
-    if (t.koloftTakesMore && t.roomToSend) t.proc.resume()
-    else t.proc.pause()
-  }
 
   const send = (bytes: Buffer): void => {
     if (koloft.destroyed) return
@@ -52,13 +55,51 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
     koloft.write(bytes)
   }
 
-  const hangUp = (id: number, { proc }: Served): void => {
+  const endOnceNothingIsLeft = (): void => {
+    if (koloft.destroyed && !served.size) allEnded()
+  }
+
+  const sendInTurns = (): void => {
+    for (const t of waitingForATurn) {
+      if (koloft.writableNeedDrain) return
+      waitingForATurn.delete(t)
+      if (!t.koloftTakesMore) continue
+      const text = t.unsent.shift()
+      if (text !== undefined) {
+        send(said(t.id, text))
+        t.unsentUnits -= text.length
+        if (t.unsentUnits <= KEPT_FOR_A_BUSY_KOLOFT_UNITS) t.proc.resume()
+      }
+      if (t.unsent.length) waitingForATurn.add(t)
+      else if (t.ended) {
+        served.delete(t.id)
+        send(told(t.id, { ended: t.ended }))
+        endOnceNothingIsLeft()
+      }
+    }
+  }
+
+  const takeTurns = (t: Served): void => {
+    waitingForATurn.add(t)
+    sendInTurns()
+  }
+
+  const keep = (t: Served, text: string): void => {
+    const last = t.unsent.length - 1
+    if (last >= 0 && t.unsent[last].length < ONE_TURN_UNITS) t.unsent[last] += text
+    else t.unsent.push(text)
+    t.unsentUnits += text.length
+    if (t.unsentUnits > KEPT_FOR_A_BUSY_KOLOFT_UNITS) t.proc.pause()
+  }
+
+  const hangUp = (t: Served): void => {
+    const { proc } = t
     forgetWhatIsStillToBeWritten(proc)
     try {
       proc.kill()
     } catch {}
     setTimeout(() => {
-      if (!served.has(id)) return
+      if (t.ended) return
       try {
         process.kill(-proc.pid, 'SIGKILL')
       } catch {}
@@ -73,15 +114,12 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
       cwd: o.cwd,
       env: o.env
     })
-    const t: Served = { proc, koloftTakesMore: true, roomToSend: true }
+    const t: Served = { id, proc, koloftTakesMore: true, unsent: [], unsentUnits: 0 }
     served.set(id, t)
     send(told(id, { opened: { pid: proc.pid } }))
     proc.onData((text) => {
-      send(said(id, text))
-      if (t.roomToSend && koloft.writableNeedDrain) {
-        t.roomToSend = false
-        flow(t)
-      }
+      keep(t, text)
+      takeTurns(t)
     })
     let program: string | undefined
     const naming = o.namesItsProgram
@@ -95,9 +133,9 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
       : undefined
     proc.onExit((ended) => {
       clearInterval(naming)
-      served.delete(id)
-      send(told(id, { ended }))
-      if (koloft.destroyed && !served.size) allEnded()
+      t.ended = ended
+      t.koloftTakesMore = true
+      takeTurns(t)
     })
   }
 
@@ -112,36 +150,32 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
       return
     }
     const t = served.get(id)
-    if (!t) return
-    if ('hangUp' in message) return hangUp(id, t)
+    if (!t || t.ended) return
+    if ('hangUp' in message) return hangUp(t)
     try {
       if ('size' in message) t.proc.resize(message.size.cols, message.size.rows)
       else {
         t.koloftTakesMore = message.flows
-        flow(t)
+        takeTurns(t)
       }
     } catch {}
   }
 
   const read = readFrames((kind, id, body) => {
-    if (kind === SAID) served.get(id)?.proc.write(body)
-    else obey(id, JSON.parse(body) as ToHost)
+    if (kind !== SAID) return obey(id, JSON.parse(body) as ToHost)
+    const t = served.get(id)
+    if (t && !t.ended) t.proc.write(body)
   })
 
   koloft.on('data', read)
-  koloft.on('drain', () => {
-    for (const t of served.values()) {
-      if (t.roomToSend) continue
-      t.roomToSend = true
-      flow(t)
-    }
-  })
+  koloft.on('drain', sendInTurns)
   koloft.on('error', () => {})
   koloft.on('close', () => {
-    if (!served.size) return allEnded()
-    for (const [id, t] of served) {
-      t.proc.resume()
-      hangUp(id, t)
+    for (const t of served.values()) {
+      t.koloftTakesMore = true
+      if (!t.ended) hangUp(t)
+      takeTurns(t)
     }
+    endOnceNothingIsLeft()
   })
 }
