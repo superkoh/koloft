@@ -91,6 +91,12 @@ const persistTurn = (thread, text) => {
   )
   save(thread)
 }
+// CODEX§20
+const toRollout = (thread, type, payload) =>
+  fs.appendFileSync(
+    thread.path,
+    JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + '\n'
+  )
 const newThread = (cwd, predecessor) => {
   const now = Math.floor(Date.now() / 1000)
   const id = crypto.randomUUID()
@@ -299,6 +305,36 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       save(thread)
       event('thread/status/changed', { threadId: thread.id, status: value })
     }
+    // CODEX§20
+    const messageDone = (thread, turn, item) => {
+      turn.items.push(item)
+      const type = { userMessage: 'UserMessage', agentMessage: 'AgentMessage' }[item.type]
+      toRollout(thread, 'event_msg', { type: 'item_completed', item: { type, id: item.id } })
+      event('item/completed', { threadId: thread.id, turnId: turn.id, item })
+    }
+    // CODEX§20
+    const questionAnswered = (thread, { callId, questions }, answers) => {
+      const given = ({ id }) => answers[id]?.answers
+      const pickedLine = ({ options }, [label]) => {
+        const option = options.find((o) => o.label === label)
+        return option ? `\n${label}: ${option.description}` : ''
+      }
+      const answered = questions.filter(given)
+      if (answered.length)
+        toRollout(thread, 'retained_context', {
+          type: 'verified_answer',
+          call_id: callId,
+          questions: answered.map((q) => ({
+            question: q.question + pickedLine(q, given(q)),
+            answer: given(q).join('\n')
+          }))
+        })
+      toRollout(thread, 'response_item', {
+        type: 'function_call_output',
+        call_id: callId,
+        output: JSON.stringify({ answers })
+      })
+    }
     // CODEX§27
     const keepGoingIfStopped = (thread, turn) => {
       const stop = (active) =>
@@ -318,10 +354,9 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       if (typeof reason !== 'string') return
       const prompt = { type: 'hookPrompt', id: crypto.randomUUID(), text: reason }
       const answer = { type: 'agentMessage', id: crypto.randomUUID(), text: `Stop said: ${reason}` }
-      for (const item of [prompt, answer]) {
-        turn.items.push(item)
-        event('item/completed', { threadId: thread.id, turnId: turn.id, item })
-      }
+      turn.items.push(prompt)
+      event('item/completed', { threadId: thread.id, turnId: turn.id, item: prompt })
+      messageDone(thread, turn, answer)
       stop(true)
     }
     const interrupt = (thread, turn) => {
@@ -348,8 +383,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         text: `Codex fixture answered: ${asked}`,
         phase: 'final_answer'
       }
-      turn.items.push(reply)
-      event('item/completed', { threadId: thread.id, turnId: turn.id, item: reply })
+      messageDone(thread, turn, reply)
       thread.turns.push(turn)
       status(thread, { type: 'idle' })
       event('thread/name/updated', { threadId: thread.id, threadName: thread.name })
@@ -420,8 +454,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         clientId,
         content: [{ type: 'text', text, text_elements: [] }]
       }
-      turn.items.push(asked)
-      event('item/completed', { threadId: thread.id, turnId: turn.id, item: asked })
+      messageDone(thread, turn, asked)
       // CODEX§34
       const diesOn = read('fake-codex-server-dies-on')
       if (diesOn && text.includes(diesOn)) {
@@ -638,9 +671,27 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         })
       } else if (text.includes('ask me')) {
         const askNow = () => {
-          pendingApproval = { id: 'question-' + turn.id, thread, turn }
+          const questions = [
+            {
+              id: 'colour',
+              header: 'Colour',
+              question: 'Which colour do you prefer?',
+              options: [
+                { label: 'Red', description: 'Choose red.' },
+                { label: 'Green', description: 'Choose green.' }
+              ]
+            }
+          ]
+          const asked = { callId: 'call-' + turn.id, questions }
+          pendingApproval = { id: 'question-' + turn.id, thread, turn, asked }
           status(thread, { type: 'active', activeFlags: ['waitingOnUserInput'] })
           // CODEX§20
+          toRollout(thread, 'response_item', {
+            type: 'function_call',
+            name: 'request_user_input',
+            arguments: JSON.stringify({ questions }),
+            call_id: asked.callId
+          })
           emit({
             id: pendingApproval.id,
             method: 'item/tool/requestUserInput',
@@ -648,19 +699,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
               threadId: thread.id,
               turnId: turn.id,
               itemId: 'call-1',
-              questions: [
-                {
-                  id: 'colour',
-                  header: 'Colour',
-                  question: 'Which colour do you prefer?',
-                  isOther: true,
-                  isSecret: false,
-                  options: [
-                    { label: 'Red', description: 'Choose red.' },
-                    { label: 'Green', description: 'Choose green.' }
-                  ]
-                }
-              ],
+              questions: questions.map((q) => ({ ...q, isOther: true, isSecret: false })),
               isBlocking: false,
               autoResolutionMs: null
             }
@@ -786,8 +825,9 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         pendingApproval &&
         (id === pendingApproval.id || pendingApproval.ids?.includes(id))
       ) {
-        const { thread, turn } = pendingApproval
+        const { thread, turn, asked } = pendingApproval
         pendingApproval = undefined
+        if (asked) questionAnswered(thread, asked, frame.result?.answers ?? {})
         status(thread, { type: 'active', activeFlags: [] })
         // CODEX§3
         if (frame.result?.decision === 'cancel') interrupt(thread, turn)

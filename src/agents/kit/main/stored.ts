@@ -36,6 +36,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     availability: () => sessions.availability(),
     forgetAvailability: () => sessions.forgetAvailability(),
     list: () => sessions.list(),
+    turnsInOrder: (key, n) => sessions.readTurnsInOrder(key, n),
     historyRows: async (workspacePath) =>
       !(await sessions.availability()).available &&
       runsItsProgramOnThisMac(sessions.id, hostOf(workspacePath))

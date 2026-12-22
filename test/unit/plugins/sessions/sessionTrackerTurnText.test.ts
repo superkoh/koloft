@@ -4,7 +4,7 @@ import path from 'path'
 import type { ClaudeSessionInfo as SessionInfo } from '../../../../src/agents/claude/main/claudeSessionInfo'
 import type { ClaudeBackend, ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { encodeCwd } from '@shared/cwdKey'
-import { MAX_READ_TURNS } from '@shared/turns'
+import { MAX_READ_TURNS, type TurnInOrder } from '@shared/turns'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { markAttached } from '../../../../src/main/tabIds'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
@@ -20,6 +20,7 @@ vi.mock('electron', async () => {
 import {
   type SessionTracker,
   transcriptTurns,
+  transcriptTurnsInOrder,
   lastTurnsOfLines,
   TRANSCRIPT_TAIL_FIRST_READ_BYTES,
   home,
@@ -125,6 +126,253 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     ])
     expect((await transcriptTurns(file, 1)).map((t) => t.said[0].text)).toEqual([
       'Run exactly this bash command: sleep 15; echo DONE2'
+    ])
+  })
+
+  const COLOUR = 'Which colour?'
+  const SIZE = 'Which size?'
+  const asks = (id: string, questions: object[], s: number): unknown =>
+    said({ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }, s)
+  const colour = {
+    question: COLOUR,
+    header: 'Colour',
+    options: [{ label: 'Red', description: 'Like a rose' }, { label: 'Green' }],
+    multiSelect: false
+  }
+  const size = { question: SIZE, header: 'Size', options: [{ label: 'S' }], multiSelect: false }
+  const asksWhichColour = (id: string, s: number): unknown => asks(id, [colour], s)
+  const answeredWith = (answers: Record<string, string>): object => ({
+    toolUseResult: { questions: [], answers, annotations: {} }
+  })
+  const resultOf = (id: string, over: object, s: number, block: object = {}): unknown => ({
+    type: 'user',
+    isSidechain: false,
+    timestamp: at(s),
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...block }] },
+    ...over
+  })
+  const DECLINED = "The user doesn't want to proceed with this tool use."
+  const deniedByAHook = (id: string, event: string, content: string, s: number): unknown =>
+    resultOf(
+      id,
+      {
+        toolUseResult: `Error: ${content}`,
+        permissionDecision: { decision: 'reject', source: 'hook', reasonCode: `hook:${event}` }
+      },
+      s,
+      { is_error: true, content }
+    )
+  const linesOf = (turns: TurnInOrder[]): unknown[] =>
+    turns.map((t) =>
+      t.lines.map((l) =>
+        l.who === 'question'
+          ? l.questions.map((q) => [q.question, q.options.map((o) => o.label), q.answer])
+          : [l.who, l.text]
+      )
+    )
+
+  // CC§14
+  it('each question Claude asked in its dialog stands where it was asked, with its options and what the owner picked or typed: not answered yet while it waits, never answered once declined, and the words given in place of a pick as the answer; a message typed while busy stands after the reply before it; live and read back from disk alike', async () => {
+    const askedAndOpen = (...answers: (string | undefined)[]): unknown => [
+      [COLOUR, ['Red', 'Green'], answers[0]],
+      [SIZE, ['S'], answers[1]]
+    ]
+    const cwd = makeWorkspace({})
+    const sid = '37373737-3737-4373-8373-373737373737'
+    const file = writeJsonl(cwd, sid, [human('hello', 0), said(text('Hi.'), 0)])
+    const tracker = newTracker()
+    tracker.track('tab-asks', cwd)
+    tracker.bindSession('tab-asks', file, sid, cwd)
+    const live = (): unknown[] => linesOf(tracker.turnsInOrderOf(sid, 20) ?? [])
+    const liveIs = (turns: unknown[]): Promise<void> =>
+      expect.poll(live, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS }).toEqual(turns)
+    const atTheBind = [
+      ['owner', 'hello'],
+      ['assistant', 'Hi.']
+    ]
+    await liveIs([atTheBind])
+
+    appendLive(
+      file,
+      human('paint the door', 1),
+      said(text('Two things first.'), 2),
+      asks('toolu_a', [colour, size], 3)
+    )
+    const beforeTheAnswer = [
+      ['owner', 'paint the door'],
+      ['assistant', 'Two things first.']
+    ]
+    await liveIs([atTheBind, [...beforeTheAnswer, askedAndOpen()]])
+
+    appendLive(
+      file,
+      resultOf('toolu_a', answeredWith({ [COLOUR]: 'Green', [SIZE]: 'as big as the wall' }), 4),
+      said(text('Painting.'), 5),
+      said(bash, 6),
+      queued('the window too', 'human', 7),
+      toolResult(8),
+      said(text('Both done.'), 9),
+      human('and the roof?', 10),
+      said(text('One thing first.'), 11),
+      asksWhichColour('toolu_b', 12),
+      resultOf('toolu_b', { toolUseResult: 'User rejected tool use' }, 13, {
+        is_error: true,
+        content: DECLINED
+      }),
+      human('[Request interrupted by user for tool use]', 14),
+      human('ask me again', 15),
+      said(text('Sure.'), 16),
+      asksWhichColour('toolu_c', 17),
+      deniedByAHook('toolu_c', 'PermissionRequest', 'leave the roof as it is', 18),
+      said(text('Left it.'), 19)
+    )
+    const all = [
+      atTheBind,
+      [
+        ...beforeTheAnswer,
+        askedAndOpen('Green', 'as big as the wall'),
+        ['assistant', 'Painting.'],
+        ['owner', 'the window too'],
+        ['assistant', 'Both done.']
+      ],
+      [
+        ['owner', 'and the roof?'],
+        ['assistant', 'One thing first.'],
+        [[COLOUR, ['Red', 'Green'], undefined]]
+      ],
+      [
+        ['owner', 'ask me again'],
+        ['assistant', 'Sure.'],
+        [[COLOUR, ['Red', 'Green'], 'leave the roof as it is']],
+        ['assistant', 'Left it.']
+      ]
+    ]
+    await liveIs(all)
+    expect(linesOf(await transcriptTurnsInOrder(file, 20))).toEqual(all)
+  })
+
+  // CC§14
+  it('the words of a PreToolUse hook that refused the question are not the owner’s answer', async () => {
+    const refusal = 'PreToolUse:AskUserQuestion hook error: no questions tonight'
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '39393939-3939-4393-8393-393939393939', [
+      human('paint the door', 1),
+      asksWhichColour('toolu_a', 2),
+      deniedByAHook('toolu_a', 'PreToolUse', refusal, 3),
+      said(text('Left it.'), 4)
+    ])
+    expect(linesOf(await transcriptTurnsInOrder(file, 1))).toEqual([
+      [
+        ['owner', 'paint the door'],
+        [[COLOUR, ['Red', 'Green'], undefined]],
+        ['assistant', 'Left it.']
+      ]
+    ])
+  })
+
+  const A_BUILT_IN_COMMAND = human(
+    '<command-name>/init</command-name>\n<command-message>init</command-message>\n<command-args></command-args>',
+    0
+  )
+  const askedAndPicked = [[COLOUR, ['Red', 'Green'], 'Red']]
+  const asksAndIsAnswered = [
+    asksWhichColour('toolu_a', 1),
+    resultOf('toolu_a', answeredWith({ [COLOUR]: 'Red' }), 2)
+  ]
+  const boundTo = (cwd: string, sid: string, file: string): SessionTracker => {
+    const tracker = newTracker()
+    tracker.track('tab-first', cwd)
+    tracker.bindSession('tab-first', file, sid, cwd)
+    return tracker
+  }
+  const itsTurnsBecome = (tracker: SessionTracker, sid: string, turns: unknown[]): Promise<void> =>
+    expect
+      .poll(() => linesOf(tracker.turnsInOrderOf(sid, 20) ?? []), {
+        timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS
+      })
+      .toEqual(turns)
+
+  // CC§14
+  it.each([
+    ['a task notification', '3a3a3a3a-3a3a-43a3-83a3-3a3a3a3a3a3a', A_TASK_NOTIFICATION],
+    ['a slash command', '3b3b3b3b-3b3b-43b3-83b3-3b3b3b3b3b3b', A_BUILT_IN_COMMAND]
+  ])(
+    'a question asked before any words of a turn %s opened stands with the reply after it, not with the turn before: heard live, read back from disk, and caught up on by a tab bound later',
+    async (_what, sid, opener) => {
+      const cwd = makeWorkspace({})
+      const file = writeJsonl(cwd, sid, [human('hello', 0), said(text('Hi.'), 0)])
+      const tracker = boundTo(cwd, sid, file)
+      const hello = [
+        ['owner', 'hello'],
+        ['assistant', 'Hi.']
+      ]
+      await itsTurnsBecome(tracker, sid, [hello])
+      const ended = turnsEnded(tracker)
+
+      tracker.receive('tab-first', { type: 'prompt' })
+      appendLive(file, human('paint the door', 1), said(text('Painted.'), 2))
+      tracker.receive('tab-first', { type: 'stop' })
+      await expect
+        .poll(() => ended.length, { timeout: HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS })
+        .toBe(1)
+      tracker.receive('tab-first', { type: 'prompt' })
+      appendLive(
+        file,
+        { type: 'system', subtype: 'turn_duration', isSidechain: false },
+        opener,
+        ...asksAndIsAnswered,
+        said(text('Red it is.'), 3)
+      )
+
+      const all = [
+        hello,
+        [
+          ['owner', 'paint the door'],
+          ['assistant', 'Painted.']
+        ],
+        [askedAndPicked, ['assistant', 'Red it is.']]
+      ]
+      await itsTurnsBecome(tracker, sid, all)
+      expect(linesOf(await transcriptTurnsInOrder(file, 20))).toEqual(all)
+      expect(linesOf(await transcriptTurnsInOrder(file, 1))).toEqual(all.slice(-1))
+      await itsTurnsBecome(boundTo(cwd, sid, file), sid, all)
+    }
+  )
+
+  // CC§14
+  it('a question that is the first thing in a transcript is there before anything else is said, read from disk and in a bound tab', async () => {
+    const cwd = makeWorkspace({})
+    const sid = '3c3c3c3c-3c3c-43c3-83c3-3c3c3c3c3c3c'
+    const file = writeJsonl(cwd, sid, [A_BUILT_IN_COMMAND, ...asksAndIsAnswered])
+    expect(linesOf(await transcriptTurnsInOrder(file, 1))).toEqual([[askedAndPicked]])
+    await itsTurnsBecome(boundTo(cwd, sid, file), sid, [[askedAndPicked]])
+  })
+
+  // CC§14
+  it('a question Claude asked without a word, in a turn a finished background task opened, is still there with its answer while it is the last thing said and after the owner’s next turn', async () => {
+    const cwd = makeWorkspace({})
+    const file = writeJsonl(cwd, '38383838-3838-4383-8383-383838383838', [
+      human('build it in the background', 1),
+      said(text('Building.'), 2),
+      { type: 'system', subtype: 'turn_duration', isSidechain: false, timestamp: at(3) },
+      {
+        type: 'user',
+        origin: { kind: 'task-notification' },
+        timestamp: at(4),
+        message: { role: 'user', content: '<task-notification><status>completed</status>' }
+      },
+      asksWhichColour('toolu_a', 5),
+      resultOf('toolu_a', answeredWith({ [COLOUR]: 'Red' }), 6)
+    ])
+    const asked = [[COLOUR, ['Red', 'Green'], 'Red']]
+    expect(linesOf(await transcriptTurnsInOrder(file, 1))).toEqual([[asked]])
+    appendLive(file, human('thanks', 7), said(text('Welcome.'), 8))
+    expect(linesOf(await transcriptTurnsInOrder(file, 20)).flat()).toEqual([
+      ['owner', 'build it in the background'],
+      ['assistant', 'Building.'],
+      asked,
+      ['owner', 'thanks'],
+      ['assistant', 'Welcome.']
     ])
   })
 
@@ -408,6 +656,8 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         const bytes = last ? TRANSCRIPT_TAIL_FIRST_READ_BYTES * 2 : 7000 + turn * 1300
         lines.push(said({ ...bash, input: { command: pad(bytes) } }, ++s))
         lines.push(toolResult(++s))
+        lines.push(asksWhichColour(`toolu_${turn}_${step}`, ++s))
+        lines.push(resultOf(`toolu_${turn}_${step}`, answeredWith({ [COLOUR]: 'Green' }), ++s))
         if (step === 1) lines.push(queued(`while busy ${turn}`, turn % 2 ? 'peer' : 'human', ++s))
         lines.push(said(text(`step ${step} of ${turn} ${pad(50)}`), ++s))
       }
@@ -416,8 +666,11 @@ describe('SessionTracker — what each turn said: the owner, another session, an
     const file = writeJsonl(cwd, '55555555-5555-4555-8555-555555555555', lines)
     expect(fs.statSync(file).size).toBeGreaterThan(TRANSCRIPT_TAIL_FIRST_READ_BYTES * 16)
     const whole = fs.readFileSync(file, 'utf8').split('\n')
-    for (let n = 1; n <= 20; n++)
-      expect(await transcriptTurns(file, n)).toEqual(lastTurnsOfLines(whole, n).turns)
+    for (let n = 1; n <= 20; n++) {
+      const { turns, inOrder } = lastTurnsOfLines(whole, n)
+      expect(await transcriptTurns(file, n)).toEqual(turns)
+      expect(await transcriptTurnsInOrder(file, n)).toEqual(inOrder)
+    }
   })
 
   it('a peer message wrapped in the cross-session envelope reads as its plain body, whether it arrived idle or busy', async () => {
@@ -1287,6 +1540,29 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         { said: ['fix it'], reply: 'Looking.\n\nFixed.' }
       ])
       expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
+    })
+
+    // CC§14
+    it('a question asked at once by a turn a slash command opened stands in one turn with its answer and the reply, not in the turn before, which ended on a tool call and is still waiting for its last words, even when the owner answers after that wait is over', async () => {
+      const sid = '3e3e3e3e-3e3e-43e3-83e3-3e3e3e3e3e3e'
+      const tracker = await remoteTurnTab(sid)
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('check the build', 0), said(bash, 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+
+      const [asksIt, isAnswered] = asksAndIsAnswered
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_BUILT_IN_COMMAND, asksIt)
+      await new Promise((r) => setTimeout(r, LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+      append(isAnswered, said(text('Red it is.'), 0))
+
+      await expect
+        .poll(() => linesOf(tracker.turnsInOrderOf(sid, 1) ?? []), {
+          timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4
+        })
+        .toEqual([[askedAndPicked, ['assistant', 'Red it is.']]])
     })
 
     const A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 3

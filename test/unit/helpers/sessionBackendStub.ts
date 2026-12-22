@@ -49,6 +49,7 @@ export function stubBackend(
     accountUsable: () => true,
     trustsFolder: () => true,
     turns: async () => [],
+    turnsInOrder: async () => [],
     transcriptPlaces: () => undefined,
     permissionClass: () => 'prompting' as const,
     ownerWordsItQuotes: () => null,

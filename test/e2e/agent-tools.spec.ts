@@ -38,6 +38,7 @@ import {
 import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
 import { switchPlugin } from './helpers/extensions'
 import { WORKBENCH } from './helpers/workbench'
+import { aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered } from './helpers/remoteTab'
 import { guestByUrl, guestContents, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
 import {
@@ -537,6 +538,25 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await quitAndClose(app)
     }
   })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft session read of a ${backend} session, run from a Claude session beside it, prints the question the owner answered in its tab where it was asked: its words, its options, then what the owner picked`, async ({
+      env
+    }) => {
+      test.setTimeout(180_000)
+      installAgent(env, backend)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startAgentTab(page, env, backend)
+        const tab = (await wsRows(page, 'ws-a').getAttribute('data-tab-id'))!
+        await aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(page, 'ws-a', tab, backend)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   test('with Codex switched off in Settings ▸ Sessions, koloft session new --backend codex and a new Codex tab both start nothing and say Codex is turned off', async ({
     env

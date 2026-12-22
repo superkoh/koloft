@@ -1548,6 +1548,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
       its last `ask_question` result either is `ERROR` with `"user cancelled
       ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
       both local and remote Antigravity tabs stop nudging until the owner speaks again.
+- **In the transcript a question's `args.questions` is JSON text, not a list.** 2026-12-21,
+  169 `ask_question` calls in this Mac's own transcripts: `tool_calls[].args` is
+  `{"questions": "[{\"question\":…,\"options\":[…],\"is_multi_select\":…}]"}` in every one.
+  The `GENERIC` steps after it come one per call, in the order of
+  the calls; an answered one is `DONE` with `Created At:`, `Completed At:` and sometimes a
+  `Duration:` line above `A1: <answer>`, one closed unanswered is `CANCELED` or `ERROR`.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
