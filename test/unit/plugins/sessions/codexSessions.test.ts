@@ -3364,7 +3364,7 @@ describe('CodexSessions', () => {
     transports[0].stop.mockReturnValueOnce(gate.promise)
     vi.useFakeTimers()
     let quit = false
-    const shutdown = sessions.stopAll(5000).then(() => (quit = true))
+    const shutdown = sessions.stopAll(true, 5000).then(() => (quit = true))
     await vi.advanceTimersByTimeAsync(4_900)
     expect(quit).toBe(false)
     await vi.advanceTimersByTimeAsync(200)

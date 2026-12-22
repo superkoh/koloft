@@ -4,7 +4,9 @@ import os from 'os'
 
 import { PtyManager, foregroundName, tabInstancePid } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
-import { FakeTerminals } from './helpers/fakeTerminals'
+import { browserControlPathOf, holdsPass, passOf } from '../../src/main/tabPass'
+import { FakeTerminal, FakeTerminals, HOLDER_FILE } from './helpers/fakeTerminals'
+import { toOpen } from './helpers/realTerminals'
 
 const SHIM = { hookSettings: (): undefined => undefined }
 const SHIM_WITH_HOOKS = { hookSettings: (id: string) => `/koloft/hooks/${id}.json` }
@@ -129,7 +131,7 @@ describe('PtyManager per-tab environment', () => {
     expect(env.KOLOFT_TAB_ID).toBe(handle.id)
     expect(env.KOLOFT_SESSION_DIR).toBe('/koloft/reg')
     expect(env.KOLOFT_OPEN_DIR).toBe('/koloft/opens')
-    expect(env.KOLOFT_PID).toBe(String(process.pid))
+    expect(env.KOLOFT_PID_FILE).toBe(HOLDER_FILE)
     expect(env.KOLOFT_HOOK_SETTINGS).toBe(`/koloft/hooks/${handle.id}.json`)
     // PLATFORM§2
     expect(env.TERM_PROGRAM).toBe('Apple_Terminal')
@@ -223,7 +225,7 @@ describe('PtyManager per-tab environment', () => {
     expect(env.KOLOFT_HOOK_SETTINGS).toBeUndefined()
     expect(env.KOLOFT_OPEN_DIR).toBe('/koloft/opens')
     expect(env.KOLOFT_TAB_ID).toBe(handle.id)
-    expect(env.KOLOFT_PID).toBe(String(process.pid))
+    expect(env.KOLOFT_PID_FILE).toBe(HOLDER_FILE)
     expect(env.KOLOFT_PICK_DIR).toBe('/koloft/picks')
     expect(env.PATH.startsWith('/koloft/shim:')).toBe(true)
   })
@@ -1006,5 +1008,147 @@ describe('Codex native terminal isolation', () => {
       if (originalHome === undefined) delete process.env.CODEX_HOME
       else process.env.CODEX_HOME = originalHome
     }
+  })
+})
+
+describe('a tab that runs on without Koloft', () => {
+  const restsWhen = { log: '/log', saysItsState: 'state', isAtRest: 'rest' }
+  const asTheHostHandsItBack = (note: string, program?: string) => ({
+    id: 1,
+    pid: process.pid,
+    cols: 80,
+    rows: 24,
+    note,
+    program,
+    logBytesWhenKoloftLeft: 0,
+    terminal: new FakeTerminal(toOpen('/bin/zsh', []))
+  })
+  const whatTheHostWasLastTold = (terminal: FakeTerminal): string =>
+    terminal.notes.at(-1) ?? terminal.asked.outlivesKoloft!.note
+
+  // ADR-0062
+  it('comes back in the next Koloft as the same tab, from the note of the first shipped version, with what a later one adds passed over', () => {
+    const note = JSON.stringify({
+      id: 'pty-old-abcd-1',
+      kind: 'claude',
+      cwd: '/Users/me/work',
+      util: false,
+      resumeSessionId: 'the-session',
+      startedAt: 1700000000000,
+      title: 'node',
+      agentFacts: { sessionId: 'the-session' },
+      pass: 'the pass it was given',
+      somethingALaterVersionNotes: true
+    })
+    const shellsNote = JSON.stringify({
+      id: 'pty-old-abcd-2',
+      kind: 'shell',
+      cwd: '/Users/me/work/src',
+      util: true,
+      ownerTabId: 'pty-old-abcd-1',
+      startedAt: 1700000000001,
+      title: 'zsh',
+      pass: 'another pass'
+    })
+    const manager = new PtyManager(new FakeTerminals())
+    const names: unknown[] = []
+    manager.on('process-title', (named) => names.push(named))
+    manager.takeBack(asTheHostHandsItBack(note))
+    manager.takeBack(asTheHostHandsItBack(shellsNote, '/usr/bin/vim'))
+
+    expect(manager.get('pty-old-abcd-1')).toMatchObject({
+      kind: 'claude',
+      cwd: '/Users/me/work',
+      util: false,
+      alive: true,
+      resumeSessionId: 'the-session',
+      startedAt: 1700000000000,
+      agentFacts: { sessionId: 'the-session' }
+    })
+    expect(manager.get('pty-old-abcd-2')).toMatchObject({
+      util: true,
+      alive: true,
+      ownerTabId: 'pty-old-abcd-1',
+      cwd: '/Users/me/work/src'
+    })
+    expect(names).toEqual([{ id: 'pty-old-abcd-2', name: 'vim' }])
+  })
+
+  // ADR-0052
+  it('goes on with the pass it was given, which is void once its tab closes, and an id no open tab has is refused whatever pass comes with it', () => {
+    const first = new PtyManager(terminals)
+    const tab = first.create({
+      kind: 'claude',
+      cwd: '/',
+      koloftShim: SHIM,
+      outlivesKoloft: () => ({ restsWhen, agentFacts: undefined })
+    })
+    const pass = terminals.last.asked.env.KOLOFT_TAB_PASS
+    const address = browserControlPathOf(tab.id)
+    expect(holdsPass(tab.id, pass)).toBe(true)
+    const note = whatTheHostWasLastTold(terminals.last)
+
+    first.kill(tab.id)
+    expect(holdsPass(tab.id, pass)).toBe(false)
+    expect(holdsPass('pty-never-opened-1', undefined)).toBe(false)
+
+    const next = new PtyManager(new FakeTerminals())
+    next.takeBack(asTheHostHandsItBack(note))
+    expect(holdsPass(tab.id, pass)).toBe(true)
+    expect(browserControlPathOf(tab.id)).toBe(address)
+    expect(address).not.toContain(pass)
+    expect(holdsPass(tab.id, `${pass.slice(0, -1)}x`)).toBe(false)
+    next.kill(tab.id)
+    expect(holdsPass(tab.id, pass)).toBe(false)
+    expect(passOf(tab.id)).not.toBe(pass)
+  })
+
+  it('has its host told each change the next Koloft has to know: where a shell stands, the tab it belongs to now, what its agent learned, a resume that is over', () => {
+    const manager = new PtyManager(terminals)
+    const session = manager.create({
+      kind: 'claude',
+      cwd: '/',
+      koloftShim: SHIM,
+      resumeSessionId: 'the-session',
+      outlivesKoloft: () => ({ restsWhen, agentFacts: undefined })
+    })
+    const itsTerminal = terminals.last
+    const shell = manager.create({
+      kind: 'shell',
+      cwd: '/',
+      koloftShim: false,
+      util: true,
+      ownerTabId: session.id
+    })
+    const shellsTerminal = terminals.last
+
+    shellsTerminal.said('\x1b]7;file://localhost/private/tmp\x07')
+    manager.moveOwner(session.id, 'pty-reopened-1')
+    manager.noteAgentFacts(session.id, { learned: 1 })
+    manager.clearResumeIntent(session.id)
+
+    const next = new PtyManager(new FakeTerminals())
+    next.takeBack(asTheHostHandsItBack(whatTheHostWasLastTold(itsTerminal)))
+    next.takeBack(asTheHostHandsItBack(whatTheHostWasLastTold(shellsTerminal)))
+    expect(next.get(session.id)).toMatchObject({ agentFacts: { learned: 1 } })
+    expect(next.get(session.id)?.resumeSessionId).toBeUndefined()
+    expect(next.get(shell.id)).toMatchObject({ cwd: '/private/tmp', ownerTabId: 'pty-reopened-1' })
+  })
+
+  it('is a session whose agent asks for it, or a Workbench shell on this Mac; a plain terminal, a session that does not ask and a shell on another machine end with Koloft', () => {
+    const manager = new PtyManager(terminals)
+    const opened = (args: Partial<Parameters<PtyManager['create']>[0]>): unknown => {
+      manager.create({ kind: 'claude', cwd: '/', koloftShim: false, ...args })
+      return terminals.last.asked.outlivesKoloft?.restsWhen
+    }
+    expect(opened({ outlivesKoloft: () => ({ restsWhen, agentFacts: undefined }) })).toEqual(
+      restsWhen
+    )
+    expect(opened({ kind: 'shell', util: true, ownerTabId: 'pty-1' })).toBe('it-runs-nothing')
+    expect(opened({})).toBeUndefined()
+    expect(opened({ kind: 'shell' })).toBeUndefined()
+    expect(
+      opened({ kind: 'shell', util: true, ownerTabId: 'pty-1', utilMachine: 'devbox' })
+    ).toBeUndefined()
   })
 })

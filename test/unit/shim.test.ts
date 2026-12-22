@@ -16,6 +16,7 @@ import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './he
 import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '../../src/shared/accountUsage'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import {
   PERL5OPT_THAT_KILLS_PERL,
   aPerlThatCannotRun,
@@ -183,7 +184,7 @@ function runShimPick(
   const envOut = path.join(base, `env-${Math.random().toString(36).slice(2)}`)
   const env = pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
     KOLOFT_PICK_DIR: pickDir,
-    KOLOFT_PID: String(process.pid),
+    KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid),
     ...extraEnv
   })
   const responder = setInterval(() => {
@@ -504,7 +505,10 @@ describe('claude shim (multi-account pick section — U5)', () => {
 
   // ADR-0030
   it("a token Koloft's own process already picked is used as it is, with no second pick", () => {
-    const r = runShim([], { KOLOFT_PICK_DIR: pickDir, KOLOFT_PID: String(process.pid) })
+    const r = runShim([], {
+      KOLOFT_PICK_DIR: pickDir,
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
+    })
     expect(fs.readdirSync(pickDir)).toHaveLength(0)
     expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN).toBe(
       ACCOUNT_MAIN_ALREADY_PICKED.CLAUDE_CODE_OAUTH_TOKEN
@@ -519,12 +523,12 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.stderr).toContain('only inside a Koloft tab')
   })
 
-  it('Koloft dead (stale KOLOFT_PID) → refused at once, no 3s wait', () => {
+  it('no Koloft there (it crashed, and its pid is still in the file) → refused at once, no 3s wait', () => {
     const t0 = Date.now()
     const r = runShim([], {
       ...NO_ACCOUNT_PICKED_YET,
       KOLOFT_PICK_DIR: pickDir,
-      KOLOFT_PID: '999999'
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, 999999)
     })
     expect(Date.now() - t0).toBeLessThan(2500)
     expect(fs.readdirSync(pickDir)).toHaveLength(0)
@@ -668,7 +672,7 @@ describe('claude shim (multi-account pick section — U5)', () => {
     const r = runShim(['setup-token'], {
       ...NO_ACCOUNT_PICKED_YET,
       KOLOFT_PICK_DIR: pickDir,
-      KOLOFT_PID: String(process.pid)
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
     })
     expect(fs.readdirSync(pickDir)).toHaveLength(0)
     expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN || undefined).toBeUndefined()
@@ -709,7 +713,7 @@ describe('claude shim (multi-account pick section — U5)', () => {
     const env = pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
       PATH: `${shimDir}:${fakesFirst}:${realBin}:/usr/bin:/bin`,
       KOLOFT_PICK_DIR: ownPickDir,
-      KOLOFT_PID: String(process.pid),
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid),
       ...extra
     })
     const t0 = Date.now()
@@ -918,7 +922,11 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
 
   it('T-BLK-04 blocks BEFORE the account pick: no req file, no 3s wait', () => {
     const t0 = Date.now()
-    const r = runShim([], { ...UTIL, KOLOFT_PICK_DIR: pickDir, KOLOFT_PID: String(process.pid) })
+    const r = runShim([], {
+      ...UTIL,
+      KOLOFT_PICK_DIR: pickDir,
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
+    })
     expect(r.status).toBe(1)
     expect(Date.now() - t0).toBeLessThan(2500)
     expect(fs.readdirSync(pickDir)).toHaveLength(0)

@@ -19,6 +19,7 @@ import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoS
 import { AGENT_SHIM_WAITS_MS, answered, refused } from '../../src/core/command'
 import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequests'
 import { passOf } from '../../src/main/tabPass'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { testCommands } from './helpers/testCommands'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../src/main/jsonDrops'
 import type { SessionInfo } from '../../src/shared/types'
@@ -105,7 +106,7 @@ const claudeEnv = (): Record<string, string> => ({
   KOLOFT_AGENT_DIR: agentDir,
   KOLOFT_TAB_ID: TAB,
   KOLOFT_TAB_PASS: passOf(TAB),
-  KOLOFT_PID: String(process.pid)
+  KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
 })
 
 describe('koloft command in a Claude session', () => {

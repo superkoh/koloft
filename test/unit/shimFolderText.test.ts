@@ -22,6 +22,7 @@ import {
   setupShimAsKoloftDoes as setupShim,
   startToolShimAsKoloftDoes as startToolShim
 } from './helpers/agentShims'
+import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import type { ToolShim } from '../../src/main/agentServices'
 import { knowPluginStates } from '../../src/core/switches'
 
@@ -319,7 +320,12 @@ async function runShim(run: Run): Promise<string> {
     KOLOFT_FAKE_DIR: dir,
     KOLOFT_TAB_ID: TAB,
     KOLOFT_SESSION_DIR: sessions,
-    ...(run.inATab === false ? {} : { KOLOFT_PICK_DIR: pickDir, KOLOFT_PID: String(process.pid) }),
+    ...(run.inATab === false
+      ? {}
+      : {
+          KOLOFT_PICK_DIR: pickDir,
+          KOLOFT_PID_FILE: fileNamingTheRunningKoloft(scratch, process.pid)
+        }),
     ...run.env
   }
   let asked: string | undefined

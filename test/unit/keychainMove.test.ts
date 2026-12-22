@@ -71,10 +71,11 @@ import {
   keychainDelete,
   keychainRead,
   keychainWrite,
+  keyOfTheTerminalHosts,
   moveLegacySecrets,
   upsertAccountMeta
 } from '../../src/main/accounts'
-import { sealedWrite } from '../../src/main/sealedSecrets'
+import { sealedRead, sealedWrite } from '../../src/main/sealedSecrets'
 import { gitKeychainService, keychainService } from '../../src/shared/types'
 
 const userData = app.getPath('userData')
@@ -329,5 +330,41 @@ describe('an entry an older Koloft wrote through the security tool moves to the 
     await moveLegacySecrets([], [{ connectorId: 'Gmail', id: 'acct-1' }])
     expect(store.legacy.size).toBe(0)
     expect(await connectorSecretRead('Gmail', 'acct-1')).toBe('{"refresh":"r-1"}')
+  })
+})
+
+describe('the key Koloft shares with its terminal hosts', () => {
+  const HOSTS = 'koloft-terminal-hosts'
+  const PLANTED = 'ab'.repeat(32)
+
+  // ADR-0062
+  it('is made once, random, and kept sealed under a mark of its own; one planted in the old keychain is never used, and anything else sealed in its place is replaced', async () => {
+    store.legacy.set(`${HOSTS}|key`, `terminal-host-key:${PLANTED}`)
+    const key = await keyOfTheTerminalHosts()
+    expect(key).toMatch(/^[0-9a-f]{64}$/)
+    expect(key).not.toBe(PLANTED)
+    expect(await keyOfTheTerminalHosts()).toBe(key)
+    expect(await sealedRead(HOSTS, 'key')).toEqual({ found: `terminal-host-key:${key}` })
+
+    for (const inItsPlace of [PLANTED, 'sk-ant-oat01-moved-from-elsewhere']) {
+      await sealedWrite(HOSTS, 'key', inItsPlace)
+      const fresh = await keyOfTheTerminalHosts()
+      expect(fresh).toMatch(/^[0-9a-f]{64}$/)
+      expect([key, inItsPlace]).not.toContain(fresh)
+      expect(await sealedRead(HOSTS, 'key')).toEqual({ found: `terminal-host-key:${fresh}` })
+    }
+  })
+
+  // ADR-0062
+  it('cannot be smuggled into the sealed store as another secret an older Koloft left: a text with its mark is never read or moved from there', async () => {
+    store.legacy.set(`${OAUTH}|bravo`, `terminal-host-key:${PLANTED}`)
+    await everyMoveOfBravoDone()
+    expect(await keychainRead('oauth', 'bravo')).toBeNull()
+    expect(sealedFiles()).toEqual([])
+  })
+
+  it('is not there when the Keychain refuses to seal one, so no host is ever told a key that was not kept', async () => {
+    store.lock.encrypt = true
+    expect(await keyOfTheTerminalHosts()).toBeNull()
   })
 })

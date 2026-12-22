@@ -21,6 +21,8 @@ function ops(
     },
     sessionForTab: () => null,
     anotherLiveKoloftOwns: () => false,
+    relayListensOn: () => {},
+    addressThatOutlivesKoloft: () => undefined,
     cameThroughAForward: () => false,
     pagesThatReachEachOther: (guestId) => [guestId]
   })

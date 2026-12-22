@@ -10,7 +10,7 @@ jstr() {
   printf '%s' "$s" | LC_ALL=C tr -d '\001-\037'
 }
 
-if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || [ -z "$KOLOFT_PID" ] || ! kill -0 "$KOLOFT_PID" 2>/dev/null; then
+if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || ! kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>/dev/null; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
   exit 1
 fi

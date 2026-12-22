@@ -1,10 +1,10 @@
 import { spawn } from 'child_process'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { oneNodeFile } from '../../scripts/oneNodeFile'
-import { startTerminalHost, TerminalHost } from '../../src/main/terminals/terminalHost'
+import { Worker } from 'worker_threads'
+import { Screens } from '../../src/main/terminals/screens'
+import type { TerminalHost } from '../../src/main/terminals/terminalHost'
 import { processAlive } from '../e2e/helpers/processAlive'
 import {
   linesIn,
@@ -16,8 +16,13 @@ import {
   whereNumberedLinesGoWrong,
   whileNobodyCatchesErrors
 } from './helpers/realTerminals'
+import {
+  aHostOf,
+  buildTerminalHostPrograms,
+  killWhatIsLeftOf,
+  type TerminalHostPrograms
+} from './helpers/terminalHostPrograms'
 
-const REPO = path.resolve(__dirname, '..', '..')
 const MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT = 600_000
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 15_000
 const LINES_OF_A_FEW_HUNDRED_KB = 20_000
@@ -30,34 +35,18 @@ const SIGHUP = 1
 const eventually = <T>(read: () => T, { timeout = A_CROWDED_MAC_GETS_THERE_WITHIN_MS } = {}) =>
   expect.poll(read, { timeout })
 
-let dir: string
-let hostProgram: string
-let koloftStandIn: string
-
-async function asOnePlainNodeProgram(entry: string, name: string): Promise<string> {
-  const file = path.join(dir, name)
-  const code = await oneNodeFile(path.join(REPO, entry), {
-    '@shared': path.join(REPO, 'src', 'shared'),
-    '@core': path.join(REPO, 'src', 'core')
-  })
-  fs.writeFileSync(file, code)
-  return file
-}
+let programs: TerminalHostPrograms
 
 beforeAll(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-terminal-host-'))
-  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(dir, 'node_modules'))
-  hostProgram = await asOnePlainNodeProgram('src/main/terminals/hostProgram.ts', 'host.cjs')
-  koloftStandIn = await asOnePlainNodeProgram('test/unit/helpers/koloftStandIn.ts', 'koloft.cjs')
+  programs = await buildTerminalHostPrograms()
 })
-afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+afterAll(() => fs.rmSync(programs.dir, { recursive: true, force: true }))
 
 const aHostOfItsOwn = (
   wentWrong: string[] = [],
   node = process.execPath,
-  program = hostProgram
-): TerminalHost =>
-  new TerminalHost(() => startTerminalHost(node, program, (what) => wentWrong.push(what)))
+  hostProgram = programs.hostProgram
+): TerminalHost => aHostOf({ hostProgram }, programs.dir, wentWrong, node)
 
 function nodeHasSeenItEnd(pid: number): boolean {
   try {
@@ -66,10 +55,6 @@ function nodeHasSeenItEnd(pid: number): boolean {
   } catch {
     return true
   }
-}
-
-function killWhatIsLeftOf(pids: number[]): void {
-  for (const pid of pids) if (processAlive(pid)) process.kill(pid, 'SIGKILL')
 }
 
 const koloftIsTooBusyToReadFor = (ms: number): unknown =>
@@ -152,11 +137,11 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
   })
 
   it('tells Koloft when the host could not be started or ended with an exit code of its own, and ends the terminal that waited for it, but says nothing of a host that ended as asked', async () => {
-    const endsWith3 = path.join(dir, 'ends-with-3.cjs')
+    const endsWith3 = path.join(programs.dir, 'ends-with-3.cjs')
     fs.writeFileSync(endsWith3, 'process.exit(3)')
-    const noNode = path.join(dir, 'no-node-here')
+    const noNode = path.join(programs.dir, 'no-node-here')
     for (const [node, program, told] of [
-      [noNode, hostProgram, /did not start|exit code/],
+      [noNode, programs.hostProgram, /did not start|exit code/],
       [process.execPath, endsWith3, /ended with exit code 3/]
     ] as const) {
       const wentWrong: string[] = []
@@ -194,20 +179,21 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     }
   })
 
-  it('when Koloft is killed outright, hangs up every program, one Koloft was holding back too, kills the one that ignores that after the grace, and goes away itself', async () => {
-    const koloft = spawn(process.execPath, [koloftStandIn, process.execPath, hostProgram], {
-      stdio: ['ignore', 'pipe', 'inherit']
-    })
+  it('when Koloft is killed outright before it left the host a key for the next one, hangs up every program, one Koloft was holding back too, kills the one that ignores that after the grace, and goes away itself', async () => {
+    const koloft = spawn(
+      process.execPath,
+      [programs.koloftStandIn, process.execPath, programs.hostProgram, programs.dir],
+      { stdio: ['ignore', 'pipe', 'inherit'] }
+    )
     let said = ''
     koloft.stdout.on('data', (chunk: Buffer) => (said += chunk.toString()))
     await eventually(() => said).toContain('\n')
-    const { host, ordinary, ignoresTheHangUp, heldBackMidOutput } = JSON.parse(said) as Record<
-      string,
-      number
-    >
+    const { host, ordinary, ignoresTheHangUp, heldBackMidOutput, kept } = JSON.parse(
+      said
+    ) as Record<string, number>
     try {
       koloft.kill('SIGKILL')
-      await eventually(() => [ordinary, heldBackMidOutput].some(processAlive), {
+      await eventually(() => [ordinary, heldBackMidOutput, kept].some(processAlive), {
         timeout: HUNG_UP_AT_ONCE_MS
       }).toBe(false)
       expect([ignoresTheHangUp, host].map(processAlive)).toEqual([true, true])
@@ -215,7 +201,39 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
         timeout: GRACE_AND_A_MARGIN_MS
       }).toBe(false)
     } finally {
-      killWhatIsLeftOf([host, ordinary, ignoresTheHangUp, heldBackMidOutput])
+      killWhatIsLeftOf([host, ordinary, ignoresTheHangUp, heldBackMidOutput, kept])
+    }
+  })
+})
+
+describe('the screens the host keeps of its terminals', () => {
+  // PLATFORM§95
+  it('hold every word once, in order, and say each was drawn once, when text, a new size and a wish to see the screen come in one go', async () => {
+    const worker = new Worker(programs.hostProgram)
+    try {
+      let unitsDrawn = 0
+      const screens = new Screens(worker, {
+        drawn: (_id, units) => (unitsDrawn += units),
+        answer: () => {}
+      })
+      const words = Array.from({ length: 40 }, (_, i) => `word${i}`)
+      const seen: string[] = []
+      screens.tell(1, { open: { cols: 80, rows: 24 } })
+      words.forEach((word, i) => {
+        screens.tell(1, { text: `${word}\r\n` })
+        if (i % 10 === 5) {
+          screens.tell(1, { size: { cols: 100 + i, rows: 30 } })
+          screens.whenDrawn(1, (screen) => seen.push(screen))
+        }
+      })
+      screens.whenDrawn(1, (screen) => seen.push(screen))
+      const wordsIn = (screen: string): string[] => screen.match(/word\d+/g) ?? []
+      await eventually(() => seen.map(wordsIn)).toEqual(
+        [6, 16, 26, 36, 40].map((drawn) => words.slice(0, drawn))
+      )
+      expect(unitsDrawn).toBe(words.join('\r\n').length + 2)
+    } finally {
+      await worker.terminate()
     }
   })
 })

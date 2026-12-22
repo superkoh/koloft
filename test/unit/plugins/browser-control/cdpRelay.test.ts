@@ -138,6 +138,8 @@ function makeDeps(): Harness {
     setAttached: vi.fn(),
     cameThroughAForward: vi.fn((guestId: number) => guestId === GUEST_ON_A_FORWARD),
     anotherLiveKoloftOwns: () => false,
+    relayListensOn: vi.fn(),
+    addressThatOutlivesKoloft: () => undefined,
     pagesThatReachEachOther: (guestId: number) =>
       h.popupFamily.includes(guestId) ? h.popupFamily : [guestId]
   } as unknown as Harness
@@ -252,6 +254,32 @@ describe('the file each tab reads its relay address from', () => {
     fs.writeFileSync(file, 'untouched')
     relay.writeRelayEnv([TAB])
     expect(fs.readFileSync(file, 'utf8')).toBe('untouched')
+  })
+})
+
+describe('the address of a tab that may run on without Koloft', () => {
+  // ADR-0008 ADR-0062
+  it('is the one its terminal host keeps, in place of the relay’s own port, and the relay answers at its path; a tab on another machine keeps the relay’s own', async () => {
+    expect(deps.relayListensOn).toHaveBeenLastCalledWith(expect.any(Number))
+    const [relayPort] = vi.mocked(deps.relayListensOn).mock.lastCall!
+    const lastingPath = 'ab'.repeat(16)
+    deps.addressThatOutlivesKoloft = () => ({ port: 4321, path: lastingPath })
+    expect(relay.relayEndpoint(TAB)).toBe(`ws://127.0.0.1:4321/cdp/${lastingPath}`)
+
+    const throughTheHost = new WebSocket(`ws://127.0.0.1:${relayPort}/cdp/${lastingPath}`)
+    sockets.push(throughTheHost)
+    const answered = await new Promise<string>((resolve) => {
+      throughTheHost.on('message', (raw) => resolve(String(raw)))
+      throughTheHost.on('close', (_code, reason) => resolve(`closed: ${String(reason)}`))
+      throughTheHost.on('open', () =>
+        throughTheHost.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }))
+      )
+    })
+    expect(JSON.parse(answered)).toHaveProperty('result')
+
+    expect(relay.relayEndpointOnMachine('pty-far-1')).toContain(`:${relayPort}/`)
+    relay.setRelayEnabled(false, [])
+    expect(deps.relayListensOn).toHaveBeenLastCalledWith(null)
   })
 })
 
