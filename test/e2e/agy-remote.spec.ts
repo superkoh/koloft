@@ -541,7 +541,12 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await agyReady(page)
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
       await agyRunsOnNeon(page, tabId!)
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        machineHome(env),
+        machineAgyCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }
@@ -1383,7 +1388,12 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect(row).toHaveClass(/st-working/, { timeout: 60_000 })
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, machineHome(env))
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        machineHome(env),
+        machineAgyCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }
