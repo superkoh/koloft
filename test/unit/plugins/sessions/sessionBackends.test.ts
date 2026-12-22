@@ -664,14 +664,14 @@ describe('ending a session on its machine with no tab', () => {
 })
 
 describe('an agent whose sessions could not load at startup', () => {
-  it('gives the fallback answer for its sessions instead of throwing, and a new session of it is a rejected promise', async () => {
+  it('says for its sessions that the agent is not loaded, never that the session is not found, gives the fallback answer for the rest instead of throwing, and a new session of it is a rejected promise', async () => {
     const registry = new SessionBackends(lifecycle())
     registry.register(stubBackend(SESSION_BACKENDS[0]))
     const unloaded = SESSION_BACKENDS[1]
     const key = sessionKey({ backendId: unloaded, sourceId: 'local', nativeSessionId: 'old' })
     await expect(registry.resumePlan(key)).resolves.toEqual({
       action: 'unavailable',
-      reason: 'not-found'
+      reason: 'agent-not-loaded'
     })
     expect(registry.aliveTabFor(key)).toBeUndefined()
     expect(registry.noAccountToResume(key)).toBeNull()

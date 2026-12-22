@@ -1,6 +1,7 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
 import type { ResumePlan, SessionResumeRequest } from '@shared/types'
 import { basename } from '@shared/preview'
+import { sessionDataNotLoadedLine } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
 import { rowLookups, workspaceOfRow } from './sessionRows'
 
@@ -48,7 +49,9 @@ export function planToStep(plan: ResumePlan, target: ResumeTarget): ResumeStep {
             ? stillRunningNotice(target.backendId)
             : plan.reason === 'unreachable'
               ? UNREACHABLE_NOTICE
-              : UNAVAILABLE_NOTICE
+              : plan.reason === 'agent-not-loaded'
+                ? sessionDataNotLoadedLine(target.backendId)
+                : UNAVAILABLE_NOTICE
       }
   }
 }

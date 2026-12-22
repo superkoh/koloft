@@ -47,6 +47,7 @@ import {
   BACKEND_LABEL,
   backendIdOf,
   identityOf,
+  sessionDataNotLoadedLine,
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
@@ -796,7 +797,8 @@ let quitCommitted = false
 
 const worktreeExits = worktreeExitFollow({
   ptyMgr,
-  watchOf: (backend, tabId, host) => sessionBackends.get(backend).worktreeExitWatch(tabId, host),
+  watchOf: (backend, tabId, host) =>
+    sessionBackends.loaded(backend)?.worktreeExitWatch(tabId, host),
   hostOfTab,
   sendToRenderer
 })
@@ -1603,7 +1605,7 @@ function syncAnswerable(): void {
   for (const s of allSessions()) {
     if (!s.alive) continue
     const on = discordConnected() && !!binding.channelOfTab(s.tabId)
-    sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
+    sessionBackends.loaded(s.backendId)?.answersMayComeFromElsewhere(s.tabId, on)
   }
 }
 
@@ -1831,6 +1833,10 @@ const assistRuns = new Map<number, AbortController>()
 
 function turnedOffNow(backend: BackendId): string | null {
   return loadSettings().sessionMethods.enabled[backend] ? null : turnedOffLine(backend)
+}
+
+function trustsFolderAsFarAsKnown(dir: string, backend: BackendId): boolean | Promise<boolean> {
+  return sessionBackends.loaded(backend)?.trustsFolder(dir) ?? true
 }
 
 function installedBackends(): Promise<BackendAvailability[]> {
@@ -3251,9 +3257,10 @@ app.whenReady().then(() => {
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
     tabAlive: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    liveTabFor: (backend, key) => sessionBackends.get(backend).aliveTabFor(key),
+    liveTabFor: (backend, key) => sessionBackends.loaded(backend)?.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
-    transcriptExists: async (backend, key) => sessionBackends.get(backend).transcriptExists(key),
+    transcriptExists: async (backend, key) =>
+      (await sessionBackends.loaded(backend)?.transcriptExists(key)) ?? false,
     start: (l) =>
       launchQuietTab(
         {
@@ -3722,7 +3729,7 @@ app.whenReady().then(() => {
     quitting: () => quitCommitted,
     turnedOff: turnedOffNow,
     noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
-    trusted: (wsPath, backend) => sessionBackends.get(backend).trustsFolder(wsPath),
+    trusted: trustsFolderAsFarAsKnown,
     ready: () => rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
@@ -4746,7 +4753,9 @@ async function resumeRow(
           ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
           : plan.reason === 'unreachable'
             ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
-            : `Could not start “${row.title}” — its folder is gone.`
+            : plan.reason === 'agent-not-loaded'
+              ? couldNotStart(row.title, sessionDataNotLoadedLine(row.backendId))
+              : `Could not start “${row.title}” — its folder is gone.`
     }
   }
   const res = await sessionBackends.resume({
@@ -5899,8 +5908,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       channels: {
         skills: (workspacePath, backend) =>
           hosts.of(workspacePath).listSkills(workspacePath, backend),
-        trusted: (workspacePath, backend) =>
-          sessionBackends.get(backend).trustsFolder(workspacePath)
+        trusted: trustsFolderAsFarAsKnown
       }
     },
     github: {

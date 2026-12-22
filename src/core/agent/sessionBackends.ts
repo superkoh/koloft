@@ -238,6 +238,10 @@ export class SessionBackends {
     return backend
   }
 
+  loaded(id: BackendId): SessionBackend | undefined {
+    return this.adapters.get(id)
+  }
+
   private ownerOfSession(key: string): SessionBackend | undefined {
     const identity = identityOf(key)
     return identity && this.adapters.get(identity.backendId)
@@ -259,7 +263,10 @@ export class SessionBackends {
   resumePlan(key: string): Promise<ResumePlan> {
     return (
       this.ownerOfSession(key)?.resumePlan(key) ??
-      Promise.resolve({ action: 'unavailable', reason: 'not-found' })
+      Promise.resolve({
+        action: 'unavailable',
+        reason: identityOf(key) ? 'agent-not-loaded' : 'not-found'
+      })
     )
   }
 

@@ -47,6 +47,10 @@ export function turnedOffLine(backend: BackendId): string {
   return turnedOffLead(backend) + settingsPaneName('sessions')
 }
 
+export function sessionDataNotLoadedLine(backend: BackendId): string {
+  return `${BACKEND_LABEL[backend]} session data could not be loaded; see ${settingsPaneName('sessions')}.`
+}
+
 export function backendsFrom(preferred: BackendId): BackendId[] {
   return [preferred, ...SESSION_BACKENDS.filter((b) => b !== preferred)]
 }

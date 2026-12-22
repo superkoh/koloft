@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ResumePlan } from '@shared/types'
-import { SESSION_BACKENDS } from '@shared/sessionBackend'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   existingRequest,
   mainRequest,
@@ -83,6 +83,16 @@ describe('planToStep (D6/D8 routing)', () => {
     expect(step).toMatchObject({ kind: 'notice', message: UNREACHABLE_NOTICE })
     expect(UNREACHABLE_NOTICE).toMatch(/cannot be reached/)
     expect(UNREACHABLE_NOTICE).not.toBe(UNAVAILABLE_NOTICE)
+  })
+
+  it('names the agent whose session data could not be loaded and points at Settings ▸ Sessions, never says that the folder is gone', () => {
+    for (const backendId of SESSION_BACKENDS)
+      expect(
+        planToStep({ action: 'unavailable', reason: 'agent-not-loaded' }, { ...target, backendId })
+      ).toEqual({
+        kind: 'notice',
+        message: `${BACKEND_LABEL[backendId]} session data could not be loaded; see Settings ▸ Sessions.`
+      })
   })
 
   it('a session still running in another process is never opened a second time, and the notice names the process of that session’s own agent', () => {
