@@ -1572,6 +1572,7 @@ export interface PersistedTab {
   url?: string
   path?: string
   view?: ArtifactView
+  openedByAgent?: true
 }
 
 export interface SessionWorkbenchState {

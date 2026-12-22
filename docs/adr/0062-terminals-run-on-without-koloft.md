@@ -27,6 +27,10 @@ host against the files of its own bundle; that check is for a host it is about t
 (ADR-0060). A host that does not answer within ten seconds is killed and its sessions are
 resumed as after a restart, once their old processes are gone.
 
+While terminals are being taken back, the window is sent no list of sessions. A list that lacks
+some of them can reach the window after the reply that names every tab, and the window reads a
+session missing from the list as one that ended.
+
 With no Koloft there, a session whose agent finished its turn and left nothing running,
 and a shell that runs nothing, are stopped after 30 minutes of rest. One that waits for
 an approval or an answer, or has a command running, stays. How an agent's log

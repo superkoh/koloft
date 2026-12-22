@@ -150,7 +150,7 @@ export interface LaunchRequest {
 
 type MaybeAsync<T> = T | Promise<T>
 
-export type CarryOn = 'told' | 'undelivered' | 'outlived'
+export type CarryOn = 'told' | 'undelivered' | 'outlived' | 'ran-on'
 
 function whenSettled<T>(value: MaybeAsync<T>, then: (settled: T) => void): void {
   if (value instanceof Promise) void value.then(then)
@@ -995,7 +995,7 @@ export class CronRunner {
     const tellingOver = (told: CarryOn): void => {
       const job = this.byId(run.jobId)
       if (!this.cutOffByTheRestart.delete(tabId) || this.live.get(tabId) !== run || !job) return
-      if (this.d.turnUnderWay(tabId) && (told === 'outlived' || told === 'told')) return
+      if (this.d.turnUnderWay(tabId) && told !== 'undelivered') return
       const failed = this.d.failedTurn?.(tabId)
       if (failed !== undefined) {
         this.markRunFailed(run, failed)

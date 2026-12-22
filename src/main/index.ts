@@ -529,7 +529,7 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
   session: sessionOfTab,
   remoteFileExists: (host, keyed) => hosts.machine(host).fileExists(keyed),
   localFile,
-  changed: () => pushToSessions.sessions(onSessionsChanged())
+  changed: () => sendSessions(onSessionsChanged())
 }
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
@@ -602,7 +602,7 @@ backendHooks.modelBusy = (tabId) => {
 }
 function showAskOnItsRow(tabId: string): void {
   if (runtime.statusOf(tabId) !== 'approval') return
-  pushToSessions.sessions(onSessionsChanged())
+  sendSessions(onSessionsChanged())
   followItsAsk(tabId)
 }
 backendHooks.verdictsOnFilesOf = (sessionId) => readerDocs.of(sessionId)
@@ -941,6 +941,13 @@ function onSessionsChanged(): SessionInfo[] {
   syncRelayBindings(all)
   void sessionSync.observe(syncSessionsOf(all))
   return all
+}
+
+// ADR-0062
+let everySessionThatRanOnIsBack = false
+
+function sendSessions(all: SessionInfo[]): void {
+  if (everySessionThatRanOnIsBack) pushToSessions.sessions(all)
 }
 
 function syncRelayBindings(all: SessionInfo[]): void {
@@ -2643,8 +2650,12 @@ function takeBackTerminals(): Promise<void> {
     await Promise.all(agentsBack)
     if (agentsBack.length) guard?.liftWhatRanOnWithoutKoloft(ptyTabIds())
     writeRelayEnv(ptyTabIds())
-  })())
+  })().finally(() => {
+    everySessionThatRanOnIsBack = true
+  }))
 }
+
+const ranOnWhileKoloftWasGone = new Set<string>()
 
 async function takeBackTerminal(back: TerminalBack): Promise<void> {
   try {
@@ -2652,6 +2663,7 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
     if (util) return terminalOutput.keepForAReload(id)
     const backend = backendIdOf(kind)
     if (!backend) return
+    ranOnWhileKoloftWasGone.add(id)
     const { logBytesWhenKoloftLeft } = back
     await sessionBackends
       .get(backend)
@@ -3117,7 +3129,7 @@ app.whenReady().then(() => {
   })
   const sessionsChanged = sessionsChangedIn({
     noteSessions: onSessionsChanged,
-    sendSessions: (all) => pushToSessions.sessions(all),
+    sendSessions,
     workspaces: () => workspaceMgr,
     syncAnswerable
   })
@@ -3822,6 +3834,7 @@ app.whenReady().then(() => {
     tellToCarryOn: async (tabId) => {
       await tabReady(tabId, RESUMED_TAB_READY_MS, false)
       if (attention.outlivesKoloft(tabId)) return 'outlived'
+      if (ranOnWhileKoloftWasGone.has(tabId)) return 'ran-on'
       return (await sessionCommand.tellFromKoloft(tabId, A_RESTART_CUT_THE_RUN_OFF))
         ? 'told'
         : 'undelivered'

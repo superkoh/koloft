@@ -74,7 +74,8 @@ export function restoreTabSet(tabs: PersistedTab[]): WorkbenchTabSet {
       path: t.kind === 'file' ? t.path : undefined,
       title: t.title ?? '',
       unread: false,
-      view: t.kind === 'file' ? t.view : undefined
+      view: t.kind === 'file' ? t.view : undefined,
+      openedByAgent: t.kind === 'web' ? t.openedByAgent : undefined
     })
   }
   const all = [filesTab(), ...kept]
@@ -85,7 +86,13 @@ export function persistTabs(set: WorkbenchTabSet): PersistedTab[] {
   const out: PersistedTab[] = []
   for (const t of set.tabs) {
     if (t.popup !== undefined && t.url === 'about:blank') continue
-    if (t.kind === 'web') out.push({ kind: 'web', title: t.title, url: t.url ?? '' })
+    if (t.kind === 'web')
+      out.push({
+        kind: 'web',
+        title: t.title,
+        url: t.url ?? '',
+        ...(t.openedByAgent && { openedByAgent: true })
+      })
     else if (t.kind === 'file') {
       out.push({ kind: 'file', title: t.title, path: t.path ?? '', view: t.view })
     }
