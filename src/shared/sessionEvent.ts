@@ -32,6 +32,7 @@ export type SessionEvent =
   | { type: 'turn-ended'; turn: Turn; lastReply?: string; endedAfterTheNextBegan?: boolean }
   | { type: 'did'; what: string | undefined }
   | { type: 'prompt-before-bind'; shown: boolean }
+  | { type: 'model-busy'; busy: boolean; tell: boolean }
   | {
       type: 'files-changed'
       files: PreviewItem[]

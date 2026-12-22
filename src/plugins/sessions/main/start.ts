@@ -34,6 +34,7 @@ type BackendHooks = Partial<
     | 'ownerWantsWhatIsNextAsked'
     | 'turnOver'
     | 'askingOf'
+    | 'modelBusy'
     | 'verdictsOnFilesOf'
     | 'noAccountMessage'
     | 'turnedOff'
