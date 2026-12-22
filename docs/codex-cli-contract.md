@@ -2954,6 +2954,22 @@ start, 0.178.0 wrote none. On both builds a new chat's logo animates at 6–7 fr
 second (8–9 KB/s while idle); 0.177.4 stops it once the composer holds text, 0.178.0 does
 not.
 
+**A bare resume keeps an old model version, and `-m` alone on a resume drops the thread's
+thinking level.** 2026-12-21, codex-cli 0.177.3 darwin-arm64, a throwaway `CODEX_HOME`, a
+stand-in Responses server set as a custom provider, `app-server --listen unix://` and the
+TUI on `--remote` in a python pty, one run per case. A thread started `-m gpt-6.1-sol -c
+model_reasoning_effort="high"` ran `gpt-6.1-sol` / `high` on `resume <id>`; `-m gpt-6.2-sol
+resume <id>` ran `gpt-6.2-sol` / `low` (that model's default), `thread/list` then gave
+`reasoningEffort: null`, and the next bare resume stayed on it. `thread/list` and
+`thread/read` give the thread's `model`, `reasoningEffort` and `modelProvider`. With two
+homes sharing one `sessions/`, `thread/read` answers from the asked home's own record: a
+home that never ran the thread gave `model: null`, and one that ran it before the other
+home changed its model still gave the old model, which its bare resume then ran.
+`model/list` listed the bundled OpenAI models under the custom provider too. Koloft
+dependent: `newerModelToResumeOn` (`src/agents/codex/main/codexSessions.ts`) asks the home
+the session last ran on, passes the thinking level with the model, and leaves a thread of
+another provider alone.
+
 ## 15. One login per CODEX_HOME, and its rate limits
 
 **The browser login ends on a loopback address that takes the redirect from anywhere on

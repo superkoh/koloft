@@ -37,10 +37,11 @@ case " $* " in *" worktree add "*)
     "$real" "$@" >/dev/null 2>&1 || exit $?
     rm -f "$tree/.git"
     "$real" -C "$2" worktree prune
+    cd "$tree" || exit
     (
       i=0
-      while [ -d "$tree" ] && [ $i -lt ${WRITES_OF_A_STOPPED_CHECKOUT} ]; do
-        : > "$tree/written-after-the-stop-$i"
+      while [ $i -lt ${WRITES_OF_A_STOPPED_CHECKOUT} ]; do
+        : > "written-after-the-stop-$i" || exit
         i=$((i + 1))
         sleep 0.01
       done

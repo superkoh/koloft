@@ -1,6 +1,6 @@
 import type { TranscriptRecord } from '../../../main/transcriptRecord'
 import { nonEmptyString, record } from '@core/unknownValue'
-import { pickWithNote, type AskedQuestion, type TurnLog } from '@shared/turns'
+import { pickWithNote, type AskedQuestion, type Turn, type TurnLog } from '@shared/turns'
 import { questionsOf } from './claudeAsks'
 
 const ASKS_THE_OWNER = 'AskUserQuestion'
@@ -21,19 +21,19 @@ function pickedOrTyped(obj: TranscriptRecord, { question }: AskedQuestion): stri
   return picked && pickWithNote(picked, nonEmptyString(record(record(annotations)[question]).notes))
 }
 
-export const asksTheOwner = ({ isSidechain, message }: TranscriptRecord): boolean =>
-  isSidechain !== true &&
-  Array.isArray(message?.content) &&
-  message.content.some((b) => b?.type === 'tool_use' && b.name === ASKS_THE_OWNER)
-
 // CC§14
-export function noteQuestions(log: TurnLog, obj: TranscriptRecord, at: number): void {
+export function noteQuestions(
+  log: TurnLog,
+  obj: TranscriptRecord,
+  at: number,
+  endedByItsRecords: Turn | undefined
+): void {
   const content = obj.message?.content
   if (obj.isSidechain === true || !Array.isArray(content)) return
   for (const b of content) {
     if (b?.type === 'tool_use' && b.name === ASKS_THE_OWNER) {
       const questions = questionsOf({ tool_name: b.name, tool_input: b.input })
-      log.asked(b.id, { who: 'question', questions, at })
+      log.asked(b.id, { who: 'question', questions, at }, endedByItsRecords)
     } else if (b?.type === 'tool_result') {
       const handedOver = b.is_error ? wordsItsHookHandedOver(obj, b.content) : undefined
       log.answered(b.tool_use_id, (q, i, all) =>

@@ -2225,6 +2225,13 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   conversation a default-model `-p` had started in the same folder: `num_turns` 2, and
   the answer named the earlier turn's word (same day and build). Which model the second
   turn ran on is not in the JSON; it took 3.9 s against the first turn's 9.7 s.
+- **A resume with no `--model` does not keep the conversation's model.** 2026-12-21, agy
+  1.6.1 on macOS, a throwaway `--gemini_dir`, the API-key route on a fake Gemini server
+  that logged each call's model, one run per case: a conversation started `-p --model
+  gemini-3.8-flash` ran `gemini-3.8-flash`; `--conversation=<id>` with no `--model` ran
+  `gemini-3.1-pro-preview`, what a fresh start with no `--model` ran, with `-p` and in the
+  TUI alike. So a resumed tab never stays on an old version because its conversation did.
+  Not run on a Google account.
 - **Turn judgement on Neon** (2026-11-19, agy 1.5.13, same bench and route, three runs
   each, four at a time): `gemini-4-argon` `medium` 83 / 82 / 82 right, 3 asks read as
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;

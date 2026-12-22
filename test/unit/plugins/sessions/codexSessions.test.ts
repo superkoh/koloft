@@ -55,6 +55,7 @@ import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
+const A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS = 30_000
 
 const TOO_OLD = { binary: '/fixture/codex', env: {}, version: '0.150.0', verified: false }
 
@@ -828,6 +829,132 @@ describe('CodexSessions', () => {
     expect(vi.mocked(deps.pickHome)).toHaveBeenCalledWith(undefined, modelOnAccounts)
     const argv = vi.mocked(deps.pty.create).mock.calls[0][0].argv!
     expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-6.1-sol')
+  })
+
+  // CODEX§14 CODEX§15
+  describe('a Codex conversation opened again', () => {
+    const listed = (...ids: string[]) => ({
+      data: ids.map((id) => ({
+        id,
+        supportedReasoningEfforts: ['low', 'medium', 'high'].map((reasoningEffort) => ({
+          reasoningEffort
+        }))
+      }))
+    })
+    const UP_TO_6_1 = listed('gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna')
+    const UP_TO_6_2 = listed('gpt-6.1-sol', 'gpt-7-astra', 'gpt-6.2-sol', 'gpt-6-luna')
+    const onSol = (version: string, reasoningEffort: string | null = 'high') => ({
+      model: `gpt-${version}-sol`,
+      reasoningEffort,
+      modelProvider: 'openai'
+    })
+    const codexAnswers = (thread: object, models: unknown): void => {
+      mocks.request.mockImplementation(async (method: string, _params: unknown, home?: string) => {
+        if (method === 'thread/read')
+          return { thread: { id: A, ...(home === deps.homeOf(A) && thread) } }
+        if (method === 'model/list') return home === '/homes/work' ? models : UP_TO_6_1
+        return historyOrTrustedHooks(method)
+      })
+    }
+    const launched = (): string => {
+      const { executable, argv } = vi.mocked(deps.pty.create).mock.calls[0][0]
+      return [executable, ...argv!].join(' ')
+    }
+    const named = (): string => {
+      const model = /-m'? '?([\w.-]+)/.exec(launched())?.[1]
+      const effort = /model_reasoning_effort="(\w+)"/.exec(launched())?.[1]
+      return [model ?? 'no model', effort].filter(Boolean).join(' at ')
+    }
+
+    it.each([
+      {
+        ran: 'on an older version',
+        thread: onSol('6.1'),
+        names: 'gpt-6.2-sol at high'
+      },
+      {
+        ran: 'at a thinking level the newer version does not take',
+        thread: onSol('6.1', 'xhigh'),
+        names: 'gpt-6.2-sol'
+      },
+      { ran: 'on the newest already', thread: onSol('6.2'), names: 'no model' },
+      {
+        ran: 'on the newest already, on another account',
+        thread: onSol('6.2'),
+        lastHome: '/homes/home',
+        names: 'gpt-6.2-sol at high'
+      },
+      {
+        ran: 'on the newest already, started outside Koloft',
+        thread: onSol('6.2'),
+        lastHome: undefined,
+        names: 'no model'
+      },
+      {
+        ran: 'on a version newer than any this account lists, on another account',
+        thread: onSol('6.3'),
+        lastHome: '/homes/home',
+        names: 'no model'
+      },
+      {
+        ran: 'on another provider than Codex’s own',
+        thread: { ...onSol('6.1'), modelProvider: 'gateway' },
+        names: 'no model'
+      },
+      {
+        ran: 'on an older version, its caller naming a model',
+        thread: onSol('6.1'),
+        asked: { model: 'gpt-6-luna' },
+        names: 'gpt-6-luna'
+      }
+    ])('one that last ran $ran names $names', async ({ thread, names, asked, ...ran }) => {
+      const lastHome = 'lastHome' in ran ? ran.lastHome : '/homes/work'
+      vi.mocked(deps.homeOf).mockReturnValue(lastHome)
+      codexAnswers(thread, UP_TO_6_2)
+      addMember()
+      await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo, ...asked })
+      expect(named()).toBe(names)
+    })
+
+    it('on another machine too names the newest version this Mac’s account lists, with its thinking level', async () => {
+      deps.machine = fakeMachine()
+      deps.remoteDirExists = async () => true
+      vi.mocked(sessions.availability).mockRestore()
+      codexAnswers(onSol('6.1'), UP_TO_6_2)
+      const cwd = keyedOn('box', '/srv/repo')!
+      const key = codexSessionKey(A, 'box')
+      sessions.store.upsertMember({
+        id: A,
+        key,
+        workspacePath: cwd,
+        cwd,
+        title: 'Saved',
+        createdAt: 1,
+        updatedAt: 1
+      })
+      await sessions.resume({ sessionId: key, cwd })
+      expect(named()).toBe('gpt-6.2-sol at high')
+    })
+
+    it.each([
+      { what: 'refuses to list the models', answer: () => Promise.reject(new Error('no login')) },
+      { what: 'never answers', answer: () => new Promise(() => {}) }
+    ])('still starts, naming no model, when Codex $what', async ({ answer }) => {
+      vi.mocked(deps.homeOf).mockReturnValue('/homes/work')
+      codexAnswers(onSol('6.1'), undefined)
+      const others = mocks.request.getMockImplementation()!
+      mocks.request.mockImplementation((method: string, ...rest: unknown[]) =>
+        method === 'model/list' ? answer() : others(method, ...rest)
+      )
+      addMember()
+      vi.useFakeTimers()
+      const resuming = sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+      await vi.waitFor(() => expect(deps.pty.create).toHaveBeenCalled(), {
+        timeout: A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS
+      })
+      await resuming
+      expect(named()).toBe('no model')
+    })
   })
 
   it('a Codex tab says which account it was launched on, and none once it is gone', async () => {
