@@ -38,6 +38,9 @@ function raceBudget(work: Promise<unknown>, ms: number): Promise<void> {
   })
 }
 
+const NO_CDP_SESSION_OF_ITS_OWN =
+  "newCDPSession and newBrowserCDPSession are not supported on a Koloft Workbench page; use Playwright's own page methods instead, such as page.evaluate, page.route or page.on('response')"
+
 export const RELAY_BROWSER_TARGET_ID = 'KOLOFT-BROWSER'
 
 interface Incoming {
@@ -196,6 +199,9 @@ export class CdpProtocol {
         await this.backend.close(t.targetId)
         return { success: true }
       }
+      // PLATFORM§17
+      case 'Target.attachToBrowserTarget':
+        throw new Error(NO_CDP_SESSION_OF_ITS_OWN)
       default:
         throw new Error(`'${method}' is not supported by the Koloft relay`)
     }

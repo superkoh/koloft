@@ -97,6 +97,7 @@ interface Client {
       onDetach: () => void
       release: () => void
       frameSessions: Map<string, string>
+      workersResuming: Map<string, Promise<unknown>>
       inputWorlds: Map<string, number>
     }
   >
@@ -342,6 +343,7 @@ function backendFor(client: Client): RelayBackend {
         await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
       } catch {}
       const frameSessions = new Map<string, string>()
+      const workersResuming = new Map<string, Promise<unknown>>()
       const onMessage = (
         _e: unknown,
         method: string,
@@ -355,6 +357,16 @@ function backendFor(client: Client): RelayBackend {
           void wc.debugger
             .sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }, child)
             .catch(() => {})
+        const pausedWorker = serviceWorkerPausedAtStart(method, params)
+        // PLATFORM§16
+        if (pausedWorker)
+          workersResuming.set(
+            pausedWorker,
+            wc.debugger
+              .sendCommand('Runtime.runIfWaitingForDebugger', {}, pausedWorker)
+              .catch(() => {})
+              .then(() => workersResuming.delete(pausedWorker))
+          )
         client.protocol.fromGuest(
           targetId,
           method,
@@ -390,6 +402,7 @@ function backendFor(client: Client): RelayBackend {
         onDetach: onDetach as never,
         release,
         frameSessions,
+        workersResuming,
         inputWorlds: new Map()
       })
       publishAttached(client)
@@ -405,7 +418,18 @@ function backendFor(client: Client): RelayBackend {
         wc.debugger.off('detach', held.onDetach as never)
         void wc.debugger.sendCommand('Fetch.disable').catch(() => {})
       } catch {}
-      held.release()
+      // PLATFORM§16
+      void Promise.all(held.workersResuming.values()).then(() => {
+        try {
+          void guestOf(held.guestId)
+            .debugger.sendCommand('Target.setAutoAttach', {
+              autoAttach: false,
+              waitForDebuggerOnStart: false
+            })
+            .catch(() => {})
+        } catch {}
+        held.release()
+      })
       publishAttached(client)
     },
     forward: async (targetId, guestId, method, params, sessionId) => {
@@ -446,6 +470,9 @@ function backendFor(client: Client): RelayBackend {
     const send = (m: string, p: object, s: string | undefined): Promise<unknown> =>
       s ? wc.debugger.sendCommand(m, p, s) : wc.debugger.sendCommand(m, p)
     const held = client.attached.get(targetId)
+    // PLATFORM§16
+    if (method === 'Target.detachFromTarget')
+      await held?.workersResuming.get((params as { sessionId: string }).sessionId)
     const emulated = emulatesInput(method)
     const call = emulated
       ? emulateInput(
@@ -505,6 +532,16 @@ function noteFrameSession(
       if (session === p.sessionId) frameSessions.delete(frame)
   }
   return null
+}
+
+function serviceWorkerPausedAtStart(method: string, params: unknown): string | null {
+  if (method !== 'Target.attachedToTarget') return null
+  const p = params as {
+    sessionId: string
+    waitingForDebugger: boolean
+    targetInfo: { type: string }
+  }
+  return p.waitingForDebugger && p.targetInfo.type === 'service_worker' ? p.sessionId : null
 }
 
 function publishAttached(client: Client): void {
