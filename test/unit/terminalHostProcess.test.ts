@@ -26,6 +26,8 @@ const HUNG_UP_AT_ONCE_MS = 3000
 const GRACE_AND_A_MARGIN_MS = 15_000
 const SIGHUP = 1
 
+const saysAndStaysOpen = (words: string): string[] => ['-c', `echo '${words}'; exec sleep 600`]
+
 const eventually = <T>(read: () => T, { timeout = A_CROWDED_MAC_GETS_THERE_WITHIN_MS } = {}) =>
   expect.poll(read, { timeout })
 
@@ -116,18 +118,22 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     const wentWrong: string[] = []
     const terminals = aHostOfItsOwn(wentWrong)
     try {
-      const open = [1, 2, 3].map(() => {
-        const heard = openAndHear(terminals, '/bin/sleep', ['600'])
+      const started = [1, 2, 3].map(() => {
+        const heard = openAndHear(terminals, '/bin/sh', saysAndStaysOpen('running'))
         const atItsEnd = { ...heard, saidBefore: '' }
         heard.terminal.onExit((end) => Object.assign(atItsEnd, { end, saidBefore: heard.text }))
-        return atItsEnd
+        return { heard, atItsEnd }
       })
+      // PLATFORM§29
+      await eventually(() => started.every(({ heard }) => heard.text.includes('running'))).toBe(
+        true
+      )
+      const open = started.map(({ atItsEnd }) => atItsEnd)
       const [failing] = open
       for (const listen of ['onData', 'onExit'] as const)
         failing.terminal[listen](() => {
           throw new Error(`the tab failed in ${listen}`)
         })
-      await eventually(() => open.every(({ terminal }) => terminal.pid)).toBe(true)
       const died = terminals.pid!
       const uncaught = await whileNobodyCatchesErrors(async () => {
         process.kill(died, 'SIGKILL')
@@ -140,7 +146,7 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       expect(uncaught).toEqual(['the tab failed in onData', 'the tab failed in onExit'])
       await eventually(() => open.some(({ terminal }) => processAlive(terminal.pid!))).toBe(false)
 
-      const next = openAndHear(terminals, '/bin/echo', ['in a new host'])
+      const next = openAndHear(terminals, '/bin/sh', saysAndStaysOpen('in a new host'))
       await eventually(() => next.text).toContain('in a new host')
       expect(terminals.pid).not.toBe(died)
     } finally {
