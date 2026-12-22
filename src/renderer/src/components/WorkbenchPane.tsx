@@ -27,6 +27,7 @@ import { BrowserActions } from './BrowserActions'
 import { BrowserAddressBar } from './BrowserAddressBar'
 import { PICK_MSG_PAGE_NOT_SHOWN, useElementPick } from './useElementPick'
 import type { GuestElement } from './BrowserGuest'
+import { guestElements, guestId, tabsWithAPopupOpen } from '../guestElements'
 import { stopEndsMount } from './browserMount'
 import {
   BOX_FIRST_FOCUSABLE,
@@ -98,7 +99,6 @@ import {
   WebGuestHost,
   WebPageState,
   guestHistory,
-  guestId,
   guestUrl,
   type GuestEvents,
   type TabRuntime
@@ -159,12 +159,6 @@ export interface WorkbenchPaneProps {
   cdpOps: BrowserCdpOp[]
   onCdpDone: (opId: string) => void
   onCdpCreate: (sessionId: string, url: string, popup?: number) => Promise<string | null>
-}
-
-function tabsTiedToAPopup(els: Map<string, GuestElement>): Set<string> {
-  const popups = [...els.values()].filter((el) => el.openerGuestId)
-  const tied = new Set(popups.flatMap((el) => [guestId(el), el.openerGuestId?.()]))
-  return new Set([...els].filter(([, el]) => tied.has(guestId(el))).map(([tabId]) => tabId))
 }
 
 function pagesWaitIn(tabIds: string[]): void {
@@ -282,7 +276,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const commentTo = useCommentTarget(session, onReturnFocus)
 
   const addressRef = useRef<HTMLInputElement>(null)
-  const els = useRef(new Map<string, GuestElement>())
+  const els = useRef(guestElements)
   const bodies = useRef(new Map<string, HTMLElement>())
   // PLATFORM§9
   const mountOrder = useRef<string[]>([])
@@ -378,8 +372,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       next.push(id)
       const limit = globalLiveGuestLimit()
       while (next.length > limit) {
-        const tied = tabsTiedToAPopup(els.current)
-        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x) && !tied.has(x))
+        const openers = tabsWithAPopupOpen()
+        const tied = (x: string): boolean => openers.has(x) || !!els.current.get(x)?.openerGuestId
+        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x) && !tied(x))
         if (!victim) break
         next.splice(next.indexOf(victim), 1)
       }

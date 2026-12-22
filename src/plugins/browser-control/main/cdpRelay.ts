@@ -144,6 +144,7 @@ function swapIds<T>(value: T, from: string | undefined, to: string | undefined):
 const clients = new Map<string, Client>()
 const snapshots = new Map<string, RelayTarget[]>()
 const machineTabs = new Set<string>()
+const NET_ERR_ABORTED = -3
 const machineDrivenGuests = new Map<number, { mayShowTheMac: boolean }>()
 
 function pagesReachedFrom(guestId: number): Electron.WebContents[] {
@@ -153,7 +154,8 @@ function pagesReachedFrom(guestId: number): Electron.WebContents[] {
 
 function contentAddressOf(page: Electron.WebContents): string {
   const url = page.getURL()
-  return !url || url === BLANK ? `${page.mainFrame.origin}/` : url
+  if (url && url !== BLANK) return url
+  return page.isCrashed() ? '' : `${page.mainFrame.origin}/`
 }
 
 function shownWithinReachOf(guestId: number): { url: string; id: number }[] {
@@ -175,13 +177,26 @@ export function guestDrivenFromAnotherMachine(guestId: number): boolean {
 }
 
 function fenceForGood(guestId: number): void {
-  for (const page of pagesReachedFrom(guestId)) {
-    const { id } = page
-    if (machineDrivenGuests.has(id)) continue
-    const mayShowTheMac = page.isLoading() || showsThisMac(contentAddressOf(page), id)
-    machineDrivenGuests.set(id, { mayShowTheMac })
-    page.once('destroyed', () => machineDrivenGuests.delete(id))
-  }
+  const page = webContents.fromId(guestId)
+  if (!page || machineDrivenGuests.has(guestId)) return
+  const fence = { mayShowTheMac: true }
+  machineDrivenGuests.set(guestId, fence)
+  let startedBehindTheFence = ''
+  page.on('did-start-navigation', ({ url, isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) startedBehindTheFence = url
+  })
+  page.on('did-navigate', () => {
+    fence.mayShowTheMac = true
+  })
+  page.on('did-fail-load', (_e, code, _text, url, isMainFrame) => {
+    const thePageStays = !isMainFrame || code === NET_ERR_ABORTED
+    if (!thePageStays && url === startedBehindTheFence) fence.mayShowTheMac = false
+  })
+  page.once('destroyed', () => machineDrivenGuests.delete(guestId))
+}
+
+function fenceAllReachedFrom(guestId: number): void {
+  for (const page of pagesReachedFrom(guestId)) fenceForGood(page.id)
 }
 
 const OPAQUE_ORIGIN = 'null'
@@ -373,6 +388,7 @@ function backendFor(client: Client): RelayBackend {
         return (await Promise.all(answers)).includes(true)
       }
       await fence(showsTheMac)
+      if (client.onMachine) fenceAllReachedFrom(guestId)
       let release: () => void
       try {
         release = holdDebugger(wc)

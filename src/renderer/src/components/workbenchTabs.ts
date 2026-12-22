@@ -182,6 +182,7 @@ export function openTab(
     openedByAgent?: boolean
     agentOpenedAt?: number
     popup?: number
+    popupOpeners?: ReadonlySet<string>
   }
 ): OpenTabResult {
   const hasTarget = opts.kind === 'web' ? !!opts.url : opts.kind === 'file' ? !!opts.path : false
@@ -235,9 +236,13 @@ export function openTab(
     const pinned = opts.pinned
     const skip = (id: string): boolean =>
       id === base.activeId || (opts.source === 'cdp' && pinned !== undefined && pinned.has(id))
-    const candidates = base.recency.filter(
-      (id) => !skip(id) && base.tabs.some((t) => t.id === id && t.kind === opts.kind)
-    )
+    const lossToAPopup = (id: string): number => {
+      if (opts.popupOpeners?.has(id)) return 2
+      return base.tabs.some((t) => t.id === id && t.popup !== undefined) ? 1 : 0
+    }
+    const candidates = base.recency
+      .filter((id) => !skip(id) && base.tabs.some((t) => t.id === id && t.kind === opts.kind))
+      .sort((a, b) => lossToAPopup(a) - lossToAPopup(b))
     const victimId = opts.isDirty ? candidates.find((id) => !opts.isDirty!(id)) : candidates[0]
     const victim = base.tabs.find((t) => t.id === victimId)
     if (victim) {

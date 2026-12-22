@@ -16,7 +16,8 @@ import type { BrowserCdpOp, BrowserCdpOpResult } from '@shared/types'
 import { boundSessionId, useStore } from '../store'
 import type { GuestElement } from './BrowserGuest'
 import { cdpVisibleTabs, type WorkbenchTab, type WorkbenchTabSet } from './workbenchTabs'
-import { guestId, guestLoading } from './WorkbenchWebGuests'
+import { guestId } from '../guestElements'
+import { guestLoading } from './WorkbenchWebGuests'
 
 const CAPTURE_AFTER_PAINT_MS = 90
 

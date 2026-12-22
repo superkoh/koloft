@@ -113,7 +113,8 @@ export class PopupTabs {
     if (page.isFocused()) this.d.mainWindow()?.webContents.focus()
   }
 
-  private place({ view, page }: PopupTab, box: Box, shown: PopupShown): void {
+  private place({ view, page }: PopupTab, box: Box, asked: PopupShown): void {
+    const shown = box.width && box.height ? asked : 'off-screen'
     const win = this.d.mainWindow()
     if (!win || win.isDestroyed()) return
     const zoom = win.webContents.getZoomFactor()
@@ -122,7 +123,7 @@ export class PopupTabs {
       shown === 'under-something'
         ? { x: windowWidth - KEEPS_THE_KEYS_PX, y: windowHeight - KEEPS_THE_KEYS_PX }
         : { x: Math.round(box.x * zoom), y: Math.round(box.y * zoom) }
-    if (box.width && box.height)
+    if (shown !== 'off-screen')
       view.setBounds({
         x,
         y,

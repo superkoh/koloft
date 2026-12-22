@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, screen, type WebContents } from 'electron'
+import { BrowserWindow, screen, type WebContents } from 'electron'
 import { holdDebugger } from './guestDebugger'
 import { within } from '@core/within'
 
@@ -42,20 +42,14 @@ export const findPart = (selector: string, scroll: boolean): string => `(() => {
   return { count: 1, box: boxOf(els[0]), frames, view, ratio: devicePixelRatio }
 })()`
 
-function windowShowing(wc: WebContents): BrowserWindow | undefined {
-  return BrowserWindow.getAllWindows().find((win) =>
-    win.contentView.children.some((v) => v instanceof WebContentsView && v.webContents === wc)
-  )
-}
-
 function screenScaleOf(wc: WebContents): number {
-  const win = BrowserWindow.fromWebContents(wc.hostWebContents ?? wc) ?? windowShowing(wc)
+  const win = BrowserWindow.fromWebContents(wc.hostWebContents ?? wc)
   return (win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()).scaleFactor
 }
 
 // PLATFORM§8 PLATFORM§9 PLATFORM§16
 export async function pictureOfPart(wc: WebContents, box: Box, ratio: number): Promise<Buffer> {
-  const zoom = ratio / screenScaleOf(wc)
+  const zoom = wc.hostWebContents ? ratio / screenScaleOf(wc) : wc.getZoomFactor()
   const rect = {
     x: Math.round(box.x * zoom),
     y: Math.round(box.y * zoom),

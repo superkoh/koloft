@@ -1,5 +1,5 @@
 import type { GuestElement } from './components/BrowserGuest'
-import { guestId } from './components/WorkbenchWebGuests'
+import { guestId } from './guestElements'
 import { A_WEB_PAGE } from './popupPage'
 
 const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const

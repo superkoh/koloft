@@ -46,14 +46,6 @@ export function guestHistory(el: GuestElement | undefined): {
 }
 
 // PLATFORM§8
-export function guestId(el: GuestElement | undefined): number {
-  try {
-    return el?.getWebContentsId() ?? 0
-  } catch {
-    return 0
-  }
-}
-
 // PLATFORM§8
 export function guestLoading(el: GuestElement | undefined): boolean {
   try {

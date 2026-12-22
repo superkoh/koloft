@@ -18,6 +18,7 @@ export class WebPages {
   private overlay = new Set<number>()
   private gestures = new WeakMap<WebContents, number>()
   private openers = new WeakMap<WebContents, WebContents>()
+  private popups = new Set<WebContents>()
   private popupTabs = new Set<WebContents>()
 
   constructor(private d: WebPagesDeps) {}
@@ -50,6 +51,8 @@ export class WebPages {
   popupOpened(popup: WebContents, opener: WebContents): void {
     const popupId = popup.id
     this.openers.set(popup, opener)
+    this.popups.add(popup)
+    popup.once('destroyed', () => this.popups.delete(popup))
     void this.reportedOwner(opener.id).then((owner) => {
       if (owner) this.recordOwner(popupId, owner)
     })
@@ -77,7 +80,7 @@ export class WebPages {
     const page = webContents.fromId(guestId)
     if (!page) return [guestId]
     const first = this.firstOpener(page)
-    const popups = [...this.popupTabs].filter((popup) => this.firstOpener(popup) === first)
+    const popups = [...this.popups].filter((popup) => this.firstOpener(popup) === first)
     return [...new Set([page, first, ...popups])].filter((p) => !p.isDestroyed()).map((p) => p.id)
   }
 
