@@ -669,7 +669,11 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       onUpdate(
         ownerTab,
         (prev) => {
-          box.r = openTab(prev, { ...opts, isDirty: (id) => isTabDirty(ownerTab, id) })
+          box.r = openTab(prev, {
+            ...opts,
+            isDirty: (id) => isTabDirty(ownerTab, id),
+            popupOpeners: tabsWithAPopupOpen()
+          })
           return box.r.set
         },
         () => {

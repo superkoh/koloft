@@ -17,6 +17,7 @@ import {
   runIn,
   sendShortcut,
   startSessionIn,
+  switchToRow,
   waitBooted,
   waitForCalls,
   wsRows
@@ -31,6 +32,7 @@ import {
   browserSurface,
   clickTerminalLink,
   downloadedFiles,
+  expectPopupFillsItsTab,
   globeHasUnread,
   globeIcon,
   guestByUrl,
@@ -39,7 +41,10 @@ import {
   openBrowser,
   openTabs,
   openViaAgent,
+  popupDrawnAt,
+  popupPages,
   readOpenCalls,
+  tabByTitle,
   typeInAddressBar,
   windowStates
 } from './helpers/browser'
@@ -460,7 +465,11 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
 
       const popup = server.page('/popped', '<title>Popped</title>p')
-      await guest.evaluate((u) => void window.open(u), popup)
+      const seenClosed = (): Promise<boolean> =>
+        guest.evaluate(() => (window as unknown as { popped: Window }).popped.closed)
+      await guest.evaluate((u) => {
+        ;(window as unknown as { popped: Window | null }).popped = window.open(u)
+      }, popup)
 
       await expect
         .poll(() => persistedTabsOnDisk(env, sessionA).map((t) => t.url), { timeout: 30_000 })
@@ -468,6 +477,12 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
       await openBrowser(page)
       await expect(openTabs(page)).toHaveCount(0)
+      expect(await popupDrawnAt(app, 'Popped')).toBeNull()
+      expect(await seenClosed()).toBe(false)
+
+      await switchToRow(page, wsRows(page, 'ws-a').first())
+      await tabByTitle(page, 'Popped').click()
+      await expectPopupFillsItsTab(app, page, 'Popped')
     } finally {
       await server.close()
     }
@@ -658,7 +673,7 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
     }
   })
 
-  test('BB-C30: `data:` is allowed only from a user source, not from the address bar or agent', async ({
+  test('BB-C30: `data:` is allowed only from a user source, a page’s own `window.open` included, which shows it in an ordinary web tab, not from the address bar or agent', async ({
     app,
     page,
     env
@@ -684,6 +699,19 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await typeInAddressBar(page, 'data:text/html,koloft-e2e-data-addr')
       await page.waitForTimeout(NO_ROUTE_SETTLE_MS)
       expect((await guestUrls(app)).filter((u) => u.includes('koloft-e2e-data-addr'))).toEqual([])
+
+      const opensData = server.page(
+        '/opens-data',
+        `<button onclick="window.open('data:text/html,%3Ctitle%3Edata-popup%3C/title%3Eshown')">open</button>`
+      )
+      await typeInAddressBar(page, opensData)
+      const tabsBefore = await openTabs(page).count()
+      await (await guestByUrl(app, '/opens-data')).click('button')
+      await expect(tabByTitle(page, 'data-popup')).toHaveCount(1, { timeout: 30_000 })
+      await expect(openTabs(page)).toHaveCount(tabsBefore + 1)
+      const shown = await guestByUrl(app, 'data-popup')
+      await expect(shown.locator('body')).toHaveText('shown')
+      expect(await popupPages(app)).toEqual([])
     } finally {
       await server.close()
     }
