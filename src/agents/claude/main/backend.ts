@@ -1758,9 +1758,7 @@ export class ClaudeBackend implements SessionBackend {
       extraEnv: plan.extraEnv,
       envSetForThisTab: plan.envSetForThisTab
     })
-    const ownPick = machine?.attachTo
-      ? keptPick
-      : ownPickOf(spec.model ? undefined : keptPick?.model, effort)
+    const ownPick = machine?.attachTo ? keptPick : ownPickOf(spec.model ?? keptPick?.model, effort)
     tracker.setOwnPick(handle.id, ownPick ?? {})
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)

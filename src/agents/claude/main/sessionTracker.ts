@@ -1403,7 +1403,7 @@ export class SessionTracker extends EventEmitter<{
   setOwnPick(tabId: string, pick: OwnPick): void {
     this.ownPicks.set(tabId, pick)
     const t = this.tracked.get(tabId)
-    if (!t) return
+    if (!t?.info.alive) return
     t.info.ownPick = pick
     this.updateSoon()
   }
@@ -2164,8 +2164,9 @@ export class SessionTracker extends EventEmitter<{
       this.ingestToolDone(t, obj)
     }
     this.ingestTaskNotification(t, obj)
-    const output = t.caughtUp || t.fresh ? commandOutputOf(obj) : null
-    if (t.caughtUp || t.fresh) this.followOwnPick(t, obj, output?.text)
+    const live = t.caughtUp || t.fresh || recTs >= t.bindMs
+    const output = live ? commandOutputOf(obj) : null
+    if (live) this.followOwnPick(t, obj, output?.text)
     if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content

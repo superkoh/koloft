@@ -47,5 +47,5 @@ export async function modelToResumeOn(
   const answered = machine ? lastModelOnMachine(machine, sessionId) : lastModelHere(sessionId)
   const last = await answered.catch(() => undefined)
   if (last === THE_SETTINGS_DECIDE) return undefined
-  return newestOfItsFamily(pickedSinceItsLastReply ?? last)
+  return newestOfItsFamily(pickedSinceItsLastReply) ?? newestOfItsFamily(last)
 }
