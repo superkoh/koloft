@@ -1396,6 +1396,10 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   made one run with the click before them. That run used the Playwright library as the
   client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
   inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
+- **After its server went away, a client comes back only at the same address.** With the
+  relay stopped and started again at the same port and path, playwright MCP 0.0.88 connected
+  again by itself at its next call; `playwright-cli` 0.1.25 said the browser is not open,
+  "please run open first", and worked after one more `open`. Measured 2026-12-21.
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
@@ -5544,3 +5548,45 @@ signals `-pgid` only while the check says the group is there.
 - Measured 2026-12-22 on macOS 27.2 with OrbStack 2.2.5 (Docker 29.8.2): a Node server
   held the port, then a container published it. The log had one such line at the moment of
   each of the five `ssh lab never came up` failures of the 2026-12-21 and 2026-12-22 runs.
+
+## §95 What the terminal host relies on: xterm's snapshot, TLS with a shared key, Node's signals
+
+- **`@xterm/addon-serialize` leaves the cursor right relative to the text it wrote, not at
+  an absolute place.** Written into a terminal with as many, more or fewer rows, its output
+  followed by the next text gave the same buffer as the original stream, 399 of 400 random
+  streams at each of the three sizes (the odd one, the same at all three, differed in one
+  line below the cursor). An absolute `CSI row;col H` added after it is right only when both terminals have the
+  same number of rows: with fewer, the next text lands on the last line. It does not replay
+  a sequence that was cut in the middle, nor modes such as focus reports; writing the modes
+  between `ESC 7` and `ESC 8` keeps the cursor where the text left it.
+- **A headless xterm answers terminal queries** (`onData`), so with no window open it can
+  answer for the terminal; with one open, both would answer.
+- **TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305` works between Electron's Node (BoringSSL)
+  and plain Node (OpenSSL)** over a Unix socket: right key connects, wrong key fails the
+  handshake on both sides with no application data, and a client that offers no PSK is
+  refused. Both ends were pinned to 1.2; 1.3 was not tried.
+- **A Unix socket path longer than 103 bytes is refused** (§3); listening or connecting by a
+  bare name from inside the folder works for any folder.
+- **`SIGUSR1` opens Node's inspector on a running process**, on a loopback port any
+  program can use to run code in it. `node --disable-sigusr1` turns that off.
+- Measured 2026-12-21 and 2026-12-22 on macOS 27.2 with Electron 43 and Node 24.23.0,
+  `@xterm/headless` and `@xterm/addon-serialize` 0.15.0-beta.299, with scripts that ran both ends.
+
+## §96 macOS "Allow in the Background", and how a logout reaches an Electron app
+
+- **A child that outlives an app puts the app under System Settings ▸ General ▸ Login
+  Items ▸ "Allow in the Background"**, with one notification the first time. Nothing in the
+  app turns that notification off.
+- **Turning the app's switch off ends such a child**: SIGTERM at once, and
+  again about 1 s after the app quits while the switch is off. A child
+  started while the app is open works as usual until then.
+- **An ordinary user can read the switch.** `/var/db/com.apple.backgroundtaskmanagement/`
+  holds `BackgroundItems-v<n>-<user UUID>.btm`, mode 0644, a keyed-archive plist;
+  `dsmemberutil getuuid -u <uid>` gives the UUID. The item named `8192.<bundle id>` has a
+  `disposition`: 11 with the switch on, 9 with it off (the bit worth 2 is "allowed"). No such item: the app
+  never had a child outlive it, so nothing was turned off. Apple documents none of
+  this.
+- **Shutdown, restart and logout fire `powerMonitor`'s `shutdown` 6–27 ms before
+  `before-quit`; ⌘Q fires no `shutdown`.** A quit held for 3 s and then let through still
+  let the logout finish.
+- Measured 2026-12-21 on macOS 27.2 in a tart VM with a signed app on Electron 43.
