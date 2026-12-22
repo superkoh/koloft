@@ -475,7 +475,7 @@ test('a Claude session whose thinking was moved up twice with Shift+Up comes bac
   try {
     const page = await app.firstWindow()
     await waitBooted(page)
-    await startSessionIn(page, 'ws-a', { method: 'Claude' })
+    await startSessionIn(page, 'ws-a')
     const [claude] = await waitForCalls(env, 1, 60_000)
     expect(flagAfter(claude.argv, '--effort')).toBe('low')
     await tabOf(wsRows(page, 'ws-a').first())
