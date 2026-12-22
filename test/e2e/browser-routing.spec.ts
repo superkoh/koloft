@@ -37,6 +37,7 @@ import {
   globeIcon,
   guestByUrl,
   guestContents,
+  mouseAwayFromHoverTips,
   newWebTab,
   openBrowser,
   openTabs,
@@ -477,6 +478,7 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
       await openBrowser(page)
       await expect(openTabs(page)).toHaveCount(0)
+      await mouseAwayFromHoverTips(page)
       expect(await popupDrawnAt(app, 'Popped')).toBeNull()
       expect(await seenClosed()).toBe(false)
 

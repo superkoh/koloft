@@ -363,11 +363,16 @@ export async function popupDrawnAt(app: ElectronApplication, title: string): Pro
   }, title)
 }
 
+export async function mouseAwayFromHoverTips(page: Page): Promise<void> {
+  await page.mouse.move(1, 1)
+}
+
 export async function expectPopupFillsItsTab(
   app: ElectronApplication,
   page: Page,
   title: string
 ): Promise<void> {
+  await mouseAwayFromHoverTips(page)
   await expect(async () => {
     const tab = (await page.locator('.wb-panel div.bguest:visible').boundingBox())!
     const drawn = await popupDrawnAt(app, title)

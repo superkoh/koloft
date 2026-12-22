@@ -20,6 +20,7 @@ import {
   openBrowser,
   openTabs,
   pinnedTab,
+  mouseAwayFromHoverTips,
   popupDrawnAt,
   rendererZoomFactor,
   tabByTitle,
@@ -453,7 +454,7 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
   })
 
   // PLATFORM§8
-  test('a popup’s tab works like any other web tab — address bar, Back, Forward, Reload, find, zoom — and what Koloft draws over it (its page’s own alert, a menu, ⌘P, another tab) is seen in place of the page, which is back once that is gone', async ({
+  test('a popup’s tab works like any other web tab — address bar, Back, Forward, Reload, find, zoom — and what Koloft draws over it (its page’s own alert, a menu, ⌘P, the tip of a tab the mouse rests on, another tab) is seen in place of the page, which is back once that is gone', async ({
     app,
     page,
     env
@@ -543,6 +544,11 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
         () => sendShortcut(app, 'shortcut:command-palette'),
         page.locator('.modal.palette'),
         () => page.keyboard.press('Escape')
+      )
+      await givesWayTo(
+        () => tabByTitle(page, 'first').hover(),
+        page.locator('.kt-tip'),
+        () => mouseAwayFromHoverTips(page)
       )
       await givesWayTo(
         () => tabByTitle(page, 'opener').click(),
