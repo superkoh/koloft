@@ -662,7 +662,8 @@ export class MachineCodexUpstream implements CodexUpstream {
     const threadId = this.o.openThreadId()
     const resumed = threadId ? await this.ownRequest('thread/resume', { threadId }) : undefined
     if (this.stopping || this.ws !== ws) return
-    if (this.onANewServer && refusedForNoTurnYet(resumed)) return this.failure(noLongerRunning(''))
+    if (this.onANewServer && (!threadId || refusedForNoTurnYet(resumed)))
+      return this.failure(noLongerRunning(''))
     this.onANewServer = false
     if (resumed?.result) this.turnRunsIn = threadIsActive(resumed) ? threadId : undefined
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? threadId : undefined
