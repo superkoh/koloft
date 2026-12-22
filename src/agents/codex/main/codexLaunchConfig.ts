@@ -109,12 +109,13 @@ const matchesCodexPattern = (name: string, pattern: string): boolean =>
     'i'
   ).test(name)
 
-const theFlagWouldSplit = (name: string): boolean => name.includes('.')
+const withNoDotTheFlagWouldSplitAt = (name: string): string => name.replaceAll('.', '?')
 
 // ADR-0052 CODEX§38
 export function commandsKeepKoloftsVariables(ownersPolicy: unknown): string[] {
   const { inherit, include_only, filters, set } = record(ownersPolicy)
   const filterActions = Object.values(record(filters))
+  const theirFilterNames = Object.keys(record(filters)).map((name) => name.toLowerCase())
   const onlyThese = stringList(include_only)
   const filtersKeepOnlySome = filterActions.includes('include')
   const startsFromAll = !inherit || inherit === 'all'
@@ -135,7 +136,8 @@ export function commandsKeepKoloftsVariables(ownersPolicy: unknown): string[] {
     ...(startsFromAll ? [] : ['shell_environment_policy.inherit="all"']),
     ...(filterActions.length
       ? kept
-          .filter((name) => !theFlagWouldSplit(name))
+          .filter((name) => !theirFilterNames.includes(name.toLowerCase()))
+          .map(withNoDotTheFlagWouldSplitAt)
           .map((name) => `shell_environment_policy.filters.${name}="include"`)
       : [`shell_environment_policy.include_only=${JSON.stringify(kept)}`])
   ]
