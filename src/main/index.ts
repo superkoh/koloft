@@ -3894,7 +3894,7 @@ app.whenReady().then(() => {
     writeCards()?.checkHeld()
   })
   powerMonitor.on('resume', () => void freshness?.sweep({ host: null }))
-  // PLATFORM§95
+  // PLATFORM§96
   powerMonitor.on('shutdown', () => {
     macBeganToShutDownAt = Date.now()
   })
@@ -5370,12 +5370,9 @@ function registerIpc(): void {
   ipcMain.on(CH.terminal.sessionScreen, (e) => {
     e.returnValue = ptyMgr.sessionScreen ?? null
   })
-  ipcMain.on(
-    CH.terminal.kill,
-    (_e, id: string, restarting: unknown) => {
-      if (!terminalsRunOn) void killTabPty(id, restarting === true)
-    }
-  )
+  ipcMain.on(CH.terminal.kill, (_e, id: string, restarting: unknown) => {
+    if (!terminalsRunOn) void killTabPty(id, restarting === true)
+  })
   ipcMain.on(CH.tabs.moved, (_e, oldTabId: unknown, newTabId: unknown) => {
     if (typeof oldTabId !== 'string' || typeof newTabId !== 'string') return
     ptyMgr.moveOwner(oldTabId, newTabId)

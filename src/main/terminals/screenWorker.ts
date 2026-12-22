@@ -42,7 +42,7 @@ function newScreen(size: { cols: number; rows: number }, answer: (text: string) 
 const KEEP_THE_CURSOR = '\x1b7'
 const CURSOR_AS_KEPT = '\x1b8'
 
-// PLATFORM§94
+// PLATFORM§95
 function asOutput({ serializer, modes, tail }: Screen): string {
   const unfinished = UNFINISHED_SEQUENCE.exec(tail)?.[0] ?? ''
   const drawn = serializer.serialize({ scrollback: SCROLLBACK_LINES })

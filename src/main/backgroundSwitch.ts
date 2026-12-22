@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 
-// PLATFORM§95
+// PLATFORM§96
 const SWITCHES_FOLDER = '/var/db/com.apple.backgroundtaskmanagement'
 const ALLOWED = 2
 export const SWITCHES_PAGE = 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'

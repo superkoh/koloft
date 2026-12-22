@@ -70,7 +70,7 @@ export function startTerminalHost(
   folder: string,
   wentWrong: (what: string) => void
 ): RunningHost {
-  // ADR-0042 ADR-0062 PLATFORM§94
+  // ADR-0042 ADR-0062 PLATFORM§95
   const [file, ...args] = aboveItsTools([node, '--disable-sigusr1', program, folder])
   const child = spawn(file, args, {
     cwd: '/',

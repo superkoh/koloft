@@ -67,7 +67,7 @@ export type FromHost =
 export const socketOf = (hostPid: number): string => `${hostPid}.sock`
 export const holderFileOf = (hostPid: number): string => `${hostPid}.koloft`
 
-// ADR-0062 PLATFORM§94
+// ADR-0062 PLATFORM§95
 export const BOTH_ENDS_PROVE_THE_KEY = {
   ciphers: 'ECDHE-PSK-CHACHA20-POLY1305',
   minVersion: 'TLSv1.2',
