@@ -3042,6 +3042,15 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   prices every token at the short-prompt rate (Codex's long-context tier, CODEX§13, is
   applied per request; this one is not). Both bare ids were in transcripts on the dev Mac on 2026-10-11
   (17 and 5 records).
+  **Opus 5.6 (`claude-opus-5-6`) $4/$20, 1M, cache read $0.20, and Sonnet 5.6
+  (`claude-sonnet-5-6`) $2/$10, 1M, cache read $0.10** — the default `opus` and `sonnet`
+  on most plans since CC 2.1.354. Input, output and window: the 2.1.354 changelog ("Added
+  Claude Opus 5.6 (`claude-opus-5-6`) … 1M context, $4/$20 per Mtok"; "Added Claude Sonnet
+  5.6 (`claude-sonnet-5-6`) … 1M context, $2/$10 per Mtok"). Cache reads: the claude-api
+  skill's catalog (cached 2026-12-10; "Same prices as the 5.5 models (cache reads $0.20 on
+  Opus, $0.10 on Sonnet)"). Cache writes are taken as the usual 1.25× and 2×, not measured
+  on these two. All read 2026-12-22. The bare Opus id was in transcripts on the dev Mac
+  that day; the Sonnet one was not yet.
 
 Evidence: probe edge shapes curl-verified 2026-08-17; latency measured 2026-08-19–20;
 classifier fallback seen 2026-08-20. Koloft dependents:
