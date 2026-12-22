@@ -37,6 +37,7 @@ import type { GitAccount, GitLoginProgress, WorkspaceGitAccount } from '../../sr
 
 const MACHINE = 'devbox'
 const A_CHECK_IS_DONE_WITHIN_MS = 10_000
+const A_LATE_ANSWER_IS_TAKEN_IN_WITHIN_MS = 500
 const SSH_REFUSED = 'ssh: connect to host devbox port 22: Connection refused'
 
 const carol: GitAccount = {
@@ -67,12 +68,20 @@ const FAKE_GCM = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-gcm.js')
 let machineHome: string
 let machine: 'up' | 'down' | 'silent'
 let linkBreaksDuringACheck: Promise<void> | undefined
+let answersArrive: Promise<void> | undefined
+let answersOnTheWay: number
 let beforeForgetting: (() => Promise<void>) | undefined
 let machineHasNoTimeoutCommand: boolean
 let githubRepo: { owner: string; name: string } | null
 
 function tokenFile(): string {
   return path.join(machineHome, REMOTE_GIT_DIR, 'secrets', fileNameOf(carol.id))
+}
+
+async function untilAnswersArrive(arrive = answersArrive): Promise<void> {
+  if (!arrive) return
+  answersOnTheWay++
+  await arrive
 }
 
 const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
@@ -91,7 +100,8 @@ const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
     const said = { stdout: '', stderr: '' }
     child.stdout.on('data', (d) => (said.stdout += d))
     child.stderr.on('data', (d) => (said.stderr += d))
-    child.on('close', (code) => {
+    child.on('close', async (code) => {
+      if (script === ASK_PLATFORMS) await untilAnswersArrive()
       if (script === MACHINE_PREFLIGHT && machineHasNoTimeoutCommand)
         said.stdout = said.stdout.replace(/^timeout\n/m, '')
       done({ code, ...said })
@@ -132,6 +142,8 @@ beforeEach(async () => {
   })
   machine = 'up'
   linkBreaksDuringACheck = undefined
+  answersArrive = undefined
+  answersOnTheWay = 0
   beforeForgetting = undefined
   machineHasNoTimeoutCommand = false
   githubRepo = null
@@ -575,6 +587,49 @@ describe('a repository of an organization on GitHub Enterprise, and the accounts
       await signedInAgainShows('third-token', 'push', {})
     },
     4 * A_CHECK_IS_DONE_WITHIN_MS
+  )
+
+  it.each(HERE_AND_THERE)(
+    'on %s, signing in again before the organization answered about the old token asks about the new one, and the late answer about the old token changes nothing',
+    async (_name, where) => {
+      const [erin] = await keptEverywhere('erin')
+      github.setAccess(tokenOf('erin'), REPO, 'org-blocked')
+      github.addUser('new-token', { login: 'erin' })
+      github.setAccess('new-token', REPO, 'org-wants-sso')
+      const ws = workspaceOn(where)
+      const s = service()
+      let letAnswersArrive = (): void => {}
+      answersArrive = new Promise<void>((r) => (letAnswersArrive = r))
+      const realFetch = globalThis.fetch
+      const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+        const answer = await realFetch(url, init)
+        await untilAnswersArrive()
+        return answer
+      })
+      try {
+        await s.pick(ws, erin.id)
+        await expect.poll(() => answersOnTheWay, { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toBe(1)
+        answersArrive = undefined
+
+        expect(
+          await s.addToken({
+            platform: 'ghes',
+            url: github.url,
+            token: 'new-token',
+            machine: where
+          })
+        ).toEqual({ ok: true, login: 'erin' })
+        await erinShows(s, ws, WANTS_SSO)
+
+        letAnswersArrive()
+        await new Promise((r) => setTimeout(r, A_LATE_ANSWER_IS_TAKEN_IN_WITHIN_MS))
+        await erinShows(s, ws, WANTS_SSO)
+      } finally {
+        letAnswersArrive()
+        fetching.mockRestore()
+      }
+    },
+    3 * A_CHECK_IS_DONE_WITHIN_MS
   )
 
   it('on a machine, even one with no timeout command, the one account there that can push is suggested', async () => {

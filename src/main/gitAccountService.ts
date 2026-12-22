@@ -145,6 +145,12 @@ function identityFailure(platform: GitPlatform, me: Identity & { ok: false }): s
   return `${who} did not say which account signed in. Try again.`
 }
 
+interface OrgCheck {
+  id: string
+  wsPath: string
+  blocked?: { org: string; sso?: true }
+}
+
 export interface GitAccountServiceDeps {
   userData: string
   requestDir: string
@@ -180,7 +186,7 @@ export class GitAccountService {
   private machineSyncs = new Map<string, Promise<boolean>>()
   private offline = new Set<string>()
   private found = new Map<string, GitAccountSuggestion>()
-  private orgBlocked = new Map<string, { id: string; org: string; sso?: true; wsPath: string }>()
+  private orgChecks = new Map<string, OrgCheck>()
   private remotes = new Map<string, RepoRemotes>()
   private sshHosts = new Map<string, Promise<string | null>>()
   private scanned = new Map<string, string>()
@@ -547,7 +553,7 @@ export class GitAccountService {
     const repo = this.keys.known(wsPath)
     const a = this.pickFor(repo)
     if (!repo || !a) return undefined
-    const blocked = this.orgBlocked.get(repo)
+    const check = this.orgChecks.get(repo)
     const ssh = this.sshView(repo, a)
     return {
       id: a.id,
@@ -557,10 +563,11 @@ export class GitAccountService {
       ...(a.author && { author: a.author }),
       status: a.status,
       sharedWith: this.keys.workspacesOf(repo).filter((p) => p !== wsPath),
-      ...(blocked?.id === a.id && {
-        pushBlockedByOrg: blocked.org,
-        ...(blocked.sso && { pushNeedsSso: true })
-      }),
+      ...(check?.blocked &&
+        check.id === a.id && {
+          pushBlockedByOrg: check.blocked.org,
+          ...(check.blocked.sso && { pushNeedsSso: true })
+        }),
       ...(ssh && { ssh })
     }
   }
@@ -647,7 +654,7 @@ export class GitAccountService {
       void gitTokenDelete(before.host, before.login)
     this.checks.signedIn(account.id)
     this.changed()
-    this.askBlockedOrgsAgain(account)
+    this.askOrgsAgain(account)
     return account
   }
 
@@ -663,7 +670,7 @@ export class GitAccountService {
     await this.checks.whileSavingSignIn(account.id, machine, () =>
       this.putOnMachine(machine, account, before, secret)
     )
-    this.askBlockedOrgsAgain(account, machine)
+    this.askOrgsAgain(account, machine)
   }
 
   private async putOnMachine(
@@ -893,7 +900,7 @@ export class GitAccountService {
     const machine = this.machineOf(repo)
     setGitPick(barePath(repo), id, machine)
     this.keys.set(wsPath, repo)
-    this.orgBlocked.delete(repo)
+    this.orgChecks.delete(repo)
     const account = this.account(id ?? undefined, machine)
     const checkOrg = (): void => {
       if (account && isGhPlatform(account.platform))
@@ -931,22 +938,22 @@ export class GitAccountService {
     account: GitAccount,
     machine?: string
   ): Promise<void> {
+    const check: OrgCheck = { id: account.id, wsPath }
+    this.orgChecks.set(repo, check)
     const where = await this.d.repoOf(wsPath)
     if (!where) return
     const found = await this.pushAccess([account], `${where.owner}/${where.name}`, machine)
     const access = found?.[0]
-    if (access?.kind !== 'org-blocked' || this.pickFor(repo)?.id !== account.id) return
-    this.orgBlocked.set(repo, { id: account.id, org: access.org, sso: access.sso, wsPath })
+    if (access?.kind !== 'org-blocked' || this.orgChecks.get(repo) !== check) return
+    check.blocked = access
     this.d.picksChanged()
   }
 
-  private askBlockedOrgsAgain(account: GitAccount, machine?: string): void {
-    for (const [repo, { id, wsPath }] of [...this.orgBlocked]) {
-      if (id !== account.id || this.machineOf(repo) !== machine) continue
-      this.orgBlocked.delete(repo)
-      this.d.picksChanged()
-      void this.checkOrgAccess(wsPath, repo, account, machine)
-    }
+  private askOrgsAgain(account: GitAccount, machine?: string): void {
+    for (const [repo, { id, wsPath }] of [...this.orgChecks])
+      if (id === account.id && this.machineOf(repo) === machine)
+        void this.checkOrgAccess(wsPath, repo, account, machine)
+    this.d.picksChanged()
   }
 
   private async suggestNow(wsPath: string, network: boolean): Promise<GitAccountSuggestion> {
