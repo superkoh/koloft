@@ -61,6 +61,7 @@ export interface ServedTerminals {
 export interface HostHooks {
   told(message: ToHost): void
   koloftLeft(): void
+  stoppedAtRest(tabId: string): void
   nothingLeft(): void
 }
 
@@ -275,7 +276,9 @@ export function serveTerminals(
       if (!rests) t.atRestSince = undefined
       else {
         t.atRestSince ??= Date.now()
-        if (Date.now() - t.atRestSince >= stopsWhatRestsForMs!) hangUp(t)
+        if (Date.now() - t.atRestSince < stopsWhatRestsForMs!) continue
+        hooks.stoppedAtRest(t.outlivesKoloft.tabId)
+        hangUp(t)
       }
     }
   }

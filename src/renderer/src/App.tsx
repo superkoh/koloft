@@ -635,10 +635,13 @@ export default function App(): JSX.Element {
   useEffect(() => {
     return window.api.app.onQuitRequested((question) => {
       const { setQuitAsked } = useStore.getState()
-      const nothingToSave = (): void => {
-        if (!question) return window.api.app.approveQuit()
-        window.api.app.holdQuit()
-        setQuitAsked(question)
+      const nothingToSave = (beforeQuitting?: () => void): void => {
+        if (question) {
+          window.api.app.holdQuit()
+          return setQuitAsked({ ...question, beforeQuitting })
+        }
+        beforeQuitting?.()
+        window.api.app.approveQuit()
       }
       setQuitAsked(null)
       void flushNotes().then(() => {
@@ -648,10 +651,7 @@ export default function App(): JSX.Element {
         useStore.getState().setUnsavedPrompt({
           files: labelPaths(dirty),
           onCancel: () => window.api.app.declineQuit(),
-          onDiscard: () => {
-            discardAll(dirty)
-            nothingToSave()
-          },
+          onDiscard: () => nothingToSave(() => discardAll(dirty)),
           onSave: async () => {
             const ok = await saveAll(dirty)
             useStore.getState().setUnsavedPrompt(null)

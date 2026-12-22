@@ -21,6 +21,7 @@ import {
   SAID,
   said,
   socketOf,
+  stoppedAtRestFileOf,
   STOPPED_BY_MACOS,
   THE_HOST_ITSELF,
   throwingOnlyLater,
@@ -57,6 +58,11 @@ export interface RunningHost {
   pid: number | undefined
   link: Duplex
   isToldToEnd?: boolean
+}
+
+export interface StoppedWithoutKoloft {
+  byMacos: boolean
+  atRest: string[]
 }
 
 export interface TerminalBack extends HeldTerminal {
@@ -169,6 +175,7 @@ const WAIT_UNTIL_THEY_HAVE_ENDED =
 
 const AN_ANSWERING_HOST_TAKES_AT_MOST_MS = 10_000
 const A_HOSTS_SOCKET = /^(\d+)\.sock$/
+const A_TAB_STOPPED_AT_REST = /^(.+)\.rested$/
 
 class HostLink {
   private readonly running = new Map<number, HostedTerminal>()
@@ -254,8 +261,6 @@ class HostLink {
   }
 }
 
-type Met = 'back' | 'unusable'
-
 // ADR-0061 ADR-0062
 export class TerminalHost implements Terminals {
   private own: HostLink | undefined
@@ -285,15 +290,14 @@ export class TerminalHost implements Terminals {
     return this.key !== undefined
   }
 
-  start(): RunningHost {
-    return this.startOwn().host
+  start(): number | undefined {
+    return this.startOwn().host.pid
   }
 
   settleIn(folder: string, stopsWhatRestsForMs: number): void {
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
     fs.chmodSync(folder, 0o700)
     this.settling = { folder, stopsWhatRestsForMs }
-    if (this.own) this.settle(this.own)
   }
 
   adoptableWith(key: string): void {
@@ -316,27 +320,38 @@ export class TerminalHost implements Terminals {
     for (const link of this.links) link.tell(THE_HOST_ITSELF, { browserControlOn: relayPort })
   }
 
-  async takeBack(
-    each: (back: TerminalBack) => void
-  ): Promise<{ macosStoppedWhatWasLeft: boolean }> {
-    if (!this.settling) return { macosStoppedWhatWasLeft: false }
-    const { folder } = this.settling
-    const macosStoppedWhatWasLeft = fs.existsSync(path.join(folder, STOPPED_BY_MACOS))
-    const { key } = this
-    const left = fs
+  get anotherIsLeft(): boolean {
+    return !!this.settling && this.leftIn(this.settling.folder).some(pidAlive)
+  }
+
+  private leftIn(folder: string): number[] {
+    return fs
       .readdirSync(folder)
       .flatMap((name) => Number(A_HOSTS_SOCKET.exec(name)?.[1]) || [])
       .filter((pid) => pid !== this.pid)
+  }
+
+  async takeBack(each: (back: TerminalBack) => void): Promise<StoppedWithoutKoloft> {
+    if (!this.settling) return { byMacos: false, atRest: [] }
+    const { folder } = this.settling
+    const byMacos = fs.existsSync(path.join(folder, STOPPED_BY_MACOS))
+    const { key } = this
     await Promise.all(
-      left.map(async (pid) => {
-        const met = key && (await this.meet(folder, key, pid, each))
-        if (met === 'back' || heldByALiveKoloft(folder, pid)) return
-        await endTheHostAndItsTerminals(folder, pid)
+      this.leftIn(folder).map(async (pid) => {
+        if (pidAlive(pid)) {
+          if (!key || (await this.meet(folder, key, pid, each))) return
+          if (heldByALiveKoloft(folder, pid)) return
+          if (!(await endTheHostAndItsTerminals(folder, pid))) return
+        }
         removeItsFiles(folder, pid)
       })
     )
     this.nothingWasStoppedByMacos()
-    return { macosStoppedWhatWasLeft }
+    const atRest = fs
+      .readdirSync(folder)
+      .flatMap((name) => A_TAB_STOPPED_AT_REST.exec(name)?.[1] ?? [])
+    for (const tabId of atRest) fs.rmSync(path.join(folder, stoppedAtRestFileOf(tabId)))
+    return { byMacos, atRest }
   }
 
   private nothingWasStoppedByMacos(): void {
@@ -373,9 +388,7 @@ export class TerminalHost implements Terminals {
 
   private startOwn(): HostLink {
     if (this.own) return this.own
-    const link = this.follow(this.startHost(), () => {
-      if (this.own === link) this.own = undefined
-    })
+    const link = this.follow(this.startHost())
     link.host.link.on(
       'data',
       readFrames((kind, id, body) => link.heard(kind, id, body))
@@ -391,12 +404,12 @@ export class TerminalHost implements Terminals {
       link.tell(THE_HOST_ITSELF, { settle: { ...this.settling, koloftPid: process.pid } })
   }
 
-  private follow(host: RunningHost, closed: () => void): HostLink {
+  private follow(host: RunningHost): HostLink {
     const link = new HostLink(
       host,
       () => {
         this.links.delete(link)
-        closed()
+        if (this.own === link) this.own = undefined
       },
       this.browserControlMoved
     )
@@ -410,7 +423,7 @@ export class TerminalHost implements Terminals {
     key: string,
     pid: number,
     each: (back: TerminalBack) => void
-  ): Promise<Met> {
+  ): Promise<boolean> {
     return new Promise((resolve) => {
       const raw = inFolder(folder, () => net.connect(socketOf(pid)))
       const socket = connect({
@@ -420,13 +433,13 @@ export class TerminalHost implements Terminals {
         pskCallback: () => ({ psk: Buffer.from(key, 'hex'), identity: 'koloft' })
       })
       let link: HostLink | undefined
-      const done = (met: Met): void => {
+      const done = (met: boolean): void => {
         clearTimeout(tooLate)
-        if (met === 'unusable') raw.destroy()
+        if (!met) raw.destroy()
         resolve(met)
       }
-      const tooLate = setTimeout(() => done('unusable'), AN_ANSWERING_HOST_TAKES_AT_MOST_MS)
-      const lost = (): void => done('unusable')
+      const tooLate = setTimeout(() => done(false), AN_ANSWERING_HOST_TAKES_AT_MOST_MS)
+      const lost = (): void => done(false)
       for (const end of [raw, socket]) end.on('error', lost)
       socket.on('close', lost)
       socket.on('secureConnect', () =>
@@ -438,9 +451,9 @@ export class TerminalHost implements Terminals {
           if (link) return link.heard(kind, id, body)
           const message = JSON.parse(body) as FromHost
           if (!('holds' in message)) return
-          link = this.follow({ pid: message.hostPid, link: socket }, () => {})
+          link = this.follow({ pid: message.hostPid, link: socket })
           for (const held of message.holds) each(link.back(held))
-          done('back')
+          done(true)
         })
       )
     })
@@ -455,9 +468,10 @@ function heldByALiveKoloft(folder: string, hostPid: number): boolean {
   }
 }
 
-async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<void> {
+async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<boolean> {
   const running = await sharedProcessTable.fresh()
-  if (!running?.byPid.get(pid)?.command.endsWith(` ${folder}`)) return
+  if (!running) return false
+  if (!running.byPid.get(pid)?.command.endsWith(` ${folder}`)) return true
   const itsGroups = (running.childrenOf.get(pid) ?? []).map((child) => -child)
   const kill = (pidOrGroup: number): void => {
     try {
@@ -468,4 +482,5 @@ async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<v
   const deadline = Date.now() + HANGUP_GRACE_MS
   while (itsGroups.some(pidAlive) && Date.now() < deadline) await sleep(50)
   itsGroups.forEach(kill)
+  return true
 }

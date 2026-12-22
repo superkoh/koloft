@@ -1,5 +1,5 @@
-import { execFileSync } from 'child_process'
 import type { BackgroundItem, QuitQuestion, SessionStatus, WorkInHand } from '@shared/types'
+import { processTableNow } from './processTable'
 
 export interface TabAtQuit {
   title: string
@@ -34,15 +34,10 @@ export function quitQuestion(tabs: TabAtQuit[], terminals: string[]): QuitQuesti
 }
 
 export function commandsRunIn(shells: number[]): string[] {
-  if (!shells.length) return []
-  const processes = execFileSync('ps', ['-Axo', 'ppid=,command='], {
-    encoding: 'utf8',
-    maxBuffer: Infinity
-  }).split('\n')
+  const table = shells.length ? processTableNow() : null
   return shells.flatMap((shell) => {
-    const first = processes
-      .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
-      .find((found) => Number(found?.[1]) === shell)
-    return first ? [first[2].replace(/^\((.*)\)$/, '$1')] : []
+    const [first] = table?.childrenOf.get(shell) ?? []
+    const command = first && table?.byPid.get(first)?.command
+    return command ? [command.replace(/^\((.*)\)$/, '$1')] : []
   })
 }

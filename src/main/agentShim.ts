@@ -6,7 +6,7 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
 import { GIT_TIMEOUT_MS } from './gitStatus'
-import { KOLOFT_IS_RUNNING, NEWID_FN, NO_REPLY_ENV } from './openShimScript'
+import { KOLOFT_IS_RUNNING, koloftIsRunning, NEWID_FN, NO_REPLY_ENV } from './openShimScript'
 import { REMOTE_HOOK_DIR } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
@@ -176,6 +176,7 @@ export function folderAgentShim(
   requestDir: string,
   guide: string,
   cannotWriteTheRequest: string,
+  koloftPidFile: string | undefined,
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
@@ -183,6 +184,10 @@ case "\${1:-help}" in help|--help) cat ${shq(guide)}; exit 0 ;; esac
 dir=${shq(requestDir)}
 if [ ! -d "$dir" ]; then
   echo "koloft: this ${BACKEND_LABEL[backend]} session is no longer linked to Koloft." >&2
+  exit 1
+fi
+if ! ${koloftIsRunning(koloftPidFile)}; then
+  echo "koloft: Koloft is not running." >&2
   exit 1
 fi
 tabfield="${PASS_FIELD}"
@@ -196,13 +201,14 @@ export function writeAgentShim(
   backend: BackendId,
   cannotWriteTheRequest: string,
   writeSudoShims: WriteSudoShims,
+  koloftPidFile?: string,
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): void {
   const guide = path.join(shimDir, 'koloft-guide.txt')
   fs.writeFileSync(guide, agentGuide() + '\n')
   fs.writeFileSync(
     path.join(shimDir, 'koloft'),
-    folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest, plugins),
+    folderAgentShim(backend, requestDir, guide, cannotWriteTheRequest, koloftPidFile, plugins),
     { mode: 0o755 }
   )
   writeSudoShims(shimDir)

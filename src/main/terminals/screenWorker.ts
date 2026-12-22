@@ -56,8 +56,10 @@ const CURSOR_AS_KEPT = '\x1b8'
 // PLATFORM§95
 function asOutput({ serializer, modes, tail }: Screen): string {
   const unfinished = UNFINISHED_SEQUENCE.exec(tail)?.[0] ?? ''
-  const drawn = serializer.serialize({ scrollback: SCROLLBACK_LINES })
-  return drawn + KEEP_THE_CURSOR + modes.replay() + CURSOR_AS_KEPT + unfinished
+  const range = { scrollback: SCROLLBACK_LINES }
+  const text = serializer.serialize({ ...range, excludeModes: true })
+  const itsModes = serializer.serialize(range).slice(text.length)
+  return text + KEEP_THE_CURSOR + itsModes + modes.replay() + CURSOR_AS_KEPT + unfinished
 }
 
 export function drawScreens(host: MessagePort): void {

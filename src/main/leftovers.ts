@@ -32,9 +32,14 @@ export const OPEN_REQUEST_FOLDER = new RegExp(`^koloft-cx-open-${OPEN_SHIM_TOKEN
 export interface TerminalHostPids {
   own(): number | undefined
   all(): number[]
+  holderFile(): string | undefined
 }
 
-let hosts: TerminalHostPids = { own: () => undefined, all: () => [] }
+let hosts: TerminalHostPids = {
+  own: () => undefined,
+  all: () => [],
+  holderFile: () => undefined
+}
 
 export function followTerminalHosts(pids: TerminalHostPids): void {
   hosts = pids
@@ -42,6 +47,8 @@ export function followTerminalHosts(pids: TerminalHostPids): void {
 
 // ADR-0062
 export const pidThatOutlivesThisRun = (): number => hosts.own() ?? process.pid
+
+export const fileNamingTheKoloftThatRuns = (): string | undefined => hosts.holderFile()
 
 export const isThisKolofts = (pid: number): boolean =>
   pid === process.pid || hosts.all().includes(pid)

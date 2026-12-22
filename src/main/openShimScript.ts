@@ -15,7 +15,10 @@ export const NEWID_FN = `newid() {
 
 // ADR-0062
 export const KOLOFT_PID_FILE_ENV = 'KOLOFT_PID_FILE'
-export const KOLOFT_IS_RUNNING = `kill -0 "$(cat "$${KOLOFT_PID_FILE_ENV}" 2>/dev/null)" 2>/dev/null`
+const pidIn = (file: string): string => `kill -0 "$(cat ${file} 2>/dev/null)" 2>/dev/null`
+export const KOLOFT_IS_RUNNING = pidIn(`"$${KOLOFT_PID_FILE_ENV}"`)
+export const koloftIsRunning = (pidFile: string | undefined): string =>
+  pidFile ? pidIn(shq(pidFile)) : 'true'
 
 export const OPEN_SHIM_HEAD = `#!/usr/bin/env bash
 : koloft open shim
@@ -80,10 +83,10 @@ write_drop() {
 export const TAB_OPEN_SHIM_SENT = 'koloft-open:sent'
 
 // CODEX§12
-function tabOpenShimScript(requestDir: string): string {
+function tabOpenShimScript(requestDir: string, koloftPidFile: string | undefined): string {
   const dir = shq(requestDir)
   return `${OPEN_SHIM_HEAD}
-[ -d ${dir} ] || passthrough "$@"
+[ -d ${dir} ] && ${koloftIsRunning(koloftPidFile)} || passthrough "$@"
 ${OPEN_SHIM_TARGET}
 if write_drop ${dir} ""; then echo ${TAB_OPEN_SHIM_SENT}; else echo koloft-open:blocked; fi
 exit 0
@@ -181,7 +184,8 @@ export interface OpenShim {
 export function writeOpenShim(
   root: string,
   token: string,
-  userZdotdir: string | undefined
+  userZdotdir: string | undefined,
+  koloftPidFile?: string
 ): OpenShim {
   const shimDir = path.join(root, token)
   const zdotDir = path.join(shimDir, 'zdot')
@@ -193,9 +197,13 @@ export function writeOpenShim(
   }
   try {
     fs.mkdirSync(zdotDir, { recursive: true })
-    fs.writeFileSync(path.join(shimDir, 'open'), tabOpenShimScript(shim.requestDir), {
-      mode: 0o755
-    })
+    fs.writeFileSync(
+      path.join(shimDir, 'open'),
+      tabOpenShimScript(shim.requestDir, koloftPidFile),
+      {
+        mode: 0o755
+      }
+    )
     for (const name of ZSH_DOTFILES)
       fs.writeFileSync(path.join(zdotDir, name), zdotFile(name, userZdotdir, zdotDir, shimDir))
     fs.writeFileSync(shim.bashEnv, bashEnvScript(shimDir))

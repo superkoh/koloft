@@ -351,7 +351,9 @@ export class PtyManager extends EventEmitter {
       cwd: args.cwd,
       env,
       namesItsProgram: followsThisMac,
-      ...(outlives && { outlivesKoloft: { restsWhen: outlives.restsWhen, note: noteOf(about) } })
+      ...(outlives && {
+        outlivesKoloft: { tabId: id, restsWhen: outlives.restsWhen, note: noteOf(about) }
+      })
     })
 
     const handle: PtyHandle = { ...about, proc }

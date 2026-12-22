@@ -15,6 +15,7 @@ import {
   KOLOFTS_FD,
   readFrames,
   socketOf,
+  stoppedAtRestFileOf,
   STOPPED_BY_MACOS,
   THE_HOST_ITSELF,
   told,
@@ -34,6 +35,14 @@ function serve(): void {
   let koloft: net.Socket = new net.Socket({ fd: KOLOFTS_FD, readable: true, writable: true })
 
   const ownFile = (name: string): string => path.join(settled!.folder, name)
+
+  const leaveWord = (name: string): void => {
+    try {
+      if (settled) fs.writeFileSync(ownFile(name), '')
+    } catch (error) {
+      console.error(error)
+    }
+  }
 
   const noteHolder = (pid: number | undefined): void => {
     if (!settled) return
@@ -68,6 +77,7 @@ function serve(): void {
       noteHolder(undefined)
       door.leadsTo(null)
     },
+    stoppedAtRest: (tabId) => leaveWord(stoppedAtRestFileOf(tabId)),
     nothingLeft: end
   })
 
@@ -106,7 +116,7 @@ function serve(): void {
       !terminals.hasKoloft() &&
       Date.now() - koloftLeftAt < MACOS_STOPS_WHAT_MAY_NOT_RUN_ON_WITHIN_MS
     terminals.hangUpAllAndEnd()
-    if (settled && justLeftAlone) fs.writeFileSync(ownFile(STOPPED_BY_MACOS), '')
+    if (justLeftAlone) leaveWord(STOPPED_BY_MACOS)
   })
 }
 

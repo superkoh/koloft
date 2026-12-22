@@ -184,6 +184,11 @@ export function QuitDialog(): JSX.Element | null {
     answer()
   }
   const cancel = (): void => leave(() => window.api.app.declineQuit())
+  const quit = (sessionsRunOn: boolean): void =>
+    leave(() => {
+      question?.beforeQuitting?.()
+      window.api.app.approveQuit(sessionsRunOn)
+    })
   useDialogKeys(!!question, [cancelRef, stopRef, keepRef], cancel)
 
   if (!question) return null
@@ -204,18 +209,10 @@ export function QuitDialog(): JSX.Element | null {
           <button ref={cancelRef} className="mini" onClick={cancel}>
             Cancel
           </button>
-          <button
-            ref={stopRef}
-            className="mini danger"
-            onClick={() => leave(() => window.api.app.approveQuit(false))}
-          >
+          <button ref={stopRef} className="mini danger" onClick={() => quit(false)}>
             Stop all &amp; quit
           </button>
-          <button
-            ref={keepRef}
-            className="btn-primary"
-            onClick={() => leave(() => window.api.app.approveQuit(true))}
-          >
+          <button ref={keepRef} className="btn-primary" onClick={() => quit(true)}>
             Keep running &amp; quit
           </button>
         </div>

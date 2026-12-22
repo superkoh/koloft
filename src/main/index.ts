@@ -505,7 +505,11 @@ const terminalHost = new TerminalHost(
     }),
   () => writeRelayEnv(ptyTabIds())
 )
-followTerminalHosts({ own: () => terminalHost.pid, all: () => terminalHost.pids })
+followTerminalHosts({
+  own: () => terminalHost.start(),
+  all: () => terminalHost.pids,
+  holderFile: () => terminalHost.holderFile()
+})
 const ptyMgr = new PtyManager(terminalHost)
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
@@ -829,7 +833,8 @@ const attentionDeps: PluginStartDeps['sessions']['attention'] = {
   asleep: (tabId) => sleepers.has(tabId),
   watching: watchedTab,
   // PLATFORM§35
-  outlivesKoloft: attachedToAnAgentThatKeptRunning,
+  outlivesKoloft: (tabId) =>
+    attachedToAnAgentThatKeptRunning(tabId) || ranOnWhileKoloftWasGone.has(tabId),
   waitsOnAnother: (tabId) => {
     const me = sessionOfTab(tabId)
     return (
@@ -963,6 +968,8 @@ function syncRelayBindings(all: SessionInfo[]): void {
     )
       relayClientEvicted(s.tabId, 'a new session took over this tab')
     relayTabRebound(s.tabId, s.sessionId || null)
+    if (s.sessionId && opensLater.delete(s.sessionId))
+      shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(s.sessionId)), s.tabId)
   }
   for (const tabId of [...boundSessions.keys()]) {
     if (seen.has(tabId)) continue
@@ -2634,7 +2641,7 @@ const STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS = 30 * 60_000
 let hostKeyRead: Promise<void> | undefined
 
 function terminalsMayOutliveKoloft(): Promise<void> {
-  return (hostKeyRead ??= keyOfTheTerminalHosts().then((key) => {
+  return (hostKeyRead ??= keyOfTheTerminalHosts(terminalHost.anotherIsLeft).then((key) => {
     if (key) terminalHost.adoptableWith(key)
   }))
 }
@@ -2644,18 +2651,19 @@ let terminalsBack: Promise<void> | undefined
 // PLATFORM§96
 const LOGIN_ITEMS_PAGE = 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'
 const MACOS_STOPPED_THEM: Notice = {
-  text: 'macOS stopped what you left running. To let it run on next time, turn on Koloft in System Settings ▸ General ▸ Login Items.',
+  text: 'macOS stopped what you left running: Koloft is off in Login Items',
   opens: { at: 'login-items' }
 }
 
 function takeBackTerminals(): Promise<void> {
   return (terminalsBack ??= (async () => {
-    await terminalsMayOutliveKoloft()
+    if (terminalHost.anotherIsLeft) await terminalsMayOutliveKoloft()
     const agentsBack: Promise<void>[] = []
-    const { macosStoppedWhatWasLeft } = await terminalHost.takeBack((back) =>
+    const { byMacos, atRest } = await terminalHost.takeBack((back) =>
       agentsBack.push(takeBackTerminal(back))
     )
-    if (macosStoppedWhatWasLeft) sendToRenderer(CH.toast.notice, MACOS_STOPPED_THEM)
+    for (const tabId of atRest) stoppedAtRest.add(tabId)
+    if (byMacos) sendToRenderer(CH.toast.notice, MACOS_STOPPED_THEM)
     await Promise.all(agentsBack)
     if (agentsBack.length) guard?.liftWhatRanOnWithoutKoloft(ptyTabIds())
     writeRelayEnv(ptyTabIds())
@@ -2665,38 +2673,43 @@ function takeBackTerminals(): Promise<void> {
 }
 
 const ranOnWhileKoloftWasGone = new Set<string>()
+const stoppedAtRest = new Set<string>()
 
 async function takeBackTerminal(back: TerminalBack): Promise<void> {
+  let tab: PtyHandle
   try {
-    const { id, kind, util, agentFacts } = ptyMgr.takeBack(back)
-    if (util) return terminalOutput.keepForAReload(id)
-    const backend = backendIdOf(kind)
-    if (!backend) return
-    ranOnWhileKoloftWasGone.add(id)
-    const { logBytesWhenKoloftLeft } = back
+    tab = ptyMgr.takeBack(back)
+  } catch (error) {
+    console.error('[koloft] a terminal that ran on without Koloft could not be taken back:', error)
+    return back.terminal.hangUp()
+  }
+  const { id, kind, util, agentFacts } = tab
+  if (util) return terminalOutput.keepForAReload(id)
+  const backend = backendIdOf(kind)
+  if (!backend) return
+  ranOnWhileKoloftWasGone.add(id)
+  const { logBytesWhenKoloftLeft } = back
+  try {
     await sessionBackends
       .get(backend)
       .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
   } catch (error) {
-    console.error('[koloft] a terminal that ran on without Koloft could not be taken back:', error)
-    back.terminal.hangUp()
+    console.error(
+      '[koloft] what Koloft knew of a session that ran on did not all come back:',
+      error
+    )
   }
 }
 
-function shellsOf(tabIds: string[] = []): string[] {
-  return ptyMgr
-    .list()
-    .filter((h) => h.util && h.alive && h.ownerTabId && tabIds.includes(h.ownerTabId))
-    .map((h) => h.id)
-}
+const opensLater = new Set<string>()
 
-function shellsGoToTheTabReopened(shells: string[], newTabId: string | undefined): void {
-  if (!newTabId) return endShellsNobodyShows(shells)
-  for (const id of shells) {
-    const { ownerTabId, cwd, title } = ptyMgr.get(id)!
-    ptyMgr.moveOwner(ownerTabId!, newTabId)
-    const shell: ShellTabBack = { id, ownerTabId: newTabId, cwd, title }
-    sendToRenderer(CH.terminal.shellBack, shell)
+const shellsLeftIn = (saved: OpenTab | undefined): ShellTabBack[] =>
+  shellsComingBack(ptyMgr.list(), new Set(saved?.tabIds)).back
+
+function shellsGoToTheTabReopened(shells: ShellTabBack[], newTabId: string): void {
+  for (const shell of shells) {
+    ptyMgr.moveOwner(shell.ownerTabId, newTabId)
+    sendToRenderer(CH.terminal.shellBack, { ...shell, ownerTabId: newTabId })
   }
 }
 
@@ -3826,7 +3839,8 @@ app.whenReady().then(() => {
     turnedOff: turnedOffNow,
     noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
     trusted: (wsPath, backend) => sessionBackends.get(backend).trustsFolder(wsPath),
-    ready: () => rendererReady && BrowserWindow.getAllWindows().length > 0,
+    ready: () =>
+      everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: (tabId) => runtime.stillWorking(tabId),
@@ -3842,8 +3856,9 @@ app.whenReady().then(() => {
     closeForGood: closeTheRunFully,
     tellToCarryOn: async (tabId) => {
       await tabReady(tabId, RESUMED_TAB_READY_MS, false)
-      if (attention.outlivesKoloft(tabId)) return 'outlived'
+      if (attachedToAnAgentThatKeptRunning(tabId)) return 'outlived'
       if (ranOnWhileKoloftWasGone.has(tabId)) return 'ran-on'
+      if (tabIdsOf(tabId).some((id) => stoppedAtRest.has(id))) return 'ran-on'
       return (await sessionCommand.tellFromKoloft(tabId, A_RESTART_CUT_THE_RUN_OFF))
         ? 'told'
         : 'undelivered'
@@ -3956,7 +3971,9 @@ const macIsShuttingDown = (): boolean =>
 
 function quitQuestionNow(): QuitQuestion | undefined {
   if (macIsShuttingDown() || quitsForAnUpdate() || !terminalHost.keepsTerminals) return undefined
-  const tabs = allSessions().filter((s) => s.alive && !sleepers.has(s.tabId))
+  const tabs = allSessions().filter(
+    (s) => s.alive && !sleepers.has(s.tabId) && !connectorSetupHost?.isSetupTab(s.tabId)
+  )
   const shells = ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft)
   return quitQuestion(
     tabs.map((s) => ({
@@ -4038,6 +4055,7 @@ app.on('before-quit', (e) => {
   remoteSync?.stop()
   gitAccounts?.stop()
   connectorChecks?.stop()
+  for (const { tabId } of connectorSetupHost?.listSetupSessions() ?? []) ptyMgr.kill(tabId)
   connectorSetupHost?.dispose()
   closeAllDirWatchers()
   resetQuitGuard()
@@ -4827,6 +4845,7 @@ function restoreOpenTabs(): string | undefined {
   let activeAsleep: string | undefined
   for (const t of plan.asleep) {
     const id = sleepers.addRestored(t)
+    for (const { ownerTabId } of shellsLeftIn(t)) ptyMgr.moveOwner(ownerTabId, id)
     if (t.sessionId === savedOpenTabs.active) activeAsleep = id
   }
   const wereAwake = [...plan.awake.map((t) => t.sessionId), ...plan.keepRunningOnly]
@@ -4842,10 +4861,12 @@ function restoreOpenTabs(): string | undefined {
   return activeAsleep ?? liveTabOfSession(savedOpenTabs.active)
 }
 
-function carrySavedTabIds(sessionId: string, tabId: string): string[] {
-  const saved = savedOpenTabs.tabs.find((t) => t.sessionId === sessionId)
+const savedTabOf = (sessionId: string): OpenTab | undefined =>
+  savedOpenTabs.tabs.find((t) => t.sessionId === sessionId)
+
+function carrySavedTabIds(sessionId: string, tabId: string): void {
+  const saved = savedTabOf(sessionId)
   if (saved?.tabIds) carryTabIds(tabId, saved.tabIds, saved.startedUnder)
-  return saved?.tabIds ?? []
 }
 
 function ranOnWithoutKoloft(sessionId: string): boolean {
@@ -4870,9 +4891,12 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
     cronRunner?.reopenedIn(id, reopenedTab)
-    const shells = shellsOf(savedOpenTabs.tabs.find((t) => t.sessionId === id)?.tabIds)
-    if (reopenedTab) carrySavedTabIds(id, reopenedTab)
-    shellsGoToTheTabReopened(shells, reopenedTab)
+    const shells = shellsLeftIn(savedTabOf(id))
+    if (reopenedTab) {
+      carrySavedTabIds(id, reopenedTab)
+      shellsGoToTheTabReopened(shells, reopenedTab)
+    } else if (row) opensLater.add(id)
+    else endShellsNobodyShows(shells.map((shell) => shell.id))
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       return
@@ -5463,11 +5487,17 @@ function registerIpc(): void {
     shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs)
     const asleep = [...sleepers].map(([id, t]): AdoptableTab => ({ id, ...t, asleep: true }))
     const all = [...tabs, ...asleep]
-    const shells = shellsComingBack(ptyMgr.list(), new Set(all.map((t) => t.id)))
+    const shown = all.map((t) => t.id)
     const tabsReopening = openTabsRestored ? [] : savedOpenTabs.tabs.flatMap((t) => t.tabIds ?? [])
-    const waiting = shellsOf(tabsReopening)
-    endShellsNobodyShows(shells.nobodyShows.filter((id) => !waiting.includes(id)))
-    return { tabs: all, shells: shells.back, activeTabBeforeReload: active }
+    const shells = ptyMgr.list()
+    endShellsNobodyShows(
+      shellsComingBack(shells, new Set([...shown, ...tabsReopening])).nobodyShows
+    )
+    return {
+      tabs: all,
+      shells: shellsComingBack(shells, new Set(shown)).back,
+      activeTabBeforeReload: active
+    }
   })
 
   ipcMain.handle(CH.update.check, () => checkForUpdates())

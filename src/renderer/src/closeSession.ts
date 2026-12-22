@@ -2,6 +2,7 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
 import { agentUi } from '@agents/uis'
 import { isSessionKind, type SessionBackend } from './agentUi'
+import { plural } from './sessionRows'
 import type { QuitQuestion, SessionInfo, TabKind, TerminalExit, WorkInHand } from '@shared/types'
 
 export type BusyStatus = 'working' | 'approval'
@@ -96,13 +97,12 @@ const WORK_SAID: Record<WorkInHand, string> = {
   background: 'background command running'
 }
 
-function counted(n: number, one: string): string[] {
-  return n ? [`${n} ${one}${n === 1 ? '' : 's'}`] : []
-}
-
 export function quitLead({ sessions, terminals }: QuitQuestion): string {
   const have = sessions.length + terminals.length === 1 ? 'has' : 'have'
-  const who = [...counted(sessions.length, 'session'), ...counted(terminals.length, 'terminal')]
+  const who = [
+    ...(sessions.length ? [plural(sessions.length, 'session')] : []),
+    ...(terminals.length ? [plural(terminals.length, 'terminal')] : [])
+  ]
   return `${who.join(' and ')} still ${have} work in hand:`
 }
 

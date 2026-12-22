@@ -200,7 +200,7 @@ interface AppState {
     }
   } | null
   fullClose: (FullCloseTarget & { left: string[] | null }) | null
-  quitAsked: QuitQuestion | null
+  quitAsked: (QuitQuestion & { beforeQuitting?: () => void }) | null
   unsavedPrompt: {
     files: string[]
     lost?: number
@@ -268,7 +268,7 @@ interface AppState {
   setCloseConfirm: (c: AppState['closeConfirm']) => void
   setFullClose: (c: AppState['fullClose']) => void
   setUnsavedPrompt: (p: AppState['unsavedPrompt']) => void
-  setQuitAsked: (question: QuitQuestion | null) => void
+  setQuitAsked: (question: AppState['quitAsked']) => void
   setOrphanConfirm: (rowId: string | null) => void
 
   ensureWorkbench: (tabId: string) => Promise<void>

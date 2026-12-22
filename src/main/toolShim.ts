@@ -7,6 +7,7 @@ import {
   SHORT_TMP_DIR,
   OPEN_REQUEST_FOLDER,
   OPEN_SHIM_FOLDER,
+  fileNamingTheKoloftThatRuns,
   ownedByThisRun,
   removeFoldersLeftByEndedRuns
 } from './leftovers'
@@ -38,9 +39,10 @@ export function startToolShim(
 ): ToolShim {
   removeFoldersLeftByEndedRuns(deps.openShimRoot, OPEN_SHIM_FOLDER)
   removeFoldersLeftByEndedRuns(SHORT_TMP_DIR, OPEN_REQUEST_FOLDER)
+  const token = ownedByThisRun(randomUUID())
+  const koloftPidFile = fileNamingTheKoloftThatRuns()
   const shim =
-    opts.takesBack ??
-    writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
+    opts.takesBack ?? writeOpenShim(deps.openShimRoot, token, opts.userZdotdir, koloftPidFile)
   try {
     if (opts.takesBack) onlyOursAfterKoloftWasGone(shim.requestDir)
     else linkShippedTools(shim.shimDir, deps)
@@ -51,7 +53,8 @@ export function startToolShim(
         shim.requestDir,
         opts.backend,
         opts.cannotWriteTheRequest,
-        writeSudoShims
+        writeSudoShims,
+        koloftPidFile
       )
     const opens = oncePerName(() => openDropHandler(opts.open))
     const isOpenDrop = (name: string): boolean =>

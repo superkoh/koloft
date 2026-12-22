@@ -280,6 +280,14 @@ export interface ClaudeAskDeps {
   onScreenNoSoonerThan(tabId: string): number
 }
 
+function readUnlessItsHookJustEnded(file: string): AskPayload | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as AskPayload
+  } catch {
+    return undefined
+  }
+}
+
 export class ClaudeAsks implements AgentAsks {
   private asks = new Map<string, OpenClaudeAsk>()
   private askHooks = new Map<string, Set<string>>()
@@ -393,8 +401,10 @@ export class ClaudeAsks implements AgentAsks {
     for (const name of fs.readdirSync(dir)) {
       const parts = askFileParts(name)
       if (parts?.tab !== tab || !pidAlive(Number(parts.hook))) continue
+      const ask = readUnlessItsHookJustEnded(path.join(dir, name))
+      if (!ask) continue
       this.asks.delete(tab)
-      this.onAsk(tab, JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')), parts.hook)
+      this.onAsk(tab, ask, parts.hook)
     }
   }
 

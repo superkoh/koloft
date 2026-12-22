@@ -9,6 +9,7 @@ const HEADER_BYTES = 9
 export type RestsWhen = 'it-runs-nothing' | { log: string; saysItsState: string; isAtRest: string }
 
 export interface OutlivesKoloft {
+  tabId: string
   restsWhen: RestsWhen
   note: string
 }
@@ -66,6 +67,7 @@ export type FromHost =
 // ADR-0062
 export const socketOf = (hostPid: number): string => `${hostPid}.sock`
 export const holderFileOf = (hostPid: number): string => `${hostPid}.koloft`
+export const stoppedAtRestFileOf = (tabId: string): string => `${tabId}.rested`
 // PLATFORM§96
 export const STOPPED_BY_MACOS = 'stopped-by-macos'
 
