@@ -114,7 +114,7 @@ export class WebPages {
   }
 
   isOverlay(contents: WebContents): boolean {
-    return this.overlay.has(contents.id)
+    return this.overlay.has(this.tabPageBehind(contents).id)
   }
 
   watchGestures(): void {

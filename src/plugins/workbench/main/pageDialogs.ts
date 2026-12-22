@@ -35,7 +35,7 @@ export class PageDialogs {
   }
 
   private dialogUpOn(page: WebContents): boolean {
-    return this.modalPages().includes(page.id)
+    return this.modalPages().includes(this.d.tabPageBehind(page).id)
   }
 
   private dropWhenGone(
@@ -78,7 +78,7 @@ export class PageDialogs {
       const id = crypto.randomUUID()
       const stopWatching = this.dropWhenGone(contents, this.pendingAuth, id, () => {})
       this.pendingAuth.set(id, {
-        page: contents.id,
+        page: this.d.tabPageBehind(contents).id,
         respond: (username, password) => {
           stopWatching()
           callback(username, password)
@@ -146,7 +146,7 @@ export class PageDialogs {
       e.returnValue = cancel
     })
     this.pendingJsDialogs.set(id, {
-      page: e.sender.id,
+      page: this.d.tabPageBehind(e.sender).id,
       respond: (answer) => {
         stopWatching()
         e.returnValue = answer
