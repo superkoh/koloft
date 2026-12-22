@@ -154,9 +154,9 @@
             this folder, but not a helper of your butler that <kbd>⌘P</kbd> hands your words to),
             for a <a href="../scheduled/">scheduled job</a>, for each part it leaves on
             <code>Default</code> or <code>Same as usual</code>, and for a session an agent starts in
-            this folder, for each part the agent does not name itself. A resume and a restart do not
-            take it. Every agent gets this, on your Mac and in a
-            <a href="../remote/">remote folder</a>.
+            this folder, for each part the agent does not name itself. A session you open again does
+            not take it (see <a href="#same-model">what it runs on</a>). Every agent gets this, on
+            your Mac and in a <a href="../remote/">remote folder</a>.
           </li>
           <li id="model-list">
             Which models you can pick: for Claude, <code>Opus</code>, <code>Sonnet</code>,
@@ -192,6 +192,17 @@
             agent starts without naming a model, scheduled jobs and
             <a href="../accounts/#assist">your butler</a> left on <code>Default</code>, on your Mac
             and in a remote folder, but not for a resume or a restart.
+          </li>
+          <li id="same-model">
+            A session you open again (click its row, restart it with <kbd>⇧⌘R</kbd>, or reopen
+            Koloft) goes on with the model it was using, usually on that model's newest version: one
+            last answered by an older Opus comes back on the newest Opus. If it was given a thinking
+            level, or you changed the level while it ran, it keeps that too when the model takes it.
+            When your own Claude Code settings name one exact version of a model, or
+            <code>opusplan</code>, Koloft leaves the model to Claude Code. An Antigravity session
+            nobody picked a model for opens on Antigravity's own default. This is the same on your
+            Mac and in a <a href="../remote/">remote folder</a>; there, a Claude Code or Antigravity
+            session that is still running just goes on as it is.
           </li>
           <li id="instructions">
             Last in the <code>Session defaults…</code> box is <code>Instructions</code>: write what
@@ -286,9 +297,9 @@
               </li>
               <li>
                 With the keyboard in the Workbench, <kbd>⌘W</kbd> and File ▸ Close Tab close the
-                Workbench tab you are on instead (Changes and Browse cannot be closed). While you
-                type in the folder's <a href="../workbench/#note">note</a>, <kbd>⌘W</kbd> does
-                nothing.
+                Workbench tab you are on instead (the Files tab, which holds Changes and Browse,
+                cannot be closed). While you type in the folder's
+                <a href="../workbench/#note">note</a>, <kbd>⌘W</kbd> does nothing.
               </li>
             </ul>
           </li>
@@ -431,6 +442,10 @@
           <li>
             while it works: the last step it took, like <code>Ran npm test</code> or
             <code>Edited api.ts</code>
+          </li>
+          <li>
+            while a Codex session waits because its model is too busy:
+            <code>The model is at capacity, you can pick another one</code>
           </li>
           <li>
             while it waits for your OK: what it asks, like
@@ -727,8 +742,10 @@
         <p>
           If its worktree has changed, the session stays closed and Koloft says
           <code>“…” needs you — its worktree changed. Click it to resume.</code> If its folder is
-          gone: <code>Could not start “…” — its folder is gone.</code> If it crashes while Koloft is
-          open, Koloft does not start it again.
+          gone: <code>Could not start “…” — its folder is gone.</code> For a Codex or Antigravity
+          session on a machine Koloft cannot reach:
+          <code>Could not start “…” — &lt;machine&gt; cannot be reached.</code> If it crashes while
+          Koloft is open, Koloft does not start it again.
         </p>
         <ul class="dash">
           <li>Claude: after <code>/clear</code>, the mark moves to the new chat in that tab.</li>
