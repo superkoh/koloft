@@ -4130,6 +4130,43 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  test("BB-M16 in Codex on a remote workspace: a Codex task suggests the skills in the machine owner's own ~/.codex/skills after $, none of this Mac's, and switching to Claude Code brings its / list without them", async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installFakeRemote(env)
+    installCodexOnFakeRemote(env)
+    gitInit(remoteDir(env))
+    const put = (dir: string, name: string): void => {
+      fs.mkdirSync(path.join(dir, name), { recursive: true })
+      fs.writeFileSync(path.join(dir, name, 'SKILL.md'), `---\nname: ${name}\n---\n`)
+    }
+    put(path.join(remoteDir(env), '.claude', 'skills'), 'zeta')
+    put(path.join(remoteDir(env), '.agents', 'skills'), 'ship')
+    put(path.join(machineHome(env), '.codex', 'skills'), 'tidy')
+    put(path.join(env.home, '.codex', 'skills'), 'only-on-this-mac')
+
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const dlg = await openCron(page, REMOTE_WS_NAME)
+      await dlg.locator('button.mini', { hasText: 'New job' }).click()
+      await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
+      const task = dlg.locator('[aria-label="What to run"]')
+      const listed = dlg.locator('.wt-list .cb-row .wt-name')
+
+      await task.fill('$')
+      await expect(listed).toHaveText(['$ship', '$tidy'])
+
+      await task.fill('/')
+      await dlg.locator('.chip', { hasText: /^Claude$/ }).click()
+      await expect(listed).toHaveText(['/zeta'])
+    } finally {
+      await quitAndClose(app)
+      killFakeRemote(env)
+    }
+  })
+
   test("BB-M16 in Antigravity: an Antigravity task suggests the project's .agents skills after /, by the name in each skill file", async ({
     env
   }) => {

@@ -288,7 +288,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§15 CODEX§16 CODEX§17
-  test("E-RC-26: a Codex session there reads the machine owner's own ~/.codex/AGENTS.md from Koloft's Codex home, and its app-server is handed the owner's own developer_instructions from ~/.codex/config.toml first, then Koloft's after them", async ({
+  test("E-RC-26: a Codex session there reads the machine owner's own ~/.codex/AGENTS.md and the skills in ~/.codex/skills from Koloft's Codex home, beside Koloft's own skill, and its app-server is handed the owner's own developer_instructions from ~/.codex/config.toml first, then Koloft's after them", async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
@@ -302,11 +302,18 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       `developer_instructions = ${JSON.stringify(ownersInstructions)}\nmodel = "gpt-5.5"\n`,
       { mode: 0o600 }
     )
+    const ownersSkill = '---\nname: ship\ndescription: d\n---\nShip it the way the owner does.\n'
+    fs.mkdirSync(path.join(owner, 'skills', 'ship'), { recursive: true })
+    fs.writeFileSync(path.join(owner, 'skills', 'ship', 'SKILL.md'), ownersSkill)
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
       const server = await startRemoteCodex(page, env)
       expect(fs.readFileSync(path.join(server.codexHome, 'AGENTS.md'), 'utf8')).toBe(ownersRules)
+      const skill = (name: string): string =>
+        fs.readFileSync(path.join(server.codexHome, 'skills', name, 'SKILL.md'), 'utf8')
+      expect(skill('ship')).toBe(ownersSkill)
+      expect(skill('koloft')).toMatch(/^---\nname: koloft\n/)
       const handed = server.argv
         .filter((a) => a.startsWith('developer_instructions='))
         .map((a) => JSON.parse(a.slice('developer_instructions='.length)) as string)

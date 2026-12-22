@@ -2620,7 +2620,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // CODEX§15 CODEX§16 CODEX§17
-  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md and the owner's own developer instructions, with Koloft's after the owner's (opt-in, spends nothing)", async ({
+  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md, a skill in ~/.codex/skills and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md, the whole skill the prompt names and the owner's own developer instructions, with Koloft's after the owner's (opt-in, spends nothing)", async ({
     env
   }) => {
     test.skip(
@@ -2642,12 +2642,17 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const ownersInstructions =
       'Call the owner captain, said the developer_instructions of the machine owner.'
     const kolofts = 'You are running inside Koloft'
-    const prompt = 'say hello'
+    const skillBody =
+      'Write every date the way a ship log does, said the skill of the machine owner.'
+    const prompt = '$captains-log say hello'
     const turns = '/home/kuser/stand-in-model.jsonl'
     const config = Buffer.from(
       `developer_instructions = ${JSON.stringify(ownersInstructions)}\n${STAND_IN_MODEL_CONFIG}`
     ).toString('base64')
     const rules = Buffer.from(`# Rules\n${ownersRule}\n`).toString('base64')
+    const skill = Buffer.from(
+      `---\nname: captains-log\ndescription: Keeps the log\n---\n${skillBody}\n`
+    ).toString('base64')
     await withLab(
       env,
       async ({ page, lab }) => {
@@ -2698,6 +2703,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           .toBeGreaterThan(0)
         const got = whatTheModelGot()[0]
         expect(got).toContain(ownersRule)
+        expect(got).toContain(skillBody)
         expect(got).toContain(ownersInstructions)
         expect(got).toContain(kolofts)
         expect(got.indexOf(ownersInstructions)).toBeLessThan(got.indexOf(kolofts))
@@ -2707,8 +2713,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         runOnTarget(
           lab,
           'kuser',
-          `mkdir -p .codex && echo ${config} | base64 -d > .codex/config.toml && ` +
-            `echo ${rules} | base64 -d > .codex/AGENTS.md`
+          `mkdir -p .codex/skills/captains-log && echo ${config} | base64 -d > .codex/config.toml && ` +
+            `echo ${rules} | base64 -d > .codex/AGENTS.md && ` +
+            `echo ${skill} | base64 -d > .codex/skills/captains-log/SKILL.md`
         )
       }
     )

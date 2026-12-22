@@ -29,6 +29,7 @@ const targetOf = (binary: string): OneShotTarget => ({
 
 const catalogOf = (id: AgentId): AgentCatalog => ({
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [`/${id}/skills`],
+  moreSkillFoldersInTheHomeOfAMachine: () => [`.${id}/skills`],
   mcpServersOn: async (folders) =>
     folders.map((onlyIn) => ({ name: `${id}'s`, backend: id, onlyIn })),
   listedModelsOf: async (account) => [{ id: `${id}'s model on ${account}`, efforts: [] }],
@@ -144,6 +145,10 @@ describe('the agents registered with their main-process side', () => {
       `/${AGENT_IDS[0]}/skills`
     ])
     expect(agents.moreSkillFoldersEveryAccountReadsOnThisMac(AGENT_IDS[1])).toEqual([])
+    expect(agents.moreSkillFoldersInTheHomeOfAMachine(AGENT_IDS[0])).toEqual([
+      `.${AGENT_IDS[0]}/skills`
+    ])
+    expect(agents.moreSkillFoldersInTheHomeOfAMachine(AGENT_IDS[1])).toEqual([])
   })
 
   it('lists the MCP servers of every agent that was built, in the order of the list of agents, whatever order they were registered in', async () => {

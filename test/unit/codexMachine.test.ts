@@ -13,7 +13,8 @@ import {
   codexTabScript,
   machineAppServerCmd,
   ownerWordsLines,
-  trustLines
+  trustLines,
+  type CodexTabSpec
 } from '../../src/agents/codex/main/codexMachine'
 import {
   folderTrustLevel,
@@ -358,7 +359,7 @@ function start(
   m: Machine,
   starter: Starter,
   tab = 'T',
-  trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] }
+  given: Partial<CodexTabSpec> = {}
 ): Promise<number | null> {
   const script =
     starter === 'a tab'
@@ -368,14 +369,15 @@ function start(
           machineName: 'm-1',
           version: '1.0.0',
           cwd: m.cwd,
-          trust: trust.folders,
+          trust: [],
           env: {},
           config: [],
-          hookTrust: trust.hooks,
+          hookTrust: [],
           agentTools: false,
           browserControl: false,
           docsSkill: false,
-          loginPath: '/usr/bin'
+          loginPath: '/usr/bin',
+          ...given
         })
       : `exec ${machineAppServerCmd('i')}`
   const file = path.join(m.home, `start-${tab}.sh`)
@@ -498,7 +500,7 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
   it("lands in the owner's config.toml, once each after two starts, which stays private to the owner and stays what the tab's Codex reads", async () => {
     const m = aMachine()
     ownerHas(m, { 'config.toml': OWNERS_CONFIG })
-    const trust = { folders: [m.cwd], hooks: [hook] }
+    const trust = { trust: [m.cwd], hookTrust: [hook] }
     expect(await start(m, 'a tab', 'T', trust)).toBe(0)
     expect(await start(m, 'a tab', 'T', trust)).toBe(0)
     const text = read(m.owner, 'config.toml')
@@ -515,7 +517,7 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
   it("lands in Koloft's own config.toml when the owner's is read-only, and leaves the owner's file alone", async () => {
     const m = aMachine()
     ownerHas(m, { 'config.toml': OWNERS_CONFIG }, 0o400)
-    expect(await start(m, 'a tab', 'T', { folders: [m.cwd], hooks: [hook] })).toBe(0)
+    expect(await start(m, 'a tab', 'T', { trust: [m.cwd], hookTrust: [hook] })).toBe(0)
     const text = read(m.koloft, 'config.toml')
     expect(folderTrustLevel(text, fs.realpathSync(m.cwd))).toBe('trusted')
     expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
@@ -527,7 +529,7 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
     ownerHas(m, { 'config.toml': OWNERS_CONFIG })
     expect(await start(m, 'a tab')).toBe(0)
     fs.rmSync(m.owner, { recursive: true })
-    expect(await start(m, 'a tab', 'T', { folders: [m.cwd], hooks: [hook] })).toBe(0)
+    expect(await start(m, 'a tab', 'T', { trust: [m.cwd], hookTrust: [hook] })).toBe(0)
     const text = read(m.koloft, 'config.toml')
     expect(folderTrustLevel(text, fs.realpathSync(m.cwd))).toBe('trusted')
     expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
@@ -558,6 +560,90 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
       ).toEqual(['config.toml', 'config.toml.before-shared'])
       expect(read(m.koloft, 'config.toml.before-shared')).toBe(AN_OLDER_KOLOFTS_CONFIG)
     }
+  })
+})
+
+// CODEX§16 CODEX§17
+describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab on that machine', () => {
+  const KOLOFTS = { koloft: "Koloft's koloft", 'koloft-docs': "Koloft's docs" }
+  const put = (skillsFolder: string, skills: Record<string, string>): void => {
+    for (const [name, text] of Object.entries(skills)) {
+      fs.mkdirSync(path.join(skillsFolder, name), { recursive: true })
+      fs.writeFileSync(path.join(skillsFolder, name, 'SKILL.md'), text)
+    }
+  }
+  const aMachineWithKoloftsSkills = (): Machine & { owners: string; tabs: string } => {
+    const m = aMachine()
+    const machinePackage = path.join(m.home, '.koloft', 'm-1')
+    put(path.join(machinePackage, 'agent-plugin', 'skills'), { koloft: KOLOFTS.koloft })
+    put(path.join(machinePackage, 'docs-plugin', 'skills'), {
+      'koloft-docs': KOLOFTS['koloft-docs']
+    })
+    return { ...m, owners: path.join(m.owner, 'skills'), tabs: path.join(m.koloft, 'skills') }
+  }
+  const startTab = (m: Machine, tab = 'T'): Promise<number | null> =>
+    start(m, 'a tab', tab, { agentTools: true, docsSkill: true })
+  const skillsIn = (skillsFolder: string): Record<string, string> =>
+    Object.fromEntries(
+      fs.readdirSync(skillsFolder).map((name) => [name, read(skillsFolder, name, 'SKILL.md')])
+    )
+  const everythingUnder = (folder: string): string[] =>
+    (fs.readdirSync(folder, { recursive: true }) as string[]).sort().map((name) => {
+      const at = path.join(folder, name)
+      return fs.lstatSync(at).isFile() ? `${name}: ${read(at)}` : name
+    })
+
+  it("are there beside Koloft's own on a machine used for the first time, one the owner linked in from elsewhere too, and an owner's folder named like a skill of Koloft's does not take its place", async () => {
+    const m = aMachineWithKoloftsSkills()
+    put(m.owners, { ship: "owner's ship", koloft: "owner's", 'koloft-docs': "owner's" })
+    put(path.join(m.home, 'dotfiles'), { tidy: "owner's tidy" })
+    fs.symlinkSync(path.join(m.home, 'dotfiles', 'tidy'), path.join(m.owners, 'tidy'))
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual({ ...KOLOFTS, ship: "owner's ship", tidy: "owner's tidy" })
+  })
+
+  it("are there on a machine a tab ran on before the owner added them, where a skill folder already in Koloft's Codex home stays as it was though the owner has one of that name", async () => {
+    const m = aMachineWithKoloftsSkills()
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual(KOLOFTS)
+    put(m.tabs, { placed: 'put there by hand' })
+    put(m.owners, { ship: "owner's ship", placed: "owner's", koloft: "owner's" })
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual({
+      ...KOLOFTS,
+      ship: "owner's ship",
+      placed: 'put there by hand'
+    })
+  })
+
+  it('stay exactly as the owner left them when two tabs start at once and two more one after the other, and each of those tabs has them', async () => {
+    const machines = Array.from({ length: 5 }, () => {
+      const m = aMachineWithKoloftsSkills()
+      put(m.owners, { ship: "owner's ship", koloft: "owner's", 'koloft-docs': "owner's" })
+      return m
+    })
+    const before = machines.map((m) => everythingUnder(m.owner))
+    const twoAtOnce = machines.flatMap((m) => [startTab(m, 'T1'), startTab(m, 'T2')])
+    const codes = await Promise.all(twoAtOnce)
+    for (const tab of ['T3', 'T4'])
+      codes.push(...(await Promise.all(machines.map((m) => startTab(m, tab)))))
+    expect(codes.every((c) => c === 0)).toBe(true)
+    expect(machines.map((m) => everythingUnder(m.owner))).toEqual(before)
+    for (const m of machines)
+      expect(skillsIn(m.tabs)).toMatchObject({ ...KOLOFTS, ship: "owner's ship" })
+  })
+
+  it("are gone from the next tab once the owner deleted them, one skill or the whole ~/.codex, which leaves Koloft's own and makes no ~/.codex", async () => {
+    const m = aMachineWithKoloftsSkills()
+    put(m.owners, { ship: "owner's ship", tidy: "owner's tidy" })
+    expect(await startTab(m)).toBe(0)
+    fs.rmSync(path.join(m.owners, 'ship'), { recursive: true })
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual({ ...KOLOFTS, tidy: "owner's tidy" })
+    fs.rmSync(m.owner, { recursive: true })
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual(KOLOFTS)
+    expect(fs.existsSync(m.owner)).toBe(false)
   })
 })
 

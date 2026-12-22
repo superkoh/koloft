@@ -31,6 +31,11 @@ const runOnMachine = shellOnThisMacAsTheMachine(
 
 const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): SshHost =>
   new SshHost(MACHINE, {
+    moreSkillFoldersInTheHome: (backend) =>
+      agentsWithTheirCatalogs({
+        codexConfig: '/no-codex/config.toml',
+        ownersGemini: '/no-gemini'
+      }).moreSkillFoldersInTheHomeOfAMachine(backend),
     run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
@@ -301,7 +306,7 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       ])
     })
 
-    it("offers a Codex or Antigravity task the machine's own folders for that agent, read on the machine (#675)", async () => {
+    it("offers a task the machine's own folders for its agent, read on the machine: the owner's ~/.codex/skills there for Codex, and for no other agent (#675, #1617)", async () => {
       const put = (file: string, text = '---\ndescription: d\n---'): void => {
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, text)
@@ -311,11 +316,13 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       put(path.join(repo, '.codex', 'skills', 'codex-only', 'SKILL.md'))
       put(path.join(repo, '.claude', 'skills', 'claude-only', 'SKILL.md'))
       put(path.join(home, '.agents', 'skills', 'mine', 'SKILL.md'))
+      put(path.join(home, '.codex', 'skills', 'owners', 'SKILL.md'), '---\nname: owners\n---')
 
-      const names = async (backend: 'codex' | 'agy'): Promise<string[]> =>
+      const names = async (backend: 'claude' | 'codex' | 'agy'): Promise<string[]> =>
         (await machine().listSkills(keyed(repo), backend)).map((s) => s.name)
-      expect(await names('codex')).toEqual(['$codex-only', '$shared', '$mine'])
+      expect(await names('codex')).toEqual(['$codex-only', '$shared', '$mine', '$owners'])
       expect(await names('agy')).toEqual(['/agy-only'])
+      expect(await names('claude')).toEqual(['/claude-only'])
     })
 
     it('answers a koloft request on the machine: the reply lands whole beside it and the request goes, while a request whose command already gave up gets no reply, and one that wants no answer just goes', async () => {

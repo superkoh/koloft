@@ -228,6 +228,7 @@ export interface MachineSetup {
 
 export function machineIn(world: World, name: string, m: MachineSetup): SshHost {
   return new SshHost(name, {
+    moreSkillFoldersInTheHome: () => [],
     run: m.run,
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
