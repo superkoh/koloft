@@ -6,7 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { CdpProtocol, stripDiff, type RelayBackend, type RelayTarget } from './cdpProtocol'
 import { emulateInput, emulatesInput } from './cdpInput'
 import { compositionDone, hiddenFromClients, holdDebugger } from '@plugins/workbench/api'
-import { loopbackPortOf, machinePageOf, urlOrNull } from '@shared/browserRoute'
+import { loopbackPortOf, machinePageOf, madeInsideAPage, urlOrNull } from '@shared/browserRoute'
 import { within } from '@core/within'
 import { namesThisMacsServer, reachesThisMacsServer } from '@core/thisMacsServers'
 
@@ -36,6 +36,7 @@ const INPUT_DROPPED_FOR_A_WORD =
   'the person at the Mac is typing a word with an input method, so this input was dropped before your action timed out and never reached the page; try the action again'
 
 const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:', 'blob:'])
+const MADE_BY_A_PAGE_WITH_NO_ADDRESS = 'null/'
 const NO_MAC_FILES_FOR_A_MACHINE =
   'a session on another machine cannot reach files or servers of the Mac Koloft runs on'
 const NO_MAC_ADDRESS_FOR_A_MACHINE = `${NO_MAC_FILES_FOR_A_MACHINE}; only localhost, 127.0.0.1 and [::1] mean the machine`
@@ -47,7 +48,8 @@ function showsTheMachinesOwnLocalhost(url: string, guestId: number | null): bool
 
 function showsThisMac(url: string, guestId: number | null): boolean {
   const u = urlOrNull(url)
-  if (u?.protocol === 'view-source:') return showsThisMac(u.pathname, guestId)
+  if (u?.protocol === 'view-source:' || u?.protocol === 'blob:')
+    return showsThisMac(u.pathname, guestId)
   return (
     u?.protocol === 'file:' ||
     machinePageOf(url) !== null ||
@@ -59,6 +61,11 @@ function showsThisMac(url: string, guestId: number | null): boolean {
 async function opensThisMac(url: string, pageLoadForwardsLocalhost: boolean): Promise<boolean> {
   const u = urlOrNull(url)
   if (!u || !SCHEMES_A_MACHINE_MAY_OPEN.has(u.protocol)) return true
+  if (u.protocol === 'blob:')
+    return (
+      !u.pathname.startsWith(MADE_BY_A_PAGE_WITH_NO_ADDRESS) &&
+      (await opensThisMac(u.pathname, pageLoadForwardsLocalhost))
+    )
   if (pageLoadForwardsLocalhost && loopbackPortOf(url) !== null) return false
   return await reachesThisMacsServer(url)
 }
@@ -154,7 +161,7 @@ function pagesReachedFrom(guestId: number): Electron.WebContents[] {
 
 function contentAddressOf(page: Electron.WebContents): string {
   const url = page.getURL()
-  if (url && url !== BLANK) return url
+  if (url && url !== BLANK && !madeInsideAPage(url)) return url
   return page.isCrashed() ? '' : `${page.mainFrame.origin}/`
 }
 

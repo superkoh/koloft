@@ -598,6 +598,13 @@ promise nobody handled to the same log, with no toast.
   window-open handler nor `activate`, `focus` or `show`; the popup only navigates, and its
   `did-start-navigation` names the opener's frame as `initiator`. Measured the same way,
   2026-12-21.
+- **A popup opened on a `blob:` address loads it by itself, HTML and PDF alike.** Answered
+  with `allow`, `window.open(blobUrl)` with or without a size, with `noopener`, a plain
+  `target=_blank` link, and an empty popup given the address after all show the file, also
+  when the page calls `URL.revokeObjectURL` in the next task. The popup keeps its maker's
+  origin: `getURL()` is `blob:http://host:port/<uuid>`, or `blob:file:///<uuid>` for a page
+  of a file (`mainFrame.origin` `file://`). A PDF's title is the uuid.
+  Measured 2026-12-22, Electron 43.9.1, in Koloft on `http://` and `file://` pages.
 - **A `WebContentsView` draws above all of the window's HTML.** Koloft's menus cannot cover
   it, so while something is over its tab it is moved until one pixel of it is left in the
   window's bottom right corner, and the tab shows a picture of it. That pixel keeps the

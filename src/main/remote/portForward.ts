@@ -128,6 +128,11 @@ export class PageForwards {
     return false
   }
 
+  shareWithPopup(popup: number, opener: number): void {
+    for (const st of this.hosts.values())
+      for (const f of st.forwards.values()) if (f.pages.has(opener)) f.pages.add(popup)
+  }
+
   checkMaster(host: string): Promise<void> {
     const st = this.stateOf(host)
     if (st.leftoversCleared && !st.forwards.size) return Promise.resolve()
