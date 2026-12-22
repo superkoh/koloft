@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   codexHomeAccounts,
   codexHomeOf,
@@ -600,6 +600,8 @@ describe('pickCodexHome (starting a Codex session)', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  const RAN_ON_BLOCKED = 'session-that-ran-on-blocked'
+
   const readJustNow = (name: string, over: Partial<AccountView> = {}): AccountView =>
     account(name, {
       limits: { windows: [{ minutes: 10080, used: 0.1, resetsAt: 0 }], at: Date.now() },
@@ -622,7 +624,9 @@ describe('pickCodexHome (starting a Codex session)', () => {
       savedHomeUsageOf: () => undefined,
       usageViews: new Map(),
       viewKey: (name, kind) => `${kind}:${name}`,
-      sessionAccounts: () => undefined,
+      sessionAccounts: () => ({
+        of: (_agent, sessionId) => (sessionId === RAN_ON_BLOCKED ? 'blocked' : undefined)
+      }),
       codexSharedConfig: () => path.join(dir, 'config.toml'),
       codexSessions: () =>
         ({
@@ -674,6 +678,53 @@ describe('pickCodexHome (starting a Codex session)', () => {
     fs.mkdirSync(blocker)
     const { pickCodexHome } = launcher(readJustNow('work'))
     expect(() => pickCodexHome()).toThrow(`a folder is in the way at ${blocker}.`)
+  })
+
+  const usedThisWeek = (fraction: number): Partial<AccountView> => ({
+    limits: { windows: [{ minutes: 10080, used: fraction, resetsAt: 0 }], at: Date.now() }
+  })
+
+  const fileInTheWayOf = (name: string): string => {
+    const blocker = codexHomeOf(dir, name)
+    fs.mkdirSync(path.dirname(blocker), { recursive: true })
+    fs.writeFileSync(blocker, '')
+    return blocker
+  }
+
+  it.each([
+    ['a new session', undefined],
+    ['a session resumed after it ran on that account', RAN_ON_BLOCKED]
+  ])(
+    'when a file is in the way of one account’s own folder, %s starts on the next best account, in that account’s own folder, and on the first one again once the file is moved away',
+    (_, resumed) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      onTestFinished(() => logged.mockRestore())
+      const blocker = fileInTheWayOf('blocked')
+      const { pickCodexHome } = launcher(
+        readJustNow('blocked', usedThisWeek(0.1)),
+        readJustNow('fuller', usedThisWeek(0.7)),
+        readJustNow('next', usedThisWeek(0.4))
+      )
+      const configIn = (home: string): string => fs.readlinkSync(path.join(home, 'config.toml'))
+
+      const passedOver = pickCodexHome(resumed)!
+      expect(passedOver).toMatchObject({ account: 'next', home: codexHomeOf(dir, 'next') })
+      expect(configIn(passedOver.home)).toBe(path.join(dir, 'config.toml'))
+
+      fs.rmSync(blocker)
+      const back = pickCodexHome(resumed)!
+      expect(back).toMatchObject({ account: 'blocked', home: blocker })
+      expect(configIn(back.home)).toBe(path.join(dir, 'config.toml'))
+    }
+  )
+
+  it('when a file is in the way of every account’s own folder, starting a session is refused in words that name an account and the file in its way', () => {
+    fileInTheWayOf('one')
+    fileInTheWayOf('other')
+    const { pickCodexHome } = launcher(readJustNow('one'), readJustNow('other'))
+    expect(() => pickCodexHome()).toThrow(
+      /"(one|other)": a file is in the way at .*\/codex-homes\/\1\. Move it/
+    )
   })
 
   it('starts a session whose model only some accounts list on one of those, the one with the most room among them, even when it has no room left', () => {

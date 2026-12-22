@@ -596,7 +596,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     usageViews,
     viewKey
   } = deps
-  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf)
+  const agyPicker = new HomeAccountPicker('agy-home', savedHomeUsageOf, agyHomeFor)
   const agyProbedAt = new Map<string, number>()
   const preparedAgyHomes = new Set<string>()
 

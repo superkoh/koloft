@@ -43,10 +43,28 @@ export class HomeAccountPicker {
 
   constructor(
     private kind: SignInFolderKind,
-    private savedUsageOf: SavedHomeUsageOf = () => undefined
+    private savedUsageOf: SavedHomeUsageOf = () => undefined,
+    private setUpFolder: (name: string) => void = () => {}
   ) {}
 
   pick(
+    ...[accounts, ...how]: Parameters<HomeAccountPicker['pickByRoom']>
+  ): AccountView | undefined {
+    const picked = this.pickByRoom(accounts, ...how)
+    if (!picked) return undefined
+    try {
+      this.setUpFolder(picked.name)
+      return picked
+    } catch (error) {
+      const others = accounts.filter((a) => a.name !== picked.name)
+      const next = this.pick(others, ...how)
+      if (!next) throw error
+      console.error(`[koloft] passed over the account ${picked.name}:`, error)
+      return next
+    }
+  }
+
+  private pickByRoom(
     accounts: AccountView[],
     resumedOn?: string,
     launched: LaunchedSession[] = [],
