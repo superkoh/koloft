@@ -1123,8 +1123,12 @@ exit ${CALLER_GONE_EXIT}`,
     })
   }
 
-  async runScript(script: string, args: string[]): Promise<string | null> {
-    const r = await this.sh(script, args, { timeoutMs: GIT_TIMEOUT_MS })
+  async runScript(
+    script: string,
+    args: string[],
+    timeoutMs = GIT_TIMEOUT_MS
+  ): Promise<string | null> {
+    const r = await this.sh(script, args, { timeoutMs })
     return r.code === 0 ? r.stdout.toString('utf8') : null
   }
 

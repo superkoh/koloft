@@ -40,6 +40,7 @@ function row(over: Partial<SessionRow> = {}): SessionRow {
 function probes(over: Partial<ResumeProbes> = {}): ResumeProbes {
   return {
     dirExists: (p) => p === REPO || p === WT,
+    halfMade: async () => false,
     occupantOf: () => null,
     branchExists: async () => true,
     headAt: async () => 'head9876',
@@ -167,6 +168,36 @@ describe('planResume: bound session whose worktree is gone (rebuild)', () => {
   it('falls back to the recorded head commit when the branch is gone too', async () => {
     const plan = await planResume(bound, probes({ ...gone, branchExists: async () => false }))
     expect(plan).toMatchObject({ action: 'rebuild', baseRef: 'abc1234' })
+  })
+})
+
+describe('planResume: a session whose folder has no working .git of its own', () => {
+  const noGitOfItsOwn = { halfMade: async () => true }
+  const rebuiltAtItsPath = {
+    action: 'rebuild',
+    worktreePath: WT,
+    branch: 'worktree-session-tab',
+    baseRef: 'worktree-session-tab'
+  }
+
+  it.each([
+    { what: 'its recorded worktree', session: row({ worktreeState: binding }) },
+    { what: 'a .claude/worktrees folder it recorded no worktree for', session: row({ cwd: WT }) }
+  ])('rebuilds $what as if it were gone, on its branch', async ({ session }) => {
+    expect(await planResume(session, probes(noGitOfItsOwn))).toMatchObject(rebuiltAtItsPath)
+  })
+
+  // CC§3
+  it('resumes directly in a .claude/worktrees folder with no worktree-<name> branch, which another version-control tool made', async () => {
+    const plan = await planResume(
+      row({ cwd: WT }),
+      probes({ ...noGitOfItsOwn, branchExists: async () => false })
+    )
+    expect(plan).toEqual({ action: 'direct', cwd: WT })
+  })
+
+  it('resumes directly in a folder outside .claude/worktrees', async () => {
+    expect(await planResume(row(), probes(noGitOfItsOwn))).toEqual({ action: 'direct', cwd: REPO })
   })
 })
 

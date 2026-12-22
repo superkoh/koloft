@@ -32,6 +32,7 @@ export async function rebuildsTheWorktree(
 
 export interface ResumeProbes {
   dirExists(p: string): boolean | Promise<boolean>
+  halfMade(tree: string): Promise<boolean>
   occupantOf(dir: string): string | null
   recorded?(dir: string): boolean
   branchExists(repoDir: string, branch: string): Promise<boolean>
@@ -46,7 +47,7 @@ export function dirExistsSync(p: string): boolean {
   }
 }
 
-export function gitProbes(git: GitOut): Omit<ResumeProbes, 'dirExists' | 'occupantOf'> {
+export function gitProbes(git: GitOut): Pick<ResumeProbes, 'branchExists' | 'headAt'> {
   return {
     branchExists: (repoDir, branch) => branchExists(git, repoDir, branch),
     headAt: async (repoDir) => (await git(repoDir, ['rev-parse', 'HEAD']))?.trim() || null
@@ -94,6 +95,19 @@ function freeWorktreeName(
 }
 
 // CC§3
+export async function halfMadeByGit(
+  cwd: string,
+  probes: Pick<ResumeProbes, 'halfMade' | 'branchExists'>
+): Promise<boolean> {
+  const root = worktreeHomeRoot(cwd)
+  return (
+    !!root &&
+    (await probes.halfMade(cwd)) &&
+    (await probes.branchExists(root, `worktree-${path.basename(cwd)}`))
+  )
+}
+
+// CC§3
 async function planUnboundRebuild(cwd: string, probes: ResumeProbes): Promise<ResumePlan> {
   const root = worktreeHomeRoot(cwd)
   if (!root) return { action: 'unavailable', reason: 'no-cwd' }
@@ -123,7 +137,8 @@ async function planWithProbes(
   if (!row) return { action: 'unavailable', reason: 'not-found' }
   const ws = row.worktreeState
   if (!ws) {
-    if (await probes.dirExists(row.cwd)) return { action: 'direct', cwd: row.cwd }
+    if ((await probes.dirExists(row.cwd)) && !(await halfMadeByGit(row.cwd, probes)))
+      return { action: 'direct', cwd: row.cwd }
     return planUnboundRebuild(row.cwd, probes)
   }
   // CC§2 CC§3
@@ -132,7 +147,7 @@ async function planWithProbes(
       ? ws.worktreePath
       : ws.originalCwd
 
-  if (!(await probes.dirExists(ws.worktreePath))) {
+  if (!(await probes.dirExists(ws.worktreePath)) || (await probes.halfMade(ws.worktreePath))) {
     // CC§3
     const branchLives = await probes.branchExists(ws.originalCwd, ws.worktreeBranch)
     return {

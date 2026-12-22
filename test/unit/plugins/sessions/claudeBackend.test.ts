@@ -27,6 +27,12 @@ import {
   restorePath,
   seedRepo
 } from '../../helpers/gitShim'
+import {
+  commitIncludeRules,
+  gitIn,
+  HALF_MADE_SHAPES,
+  leaveHalfMade
+} from '../../helpers/halfMadeWorktree'
 import type { Host } from '../../../../src/main/host/host'
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
@@ -1070,7 +1076,11 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
           dirExists: async () => true,
           keyed: (p: string) => `ssh://lab${p}`
         }),
-        machineOf: () => ({ name: 'lab', sh: async () => ({ code: 0, stdout: Buffer.from('') }) })
+        machineOf: () => ({
+          name: 'lab',
+          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
+          runScript: async () => null
+        })
       },
       machines: { connected: () => true, alive: () => new Set() }
     } as unknown as ClaudeBackendDeps)
@@ -1360,7 +1370,7 @@ describe.each([
       return { host: machine, machine }
     }
   }
-])('ClaudeBackend: a rebuild of a missing worktree that fails, $where', ({ reach }) => {
+])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
   const rebuild = (): Promise<boolean> => {
@@ -1430,14 +1440,17 @@ describe.each([
     }
   )
 
-  it('leaves a folder git found already at the path, made by someone else and with no .git in it, alone with what is in it', async () => {
-    const theirs = path.join(worktreePath, 'someone-elses.txt')
-    fs.mkdirSync(worktreePath, { recursive: true })
-    fs.writeFileSync(theirs, 'not made by Koloft\n')
+  it.each(HALF_MADE_SHAPES)(
+    'finishes a folder an earlier rebuild left half made, %s, in place, with every file in it as it was',
+    async (shape) => {
+      commitIncludeRules(world.repo)
+      gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
+      const half = leaveHalfMade(world.repo, worktreePath, shape)
 
-    expect(await rebuild()).toBe(false)
-    expect(fs.readFileSync(theirs, 'utf8')).toBe('not made by Koloft\n')
-  })
+      expect(await rebuild()).toBe(true)
+      half.expectFinishedInPlace({ branch: 'worktree-wt' })
+    }
+  )
 
   it('leaves a folder that has a .git in it, and the files in it, alone', async () => {
     execFileSync('git', [

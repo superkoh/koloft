@@ -38,7 +38,8 @@ import {
   CODEX_SHELL_WRITES_HOOKS
 } from '../../../../src/agents/codex/main/codexHooks'
 import { execFileSync } from 'child_process'
-import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
+import { dirExistsSync, gitProbes, type ResumeProbes } from '../../../../src/main/resumePlan'
+import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
@@ -52,6 +53,8 @@ import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentS
 import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/codexCommandEnv'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
+import { seedRepo } from '../../helpers/gitShim'
+import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
 
@@ -106,6 +109,13 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
     }
   }
 })
+
+const ON_DISK: ResumeProbes = {
+  dirExists: dirExistsSync,
+  halfMade: (tree) => isAHalfMadeWorktree(tree),
+  occupantOf: () => null,
+  ...gitProbes(localGitOut)
+}
 
 const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
@@ -1317,6 +1327,7 @@ describe('CodexSessions', () => {
   it('a restart hands nothing over and resumes in the same worktree, a closed tab hands its worktree over for removal only once its Codex is gone, a resume after that removal rebuilds the worktree there, and quitting Koloft hands nothing over', async () => {
     const worktree = path.join(repo, '.claude', 'worktrees', 'w1')
     fs.mkdirSync(worktree, { recursive: true })
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${repo}\n`)
     const resource: WorktreeResource = {
       id: randomUUID(),
       originalCwd: repo,
@@ -1705,6 +1716,7 @@ describe('CodexSessions', () => {
       } as unknown as ClaudeBackendDeps)
       const probes = {
         dirExists: (p: string) => p === at(worktree),
+        halfMade: async () => false,
         occupantOf: (dir: string) => claudeCode.occupantOf(dir),
         ...gitProbes(localGitOut)
       }
@@ -1743,7 +1755,7 @@ describe('CodexSessions', () => {
     fs.rmSync(worktree, { recursive: true })
     const backend = storedBackend(
       sessions,
-      { dirExists: dirExistsSync, occupantOf: () => null, ...gitProbes(localGitOut) },
+      ON_DISK,
       { runningElsewhere: async () => false } as never,
       () => false
     )
@@ -1769,6 +1781,49 @@ describe('CodexSessions', () => {
       managed: false
     })
   })
+
+  it.each([
+    { how: 'a click', recorded: true },
+    { how: 'a resume with no mode', recorded: true },
+    { how: 'a click', recorded: false },
+    { how: 'a resume with no mode', recorded: false }
+  ])(
+    'a session whose worktree folder an interrupted rebuild left half made starts again by $how only once that folder is whole, with the work left in it kept (Koloft has a record of the worktree: $recorded)',
+    async ({ how, recorded }) => {
+      seedRepo(repo)
+      commitIncludeRules(repo)
+      const { id, worktreePath } = await sessions.worktrees.create(repo, 'half')
+      addMember(A, worktreePath, recorded ? id : undefined)
+      if (!recorded) sessions.worktrees.records.forgetUnusedAt(worktreePath)
+      const half = leaveHalfMade(repo, worktreePath, HALF_MADE_SHAPES[0])
+      const backend = storedBackend(
+        sessions,
+        ON_DISK,
+        { runningElsewhere: async () => false } as never,
+        () => false
+      )
+      const startedIn: { cwd: string; held: string[] }[] = []
+      vi.mocked(deps.pty.create).mockImplementation(({ cwd }) => {
+        startedIn.push({ cwd, held: fs.readdirSync(cwd) })
+        return { id: 'pty-half' } as ReturnType<typeof deps.pty.create>
+      })
+
+      const key = codexSessionKey(A)
+      let mode: 'rebuild' | undefined
+      if (how === 'a click') {
+        expect(await backend.resumePlan(key)).toMatchObject({ action: 'rebuild' })
+        mode = 'rebuild'
+      }
+      expect(await backend.resume({ sessionId: key, cwd: worktreePath, mode })).toMatchObject({
+        ok: true,
+        cwd: worktreePath
+      })
+      expect(startedIn).toEqual([
+        { cwd: worktreePath, held: expect.arrayContaining(['.git', 'missing.txt', 'folder']) }
+      ])
+      half.expectFinishedInPlace({ branch: 'worktree-half' })
+    }
+  )
 
   it('a restarting session reads as running from the old run stopping until the new one starts, and cold again, with the sidebar told, when the new one fails', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
