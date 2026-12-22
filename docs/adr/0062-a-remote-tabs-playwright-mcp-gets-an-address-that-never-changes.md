@@ -11,14 +11,15 @@ there yet when it starts.
 program next to `claude`. It listens on a 127.0.0.1 port of its own with a random key of
 its own, and `claude` gets that address in its environment only: never on a command line,
 in a file or in a log. For every new connection it reads the tab's current address file,
-checks that the port is held by this user, as the machine's `playwright-cli` does, and
-passes the bytes on. When the file changes or goes (ssh came back, browser control was
+checks that the port is held by this user, as the machine's `playwright-cli` does (and like
+it cannot on a Mac, which has no `/proc/net/tcp`), and passes the bytes on. When the file changes or goes (ssh came back, browser control was
 turned off) it drops the open connections, so the MCP server connects again by itself. It
 ends with the tab's tmux pane. The key sits in the address's query, the part Playwright
-leaves out of its error texts. A tab that attaches to a tmux session another tab id started
-points that id's address file at its own, because the programs in that session still know
-the first id.
-**Rejected**: a fixed port and a fixed secret for the forward itself — any account on the
+leaves out of its error texts. A tab that takes over a tmux session writes its id next to
+the id that started it, and the relay and `playwright-cli` read the address of that tab,
+because the programs in that session still know only the first id.
+**Rejected**: a link from the first id's address file to the new one's — Koloft writes both
+files, so a link left behind pointed a tab at another tab's browser. A fixed port and a fixed secret for the forward itself — any account on the
 machine could take the port while ssh is away and read the secret off the next connection.
 Handing the address over at launch — dead after the first reconnect or Koloft restart.
 Changing the owner's MCP entry on the machine, or putting an `npx` of Koloft's in front of

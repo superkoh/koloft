@@ -37,7 +37,8 @@ import {
   markClaudeOnboarded
 } from './claudeTrust'
 import { MCP_ENTRIES_CLAUDE_LOADS_JS, TRUST_CWD_JS, TRUSTED_JS } from './claudeTrustJs'
-import { claudePlaywrightServers } from './claudeCatalog'
+import { playwrightServersIn } from './claudeCatalog'
+import { parsed } from '../../../main/mcpServers'
 
 export interface ClaudeLaunch {
   root: string
@@ -238,19 +239,20 @@ export async function claudeTrustsFolderOnMachine(machine: Machine, dir: string)
   return r.code !== NOT_TRUSTED
 }
 
+const A_LAUNCH_WAITS_FOR_THE_MCP_ENTRIES_MS = 5000
+
 // ADR-0048 CC§22 CC§24
 export async function ownersPlaywrightMcpOnMachine(
   machine: Machine,
   dir: string
 ): Promise<string[]> {
-  const said = await machine.runScript(WITH_NODE_IN_REAL_DIR, [dir, MCP_ENTRIES_CLAUDE_LOADS_JS])
-  if (!said) return []
-  const { claudeJson, projectFiles, projectKey } = JSON.parse(said) as {
-    claudeJson: string
-    projectFiles: string[]
-    projectKey: string
-  }
-  return claudePlaywrightServers(claudeJson, projectFiles, projectKey)
+  const said = await machine.runScript(
+    WITH_NODE_IN_REAL_DIR,
+    [dir, MCP_ENTRIES_CLAUDE_LOADS_JS],
+    A_LAUNCH_WAITS_FOR_THE_MCP_ENTRIES_MS
+  )
+  const { weakestFirst } = parsed(said)
+  return Array.isArray(weakestFirst) ? playwrightServersIn(weakestFirst) : []
 }
 
 function machinePermission(
@@ -393,12 +395,14 @@ export async function launchClaudeOnMachine(
   const worktree = spec.worktree ?? worktreeNameAround(cwd)
   const machineDir = remoteMachineDir(opened.packageName)
   const pickKey = starts ? `launch-${sid}` : undefined
-  const account = pickKey ? await d.pickAccount(pickKey, spec.resumeSessionId) : undefined
+  const workbenchBrowser = starts && settings.browserControl
+  const [account, playwrightServers] = await Promise.all([
+    pickKey ? d.pickAccount(pickKey, spec.resumeSessionId) : undefined,
+    workbenchBrowser ? ownersPlaywrightMcpOnMachine(machine, cwd) : []
+  ])
   // ADR-0030
   if (pickKey && !account) throw new Error(d.noAccountMessage())
   const loginPath = starts ? await opened.loginPath : ''
-  const workbenchBrowser = starts && settings.browserControl
-  const playwrightServers = workbenchBrowser ? await ownersPlaywrightMcpOnMachine(machine, cwd) : []
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))

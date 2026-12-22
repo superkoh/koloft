@@ -1,3 +1,5 @@
+import { PROJECT_MCP_FILE } from './claudeCatalog'
+
 const CLAUDE_REPO_TOP_JS = [
   'const fs=require("fs"),path=require("path");',
   'const [f,d]=process.argv.slice(1);',
@@ -45,12 +47,9 @@ export const TRUSTED_JS = [
 export const MCP_ENTRIES_CLAUDE_LOADS_JS = [
   CLAUDE_REPO_TOP_JS,
   'const read=(file)=>{try{return JSON.parse(fs.readFileSync(file,"utf8"))||{}}catch(e){return{}}};',
+  'const j=read(f),own=(j.projects||{})[top===null?d:top]||{},above=[];',
+  `for(let x=d;;x=path.dirname(x)){above.unshift(read(path.join(x,"${PROJECT_MCP_FILE}")).mcpServers);if(path.dirname(x)===x)break}`,
+  'const weakestFirst=[j.mcpServers,...above,own.mcpServers];',
   'const onlyWordsNamingPlaywright=(k,v)=>typeof v==="string"&&!v.includes("playwright")?"":v;',
-  'const j=read(f),projectKey=top===null?d:top,projectFiles=[];',
-  'const own=(j.projects||{})[projectKey]||{};',
-  'for(let x=d;;x=path.dirname(x)){',
-  'projectFiles.unshift(JSON.stringify({mcpServers:read(path.join(x,".mcp.json")).mcpServers},onlyWordsNamingPlaywright));',
-  'if(path.dirname(x)===x)break}',
-  'const claudeJson=JSON.stringify({mcpServers:j.mcpServers,projects:{[projectKey]:{mcpServers:own.mcpServers}}},onlyWordsNamingPlaywright);',
-  'console.log(JSON.stringify({claudeJson,projectFiles,projectKey}))'
+  'console.log(JSON.stringify({weakestFirst},onlyWordsNamingPlaywright))'
 ].join('')

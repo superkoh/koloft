@@ -24,8 +24,7 @@ export function addressFilesCmd(files: [tabId: string, address: string][]): stri
   return remoteShCommand(
     `umask 077; mkdir -p "${REMOTE_TABS_DIR}" || exit 1
 while [ $# -gt 1 ]; do
-  if [ -L "${f}" ]; then :
-  elif [ -n "$2" ]; then printf '%s' "$2" > "${f}.part" && mv -f "${f}.part" "${f}" || exit 1
+  if [ -n "$2" ]; then printf '%s' "$2" > "${f}.part" && mv -f "${f}.part" "${f}" || exit 1
   else rm -f "${f}"; fi
   shift 2
 done`,

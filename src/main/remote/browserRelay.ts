@@ -1,21 +1,34 @@
-import { LISTENING, LOOPBACK_IN_PROC_NET_TCP, THIS_TABS_PLAYWRIGHT_OUTPUT } from './playwrightCli'
-import { remoteBrowserAddressFile } from './paths'
+import {
+  exportTheAddressIn,
+  LISTENING,
+  LOOPBACK_IN_PROC_NET_TCP,
+  THE_PORT_IS_NOT_OURS,
+  THIS_TABS_PLAYWRIGHT_OUTPUT,
+  WHY_THERE_IS_NO_ADDRESS
+} from './playwrightCli'
+import { REMOTE_TABS_DIR, remoteBrowserAddressFile, remoteHeldByFile } from './paths'
 
 export const BROWSER_RELAY_FILE = 'browser-relay.cjs'
 
 const LOOKS_FOR_A_NEW_ADDRESS_EVERY_MS = 1000
+
+const inTabsDir = (file: string): string => file.slice(REMOTE_TABS_DIR.length)
 
 // PLATFORM§17 PLATFORM§33 ADR-0062
 export const BROWSER_RELAY_JS = `const http = require('http')
 const net = require('net')
 const fs = require('fs')
 const key = require('crypto').randomBytes(16).toString('hex')
-const addressFile = process.argv[2]
-const open = new Set()
+const [tabsDir, tab] = process.argv.slice(2)
+const open = new Map()
 
 function currentAddress() {
+  let holder = tab
   try {
-    return new URL(fs.readFileSync(addressFile, 'utf8'))
+    holder = fs.readFileSync(tabsDir + \`${inTabsDir(remoteHeldByFile('\${tab}'))}\`, 'utf8')
+  } catch {}
+  try {
+    return new URL(fs.readFileSync(tabsDir + \`${inTabsDir(remoteBrowserAddressFile('\${holder}'))}\`, 'utf8'))
   } catch {
     return null
   }
@@ -44,11 +57,11 @@ server.on('upgrade', (req, client, head) => {
   client.on('error', () => client.destroy())
   if (req.url !== '/?' + key) return refuse(client, '403 Forbidden', '')
   const address = currentAddress()
-  if (!address) return refuse(client, '503 Service Unavailable', "koloft: this session has no way to the Workbench browser right now: the session has only just started (try again in a few seconds), browser control is off in Koloft, Koloft is not connected to this machine, or this machine's sshd refuses port forwarding (AllowTcpForwarding)")
+  if (!address) return refuse(client, '503 Service Unavailable', "koloft: this session has no way to the Workbench browser right now: it has only just started (try again in a few seconds), ${WHY_THERE_IS_NO_ADDRESS}")
   const port = Number(address.port)
-  if (!heldByThisUser(port)) return refuse(client, '503 Service Unavailable', "koloft: the Workbench browser's port on this machine is not held by Koloft's ssh connection right now (it dropped); try again once Koloft is connected")
+  if (!heldByThisUser(port)) return refuse(client, '503 Service Unavailable', "${THE_PORT_IS_NOT_OURS}")
   const browser = net.connect(port, '127.0.0.1')
-  open.add(client)
+  open.set(client, address.href)
   client.on('close', () => {
     open.delete(client)
     browser.destroy()
@@ -60,19 +73,18 @@ server.on('upgrade', (req, client, head) => {
   browser.write(head)
   client.pipe(browser).pipe(client)
 })
-fs.watchFile(addressFile, { interval: ${LOOKS_FOR_A_NEW_ADDRESS_EVERY_MS} }, () => {
-  for (const client of open) client.destroy()
-})
+setInterval(() => {
+  if (!open.size) return
+  const now = currentAddress()?.href
+  for (const [client, address] of open) if (address !== now) client.destroy()
+}, ${LOOKS_FOR_A_NEW_ADDRESS_EVERY_MS})
 for (const signal of ['SIGINT', 'SIGQUIT']) process.on(signal, () => {})
 server.listen(0, '127.0.0.1', () => console.log('ws://127.0.0.1:' + server.address().port + '/?' + key))
 `
 
-export const workbenchBrowserForMcp = (
-  tabId: string
-): string => `  ${THIS_TABS_PLAYWRIGHT_OUTPUT.replaceAll('\n', '\n  ')}
-  koloft_browser=$({ node "$M/${BROWSER_RELAY_FILE}" "${remoteBrowserAddressFile(tabId)}" </dev/null 2>/dev/null & } | head -n 1)
+export const workbenchBrowserForMcp = (tabId: string): string => `${THIS_TABS_PLAYWRIGHT_OUTPUT}
+  koloft_browser=$({ node "$M/${BROWSER_RELAY_FILE}" "${REMOTE_TABS_DIR}" ${tabId} </dev/null 2>/dev/null & } | head -n 1)
   if [ -n "$koloft_browser" ]; then
-    PLAYWRIGHT_MCP_CDP_ENDPOINT="$koloft_browser"; PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS=1
-    export PLAYWRIGHT_MCP_CDP_ENDPOINT PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS
+  ${exportTheAddressIn('koloft_browser')}
   fi
 `
