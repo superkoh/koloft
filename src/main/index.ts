@@ -325,7 +325,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -1758,6 +1758,7 @@ function machineProbes(cwd: string): ResumeProbes {
       host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
         throw new MachineOutOfReach(errorText(error))
       }),
+    halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
@@ -2628,6 +2629,7 @@ function rendererTeardown(shellsWaitForTheReload = false): void {
     ptyMgr.kill(id)
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
+  popupTabs.closeAll()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
   uiActiveTabId = null
   dirtyTabIds.clear()
@@ -4024,7 +4026,8 @@ const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
     return port !== null && pageForwards.carries(guestId, port)
-  }
+  },
+  pagesThatReachEachOther: (guestId) => webPages.pagesThatReachEachOther(guestId)
 }
 
 function drivenFromAnotherMachine(pageId: number): boolean {
@@ -4040,6 +4043,7 @@ const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   driverOf: (guestId) => sessionDrivingGuest(guestId),
   drivenFromAnotherMachine,
   openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
+  openPopupForItsDriver: (guestId, url, popup) => cdpOps.openPopupForItsDriver(guestId, url, popup),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
   showMainWindow,
@@ -5052,6 +5056,7 @@ function cronBindDeadlineMs(): number {
 
 const resumeProbes: ResumeProbes = {
   dirExists: dirExistsSync,
+  halfMade: isAHalfMadeWorktree,
   occupantOf: (dir) => sessionBackends.occupantOf(dir),
   recorded: (dir) => sessionBackends.worktreeRecords.recorded(dir),
   ...gitProbes(localGitOut)
@@ -5974,6 +5979,7 @@ const {
   pageDialogs,
   pageRouting,
   pageTools,
+  popupTabs,
   pagesInUse,
   pushOpenRequest,
   pushToPages,

@@ -10,12 +10,14 @@ export const realGit = (): string =>
     env: { ...process.env, PATH: ORIGINAL_PATH }
   }).trim()
 
-export function gitOnPath(tmp: string, body: string): void {
+export function programOnPath(tmp: string, name: string, body: string): void {
   const dir = path.join(tmp, 'bin')
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'git'), body, { mode: 0o755 })
+  fs.writeFileSync(path.join(dir, name), body, { mode: 0o755 })
   process.env.PATH = `${dir}:${ORIGINAL_PATH}`
 }
+
+export const gitOnPath = (tmp: string, body: string): void => programOnPath(tmp, 'git', body)
 
 export function restorePath(): void {
   process.env.PATH = ORIGINAL_PATH

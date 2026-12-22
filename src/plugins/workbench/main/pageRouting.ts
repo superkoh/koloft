@@ -15,21 +15,28 @@ import {
   type BrowserOverlayOpen,
   type OpenRequest
 } from '@shared/types'
-import { routeFor } from '@shared/browserRoute'
+import { routeFor, schemeOf } from '@shared/browserRoute'
 import { guestMenuItems } from './pageRules'
 import { awaitGuestFor } from './extensionManager'
 import { openSignInWindow, type PopupWindowOptions } from './signInWindow'
+import { closeOnceItStarted, watchItsStart, type PopupTabs } from './popupTabs'
 import type { WebPages } from './webPages'
 import { CHANNELS } from '../shared/ipc'
 
 export interface PageRoutingDeps {
   push(channel: string, ...args: unknown[]): boolean
   pages: WebPages
+  popupTabs: PopupTabs
   openFile(request: OpenRequest): void
   openExternally(url: string): void
   driverOf(guestId: number): string | null
   drivenFromAnotherMachine(guestId: number): boolean
   openAsDrivingAgentsTab(guestId: number, url: string): boolean
+  openPopupForItsDriver(
+    guestId: number,
+    url: string,
+    popup: number
+  ): Promise<'shown' | 'refused' | 'nobody-drives'>
   handsOn(event: unknown, input: { type: string }): void
   mainWindow(): BrowserWindow | null
   showMainWindow(win: BrowserWindow): void
@@ -39,11 +46,19 @@ export interface PageRoutingDeps {
 const BLANK_PAGE = 'about:blank'
 const POPUP_WINDOW_FEATURES = /(^|[\s,])(popup|(inner)?width|(inner)?height)\s*(=|,|$)/i
 
+// PLATFORM§8
+function aPageMayOpen(url: string, opener: string): boolean {
+  const scheme = schemeOf(url)
+  if (scheme === 'http:' || scheme === 'https:') return true
+  return scheme === schemeOf(opener) && scheme !== 'data:' && routeFor(url, 'user').target === url
+}
+
 export class PageRouting {
   // PLATFORM§6
   private pendingOverlayOpens: BrowserOverlayOpen[] = []
   private overlayListening = false
   private pageOfSignInWindow = new Map<BaseWindow, WebContents>()
+  private openedAgainAsOrdinaryTabs = new Set<number>()
 
   constructor(private d: PageRoutingDeps) {}
 
@@ -166,19 +181,52 @@ export class PageRouting {
       opener.removeListener('destroyed', close)
       host?.removeListener('closed', close)
     })
-    this.watchLikeItsOpener(popup, opener)
-  }
-
-  private watchLikeItsOpener(popup: WebContents, opener: WebContents): void {
-    const popupId = popup.id
-    void this.d.pages.reportedOwner(opener.id).then((owner) => {
-      if (owner) this.d.pages.recordOwner(popupId, owner)
-    })
     this.d.pages.popupOpened(popup, opener)
   }
 
-  private becomesATabOnceItHasAnAddress(popup: WebContents, opener: WebContents): void {
-    this.watchLikeItsOpener(popup, opener)
+  // PLATFORM§8
+  private becomesATab(popup: WebContents, opener: WebContents, details: HandlerDetails): void {
+    const { url, postBody } = details
+    watchItsStart(popup)
+    if (!popup.opener && !postBody) {
+      this.openedAgainAsOrdinaryTabs.add(popup.id)
+      closeOnceItStarted(popup)
+      if (url !== BLANK_PAGE) this.routeGuestPopup(url, opener)
+      return
+    }
+    this.d.pages.popupOpenedAsTab(popup, opener)
+    this.d.popupTabs.adopt(popup, opener.id)
+    const from = this.d.pages.tabPageBehind(opener)
+    const showItsTab = (address: string): void => {
+      const tabId = this.d.pages.ownerOf(popup) ?? this.d.pages.tabOwning(from)
+      if (!tabId) return closeOnceItStarted(popup)
+      const payload: BrowserOpenRequest = {
+        tabId,
+        url: address,
+        source: 'user',
+        popup: popup.id
+      }
+      if (!this.d.push(CHANNELS.pageOpen, payload)) closeOnceItStarted(popup)
+    }
+    void this.d.openPopupForItsDriver(from.id, url, popup.id).then((went) => {
+      if (popup.isDestroyed() || went === 'shown') return
+      if (went === 'refused') return closeOnceItStarted(popup)
+      showItsTab(url)
+      // PLATFORM§8
+      popup.on('did-start-navigation', ({ url: address, isMainFrame, initiator }) => {
+        const byAnotherPage = isMainFrame && !!initiator && initiator.top !== popup.mainFrame
+        if (byAnotherPage && !opener.isDestroyed() && this.d.pages.takeGesture(opener))
+          showItsTab(address)
+      })
+    })
+  }
+
+  mayNotLoad(guestId: number | undefined): boolean {
+    return guestId !== undefined && this.openedAgainAsOrdinaryTabs.has(guestId)
+  }
+
+  private sendsItsAddressToTheOverlay(popup: WebContents, opener: WebContents): void {
+    this.d.pages.popupOpened(popup, opener)
     popup.on('will-navigate', (e) => e.preventDefault())
     popup.once('will-navigate', ({ url }) => {
       this.routeGuestPopup(url, opener)
@@ -218,12 +266,19 @@ export class PageRouting {
             }
           }
         }
+        const inTheOverlay = this.d.pages.isOverlay(contents)
         // PLATFORM§8
-        if (details.url === BLANK_PAGE) {
+        if (
+          details.url === BLANK_PAGE ||
+          (!inTheOverlay && aPageMayOpen(details.url, contents.getURL()))
+        ) {
           return {
             action: 'allow',
+            outlivesOpener: !inTheOverlay,
+            overrideBrowserWindowOptions: { webPreferences: { plugins: true } },
             createWindow: ({ webContents: popup }: PopupWindowOptions) => {
-              this.becomesATabOnceItHasAnAddress(popup!, contents)
+              if (inTheOverlay) this.sendsItsAddressToTheOverlay(popup!, contents)
+              else this.becomesATab(popup!, contents, details)
               return popup!
             }
           }

@@ -100,5 +100,17 @@
     "text": "['claude-sonnet-5-5', LOW_MEDIUM_HIGH]",
     "namesAnAgent": false,
     "reason": "a model id Antigravity's own accounts list (AGY§21), not the Claude Code agent"
+  },
+  {
+    "file": "src/agents/agy/shared/agyPrices.ts",
+    "text": "'claude-opus-5-5': withNoCacheWrites(4, 0.2, 20, OTHER_MAKERS_WINDOW_TOKENS),",
+    "namesAnAgent": false,
+    "reason": "a model id Antigravity's own accounts list (AGY§21), not the Claude Code agent"
+  },
+  {
+    "file": "src/agents/agy/shared/agyPrices.ts",
+    "text": "'claude-sonnet-5-5': withNoCacheWrites(2, 0.1, 10, OTHER_MAKERS_WINDOW_TOKENS)",
+    "namesAnAgent": false,
+    "reason": "a model id Antigravity's own accounts list (AGY§21), not the Claude Code agent"
   }
 ]

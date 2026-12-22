@@ -24,6 +24,7 @@ import type { PageDialogs } from './pageDialogs'
 import type { PageDownloads } from './pageDownloads'
 import type { PageRouting } from './pageRouting'
 import type { PageTools } from './pageTools'
+import type { PopupTabs } from './popupTabs'
 import type { SitePermissions } from './sitePermissions'
 import type { WebPages } from './webPages'
 
@@ -34,11 +35,15 @@ export interface PageChannelDeps {
   pageDownloads: PageDownloads
   pageRouting: PageRouting
   pageTools: PageTools
+  popupTabs: PopupTabs
   openExternal(url: string): void
 }
 
 export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void {
   const { webPages, sitePermissions, pageDialogs, pageDownloads, pageRouting, pageTools } = deps
+  ipc.handle(CHANNELS.popupCall, (guestId: unknown, what: unknown, ...args: unknown[]) =>
+    deps.popupTabs.call(guestId, what, ...args)
+  )
   ipc.onEvent(CHANNELS.guestLimit, (e) => {
     e.returnValue = pageTools.guestLimit()
   })

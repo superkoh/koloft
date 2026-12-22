@@ -457,7 +457,7 @@ test.describe('Workbench web tabs: address bar and history, back/forward, reload
     }
   })
 
-  test('BB-C07: exceeding the global live-guest cap freezes the LRU guest, which reloads on reopen', async ({
+  test('BB-C07: exceeding the global live-guest cap freezes the LRU guest, which reloads on reopen, but never a popup’s tab or the page that opened it, which go on talking, also once the strip is full and older tabs close', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -482,6 +482,30 @@ test.describe('Workbench web tabs: address bar and history, back/forward, reload
 
       await wbTabByTitle(page, 'T1').click()
       await expect.poll(() => server.count('/t1'), { timeout: 30_000 }).toBe(2)
+
+      const opener = server.page(
+        '/opener',
+        titled('Opener') +
+          `<button onclick="w = window.open(''); w.document.write('<title>Written</title>'); w.document.close()">open</button>`
+      )
+      await openTabOn(page, opener)
+      const openerPage = await guestByUrl(app, '/opener')
+      await openerPage.click('button')
+      await expect(wbTabByTitle(page, 'Written')).toHaveCount(1, { timeout: 30_000 })
+      await openLoadedTab(page, server, 'T4')
+      await openLoadedTab(page, server, 'T5')
+
+      await expect(wbTabByTitle(page, 'T4')).toHaveClass(/\bfrozen\b/, { timeout: 30_000 })
+      for (const kept of ['Opener', 'Written'])
+        await expect(wbTabByTitle(page, kept)).not.toHaveClass(/\bfrozen\b/)
+
+      for (const name of ['T6', 'T7', 'T8', 'T9', 'T10']) await openLoadedTab(page, server, name)
+      await expect(openTabs(page)).toHaveCount(8)
+      for (const kept of ['Opener', 'Written'])
+        await expect(wbTabByTitle(page, kept), kept).toHaveCount(1)
+      await expect(wbTabByTitle(page, 'T4')).toHaveCount(0)
+      expect(server.count('/opener')).toBe(1)
+      expect(await openerPage.evaluate('w.document.title + " " + w.closed')).toBe('Written false')
     } finally {
       await app.close().catch(() => {})
       await server.close()
