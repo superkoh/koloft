@@ -151,6 +151,10 @@ function identityFailure(platform: GitPlatform, me: Identity & { ok: false }): s
   return `${who} did not say which account signed in. Try again.`
 }
 
+function accountKey(id: string, machine: string | undefined): string {
+  return machine ? `${machine} ${id}` : id
+}
+
 export interface GitAccountServiceDeps {
   userData: string
   requestDir: string
@@ -213,13 +217,16 @@ export class GitAccountService {
       env: () => this.loginEnv
     })
     this.checks = new GitAccountChecks({
-      accounts: () => this.accountsIn(),
+      accounts: (machine) => this.accountsIn(machine),
+      machines: () => [...this.scopes.keys()].filter((m) => m !== undefined),
       health: (a) => this.health(a),
-      setStatus: (id, status) => this.setStatus(id, status),
-      setOffline: (id, offline) => {
-        if (offline === this.offline.has(id)) return
-        if (offline) this.offline.add(id)
-        else this.offline.delete(id)
+      healthOnMachine: (machine, accounts) => this.onMachine.health(machine, accounts),
+      setStatus: (id, status, machine) => this.setStatus(id, status, machine),
+      setOffline: (id, offline, machine) => {
+        const key = accountKey(id, machine)
+        if (offline === this.offline.has(key)) return
+        if (offline) this.offline.add(key)
+        else this.offline.delete(key)
         this.accountsChanged()
       }
     })
@@ -507,7 +514,7 @@ export class GitAccountService {
         ...a,
         usedBy: usedBy(a, machine),
         ...(machine && { machine }),
-        ...(!machine && this.offline.has(a.id) && { checkError: 'offline' as const })
+        ...(this.offline.has(accountKey(a.id, machine)) && { checkError: 'offline' as const })
       }))
     )
   }
@@ -528,10 +535,10 @@ export class GitAccountService {
     return this.syncMachine(machine).finally(() => this.changed())
   }
 
-  private setStatus(id: string, status: AccountStatus): void {
-    const a = this.account(id)
+  private setStatus(id: string, status: AccountStatus, machine?: string): void {
+    const a = this.account(id, machine)
     if (!a) return
-    upsertGitAccount({ ...a, status })
+    upsertGitAccount({ ...a, status }, machine)
     this.changed()
   }
 
@@ -543,8 +550,7 @@ export class GitAccountService {
   pickedAccount(root: string): string | undefined {
     const repo = this.keys.known(root)
     const id = this.pickFor(repo)?.id
-    const machine = this.machineOf(repo)
-    return id && machine ? `${machine} ${id}` : id
+    return id && accountKey(id, this.machineOf(repo))
   }
 
   workspaceAccount(wsPath: string): WorkspaceGitAccount | undefined {
@@ -666,6 +672,7 @@ export class GitAccountService {
         : await this.onMachine.moveGcmStore(machine, secret.store)
     if (!sent) throw new Error('machine write failed')
     upsertGitAccount(account, machine)
+    this.offline.delete(accountKey(account.id, machine))
     if (before && before.gcmNamespace !== account.gcmNamespace)
       await this.onMachine.forget(machine, before)
     const synced = await this.changedOn(machine)
