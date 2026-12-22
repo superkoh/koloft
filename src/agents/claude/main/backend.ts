@@ -671,7 +671,7 @@ export class ClaudeBackend implements SessionBackend {
     try {
       return (made = await start())
     } finally {
-      if (made?.ok && !this.d.tracker.infoOf(made.id)) place.tabId = made.id
+      if (made?.ok && !this.sessionIdOf(made.id)) place.tabId = made.id
       else this.startingIn.delete(place)
     }
   }
@@ -895,7 +895,6 @@ export class ClaudeBackend implements SessionBackend {
     if (!registeredByTabRoot(obj.pid, this.d.pty.pidOf(obj.tabId))) return
     const cwd = obj.cwd && obj.cwd.length ? obj.cwd : os.homedir()
     this.d.tracker.track(obj.tabId, cwd)
-    this.noLongerStarting(obj.tabId)
     void this.drainStatusLog(statusLogOf(this.hookRegDir, obj.tabId))
   }
 
@@ -1497,6 +1496,7 @@ export class ClaudeBackend implements SessionBackend {
     )
     this.d.pty.clearResumeIntent(obj.tabId)
     const nextId = this.sessionIdOf(obj.tabId)
+    if (nextId) this.noLongerStarting(obj.tabId)
     if (prevId && nextId && nextId !== prevId) {
       if (obj.source === 'startup') this.heldBeforeStartup.set(obj.tabId, prevId)
       else this.heldBeforeStartup.delete(obj.tabId)
@@ -1635,21 +1635,25 @@ export class ClaudeBackend implements SessionBackend {
       }
       if (!dirExistsSync(cwd)) return { ok: false, code: 'cwd-missing' }
     }
-    const r = await this.createTab({
-      root: home ?? cwd,
-      cwd,
-      resumeSessionId: sid,
-      worktree,
-      cols: req.cols,
-      rows: req.rows,
-      role: req.role,
-      conductor: req.conductor,
-      quietTurnEnds: req.quietTurnEnds,
-      permission: req.permission,
-      trustFolder: req.trustFolder,
-      model: req.model,
-      effort: req.effort
-    })
+    // CC§3
+    const goesBackInto = worktree ? cwd : host.keyed(bound?.worktreePath ?? cwd)
+    const r = await this.inFolder(goesBackInto, () =>
+      this.createTab({
+        root: home ?? cwd,
+        cwd,
+        resumeSessionId: sid,
+        worktree,
+        cols: req.cols,
+        rows: req.rows,
+        role: req.role,
+        conductor: req.conductor,
+        quietTurnEnds: req.quietTurnEnds,
+        permission: req.permission,
+        trustFolder: req.trustFolder,
+        model: req.model,
+        effort: req.effort
+      })
+    )
     return r.ok ? { ok: true, id: r.id, cwd: r.cwd } : { ok: false, code: r.code }
   }
 
