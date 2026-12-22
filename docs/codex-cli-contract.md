@@ -4479,7 +4479,8 @@ Codex's own full-screen screen from one that prints and exits.
   `features.default_mode_request_user_input`, `model_reasoning_effort`), the server's
   (`mcp_servers.<name>.env_vars`, `mcp_servers.<name>.default_tools_approval_mode`,
   `sandbox_workspace_write.writable_roots` and `.network_access`,
-  `developer_instructions`, a resume's `approval_policy` and `sandbox_mode`, and the four
+  `developer_instructions`, `shell_environment_policy.inherit`, `.include_only` and
+  `.filters.<pattern>` (§38), a resume's `approval_policy` and `sandbox_mode`, and the four
   `hooks.<Event>=[{matcher=…,hooks=[{type="command",command=…}]}]`, one per event, five
   hooks in all), and Assist's
   `approval_policy="never"`. Each one alone and all of them at once on `exec` exited 0.
@@ -7130,7 +7131,34 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   `BASH_ENV` too.** With `-c shell_environment_policy.inherit=core` the same command saw no
   `KOLOFT_TAB_PASS`, no `KOLOFT_TAB_ID`, no `ZDOTDIR` and no `BASH_ENV`, so the shell never
   reads the files that put Koloft's shim folder on `PATH` (§12) and `koloft` is not found
-  there at all.
+  there at all, unless the `PATH` the app-server was started with already holds that folder.
+- **How the policy is worked out** (`populate_env`, `codex-rs/protocol/src/shell_environment.rs`
+  at `rust-v0.169.0`, the same at `rust-v0.177.3`): `inherit` picks the start (`core` = `PATH
+  SHELL TMPDIR TEMP TMP HOME LANG LC_ALL LC_CTYPE LOGNAME USER`), then the default excludes
+  (`*KEY*`, `*SECRET*`, `*TOKEN*`, only with `ignore_default_excludes = false`), then
+  `exclude`, then `set` is added, then only names matching `include_only` stay, those from
+  `set` too. `filters` (`{"<pattern>" = "include" | "exclude"}`) is the newer way to write
+  both lists; a config with `filters` and either list is refused ("cannot mix `filters`
+  with legacy `exclude` or `include_only`"). Patterns take `*` and ignore case.
+- **`inherit="all"` with `include_only` naming the core variables gives what `core` gives,
+  plus any name added, with no value on the command line.** 2026-12-21, codex-cli 0.169.0,
+  0.177.3 and 0.179.0 (macOS 27.2, arm64), `codex app-server --stdio` in a temp `CODEX_HOME`, a
+  stand-in Responses API answering one `exec_command` that prints the names in `env`. With
+  the owner's `inherit = "core"` alone, `KOLOFT_TAB_PASS` and `ZDOTDIR` were gone; with
+  `-c shell_environment_policy.inherit="all"` and `-c
+  shell_environment_policy.include_only=[<core>,<names in set>,"KOLOFT_*","ZDOTDIR"]` they
+  were there, and a private variable of the owner's still was not. The same held for an
+  owner's `include_only` (the list repeated with ours added; `-c` replaces it) and
+  `filters` (`-c 'shell_environment_policy.filters.KOLOFT_*="include"'`, merged into the
+  owner's table).
+- **A name with a dot cannot go in `filters` by flag**: on 0.177.3 `-c
+  shell_environment_policy.filters.MY.VAR="include"` stopped the app-server at start
+  ("unknown variant `VAR`"), as the flag splits its key on every dot (§26). `?` stands for
+  any one character in a pattern, so the app-server starts with `filters.MY?VAR="include"`
+  (zsh itself hands no dotted name on to a command, with or without the flag). A name
+  given by flag takes the place of the same name in the owner's `filters`, an `exclude` too.
+- `config/read` hands the policy back as `config.shell_environment_policy`, every field
+  there, `null` when not set.
 - Measured 2026-11-21: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), `codex exec -s
   read-only` in a temp `CODEX_HOME` against a fake Responses API (`env_key` provider) that
   answered with one `exec_command`. The app-server Koloft runs gets `KOLOFT_TAB_PASS` in the
@@ -7139,7 +7167,8 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   that, not run.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-server in
-`src/agents/codex/main/codexSessions.ts`.
+`src/agents/codex/main/codexSessions.ts`; `commandsKeepKoloftsVariables` in
+`src/agents/codex/main/codexLaunchConfig.ts`.
 
 ## 39. A model error inside a turn: the `error` notification and `systemError`
 

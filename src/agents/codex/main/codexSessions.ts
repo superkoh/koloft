@@ -57,6 +57,7 @@ import { problemOf, sshLinkBroke } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
   CODEX_ASKS_AND_WAITS,
+  commandsKeepKoloftsVariables,
   developerInstructions,
   hookOverrides,
   EVERY_KEY_SHOWS_AT_ONCE,
@@ -1223,13 +1224,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
-    // CODEX§16 CODEX§17
-    const config =
-      endpoint || instructions.length
-        ? machine
-          ? await this.machineConfigAt(machine, barePath(cwd))
-          : await this.configAt(home, cwd)
-        : undefined
+    // CODEX§16 CODEX§17 CODEX§38
+    const config = machine
+      ? await this.machineConfigAt(machine, barePath(cwd))
+      : await this.configAt(home, cwd)
     const browser = endpoint && config ? this.browserOverrides(config) : []
     this.assertStarting()
     let bound: CodexRun | undefined
@@ -1320,6 +1318,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       configOverrides: [
         ...(builtInStatusLine ? [STATUS_LINE_CONFIG] : []),
         ...browser,
+        ...commandsKeepKoloftsVariables(config?.shell_environment_policy),
         SANDBOX_NETWORK,
         ...(instructions.length
           ? [developerInstructions(instructions, config?.developer_instructions)]
