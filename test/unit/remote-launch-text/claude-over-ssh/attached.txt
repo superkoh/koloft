@@ -146,7 +146,14 @@ fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
 cd "$HOME/.claude" || exit 0
 grep -Eq '"model"[[:space:]]*:[[:space:]]*"(opusplan|claude-)' settings.json 2>/dev/null && echo 'the settings decide' && exit 0
-grep -h '"type":"assistant"' projects/*/"$1".jsonl 2>/dev/null | grep -v -e '"model":"<synthetic>"' -e '"isSidechain":true' | tail -n 1
+grep -hE '"type":"(assistant|user|command_permissions|model)"' projects/*/"$1".jsonl 2>/dev/null | LC_ALL=C awk '
+function has(text) { return index($0, text) > 0 }
+has("\"isSidechain\":true") || has("\"model\":\"<synthetic>\"") || has("\"type\":\"tool_result\"") { next }
+has("\"type\":\"assistant\"") { if (!skill) { own = $0; told = "" } next }
+has("\"type\":\"user\"") { if (!has("\"isMeta\":true") && !has("\"isCompactSummary\":true")) { skill = 0; told = "" } next }
+has("\"type\":\"command_permissions\"") { if (has("\"model\":\"")) { if (told != "") own = told; told = ""; skill = 1 } next }
+has("\"modelId\":\"") { if (!skill) told = $0 }
+END { print own }'
 --- the next one ---
 sh -c 'eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>
 set -- 'k-<session id>'

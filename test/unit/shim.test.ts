@@ -23,6 +23,7 @@ import {
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
+import { modelTold, skillTurnThatCallsATool, userRecord } from './helpers/skillTurn'
 
 let shimDir: string
 let regDir: string
@@ -388,7 +389,13 @@ describe('claude shim (the Fable advisor)', () => {
     fs.rmSync(brokenPerl, { recursive: true, force: true })
   })
 
-  it.for([
+  const MACHINES: {
+    machine: string
+    tools: 'perl' | 'no perl' | 'broken perl'
+    env?: Record<string, string>
+    perlOn: boolean
+    perlRuns: boolean
+  }[] = [
     { machine: 'a Mac with perl', tools: 'perl', perlOn: true, perlRuns: true },
     { machine: 'a machine without perl', tools: 'no perl', perlOn: false, perlRuns: false },
     {
@@ -404,20 +411,30 @@ describe('claude shim (the Fable advisor)', () => {
       perlOn: true,
       perlRuns: false
     }
-  ])(
+  ]
+  const resumedOn = ({
+    tools,
+    env = {},
+    perlOn,
+    perlRuns
+  }: (typeof MACHINES)[number]): ((transcript: string[]) => string) => {
+    const machineTools = {
+      perl: '/usr/bin:/bin',
+      'no perl': noPerl,
+      'broken perl': `${brokenPerl}:/usr/bin:/bin`
+    }
+    const PATH = `${shimDir}:${realBin}:${machineTools[tools]}`
+    expect([perlIsOn(PATH), perlRunsOn(PATH, env)]).toEqual([perlOn, perlRuns])
+    return (transcript) =>
+      advisorOff(['--resume', 's9'], configDir('opus', transcript), { PATH, ...env })
+  }
+
+  it.for(MACHINES)(
     "reads a resumed session's model from the last model record its transcript names, else from its last reply, never from an advisor's model, and turns the advisor off only when that is Fable — on $machine",
-    ({ tools, env = {}, perlOn, perlRuns }) => {
-      const machineTools: Record<string, string> = {
-        perl: '/usr/bin:/bin',
-        'no perl': noPerl,
-        'broken perl': `${brokenPerl}:/usr/bin:/bin`
-      }
-      const PATH = `${shimDir}:${realBin}:${machineTools[tools]}`
-      expect([perlIsOn(PATH), perlRunsOn(PATH, env)]).toEqual([perlOn, perlRuns])
+    (machine) => {
+      const resumed = resumedOn(machine)
       const replies = (model: string): string =>
         JSON.stringify({ type: 'assistant', message: { model, content: [] } })
-      const resumed = (transcript: string[]): string =>
-        advisorOff(['--resume', 's9'], configDir('opus', transcript), { PATH, ...env })
       const fable = 'claude-fable-5-2'
       const opus = 'claude-opus-5-5'
       expect(resumed([modelRecord(opus), modelRecord(fable), advisorRecord])).toBe('1')
@@ -427,6 +444,34 @@ describe('claude shim (the Fable advisor)', () => {
       expect(resumed([modelRecord(fable), replies(opus)])).toBe('1')
       expect(resumed([replies(fable), modelRecord(opus), replies(fable)])).toBe('')
       expect(resumed([replies(opus), advisorRecord])).toBe('')
+    }
+  )
+
+  // CC§3
+  it.for(MACHINES)(
+    'does not take the model a typed skill names for its own turn for that of the resumed session: a Fable one stays Fable, an Opus one stays Opus, and one moved to Fable after the skill is Fable — on $machine',
+    (machine) => {
+      const resumed = resumedOn(machine)
+      const lines = (records: object[]): string[] => records.map((r) => JSON.stringify(r))
+      const fable = 'claude-fable-5-2'
+      const opus = 'claude-opus-5-5'
+      const fableRanAnOpusSkill = skillTurnThatCallsATool({
+        skillsModel: opus,
+        sessionsModelToldFirst: fable
+      })
+      const opusRanAFableSkill = skillTurnThatCallsATool({
+        skillsModel: fable,
+        sessionsModelToldFirst: opus
+      })
+      const opusRanAHaikuSkill = skillTurnThatCallsATool({
+        skillsModel: 'claude-haiku-5-5',
+        sessionsModelToldFirst: opus
+      })
+      expect(resumed(lines(fableRanAnOpusSkill))).toBe('1')
+      expect(resumed(lines(opusRanAFableSkill))).toBe('')
+      expect(resumed(lines([...opusRanAHaikuSkill, userRecord('go on'), modelTold(fable)]))).toBe(
+        '1'
+      )
     }
   )
 })
