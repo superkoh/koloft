@@ -39,10 +39,14 @@ import {
 import {
   addRemoteWorkspace,
   agyReady,
+  breakLinkOnCallsNaming,
+  healConnection,
   killFakeRemote,
   launchWithRemote,
   REMOTE_WS_NAME,
-  remoteDir
+  remoteCommandText,
+  remoteDir,
+  sshCalls
 } from './helpers/remote'
 import { EVERY_TAB_KIND_BUT_LOCAL_CLAUDE, kindName, type TabKind } from './helpers/remoteTab'
 import {
@@ -240,12 +244,79 @@ async function closeAndLeaveItsWorktreeHalfMade(
   gitCommitAll(wtDir)
   fs.writeFileSync(inTree('edited.txt'), 'edited since\n')
   fs.writeFileSync(inTree('new.txt'), 'written since\n')
+  await closeItsTab(app, page, row)
+  leaveItsWorktreeHalfMade(wtDir, dotGitFile)
+}
+
+async function closeItsTab(app: ElectronApplication, page: Page, row: Locator): Promise<void> {
   await closeActiveTab(app, page)
   await expect(row).toHaveClass(/\bcold\b/, { timeout: 90_000 })
-  fs.rmSync(gitSays(wtDir, 'rev-parse', '--absolute-git-dir'), { recursive: true })
-  if (dotGitFile === 'gone') fs.rmSync(inTree('.git'))
-  fs.rmSync(inTree('missing.txt'))
 }
+
+function leaveItsWorktreeHalfMade(wtDir: string, dotGitFile: 'gone' | 'leading nowhere'): void {
+  fs.rmSync(gitSays(wtDir, 'rev-parse', '--absolute-git-dir'), { recursive: true })
+  if (dotGitFile === 'gone') fs.rmSync(path.join(wtDir, '.git'))
+  fs.rmSync(path.join(wtDir, 'missing.txt'))
+}
+
+function expectTheUncommittedWorkIsThere(wtDir: string): void {
+  expect(fs.readFileSync(path.join(wtDir, 'edited.txt'), 'utf8')).toBe('edited since\n')
+  expect(fs.readFileSync(path.join(wtDir, 'new.txt'), 'utf8')).toBe('written since\n')
+}
+
+function expectARealWorktreeWithItsWorkKept(wtDir: string): void {
+  expect(gitSays(wtDir, 'rev-parse', '--show-toplevel')).toBe(fs.realpathSync(wtDir))
+  expect(gitSays(wtDir, 'branch', '--show-current')).toBe(`worktree-${path.basename(wtDir)}`)
+  expect(fs.readFileSync(path.join(wtDir, 'missing.txt'), 'utf8')).toBe('committed on the branch\n')
+  expectTheUncommittedWorkIsThere(wtDir)
+  expect(fs.readdirSync(path.dirname(wtDir))).toEqual([path.basename(wtDir)])
+}
+
+async function clickUntilItRuns(page: Page, row: Locator, sessionId: string): Promise<void> {
+  await row.click()
+  await expect
+    .poll(async () => (await liveSessionInTheRows(page, row))?.sessionId, { timeout: 90_000 })
+    .toBe(sessionId)
+  await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 60_000 })
+}
+
+async function clickUntilItRunsOrSaysWhyNot(page: Page, row: Locator): Promise<'runs' | 'not'> {
+  const refusal = page.locator('.modal.lifecycle-modal')
+  const toast = page.locator('.toast-msg')
+  await expect(toast).toHaveCount(0)
+  await row.click()
+  let ended: 'runs' | 'not' | undefined
+  await expect
+    .poll(
+      async () => {
+        if (await liveSessionInTheRows(page, row)) ended = 'runs'
+        else if ((await refusal.count()) + (await toast.count())) ended = 'not'
+        return ended
+      },
+      { timeout: 90_000 }
+    )
+    .toBeDefined()
+  if (await refusal.count()) {
+    await refusal.getByRole('button', { name: 'Cancel' }).click()
+    await expect(refusal).toHaveCount(0)
+  }
+  await expect(row).toHaveClass(ended === 'runs' ? /\bst-(working|waiting|idle)\b/ : /\bcold\b/, {
+    timeout: 60_000
+  })
+  return ended!
+}
+
+function sshCallsNamingItBeforeATabOpened(env: E2EEnv, after: number, text: string): number {
+  const calls = sshCalls(env)
+    .slice(after)
+    .filter((c) => c.phase === 'start')
+  const opened = calls.findIndex((c) => c.argv.includes('-tt'))
+  return calls
+    .slice(0, opened < 0 ? undefined : opened)
+    .filter((c) => remoteCommandText(c.argv).includes(text)).length
+}
+
+const CALLS_IN_A_ROW_THAT_FAIL = 3
 
 function gitSays(dir: string, ...args: string[]): string {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trimEnd()
@@ -890,27 +961,54 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           )
           await closeAndLeaveItsWorktreeHalfMade(app, page, row, wtDir, dotGitFile)
 
-          await row.click()
-
-          await expect
-            .poll(async () => (await liveSessionInTheRows(page, row))?.sessionId, {
-              timeout: 90_000
-            })
-            .toBe(sessionId)
-          await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 60_000 })
-          expect(gitSays(wtDir, 'rev-parse', '--show-toplevel')).toBe(fs.realpathSync(wtDir))
-          expect(gitSays(wtDir, 'branch', '--show-current')).toBe('worktree-half-made')
-          expect(fs.readFileSync(path.join(wtDir, 'missing.txt'), 'utf8')).toBe(
-            'committed on the branch\n'
-          )
-          expect(fs.readFileSync(path.join(wtDir, 'edited.txt'), 'utf8')).toBe('edited since\n')
-          expect(fs.readFileSync(path.join(wtDir, 'new.txt'), 'utf8')).toBe('written since\n')
-          expect(fs.readdirSync(path.dirname(wtDir))).toEqual(['half-made'])
+          await clickUntilItRuns(page, row, sessionId)
+          expectARealWorktreeWithItsWorkKept(wtDir)
         } finally {
           await quitAndClose(app)
         }
       })
     }
+
+    for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter((k) => k.remote))
+      test(`a click on a ${kindName(kind)} row whose worktree folder is half made keeps the uncommitted work in it, whichever ${CALLS_IN_A_ROW_THAT_FAIL} calls in a row about that folder ssh fails to connect for, and once the link is back a click resumes the same session with the folder whole`, async ({
+        env
+      }) => {
+        test.setTimeout(900_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const repo = gitRepoIgnoringNotes(remoteDir(env))
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const { row, sessionId, wtDir } = await startWorktreeTabWithATranscript(
+            page,
+            env,
+            kind,
+            repo,
+            'half-made'
+          )
+          await closeAndLeaveItsWorktreeHalfMade(app, page, row, wtDir, 'gone')
+          const theFolder = '.claude/worktrees/half-made'
+
+          for (let from = 1, reached = true; reached; from++) {
+            await test.step(`the link breaks from call ${from} on`, async () => {
+              const before = sshCalls(env).length
+              breakLinkOnCallsNaming(env, theFolder, from, CALLS_IN_A_ROW_THAT_FAIL)
+              const ended = await clickUntilItRunsOrSaysWhyNot(page, row)
+              reached = sshCallsNamingItBeforeATabOpened(env, before, theFolder) >= from
+              healConnection(env)
+              expectTheUncommittedWorkIsThere(wtDir)
+
+              if (ended === 'runs') await closeItsTab(app, page, row)
+              await clickUntilItRuns(page, row, sessionId)
+              expectARealWorktreeWithItsWorkKept(wtDir)
+              await closeItsTab(app, page, row)
+              leaveItsWorktreeHalfMade(wtDir, 'gone')
+            })
+          }
+        } finally {
+          await quitAndClose(app)
+        }
+      })
   })
 
   test.describe('fault tolerance', () => {

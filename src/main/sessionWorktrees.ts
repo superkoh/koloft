@@ -55,13 +55,6 @@ const IS_NO_WORKTREE_SH = `is_no_worktree() {
 }`
 const IS_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
 [ -d "$1" ] && is_no_worktree "$1"`
-const DROP_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
-i=0
-while [ -d "$1" ] && is_no_worktree "$1"; do
-  [ $i -ge ${RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES} ] && exit 1
-  i=$((i + 1)); rm -rf "$1" 2>/dev/null || sleep 1
-done`
-const GIT_FOUND_THE_PATH_TAKEN = /already exists/
 
 // PLATFORM§30
 function isNoWorktree(tree: string): boolean {
@@ -138,6 +131,40 @@ clear_beside
 [ $made = 0 ] || [ -z "$dead_link" ] || printf '%s\\n' "$dead_link" > "$tree/.git"
 exit $made`
 
+const MADE = 'made'
+const THERE = 'there'
+const FAILED = 'failed'
+// PLATFORM§30
+const MAKE_OR_REFILL_THE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
+put_back_the_missing_files() (
+${PUT_BACK_THE_MISSING_FILES_SH}
+)
+register_the_worktree_again() (
+${REGISTER_THE_WORKTREE_AGAIN_SH}
+)
+drop_what_the_stopped_add_left() {
+  i=0
+  while [ -d "$tree" ] && is_no_worktree "$tree"; do
+    [ $i -ge ${RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES} ] && return
+    i=$((i + 1)); rm -rf "$tree" 2>/dev/null || sleep 1
+  done
+}
+root=$1 tree=$2 branch=$3 base=$4 rebuild=$5
+if [ -z "$branch" ]; then set -- --detach "$base"
+elif [ -n "$rebuild" ] && git -C "$root" show-ref --verify --quiet "refs/heads/$branch"; then set -- "$branch"
+else set -- -b "$branch" "$base"; fi
+if [ -d "$tree" ]; then
+  if [ -z "$rebuild" ] || ! is_no_worktree "$tree"; then echo ${THERE}
+  elif { put_back_the_missing_files "$root" "$tree" "$@" &&
+    register_the_worktree_again "$root" "$tree" "$@"; } >/dev/null 2>&1; then echo ${MADE}
+  else printf '${FAILED}\\n%s' 'The files missing from the worktree could not be put back'; fi
+  exit 0
+fi
+git -C "$root" worktree remove "$tree" 2>/dev/null
+if git_said=$(git -C "$root" worktree add "$tree" "$@" 2>&1); then echo ${MADE}
+else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$git_said"; fi`
+const REMOVE_THEN_ADD_TIMEOUT_MS = 2 * GIT_STEP_TIMEOUT_MS
+
 const THIS_MAC: ScriptRunner = {
   runScript: (script, args) =>
     execFileAsync('sh', ['-c', script, 'sh', ...args]).then(
@@ -146,35 +173,22 @@ const THIS_MAC: ScriptRunner = {
     )
 }
 
-export async function refillAHalfMadeWorktree(
+export async function makeOrRefillWorktree(
   root: string,
   worktreePath: string,
-  checkedOutAt: string[],
+  on: { branch: string | null; base: string; rebuild: boolean },
   machine: ScriptRunner = THIS_MAC
-): Promise<boolean> {
-  const args = [barePath(root), barePath(worktreePath), ...checkedOutAt]
-  return (
-    (await machine.runScript(PUT_BACK_THE_MISSING_FILES_SH, args, GIT_STEP_TIMEOUT_MS)) !== null &&
-    (await machine.runScript(REGISTER_THE_WORKTREE_AGAIN_SH, args, GIT_STEP_TIMEOUT_MS)) !== null
+): Promise<{ made: true } | { alreadyThere: true } | { failed: string }> {
+  const answer = await machine.runScript(
+    MAKE_OR_REFILL_THE_WORKTREE_SH,
+    [barePath(root), barePath(worktreePath), on.branch ?? '', on.base, on.rebuild ? '1' : ''],
+    REMOVE_THEN_ADD_TIMEOUT_MS
   )
-}
-
-export async function dropAHalfMadeWorktree(
-  worktreePath: string,
-  gitSaid: string,
-  machine?: ScriptRunner
-): Promise<void> {
-  if (GIT_FOUND_THE_PATH_TAKEN.test(gitSaid)) return
-  const tree = barePath(worktreePath)
-  if (machine) await machine.runScript(DROP_A_HALF_MADE_WORKTREE_SH, [tree])
-  else if (isNoWorktree(tree))
-    await fs.promises
-      .rm(tree, {
-        recursive: true,
-        force: true,
-        maxRetries: RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES
-      })
-      .catch(() => {})
+  if (answer === null) return { failed: 'No answer came back while the worktree was being made' }
+  const [outcome, ...why] = answer.split('\n')
+  if (outcome === MADE) return { made: true }
+  if (outcome === THERE) return { alreadyThere: true }
+  return { failed: why.join('\n').trim() }
 }
 
 // CC§3

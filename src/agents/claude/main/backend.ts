@@ -155,9 +155,8 @@ import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
 import {
   copyWorktreeIncludes,
-  dropAHalfMadeWorktree,
   isAHalfMadeWorktree,
-  refillAHalfMadeWorktree,
+  makeOrRefillWorktree,
   type ScriptRunner
 } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
@@ -290,29 +289,18 @@ export async function rebuildWorktree(
     branch: string
     baseRef: string
   },
-  host: Host,
   machine: ScriptRunner | undefined
 ): Promise<boolean> {
   const root = worktreeHomeRoot(spec.worktreePath)
   if (!root) return false
-  const at = host.keyed(root)
-  const branchLives =
-    (await host.gitOut(at, ['rev-parse', '--verify', 'refs/heads/' + spec.branch])) !== null
-  const checkedOutAt = branchLives ? [spec.branch] : ['-b', spec.branch, spec.baseRef]
-  if (await isAHalfMadeWorktree(spec.worktreePath, machine)) {
-    if (!(await refillAHalfMadeWorktree(root, spec.worktreePath, checkedOutAt, machine)))
-      return false
-  } else {
-    // PLATFORM§30
-    await host.gitRun(at, ['worktree', 'remove', spec.worktreePath])
-    const added = await host.gitRun(at, ['worktree', 'add', spec.worktreePath, ...checkedOutAt])
-    if (added.code !== 0) {
-      await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
-      return false
-    }
-  }
-  await copyWorktreeIncludes(root, spec.worktreePath, machine)
-  return true
+  const outcome = await makeOrRefillWorktree(
+    root,
+    spec.worktreePath,
+    { branch: spec.branch, base: spec.baseRef, rebuild: true },
+    machine
+  )
+  if ('made' in outcome) await copyWorktreeIncludes(root, spec.worktreePath, machine)
+  return !('failed' in outcome)
 }
 
 interface RemoteExitDrop {
@@ -1601,14 +1589,11 @@ export class ClaudeBackend implements SessionBackend {
       branch: string
       baseRef: string
     }): Promise<boolean> => {
-      const tree = host.keyed(spec.worktreePath)
       return (
         GIT_REF_RE.test(spec.branch) &&
         GIT_REF_RE.test(spec.baseRef) &&
-        holdingTheFolder(
-          worktreesBeingPrepared,
-          preparedKeyOf(tree),
-          async () => (await treeThere(tree)) || rebuildWorktree(spec, host, machine)
+        holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
+          rebuildWorktree(spec, machine)
         )
       )
     }
