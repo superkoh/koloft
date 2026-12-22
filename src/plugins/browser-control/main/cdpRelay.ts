@@ -514,7 +514,8 @@ function noteFrameSession(
 // PLATFORM§16
 function leavesServiceWorkersAlone(method: string, params: unknown): unknown {
   if (method !== 'Target.setAutoAttach') return params
-  return { ...(params as object), filter: [{ type: 'service_worker', exclude: true }, {}] }
+  const p = params as { filter?: object[] }
+  return { ...p, filter: [{ type: 'service_worker', exclude: true }, ...(p.filter ?? [{}])] }
 }
 
 function publishAttached(client: Client): void {
