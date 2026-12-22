@@ -40,8 +40,10 @@ import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
+  CODEX_SERVER_STARTS_AGAIN_WITHIN_MS,
   MachineCodexUpstream,
   proxyCmd,
+  startCodexServerAgainCmd,
   realDirAndConfigCmd,
   stopCodexServerCmd,
   sweepCodexServersCmd,
@@ -52,7 +54,7 @@ import {
 } from './codexMachine'
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
-import { writeTabPassFile } from '../../../main/remote/launch'
+import { tabPassLine, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
@@ -1364,11 +1366,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...processOptions,
         ...(!machine && { skillRoots }),
         ...(machine && {
-          upstream: (frame, failure) =>
+          upstream: (frame, failure, serverReplaced) =>
             new MachineCodexUpstream(
               this.machineUpstream(machine, tabId, home, () => bound?.cwd ?? cwd),
               frame,
-              failure
+              failure,
+              serverReplaced
             )
         }),
         configOverrides: serverConfig,
@@ -1527,6 +1530,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
+      startServer: () =>
+        there.run(startCodexServerAgainCmd(instance, tabId), {
+          input: Buffer.from(tabPassLine(tabId)),
+          timeoutMs: CODEX_SERVER_STARTS_AGAIN_WITHIN_MS
+        }),
       stopServer: async () => {
         const run = this.runs.get(tabId)
         if (this.shuttingDown && run?.observer.turnRunning()) return

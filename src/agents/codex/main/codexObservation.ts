@@ -413,7 +413,7 @@ export class CodexObservation {
   }
 
   serverReplaced(): void {
-    this.serverWasReplaced = true
+    this.serverWasReplaced ||= this.liveTurns.size > 0
     this.forgetRunningTurns()
     this.activities.clear()
     this.childRoots.clear()

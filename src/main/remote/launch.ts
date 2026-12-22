@@ -254,13 +254,13 @@ export function removeTabPackagesNoTabNeeds(
   }
 }
 
+export const tabPassLine = (tabId: string): string => `${TAB_PASS_ENV}=${passOf(tabId)}\n`
+
 export function writeTabPassFile(dir: string, tabId: string): void {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(
-    path.join(dir, `${tabId}${TAB_PASS_FILE_SUFFIX}`),
-    `${TAB_PASS_ENV}=${passOf(tabId)}\n`,
-    { mode: 0o600 }
-  )
+  fs.writeFileSync(path.join(dir, `${tabId}${TAB_PASS_FILE_SUFFIX}`), tabPassLine(tabId), {
+    mode: 0o600
+  })
 }
 
 // ADR-0052

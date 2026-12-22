@@ -24,6 +24,13 @@ its tab's turn is still working: that server is left to finish the turn with no 
 as a remote Claude tab's tmux is. The first launch or side question on a
 machine in each app run ends the servers a crash or a quit left behind, the side
 app-server too, so a turn still working when Koloft opens again is cut off then.
+When the server dies under an open tab, nothing on the line says so (CODEX§34), so the
+relay pings it every 10 s; once a new line finds no server, Koloft starts one with the
+tab's own script there, at most three times per tab, and then says "Codex on the machine
+is no longer running". With no turn running, the TUI keeps its connection and the relay
+resumes the thread and sends a prompt the dead server never got again, because a TUI that
+is cut off never sends that prompt itself. With a turn running, the relay cuts the TUI
+off, because only its own reconnect takes the lost turn off its screen.
 **Rejected**:
 - The TUI in tmux on the machine, like Claude: Koloft would need a relay and node on
   the machine to see the frames, and a second copy of everything CodexObservation does.

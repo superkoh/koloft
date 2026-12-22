@@ -6866,6 +6866,39 @@ trusted. One run of each.
   "Conversation interrupted", and a follow-up queued in the TUI went out as a new
   `turn/start`. Koloft reads none of these words; the menu's `esc back` matches
   `codexShowsAPanel`, so Koloft types no command into it.
+- **`codex app-server proxy` does not notice that its server died.** 2026-12-22, codex-cli
+  0.177.3 (Homebrew, macOS arm64), a throwaway `HOME` and `CODEX_HOME`, `app-server
+  --listen unix://…`, a WebSocket over the proxy's stdin and stdout, the server's process
+  group sent SIGKILL (as on 0.166.0 on 2026-11-08). 8 s later the proxy still ran and the
+  WebSocket was open. The next write, a frame in one run and a WebSocket ping in the
+  other, made the proxy end its stdout and exit 1 within 6 ms ("failed to relay data
+  between stdio and socket … Broken pipe (os error 32)"). A live server answers the ping
+  with a pong. A new proxy on the dead socket exited 1 within 15 ms, its last stderr line
+  "Connection refused (os error 61)" with the socket file there and "No such file or
+  directory (os error 2)" without it. In each case stdout ended first, so at the
+  WebSocket's `close` the child's `exitCode` was still `null`; `exit` came within 1 ms.
+- **A TUI cut off with a prompt not yet answered never sends it again.** The same day and
+  build, a real TUI (110×30 pty, Koloft's flags, `-a never -s danger-full-access`) behind
+  a relay, a stand-in Responses server, one run of each. The server was killed and a
+  prompt typed, then a new server started on the same home:
+  - The relay cut the TUI's connection: it reconnected within 3 ms, sent `initialize`,
+    `initialized`, `thread/read` and `thread/resume` (every setting `null`,
+    `excludeTurns: true`), drew "Couldn't confirm whether “…” was sent. It hasn't been
+    resent." and kept the words under "Queued follow-up inputs"; it did not send them
+    after the next turn either. A `turn/steer` typed into a dead turn ended the same way.
+  - The relay kept the TUI's connection, sent `initialize`, `initialized` and
+    `thread/resume {threadId}` to the new server itself, then the held `turn/start`
+    unchanged: the prompt was answered on the same screen, and so was the next one. The
+    resumed thread still had `dangerFullAccess` and `never`, though `config.toml` said
+    `read-only`.
+  - Nothing typed, a turn running, the connection cut: the TUI drew "Conversation
+    interrupted" and the next prompt was answered.
+  - A thread with no turn yet: `thread/resume` was refused "no rollout found for thread
+    id <id>", and the cut-off TUI drew "This conversation is unavailable … input is
+    paused". Nothing brings such a thread back.
+- **`thread/resume` sends no `thread/started`** (the same day and build, a Node client):
+  only `thread/status/changed` came before the reply, so the reply is what names the
+  thread a TUI opened with `resume <id>`.
 
 ## 35. Links in a reply
 
