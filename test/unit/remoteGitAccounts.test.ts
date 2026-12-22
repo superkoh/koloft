@@ -26,7 +26,7 @@ import {
 import { machineGhWrapperScript } from '../../src/main/gitCredentialScripts'
 import { GITHUB_URL, credentialUrlOf, fileNameOf } from '../../src/main/gitConfigFile'
 import { suggestFor } from '../../src/main/gitAccountSuggest'
-import { pushAccessOn } from '../../src/main/gitPlatformApi'
+import type { PushAccess } from '../../src/main/githubApi'
 import { REMOTE_URLS } from '../../src/main/gitSshRemotes'
 import type { RunResult } from '../../src/main/remote/ssh'
 import type { GitAccount, GitAccountSuggestion, GitPlatform } from '../../src/shared/types'
@@ -247,15 +247,14 @@ describe('a suggestion for a repository on a machine', () => {
         }
     const suggestion = await suggestFor(
       dir,
-      { network: false, pushChecks: false },
+      { network: false },
       {
         ...clues,
         home,
         githubUrl: GITHUB_URL,
         accounts: () => [github],
         serverOf: credentialUrlOf,
-        token: async () => null,
-        pushAccess: pushAccessOn
+        pushAccess: async () => null
       }
     )
     return { suggestion, trips }
@@ -430,7 +429,7 @@ describe("an account's credential helper on a machine", () => {
   })
 })
 
-describe("whether a machine's accounts still work, asked from the machine", () => {
+describe("whether a machine's accounts still work and can push, asked from the machine", () => {
   const AZURE_SIGN_IN_PAGE = 203
   const WHO_AM_I: Record<string, { platform: GitPlatform; body: unknown }> = {
     '/user': { platform: 'github', body: { login: 'bob' } },
@@ -443,6 +442,79 @@ describe("whether a machine's accounts still work, asked from the machine", () =
       body: { authenticatedUser: { providerDisplayName: 'bob' } }
     }
   }
+  const CAN_PUSH: PushAccess = { kind: 'push', allowed: true }
+  const CANNOT_PUSH: PushAccess = { kind: 'push', allowed: false }
+  type RepoAnswer = { status: number; body: unknown; means: PushAccess }
+  const pushes = (body: unknown): RepoAnswer => ({ status: 200, body, means: CAN_PUSH })
+  const readsOnly = (body: unknown): RepoAnswer => ({ status: 200, body, means: CANNOT_PUSH })
+  const NOT_SEEN: RepoAnswer = { status: 404, body: { message: '404' }, means: { kind: 'none' } }
+  const BLOCKED_APP: RepoAnswer = {
+    status: 403,
+    body: {
+      message: 'the `acme-inc` organization has enabled OAuth App access restrictions, meaning…'
+    },
+    means: { kind: 'org-blocked', org: 'acme-inc' }
+  }
+  const WANTS_SSO: RepoAnswer = {
+    status: 403,
+    body: {
+      message:
+        'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.'
+    },
+    means: { kind: 'org-blocked', org: 'acme', sso: true }
+  }
+  const ONE_REPO_PER_PLATFORM: {
+    platform: GitPlatform
+    repoPath: string
+    url: string
+    answers: Record<string, RepoAnswer>
+  }[] = [
+    ...(['github', 'ghes'] as const).map((platform) => ({
+      platform,
+      repoPath: 'acme/app',
+      url: `${platform === 'ghes' ? '/api/v3' : ''}/repos/acme/app`,
+      answers: {
+        pusher: pushes({ permissions: { push: true } }),
+        reader: readsOnly({ permissions: { push: false } }),
+        stranger: NOT_SEEN,
+        blocked: BLOCKED_APP,
+        unsigned: WANTS_SSO
+      }
+    })),
+    {
+      platform: 'gitlab',
+      repoPath: 'grp/sub/app',
+      url: '/api/v4/projects/grp%2Fsub%2Fapp',
+      answers: {
+        pusher: pushes({ permissions: { group_access: { access_level: 30 } } }),
+        reader: readsOnly({ permissions: { group_access: { access_level: 20 } } })
+      }
+    },
+    {
+      platform: 'gitea',
+      repoPath: 'acme/app',
+      url: '/api/v1/repos/acme/app',
+      answers: {
+        pusher: pushes({ permissions: { push: true } }),
+        reader: readsOnly({ permissions: { push: false } })
+      }
+    },
+    {
+      platform: 'bitbucket',
+      repoPath: 'acme/app',
+      url: '/2.0/user/permissions/repositories?q=repository.full_name%3D%22acme%2Fapp%22',
+      answers: {
+        pusher: pushes({ values: [{ permission: 'write' }] }),
+        reader: readsOnly({ values: [{ permission: 'read' }] })
+      }
+    },
+    {
+      platform: 'azure',
+      repoPath: 'acme/proj/_git/app',
+      url: '/acme/proj/_apis/git/repositories/app?api-version=7.1',
+      answers: { pusher: pushes({ name: 'app' }), stranger: NOT_SEEN }
+    }
+  ]
   const NEEDED_BESIDES_A_WEB_TOOL = 'base64 cat grep mktemp rm sed sh tail tr'.split(' ')
   // PLATFORM§95
   const GNU_WGET = `[ "$1" = --version ] && { echo 'GNU Wget 1.21.3 built on linux-gnu.'; exit 0; }
@@ -471,15 +543,31 @@ exit 1`
 
   const secretOf = (platform: GitPlatform, works: boolean): string =>
     `${works ? 'WORKING' : 'REVOKED'}-SECRET-${platform}`
+  const pushSecretOf = (platform: GitPlatform, login: string): string =>
+    `${login}-SECRET-${platform}`
   const azureHeaderOf = (token: string): string => Buffer.from(`:${token}`).toString('base64')
+  const authorizationOf = (platform: GitPlatform, token: string): string =>
+    platform === 'azure' ? `Basic ${azureHeaderOf(token)}` : `Bearer ${token}`
 
   beforeAll(async () => {
     platforms = http.createServer((req, res) => {
       requests++
-      const { platform, body } = WHO_AM_I[req.url ?? '']
-      const token = secretOf(platform, true)
-      const wanted = platform === 'azure' ? `Basic ${azureHeaderOf(token)}` : `Bearer ${token}`
-      if (req.headers.authorization === wanted) return res.end(JSON.stringify(body))
+      const sentBy = (p: GitPlatform, token: string): boolean =>
+        req.headers.authorization === authorizationOf(p, token)
+      const repo = ONE_REPO_PER_PLATFORM.find(({ url }) => url === req.url)
+      const { platform } = repo ?? WHO_AM_I[req.url ?? '']
+      const answer = repo
+        ? Object.entries(repo.answers).find(([login]) =>
+            sentBy(platform, pushSecretOf(platform, login))
+          )?.[1]
+        : sentBy(platform, secretOf(platform, true)) && {
+            status: 200,
+            body: WHO_AM_I[req.url ?? ''].body
+          }
+      if (answer) {
+        res.writeHead(answer.status)
+        return res.end(JSON.stringify(answer.body))
+      }
       res.writeHead(platform === 'azure' ? AZURE_SIGN_IN_PAGE : 401)
       res.end('<html>Sign in</html>')
     })
@@ -574,13 +662,25 @@ exit 1`
     return { accounts, trips, commandLines: () => fs.readFileSync(log, 'utf8') }
   }
 
+  function expectNoSecretSeenOutsideTheMachinesFiles(
+    machine: ReturnType<typeof machineWith>,
+    azureTokens: string[]
+  ): void {
+    const secrets = new RegExp(['SECRET', ...azureTokens.map(azureHeaderOf)].join('|'))
+    for (const { sent, back } of machine.trips)
+      for (const seen of [sent, back]) expect(seen).not.toMatch(secrets)
+    expect(machine.commandLines()).not.toMatch(secrets)
+  }
+
   const filesOnTheMachine = (): string[] =>
     (fs.readdirSync(path.join(home, '.koloft'), { recursive: true }) as string[]).sort()
 
-  it.each([
+  const WEB_TOOLS: [string, Record<string, string>][] = [
     ['curl', { curl: 'exec /usr/bin/curl "$@"' }],
     ['GNU wget', { wget: GNU_WGET }]
-  ])(
+  ]
+
+  it.each(WEB_TOOLS)(
     'with %s there, one trip tells for every platform which tokens work and which expired, a platform out of reach as offline, whatever the user’s own .curlrc says, and nothing about a server with no API or a token file that is gone; no token is sent, comes back, shows in a command line there or stays in a file',
     async (_name, webTool) => {
       const nobodyListensHere = 'http://127.0.0.1:9'
@@ -616,14 +716,11 @@ exit 1`
         'other plain': 'unknown'
       })
       expect(machine.trips).toHaveLength(1)
-      const [{ sent, back }] = machine.trips
       expect(machine.commandLines()).toContain(`${base}/api/v4/user`)
-      const secrets = new RegExp(
-        ['SECRET', ...[true, false].map((works) => azureHeaderOf(secretOf('azure', works)))].join(
-          '|'
-        )
+      expectNoSecretSeenOutsideTheMachinesFiles(
+        machine,
+        [true, false].map((works) => secretOf('azure', works))
       )
-      for (const seen of [sent, back, machine.commandLines()]) expect(seen).not.toMatch(secrets)
       expect(filesOnTheMachine()).toEqual(filesBefore)
     }
   )
@@ -638,6 +735,47 @@ exit 1`
       expect(health.get(revoked.id)).toBe('unknown')
     }
     expect(requests).toBe(0)
+  })
+
+  it.each(WEB_TOOLS)(
+    'with %s there, one trip tells for every account whether it can push to a repository, on every platform, and which organization blocks it for its app or for want of a single sign-on; a revoked token reads as expired and a missing token file as no access; no token is sent, comes back or shows in a command line there',
+    async (_name, webTool) => {
+      const machine = machineWith(webTool)
+      for (const { platform, repoPath, answers } of ONE_REPO_PER_PLATFORM) {
+        const logins = Object.keys(answers)
+        const kept = [
+          ...logins.map((l) => keptOnTheMachine(l, platform, pushSecretOf(platform, l))),
+          keptOnTheMachine('revoked', platform, pushSecretOf(platform, 'revoked')),
+          keptOnTheMachine('gone', platform, null)
+        ]
+        expect(await machine.accounts.pushAccess('box', kept, repoPath), platform).toEqual([
+          ...logins.map((l) => answers[l].means),
+          { kind: 'expired' },
+          { kind: 'none' }
+        ])
+      }
+      expect(machine.trips).toHaveLength(ONE_REPO_PER_PLATFORM.length)
+      expectNoSecretSeenOutsideTheMachinesFiles(
+        machine,
+        ['pusher', 'stranger', 'revoked'].map((l) => pushSecretOf('azure', l))
+      )
+    }
+  )
+
+  it('nobody is said to be able or unable to push when the machine has no web tool, when ssh breaks, or when the platform cannot be reached for one of the accounts', async () => {
+    const pusher = keptOnTheMachine('pusher', 'gitea', pushSecretOf('gitea', 'pusher'))
+    const far = keptOnTheMachine('far', 'gitea', 'FAR-SECRET', 'http://127.0.0.1:9')
+    const [, withCurl] = WEB_TOOLS[0]
+    expect(await machineWith({}).accounts.pushAccess('box', [pusher], 'acme/app')).toBeNull()
+    expect(
+      await machineWith(withCurl).accounts.pushAccess('box', [pusher, far], 'acme/app')
+    ).toBeNull()
+    const unreachable = new Machines(async () => ({
+      code: 255,
+      stdout: '',
+      stderr: 'Connection closed'
+    }))
+    expect(await unreachable.pushAccess('box', [pusher], 'acme/app')).toBeNull()
   })
 })
 

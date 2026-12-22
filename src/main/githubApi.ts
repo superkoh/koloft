@@ -75,8 +75,8 @@ export function pushAccessSaid(status: number, body: unknown, owner: string): Pu
       return { kind: 'org-blocked', org: ORG_NAMED.exec(message)?.[1] ?? owner }
     if (ORG_WANTS_SSO.test(message)) return { kind: 'org-blocked', org: owner, sso: true }
   }
-  if (status !== 200) return { kind: 'offline' }
-  return { kind: 'push', allowed: said?.permissions?.push === true }
+  if (status !== 200 || !said) return { kind: 'offline' }
+  return { kind: 'push', allowed: said.permissions?.push === true }
 }
 
 export function repoRoute(owner: string, repo: string): string {

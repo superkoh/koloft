@@ -180,7 +180,7 @@ export class GitAccountService {
   private machineSyncs = new Map<string, Promise<boolean>>()
   private offline = new Set<string>()
   private found = new Map<string, GitAccountSuggestion>()
-  private orgBlocked = new Map<string, { id: string; org: string; sso?: true }>()
+  private orgBlocked = new Map<string, { id: string; org: string; sso?: true; wsPath: string }>()
   private remotes = new Map<string, RepoRemotes>()
   private sshHosts = new Map<string, Promise<string | null>>()
   private scanned = new Map<string, string>()
@@ -647,6 +647,7 @@ export class GitAccountService {
       void gitTokenDelete(before.host, before.login)
     this.checks.signedIn(account.id)
     this.changed()
+    this.askBlockedOrgsAgain(account)
     return account
   }
 
@@ -662,6 +663,7 @@ export class GitAccountService {
     await this.checks.whileSavingSignIn(account.id, machine, () =>
       this.putOnMachine(machine, account, before, secret)
     )
+    this.askBlockedOrgsAgain(account, machine)
   }
 
   private async putOnMachine(
@@ -934,8 +936,17 @@ export class GitAccountService {
     const found = await this.pushAccess([account], `${where.owner}/${where.name}`, machine)
     const access = found?.[0]
     if (access?.kind !== 'org-blocked' || this.pickFor(repo)?.id !== account.id) return
-    this.orgBlocked.set(repo, { id: account.id, org: access.org, sso: access.sso })
+    this.orgBlocked.set(repo, { id: account.id, org: access.org, sso: access.sso, wsPath })
     this.d.picksChanged()
+  }
+
+  private askBlockedOrgsAgain(account: GitAccount, machine?: string): void {
+    for (const [repo, { id, wsPath }] of [...this.orgBlocked]) {
+      if (id !== account.id || this.machineOf(repo) !== machine) continue
+      this.orgBlocked.delete(repo)
+      this.d.picksChanged()
+      void this.checkOrgAccess(wsPath, repo, account, machine)
+    }
   }
 
   private async suggestNow(wsPath: string, network: boolean): Promise<GitAccountSuggestion> {
