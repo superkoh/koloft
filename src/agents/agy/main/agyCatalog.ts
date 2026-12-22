@@ -154,6 +154,7 @@ export const agyCatalog = (
   oneShot: agyOneShot,
   // AGY§4 AGY§31
   moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
+  moreSkillFoldersInTheHomeOfAMachine: () => [],
   // AGY§30
   mcpServersOn: async (folders) => {
     const walks = await Promise.all(

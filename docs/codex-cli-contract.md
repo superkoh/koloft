@@ -4254,6 +4254,15 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
     `skills/list` listed each name twice (scope `repo` and `user`). Then `turn/start`
     sent no body for any `$<name>`, the control included (2 runs), while the TUI sent the
     `$CODEX_HOME` copy's body for each (2 runs).
+- **A skill folder that is a link in `$CODEX_HOME/skills` counts like a real one.**
+  2026-12-22, codex-cli 0.177.3 (macOS), `app-server --stdio`, a throwaway `HOME`, a
+  stand-in Responses server, one run. `$CODEX_HOME/skills` held a real `koloft` folder and
+  four links into `$HOME/.codex/skills`: a skill, a folder with a skill one level deeper, a
+  link to a skill elsewhere in `$HOME`, and one whose target was gone. `skills/list` gave
+  the first three and `koloft`, all scope `user`, `errors: []`, the path resolved to the
+  real folder; the broken link gave neither a skill nor an error. `$<name> go` sent each of
+  the four bodies to the model, and the `<skills_instructions>` list named each by its path
+  through the link.
 - **`skills/extraRoots/set {extraRoots: [<folder>]}` adds a skills folder for that one
   app-server, and the model gets it.** 2026-10-27, Codex CLI 0.162.0 (model turns, a
   throwaway `CODEX_HOME` holding a copy of this Mac's login, deleted afterwards) and

@@ -37,6 +37,7 @@ export interface AgentOneShot {
 
 export interface AgentCatalog {
   moreSkillFoldersEveryAccountReadsOnThisMac(): readonly string[]
+  moreSkillFoldersInTheHomeOfAMachine(): readonly string[]
   mcpServersOn(folders: readonly string[]): Promise<McpServer[]>
   listedModelsOf(account: string): Promise<ListedModel[] | undefined>
   oneShot: AgentOneShot
@@ -200,6 +201,10 @@ export class AgentsMain {
 
   moreSkillFoldersEveryAccountReadsOnThisMac(id: AgentId): readonly string[] {
     return this.built.get(id)?.catalog.moreSkillFoldersEveryAccountReadsOnThisMac() ?? []
+  }
+
+  moreSkillFoldersInTheHomeOfAMachine(id: AgentId): readonly string[] {
+    return this.built.get(id)?.catalog.moreSkillFoldersInTheHomeOfAMachine() ?? []
   }
 
   shimScripts(): AgentShimScript[] {

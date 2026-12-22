@@ -13,6 +13,7 @@ import {
   remoteShCommand,
   sourceTabPass
 } from '../../../main/remote/install'
+import { KOLOFT_DOCS_SKILL, KOLOFT_SKILL } from '../../../main/koloftSkills'
 import { assertSafeNames, skillsFromMachineLine } from '../../../main/remote/launch'
 import {
   REMOTE_HOME,
@@ -173,6 +174,13 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi`
 
+// CODEX§16 CODEX§17
+const LINK_THE_OWNERS_OWN_SKILLS = `for f in "$H/skills"/*; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+for f in "${OWNERS_CODEX_HOME}/skills"/*; do
+  t="$H/skills/\${f##*/}"
+  [ -d "$f" ] && [ "$t" != "$H/skills/${KOLOFT_SKILL}" ] && [ "$t" != "$H/skills/${KOLOFT_DOCS_SKILL}" ] && [ ! -e "$t" ] && ln -sn "$f" "$t" 2>/dev/null
+done`
+
 // CODEX§16
 export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `[ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
 ${REMOTE_ENV_LINES}
@@ -280,7 +288,8 @@ mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.inst
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
 ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
-${skill}cd ${shq(s.cwd)} || exit 3
+${skill}${LINK_THE_OWNERS_OWN_SKILLS}
+cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${loginPathToo}
