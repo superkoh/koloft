@@ -105,6 +105,7 @@ import {
   launch,
   boundTab,
   FLASH_HIGH_AS_AGY_REPORTS_IT,
+  callsAroundTheFlashPriceRise,
   namedWithNoVersion,
   writesBeforeTheResume,
   storedMember,
@@ -2050,6 +2051,25 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     await vi.waitFor(() => expect(Number(costThere())).toBeCloseTo((1000 * 3 + 200 * 15) / 1e6, 10))
     await turnOn('Flash', 'gemini-3.7-flash-low')
     await vi.waitFor(() => expect(costThere()).toBe(''))
+  })
+
+  // AGY§21
+  it("a remote Gemini 3.8 Flash session's cost, like a local one's, adds the old price for an answer made before midnight of 2027-01-01 on this Mac's clock to the new price for one made from it on", async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    const { lastSecondBefore, atMidnight, oldUsd, newUsd } = callsAroundTheFlashPriceRise()
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+      lastSecondBefore,
+      atMidnight
+    ])
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working', model: FLASH_HIGH_AS_AGY_REPORTS_IT },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+    ])
+    await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+    const [{ usage }] = events('usage') as Extract<SessionEvent, { type: 'usage' }>[]
+    expect(usage.costUsd).toBeCloseTo(oldUsd + newUsd, 10)
   })
 
   // AGY§12 AGY§22

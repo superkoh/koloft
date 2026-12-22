@@ -3,6 +3,8 @@ import { resolvePricing } from '../../src/core/agent/prices'
 import { AGENT_IDS, agentManifest } from '../../src/core/agent/registry'
 import { USAGE_WORKER_SCANS } from '../../src/agents/usageWorkerScans'
 import { MODEL_PRICING } from '../../src/agents/claude/shared/claudePrices'
+import { OPENAI_PRICING } from '../../src/agents/codex/shared/codexPrices'
+import { GEMINI_PRICING } from '../../src/agents/agy/shared/agyPrices'
 
 describe('resolvePricing — exact then longest-prefix match', () => {
   it('resolves a bare current model id exactly', () => {
@@ -85,6 +87,44 @@ describe('resolvePricing — exact then longest-prefix match', () => {
       expect(resolvePricing(id)).toMatchObject({ ...expected, windowTokens: 1_000_000 })
     }
   )
+
+  // AGY§21
+  it.each([
+    'gemini-3.8-flash',
+    'gemini-3.8-flash-high',
+    'gemini-3.6-flash',
+    'gemini-3.6-flash-low'
+  ])(
+    'prices %s at the old price for every day through 2026-12-31 and at twice that from 2027-01-01 on',
+    (id) => {
+      const unchanged = { cacheWritePerM: 0, cacheWrite1hPerM: 0, windowTokens: 1_048_576 }
+      for (const day of ['2026-10-15', '2026-12-31'])
+        expect(resolvePricing(id, day), day).toEqual({
+          ...unchanged,
+          inPerM: 0.75,
+          cacheReadPerM: 0.075,
+          outPerM: 3.75
+        })
+      for (const day of ['2027-01-01', '2027-10-15', '2028-01-01'])
+        expect(resolvePricing(id, day), day).toEqual({
+          ...unchanged,
+          inPerM: 1.5,
+          cacheReadPerM: 0.15,
+          outPerM: 7.5
+        })
+    }
+  )
+
+  it('prices every model but Gemini 3.8 and 3.6 Flash the same before and after 2027-01-01', () => {
+    const others = [MODEL_PRICING, OPENAI_PRICING, GEMINI_PRICING]
+      .flatMap((list) => Object.keys(list))
+      .filter((id) => !['gemini-3.8-flash', 'gemini-3.6-flash'].includes(id))
+    for (const id of [...others, 'claude-opus-5-5-high', 'claude-sonnet-5-5-low']) {
+      const before = resolvePricing(id, '2026-12-31')
+      expect(before, id).toBeDefined()
+      expect(resolvePricing(id, '2027-01-01'), id).toEqual(before)
+    }
+  })
 
   it('leaves a Gemini model with no price row of its own unpriced, never borrowing a sibling', () => {
     expect(resolvePricing('gemini-3.9-flash-low')).toBeUndefined()
