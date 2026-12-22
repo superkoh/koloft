@@ -2360,6 +2360,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   as no Helium or Sonnet session was run: that a Helium call is recorded as
   `gemini-helium`, alone or with an ending the other Gemini models have had (an effort,
   `-tiered`, `-d`), and a Sonnet one as `claude-sonnet-5-5-<effort>`.
+- **3.8 and 3.6 Flash cost twice as much from 2027-01-01, in no named time zone**
+  (2026-12-22, the same price page read again, Standard paid tier, USD per 1M tokens, input
+  / cached input / output). Both rows still read 0.75 / 0.075 / 3.75 "through December 31,
+  2026" and 1.50 / 0.15 / 7.50 "starting January 1, 2027". The page does not say in which
+  time zone the day starts.
 
 ## §22 Errors and retries
 

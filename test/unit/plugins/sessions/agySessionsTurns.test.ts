@@ -1,3 +1,5 @@
+process.env.TZ = 'America/Los_Angeles'
+
 import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
@@ -83,6 +85,7 @@ import {
   launch,
   boundTab,
   FLASH_HIGH_AS_AGY_REPORTS_IT,
+  callsAroundTheFlashPriceRise,
   namedWithNoVersion,
   MADE_AT_STEP,
   writesBeforeTheResume,
@@ -608,6 +611,23 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           2 * callUsd,
           10
         )
+      }
+    )
+
+    it.each([
+      { says: 'names the version it ran on', ranOn: 'gemini-3.8-flash-high' },
+      { says: 'does not say which version ran', ranOn: undefined }
+    ])(
+      'a Gemini 3.8 Flash session that runs across local midnight of 2027-01-01 costs the old price for the answers made before it plus the new price for those made from it on, when each call $says',
+      async ({ ranOn }) => {
+        const id = await boundTab()
+        const { lastSecondBefore, atMidnight, oldUsd, newUsd } = callsAroundTheFlashPriceRise(ranOn)
+        expect(
+          await costAfterATurn(id, FLASH_HIGH_AS_AGY_REPORTS_IT, [lastSecondBefore])
+        ).toBeCloseTo(oldUsd, 10)
+        const across = await costAfterATurn(id, FLASH_HIGH_AS_AGY_REPORTS_IT, [atMidnight])
+        expect(across).toBeCloseTo(oldUsd + newUsd, 10)
+        await vi.waitFor(() => expect(shownOnTheStatusLine(id)).toBe(String(across)))
       }
     )
 
