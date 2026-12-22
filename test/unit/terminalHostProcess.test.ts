@@ -10,6 +10,7 @@ import {
   linesIn,
   openAndHear,
   READY,
+  saysAndStaysOpen,
   saysNumberedLines,
   saysNumberedLinesOnceEnterIsPressed,
   whereNumberedLinesGoWrong,
@@ -25,8 +26,6 @@ const CLEANS_UP_AFTER_A_HANG_UP_FOR_S = 0.7
 const HUNG_UP_AT_ONCE_MS = 3000
 const GRACE_AND_A_MARGIN_MS = 15_000
 const SIGHUP = 1
-
-const saysAndStaysOpen = (words: string): string[] => ['-c', `echo '${words}'; exec sleep 600`]
 
 const eventually = <T>(read: () => T, { timeout = A_CROWDED_MAC_GETS_THERE_WITHIN_MS } = {}) =>
   expect.poll(read, { timeout })
@@ -125,9 +124,7 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
         return { heard, atItsEnd }
       })
       // PLATFORM§29
-      await eventually(() => started.every(({ heard }) => heard.text.includes('running'))).toBe(
-        true
-      )
+      await eventually(() => started.every(({ heard }) => heard.text.endsWith('\n'))).toBe(true)
       const open = started.map(({ atItsEnd }) => atItsEnd)
       const [failing] = open
       for (const listen of ['onData', 'onExit'] as const)

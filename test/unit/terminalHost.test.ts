@@ -8,6 +8,7 @@ import {
   linesIn,
   openAndHear,
   READY,
+  saysAndStaysOpen,
   saysNumberedLines,
   saysNumberedLinesOnceEnterIsPressed,
   terminalsOfThisProcess,
@@ -157,8 +158,7 @@ describe('a terminal opened by the terminal host', () => {
     const heard = openAndHear(terminals, '/bin/echo', [LONGER_THAN_ANY_ARGUMENT_MACOS_TAKES])
     await eventually(() => heard.end).toMatchObject({ exitCode: 1 })
     expect(heard.text).toContain('could not open this terminal')
-    // PLATFORM§29
-    const next = openAndHear(terminals, '/bin/sh', ['-c', "echo 'next one works'"])
+    const next = openAndHear(terminals, '/bin/sh', saysAndStaysOpen('next one works'))
     await eventually(() => next.text).toContain('next one works')
   })
 
