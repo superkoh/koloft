@@ -18,6 +18,7 @@ import {
 } from './install'
 import {
   REMOTE_HOOK_DIR,
+  remoteBrowserAddressFile,
   remotePtsFile,
   remoteTabPath,
   REMOTE_TABS_DIR,
@@ -194,6 +195,7 @@ E="${T}"
 endsUnderTheTabThatStarted() {
   s=$(${tabThatStartedTheSession('$1')})
   [ -n "$s" ] && printf %s "$s" > "${T}.started-by"
+  [ -n "$s" ] && [ "$s" != ${spec.tabId} ] && ln -sf "${remoteBrowserAddressFile(spec.tabId)}" "${remoteBrowserAddressFile('$s')}"
   [ -s "${T}.started-by" ] && E="${REMOTE_TABS_DIR}/$(cat "${T}.started-by")"
 }
 exited() {

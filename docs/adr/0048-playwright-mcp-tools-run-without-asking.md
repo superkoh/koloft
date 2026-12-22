@@ -24,8 +24,10 @@ owner's files, and an owner's own `deny` or `ask` rule for the server or a tool,
 project or local settings, still wins (CC§24), so Koloft does not look for one. An entry where the owner set a server-wide mode of
 their own keeps it, and a tool's own `approval_mode` still wins over the server's
 (CODEX§26); an Antigravity entry the owner's own `permissions` name in any rule gets no
-rule from Koloft. A remote tab's MCP entries are not touched; the machine's own config
-decides there.
+rule from Koloft. A Claude tab on a machine reached over ssh gets the same rule in the
+settings file Koloft sends with the tab, for each Playwright entry its folder reaches on
+that machine, read there as the tab starts and never written (how it reaches the browser:
+ADR-0062). A remote Codex or Antigravity tab's MCP entries are not touched.
 **Rejected**: approving only the tools that read a page — the model still stops on its
 first click. Approving every tool but `browser_run_code_unsafe` — the owner chose one
 setting for the whole server over a list of tool names. Keeping Codex's questions — the reason this was asked for.

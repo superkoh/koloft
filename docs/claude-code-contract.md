@@ -8295,14 +8295,16 @@ listed in the result's `permission_denials`. One interactive claude in a pty (py
   allows them.** Not probed (2026-12-09): it needs the real safety check. It touches the
   owner's own Playwright MCP servers in a Claude tab: Koloft points them at the Workbench
   page with `PLAYWRIGHT_MCP_CDP_ENDPOINT` (set by the Claude shim, `claudeShim.ts`, and
-  on another machine by `src/main/remote/playwrightCli.ts`) and allows them with `mcp__<server>` in the tab's
-  `--settings` (`allowEveryToolOf` in `writeTabHookSettings`, ADR-0048). In an auto-mode
+  on another machine by `src/main/remote/browserRelay.ts`) and allows them with `mcp__<server>` in the tab's
+  `--settings` (`allowEveryToolOf` in `writeTabHookSettings` and `machineHookSettings`, ADR-0048). In an auto-mode
   tab such a call may now be refused even with that rule (inferred from the changelog,
   not checked). That the `playwright-cli` Bash route (`PLAYWRIGHT_CLI_SESSION`) does not
   count as "from MCP servers" is inferred, not checked.
 
-Koloft dependents: `ownersClaudePlaywrightMcp` in `src/agents/claude/main/claudeCatalog.ts` and
-`writeTabHookSettings` in `src/plugins/sessions/main/hooks.ts`.
+Koloft dependents: `ownersClaudePlaywrightMcp` in `src/agents/claude/main/claudeCatalog.ts`,
+`writeTabHookSettings` in `src/agents/claude/main/claudeHooks.ts`, and for a tab on another
+machine `ownersPlaywrightMcpOnMachine` in `src/agents/claude/main/claudeLaunch.ts` and
+`machineHookSettings` in `src/agents/claude/main/backend.ts`.
 
 ## §25 A Bash call's `description` is its title on screen
 

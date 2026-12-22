@@ -1419,6 +1419,24 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   another).
 - **playwright-mcp reads `PLAYWRIGHT_MCP_CDP_ENDPOINT`** with no other setup, and an
   injected endpoint wins over the tool's own `--isolated` flag.
+- **playwright-mcp keeps the endpoint it started with, connects at a tool call, and
+  connects again at the next call once a connection has closed.** With nothing at the
+  address the call fails at once and the server lives on; once something answers there,
+  the next call works. So its address must stay the same for as long as it runs.
+  - An endpoint that answers the WebSocket upgrade with an HTTP error is quoted to the
+    model whole: `Error: async initializeServer: WebSocket error: ws://127.0.0.1:43279/
+    503 Service Unavailable`, then the response body.
+  - The error names the endpoint **without its query** (`stripQueryParams` in
+    `coreBundle.js`), so a secret in the query stays out of the transcript, and one in
+    the path does not.
+  - A connection whose far end stopped answering without closing is not noticed; closing
+    it on the near side makes the next call connect again.
+
+  (Measured 2026-12-22, @playwright/mcp 0.0.88 on Node 22 in the e2e sshd image, over
+  stdio, through `src/main/remote/browserRelay.ts` to a headless Chrome on the Mac: no
+  address, an address, its port closed, a new port, the old port stopped with SIGSTOP and
+  a new one, the address taken away. Seven `browser_navigate` calls, one run; the far end
+  that stopped answering was only tried with the near side closed.)
 - **playwright-mcp sends a notification between its replies**: 0.0.82 (Playwright
   1.64 alpha) writes `notifications/tools/list_changed`, a message with no `id`,
   after the `initialize` reply and before the first tool result (measured

@@ -91,6 +91,7 @@ import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
+  allowEveryToolOf,
   readAnythingIn,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
@@ -1855,7 +1856,8 @@ export function machineHookSettings(
   tabId: string,
   machineDir: string,
   statusline: boolean,
-  allowKoloft: boolean
+  allowKoloft: boolean,
+  playwrightServers: string[] = []
 ): Record<string, unknown> {
   const remoteStatusLine: StatusLineSetting | undefined = statusline
     ? { type: 'command', command: dq(`${machineDir}/${CLAUDE_STATUS_LINE_FILE}`), padding: 0 }
@@ -1865,10 +1867,11 @@ export function machineHookSettings(
     quote: dq,
     dialogs: 'record-only'
   })
-  // CC§13 CC§33
+  // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {
     allow: [
       ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
+      ...playwrightServers.map(allowEveryToolOf),
       readAnythingIn(`~/${PLAYWRIGHT_OUTPUT_IN_HOME}/${tabId}`)
     ]
   }

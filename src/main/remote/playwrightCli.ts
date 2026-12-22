@@ -18,10 +18,20 @@ const CLI_JS = `${CLI_DIR}/${PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER}`
 export const PLAYWRIGHT_OUTPUT_IN_HOME = `${KOLOFT_FOLDER_IN_HOME}/playwright-output`
 const OUTPUT_DIR = `$HOME/${PLAYWRIGHT_OUTPUT_IN_HOME}`
 const NPM_GIVES_UP_ON_A_REGISTRY_IT_CANNOT_REACH_MS = 20_000
-const LISTENING = '0A'
-const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
+export const LISTENING = '0A'
+export const LOOPBACK_IN_PROC_NET_TCP = '0100007F'
 
 const CLI_DAEMON_CACHE = `"$([ "$(uname)" = Darwin ] && echo "$HOME/Library/Caches" || echo "\${XDG_CACHE_HOME:-$HOME/.cache}")/ms-playwright"`
+
+// PLATFORM§17
+export const THIS_TABS_PLAYWRIGHT_OUTPUT = `o="${OUTPUT_DIR}"
+(umask 077; mkdir -p "$o") 2>/dev/null
+for d in "$o"/*; do
+  [ -d "$d" ] && [ ! -f "${REMOTE_TABS_DIR}/\${d##*/}.sh" ] || continue
+  find "$d" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
+  find "$d" -depth -type d -empty -delete 2>/dev/null
+done
+PLAYWRIGHT_MCP_OUTPUT_DIR="$o/$KOLOFT_TAB_ID"; export PLAYWRIGHT_MCP_OUTPUT_DIR`
 
 // PLATFORM§17 PLATFORM§33 CODEX§26
 export const MACHINE_PLAYWRIGHT_CLI = `#!/bin/sh
@@ -56,14 +66,7 @@ open|attach)
   for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done ;;
 esac
 NO_UPDATE_NOTIFIER=1; export NO_UPDATE_NOTIFIER
-o="${OUTPUT_DIR}"
-(umask 077; mkdir -p "$o") 2>/dev/null
-for d in "$o"/*; do
-  [ -d "$d" ] && [ ! -f "${REMOTE_TABS_DIR}/\${d##*/}.sh" ] || continue
-  find "$d" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
-  find "$d" -depth -type d -empty -delete 2>/dev/null
-done
-PLAYWRIGHT_MCP_OUTPUT_DIR="$o/$KOLOFT_TAB_ID"; export PLAYWRIGHT_MCP_OUTPUT_DIR
+${THIS_TABS_PLAYWRIGHT_OUTPUT}
 PLAYWRIGHT_CLI_SESSION="${PLAYWRIGHT_CLI_SESSION_PREFIX}$KOLOFT_TAB_ID"; export PLAYWRIGHT_CLI_SESSION
 a="$(cat "${remoteBrowserAddressFile('$KOLOFT_TAB_ID')}" 2>/dev/null)"
 tcp="\${KOLOFT_TEST_PROC_NET_TCP:-/proc/net/tcp}"
@@ -74,6 +77,7 @@ if [ -n "$a" ] && [ -r "$tcp" ]; then
     a=""; told=1
   }
 fi
+unset PLAYWRIGHT_MCP_CDP_ENDPOINT PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS
 if [ -n "$a" ]; then
   PLAYWRIGHT_MCP_CDP_ENDPOINT="$a"; PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS=1
   export PLAYWRIGHT_MCP_CDP_ENDPOINT PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS
