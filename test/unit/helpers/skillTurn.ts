@@ -48,11 +48,12 @@ export const skillTyped = (
 
 // CC§3
 export const skillTurnThatCallsATool = (
-  names: { skillsModel: string; sessionsModelToldFirst?: string },
+  names: { skillsModel: string; sessionsModelToldFirst?: string; helpersTask?: string },
   toolOutput = 'done'
 ): object[] => [
   ...skillTyped(names),
   replyFrom(names.skillsModel),
+  ...(names.helpersTask ? [userRecord(names.helpersTask, { isSidechain: true })] : []),
   toolAnswered(toolOutput),
   modelTold(names.skillsModel),
   replyFrom(names.skillsModel)

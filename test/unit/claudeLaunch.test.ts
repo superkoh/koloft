@@ -482,13 +482,13 @@ describe.each([
     },
     { ran: 'that has no reply yet', records: [prompt('hello')], named: 'no model' },
     {
-      ran: 'on Opus whose last turn was a long skill that names Haiku and calls a tool',
+      ran: 'on Opus whose last turn was a long skill that names Haiku and starts a helper',
       records: [
         prompt('hello'),
         modelTold('claude-opus-5-6'),
         reply('claude-opus-5-6'),
         ...skillTurnThatCallsATool(
-          { skillsModel: 'claude-haiku-5-5' },
+          { skillsModel: 'claude-haiku-5-5', helpersTask: 'Read the log.' },
           PAST_THE_FIRST_READ_FROM_THE_END
         )
       ],

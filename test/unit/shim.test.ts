@@ -453,7 +453,7 @@ describe('claude shim (the Fable advisor)', () => {
 
   // CC§3
   it.for(MACHINES)(
-    'does not take the model a typed skill names for its own turn for that of the resumed session: a Fable one stays Fable, an Opus one stays Opus, and one moved to Fable after the skill, in a turn typed or started by a schedule, is Fable — on $machine',
+    'does not take the model a typed skill names for its own turn for that of the resumed session: a Fable one stays Fable, an Opus one stays Opus even when the skill started a helper, and one moved to Fable after the skill, in a turn typed or started by a schedule, is Fable — on $machine',
     (machine) => {
       const resumed = resumedOn(machine)
       const lines = (records: object[]): string[] => records.map((r) => JSON.stringify(r))
@@ -465,7 +465,8 @@ describe('claude shim (the Fable advisor)', () => {
       })
       const opusRanAFableSkill = skillTurnThatCallsATool({
         skillsModel: fable,
-        sessionsModelToldFirst: opus
+        sessionsModelToldFirst: opus,
+        helpersTask: 'Read the log.'
       })
       const opusRanAHaikuSkill = skillTurnThatCallsATool({
         skillsModel: 'claude-haiku-5-5',
