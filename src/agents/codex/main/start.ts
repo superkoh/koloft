@@ -84,7 +84,7 @@ export const start: StartAgent = (koloft) => {
         leftWorktree: (resource) => k.removeUntouchedWorktree('codex', resource),
         pickHome: pickCodexHome,
         homeOf: (sessionId) => {
-          const name = koloft.homeAccounts.sessionAccounts()?.of('codex', sessionId)
+          const name = koloft.homeAccounts.sessionAccounts()?.of('codex', sessionId)?.name
           return name && codexHomeOf(userData, name)
         },
         assistOf: k.assistOf,

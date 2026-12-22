@@ -1,11 +1,12 @@
 import type { AccountView, BackendId, SessionInfo } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { homeRoom, meteredTag, usableAccounts } from '@shared/accountUsage'
+import type { RanOn } from './sessionAccounts'
 import { EPS } from './usageProbe'
 
 export const SCORE_PER_LIVE_SESSION = 2 * EPS
 
-export type LaunchedSession = Pick<SessionInfo, 'tabId' | 'account' | 'status'>
+export type LaunchedSession = Pick<SessionInfo, 'tabId' | 'account' | 'status'> & Partial<RanOn>
 
 export function liveSessionsPerAccount(
   sessions: LaunchedSession[],

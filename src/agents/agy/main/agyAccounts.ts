@@ -629,7 +629,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
       ? agyPicker.peek(views, counts, withIt)
       : agyPicker.pick(
           views,
-          sessionAccounts?.of('agy', resumeSessionId),
+          sessionAccounts?.of('agy', resumeSessionId)?.name,
           agySessions?.launchedSessions(),
           counts,
           withIt

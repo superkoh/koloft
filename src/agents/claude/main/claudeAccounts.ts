@@ -39,11 +39,13 @@ import {
 import type { PtyManager } from '../../../main/ptyManager'
 import type { OpensSignInsWithoutATab } from '../../../main/agentServices'
 import type { LaunchedSession } from '../../../main/accountPicker'
+import type { RanOn } from '../../../main/sessionAccounts'
 import type { InstallTab, RunningInstall } from '../../../main/toolInstall'
 import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
   AccountPicker,
   PROBE_TIMEOUT_MS,
+  onASignIn,
   type PickResponse,
   type UsageSnapshots
 } from './claudeAccountPicker'
@@ -104,7 +106,7 @@ export interface ClaudeAccountDeps {
     launchedSessions(): LaunchedSession[]
     setPickedAccount(tabId: string, account: string, kind: AccountKind): void
   }
-  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): string | undefined }
+  sessionAccounts: { of(backend: 'claude', sessionId: string | undefined): RanOn | undefined }
   claudeBackend: {
     picked(tabId: string, skipFlag: boolean): void
     forgetAvailability(): void
@@ -195,7 +197,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }> {
     let res: PickResponse
     try {
-      res = await picker.pick(tabId, sessionAccounts?.of('claude', resumeSessionId))
+      const ranOn = sessionAccounts?.of('claude', resumeSessionId)
+      res = await picker.pick(tabId, ranOn && onASignIn(ranOn) ? ranOn.name : undefined)
     } catch {
       res = { account: null, reason: 'no-usable' }
     }

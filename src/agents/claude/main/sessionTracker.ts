@@ -1443,9 +1443,10 @@ export class SessionTracker extends EventEmitter<{
       .map(({ info }) => ({
         tabId: info.tabId,
         account: info.pickedAccount ?? info.account,
+        kind: info.pickedAccountKind,
         status: info.status
       }))
-    const awaiting = [...this.pendingPicked].map(([tabId, { account }]) => ({ tabId, account }))
+    const awaiting = [...this.pendingPicked].map(([tabId, pick]) => ({ tabId, ...pick }))
     return [...tracked, ...awaiting]
   }
 
