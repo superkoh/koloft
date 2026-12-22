@@ -21,7 +21,6 @@ import { errorText } from '@core/errorText'
 import {
   CodexObservation,
   codexTurns,
-  itemIdOf,
   userThread,
   type CodexEvent,
   type CodexThread
@@ -425,6 +424,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private crashLeftoversEnded?: Promise<void>
   private listedHooks = new Map<string, ListedHook>()
   private resumedInDefaultHome = new Map<string, Promise<void>>()
+  private questionsUnreadable = new Set<string>()
   private sideServers = new CodexSideServers((home: string | undefined) => this.rpc(home))
   private machineSideServers = new CodexSideServers((machine: string) => this.machineRpc(machine))
   private machineHistory = new Map<
@@ -593,9 +593,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return this.machineSideServers.ask(machine, use)
   }
 
-  private withRpcFor<T>(key: string, use: (rpc: CodexRpc) => Promise<T>): Promise<T> {
+  private withRpcFor<T>(
+    key: string,
+    home: string | undefined,
+    use: (rpc: CodexRpc) => Promise<T>
+  ): Promise<T> {
     const machine = hostOfKey(key)
-    return machine ? this.withMachineRpc(machine, use) : this.withRpc(undefined, use)
+    return machine ? this.withMachineRpc(machine, use) : this.withRpc(home, use)
   }
 
   // ADR-0039 CODEX§15 CODEX§16
@@ -975,8 +979,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return found.includes(true)
   }
 
-  private rolloutOf(key: string): Promise<string | null | undefined> {
-    return this.withRpcFor(key, async (rpc) => {
+  private rolloutOf(key: string, home?: string): Promise<string | null | undefined> {
+    return this.withRpcFor(key, home, async (rpc) => {
       const threadId = this.nativeId(key)
       const reply = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
       return userThread(reply.thread)?.path
@@ -1018,17 +1022,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   async readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
     const turns = (this.liveTurns(key) ?? (await this.storedTurns(key))).inOrder(MAX_READ_TURNS)
     const questions = await this.questionsOf(key).catch((error): MessageOrQuestion[] => {
-      this.deps.error(
-        `Koloft could not read the questions this Codex session asked: ${errorText(error)}`
-      )
+      if (!this.questionsUnreadable.has(key))
+        this.deps.error(
+          `Koloft could not read the questions this Codex session asked: ${errorText(error)}`
+        )
+      this.questionsUnreadable.add(key)
       return []
     })
-    return withQuestions(turns, questions, itemIdOf).slice(-n)
+    return withQuestions(turns, questions).slice(-n)
   }
 
   // CODEX§19 CODEX§20
   private async questionsOf(key: string): Promise<MessageOrQuestion[]> {
-    const file = this.history.get(key)?.path ?? (await this.rolloutOf(key))
+    const file = this.history.get(key)?.path ?? (await this.rolloutOf(key, this.deps.homeOf(key)))
     if (!file) return []
     const machine = hostOfKey(key)
     return questionsInRollout(

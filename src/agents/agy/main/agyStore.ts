@@ -184,13 +184,7 @@ function timeOf(value: unknown): number | undefined {
 }
 
 function firstFolder(uris: unknown): string | undefined {
-  let list: unknown
-  try {
-    list = typeof uris === 'string' ? JSON.parse(uris) : uris
-  } catch {
-    return undefined
-  }
-  const first = Array.isArray(list) ? list.find((u) => typeof u === 'string') : undefined
+  const first = parsedList(uris).find((u) => typeof u === 'string')
   if (!first) return undefined
   try {
     return first.startsWith('file:') ? fileURLToPath(first) : first
@@ -442,25 +436,28 @@ export async function readAgyTurns(file: string, n: number): Promise<Turn[]> {
 // AGY§8 AGY§14
 export async function readAgyTurnsInOrder(file: string, n: number): Promise<TurnInOrder[]> {
   const turns: Turn[] = []
-  const linesOf = new Map<Turn, TurnLine[]>()
-  let calls: (AskedLine | undefined)[] = []
+  const linesOf: TurnLine[][] = []
+  let unanswered: (AskedLine | undefined)[] = []
   await eachTranscriptStep(file, (step) => {
     addToTurns(turns, step)
     if (step.type === 'GENERIC') {
       const answers = answersIn(step)
-      calls.shift()?.questions.forEach((q, i) => (q.answer = answers[i]))
+      unanswered.shift()?.questions.forEach((q, i) => (q.answer = answers[i]))
       return
     }
-    const said = saidOf(step)
-    if (said || step.type === 'PLANNER_RESPONSE')
-      calls = (Array.isArray(step.toolCalls) ? step.toolCalls : []).map((c) => askedIn(c, step.at))
-    const open = turns[turns.length - 1]
-    if (!open) return
-    const lines = linesOf.get(open) ?? []
-    linesOf.set(open, lines)
-    lines.push(...[said, ...calls].filter((line) => line !== undefined))
+    const asked: typeof unanswered = []
+    if (step.type === 'PLANNER_RESPONSE') {
+      const calls = Array.isArray(step.toolCalls) ? step.toolCalls : []
+      asked.push(...calls.map((call) => askedIn(call, step.at)))
+      unanswered = [...asked]
+    }
+    if (!turns.length) return
+    const lines = (linesOf[turns.length - 1] ??= [])
+    lines.push(...[saidOf(step), ...asked].filter((line) => line !== undefined))
   })
-  return turns.slice(-n).map((turn) => ({ ...turn, lines: linesOf.get(turn) ?? [] }))
+  return turns
+    .map(({ cutShort, error }, i) => ({ cutShort, error, lines: linesOf[i] ?? [] }))
+    .slice(-n)
 }
 
 // AGY§14

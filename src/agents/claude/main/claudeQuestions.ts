@@ -21,9 +21,9 @@ function pickedOrTyped(obj: TranscriptRecord, { question }: AskedQuestion): stri
 }
 
 // CC§14
-export function noteQuestions(log: TurnLog, obj: TranscriptRecord | null, at: number): void {
-  const content = obj?.message?.content
-  if (!obj || obj.isSidechain === true || !Array.isArray(content)) return
+export function noteQuestions(log: TurnLog, obj: TranscriptRecord, at: number): void {
+  const content = obj.message?.content
+  if (obj.isSidechain === true || !Array.isArray(content)) return
   for (const b of content) {
     if (b?.type === 'tool_use' && b.name === ASKS_THE_OWNER) {
       const questions = questionsOf({ tool_name: b.name, tool_input: b.input })

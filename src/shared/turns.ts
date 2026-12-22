@@ -30,7 +30,7 @@ export interface Turn {
   error?: string
 }
 
-export interface TurnInOrder extends Turn {
+export interface TurnInOrder extends Pick<Turn, 'cutShort' | 'error'> {
   lines: TurnLine[]
 }
 
@@ -172,9 +172,13 @@ export class TurnLog {
 
   inOrder(n: number): TurnInOrder[] {
     return this.turns
-      .map((turn) => ({ ...turn, lines: [...this.linesOf(turn)] }))
-      .filter((turn) => turn.lines.length || !saidNothing(turn))
+      .filter((turn) => this.linesOf(turn).length || !saidNothing(turn))
       .slice(-n)
+      .map((turn) => ({
+        cutShort: turn.cutShort,
+        error: turn.error,
+        lines: [...this.linesOf(turn)]
+      }))
   }
 
   withTurnsAfterIt(turnsAfterIt: number): Turn | undefined {

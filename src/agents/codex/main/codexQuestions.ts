@@ -4,15 +4,14 @@ import {
   pickWithNote,
   type AskedLine,
   type AskedQuestion,
-  type SaidLine,
   type TurnInOrder,
   type TurnLine
 } from '@shared/turns'
-import { jsonRecord } from './codexObservation'
+import { itemIdOf, jsonRecord } from './codexObservation'
 
 // CODEX§20
 export const ROLLOUT_LINES_ABOUT_QUESTIONS =
-  'UserMessage|AgentMessage|request_user_input|verified_answer|function_call_output.*answers'
+  '"payload":\\{"type":"(item_completed".*(UserMessage|AgentMessage)|(function_call|custom_tool_call)".*request_user_input|function_call_output".*answers|verified_answer")'
 
 export type MessageOrQuestion = { messageId: string } | AskedLine
 
@@ -100,35 +99,27 @@ export function questionsInRollout(lines: string[]): MessageOrQuestion[] {
         if (Array.isArray(given)) q.answer = ownersAnswer(given.join('\n'))
       })
     } else if (type === 'retained_context' && p.type === 'verified_answer') {
-      const verified = (Array.isArray(p.questions) ? p.questions : []).map(record)
-      const texts = verified.map((q) => String(q.question))
-      const answers = verified.map((q) => ownersAnswer(String(q.answer)))
+      const verified = (Array.isArray(p.questions) ? p.questions : []).map(record).map((q) => ({
+        question: String(q.question),
+        options: [],
+        answer: ownersAnswer(String(q.answer))
+      }))
       const answered = asks.findLast(
         ({ callId, line }) =>
           callId === p.call_id ||
           (line.questions.every((q) => q.answer === undefined) &&
-            texts.every((text) => line.questions.some((q) => isVerified(text, q))))
+            verified.every((v) => line.questions.some((q) => isVerified(v.question, q))))
       )
       if (answered)
         for (const q of answered.line.questions)
-          q.answer = answers[texts.findIndex((text) => isVerified(text, q))]
-      else
-        ask(
-          at,
-          p.call_id,
-          [],
-          texts.map((question, i) => ({ question, options: [], answer: answers[i] }))
-        )
+          q.answer = verified.find((v) => isVerified(v.question, q))?.answer ?? q.answer
+      else ask(at, p.call_id, [], verified)
     }
   }
   return found
 }
 
-export function withQuestions(
-  turns: TurnInOrder[],
-  inRollout: MessageOrQuestion[],
-  itemIdOf: (line: SaidLine) => string | undefined
-): TurnInOrder[] {
+export function withQuestions(turns: TurnInOrder[], inRollout: MessageOrQuestion[]): TurnInOrder[] {
   const placeOf = new Map<string, { lines: TurnLine[]; line: TurnLine }>()
   for (const { lines } of turns)
     for (const line of lines) {
