@@ -38,9 +38,11 @@ const AUTO_SHOWS_ITS_DEFAULT_WITHIN_S = 2
 export function whoMovedTheLevel(
   reportedAtS: number,
   command: LevelCommand | undefined
-): 'the-command' | 'keys-before-it' | 'keys' {
+): 'keys' | 'keys-before-the-command' | 'auto-back-to-its-default' {
   if (!command) return 'keys'
   const sinceS = reportedAtS - command.atMs / 1000
-  if (sinceS <= -REPORT_TIMES_ARE_CUT_TO_A_WHOLE_S) return 'keys-before-it'
-  return sinceS <= (command.effort ? 0 : AUTO_SHOWS_ITS_DEFAULT_WITHIN_S) ? 'the-command' : 'keys'
+  if (sinceS <= -REPORT_TIMES_ARE_CUT_TO_A_WHOLE_S) return 'keys-before-the-command'
+  return !command.effort && sinceS <= AUTO_SHOWS_ITS_DEFAULT_WITHIN_S
+    ? 'auto-back-to-its-default'
+    : 'keys'
 }

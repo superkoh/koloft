@@ -25,6 +25,7 @@ afterAll(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
+import { encodeCwd } from '@shared/cwdKey'
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { CreateTabOptions } from '@shared/types'
 import { machineHookSettings } from '../../src/agents/claude/main/backend'
@@ -402,7 +403,7 @@ describe.each([
   const PAST_THE_FIRST_READ_FROM_THE_END = 'x'.repeat(200 * 1024)
   const claudeFolder = (): string => path.join(machine ? world.home : homeOfThisMac, '.claude')
   const transcriptIn = (projects: string, sessionId: string): string => {
-    const folder = path.join(projects, '-work')
+    const folder = path.join(projects, machine ? encodeCwd(MACHINE_FOLDER) : '-work')
     fs.mkdirSync(folder, { recursive: true })
     return path.join(folder, `${sessionId}.jsonl`)
   }
@@ -614,7 +615,10 @@ describe.each([
     let remembered: string
     beforeEach(() => (remembered = path.join(world.home, 'session-own-picks.json')))
 
-    const LAST_LINE_READ = 'the last line written so far'
+    const lastLineSoFar = (): { type: string; customTitle: string } => ({
+      type: 'custom-title',
+      customTitle: `the last line written so far (${randomUUID()})`
+    })
     const printed = (words: string): object =>
       prompt(`<local-command-stdout>${words}</local-command-stdout>`)
     const EFFORT_MEDIUM = printed(
@@ -748,7 +752,8 @@ describe.each([
       tab = TAB
     ): {
       open: (launch: Partial<CreateTabOptions>, conversations?: Conversation[]) => Promise<string[]>
-      catchesUp: () => Promise<void>
+      hasReadUpTo: (last: { customTitle: string }) => Promise<void>
+      hasHeardTheLog: () => Promise<void>
       tabEnds: () => void
       quit: () => Promise<void>
     } => {
@@ -786,6 +791,8 @@ describe.each([
         tracker.updateSoon()
         await new Promise((r) => tracker.once('update', r))
       }
+      const hasReadUpTo = ({ customTitle }: { customTitle: string }): Promise<void> =>
+        vi.waitFor(() => expect(tracker.list()[0].title).toBe(customTitle), { timeout: 5000 })
       return {
         open: async (launch, conversations = []) => {
           const anEarlierSessionHadThisTab = tracker.list().length > 0
@@ -797,9 +804,9 @@ describe.each([
             const transcript = transcriptIn(projectsTheTrackerReads(), sessionId)
             tracker.bindSession(tab, transcript, sessionId, world.repo, '', source)
             const readUpTo = async (told: object[]): Promise<void> => {
-              const title = `${LAST_LINE_READ} (${randomUUID()})`
-              written(sessionId, [...told, { type: 'custom-title', customTitle: title }])
-              await vi.waitFor(() => expect(tracker.list()[0].title).toBe(title), { timeout: 5000 })
+              const last = lastLineSoFar()
+              written(sessionId, [...told, last])
+              await hasReadUpTo(last)
             }
             let toldNotReadYet: object[] = []
             let shownNotHeardYet = false
@@ -824,17 +831,15 @@ describe.each([
             await hearsAllShown()
             await readUpTo(toldNotReadYet)
           }
-          await everythingNoted()
           return [...lineThatStarted(started, tab).matchAll(/--(model|effort)'? '?([\w.-]+)/g)].map(
             ([, flag, value]) => `${flag} ${value}`
           )
         },
-        catchesUp: async () => {
-          await hearsOfAPrompt(0)
-          await everythingNoted()
-        },
+        hasReadUpTo,
+        hasHeardTheLog: () => hearsOfAPrompt(0),
         tabEnds: () => tracker.setAlive(tab, false),
         quit: async () => {
+          await everythingNoted()
           tracker.untrack(tab)
           quitted = true
           picks.flushSync()
@@ -1148,9 +1153,40 @@ describe.each([
       }
     )
 
-    describe.runIf(machine)('that ran on there while Koloft was closed', () => {
+    describe.runIf(machine).each([
+      { readFirst: 'what was said in it', logFirst: false },
+      { readFirst: 'the levels its status line reported', logFirst: true }
+    ])('that ran on there while Koloft was closed, $readFirst read first,', ({ logFirst }) => {
       const TAB_THAT_TOOK_IT_BACK = 'pty-t2'
       afterEach(() => markAttached(TAB_THAT_TOOK_IT_BACK, false))
+
+      const takenBack = async (resumeSessionId: string): Promise<void> => {
+        const last = lastLineSoFar()
+        written(resumeSessionId, [last])
+        const koloft = koloftStarted(new Set([resumeSessionId]), TAB_THAT_TOOK_IT_BACK)
+        if (logFirst) {
+          const transcript = transcriptIn(projectsTheTrackerReads(), resumeSessionId)
+          const whole = fs.readFileSync(transcript, 'utf8')
+          const noWholeLineYet = whole.slice(0, 1)
+          fs.writeFileSync(transcript, noWholeLineYet)
+          logLineAfterAllThatWasShown(TAB, resumeSessionId)
+          await koloft.open({ resumeSessionId })
+          await koloft.hasHeardTheLog()
+          fs.appendFileSync(transcript, whole.slice(noWholeLineYet.length))
+          await koloft.hasReadUpTo(last)
+        } else {
+          const mirroredLog = path.join(
+            mirrorHookDir(world.userData, MACHINE),
+            `${TAB}.status.jsonl`
+          )
+          fs.rmSync(mirroredLog, { force: true })
+          await koloft.open({ resumeSessionId })
+          await koloft.hasReadUpTo(last)
+          logLineAfterAllThatWasShown(TAB, resumeSessionId)
+          await koloft.hasHeardTheLog()
+        }
+        await koloft.quit()
+      }
 
       it.each<{
         was: string
@@ -1180,6 +1216,17 @@ describe.each([
           beforeTheQuit: [statusLineShows('medium')],
           whileClosed: [statusLineShows('high'), EFFORT_AUTO, afterACommandShows('medium')],
           named: ['model opus']
+        },
+        {
+          was: 'and was moved to high with the keys and then in the /model picker to Haiku at medium before that names Haiku and medium',
+          beforeTheQuit: [
+            statusLineShows('medium'),
+            statusLineShows('high'),
+            HAIKU_AT_MEDIUM,
+            { ...afterACommandShows('medium'), model: 'claude-haiku-5-5' }
+          ],
+          whileClosed: [],
+          named: ['model haiku', 'effort medium']
         }
       ])('$was', async ({ beforeTheQuit, whileClosed, named }) => {
         const resumeSessionId = randomUUID()
@@ -1193,11 +1240,7 @@ describe.each([
         for (const moment of whileClosed)
           if (isStatusLineRun(moment)) claudeRunsItsStatusLine(TAB, resumeSessionId, moment)
           else written(resumeSessionId, [recordNow(moment)])
-        logLineAfterAllThatWasShown(TAB, resumeSessionId)
-        const koloft = koloftStarted(new Set([resumeSessionId]), TAB_THAT_TOOK_IT_BACK)
-        await koloft.open({ resumeSessionId })
-        await koloft.catchesUp()
-        await koloft.quit()
+        await takenBack(resumeSessionId)
         expect(await oneRunOfKoloft({ resumeSessionId })).toEqual(named)
       })
     })

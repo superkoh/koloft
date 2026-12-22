@@ -1475,7 +1475,7 @@ export class SessionTracker extends EventEmitter<{
         ? whoMovedTheLevel(t.levelReportedAtS, t.levelCommand)
         : undefined
     if (!live) {
-      if (level && reported === 'the-command')
+      if (level && reported && reported !== 'keys')
         this.setOwnPick(t.info.tabId, { ...before, ...level })
       return
     }
@@ -1494,9 +1494,8 @@ export class SessionTracker extends EventEmitter<{
     if (!t || !isCronEffort(level) || typeof at !== 'number') return
     t.levelReportedAtS = at
     const by = whoMovedTheLevel(at, t.levelCommand)
-    if (by === 'keys-before-it') return
-    const effort = by === 'keys' ? level : t.levelCommand?.effort
-    this.setOwnPick(tabId, { ...t.info.ownPick, effort })
+    if (by !== 'keys-before-the-command')
+      this.setOwnPick(tabId, { ...t.info.ownPick, effort: by === 'keys' ? level : undefined })
   }
 
   movePick(from: string, to: string): void {
