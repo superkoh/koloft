@@ -25,6 +25,8 @@ async function retried(sign) {
   }
 }
 
+const NO_DEVELOPER = '-'
+
 // ADR-0059
 function withNodeEntitlements(optionsForFile) {
   return (file) => {
@@ -62,7 +64,10 @@ function codesignArgs(opts, file) {
 
 // ADR-0060
 exports.default = async function signNativeFilesFirst(given) {
-  const opts = { ...given, optionsForFile: withNodeEntitlements(given.optionsForFile) }
+  const opts =
+    given.identity === NO_DEVELOPER
+      ? given
+      : { ...given, optionsForFile: withNodeEntitlements(given.optionsForFile) }
   const natives = nativeFilesIn(opts.app)
   for (const file of natives)
     await retried(() => promisify(execFile)('codesign', codesignArgs(opts, file)))

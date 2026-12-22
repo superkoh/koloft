@@ -15,7 +15,9 @@ Koloft: in the identity probes (round 3) a script it ran was asked before it cou
 Koloft keychain item. Any program can run it, so it is signed with only the two JIT
 entitlements V8 needs (`build/entitlements.node.plist`), not the app's camera,
 microphone and library-validation ones; the one native module it loads, node-pty in the
-terminal host, is signed by the same team, which library validation allows.
+terminal host, is signed by the same team, which library validation allows. A build signed
+without a developer (`-c.mac.identity=-`) has no team, so there Node gets the app's
+entitlements, or it could not load node-pty.
 **Rejected**: `utilityProcess.fork` — its Chromium sandbox cannot be turned off, it killed
 ccstatusline's custom commands (`SIGTRAP`) and `playwright-cli`'s background daemon
 (measured in a VM, round 3 of the identity probes). Running the status line in Koloft's
