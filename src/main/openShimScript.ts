@@ -99,13 +99,21 @@ const ZSH_DOTFILES = ['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.zlogout']
 const ZSH_FILES_AFTER_PATH_HELPER = ['.zprofile', '.zshrc', '.zlogin']
 const USER_ZDOTDIR_VAR = 'koloft_user_zdotdir'
 const FOUND_ZDOTDIR_VAR = 'koloft_found_zdotdir'
+const USER_BASH_ENV_VAR = 'koloft_user_bash_env'
 
 const SHELL_FILE_VARS = ['ZDOTDIR', 'BASH_ENV'] as const
-const USER_ZDOTDIR_LINE = new RegExp(`^${USER_ZDOTDIR_VAR}='((?:[^']|'\\\\'')*)'$`, 'm')
 
-function userZdotdirBehind(zdotDir: string): string | undefined {
+function usersValueBehind(
+  name: (typeof SHELL_FILE_VARS)[number],
+  found: string
+): string | undefined {
+  const [file, variable] =
+    name === 'ZDOTDIR'
+      ? [path.join(found, '.zshenv'), USER_ZDOTDIR_VAR]
+      : [found, USER_BASH_ENV_VAR]
+  const itsLine = new RegExp(`^${variable}='((?:[^']|'\\\\'')*)'$`, 'm')
   try {
-    const line = fs.readFileSync(path.join(zdotDir, '.zshenv'), 'utf8').match(USER_ZDOTDIR_LINE)
+    const line = fs.readFileSync(file, 'utf8').match(itsLine)
     return line?.[1].replace(/'\\''/g, "'") || undefined
   } catch {
     return undefined
@@ -119,7 +127,7 @@ export function forgetAnOuterKoloftsShell(env: NodeJS.ProcessEnv): void {
   for (const name of SHELL_FILE_VARS) {
     const file = env[name]
     if (!file || !inAKoloftRunsShim(file)) continue
-    const users = name === 'ZDOTDIR' ? userZdotdirBehind(file) : undefined
+    const users = usersValueBehind(name, file)
     if (users && !inAKoloftRunsShim(users)) env[name] = users
     else delete env[name]
   }
@@ -163,16 +171,17 @@ export function bashEnvFileIn(shimDir: string): string {
 }
 
 function wordBashExpandsAsItDoesBashEnv(value: string): string {
-  return `"${value.replace(/^~(?=\/)/, '$HOME').replace(/"/g, '\\"')}"`
+  const tilde = /^~[\w.+-]*\//.exec(value)?.[0] ?? ''
+  return `${tilde}"${value.slice(tilde.length).replace(/"/g, '\\"')}"`
 }
 
 // CODEX§12
 function bashEnvScript(shimDir: string, userBashEnv: string | undefined): string {
-  const own = userBashEnv && wordBashExpandsAsItDoesBashEnv(userBashEnv)
-  const usersFile = own
-    ? `if [ -r ${own} ]; then . ${own}; fi`
-    : 'if shopt -q login_shell && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi'
-  return `${usersFile}\nexport PATH=${shq(shimDir)}:"$PATH"\n`
+  const shimFirst = `export PATH=${shq(shimDir)}:"$PATH"\n`
+  if (!userBashEnv)
+    return `if shopt -q login_shell && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi\n${shimFirst}`
+  const own = wordBashExpandsAsItDoesBashEnv(userBashEnv)
+  return `${USER_BASH_ENV_VAR}=${shq(userBashEnv)}\nif [ -r ${own} ]; then . ${own}; fi\n${shimFirst}`
 }
 
 export interface OpenShim {

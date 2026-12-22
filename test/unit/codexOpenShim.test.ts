@@ -262,15 +262,22 @@ describe('Codex open shim dotfile folder', () => {
     }
   })
 
-  it('gives back the ZDOTDIR the outer Koloft itself was started with when its tab passes on its own folder', () => {
+  it("gives back the user's own ZDOTDIR and BASH_ENV, letter for letter, when an outer Koloft's tab passes on its own files", () => {
     const users = path.join(base, "it's zsh")
-    const outer = writeOpenShim(path.join(base, 'outer-own'), ownedByThisRun(randomUUID()), users)
-    try {
-      const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir }
-      forgetAnOuterKoloftsShell(env)
-      expect(env).toStrictEqual({ ZDOTDIR: users })
-    } finally {
-      removeOpenShim(outer)
+    for (const own of [path.join(base, "it's my env"), '$HOME/own-env', '~/own-env']) {
+      const outer = writeOpenShim(
+        path.join(base, 'outer-own'),
+        ownedByThisRun(randomUUID()),
+        users,
+        own
+      )
+      try {
+        const env: NodeJS.ProcessEnv = { ZDOTDIR: outer.zdotDir, BASH_ENV: outer.bashEnv }
+        forgetAnOuterKoloftsShell(env)
+        expect(env).toStrictEqual({ ZDOTDIR: users, BASH_ENV: own })
+      } finally {
+        removeOpenShim(outer)
+      }
     }
   })
 
@@ -385,16 +392,26 @@ describe('Codex open shim BASH_ENV file', () => {
       })
   })
 
-  it("runs the user's own BASH_ENV file when they wrote it with $HOME or ~ left for bash to fill in, as bash does", () => {
+  it("runs the user's own BASH_ENV file when they wrote it with $HOME, ~, ~name or ~+ left for bash to fill in, as bash does", () => {
     const home = homeWithBashrc('home-unexpanded-bash-env')
-    fs.writeFileSync(path.join(home, 'own-env'), OWN_FILE)
-    for (const own of ['$HOME/own-env', '~/own-env'])
+    const file = path.join(home, 'own-env')
+    fs.writeFileSync(file, OWN_FILE)
+    const { username, homedir } = os.userInfo()
+    const ways = [
+      '$HOME/own-env',
+      '~/own-env',
+      `~${username}/${path.relative(fs.realpathSync(homedir), file)}`,
+      `~+/${path.relative(process.cwd(), file)}`
+    ]
+    for (const own of ways) {
+      expect(runBash('-lc', home, own).stdout, `bash itself: ${own}`).toContain('own=1')
       expect(bashWithOwnBashEnv('-lc', home, own), own).toEqual({
         shimIsFirst: true,
         rc: 'rc=',
         fromOwnFile: 'own=1',
         stderr: ''
       })
+    }
   })
 
   it("puts the shim first without a word of error when the user's own BASH_ENV names a file that is not there", () => {
