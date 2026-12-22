@@ -23,7 +23,12 @@ export function restorePath(): void {
 
 const WRITES_OF_A_STOPPED_CHECKOUT = 40
 
-export function gitWhoseNextWorktreeAddIsStoppedMidCheckout(tmp: string, tree: string): string {
+// PLATFORM§30
+export function gitWhoseNextWorktreeAddIsStoppedMidCheckout(
+  tmp: string,
+  tree: string,
+  dotGitFile: 'left' | 'deleted' = 'left'
+): string {
   const stopped = path.join(tmp, 'worktree-add-was-stopped')
   gitOnPath(
     tmp,
@@ -35,8 +40,8 @@ case " $* " in *" worktree add "*)
   if [ ! -e "$stopped" ]; then
     : > "$stopped"
     "$real" "$@" >/dev/null 2>&1 || exit $?
-    rm -f "$tree/.git"
-    "$real" -C "$2" worktree prune
+    rm -rf "$("$real" -C "$tree" rev-parse --absolute-git-dir)"
+    ${dotGitFile === 'deleted' ? 'rm -f "$tree/.git"' : ':'}
     cd "$tree" || exit
     (
       i=0
