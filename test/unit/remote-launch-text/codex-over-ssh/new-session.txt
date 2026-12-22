@@ -60,7 +60,11 @@ rm -f "$H/rules/koloft-browser.rules"
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; { diff -r "$M/agent-plugin/skills/koloft" "$H/skills/koloft" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft.new-$$" && cp -R "$M/agent-plugin/skills/koloft" "$H/skills/koloft.new-$$" && rm -rf "$H/skills/koloft" && mv "$H/skills/koloft.new-$$" "$H/skills/koloft"; }; }
 cd '/home/me/proj' || exit 3
 S="$HOME/.koloft/cx/table-instance/pty-t1"
-rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+if [ "$1" = again ]; then
+  rm -f "$S.sock" "$S.pid" "$S.log"
+else
+  rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+fi
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
@@ -329,7 +333,7 @@ signal_and_wait() {
   n=0
   while [ "$n" -lt "$2" ] && any_alive; do sleep 0.2; n=$((n+1)); done
 }
-stop_one() {
+end_one() {
   p="$D/$1.pid"
   if [ -f "$p" ]; then
     pid=$(cat "$p")
@@ -340,6 +344,9 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+}
+stop_one() {
+  end_one "$1"
   rm -f "$D/$1".*
 }
 for p in "$D"/*.pid; do [ -f "$p" ] && stop_one "$(basename "$p" .pid)"; done

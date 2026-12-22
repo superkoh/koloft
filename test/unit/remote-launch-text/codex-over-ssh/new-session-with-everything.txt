@@ -79,9 +79,13 @@ END { if (!f) printf "%s\n%s\n%s\n", e, ENVIRON["h"] e, ENVIRON["l"] e }' "$kolo
 )
 if d=$(cd '/home/me/proj' 2>/dev/null && pwd -P); then set_table_line "[projects.\"$(printf '%s' "$d" | sed 's/[\\"]/\\&/g')\"]" 'trust_level = "trusted"' '^trust_level[ \t]*='; fi
 S="$HOME/.koloft/cx/table-instance/pty-t1"
-rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
+if [ "$1" = again ]; then
+  rm -f "$S.sock" "$S.pid" "$S.log"
+else
+  rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
 printf '%s' 'The owner'\''s own words, with a '\'' in them' > "$S.said"
 printf '%s' '' > "$S.said.task-first"
+fi
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
@@ -350,7 +354,7 @@ signal_and_wait() {
   n=0
   while [ "$n" -lt "$2" ] && any_alive; do sleep 0.2; n=$((n+1)); done
 }
-stop_one() {
+end_one() {
   p="$D/$1.pid"
   if [ -f "$p" ]; then
     pid=$(cat "$p")
@@ -361,6 +365,9 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+}
+stop_one() {
+  end_one "$1"
   rm -f "$D/$1".*
 }
 for p in "$D"/*.pid; do [ -f "$p" ] && stop_one "$(basename "$p" .pid)"; done

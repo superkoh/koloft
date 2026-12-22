@@ -35,7 +35,7 @@ signal_and_wait() {
   n=0
   while [ "$n" -lt "$2" ] && any_alive; do sleep 0.2; n=$((n+1)); done
 }
-stop_one() {
+end_one() {
   p="$D/$1.pid"
   if [ -f "$p" ]; then
     pid=$(cat "$p")
@@ -46,6 +46,9 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+}
+stop_one() {
+  end_one "$1"
   rm -f "$D/$1".*
 }
 stop_one "$1"
