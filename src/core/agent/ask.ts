@@ -28,7 +28,7 @@ export type AskWhat =
 
 export const PLAN_IS_IN_ITS_SESSION = 'Open the session to read the plan.'
 
-export function questionText(q: Question): string {
+export function questionText(q: Pick<Question, 'question' | 'options'>): string {
   const options = q.options.map(
     (o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}`
   )

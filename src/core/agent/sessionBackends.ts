@@ -17,7 +17,7 @@ import type {
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { AgentAsks } from './ask'
-import type { Turn } from '@shared/turns'
+import type { Turn, TurnInOrder } from '@shared/turns'
 import {
   worktreeRecordsOfEveryAgent,
   type WorktreeRecords,
@@ -92,6 +92,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   accountUsable(): boolean
   trustsFolder(dir: string): boolean | Promise<boolean>
   turns(key: string, n: number): Promise<Turn[]>
+  turnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   permissionClass(tabId: string): ModeClass
   ownerWordsItQuotes(tabId: string | undefined): QuotedOwnerWords | null
@@ -347,6 +348,10 @@ export class SessionBackends {
 
   turns(key: string, n: number): Promise<Turn[]> {
     return this.ownerOfSession(key)?.turns(key, n) ?? Promise.resolve([])
+  }
+
+  turnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
+    return this.ownerOfSession(key)?.turnsInOrder(key, n) ?? Promise.resolve([])
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {

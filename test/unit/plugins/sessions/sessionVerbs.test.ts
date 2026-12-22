@@ -53,7 +53,7 @@ import type {
   SessionRow,
   WorkspaceRows
 } from '../../../../src/shared/types'
-import type { Turn } from '../../../../src/shared/turns'
+import type { Turn, TurnInOrder, TurnLine } from '../../../../src/shared/turns'
 
 const WS = '/work/app'
 const USER_DATA = '/data'
@@ -98,10 +98,16 @@ interface PickAsked {
   from: Parameters<SessionVerbDeps['pickFor']>[2]
 }
 
+function inOrder(turn: Turn): TurnInOrder {
+  const reply: TurnLine[] = turn.reply ? [{ who: 'assistant', text: turn.reply, at: turn.at }] : []
+  return { lines: [...turn.said, ...reply], cutShort: turn.cutShort, error: turn.error }
+}
+
 interface Conducting {
   scopes?: Record<string, string>
   sidebar?: WorkspaceRows[]
   turns?: Record<string, Turn[]>
+  turnsInOrder?: Record<string, TurnInOrder[]>
   transcripts?: Record<string, TranscriptPlaces>
   quotedPrompts?: Record<string, string>
   conductors?: Record<string, Target>
@@ -307,6 +313,11 @@ function harness(
       readTurns: async (key, n) => {
         reads.push({ key, n })
         return (conducting.turns?.[key] ?? []).slice(-n)
+      },
+      readTurnsInOrder: async (key, n) => {
+        reads.push({ key, n })
+        const turns = conducting.turnsInOrder?.[key] ?? conducting.turns?.[key]?.map(inOrder)
+        return (turns ?? []).slice(-n)
       },
       transcriptPlaces: (key) => conducting.transcripts?.[key],
       ownerWordsItQuotes: (backend, tabId) =>
@@ -2761,6 +2772,84 @@ describe('the butler’s view of sessions: every workspace', () => {
     })
     expect((await verb(['read', 'fix-session', '--last', '2'], from('butler'))).text).toBe(
       'owner: check it\nerror: API Error: 429 Try again later.\n\nowner: retry\nassistant: Looking into it first.\nerror: Error 500'
+    )
+  })
+
+  const readsBack = async (lines: TurnLine[]): Promise<string> => {
+    const { verb } = harness(live, {}, [], {
+      ...conducting,
+      turnsInOrder: { 'fix-id': [{ lines }] }
+    })
+    return (await verb(['read', 'fix-login'], from('butler'))).text
+  }
+
+  it('session read prints a turn in the order it went: the reply so far, each question with its options and the owner’s answer or that there was none, a message sent in the middle, then the rest of the reply', async () => {
+    expect(
+      await readsBack([
+        { who: 'owner', text: 'fix the login', at: 1 },
+        { who: 'assistant', text: 'Two ways to do it.', at: 2 },
+        {
+          who: 'question',
+          at: 3,
+          questions: [
+            {
+              question: 'Which way?',
+              options: [{ label: 'Patch', description: 'Small and quick' }, { label: 'Rewrite' }],
+              answer: 'Patch, and keep the old page'
+            },
+            { question: 'Ship today?', options: [{ label: 'Yes' }, { label: 'No' }] }
+          ]
+        },
+        { who: 'assistant', text: 'Patching.', at: 4 },
+        { who: 'owner', text: 'also the tests', at: 5 },
+        { who: 'assistant', text: 'Fixed the login.', at: 6 },
+        { who: 'assistant', text: 'And the tests.', at: 7 }
+      ])
+    ).toBe(
+      [
+        'owner: fix the login',
+        'assistant: Two ways to do it.',
+        'question: Which way?',
+        '1. Patch — Small and quick',
+        '2. Rewrite',
+        'owner: Patch, and keep the old page',
+        'question: Ship today?',
+        '1. Yes',
+        '2. No',
+        'owner: (no answer)',
+        'assistant: Patching.',
+        'owner: also the tests',
+        'assistant: Fixed the login.\n\nAnd the tests.'
+      ].join('\n')
+    )
+  })
+
+  it('session read says koloft for words Koloft sent and peer for words another session or the butler sent, also when they came in as a typed message, and keeps the owner’s own words from Discord the owner’s', async () => {
+    const typed = (text: string): TurnLine => ({ who: 'owner', text, at: 1 })
+    const fromKoloft = '(From Koloft:) The session stopped without asking.'
+    const fromASession = '(From the session "docs-links", id docs-id:) All links work.'
+    const fromTheButler = ownerSays('Go on.')
+    const fromDiscord = '[Discord] ship it'
+    expect(
+      await readsBack([
+        typed(fromKoloft),
+        typed(OLDER_A_HELPER_HAS_IT),
+        { who: 'peer', text: fromKoloft, at: 1 },
+        typed(fromASession),
+        typed(fromTheButler),
+        typed(fromDiscord),
+        typed('What did Koloft say?')
+      ])
+    ).toBe(
+      [
+        `koloft: ${fromKoloft}`,
+        `koloft: ${OLDER_A_HELPER_HAS_IT}`,
+        `koloft: ${fromKoloft}`,
+        `peer: ${fromASession}`,
+        `peer: ${fromTheButler}`,
+        `owner: ${fromDiscord}`,
+        'owner: What did Koloft say?'
+      ].join('\n')
     )
   })
 })

@@ -330,6 +330,7 @@ async function bench(scene: Scene): Promise<Bench> {
         read.push(WHO[key] ?? key)
         return (turnsOf.get(key) ?? []).slice(-n)
       },
+      readTurnsInOrder: async () => [],
       transcriptPlaces: () => undefined,
       ownerWordsItQuotes: (backend, tabId) => {
         if (backend !== 'claude') return null

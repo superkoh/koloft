@@ -140,8 +140,18 @@ function patchDelta(kind: unknown, diff: string): { added: number; removed: numb
   }
 }
 
-// CODEX§19
+const itemIds = new WeakMap<SaidLine, string>()
+
+export const itemIdOf = (line: SaidLine): string | undefined => itemIds.get(line)
+
 function codexTurnLine(item: Record<string, unknown>, at: number): SaidLine | null {
+  const line = saidInItem(item, at)
+  if (line && typeof item.id === 'string') itemIds.set(line, item.id)
+  return line
+}
+
+// CODEX§19
+function saidInItem(item: Record<string, unknown>, at: number): SaidLine | null {
   if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim())
     return { who: 'assistant', text: item.text.trim(), at }
   if (item.type !== 'userMessage' || !Array.isArray(item.content)) return null
