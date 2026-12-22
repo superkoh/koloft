@@ -35,6 +35,7 @@ import {
 import {
   codexLaunchLine,
   codexTabScript,
+  CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
@@ -153,6 +154,7 @@ export function codexListedModels(reply: unknown): ListedModel[] {
 }
 
 const MACHINE_HISTORY_FRESH_MS = 15_000
+const A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS = 600_000
 
 const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
@@ -716,6 +718,30 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       .catch(() => ({}))
   }
 
+  // CODEX§16 CODEX§28
+  private async machineConfigAt(
+    machine: string,
+    cwd: string
+  ): Promise<Record<string, unknown> | undefined> {
+    const there = this.machine(machine)
+    await there.ready()
+    await there
+      .sh(
+        CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
+        [(await this.availability()).version ?? ''],
+        {
+          timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
+        }
+      )
+      .catch(() => undefined)
+    const readConfig = (): Promise<unknown> =>
+      this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+    return readConfig()
+      .catch(readConfig)
+      .then((read) => record(record(read).config))
+      .catch(() => undefined)
+  }
+
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
     const readConfig = (): Promise<unknown> =>
       this.withRpc(home, (rpc) => rpc.request('config/read', { cwd }))
@@ -1080,9 +1106,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
-    // CODEX§17
+    // CODEX§16 CODEX§17
     const config =
-      !machine && (endpoint || instructions.length) ? await this.configAt(home, cwd) : undefined
+      endpoint || instructions.length
+        ? machine
+          ? await this.machineConfigAt(machine, barePath(cwd))
+          : await this.configAt(home, cwd)
+        : undefined
     const browser = endpoint && config ? this.browserOverrides(config) : []
     this.assertStarting()
     let bound: CodexRun | undefined

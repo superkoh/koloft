@@ -3982,6 +3982,29 @@ account); one run of each case unless a bullet says more.
     went out as `turn/steer` of it; refused the same way, the TUI sent the words as
     `turn/start`.
 
+**The machine owner's own `~/.codex` reaches a server on Koloft's home only through
+links.** Measured 2026-12-17, `@openai/codex@0.177.3` by npm in `node:22-bookworm-slim`
+(Docker, arm64) as a non-root user, `codex app-server --stdio` with `CODEX_HOME` =
+`~/.koloft/codex-home` and a JSON-RPC client sending `initialize` (`experimentalApi:
+true`), `config/read {cwd}`, `thread/start`, `turn/start` and `config/value/write`; a
+stand-in Responses provider that saved each request body. `~/.codex/AGENTS.md` held one
+codeword, `~/.codex/config.toml` a `developer_instructions` codeword and an
+`[mcp_servers.probe]` whose command touched a file; the server got `-c
+developer_instructions=` with a third codeword, as a tab's does (§17).
+
+| Koloft's home | in the model request | MCP server | `config/read` `developer_instructions` |
+|---|---|---|---|
+| its own `config.toml` (the provider only), no `AGENTS.md` | Koloft's word only | not started | Koloft's |
+| `AGENTS.md` and `config.toml` symbolic links to `~/.codex`'s | the `AGENTS.md` word and Koloft's; not the owner's `developer_instructions` | started | Koloft's |
+| the same links, `-c` holding the owner's text, a blank line, then Koloft's | all three | started | both, in that order |
+| the same links, no `-c developer_instructions` | the `AGENTS.md` word and the owner's | started | the owner's |
+
+`config/value/write` through the linked `config.toml` answered `filePath` = the link's
+path, wrote the key into `~/.codex/config.toml`, and left the link a link. So a remote
+tab's server, started with Koloft's `-c developer_instructions=`, gets the owner's text
+only when Koloft reads it first from a server without that flag (the side app-server)
+and puts it in front.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it
