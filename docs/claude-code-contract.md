@@ -1649,6 +1649,8 @@ levels read from each request's `output_config.effort`:
   `Ultracode on (this session only): … Effort stays medium.`
 - A level given with `--effort` or `/effort` stays through a typed `/model sonnet`, over
   Sonnet's own `modelSettings` too, and through `/clear`.
+- `s` on Haiku in the `/model` picker before any message was sent: the transcript exists
+  with that record alone, `--resume` takes it, and ran Opus at `medium`, the default.
 - Each `assistant` record has `effort` and `perTurnEffort`, both the level that reply ran
   at. A command or skill whose front matter names an `effort` puts its own there for its
   turn, and the next turn is back: so the last reply's `effort` is not the session's level.

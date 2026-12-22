@@ -18,7 +18,6 @@ import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { newestNamed, shortModelName } from '@shared/modelNames'
 import { ownPickOf, type ListedModel } from '@shared/sessionPicks'
-import { within } from '@core/within'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
@@ -205,7 +204,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
     onAccounts?: ModelOnAccounts
   ): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
-  ownPickOf(key: string): OwnPick | undefined
+  keptPickOf(key: string | undefined): OwnPick | undefined
   listedModels(account: string): Promise<ListedModel[] | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
@@ -241,6 +240,7 @@ interface AgyLaunch {
   binary: string
   takesTokenFromEnv: boolean
   pick: AgyHomePick
+  kept?: OwnPick
   env: NodeJS.ProcessEnv
 }
 
@@ -309,7 +309,7 @@ interface AgyRun extends StoredRun {
   log: LineTail
   logFromBeforeThisRunNotTakenUp?: boolean
   title?: AgyTitleState
-  runsOn?: OwnPick
+  runsOn?: string
   ownPick?: OwnPick
   givenTitle?: string
   titleChase?: {
@@ -506,8 +506,6 @@ const IDLE_TITLE_STATES = new Set(['idle', 'waiting_for_message', 'waiting'])
 const FOREIGN_DB_MAX_TRIES = 10
 const FOREIGN_DB_RETRY_MS = 100
 const FOREIGN_BUFFER_MAX = 200
-
-const A_RESUME_WAITS_FOR_THE_MODEL_LIST_MS = 5000
 
 // AGY§27
 function withoutTheTerminalName(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -1051,7 +1049,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
-    const model = opts.model ?? this.keptPickOf(opts)?.model
+    const kept = opts.model ? undefined : this.deps.keptPickOf(opts.resumeSessionId)
+    const model = opts.model ?? kept?.model
     const pick = this.deps.pickHome(opts.resumeSessionId, false, model, opts.modelOnAccounts)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
@@ -1060,6 +1059,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       // AGY§16
       takesTokenFromEnv: !!this.binaryVersion && !isNewer(CSRF_ENV_TAKEN_SINCE, this.binaryVersion),
       pick,
+      kept,
       env: agyEnvironment(this.processEnv ?? process.env)
     }
   }
@@ -1105,46 +1105,31 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       .some((pid) => pid > 0 && !ours.has(pid))
   }
 
-  private keptPickOf({ resumeSessionId, model }: CreateTabOptions): OwnPick | undefined {
-    return resumeSessionId && !model ? this.deps.ownPickOf(resumeSessionId) : undefined
-  }
-
   // AGY§21
   private async pickToResumeOn(
-    opts: CreateTabOptions,
-    account: string
+    { effort }: CreateTabOptions,
+    { kept, pick }: AgyLaunch
   ): Promise<OwnPick | undefined> {
-    const kept = this.keptPickOf(opts)
     if (!kept?.model) return undefined
-    const listed = await within(
-      this.deps.listedModels(account),
-      A_RESUME_WAITS_FOR_THE_MODEL_LIST_MS,
-      'the model list'
-    ).catch(() => undefined)
+    const listed = await this.deps.listedModels(pick.account)
     const newest = newestNamed(this.id, shortModelName(this.id, kept.model), listed ?? [])
-    const effort = opts.effort ?? newest?.efforts.find((e) => e === kept.effort)
-    return newest && ownPickOf(newest.id, effort)
+    if (!newest || (effort && !newest.efforts.includes(effort))) return undefined
+    return ownPickOf(newest.id, effort ?? newest.efforts.find((e) => e === kept.effort))
   }
 
-  protected async startRun(asked: StartContext, launch: AgyLaunch): Promise<AgyRun> {
-    const kept = await this.pickToResumeOn(asked.opts, launch.pick.account)
-    const ctx = { ...asked, opts: { ...asked.opts, ...kept } }
+  protected async startRun(ctx: StartContext, launch: AgyLaunch): Promise<AgyRun> {
     const remote = parseRemoteKey(ctx.cwd)
-    const run = await (remote
-      ? this.startRemoteRun(ctx, launch, remote)
-      : this.startLocalRun(ctx, launch))
-    run.ownPick = ownPickOf(ctx.opts.model, ctx.opts.effort)
-    return run
+    return remote ? this.startRemoteRun(ctx, launch, remote) : this.startLocalRun(ctx, launch)
   }
 
   // AGY§21
   private followOwnPick(run: AgyRun, { model, effort }: AgyTitleState): void {
     if (!model || !effort) return
     const now = { model: agyModelIdOfLabel(model), effort }
-    const before = run.runsOn
-    run.runsOn = now
-    const nameOf = (pick: OwnPick): string => shortModelName(this.id, pick.model!)
-    if (before && (nameOf(before) !== nameOf(now) || before.effort !== effort)) run.ownPick = now
+    const runsOn = `${shortModelName(this.id, now.model)} ${effort}`
+    const changed = !!run.runsOn && run.runsOn !== runsOn
+    run.runsOn = runsOn
+    if (changed) run.ownPick = now
     else if (run.ownPick && !run.ownPick.model) run.ownPick = { ...run.ownPick, model: now.model }
     else return
     if (!run.info) return
@@ -1152,15 +1137,17 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.changedSoon()
   }
 
-  private async startLocalRun(
-    ctx: StartContext,
-    { binary, takesTokenFromEnv, pick, env }: AgyLaunch
-  ): Promise<AgyRun> {
+  private async startLocalRun(ctx: StartContext, launch: AgyLaunch): Promise<AgyRun> {
+    const { binary, takesTokenFromEnv, pick, env } = launch
     const { opts, cwd, workspace, resource, freshWorktree } = ctx
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
     const firstLine = firstLineToType(opts, resumeId)
-    const apiKey = await this.deps.apiKeyOf(pick.account)
     if (resumeId && (await this.heldElsewhere(resumeId))) throw new Error(HELD_ELSEWHERE)
+    const [apiKey, resumesOn] = await Promise.all([
+      this.deps.apiKeyOf(pick.account),
+      this.pickToResumeOn(opts, launch)
+    ])
+    const picked = { ...opts, ...resumesOn }
     this.assertStarting()
     const assist = this.deps.assistOf(cwd, opts.resumeSessionId)
     const conductor = opts.conductor || !!assist
@@ -1236,7 +1223,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const argv = [
         `--gemini_dir=${pick.home}`,
         ...(takesTokenFromEnv ? [] : [`${CSRF_FLAG}=${token}`]),
-        ...agyArgs(opts, resumeId, permission, firstLine)
+        ...agyArgs(picked, resumeId, permission, firstLine)
       ]
       this.parsers.set(tabId, new ProgramStatusParser())
       const handle = this.deps.pty.create({
@@ -1286,6 +1273,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         bypassing: permission === 'bypass',
         firstLine,
         account: pick.account,
+        ownPick: ownPickOf(picked.model, picked.effort),
         brain: agyBrain(pick.home),
         pid,
         api: pid ? new AgyApi(pid, token) : undefined,
@@ -1310,9 +1298,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   private async startRemoteRun(
     ctx: StartContext,
-    { pick }: AgyLaunch,
+    launch: AgyLaunch,
     where: RemoteKey
   ): Promise<AgyRun> {
+    const { pick, kept } = launch
     const { opts, cwd, workspace, resource, freshWorktree } = ctx
     const { remote } = this.deps
     const machine = remote.machine(where.host)
@@ -1324,10 +1313,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       (await agyHeldElsewhere(machine, resumeId))
     )
       throw new Error(HELD_ELSEWHERE)
-    const [apiKey, config] = await Promise.all([
+    const [apiKey, config, resumesOn] = await Promise.all([
       this.deps.apiKeyOf(pick.account),
-      readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id))
+      readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id)),
+      this.pickToResumeOn(opts, launch)
     ])
+    const picked = { ...opts, ...resumesOn }
     this.assertStarting()
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const permission = this.permissionOf(opts)
@@ -1382,7 +1373,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tabId,
         account: pick.account,
         banner: pick.banner,
-        args: agyArgs(opts, resumeId, permission, firstLine),
+        args: agyArgs(picked, resumeId, permission, firstLine),
         apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
@@ -1426,6 +1417,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       bypassing: permission === 'bypass',
       firstLine,
       account: pick.account,
+      ownPick: plan.attach ? kept : ownPickOf(picked.model, picked.effort),
       remote: {
         host: where.host,
         tmuxName: plan.tmuxName,

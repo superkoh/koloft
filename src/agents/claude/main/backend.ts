@@ -216,7 +216,7 @@ export interface ClaudeBackendDeps {
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
   workspaceInstructions?(workspace: string): Promise<string[]>
-  ownPickOf?(sessionId: string): OwnPick | undefined
+  keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
 }
 
@@ -1714,7 +1714,7 @@ export class ClaudeBackend implements SessionBackend {
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
-    const keptPick = spec.resumeSessionId ? this.d.ownPickOf?.(spec.resumeSessionId) : undefined
+    const keptPick = this.d.keptPickOf(spec.resumeSessionId)
     const effort = spec.effort ?? keptPick?.effort
     const launch: ClaudeLaunch = {
       ...spec,
@@ -1758,8 +1758,10 @@ export class ClaudeBackend implements SessionBackend {
       extraEnv: plan.extraEnv,
       envSetForThisTab: plan.envSetForThisTab
     })
-    const ownPick = ownPickOf(spec.model ? undefined : keptPick?.model, effort)
-    if (ownPick) tracker.setOwnPick(handle.id, ownPick)
+    const ownPick = machine?.attachTo
+      ? keptPick
+      : ownPickOf(spec.model ? undefined : keptPick?.model, effort)
+    tracker.setOwnPick(handle.id, ownPick ?? {})
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)

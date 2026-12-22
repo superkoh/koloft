@@ -1,31 +1,21 @@
-import fs from 'fs'
 import { isDeepStrictEqual } from 'util'
 import type { BackendId } from '@shared/types'
 import { BackgroundFile } from './backgroundFile'
+import { readJson } from './jsonDrops'
 
 export const SESSIONS_REMEMBERED = 2000
-
-function readKept<T>(
-  file: string,
-  clean: (raw: unknown) => T | undefined
-): Iterable<readonly [string, T]> {
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
-    return Object.entries(raw).flatMap(([key, value]) => {
-      const kept = clean(value)
-      return kept === undefined ? [] : [[key, kept] as const]
-    })
-  } catch {
-    return []
-  }
-}
 
 export class KeptBySession<T> {
   private readonly byKey: Map<string, T>
   private readonly disk: BackgroundFile
 
   constructor(file: string, clean: (raw: unknown) => T | undefined) {
-    this.byKey = new Map(readKept(file, clean))
+    this.byKey = new Map(
+      Object.entries(readJson(file)).flatMap(([key, value]) => {
+        const kept = clean(value)
+        return kept === undefined ? [] : [[key, kept] as const]
+      })
+    )
     this.disk = new BackgroundFile(() => file)
   }
 

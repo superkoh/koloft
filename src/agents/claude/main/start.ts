@@ -201,7 +201,7 @@ export const start: StartAgent = (koloft) => {
         sessionRebound: k.sessionRebound,
         machines: k.machines,
         workspaceInstructions: k.stored.workspaceInstructions,
-        ownPickOf: (sessionId) => koloft.ownPickOf(agent.id, sessionId),
+        keptPickOf: (sessionId) => koloft.keptPickOf(agent.id, sessionId),
         userData: () => userData,
         setupLine: k.machines.setupLine,
         hookSettings,

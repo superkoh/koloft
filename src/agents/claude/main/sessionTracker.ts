@@ -14,6 +14,7 @@ import {
   type Turn as TalkTurn
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
 import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
@@ -510,6 +511,9 @@ function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
 }
+
+const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
+  !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
 
 // CC§3
 export function lastModelThatAnswered(file: string): Promise<string | undefined> {
@@ -1408,7 +1412,7 @@ export class SessionTracker extends EventEmitter<{
     const before = t.info.ownPick
     const now = printed
       ? pickAfterCommand(printed, before)
-      : before?.model && modelThatWrote(obj)
+      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
         ? { ...before, model: undefined }
         : before
     if (now && now !== before) this.setOwnPick(t.info.tabId, now)
