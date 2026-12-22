@@ -6,11 +6,15 @@ import { shippedNode, unpackedModulePath } from './shippedFiles'
 import { EXEC_MARKER, perInstallHash, pruneDeadInstalls } from './statusline'
 import { compileCacheIn } from './statuslineParts'
 
+const NOT_THE_WORKBENCH_BROWSER =
+  'koloft: this is not the Workbench browser, but a hidden one where the owner is signed in to nothing. No Workbench address reached this command: browser control is off in Koloft, or a setting of this agent keeps PLAYWRIGHT_MCP_CDP_ENDPOINT from its commands. Tell the owner if you need the Workbench.'
+
 // PLATFORM§17 PLATFORM§36 ADR-0059
 function cliScript(dir: string): string {
   return `#!/bin/sh
 ${EXEC_MARKER}${process.execPath}
 export NODE_COMPILE_CACHE=${shq(compileCacheIn(dir))}
+[ -n "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ] || echo ${shq(NOT_THE_WORKBENCH_BROWSER)} >&2
 NO_UPDATE_NOTIFIER=1 exec ${shq(shippedNode())} ${shq(unpackedModulePath('@playwright', 'cli', 'playwright-cli.js'))} "$@"
 `
 }

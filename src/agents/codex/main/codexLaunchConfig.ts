@@ -1,6 +1,7 @@
 import path from 'path'
 import type { CreateTabOptions } from '@shared/types'
 import type { Permissions } from '../shared/permissions'
+import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { record } from '@core/unknownValue'
 import { playwrightMcpEnv } from '../../../main/browserControlEnv'
 
@@ -81,6 +82,65 @@ export function playwrightMcpOverrides(mcpServers: unknown): string[] {
         : [])
     ]
   })
+}
+
+// CODEX§38
+const CODEX_CORE_VARIABLES = [
+  'PATH',
+  'SHELL',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'HOME',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'LOGNAME',
+  'USER'
+]
+const VARIABLES_KOLOFTS_COMMANDS_NEED = ['KOLOFT_*', ...BROWSER_TAB_ENV, 'ZDOTDIR', 'BASH_ENV']
+
+const matchesCodexPattern = (name: string, pattern: string): boolean =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replaceAll('*', '.*')
+      .replaceAll('?', '.')}$`,
+    'i'
+  ).test(name)
+
+const withNoDotTheFlagWouldSplitAt = (name: string): string => name.replaceAll('.', '?')
+
+// ADR-0052 CODEX§38
+export function commandsKeepKoloftsVariables(ownersPolicy: unknown): string[] {
+  const { inherit, include_only, filters, set } = record(ownersPolicy)
+  const filterActions = Object.values(record(filters))
+  const theirFilterNames = Object.keys(record(filters)).map((name) => name.toLowerCase())
+  const onlyThese = stringList(include_only)
+  const filtersKeepOnlySome = filterActions.includes('include')
+  const startsFromAll = !inherit || inherit === 'all'
+  const dropsNothingOfOurs = startsFromAll && !onlyThese.length && !filtersKeepOnlySome
+  const theirFiltersWouldLetMoreIn = !startsFromAll && filtersKeepOnlySome
+  if (dropsNothingOfOurs || theirFiltersWouldLetMoreIn) return []
+  const startsFrom = [
+    ...(inherit === 'core' ? CODEX_CORE_VARIABLES : []),
+    ...Object.keys(record(set))
+  ]
+  const keptByTheOwner = startsFromAll
+    ? onlyThese
+    : startsFrom.filter(
+        (name) => !onlyThese.length || onlyThese.some((p) => matchesCodexPattern(name, p))
+      )
+  const kept = [...keptByTheOwner, ...VARIABLES_KOLOFTS_COMMANDS_NEED]
+  return [
+    ...(startsFromAll ? [] : ['shell_environment_policy.inherit="all"']),
+    ...(filterActions.length
+      ? kept
+          .filter((name) => !theirFilterNames.includes(name.toLowerCase()))
+          .map(withNoDotTheFlagWouldSplitAt)
+          .map((name) => `shell_environment_policy.filters.${name}="include"`)
+      : [`shell_environment_policy.include_only=${JSON.stringify(kept)}`])
+  ]
 }
 
 export interface KoloftHook {
