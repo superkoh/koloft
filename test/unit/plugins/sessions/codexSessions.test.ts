@@ -49,6 +49,7 @@ import { PLACEHOLDER_TITLES } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { passOf } from '../../../../src/main/tabPass'
 import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
+import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/codexCommandEnv'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
 import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
@@ -181,6 +182,15 @@ function hookListing(trustStatus: string, listed = REPLY_LANGUAGE_LISTED) {
       }
     ]
   }
+}
+
+// CODEX§38
+const NO_VARIABLE_LIMITS: CodexVariableLimits = {
+  inherit: null,
+  exclude: null,
+  set: null,
+  include_only: null,
+  filters: null
 }
 
 const historyOrTrustedHooks = async (method: string) =>
@@ -2222,6 +2232,100 @@ describe('CodexSessions', () => {
     ])
   })
 
+  function theOwnersCodexConfigLimits(limits: CodexVariableLimits): void {
+    mocks.request.mockImplementation(async (method: string) =>
+      method === 'config/read'
+        ? { config: { shell_environment_policy: { ...NO_VARIABLE_LIMITS, ...limits } } }
+        : historyOrTrustedHooks(method)
+    )
+  }
+
+  // ADR-0052 CODEX§38
+  it.each<[string, CodexVariableLimits]>([
+    ['inherit = "core"', { inherit: 'core', set: { MINE: 'set by the owner' } }],
+    ['inherit = "none"', { inherit: 'none', set: { PATH: '/bin', MINE: 'set by the owner' } }],
+    ['include_only', { include_only: ['PATH', 'MI*'], set: { MINE: 'set by the owner' } }],
+    [
+      'filters',
+      {
+        filters: { PATH: 'include', 'MI*': 'include', 'OWNER_*': 'exclude' },
+        set: { MINE: 'set by the owner' }
+      }
+    ],
+    [
+      'filters that let a name with a dot in',
+      {
+        filters: { PATH: 'include', MINE: 'include', 'MY.VAR': 'include' },
+        set: { MINE: 'set by the owner', 'MY.VAR': 'let in by the owner' }
+      }
+    ],
+    [
+      'inherit = "core" and an include_only that leaves out HOME and a variable they set',
+      {
+        inherit: 'core',
+        include_only: ['PATH', 'mi*'],
+        set: { MINE: 'set by the owner', LEFT_OUT: 'by include_only' }
+      }
+    ],
+    [
+      'inherit = "core" and filters that only exclude',
+      { inherit: 'core', filters: { 'OWNER_*': 'exclude' }, set: { MINE: 'set by the owner' } }
+    ]
+  ])(
+    "an owner whose Codex config limits its commands' variables with %s: a command in a Koloft tab sees what it would without Koloft, their private variable kept out and the one they set there, plus the tab's own variables, whether Koloft's tools and browser control are off or on; the tab's pass is in no flag",
+    async (_way, limits) => {
+      theOwnersCodexConfigLimits(limits)
+      mocks.runtime.mockResolvedValue({
+        binary: '/fixture/codex',
+        env: { PATH: '/usr/bin', HOME: directory, OWNER_PRIVATE: 'for no command' },
+        version: MIN_CODEX_VERSION,
+        verified: true
+      })
+      vi.mocked(sessions.availability).mockRestore()
+      vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), shell: '/bin/bash' })
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      deps.agent = { enabled: () => true, answer: vi.fn(), skillsFolder: () => undefined }
+      vi.mocked(deps.browserEndpoint).mockReturnValue('ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32))
+      await sessions.launch({ kind: 'codex', cwd: repo })
+
+      expect(transports).toHaveLength(2)
+      for (const { options } of transports) {
+        const appServerEnv = { ...options.env, ...options.sessionEnv }
+        const withoutKoloft = whatCodexCommandsSee(appServerEnv, limits)
+        expect(withoutKoloft).toMatchObject({ MINE: 'set by the owner' })
+        expect(withoutKoloft).not.toHaveProperty('OWNER_PRIVATE')
+        expect(whatCodexCommandsSee(appServerEnv, limits, options.configOverrides)).toEqual({
+          ...withoutKoloft,
+          ...options.sessionEnv,
+          ZDOTDIR: expect.stringContaining(directory),
+          BASH_ENV: expect.stringContaining(directory)
+        })
+        expect(options.sessionEnv?.KOLOFT_TAB_PASS).toBe(passOf('pty-reserved'))
+        expect(JSON.stringify(options.configOverrides)).not.toContain(passOf('pty-reserved'))
+      }
+    }
+  )
+
+  it.each<[string, CodexVariableLimits]>([
+    ['no limit on variables', {}],
+    [
+      'only variables taken out by name and one set',
+      { inherit: 'all', exclude: ['AWS_*'], set: { MINE: 'set by the owner' } }
+    ]
+  ])(
+    'an owner whose Codex config has %s gets a launch with no flag about variables',
+    async (_what, limits) => {
+      theOwnersCodexConfigLimits(limits)
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      expect(mocks.request).toHaveBeenCalledWith('config/read', { cwd: repo }, '/homes/work')
+      expect(
+        transports[0].options.configOverrides!.filter((o) =>
+          o.startsWith('shell_environment_policy')
+        )
+      ).toEqual([])
+    }
+  )
+
   // ADR-0048 CODEX§26
   it("with browser control on, every Playwright MCP entry in the owner's Codex config keeps its own env_vars and gains the tab's relay endpoint, and its tools run without asking unless the owner set the entry's approval mode; other entries, and names Codex's -c cannot spell, are left alone", async () => {
     const endpoint = 'ws://127.0.0.1:4100/cdp/' + 'a'.repeat(32)
@@ -2277,13 +2381,7 @@ describe('CodexSessions', () => {
     mocks.request.mockImplementation(answer)
 
     vi.mocked(deps.browserEndpoint).mockReturnValue('')
-    mocks.request.mockClear()
     await sessions.launch({ kind: 'codex', cwd: repo })
-    expect(mocks.request).not.toHaveBeenCalledWith(
-      'config/read',
-      expect.anything(),
-      expect.anything()
-    )
     const off = mocks.create.mock.calls.at(-1)![0] as CodexTransportOptions
     expect(off.configOverrides!.some((o) => o.startsWith('mcp_servers.'))).toBe(false)
     expect(off.sessionEnv).toEqual({
