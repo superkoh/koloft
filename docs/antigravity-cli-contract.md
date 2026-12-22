@@ -589,7 +589,8 @@ only downloaded the public release.
       the resumed turn went on from `step_index` 12, with a `SYSTEM_MESSAGE` step ("All
       your subagents and background tasks have been stopped due to server restart")
       before its reply.
-    - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`).
+    - 1.5.24's `PLANNER_RESPONSE` lines also carry `model` (`"gemini-3.1-pro-low"`), and
+      so do 1.5.10's (§21, "Where the version is").
     - The TUI writes the same lines (same day and build, the TUI in tmux 160×50 in its
       default mode, a `PreToolUse` and `PostToolUse` hook logging every input; one
       run): a `write_file` the owner allowed with `1` on "Allow creation of this
@@ -2243,6 +2244,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   without `effort`, then `Gemini Neon (Low)` with `effort: "low"` for the same model once
   the account's list was in. So a change counts only between inputs that have `effort`,
   compared by family and effort.
+- **Where the version is when the label has none.** 2026-12-21, agy 1.6.1 (the
+  manifest's Linux arm64 build, sha512 checked) and 1.5.10, Docker `--network none`, the
+  Google route against a stand-in Google server with a made-up token, whose
+  `fetchAvailableModels` gave the id `gemini-4-neon-low` the `displayName` `Gemini Neon
+  (Low)`; one `-p` run and one TUI run with a `/model gemini-3.8-flash-high` between two
+  turns, on each version, all alike. `agy models` printed `gemini-4-neon-low\tGemini Neon
+  (Low)`. The title script's `model` had `Gemini Neon (Low)` as `id` and `display_name`,
+  and nothing in its input named the version. Each `PLANNER_RESPONSE` line of
+  `transcript.jsonl` had the id of the model that call was sent to: `"model":
+  "gemini-4-neon-low"` before the pick, `"gemini-3.8-flash-high"` after it, the earlier
+  line unchanged. In `conversations/<id>.db`, `executor_metadata` had the same ids, and
+  `gen_metadata` `[1, 19]` whatever `modelVersion` the server answered with (measured on
+  1.6.1). On a real Google account the lines carry the versioned id too: 492 of 492 in 83
+  transcripts of throwaway account folders (2026-11-21, 1.5.13) read
+  `gemini-4-neon-medium`. 1.3.6 had no `model` there (§8); 1.4.0 to 1.5.9 were not
+  probed. Not probed: a real account that shows `Gemini Neon` after a turn has run (its
+  id is `gemini-4-neon`, as `--model gemini-4-neon` started it, so the line is expected to
+  say so). Koloft dependent: a tab's cost prices each call by its line's `model`, and only
+  a line without one by the label.
 - **Turn judgement on Neon** (2026-11-19, agy 1.5.13, same bench and route, three runs
   each, four at a time): `gemini-4-argon` `medium` 83 / 82 / 82 right, 3 asks read as
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;

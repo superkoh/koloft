@@ -194,6 +194,15 @@ export const FLASH_HIGH_AS_AGY_REPORTS_IT = {
   effort: 'high'
 }
 
+// AGY§21
+export function namedWithNoVersion(
+  family: string,
+  effort: string
+): { id: string; display_name: string; effort: string } {
+  const label = `Gemini ${family} (${effort[0].toUpperCase()}${effort.slice(1)})`
+  return { id: label, display_name: label, effort }
+}
+
 export async function boundTab(): Promise<string> {
   const { id } = await launch()
   title(id, {

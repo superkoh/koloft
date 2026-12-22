@@ -12,7 +12,12 @@ import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/ag
 import type { Machine } from '../../../../src/main/host/machine'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import { PLACEHOLDER_TITLES } from '../../../../src/shared/types'
-import { appendConversation, ownerTyped, writeSummaries } from '../../helpers/agyStore'
+import {
+  appendConversation,
+  ownerTyped,
+  writeSummaries,
+  type StepFixture
+} from '../../helpers/agyStore'
 
 vi.mock('../../../../src/main/cliRuntime', async () => ({
   resolveCliRuntime: (await import('../../helpers/cliRuntimeStandIn')).mocks.runtime
@@ -78,6 +83,7 @@ import {
   launch,
   boundTab,
   FLASH_HIGH_AS_AGY_REPORTS_IT,
+  namedWithNoVersion,
   MADE_AT_STEP,
   writesBeforeTheResume,
   storedMember,
@@ -507,6 +513,89 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     expect(usage.costUsd).toBeCloseTo((1000 * 0.75 + 200 * 3.75 + 500 * 0.075) / 1e6, 10)
     const costFile = tabEnv(id).KOLOFT_AGY_COST!
     await vi.waitFor(() => expect(fs.readFileSync(costFile, 'utf8')).toBe(String(usage.costUsd)))
+  })
+
+  // AGY§8 AGY§21
+  describe('what a session cost, by the version each model call names', () => {
+    const NEON_LOW = namedWithNoVersion('Neon', 'low')
+    const HYDROGEN_HIGH = namedWithNoVersion('Hydrogen', 'high')
+    const FLASH_LOW = namedWithNoVersion('Flash', 'low')
+    const FLASH_WITH_NO_PRICE = 'gemini-3.7-flash-low'
+    const NEON_CALL_USD = (1000 * 3 + 200 * 15 + 500 * 0.15) / 1e6
+    const HYDROGEN_CALL_USD = (1000 * 1.5 + 200 * 7.5 + 500 * 0.075) / 1e6
+    const FLASH_3_8_CALL_USD = (1000 * 0.75 + 200 * 3.75 + 500 * 0.075) / 1e6
+
+    const callOn = (model?: string): StepFixture => ({
+      type: 'PLANNER_RESPONSE',
+      content: 'Done.',
+      ...(model ? { model } : {}),
+      input_tokens: 1000,
+      output_tokens: 200,
+      cache_read_tokens: 500
+    })
+
+    async function costAfterATurn(
+      id: string,
+      model: typeof NEON_LOW,
+      calls: StepFixture[]
+    ): Promise<number | undefined> {
+      const before = events('usage').length
+      title(id, { conversation_id: A, model })
+      await hooksTaken(id)
+      appendConversation(gemini, A, [
+        { type: 'USER_INPUT', content: ownerTyped('fix the docs') },
+        ...calls
+      ])
+      say(id, state('working') + state('done', `:msg=${b64('Done.')}`))
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(before + 1))
+      const { usage } = events('usage').at(-1) as Extract<SessionEvent, { type: 'usage' }>
+      return usage.costUsd
+    }
+
+    const shownOnTheStatusLine = (id: string): string => {
+      const file = tabEnv(id).KOLOFT_AGY_COST!
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    }
+
+    it('a model agy names with no version costs what the version its calls ran on costs, and once a turn runs on a version with no price the session shows no cost, not the one from before it', async () => {
+      const id = await boundTab()
+      const cost = await costAfterATurn(id, NEON_LOW, [callOn('gemini-4-neon-low')])
+      expect(cost).toBeCloseTo(NEON_CALL_USD, 10)
+      await vi.waitFor(() => expect(shownOnTheStatusLine(id)).toBe(String(cost)))
+
+      expect(await costAfterATurn(id, FLASH_LOW, [callOn(FLASH_WITH_NO_PRICE)])).toBeUndefined()
+      await vi.waitFor(() => expect(shownOnTheStatusLine(id)).toBe(''))
+    })
+
+    it('after a /model pick between two models agy names with no version, each call costs what the version it ran on costs', async () => {
+      const id = await boundTab()
+      await costAfterATurn(id, NEON_LOW, [callOn('gemini-4-neon-low')])
+      expect(
+        await costAfterATurn(id, HYDROGEN_HIGH, [callOn('gemini-4-hydrogen-high')])
+      ).toBeCloseTo(NEON_CALL_USD + HYDROGEN_CALL_USD, 10)
+    })
+
+    it.each([
+      { ran: 'no call says which version ran', calls: [callOn()] },
+      {
+        ran: 'an earlier call does not say which version ran',
+        calls: [callOn(), callOn('gemini-4-neon-low')]
+      }
+    ])('a model agy names with no version shows no cost when $ran', async ({ calls }) => {
+      const id = await boundTab()
+      expect(await costAfterATurn(id, NEON_LOW, calls)).toBeUndefined()
+      expect(shownOnTheStatusLine(id)).toBe('')
+    })
+
+    it('a model agy names with its version prices the whole session even when an earlier call, made before an agy update, does not say which version ran', async () => {
+      const id = await boundTab()
+      expect(
+        await costAfterATurn(id, FLASH_HIGH_AS_AGY_REPORTS_IT, [
+          callOn(),
+          callOn('gemini-3.8-flash-high')
+        ])
+      ).toBeCloseTo(2 * FLASH_3_8_CALL_USD, 10)
+    })
   })
 
   // ADR-0031 AGY§12

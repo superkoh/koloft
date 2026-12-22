@@ -371,6 +371,7 @@ export interface TranscriptStep {
   outputTokens: number
   cacheReadTokens: number
   toolCalls: unknown
+  model: string
 }
 
 export function stepOf(line: string): TranscriptStep | undefined {
@@ -392,7 +393,8 @@ export function stepOf(line: string): TranscriptStep | undefined {
     inputTokens: num(r.input_tokens),
     outputTokens: num(r.output_tokens),
     cacheReadTokens: num(r.cache_read_tokens),
-    toolCalls: r.tool_calls
+    toolCalls: r.tool_calls,
+    model: typeof r.model === 'string' ? r.model : ''
   }
 }
 
@@ -540,6 +542,16 @@ export interface TokenTotals {
 export interface TurnsAndTokens {
   turns: Turn[]
   tokens: TokenTotals
+  tokensByModel: ReadonlyMap<string, TokenTotals>
+}
+
+const noTokens = (): TokenTotals => ({ input: 0, output: 0, cacheRead: 0 })
+
+function addTokens(to: TokenTotals, more: TokenTotals): TokenTotals {
+  to.input += more.input
+  to.output += more.output
+  to.cacheRead += more.cacheRead
+  return to
 }
 
 const ASK_QUESTION = 'ask_question'
@@ -561,7 +573,7 @@ function questionWasSkipped(step: TranscriptStep): boolean {
 export class TranscriptFollower {
   private cursor: AppendCursor = { offset: 0, tail: [] }
   private turns: Turn[] = []
-  private tokens: TokenTotals = { input: 0, output: 0, cacheRead: 0 }
+  private tokensByModel = new Map<string, TokenTotals>()
   private toldReply = new WeakMap<Turn, string>()
   private tails = new ReplyTails()
   private snapshotLastReplies = new WeakMap<Turn, string>()
@@ -601,14 +613,14 @@ export class TranscriptFollower {
   }
 
   private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
-    const unreadable = { turns: [], tokens: { ...this.tokens } }
+    const unreadable = { turns: [], ...this.tokensSoFar() }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
     if (size === undefined || (asHistory && size === 0)) return unreadable
     let endedTurnsAreHistory = this.historyUnread
     if (size < this.cursor.offset) {
       this.cursor = { offset: 0, tail: [] }
       this.turns = []
-      this.tokens = { input: 0, output: 0, cacheRead: 0 }
+      this.tokensByModel.clear()
       this.pendingTools = []
       this.pendingToolIndex = 0
       endedTurnsAreHistory = true
@@ -648,7 +660,14 @@ export class TranscriptFollower {
     })
     return {
       turns: snapshots,
-      tokens: { ...this.tokens }
+      ...this.tokensSoFar()
+    }
+  }
+
+  private tokensSoFar(): Omit<TurnsAndTokens, 'turns'> {
+    return {
+      tokens: [...this.tokensByModel.values()].reduce(addTokens, noTokens()),
+      tokensByModel: structuredClone(this.tokensByModel)
     }
   }
 
@@ -672,8 +691,12 @@ export class TranscriptFollower {
     addToTurns(this.turns, step, this.tails)
     if (this.turns.length > 1) ended.push(...this.turns.splice(0, 1))
     if (step.type !== 'PLANNER_RESPONSE') return
-    this.tokens.input += step.inputTokens
-    this.tokens.output += step.outputTokens
-    this.tokens.cacheRead += step.cacheReadTokens
+    const ofItsModel = this.tokensByModel.get(step.model) ?? noTokens()
+    this.tokensByModel.set(step.model, ofItsModel)
+    addTokens(ofItsModel, {
+      input: step.inputTokens,
+      output: step.outputTokens,
+      cacheRead: step.cacheReadTokens
+    })
   }
 }
