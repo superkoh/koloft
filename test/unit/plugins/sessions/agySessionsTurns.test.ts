@@ -524,6 +524,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     const NEON_CALL_USD = (1000 * 3 + 200 * 15 + 500 * 0.15) / 1e6
     const HYDROGEN_CALL_USD = (1000 * 1.5 + 200 * 7.5 + 500 * 0.075) / 1e6
     const FLASH_3_8_CALL_USD = (1000 * 0.75 + 200 * 3.75 + 500 * 0.075) / 1e6
+    const OPUS_HIGH = {
+      id: 'Claude Opus 5.5 (High)',
+      display_name: 'Claude Opus 5.5 (High)',
+      effort: 'high'
+    }
+    const OPUS_5_5_CALL_USD = (1000 * 4 + 200 * 20 + 500 * 0.2) / 1e6
 
     const callOn = (model?: string): StepFixture => ({
       type: 'PLANNER_RESPONSE',
@@ -587,15 +593,23 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       expect(shownOnTheStatusLine(id)).toBe('')
     })
 
-    it('a model agy names with its version prices the whole session even when an earlier call, made before an agy update, does not say which version ran', async () => {
-      const id = await boundTab()
-      expect(
-        await costAfterATurn(id, FLASH_HIGH_AS_AGY_REPORTS_IT, [
-          callOn(),
-          callOn('gemini-3.8-flash-high')
-        ])
-      ).toBeCloseTo(2 * FLASH_3_8_CALL_USD, 10)
-    })
+    it.each([
+      {
+        named: FLASH_HIGH_AS_AGY_REPORTS_IT,
+        ranOn: 'gemini-3.8-flash-high',
+        callUsd: FLASH_3_8_CALL_USD
+      },
+      { named: OPUS_HIGH, ranOn: 'claude-opus-5-5-high', callUsd: OPUS_5_5_CALL_USD }
+    ])(
+      'a model agy names with its version, $named.id, prices the whole session even when an earlier call, made before an agy update, does not say which version ran',
+      async ({ named, ranOn, callUsd }) => {
+        const id = await boundTab()
+        expect(await costAfterATurn(id, named, [callOn(), callOn(ranOn)])).toBeCloseTo(
+          2 * callUsd,
+          10
+        )
+      }
+    )
 
     it('a session whose first turn fails before the model answers once shows no cost, not $0', async () => {
       const id = await boundTab()

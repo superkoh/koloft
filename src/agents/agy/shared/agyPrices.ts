@@ -1,7 +1,7 @@
 import type { ModelPricing } from '@shared/pricing'
 
 const GEMINI_WINDOW_TOKENS = 1_048_576
-const CLAUDE_WINDOW_TOKENS = 1_000_000
+const OTHER_MAKERS_WINDOW_TOKENS = 1_000_000
 
 function withNoCacheWrites(
   inPerM: number,
@@ -38,8 +38,8 @@ export const GEMINI_PRICING: Record<string, ModelPricing> = {
 // AGY§21
 const AGY_PRICING: Record<string, ModelPricing> = {
   ...GEMINI_PRICING,
-  'claude-opus-5-5': withNoCacheWrites(4, 0.2, 20, CLAUDE_WINDOW_TOKENS),
-  'claude-sonnet-5-5': withNoCacheWrites(2, 0.1, 10, CLAUDE_WINDOW_TOKENS)
+  'claude-opus-5-5': withNoCacheWrites(4, 0.2, 20, OTHER_MAKERS_WINDOW_TOKENS),
+  'claude-sonnet-5-5': withNoCacheWrites(2, 0.1, 10, OTHER_MAKERS_WINDOW_TOKENS)
 }
 
 // AGY§21

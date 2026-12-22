@@ -14,7 +14,7 @@ agy    g-nodb  2026-10-15  (no model)  in=5 out=5 cacheWrite=0 cacheWrite1h=0 ca
 agy  /ws-agy (agy)  g-one  2026-10-15  gemini-3.1-pro  in=100 out=20 cacheWrite=0 cacheWrite1h=0 cacheRead=300  surcharge=0.000000000  cost=0.000500000
 agy  /ws-agy (agy)  g-one  2026-10-15  gemini-3.6-flash-preview  in=40 out=8 cacheWrite=0 cacheWrite1h=0 cacheRead=120  surcharge=0.000000000  cost=0.000069000
 agy  /ws-agy (agy)  g-one  2026-10-16  claude-sonnet-5-5  in=10 out=2 cacheWrite=0 cacheWrite1h=0 cacheRead=0  surcharge=0.000000000  cost=0.000040000
-agy  /ws-agy (agy)  g-one  2026-10-16  claude-opus-5-5-high  in=30 out=3 cacheWrite=0 cacheWrite1h=0 cacheRead=90  surcharge=0.000000000  cost=unpriced
+agy  /ws-agy (agy)  g-one  2026-10-16  claude-opus-5-5-high  in=30 out=3 cacheWrite=0 cacheWrite1h=0 cacheRead=90  surcharge=0.000000000  cost=0.000198000
 codex  workspace of ssh://box/home/me/site  x-remote  2026-10-15  gpt-6.2-sol  in=500 out=40 cacheWrite=0 cacheWrite1h=0 cacheRead=200  surcharge=0.000000000  cost=0.001420000
 agy  ssh://box/home/me/agy (agy on box)  g-remote  2026-10-15  gemini-3.8-flash  in=60 out=6 cacheWrite=0 cacheWrite1h=0 cacheRead=600  surcharge=0.000000000  cost=0.000112500
 
