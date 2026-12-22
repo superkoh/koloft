@@ -1,5 +1,5 @@
 import fs from 'fs'
-import { chromium, type Browser, type Page } from '@playwright/test'
+import { chromium, type Browser, type ElectronApplication, type Page } from '@playwright/test'
 import { test, expect } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
 import {
@@ -29,13 +29,13 @@ import {
   newWebTab,
   openBrowser,
   openTabs,
-  changesButton,
+  pinnedTab,
   tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
-import { showCategory } from './helpers/workbench'
 import { startEchoServer, type FixtureServer } from './helpers/fixtureServer'
 import { CH } from '../../src/shared/ipcChannels'
+import { BROWSER_PARTITION } from '../../src/shared/types'
 
 // CC§12
 const FOCUS_REPORTS_ON = '\x1b[?1004h'
@@ -43,6 +43,9 @@ const REPORT_FOCUS_LOST = '\x1b[O'
 const REPORT_FOCUS_GOT = '\x1b[I'
 const TIME_FOR_A_COMMAND_NOT_HELD_TO_COME_BACK_MS = 3_000
 const TIME_FOR_WHAT_A_PAGE_SENDS_TO_REACH_MAIN_MS = 500
+const A_REQUEST_LEFT_HANGING_IS_GIVEN_UP_AFTER_MS = 10_000
+// PLATFORM§16
+const RESTARTS_THAT_CATCH_A_HANG_THAT_NOW_AND_THEN_DOES_NOT_HAPPEN = 4
 
 test.describe('CDP relay driven by a real Playwright client over the endpoint Koloft injects into the launch env', () => {
   async function drivenSession(page: Page, env: E2EEnv): Promise<string> {
@@ -150,12 +153,8 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
       await expect(globeIcon(page)).not.toHaveClass(/\bon\b/)
 
       await openBrowser(page)
-      await expect(changesButton(page)).toHaveClass(/\bon\b/)
-      await expect(page.locator(`${BROWSER.railWeb} .wb-rb-dot`)).toHaveCount(1, {
-        timeout: 30_000
-      })
-      await showCategory(page, 'web')
       await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
+      await expect(pinnedTab(page)).toHaveClass(/\bon\b/)
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(2, { timeout: 30_000 })
       await expect(page.locator(BROWSER.drivenBadge)).toBeVisible()
 
@@ -398,7 +397,6 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
           })
 
         const modal = page.locator(BROWSER.modal)
-        await showCategory(page, 'web')
         await openTabs(page).filter({ hasText: /Ask/ }).click()
         await expect(modal).toBeVisible({ timeout: 30_000 })
         await expect(modal).toContainText('proceed?')
@@ -431,7 +429,6 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         const asks = await context.newPage()
         await asks.goto(server.page('/asks', '<title>Asks</title><body>asks</body>'))
         await openBrowser(page)
-        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
         await tabByTitle(page, /Asks/).click()
 
@@ -473,7 +470,6 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         await p.goto(first)
 
         await openBrowser(page)
-        await showCategory(page, 'web')
         await tabByTitle(page, 'Watched').click()
         await expect(activeTab(page)).toContainText('Watched', { timeout: 30_000 })
         await expect.poll(() => addressValue(page), { timeout: 30_000 }).toContain('/watched')
@@ -516,6 +512,125 @@ test.describe('CDP relay driven by a real Playwright client over the endpoint Ko
         ).toBe(1)
       } finally {
         await browser.close().catch(() => {})
+      }
+    })
+  })
+
+  // PLATFORM§17
+  async function takeTheTestRunnerOffEveryPageSinceItLetsPausedWorkersGo(
+    app: ElectronApplication
+  ): Promise<void> {
+    interface RunnersOwnApp {
+      context(): {
+        _browser: { _session: { send(method: string, params: object): Promise<unknown> } }
+      }
+    }
+    const { _connection } = app as unknown as {
+      _connection: { toImpl(app: unknown): RunnersOwnApp }
+    }
+    await _connection.toImpl(app).context()._browser._session.send('Target.setAutoAttach', {
+      autoAttach: false,
+      waitForDebuggerOnStart: false,
+      flatten: true
+    })
+    await expect.poll(() => app.windows().length).toBe(0)
+  }
+
+  async function stopServiceWorkers(app: ElectronApplication): Promise<void> {
+    await app.evaluate(async ({ BrowserWindow }, partition) => {
+      const win = new BrowserWindow({ show: false, webPreferences: { partition } })
+      try {
+        await win.loadURL('about:blank')
+        win.webContents.debugger.attach('1.3')
+        await win.webContents.debugger.sendCommand('ServiceWorker.enable')
+        await win.webContents.debugger.sendCommand('ServiceWorker.stopAllWorkers')
+      } finally {
+        win.destroy()
+      }
+    }, BROWSER_PARTITION)
+  }
+
+  async function mailAsked(app: ElectronApplication, tab: string): Promise<string> {
+    return await app.evaluate(
+      async ({ webContents }, { url, limit }) => {
+        const wc = webContents
+          .getAllWebContents()
+          .find((w) => w.getType() === 'webview' && w.getURL() === url)
+        if (!wc) throw new Error(`no web tab on ${url}`)
+        return (await wc.executeJavaScript(
+          `fetch('/mail', { signal: AbortSignal.timeout(${limit}) })` +
+            `.then((r) => r.text(), (e) => 'no answer: ' + e.name)`
+        )) as string
+      },
+      { url: tab, limit: A_REQUEST_LEFT_HANGING_IS_GIVEN_UP_AFTER_MS }
+    )
+  }
+
+  // PLATFORM§16 PLATFORM§17
+  test('a site whose service worker passes its requests on keeps getting its answers, in the page an agent drives and in the user’s own tab of that site: once the worker is installed, each time it starts again after a stop, and after the agent has gone', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    await withServer(async (server) => {
+      server.route('/mail', (_q, res) => void res.end('mail'))
+      server.route('/worker.js', (_q, res) => {
+        res.writeHead(200, { 'content-type': 'text/javascript' })
+        res.end(
+          `addEventListener('install', () => skipWaiting())
+           addEventListener('activate', (e) => e.waitUntil(clients.claim()))
+           const passOn = async (request) =>
+             new Response('through the worker: ' + (await (await fetch(request)).text()))
+           addEventListener('fetch', (e) => e.respondWith(passOn(e.request)))`
+        )
+      })
+      const users = server.page('/users-tab', '<title>Users</title>')
+      const agents = server.page(
+        '/agents-page',
+        `<title>Agents</title><script>navigator.serviceWorker.register('/worker.js')</script>`
+      )
+
+      const url = await drivenSession(page, env)
+      await openBrowser(page)
+      await newWebTab(page)
+      await typeInAddressBar(page, users)
+      await guestByUrl(app, users)
+      const browser = await connect(page, url)
+      try {
+        const driven = await browser.contexts()[0].newPage()
+        await takeTheTestRunnerOffEveryPageSinceItLetsPausedWorkersGo(app)
+
+        await driven.goto(agents)
+        await expect
+          .poll(() => driven.evaluate(() => navigator.serviceWorker.controller?.state), {
+            timeout: 20_000
+          })
+          .toBe('activated')
+
+        for (let i = 0; i < RESTARTS_THAT_CATCH_A_HANG_THAT_NOW_AND_THEN_DOES_NOT_HAPPEN; i++)
+          for (const tab of [agents, users]) {
+            await stopServiceWorkers(app)
+            expect(await mailAsked(app, tab), `restart ${i + 1}, ${tab}`).toBe(
+              'through the worker: mail'
+            )
+          }
+      } finally {
+        await browser.close().catch(() => {})
+      }
+
+      await expect
+        .poll(
+          () =>
+            app.evaluate(({ webContents }) =>
+              webContents.getAllWebContents().some((w) => w.debugger.isAttached())
+            ),
+          { timeout: 20_000 }
+        )
+        .toBe(false)
+      for (const tab of [agents, users]) {
+        await stopServiceWorkers(app)
+        expect(await mailAsked(app, tab), `the agent gone, ${tab}`).toBe('through the worker: mail')
       }
     })
   })

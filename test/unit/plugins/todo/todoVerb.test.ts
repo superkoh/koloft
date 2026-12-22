@@ -112,7 +112,7 @@ function harness(world: World) {
   const deps: TodoVerbDeps = {
     allowed: (tabId) => tabId === BUTLER_TAB,
     sidebar: () => world.sidebar,
-    pinnedWorkspaces: () =>
+    pinnedWorkspaces: async () =>
       world.sidebar
         .filter((w) => !w.workspace.claim)
         .map((w) => ({ path: w.workspace.path, missing: w.workspace.missing })),

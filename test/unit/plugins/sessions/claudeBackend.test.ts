@@ -1,7 +1,9 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -18,7 +20,15 @@ import {
 } from '../../../../src/agents/claude/main/backend'
 import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
 import { GithubRepos } from '../../../../src/main/githubRepos'
-import { gitOnPath, realGit, restorePath, seedRepo } from '../../helpers/gitShim'
+import {
+  gitOnPath,
+  gitWhoseNextWorktreeAddIsStoppedMidCheckout,
+  realGit,
+  restorePath,
+  seedRepo
+} from '../../helpers/gitShim'
+import type { Host } from '../../../../src/main/host/host'
+import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
@@ -31,15 +41,19 @@ import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
+import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
+import { human, said, text } from '../../helpers/sessionTracker'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import {
   claudeBackendIn,
   MACHINE,
+  machineIn,
   makeWorld,
   ON_THE_MACHINE,
   recordingPty,
   recordingSsh,
+  shellOnThisMacAsTheMachine,
   type World
 } from '../../helpers/agentTabs'
 import {
@@ -78,7 +92,7 @@ function backendWithDirs(
   writeShimRegistration(): void
   watch(): void
 } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-dirs-'))
+  const root = tempFolderGoneAfterTheTest('koloft-backend-dirs-')
   const shimRegDir = path.join(root, 'sessions')
   const hookRegDir = path.join(root, 'hook-sessions')
   fs.mkdirSync(shimRegDir)
@@ -145,8 +159,8 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
   attachAnotherTab(tabId: string, tmuxName: string, sid: string): void
   closeTab(tabId: string): void
 } {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-machine-'))
-  const transcripts = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-transcripts-'))
+  const userData = tempFolderGoneAfterTheTest('koloft-backend-machine-')
+  const transcripts = tempFolderGoneAfterTheTest('koloft-backend-transcripts-')
   const tabs = { ...MACHINE_TABS }
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const binds: [string, string][] = []
@@ -182,6 +196,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
+      theTurnOpenAtTheCatchUpGoesOn: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
@@ -850,7 +865,7 @@ function turnsOf(events: unknown[], tab: string): string[] {
 // ADR-0031
 describe('ClaudeBackend: the owner’s words its hooks quote', () => {
   it('quotes them from the hook folder for a tab on this Mac and from the machine’s mirror for a remote one, and still answers, with no words, for a tab that has none or no tab at all, so nobody looks further', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-quotes-'))
+    const root = tempFolderGoneAfterTheTest('koloft-backend-quotes-')
     const regDir = path.join(root, 'hook-sessions')
     fs.mkdirSync(regDir)
     const backend = new ClaudeBackend({
@@ -1172,32 +1187,118 @@ describe('ClaudeBackend: Force Close of a session still running on a machine wit
 })
 
 describe('ClaudeBackend: the resume check before a restart', () => {
-  it('takes a transcript the session list already found without listing every project folder, and asks the tracker once that file is gone', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-backend-listed-'))
-    const listed = path.join(dir, `${sessionId}.jsonl`)
-    fs.writeFileSync(listed, '{}\n')
-    const swept: string[] = []
-    const backend = new ClaudeBackend({
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function writeTranscript(file: string, reply: string, extraBytes = 0): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const lines = [human(`what happened? ${'x'.repeat(extraBytes)}`, 1), said(text(reply), 2)]
+    fs.writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+  }
+
+  function sessionWith(where: {
+    listed?: string
+    tab?: { jsonlPath: string; alive: boolean }
+    workspace?: string
+    userData?: string
+  }): ClaudeBackend {
+    return new ClaudeBackend({
       tracker: {
-        transcriptExists: (key: string) => {
-          swept.push(key)
-          return true
-        }
+        list: () => (where.tab ? [{ tabId: 'pty-tracked', sessionId, ...where.tab }] : []),
+        remoteOf: () => undefined,
+        turnsOf: () => undefined
       },
       store: () => ({
-        transcriptFileOf: (key: string) => (key === sessionId ? listed : undefined)
-      })
+        transcriptFileOf: (key: string) => (key === sessionId ? where.listed : undefined),
+        workspaceOf: (key: string) => (key === sessionId ? where.workspace : undefined)
+      }),
+      userData: () => where.userData
     } as unknown as ClaudeBackendDeps)
+  }
+
+  const lastReply = async (backend: ClaudeBackend): Promise<string[]> =>
+    (await backend.turns(sessionId, 1)).map((t) => t.reply)
+
+  it('reads the transcript the session list found, for the resume check and for the last turns, without listing a single project folder', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-listed-')
+    const listed = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    writeTranscript(listed, 'from the listed copy')
+    const backend = sessionWith({ listed })
     const listedFolders = vi.spyOn(fs, 'readdirSync')
 
     expect(backend.transcriptExists(sessionId)).toBe(true)
-    expect(swept).toEqual([])
+    expect(await lastReply(backend)).toEqual(['from the listed copy'])
     expect(listedFolders).not.toHaveBeenCalled()
+  })
 
-    fs.rmSync(listed)
+  it('a session whose claude still runs in a tab answers from the transcript its hook named, without listing a single project folder', () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-tracked-')
+    const jsonlPath = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    writeTranscript(jsonlPath, 'from the tracked copy')
+    const backend = sessionWith({ tab: { jsonlPath, alive: true } })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
     expect(backend.transcriptExists(sessionId)).toBe(true)
-    expect(swept).toEqual([sessionId])
-    listedFolders.mockRestore()
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('a session whose claude still runs in a tab reads its last turns from the transcript its hook named, not from an older copy the session list still points at, without listing a single project folder', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-tracked-moved-')
+    const listed = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    const jsonlPath = path.join(dir, '-srv-repo--claude-worktrees-w1', `${sessionId}.jsonl`)
+    writeTranscript(listed, 'from the copy left behind')
+    writeTranscript(jsonlPath, 'from the copy the tab wrote')
+    const backend = sessionWith({ listed, tab: { jsonlPath, alive: true } })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(await lastReply(backend)).toEqual(['from the copy the tab wrote'])
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('a tab whose claude has exited does not hold on to its old transcript: the copy the session list found is read, without listing a single project folder', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-exited-')
+    const jsonlPath = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    const listed = path.join(dir, '-srv-repo--claude-worktrees-w1', `${sessionId}.jsonl`)
+    writeTranscript(jsonlPath, 'from the copy the exited tab wrote')
+    writeTranscript(listed, 'from the copy resumed elsewhere')
+    const backend = sessionWith({ listed, tab: { jsonlPath, alive: false } })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(await lastReply(backend)).toEqual(['from the copy resumed elsewhere'])
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('once the listed file is gone, a remote session looks through the project folders of its machine’s mirror once per ask, and reads the newest copy, not the largest', async () => {
+    const userData = tempFolderGoneAfterTheTest('koloft-backend-moved-')
+    const mirror = mirrorProjectsRoot(userData, 'devbox')
+    const listed = path.join(mirror, '-srv-repo-gone', `${sessionId}.jsonl`)
+    const olderAndLarger = path.join(mirror, '-srv-repo', `${sessionId}.jsonl`)
+    const newerAndSmaller = path.join(
+      mirror,
+      '-srv-repo--claude-worktrees-w1',
+      `${sessionId}.jsonl`
+    )
+    writeTranscript(olderAndLarger, 'from the older copy', 20_000)
+    writeTranscript(newerAndSmaller, 'from the newest copy')
+    const nowSec = Date.now() / 1000
+    fs.utimesSync(olderAndLarger, nowSec - 60, nowSec - 60)
+    fs.utimesSync(newerAndSmaller, nowSec - 10, nowSec - 10)
+    expect(fs.statSync(olderAndLarger).size).toBeGreaterThan(fs.statSync(newerAndSmaller).size)
+    const backend = sessionWith({ listed, workspace: 'ssh://devbox/srv/repo', userData })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(listedFolders.mock.calls.map(([folder]) => folder)).toEqual([mirror])
+
+    listedFolders.mockClear()
+    expect(await lastReply(backend)).toEqual(['from the newest copy'])
+    expect(listedFolders.mock.calls.map(([folder]) => folder)).toEqual([mirror])
   })
 })
 
@@ -1230,4 +1331,130 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
     },
     CHECKOUT_OF_A_BIG_REPO_MS * 3
   )
+})
+
+const REMOTE_MACHINE = 'devbox'
+
+describe.each([
+  {
+    where: 'on this Mac',
+    reach: (): { host: Host; machine: SshHost | undefined } => ({
+      host: localHost(new GithubRepos({}), {} as never),
+      machine: undefined
+    })
+  },
+  {
+    where: 'on another machine over ssh',
+    reach: (world: World): { host: Host; machine: SshHost | undefined } => {
+      const firstOnTheMachinesPath = path.join(world.home, '.local', 'bin')
+      if (!fs.existsSync(path.dirname(firstOnTheMachinesPath))) {
+        fs.mkdirSync(path.dirname(firstOnTheMachinesPath))
+        fs.symlinkSync(path.join(world.home, 'bin'), firstOnTheMachinesPath)
+      }
+      const machine = machineIn(world, REMOTE_MACHINE, {
+        run: shellOnThisMacAsTheMachine(
+          () => world.home,
+          () => '/bin/sh'
+        )
+      })
+      return { host: machine, machine }
+    }
+  }
+])('ClaudeBackend: a rebuild of a missing worktree that fails, $where', ({ reach }) => {
+  let world: World
+  let worktreePath: string
+  const rebuild = (): Promise<boolean> => {
+    const { host, machine } = reach(world)
+    return rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, host, machine)
+  }
+
+  beforeEach(() => {
+    world = makeWorld()
+    seedRepo(world.repo)
+    worktreePath = path.join(world.repo, '.claude', 'worktrees', 'wt')
+  })
+
+  afterEach(async () => {
+    restorePath()
+    await world.gone()
+  })
+
+  it.each(['left', 'deleted'] as const)(
+    'leaves no folder behind when git worktree add was stopped before its checkout ended, with the .git file %s, so the next rebuild makes the worktree',
+    async (dotGitFile) => {
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(
+        world.home,
+        worktreePath,
+        dotGitFile
+      )
+
+      expect(await rebuild()).toBe(false)
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(worktreePath)).toBe(false)
+
+      expect(await rebuild()).toBe(true)
+      expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
+      expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
+    }
+  )
+
+  it.each([
+    { gitdir: 'an absolute', relativePaths: 'false', claudeFolder: 'a plain folder' },
+    { gitdir: 'a relative', relativePaths: 'true', claudeFolder: 'a plain folder' },
+    {
+      gitdir: 'a relative',
+      relativePaths: 'true',
+      claudeFolder: 'a link to a folder outside the repo',
+      linkedTo: path.join('elsewhere', 'deeper', 'claude')
+    }
+  ])(
+    'leaves the worktree git worktree add made alone when the add still ended with an error, its .git file holding $gitdir path and .claude being $claudeFolder',
+    async ({ relativePaths, linkedTo }) => {
+      if (linkedTo) {
+        const target = path.join(world.home, linkedTo)
+        fs.mkdirSync(target, { recursive: true })
+        fs.symlinkSync(target, path.join(world.repo, '.claude'))
+      }
+      execFileSync('git', ['-C', world.repo, 'config', 'worktree.useRelativePaths', relativePaths])
+      fs.writeFileSync(
+        path.join(world.repo, '.git', 'hooks', 'post-checkout'),
+        '#!/bin/sh\nexit 1\n',
+        { mode: 0o755 }
+      )
+
+      expect(await rebuild()).toBe(false)
+      expect(
+        execFileSync('git', ['-C', worktreePath, 'branch', '--show-current'], { encoding: 'utf8' })
+      ).toBe('worktree-wt\n')
+      expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
+    }
+  )
+
+  it('leaves a folder git found already at the path, made by someone else and with no .git in it, alone with what is in it', async () => {
+    const theirs = path.join(worktreePath, 'someone-elses.txt')
+    fs.mkdirSync(worktreePath, { recursive: true })
+    fs.writeFileSync(theirs, 'not made by Koloft\n')
+
+    expect(await rebuild()).toBe(false)
+    expect(fs.readFileSync(theirs, 'utf8')).toBe('not made by Koloft\n')
+  })
+
+  it('leaves a folder that has a .git in it, and the files in it, alone', async () => {
+    execFileSync('git', [
+      '-C',
+      world.repo,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'worktree-wt',
+      worktreePath
+    ])
+    const unsaved = path.join(worktreePath, 'unsaved.txt')
+    fs.writeFileSync(unsaved, 'work nobody committed\n')
+
+    expect(await rebuild()).toBe(false)
+    expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
+    expect(fs.readFileSync(unsaved, 'utf8')).toBe('work nobody committed\n')
+  })
 })

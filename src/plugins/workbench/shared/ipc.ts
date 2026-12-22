@@ -6,6 +6,7 @@ export const CHANNELS = {
   saveAvailable: 'workbench:saveAvailable',
   dirtyTabs: 'workbench:dirtyTabs',
   readText: 'preview:readText',
+  previewProblem: 'preview:problem',
   openFileDialog: 'preview:openFileDialog',
   openFile: 'preview:open-file',
   listDir: 'fs:listDir',

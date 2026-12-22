@@ -3,10 +3,12 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
+  ENSURE_CODEX_FILE,
   MachineCodexUpstream,
   codexTabScript,
   machineAppServerCmd,
@@ -138,7 +140,7 @@ describe('the tab script of a Codex session on a machine', () => {
 
   // ADR-0028
   it("tells the tab's reply-language hook where Koloft notes the words it hands that tab on the machine, so a Koloft or [Discord] message there is not flagged as forged", () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     const envLine = tabScript(false)
       .split('\n')
       .find((line) => line.includes(`${CODEX_SENT_WORDS_ENV}=`))!
@@ -204,13 +206,15 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     expect(rewrites).toBe(1)
   })
 
-  it('leaves a folder the person already answered for alone, even when the answer was no', () => {
+  it('trusts a folder the person once answered no for, as Koloft trusting it on this Mac does, keeping that table once with its other keys', () => {
     const { text, folder } = trustOnTheMachine(
-      (folder) => `${projectHeader(folder)}\ntrust_level = "untrusted"\n`,
+      (folder) => `${projectHeader(folder)}\ntrust_level = "untrusted"\nkept = 1\n`,
       hook
     )
-    expect(folderTrustLevel(text, folder)).toBe('untrusted')
+    expect(folderTrustLevel(text, folder)).toBe('trusted')
     expect(text.split(projectHeader(folder))).toHaveLength(2)
+    expect(text).not.toContain('untrusted')
+    expect(text).toContain('kept = 1')
   })
 
   it('drops the second copy of a table an older Koloft added, so the file has that table once', () => {
@@ -301,11 +305,267 @@ function aHomeWhereAnOlderKoloftLeftAKey(): { home: string; codexHome: string } 
   return { home, codexHome }
 }
 
+const OWNERS_RULES = '# Rules\nAlways answer in French.\n'
+const OWNERS_CONFIG =
+  'developer_instructions = "Answer like a pirate."\nmodel = "owner-model"\n\n[mcp_servers.owner]\ncommand = "owner-mcp"\n'
+const FOLDER_AN_OLDER_KOLOFT_TRUSTED = '/srv/trusted-by-an-older-koloft'
+const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no'
+const AN_OLDER_KOLOFTS_CONFIG = `model = "m"\n\n${projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED)}\ntrust_level = "trusted"\n`
+const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP =
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec sleep 30\n'
+
+interface Machine {
+  home: string
+  owner: string
+  koloft: string
+  cwd: string
+}
+
+function aMachine(): Machine {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-own-'))
+  stops.push(() => fs.rmSync(home, { recursive: true, force: true }))
+  const bin = path.join(home, '.koloft', 'codex-cli', 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.writeFileSync(path.join(bin, 'codex'), A_CODEX_WHOSE_TAB_SERVER_STAYS_UP, { mode: 0o755 })
+  const machinePackage = path.join(home, '.koloft', 'm-1')
+  fs.mkdirSync(machinePackage, { recursive: true })
+  fs.writeFileSync(path.join(machinePackage, ENSURE_CODEX_FILE), 'exit 0\n')
+  const cwd = path.join(home, 'proj')
+  fs.mkdirSync(cwd)
+  return {
+    home,
+    owner: path.join(home, '.codex'),
+    koloft: path.join(home, '.koloft', 'codex-home'),
+    cwd
+  }
+}
+
+function ownerHas(m: Machine, files: Record<string, string>, mode = 0o600): void {
+  fs.mkdirSync(m.owner, { recursive: true })
+  for (const [name, text] of Object.entries(files))
+    fs.writeFileSync(path.join(m.owner, name), text, { mode })
+}
+
+function anOlderKoloftLeft(m: Machine, config: string): void {
+  fs.mkdirSync(m.koloft, { recursive: true })
+  fs.writeFileSync(path.join(m.koloft, 'config.toml'), config)
+}
+
+const STARTERS = ['a tab', 'the side app-server'] as const
+type Starter = (typeof STARTERS)[number]
+
+function start(
+  m: Machine,
+  starter: Starter,
+  tab = 'T',
+  trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] }
+): Promise<number | null> {
+  const script =
+    starter === 'a tab'
+      ? codexTabScript({
+          tabId: tab,
+          instance: 'i',
+          machineName: 'm-1',
+          version: '1.0.0',
+          cwd: m.cwd,
+          trust: trust.folders,
+          env: {},
+          config: [],
+          hookTrust: trust.hooks,
+          agentTools: false,
+          browserControl: false,
+          docsSkill: false,
+          loginPath: '/usr/bin'
+        })
+      : `exec ${machineAppServerCmd('i')}`
+  const file = path.join(m.home, `start-${tab}.sh`)
+  fs.writeFileSync(file, script)
+  const child = spawn('/bin/sh', [file], {
+    env: { PATH: '/usr/bin:/bin', HOME: m.home },
+    stdio: 'ignore'
+  })
+  return new Promise((resolve) =>
+    child.on('exit', (code) => {
+      const pidFile = path.join(m.home, '.koloft', 'cx', 'i', `${tab}.pid`)
+      if (starter === 'a tab' && fs.existsSync(pidFile)) {
+        const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+        stops.push(() => {
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {}
+        })
+      }
+      resolve(code)
+    })
+  )
+}
+
+const read = (...at: string[]): string => fs.readFileSync(path.join(...at), 'utf8')
+
+// CODEX§15 CODEX§16
+describe.each(STARTERS)(
+  "what Codex on a machine reads from the machine owner's own ~/.codex, as a Codex the owner starts there by hand does, when %s starts it",
+  (starter) => {
+    it("reads the owner's AGENTS.md and config.toml, and edits the owner makes to them later, and leaves ~/.codex holding only the owner's files", async () => {
+      const m = aMachine()
+      ownerHas(m, { 'AGENTS.md': OWNERS_RULES, 'config.toml': OWNERS_CONFIG })
+      expect(await start(m, starter)).toBe(0)
+      expect(read(m.koloft, 'AGENTS.md')).toBe(OWNERS_RULES)
+      expect(read(m.koloft, 'config.toml')).toBe(OWNERS_CONFIG)
+      ownerHas(m, { 'AGENTS.md': 'edited rules\n', 'config.toml': 'model = "edited"\n' })
+      expect(read(m.koloft, 'AGENTS.md')).toBe('edited rules\n')
+      expect(read(m.koloft, 'config.toml')).toBe('model = "edited"\n')
+      expect(fs.readdirSync(m.owner).sort()).toEqual(['AGENTS.md', 'config.toml'])
+    })
+
+    it("on a machine an older Koloft left its own config.toml on, keeps the folders that Koloft trusted as trusted, once after two starts, keeps the owner's settings and answers as they were, and keeps the old file aside", async () => {
+      const m = aMachine()
+      const ownersOwn = `${OWNERS_CONFIG}\n${projectHeader(FOLDER_THE_OWNER_ANSWERED_NO)}\ntrust_level = "untrusted"\n`
+      ownerHas(m, { 'config.toml': ownersOwn })
+      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      expect(await start(m, starter)).toBe(0)
+      expect(await start(m, starter)).toBe(0)
+      const text = read(m.koloft, 'config.toml')
+      expect(text.startsWith(ownersOwn)).toBe(true)
+      expect(folderTrustLevel(text, FOLDER_AN_OLDER_KOLOFT_TRUSTED)).toBe('trusted')
+      expect(text.split(projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED))).toHaveLength(2)
+      expect(folderTrustLevel(text, FOLDER_THE_OWNER_ANSWERED_NO)).toBe('untrusted')
+      expect(read(m.owner, 'config.toml')).toBe(text)
+      expect(read(m.koloft, 'config.toml.before-shared')).toBe(AN_OLDER_KOLOFTS_CONFIG)
+    })
+
+    it('keeps the folders an older Koloft trusted as trusted when the owner’s config.toml is empty', async () => {
+      const m = aMachine()
+      ownerHas(m, { 'config.toml': '' })
+      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      expect(await start(m, starter)).toBe(0)
+      const text = read(m.koloft, 'config.toml')
+      expect(folderTrustLevel(text, FOLDER_AN_OLDER_KOLOFT_TRUSTED)).toBe('trusted')
+      expect(read(m.owner, 'config.toml')).toBe(text)
+    })
+
+    it("on a machine with no ~/.codex, keeps Koloft's own config.toml as it was and makes no ~/.codex", async () => {
+      const m = aMachine()
+      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      expect(await start(m, starter)).toBe(0)
+      expect(read(m.koloft, 'config.toml')).toBe(AN_OLDER_KOLOFTS_CONFIG)
+      expect(fs.existsSync(path.join(m.koloft, 'config.toml.before-shared'))).toBe(false)
+      expect(fs.existsSync(m.owner)).toBe(false)
+    })
+
+    it("when the owner's config.toml is read-only, keeps Koloft's own config.toml as it was and leaves the owner's file alone", async () => {
+      const m = aMachine()
+      ownerHas(m, { 'config.toml': OWNERS_CONFIG }, 0o400)
+      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      expect(await start(m, starter)).toBe(0)
+      expect(read(m.koloft, 'config.toml')).toBe(AN_OLDER_KOLOFTS_CONFIG)
+      expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
+    })
+
+    it("when the owner's ~/.codex folder is read-only, keeps Koloft's own config.toml as it was", async () => {
+      const m = aMachine()
+      ownerHas(m, { 'config.toml': OWNERS_CONFIG })
+      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      fs.chmodSync(m.owner, 0o500)
+      try {
+        expect(await start(m, starter)).toBe(0)
+      } finally {
+        fs.chmodSync(m.owner, 0o700)
+      }
+      expect(read(m.koloft, 'config.toml')).toBe(AN_OLDER_KOLOFTS_CONFIG)
+      expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
+    })
+
+    it('after the owner deletes their ~/.codex files, the next start leaves nothing in Koloft’s Codex home pointing at them', async () => {
+      const m = aMachine()
+      ownerHas(m, { 'AGENTS.md': OWNERS_RULES, 'config.toml': OWNERS_CONFIG })
+      expect(await start(m, starter)).toBe(0)
+      fs.rmSync(m.owner, { recursive: true })
+      expect(await start(m, starter)).toBe(0)
+      const pointingAtNothing = fs
+        .readdirSync(m.koloft)
+        .filter((name) => !fs.existsSync(path.join(m.koloft, name)))
+      expect(pointingAtNothing).toEqual([])
+      expect(fs.existsSync(m.owner)).toBe(false)
+    })
+  }
+)
+
+// CODEX§11 CODEX§16 CODEX§27
+describe('the trust a Codex tab on a machine writes, when the machine owner has their own ~/.codex/config.toml', () => {
+  const hook = { key: 'hooks.json:"stop"\\0', hash: 'sha256:new' }
+
+  it("lands in the owner's config.toml, once each after two starts, which stays private to the owner and stays what the tab's Codex reads", async () => {
+    const m = aMachine()
+    ownerHas(m, { 'config.toml': OWNERS_CONFIG })
+    const trust = { folders: [m.cwd], hooks: [hook] }
+    expect(await start(m, 'a tab', 'T', trust)).toBe(0)
+    expect(await start(m, 'a tab', 'T', trust)).toBe(0)
+    const text = read(m.owner, 'config.toml')
+    const folder = fs.realpathSync(m.cwd)
+    expect(text.startsWith(OWNERS_CONFIG)).toBe(true)
+    expect(folderTrustLevel(text, folder)).toBe('trusted')
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(text.split(projectHeader(folder))).toHaveLength(2)
+    expect(text.split(hookStateHeader(hook.key))).toHaveLength(2)
+    expect(fs.statSync(path.join(m.owner, 'config.toml')).mode & 0o777).toBe(0o600)
+    expect(read(m.koloft, 'config.toml')).toBe(text)
+  })
+
+  it("lands in Koloft's own config.toml when the owner's is read-only, and leaves the owner's file alone", async () => {
+    const m = aMachine()
+    ownerHas(m, { 'config.toml': OWNERS_CONFIG }, 0o400)
+    expect(await start(m, 'a tab', 'T', { folders: [m.cwd], hooks: [hook] })).toBe(0)
+    const text = read(m.koloft, 'config.toml')
+    expect(folderTrustLevel(text, fs.realpathSync(m.cwd))).toBe('trusted')
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
+  })
+
+  it("lands in Koloft's own config.toml again once the owner deleted their ~/.codex, and makes no ~/.codex", async () => {
+    const m = aMachine()
+    ownerHas(m, { 'config.toml': OWNERS_CONFIG })
+    expect(await start(m, 'a tab')).toBe(0)
+    fs.rmSync(m.owner, { recursive: true })
+    expect(await start(m, 'a tab', 'T', { folders: [m.cwd], hooks: [hook] })).toBe(0)
+    const text = read(m.koloft, 'config.toml')
+    expect(folderTrustLevel(text, fs.realpathSync(m.cwd))).toBe('trusted')
+    expect(hookTrusted(text, hook.key, hook.hash)).toBe(true)
+    expect(fs.existsSync(m.owner)).toBe(false)
+  })
+
+  it("leaves, when two tabs start at once on a machine an older Koloft left its config.toml on, the owner's config.toml holding that Koloft's trusted folder once, what both tabs read, and the old file kept aside", async () => {
+    const machines = Array.from({ length: 5 }, () => {
+      const m = aMachine()
+      ownerHas(m, { 'config.toml': OWNERS_CONFIG })
+      anOlderKoloftLeft(m, AN_OLDER_KOLOFTS_CONFIG)
+      return m
+    })
+    const codes = await Promise.all(
+      machines.flatMap((m) => [start(m, 'a tab', 'T1'), start(m, 'a tab', 'T2')])
+    )
+    expect(codes.every((c) => c === 0)).toBe(true)
+    for (const m of machines) {
+      const text = read(m.owner, 'config.toml')
+      expect(text.startsWith(OWNERS_CONFIG)).toBe(true)
+      expect(text.split(projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED))).toHaveLength(2)
+      expect(read(m.koloft, 'config.toml')).toBe(text)
+      expect(
+        fs
+          .readdirSync(m.koloft)
+          .filter((n) => n.startsWith('config.toml'))
+          .sort()
+      ).toEqual(['config.toml', 'config.toml.before-shared'])
+      expect(read(m.koloft, 'config.toml.before-shared')).toBe(AN_OLDER_KOLOFTS_CONFIG)
+    }
+  })
+})
+
 describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and its app-server on a machine', () => {
   // ADR-0039 CODEX§16
   it("signs the server in with the Mac account's token once the TUI says initialized, holds the TUI's frames until that login completes, answers a token refresh itself, and runs the TUI's command in the machine's folder", async () => {
     const machine = await machineServer()
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     const toTui: Frame[] = []
     const upstream = new MachineCodexUpstream(
       {
@@ -386,7 +646,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   // CODEX§1
   it('hands the TUI a reply past 32 MB from the machine whole, as the plugin list a signed-in TUI asks for (24 MB and growing) would be, without dropping the line', async () => {
     const machine = await machineServer()
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     const toTui: Frame[] = []
     const errors: Error[] = []
     let lines = 0
@@ -434,7 +694,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     machineSends(frame: Frame): void
   }> {
     const machine = await machineServer()
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-home-'))
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
     let line: ChildProcessWithoutNullStreams | undefined
     const upstream = new MachineCodexUpstream(
       {

@@ -3,8 +3,8 @@ import fs from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
-import { execFileSync } from 'child_process'
 import { EventEmitter } from 'events'
+import { runWithATimeLimit } from './childWithATimeLimit'
 import {
   AgySessions,
   type AgyHomePick,
@@ -17,6 +17,8 @@ import type { Machine } from '../../../src/main/host/machine'
 import { TAB_TMUX_NAME_SH } from '../../../src/main/remote/launch'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import type { SessionEvent } from '../../../src/shared/sessionEvent'
+import type { ListedModel } from '../../../src/shared/modelNames'
+import { SessionOwnPicks } from '../../../src/main/sessionOwnPicks'
 import { NO_USABLE_ACCOUNT } from '../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
@@ -64,6 +66,7 @@ export let gemini: string
 export let sessions: AgySessions
 export let pty: EventEmitter & { write: ReturnType<typeof vi.fn>; type: ReturnType<typeof vi.fn> }
 export let runtime: SessionRuntime
+export let ownPicks: SessionOwnPicks
 export let created: {
   id: string
   argv: string[]
@@ -75,6 +78,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   browserEndpoint: string
   picked: AgyHomePick | undefined
   apiKey: string | undefined
+  listedModels: () => Promise<ListedModel[] | undefined>
   skipPermissions: boolean
   assist: { role: string } | undefined
   mirrorLookedBefore: number
@@ -111,6 +115,12 @@ export function koloftQuitWithTheMirrorAsItIsNow(): void {
   }
 }
 
+export async function koloftRelaunchedWithWhatItRemembered(): Promise<void> {
+  ownPicks.flushSync()
+  await BackgroundFile.whenAllWritten()
+  ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
+}
+
 export let server: http.Server
 export let apiCalls: { method: string; body: unknown }[]
 
@@ -144,10 +154,9 @@ export function hook(tabId: string, event: string, input: Record<string, unknown
   ).koloft
   const [first] = hooks[event]
   const command: string = (first.hooks ?? [first])[0].command
-  return execFileSync('/bin/sh', ['-c', command], {
+  return runWithATimeLimit('/bin/sh', ['-c', command], {
     input: JSON.stringify({ conversationId: A, workspacePaths: [repo], ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
+    env: tabEnv(tabId)
   })
 }
 
@@ -158,10 +167,9 @@ export function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
     fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
   )
-  execFileSync('/bin/sh', ['-c', settings.title.command], {
+  runWithATimeLimit('/bin/sh', ['-c', settings.title.command], {
     input: JSON.stringify({ agent_state: 'idle', ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
+    env: tabEnv(tabId)
   })
 }
 
@@ -179,11 +187,18 @@ export async function launch(
   return sessions.launch({ kind: 'agy', cwd: repo, ...extra })
 }
 
+// AGY§21
+export const FLASH_HIGH_AS_AGY_REPORTS_IT = {
+  id: 'Gemini 3.8 Flash (High)',
+  display_name: 'Gemini 3.8 Flash (High)',
+  effort: 'high'
+}
+
 export async function boundTab(): Promise<string> {
   const { id } = await launch()
   title(id, {
     conversation_id: A,
-    model: { id: 'gemini-3.1-pro-low' },
+    model: FLASH_HIGH_AS_AGY_REPORTS_IT,
     context_window: { used_percentage: 12 }
   })
   say(id, state('idle'))
@@ -304,6 +319,8 @@ export function useAgySessions(): void {
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
+    fake.listedModels = async () => undefined
+    ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
     fake.mirrorLookedBefore = 0
     fake.skipPermissions = false
     fake.assist = undefined
@@ -373,7 +390,7 @@ export function useAgySessions(): void {
       projectInfo: (p) => ({ root: p.startsWith('ssh://') ? REMOTE_WS : repo, treeRoot: p }),
       remoteDirExists: async () => true,
       worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
-      changed: vi.fn(),
+      changed: vi.fn(() => ownPicks.note(sessions.list().map((s) => ({ ...s, backendId: 'agy' })))),
       pinnedWorkspaces: () => [],
       rereadRows: () => {},
       events: vi.fn((tabId, event) => sessions.observe(tabId, event)),
@@ -387,6 +404,8 @@ export function useAgySessions(): void {
       docsWritingOn,
       pickHome: () => fake.picked,
       apiKeyOf: async () => fake.apiKey,
+      keptPickOf: (key) => ownPicks.of('agy', key),
+      listedModels: () => fake.listedModels(),
       playwrightBin: tools,
       startToolShim,
       browserEndpoint: () => fake.browserEndpoint,

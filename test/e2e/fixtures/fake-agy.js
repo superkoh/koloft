@@ -862,7 +862,8 @@ function statusInput() {
     conversation_title: c?.conversationTitle ?? null,
     cwd: process.cwd(),
     exceeds_200k_tokens: false,
-    model: term.agentState === 'authenticating' ? null : { ...model },
+    // AGY§21
+    model: term.agentState === 'authenticating' ? null : { ...model, id: model.display_name },
     product: 'antigravity',
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',
@@ -2066,6 +2067,15 @@ function slashCommand(command, argument) {
   if (command === '/usage' || command === '/quota') {
     const rows = apiKeyRoute() ? ['Loading quota summary...'] : usageRows(usageData())
     return openPanel('usage', ['Models & Quota', ...rows].join('\n'))
+  }
+  // AGY§21
+  if (command === '/model' && argument) {
+    const picked = resolveModel(argument)
+    if (picked.error) return say(picked.error)
+    model = picked
+    say(`Model: ${model.display_name}`)
+    runScripts()
+    return
   }
   if (command === '/model')
     return openPanel(

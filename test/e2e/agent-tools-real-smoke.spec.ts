@@ -1,11 +1,12 @@
 import fs from 'fs'
 import path from 'path'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
+  addCodexAccount,
   addCopyOfCodexLoginThatCannotRefresh,
   installRealGhThatOnlyReads,
   seedGitAccount,
@@ -29,7 +30,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
-import { startEchoServer } from './helpers/fixtureServer'
+import { portFreeOnTheMac, startEchoServer } from './helpers/fixtureServer'
 import { startFakeGithub } from './helpers/fakeGithub'
 import { portOffset } from '../../src/shared/worktreeName'
 import { codexRolloutText, lastCodexTurnPermissions } from './helpers/codexRollout'
@@ -40,7 +41,6 @@ import {
   PR_3_NPM_ERROR,
   PR_3_OF_KOLOFT,
   WORKBENCH,
-  filesHalf,
   claudePromptsIn,
   claudeRepliesIn,
   claudeLastRepliesOfEndedTurnsIn,
@@ -455,7 +455,10 @@ function aHunkCommentWaitsForEnterThenGoesAsOneMessage(
     const sessionId = (await boundSessionId(page, tabId)) ?? ''
     expect(sessionId).not.toBe('')
     await showBrowse(page)
-    await filesHalf(page, 'Changes').click()
+    await page
+      .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+      .filter({ hasText: 'Changes' })
+      .click()
     const promptsBefore = transcript.prompts(env, sessionId).length
     const repliesBefore = transcript.finalReplies(env, sessionId).length
 
@@ -1376,6 +1379,129 @@ test.describe("a REAL Codex drives its own tab's Workbench through the owner's P
     } finally {
       await quitAndClose(app)
       await server.close()
+    }
+  })
+})
+
+const KEEP_THE_MODEL_CHOICE = '2. Use existing model'
+const CODEX_SAYS_IT_IS_SIGNED_IN_ONLY_FOR_A_PROVIDER_THAT_ASKS_FOR_IT =
+  'requires_openai_auth = true'
+const FOR_NO_COMMAND = 'owner-private-not-for-commands'
+
+// CODEX§15 CODEX§38
+function useRealCodexWithAStandInModel(env: E2EEnv, port: number, limits: string): void {
+  const spot = path.join(env.fakeBin, 'codex')
+  fs.symlinkSync(REAL_CODEX, spot)
+  const home = path.join(env.home, '.codex')
+  fs.mkdirSync(home, { recursive: true })
+  addCodexAccount(env, JSON.stringify({ OPENAI_API_KEY: 'sk-not-a-real-key' }))
+  fs.writeFileSync(
+    path.join(home, 'config.toml'),
+    [
+      'model = "gpt-5.5"',
+      'model_provider = "stand-in"',
+      'sandbox_mode = "danger-full-access"',
+      'approval_policy = "never"',
+      '[model_providers.stand-in]',
+      'name = "stand-in"',
+      `base_url = "http://127.0.0.1:${port}/v1"`,
+      'wire_api = "responses"',
+      CODEX_SAYS_IT_IS_SIGNED_IN_ONLY_FOR_A_PROVIDER_THAT_ASKS_FOR_IT,
+      `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]`,
+      'trust_level = "trusted"',
+      '[shell_environment_policy]',
+      limits,
+      ''
+    ].join('\n')
+  )
+  env.launchEnv.KOLOFT_CODEX_CMD = spot
+  env.launchEnv.CODEX_HOME = home
+  env.launchEnv.OWNER_PRIVATE = FOR_NO_COMMAND
+}
+
+// ADR-0052 CODEX§38
+test.describe("a REAL Codex whose owner's config.toml limits the variables its commands get: an opt-in case; a stand-in model answers it, so it spends nothing", () => {
+  test("with inherit = \"core\", the model's own commands start a child session with koloft session new and read a page's title from the tab's Workbench with playwright-cli, while the owner's private variable stays out of them and the one their config sets reaches them", async ({
+    env
+  }) => {
+    test.skip(
+      !fs.existsSync(REAL_CODEX),
+      'set KOLOFT_SMOKE_CODEX (absolute path of a real codex binary); it needs no account'
+    )
+    test.setTimeout(300_000)
+    const port = await portFreeOnTheMac()
+    useRealCodexWithAStandInModel(
+      env,
+      port,
+      'inherit = "core"\nset = { OWNER_SET = "for-every-command" }'
+    )
+    seedSettings(env, { hintsOff: true })
+    const server = await startEchoServer()
+    const title = `koloft-limits-${Date.now().toString(36)}`
+    const url = server.page('/limits', `<title>${title}</title><body>limits check</body>`)
+    const commands = [
+      'env',
+      'koloft session new --backend claude --name kid -- hello',
+      `playwright-cli open ${url}`,
+      'playwright-cli eval document.title'
+    ]
+    const turns = path.join(env.home, 'stand-in-model.jsonl')
+    const [first, ...then] = commands
+    const model = spawn(
+      process.execPath,
+      [path.join(__dirname, 'fixtures', 'fake-responses.js'), String(port), first, turns, ...then],
+      { stdio: 'ignore' }
+    )
+    const whatTheCommandsSaid = (): string[] =>
+      (fs.existsSync(turns) ? fs.readFileSync(turns, 'utf8') : '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { outputs: unknown[] }).outputs)
+        .find((outputs) => outputs.length === commands.length)
+        ?.map((o) => JSON.stringify(o)) ?? []
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await newSessionInWith(page, 'ws-a', 'Codex')
+      const rows = wsRows(page, 'ws-a')
+      await expect(rows).toHaveCount(1, { timeout: 60_000 })
+      const tabId = (await rows.getAttribute('data-tab-id'))!
+      await expect
+        .poll(
+          async () => {
+            if ((await terminalText(page, tabId)).includes(KEEP_THE_MODEL_CHOICE))
+              await page.evaluate((id) => window.api.terminal.write(id, '2\r'), tabId)
+            return boundSessionId(page, tabId)
+          },
+          { intervals: [1_000], timeout: 90_000 }
+        )
+        .toBeTruthy()
+
+      await sendToCodexTab(page, tabId, 'run them')
+      await expect.poll(() => whatTheCommandsSaid().length, { timeout: 120_000 }).toBeGreaterThan(0)
+      const [variables, started, opened, evaluated] = whatTheCommandsSaid()
+      await test
+        .info()
+        .attach('what-the-commands-said', { body: [started, opened, evaluated].join('\n') })
+
+      expect(variables).toContain('OWNER_SET=for-every-command')
+      expect(variables).not.toContain(FOR_NO_COMMAND)
+      expect(started).not.toContain('KOLOFT_TAB_PASS')
+      await expect(rows).toHaveCount(2, { timeout: 60_000 })
+      await expect(rows.filter({ hasText: 'kid' })).toHaveClass(/\bst-waiting\b/, {
+        timeout: 60_000
+      })
+      expect(opened).not.toContain('not the Workbench browser')
+      expect(evaluated).toContain(title)
+      expect(server.requestsFor('/limits')[0].userAgent).not.toMatch(/HeadlessChrome/)
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+      await server.close()
+      model.kill()
     }
   })
 })

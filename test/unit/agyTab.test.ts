@@ -186,7 +186,7 @@ interface MachineWithAgy {
 }
 
 async function machineWithAgy(
-  answer: (method: string, body: unknown) => { status: number; body: unknown },
+  answer: (method: string, body: unknown) => { status: number; body: unknown } | 'no answer',
   agyInTheTab = true
 ): Promise<MachineWithAgy> {
   const pane = '4194301'
@@ -198,6 +198,7 @@ async function machineWithAgy(
       if (req.headers['x-codeium-csrf-token'] !== AGY_TOKEN) return void res.writeHead(401).end()
       const method = req.url!.slice(req.url!.lastIndexOf('/') + 1)
       const r = answer(method, JSON.parse(body))
+      if (r === 'no answer') return
       res
         .writeHead(r.status, { 'content-type': 'application/json' })
         .end(typeof r.body === 'string' ? r.body : JSON.stringify(r.body))
@@ -243,7 +244,10 @@ esac`
       const code = await new Promise<number | null>((r) => child.on('close', r))
       return { code, stderr }
     },
-    close: () => server.close()
+    close: () => {
+      server.closeAllConnections()
+      server.close()
+    }
   }
 }
 
@@ -307,6 +311,31 @@ describe('the script that hands a message to agy on a remote machine says on std
       machine.close()
     }
   })
+})
+
+it('the script that hands a message to agy on a remote machine counts a message agy took but did not answer in time as sent: it posts it once and exits 0, so Koloft does not type it too (AGY§16)', async () => {
+  const SETTINGS = { plannerConfig: { planModel: 'M36' } }
+  const posted: unknown[] = []
+  const machine = await machineWithAgy((method, body) => {
+    if (method !== 'SendUserCascadeMessage')
+      return {
+        status: 200,
+        body:
+          method === 'GetCascadeTrajectory'
+            ? { trajectory: { steps: [{ userInput: { userConfig: SETTINGS } }] } }
+            : {}
+      }
+    posted.push(body)
+    return 'no answer'
+  })
+  try {
+    expect((await machine.run('send', 'the words')).code).toBe(0)
+    expect(posted).toEqual([
+      { cascadeId: 'c1', items: [{ text: 'the words' }], cascadeConfig: SETTINGS }
+    ])
+  } finally {
+    machine.close()
+  }
 })
 
 it("a message the machine's agy API script does not take fails naming the machine and ssh's last words, never the message, and leaves the one line in Koloft's log to the tab that sent it (AGY§16)", async () => {

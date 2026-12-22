@@ -21,9 +21,9 @@ import {
   openBrowser,
   openTabs,
   openViaAgent,
-  tabTitles
+  tabTitles,
+  windowStates
 } from './helpers/browser'
-import { railButton, showCategory } from './helpers/workbench'
 import { openPluginPage } from './helpers/extensions'
 import { startEchoServer } from './helpers/fixtureServer'
 
@@ -109,7 +109,6 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
         expect(await driven.title()).toBe('Driven')
 
         await openBrowser(page)
-        await showCategory(page, 'web')
         await openTabs(page).first().click()
         await expect(page.locator(BROWSER.tabActive)).toHaveCount(1, { timeout: 30_000 })
         await clickAppMenuItem(app, page, BROWSER_MENU_IDS.devtools)
@@ -188,7 +187,8 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
     })
   })
 
-  test('a page that a session’s agent opens from a link or window.open lands in that session’s Workbench, not in the session on screen', async ({
+  test('a page that a session’s agent opens from a link or window.open, also one opened empty and given its address after, lands in that session’s Workbench as one tab the agent can use, not in the session on screen and not in a window', async ({
+    app,
     page,
     env
   }) => {
@@ -202,30 +202,54 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           const opener = await ctx.newPage()
           const blank = server.page('/pop-blank', '<title>PopBlank</title>b')
           const win = server.page('/pop-win', '<title>PopWin</title>w')
-          await opener.goto(
-            server.page(
-              '/opener',
-              `<title>Opener</title><a id="blank" target="_blank" href="${blank}">blank</a>` +
-                `<button id="win" onclick="window.open('${win}')">win</button>`
-            )
+          const later = server.page(
+            '/pop-later',
+            `<title>PopLater</title><button onclick="this.textContent = 'pressed'">press</button>`
           )
-          await opener.click('#blank')
-          await opener.click('#win')
+          const sized = server.page('/pop-sized', '<title>PopSized</title>s')
+          const openerUrl = server.page(
+            '/opener',
+            `<title>Opener</title><a id="blank" target="_blank" href="${blank}">blank</a>` +
+              `<button id="win" onclick="window.open('${win}')">win</button>` +
+              '<button id="later">later</button><button id="sized">sized</button><script>' +
+              `document.getElementById("later").onclick = () => { const w = window.open(""); w.location = "${later}" };` +
+              'document.getElementById("sized").onclick = () => {' +
+              'const w = window.open("", "_blank", "width=400,height=300"); w.document.write("Loading");' +
+              `w.location.href = "${sized}" }</script>`
+          )
+          await opener.goto(openerUrl)
+          const windowsBefore = (await windowStates(app)).length
+          for (const id of ['blank', 'win', 'later', 'sized']) await opener.click(`#${id}`)
 
           await expect
-            .poll(() => ctx.pages().map((p) => p.url()), { timeout: 30_000 })
-            .toEqual(expect.arrayContaining([blank, win]))
+            .poll(
+              () =>
+                ctx
+                  .pages()
+                  .map((p) => p.url())
+                  .sort(),
+              { timeout: 30_000 }
+            )
+            .toEqual([openerUrl, blank, win, later, sized].sort())
+          const operated = ctx
+            .pages()
+            .find((p) => p.url() === later)!
+            .locator('button')
+          await operated.click()
+          await expect(operated).toHaveText('pressed')
+          for (const opened of ['/pop-later', '/pop-sized']) expect(server.count(opened)).toBe(1)
+          expect((await windowStates(app)).length).toBe(windowsBefore)
           await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
           await openBrowser(page)
-          await showCategory(page, 'web')
-          await expect(openTabs(page)).toHaveCount(1)
+          await expect(openTabs(page)).toHaveCount(0)
 
           await wsRows(page, 'ws-a').first().click()
-          await expect(railButton(page, 'changes')).toHaveClass(/\bon\b/, { timeout: 30_000 })
-          await showCategory(page, 'web')
           await expect
             .poll(() => tabTitles(page), { timeout: 30_000 })
-            .toEqual(expect.arrayContaining(['Opener', 'PopBlank', 'PopWin']))
+            .toEqual(
+              expect.arrayContaining(['Opener', 'PopBlank', 'PopWin', 'PopLater', 'PopSized'])
+            )
+          await expect(openTabs(page)).toHaveCount(5)
         } finally {
           await clientA.close()
         }
@@ -249,18 +273,12 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
         const p = await browser.contexts()[0].newPage()
         await p.goto(server.url('/a'))
         await openBrowser(page)
-        await showCategory(page, 'web')
         await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
 
         const gone = new Promise<void>((r) => p.on('close', () => r()))
         await page.locator(BROWSER.tabClose).first().click()
 
         await gone
-        await expect(page.locator(BROWSER.surface).first()).not.toHaveAttribute(
-          'data-category',
-          'web',
-          { timeout: 30_000 }
-        )
         await expect(openTabs(page)).toHaveCount(0, { timeout: 30_000 })
         expect(browser.isConnected()).toBe(true)
         await expect(p.title()).rejects.toThrow()

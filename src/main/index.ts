@@ -38,6 +38,7 @@ import {
   type OpenTabs
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
+import { SessionOwnPicks } from './sessionOwnPicks'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -200,6 +201,7 @@ import {
 import {
   dirExistsSync,
   gitProbes,
+  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -214,7 +216,7 @@ import { giveWay, readTaggedTable } from './machineTrees'
 import { isRunFolderOf, worktreeHomeOf } from '@shared/cronNames'
 import { GitFreshnessEngine } from './gitFreshness'
 import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
-import { GithubRepos, parseGithubFixture, type GithubReposOptions } from './githubRepos'
+import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
 import { removeStaleLoginDirs } from './githubLogin'
@@ -229,7 +231,7 @@ import { signInThroughATabThatCanAskFirst, SshHost } from './host/sshHost'
 import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
-import { basename, extOf } from '@shared/preview'
+import { basename, extOf, previewProblemOf, type PreviewProblem } from '@shared/preview'
 import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
@@ -335,7 +337,7 @@ import {
   helperRoleOf,
   pluginsChangedNews
 } from '@plugins/butler/api'
-import { pluginStateOf, switchesThatAct } from '@core/switches'
+import { pluginStateOf, switchesThatAct, whereItWasSwitched } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
 import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
@@ -512,6 +514,7 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
 }
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
+    const owedAsItsTextCame = attention.owesItsReply(tabId)
     if (turn.cutShort === 'failed' && !endedAfterTheNextBegan && runtime.turnOver(tabId)) {
       const error = turn.error ?? ''
       runtime.markFailedIfEnded(tabId, error)
@@ -527,6 +530,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
       ...res,
       ...(endedAfterTheNextBegan && { endedAfterTheNextBegan })
     })
+    if (!endedAfterTheNextBegan) attention.turnTextArrived(tabId, owedAsItsTextCame)
     nudge.settleOwed(tabId)
   },
   prompted: (tabId) => {
@@ -537,7 +541,10 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver) => {
     const session = sessionOfTab(tabId)
-    if (session) sessionAccounts?.note([session])
+    if (session) {
+      sessionAccounts?.note([session])
+      sessionOwnPicks?.note([session])
+    }
     if (!idleCompaction) attention.bound(tabId, key)
     if (startedOver) nudge.forget(tabId, true)
     followItsAsk(tabId)
@@ -615,7 +622,8 @@ function whereItsReplyWent(tabId: string): {
   const starterTab = sessionCommand.tabOfTheStarterItsReplyWentTo(tabId)
   if (!starterTab)
     return {
-      replyWentElsewhere: attention.turnTakenElsewhere(tabId),
+      replyWentElsewhere:
+        turnTakenOtherThanByAHandOver(tabId) || attention.turnTakenElsewhere(tabId),
       replyWentToItsOpenStarter: attention.turnIsItsStarters(tabId)
     }
   return {
@@ -837,6 +845,7 @@ const sleepersDeps: PluginStartDeps['sessions']['sleepers'] = {
 let openTabsRestoreStarted = false
 let openTabsFile: OpenTabsFile | undefined
 let sessionAccounts: SessionAccounts | undefined
+let sessionOwnPicks: SessionOwnPicks | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
@@ -908,6 +917,7 @@ function onSessionsChanged(): SessionInfo[] {
   settleWokenSleepers(all)
   rememberOpenTabs(all)
   sessionAccounts?.note(all)
+  sessionOwnPicks?.note(all)
   syncRelayBindings(all)
   void sessionSync.observe(syncSessionsOf(all))
   return all
@@ -1737,7 +1747,10 @@ const machineRemoteDeps = {
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) => host.dirExists(host.keyed(p)),
+    dirExists: (p) =>
+      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
+        throw new MachineOutOfReach(errorText(error))
+      }),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
@@ -2128,7 +2141,7 @@ const sessionDeps: SessionVerbDeps = {
   workspaceOf: (tabId) => sessionBackends.workspaceOfTab(tabId),
   allSessions: () => allSessions().filter((s) => !s.overseer),
   tabOpen: (tabId) => sessionBackends.ownerOfTab(tabId) !== undefined,
-  pinnedWorkspaces: () => workspaceMgr?.pinnedPaths() ?? [],
+  pinnedWorkspaces: pinnedPathsChecked,
   peerNames: () => sessionBackends.peerNames(),
   turnedOff: turnedOffNow,
   sessionMethods: () => loadSettings().sessionMethods,
@@ -2282,8 +2295,8 @@ const sessionsCommands: PluginStartDeps['sessions']['commands'] = {
 
 const cronCommand: PluginStartDeps['scheduled-tasks']['command'] = {
   pinnedWorkspaceOf: pinnedWorkspaceOfTab,
-  resolveWorkspace: (ref) => {
-    const found = resolveWorkspace(ref, workspaceMgr?.pinnedPaths() ?? [])
+  resolveWorkspace: async (ref) => {
+    const found = resolveWorkspace(ref, await pinnedPathsChecked())
     return found.ok ? { ok: true, value: found.value.path } : found
   },
   toast: (text) => sendToRenderer(CH.toast.show, text),
@@ -2742,9 +2755,15 @@ app.whenReady().then(() => {
   presence.macLastUsed()
   protocol.handle(PREVIEW_FILE_SCHEME, async (request) => {
     const file = previewFileOf(request.url)
-    const data = file === null ? null : await bytesOfAFileHere(file)
-    if (!file || !data) return new Response('Not found', { status: 404 })
-    return new Response(bodyOf(data), { headers: { 'content-type': mimeOf(file) } })
+    if (!file) return new Response('Not found', { status: 404 })
+    try {
+      const data = await bytesOfAFileHere(file)
+      previewProblems.delete(file)
+      return new Response(bodyOf(data), { headers: { 'content-type': mimeOf(file) } })
+    } catch (e) {
+      previewProblems.set(file, previewProblemOf(String((e as Error)?.message ?? '')))
+      return new Response('Not found', { status: 404 })
+    }
   })
 
   setUpBrowserPartition({
@@ -3032,6 +3051,7 @@ app.whenReady().then(() => {
   savedOpenTabs = readOpenTabs(openTabsPath)
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
+  sessionOwnPicks = new SessionOwnPicks(path.join(userData, 'session-own-picks.json'))
   connectorAccounts = new ConnectorAccountStore({
     file: () => path.join(userData, 'connectors.json')
   })
@@ -3209,7 +3229,8 @@ app.whenReady().then(() => {
   turnTakenOtherThanByAHandOver = (tabId) =>
     turnTakenOnDiscord(tabId) || sessionCommand.owesItsReply(tabId)
   attention.turnTakenElsewhere = (tabId) =>
-    turnTakenOtherThanByAHandOver(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+    turnTakenOnDiscord(tabId) || startedPlugins.sessions.tookTheTurn(tabId)
+  attention.owesItsReply = (tabId) => sessionCommand.owesItsReply(tabId)
   butler = buildButler({
     userData,
     realpath: realpathSafe,
@@ -3273,7 +3294,11 @@ app.whenReady().then(() => {
     pluginsOn: switchesThatAct,
     pluginsNews: (changed, lines) =>
       pluginsChangedNews(
-        PLUGINS.filter((p) => p.id in changed).map((p) => ({ name: p.name, on: changed[p.id] })),
+        PLUGINS.filter((p) => p.id in changed).map((p) => ({
+          name: p.name,
+          on: changed[p.id],
+          where: whereItWasSwitched(p)
+        })),
         lines
       ),
     showsPromptBeforeBind,
@@ -3759,11 +3784,6 @@ app.whenReady().then(() => {
       if (hiddenByClose) return
       sendToRenderer(CH.shortcut.browser, cmd)
     },
-    (cmd, from) => {
-      if (pageRouting.keptBySignInWindow(from, 'acts-on-the-app')) return
-      if (hiddenByClose) return
-      sendToRenderer(CH.shortcut.workbench, cmd)
-    },
     loadSettings().keepAwake
   )
   applyKeepAwake(loadSettings().keepAwake)
@@ -3863,6 +3883,7 @@ app.on('before-quit', (e) => {
   flushSettings()
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
+  sessionOwnPicks?.flushSync()
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
@@ -3997,13 +4018,18 @@ const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   }
 }
 
+function drivenFromAnotherMachine(pageId: number): boolean {
+  const page = webContents.fromId(pageId)
+  return guestDrivenFromAnotherMachine(page ? webPages.tabPageBehind(page).id : pageId)
+}
+
 const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   activeTab: () => uiActiveTabId,
   machineOfTab,
   openExternally: openUrlExternally,
   allowFullscreen: allowPageFullscreenWithoutTheWindow,
   driverOf: (guestId) => sessionDrivingGuest(guestId),
-  drivenFromAnotherMachine: (guestId) => guestDrivenFromAnotherMachine(guestId),
+  drivenFromAnotherMachine,
   openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
@@ -4032,13 +4058,13 @@ const MACHINE_PAGE_HEADERS = {
     'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock allow-presentation'
 }
 
-async function bytesOfAFileHere(file: string): Promise<Buffer | null> {
+const previewProblems = new Map<string, PreviewProblem>()
+
+async function bytesOfAFileHere(file: string): Promise<Buffer> {
   const machine = parseRemoteKey(file)?.host
-  if (machine && !workspaceMgr?.remoteTargets().some((t) => t.host === machine)) return null
-  return hosts
-    .of(file)
-    .readBytes(file)
-    .catch(() => null)
+  if (machine && !workspaceMgr?.remoteTargets().some((t) => t.host === machine))
+    throw new Error('KOLOFT_NO_WORKSPACE_ON_MACHINE')
+  return hosts.of(file).readBytes(file)
 }
 
 function bodyOf(data: Buffer): Uint8Array {
@@ -4047,7 +4073,8 @@ function bodyOf(data: Buffer): Uint8Array {
 
 async function machinePageResponse(request: Request): Promise<Response> {
   const page = machinePageOf(request.url)
-  const body = page && (await bytesOfAFileHere(formatRemoteKey(page.host, page.path)))
+  const body =
+    page && (await bytesOfAFileHere(formatRemoteKey(page.host, page.path)).catch(() => null))
   if (!page || !body)
     return new Response(fileNotFoundHtml(page?.path ?? request.url), {
       status: 404,
@@ -4073,7 +4100,7 @@ function fenceRequest(
   const guest = details.webContentsId
   const fenced =
     guest !== undefined
-      ? guestDrivenFromAnotherMachine(guest)
+      ? drivenFromAnotherMachine(guest)
       : details.initiatorOrigin !== undefined &&
         originDrivenFromAnotherMachine(details.initiatorOrigin)
   if (!fenced) return callback({})
@@ -4092,7 +4119,7 @@ async function loopbackOnTheMachine(
 ): Promise<Electron.CallbackResponse> {
   if (!aPageOnTheMachineAsks(details.resourceType, details.initiatorOrigin)) return { cancel: true }
   const frame = FRAME_LOADS.has(details.resourceType)
-  if (frame && guestDrivenFromAnotherMachine(guest)) notePageOpenedForAMachine(details.url)
+  if (frame && drivenFromAnotherMachine(guest)) notePageOpenedForAMachine(details.url)
   const macPort = await pageForwards.macPortFor(host, machinePort, guest, frame)
   if (!webContents.fromId(guest)) pageForwards.pageGone(guest)
   if (macPort === null) return { cancel: true }
@@ -4704,7 +4731,9 @@ async function resumeRow(
       error:
         plan.reason === 'running'
           ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : `Could not start “${row.title}” — its folder is gone.`
+          : plan.reason === 'unreachable'
+            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
+            : `Could not start “${row.title}” — its folder is gone.`
     }
   }
   const res = await sessionBackends.resume({
@@ -5031,19 +5060,22 @@ function commitSettings(patch: Partial<Settings>): Settings {
 
 const BAD_GIT_STEP: { ok: false; reason: string } = { ok: false, reason: 'bad request' }
 
-const githubOptions: GithubReposOptions = {
-  fixture: parseGithubFixture(process.env.KOLOFT_GITHUB_FIXTURE),
-  gh: async (args, root) => {
-    await loginEnvReady()
-    return (await gitAccounts?.machineGh(root, args)) ?? runGh(args, await gitAccounts?.ghEnv(root))
-  }
-}
+const githubFixture = parseGithubFixture(process.env.KOLOFT_GITHUB_FIXTURE)
 
 const hosts = new Hosts(
-  localHost(new GithubRepos(githubOptions), {
-    moreSkillFoldersEveryAccountReads: (backend) =>
-      agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
-  }),
+  localHost(
+    new GithubRepos({
+      fixture: githubFixture,
+      gh: async (args, root) => {
+        await loginEnvReady()
+        return runGh(args, await gitAccounts?.ghEnv(root))
+      }
+    }),
+    {
+      moreSkillFoldersEveryAccountReads: (backend) =>
+        agentsMain.moreSkillFoldersEveryAccountReadsOnThisMac(backend)
+    }
+  ),
   (machine) =>
     new SshHost(machine, {
       run: (cmd, opts) =>
@@ -5073,7 +5105,13 @@ const hosts = new Hosts(
           }
         }
       },
-      github: githubOptions,
+      github: {
+        fixture: githubFixture,
+        gh: async (args, root) => {
+          await loginEnvReady()
+          return (await gitAccounts?.machineGh(root, args)) ?? runGh(args)
+        }
+      },
       tabs: {
         userData: app.getPath('userData'),
         controlDir: remoteControlDir,
@@ -5793,6 +5831,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       readerDocs: workbenchReaderDocs,
       channels: {
         files: (p) => hosts.of(p),
+        previewProblem: (file) => previewProblems.get(file) ?? null,
         base: sanitizeBase,
         notesFile: notesFileOfScope,
         pickFile: async () => {
@@ -6073,6 +6112,8 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     keychainRead,
     keychainWrite,
     isGitCheckout: isGitCheckoutAsync,
+    keptPickOf: (backend, sessionId) => sessionOwnPicks?.of(backend, sessionId),
+    listedModels: modelsOfTheAccounts.ofOneAccount,
     oneShotsEnded,
     runtime,
     pty: ptyMgr,

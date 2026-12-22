@@ -685,6 +685,20 @@ mimics this section (SessionEnd `other` on SIGTERM too, like the real one).
   (an `ai-title` and a `worktree-state`) at the old one. A reader that keeps watching the
   old path does not freeze in that shape — it re-reads a shorter file and zeroes the
   session's spend.
+- **With one id in two buckets, `--resume <id>` reads the copy in the bucket of the
+  folder it starts in, whichever is larger or newer; from any other folder it finds
+  neither.** Measured 2026-12-18 on CC 2.1.352, `claude -p` with a stand-in Messages API
+  and a scratch `CLAUDE_CONFIG_DIR`, one run per case: folder A's copy held three turns
+  (173 KB, an hour old), folder B's one turn (147 KB, newest). Resumed in A, the model was
+  sent A's three turns and the reply went into A's file; resumed in B, B's one turn, into
+  B's file; resumed in a third folder C, it printed `No conversation found with session
+  ID: <id>` and exited 1. The control, the same build with B's copy deleted, resumed from
+  C with A's turns. A resume never makes a second copy: one started in A and resumed from
+  B appended to A's file, same inode, and B's bucket was never made. So which copy is
+  "the" session is decided by where the resume starts: Koloft starts it from the copy its
+  session list picked (the newest by mtime; the row's `cwd`, or that copy's bucket folder
+  for a worktree session), and reads that same copy for the session's turns. Census the same day: 0 ids in two buckets among 4,723 transcripts in
+  1,805 buckets on one Mac.
 - **A subagent cannot enter a worktree** (2 probe runs): asking it to create one is
   refused — "EnterWorktree from a session with a pinned working directory requires
   `path`" — and entering an existing one by path failed too; the parent transcripts
@@ -915,6 +929,59 @@ Unless a bullet below says more, it is inferred, not checked.
   `tool_result` with `is_error: true`. An Esc before any text came back writes no
   interrupt record and no assistant record, only the prompt (4 runs per build). Since
   2.1.335 an `Interrupt` hook also fires (§1).
+- **The interrupt record carries a `promptId`: the stopped turn's, the same id its
+  UserPromptSubmit hook got as `prompt_id` — except on 2.1.293 when a typed line waits
+  in the queue, where it is the waiting line's new id. A line typed while a turn runs
+  fires its UserPromptSubmit at once with the running turn's id; when it later runs as a
+  turn of its own, that turn has a new id and no UserPromptSubmit of its own (its later
+  hooks, `Stop` and `Interrupt`, and the hook of a line typed during it, carry the new
+  id).** 2026-12-21, CC 2.1.293 (the minimum) and 2.1.353,
+  darwin-arm64, the TUI in a python pty, a throwaway `HOME`, a stand-in Messages API, a
+  hook logging the input of UserPromptSubmit, Stop, PreToolUse, PostToolUse,
+  PermissionRequest and, on 2.1.353 only, Interrupt; one run per case per build (two for
+  the first case). 2.1.353 linux-arm64 in Docker with no network, driven through tmux,
+  gave the same ids in the first and the fourth case (one run each).
+  - Esc during a Bash call, while text streamed, or on a permission dialog, then a new
+    prompt typed about 0.5 s later: the interrupt record, and the `tool_result` before
+    it, carried turn A's `promptId`; the new prompt's hook and its record carried a new
+    id. On 2.1.353 the `Interrupt` hook carried A's id too.
+  - A line typed during a Bash call (`perl -e 'sleep 30'`): its UserPromptSubmit fired
+    at once with the running turn's `prompt_id`. On 2.1.353 the command moved to the
+    background ("Command was moved to the background…", unlike the `perl` command on
+    2.1.351 in §8), the line joined the turn as a `queued_command` attachment, and an
+    Esc 1 s later wrote the interrupt record with that same id and stopped the moved
+    command too (a `<task-notification>` with `<status>killed</status>`, "stopped by the
+    user"). On 2.1.293 the line
+    waited in the queue; the Esc wrote the `tool_result` and the interrupt record with a
+    **new** id, then, 8 ms later, the line's own record with that same new id, and the
+    line ran as a turn of its own with no UserPromptSubmit of its own; its `Stop` carried
+    the new id. A prompt typed during that turn fired its hook with that new id.
+  - A turn opened by a `<task-notification>` (a background `sleep 3` ending after the
+    turn's `Stop`): its UserPromptSubmit, its record (`origin.kind:
+    "task-notification"`) and, after an Esc in it, the interrupt record all carried one
+    new id, on both builds.
+  - A line typed while text streamed, with no tool call: on both builds its hook fired at
+    once with the running turn's id, and the line waited in the queue. After turn A's
+    `Stop` it ran as a turn of its own under a new `promptId` that no hook carried; an
+    Esc in it wrote the interrupt record with that new id (and the `Interrupt` hook on
+    2.1.353 too). An Esc in turn A while the line still waited: 2.1.353 wrote A's id on
+    the interrupt record, 2.1.293 the waiting line's new id; on both builds the line's
+    record came right after and the line ran as its own turn. Which build between the
+    two changed this was not probed.
+  - Two lines typed during `!sleep 6`: their hooks fired only when the `!` command ended,
+    each with its own id. On 2.1.353 they ran as one turn (§13) whose `Stop`, interrupt
+    record and `Interrupt` hook carried the second line's id; on 2.1.293 they ran as two
+    turns, each ending under its own line's id.
+  - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
+    UserPromptSubmit.
+
+  Koloft dependents: the Esc guard (`interruptTurn` in
+  `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
+  the turn's time on this Mac (issues #3342 and #3748); the hook script's log line does
+  not carry `prompt_id` today. A remote machine runs the same hook script
+  (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
+  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
+  reach a remote tab the same way (read from the code, not run in a remote tab).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
@@ -1122,10 +1189,9 @@ Unless a bullet below says more, it is inferred, not checked.
     "stopped_during_run"`; on 2.1.352 the text goes on "Correction to the text above: this
     call was stopped while running, not refused before it ran. It may have run in part or
     in full, and its changes may have been written. …". A box refused before the call ran
-    carries `toolDenialBeforeRun: true` instead, on both. `neverRan` (`sessionTracker.ts`)
-    matches the text's start, so on both builds Koloft takes a call stopped mid-run for
-    one that never ran (no `did`, no live-write count) though it may have written files;
-    `toolCallEnded` tells the two apart (read from the code, not run in Koloft).
+    carries `toolDenialBeforeRun: true` instead, on both. So a Bash result whose record has
+    `toolCallEnded: "stopped_during_run"` is a call that ran, whatever its text says. A
+    Write or Edit stopped mid-run was not probed.
 - **A `-p` turn killed as its reply ends is lost the same way on 2.1.323 and 2.1.325.**
   2026-11-14, CC 2.1.323 and 2.1.325 linux-arm64 in Docker with no network, a stand-in
   Messages API: `claude -p --resume <id>` sent `SIGKILL` as the reply ended lost that
@@ -1528,10 +1594,71 @@ how it starts now),
 `--resume <id> --model haiku` ran Haiku, in the same session id; the next bare
 `--resume <id>` ran Haiku again. So a model given on a resume takes effect and stays,
 and leaving `--model` out never goes back to the model a fresh launch takes. `--effort` on a
-resume was passed and taken without error; that it is kept the same way is inferred,
-not checked. The TUI's `--resume` was not run. Koloft dependent: the butler
+resume is dropped by the next bare one (the effort entry below). The TUI's `--resume` was not run. Koloft dependent: the butler
 (`src/plugins/butler/main/butler.ts`) remembers the model and thinking it last carried, and
 starts a new conversation when it is set back to the tool's own.
+
+**What a bare resume runs is the exact version that wrote the last reply; an alias given
+on the resume moves it to that family's newest.** 2026-12-21, CC 2.1.354 darwin-arm64, a
+throwaway `CLAUDE_CONFIG_DIR` with `"model": "opus"` in `settings.json`, an `apiKeyHelper`
+key, a stand-in Messages API that logged each request's model, one run per case:
+- A fresh `-p` asked for `claude-opus-5-6`. A session started `--model claude-opus-5-5`
+  asked for `claude-opus-5-5` again on a bare `--resume <id>`, with `-p` and in the TUI
+  alike. `--resume <id> --model opus` asked for `claude-opus-5-6`, no question shown in the
+  TUI, and the next bare resume stayed on it.
+- The same with `-p` for `claude-sonnet-5` and `sonnet` (`claude-sonnet-5-6`),
+  `claude-fable-5-1` and `fable` (`claude-fable-5-2`), `claude-haiku-4-5-20251001` and
+  `haiku` (`claude-haiku-5-5`). One started `gw-model-x` resumed on `gw-model-x`.
+- `"model": "opusplan"` in `settings.json` still rules a bare resume: a session whose first
+  turn ran under `--permission-mode plan` on `claude-opus-5-6` ran its next turn, out of
+  plan mode, on `claude-sonnet-5-6`. With `--model opus` that turn stayed on Opus.
+- `--effort low` on the start was gone on a bare resume (`medium`, the default), and with
+  `--model opus` too.
+- `[1m]` on the start (`opus[1m]`, `claude-opus-5-5[1m]`) left no trace in the transcript's
+  model names, and no request carried a `context-1m` beta, before or after a resume. The
+  `-p --output-format json` `modelUsage` gave `contextWindow` 1000000 for each run with
+  `opus`, `sonnet` or `haiku`, `[1m]` written or not, on a resume with the bare alias too.
+- A Fable session whose turn was refused (`stop_reason: "refusal"`) finished that turn on
+  `claude-opus-4-8`; the reply's `message.model` says so, with no new `modelId`
+  attachment, and the next bare resume ran `claude-opus-4-8`. So the last reply names the
+  model a resume takes, not the last `modelId`.
+
+Koloft dependent: a resume with no model named passes the alias of the family the last
+reply names, unless the user's settings say `opusplan` or name one version
+(`src/agents/claude/main/resumeModel.ts`).
+
+**A session's own thinking level lives only in the running process: a bare resume takes the
+user's setting for that exact model, else the default.** 2026-12-21, CC 2.1.354
+darwin-arm64, the same stand-in setup, the TUI in a python pty and `-p`, one run per case,
+levels read from each request's `output_config.effort`:
+- With `--effort low` on the start, a bare resume ran `medium`. With `"modelSettings":
+  {"claude-opus-5-6": {"effortLevel": "xhigh"}}` in `settings.json` it ran `xhigh`. A
+  top-level `"effortLevel": "high"` changed nothing (`medium`). That setting is per exact
+  model id: one for `claude-opus-5-5` ruled a bare resume on 5.5, and `--model opus` (5.6)
+  ran `medium`. `--effort` on the resume won over all of these.
+- `/effort high`, and Enter in the `/effort` or `/model` picker, write that `modelSettings`
+  entry, so a bare resume keeps them until any session changes the entry; `s` in a picker
+  and `/effort max` (always) are "this session only" and a bare resume drops them.
+- The transcript gets a `user` record with what the command printed, in
+  `<local-command-stdout>`, before any next reply: `Set effort level to high (saved as your
+  default for new sessions): …`, `Set effort level to max (this session only): …`, `Effort
+  level set to auto` (which also ends a `--effort` given on the start), ``Set model to
+  `Sonnet 5.6` and saved as your default for new sessions``, ``Set model to `Haiku 5.5` for
+  this session only with `medium` effort`` (the picker with its effort moved), ``Set model to
+  `Opus 5.6 (default)` …``, ``Set model to `Opus in plan mode, else Sonnet` …``,
+  `Ultracode on (this session only): … Effort stays medium.`
+- A level given with `--effort` or `/effort` stays through a typed `/model sonnet`, over
+  Sonnet's own `modelSettings` too, and through `/clear`.
+- `s` on Haiku in the `/model` picker before any message was sent: the transcript exists
+  with that record alone, `--resume` takes it, and ran Opus at `medium`, the default.
+- Each `assistant` record has `effort` and `perTurnEffort`, both the level that reply ran
+  at. A command or skill whose front matter names an `effort` puts its own there for its
+  turn, and the next turn is back: so the last reply's `effort` is not the session's level.
+- A level the model does not take is left out, with no error: `--model
+  claude-haiku-4-5-20251001 --effort xhigh` sent no `output_config.effort`, exit 0.
+
+Koloft dependents: Koloft keeps the level each session was launched with, follows the lines
+above (`src/agents/claude/main/claudeOwnPick.ts`) and passes the last one on a resume.
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a
@@ -3437,7 +3564,8 @@ inferred, not checked.
   `Stop` listed the command `running` (`shell`); at 40 s a `<task-notification>` turn
   (`origin.kind: "task-notification"`) ended with `background_tasks: []`. A `perl` 40 s
   command was not moved on either build: the line waited and `PostToolUse` came at about
-  41 s. So the files such a command writes after the move are not counted as the
+  41 s. 2.1.353 moved a `perl -e 'sleep 30'` command as well (2026-12-21, §2, one run);
+  which build between the two changed this was not probed. So the files such a command writes after the move are not counted as the
   session's (`shell_wrote`, §28), and a message Koloft types into a busy tab would move
   it too (inferred, not checked).
 - **Ctrl+C at an idle prompt leaves a background shell running on 2.1.348 and 2.1.351.**
@@ -7903,9 +8031,9 @@ read so far (`stdout` `before-sleep` for `echo before-sleep; sleep 200 && …`, 
 both) plus `backgroundTaskId`, `backgroundOutputPath` and `timedOutAfterMs`, and no hook
 when it ends. Koloft's `shell_before` / `shell_wrote` (`SHELL_WRITES_FNS` in
 `hookScriptParts.ts`), copied into the probe's hook, reported no file for such a call on
-both builds, so a file the command writes after the move never reaches the session's
-written files; 2.1.351 only lets `sleep N && …` reach that path too. The `Agent` + `sleep
-15 && git commit` case above was not rerun.
+both builds, so a file the command wrote after the move did not reach the session's
+written files (until the end-of-command look below); 2.1.351 only lets `sleep N && …`
+reach that path too. The `Agent` + `sleep 15 && git commit` case above was not rerun.
 
 Rechecked 2026-12-18 on CC 2.1.351 and 2.1.352 darwin-arm64 in the interactive TUI (a
 python pty, bypass mode, a throwaway `HOME`, a stand-in Messages API at
@@ -7933,7 +8061,7 @@ was run, a `sleep` behind an `echo`; other waits (a leading `sleep`, not refused
 2.1.349, §8; a `perl` wait) were not tried. Such a move
 reaches Koloft as the paragraph above says:
 `backgroundLedger.ts` takes the `backgroundTaskId`, and a file the command writes after
-the move does not reach the session's written files.
+the move reaches the session's written files only at the command's end (below).
 
 A foreground command over a minute old moves to the background when a background subagent
 has a message: on 2.1.351 once the server's flags are cached, on 2.1.352 without them too.
@@ -7966,11 +8094,38 @@ Vertex, Foundry, telemetry off); on 2.1.351 the fresh `HOME`s with telemetry on 
 run. No fresh-`HOME` run here wrote `cachedFeatureFlags`. A tab on Anthropic's own server
 (no `ANTHROPIC_BASE_URL`) was not probed; neither were `-p` (the changelog
 excludes it) nor `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. Koloft: `shell-after`
-(`SHELL_WRITES_FNS`) runs at the move and finds no file, so a file such a command writes
-later never reaches the tab's written files, as at the 120 s move above, now after about a
-minute and whenever a background subagent reports; `isBackgroundSpawnAck`
+(`SHELL_WRITES_FNS`) runs at the move and would find no file, as at the 120 s move above,
+now after about a minute and whenever a background subagent reports; `isBackgroundSpawnAck`
 (`backgroundLedger.ts`) sees `backgroundTaskId` and counts the call as a background shell
 (read from the code, not run through Koloft).
+
+The command's end reaches the hooks as a `UserPromptSubmit` naming the call. 2026-12-21,
+CC 2.1.353 darwin-arm64, `-p --permission-mode bypassPermissions`, a throwaway `HOME`, a
+stand-in Messages API at `ANTHROPIC_BASE_URL`, an `apiKeyHelper` key, hooks logging every
+event, a scratch git repo; the Bash call `echo before; sleep 8; echo late > late.txt;
+echo end`, one run per row.
+
+| how the call went to the background | what came at its end |
+| --- | --- |
+| `timeout: 3000`, the model ended its turn at the move | at 8 s a `UserPromptSubmit` whose `prompt` was `<task-notification>\n<task-id>…</task-id>\n<tool-use-id>` + the Bash call's `tool_use_id` + `</tool-use-id>…<status>completed</status>…`, then `Stop` |
+| `timeout: 3000`, the model then ran a foreground `sleep 14` | the same `UserPromptSubmit`, after that call's `PostToolUse` at 17 s, inside the same `claude -p` run |
+| `run_in_background: true` | `PostToolUse` at once with `backgroundTaskId` and `stdout: ""`, then the same `UserPromptSubmit` at 8 s |
+
+No `PostToolUse` came for the call at its end in any row. So when a call's `PostToolUse`
+holds `backgroundTaskId` and its `tool_input` has no `run_in_background: true`, Koloft logs
+what that look found and keeps the folder state it read as the call's snapshot, and runs `shell_wrote` for each
+`<tool-use-id>` a `UserPromptSubmit` names. Neither kind is stopped (§43), so that look
+spans the command's whole run and takes in any file changed in the folder meanwhile, by
+whoever. A moved call is one the model ran to wait for (a build, a test run); a
+`run_in_background` call is also how a model starts a server that runs as long as the
+session, whose end would bring every change of those hours, so Koloft still looks at such a
+call only at its start. Koloft's hook script so
+changed, the three runs again with the command's first `echo` writing `early.txt`, logged
+`early.txt` at the move and `late.txt` at the notification in the first two rows, and
+`early.txt` alone, at the call's start, in the third. Not
+probed: the TUI (the 2.1.352 runs above saw the end as a `<task-notification>` turn, and
+§19 swept `UserPromptSubmit` firing for 1,224 such turns), a command stopped at 10 minutes
+(`<status>killed</status>`), and two notifications in one prompt.
 
 Koloft dependents: the 9 minutes Koloft waits for the owner's answer to `koloft
 instructions add` / `set` (`OWNER_TYPES_A_SECRET_WITHIN_MS`) still reach a Claude Code

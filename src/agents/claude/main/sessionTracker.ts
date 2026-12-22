@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { AccountKind, BackendId, SessionStatus, BackgroundItem } from '@shared/types'
+import type { AccountKind, BackendId, SessionStatus, BackgroundItem, OwnPick } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from './claudeSessionInfo'
 import { agent } from '../agent'
 import type { ReportedTask, SessionEvent } from '@shared/sessionEvent'
@@ -14,6 +14,7 @@ import {
   type Turn as TalkTurn
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
 import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
@@ -42,6 +43,7 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
+import { pickAfterCommand } from './claudeOwnPick'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -222,10 +224,15 @@ const UNACKED_TOOL_CAP = 64
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
 
-function neverRan(result: ToolResultBlock): boolean {
+function aCommandStoppedWhileRunning(tool: string, record: TranscriptRecord): boolean {
+  return tool === 'Bash' && record.toolCallEnded === 'stopped_during_run'
+}
+
+function neverRan(tool: string, result: ToolResultBlock, record: TranscriptRecord): boolean {
   const content = result.content
   return (
     result.is_error === true &&
+    !aCommandStoppedWhileRunning(tool, record) &&
     typeof content === 'string' &&
     NEVER_RAN.some((start) => content.startsWith(start))
   )
@@ -402,12 +409,16 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
-function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
-  if (pieces.length || obj.type !== 'user' || obj.isSidechain === true) return false
-  if (obj.isMeta || compactionSummary(obj)) return false
+function aMainThreadUserRecordThatIsNoToolResult(obj: TranscriptRecord): boolean {
+  if (obj.type !== 'user' || obj.isSidechain === true) return false
   const content = obj.message?.content
-  if (Array.isArray(content) && content.some((b) => b?.type === 'tool_result')) return false
-  const raw = messageText(content)
+  return !(Array.isArray(content) && content.some((b) => b?.type === 'tool_result'))
+}
+
+function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
+  if (pieces.length || !aMainThreadUserRecordThatIsNoToolResult(obj)) return false
+  if (obj.isMeta || compactionSummary(obj)) return false
+  const raw = messageText(obj.message?.content)
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
@@ -462,7 +473,10 @@ export function lastTurnsOfLines(
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
 
-export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+async function readFromTheEnd<T>(
+  file: string,
+  found: (lines: string[], wholeFile: boolean) => T | undefined
+): Promise<T | undefined> {
   const fh = await fs.promises.open(file, 'r')
   try {
     let start = (await fh.stat()).size
@@ -474,13 +488,42 @@ export async function transcriptTurns(file: string, n: number): Promise<TalkTurn
       tail = Buffer.concat([head, tail])
       start = from
       const lines = tail.toString('utf8').split('\n')
-      const whole = start === 0 ? lines : lines.slice(1)
-      const { turns, started } = lastTurnsOfLines(whole, n)
-      if (start === 0 || started > n) return turns
+      const answer = found(start === 0 ? lines : lines.slice(1), start === 0)
+      if (start === 0 || answer !== undefined) return answer
     }
   } finally {
     await fh.close()
   }
+}
+
+export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+  const read = await readFromTheEnd(file, (lines, wholeFile) => {
+    const { turns, started } = lastTurnsOfLines(lines, n)
+    return wholeFile || started > n ? turns : undefined
+  })
+  return read ?? []
+}
+
+export const modelThatAnswered = (line: string): string | undefined =>
+  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
+
+function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
+  const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
+  return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
+}
+
+const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
+  !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
+
+// CC§3
+export function lastModelThatAnswered(file: string): Promise<string | undefined> {
+  return readFromTheEnd(file, (lines) => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const model = modelThatAnswered(lines[i]!)
+      if (model) return model
+    }
+    return undefined
+  })
 }
 
 // CC§2
@@ -496,8 +539,8 @@ export function findTranscript(projectsRoot: string, sessionId: string): string 
     .filter((file) => fs.existsSync(file))
   if (hits.length < 2) return hits[0] ?? null
   return hits
-    .map((file) => ({ file, size: fs.statSync(file, { throwIfNoEntry: false })?.size ?? -1 }))
-    .reduce((a, b) => (b.size > a.size ? b : a)).file
+    .map((file) => ({ file, mtime: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? -1 }))
+    .reduce((a, b) => (b.mtime > a.mtime ? b : a)).file
 }
 
 interface ShellActivity {
@@ -562,7 +605,7 @@ interface Tracked {
   reportedAt: number
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
-  notedOnceItRan: Map<string, (result: ToolResultBlock) => void>
+  notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
   procs: TaskProcs | null
   shellActivity: Map<string, ShellActivity>
   procsAt: number
@@ -583,6 +626,9 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
+  openAtTheCatchUpAndEndedAsHistory?: TalkTurn
+  linesMayGoOnWithTheTurnOpenAtTheCatchUp: boolean
+  aStopIsComingForTheTurnOpenAtTheCatchUp: boolean
   turnsAfterTheTurnReadAsHistoryTheNextStopEnds?: number
   inode?: number
   swept?: boolean
@@ -605,6 +651,7 @@ export class SessionTracker extends EventEmitter<{
 }> {
   private tracked = new Map<string, Tracked>()
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
+  private ownPicks = new Map<string, OwnPick>()
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
 
@@ -663,6 +710,7 @@ export class SessionTracker extends EventEmitter<{
       updatedAt: Date.now()
     }
     if (remote) info.remote = { host: remote.host }
+    info.ownPick = this.ownPicks.get(tabId)
     const pendingPick = this.pendingPicked.get(tabId)
     if (pendingPick) {
       info.pickedAccount = pendingPick.account
@@ -709,6 +757,8 @@ export class SessionTracker extends EventEmitter<{
       promptedSinceBind: false,
       fresh: false,
       historyTurnAwaitsItsStop: false,
+      linesMayGoOnWithTheTurnOpenAtTheCatchUp: false,
+      aStopIsComingForTheTurnOpenAtTheCatchUp: false,
       remote
     }
     this.tracked.set(tabId, t)
@@ -718,7 +768,10 @@ export class SessionTracker extends EventEmitter<{
   }
 
   setAlive(tabId: string, alive: boolean): void {
-    if (!alive) this.pendingPicked.delete(tabId)
+    if (!alive) {
+      this.pendingPicked.delete(tabId)
+      this.ownPicks.delete(tabId)
+    }
     const t = this.tracked.get(tabId)
     if (t) {
       if (!alive) this.stopFollowing(t)
@@ -903,8 +956,10 @@ export class SessionTracker extends EventEmitter<{
     const itsSessionIsStillBound = t.info.sessionId === sessionItCameFor
     if (turnsAfterIt !== undefined) {
       if (turnsAfterIt === 0) t.historyTurnAwaitsItsStop = false
-      const readAsHistory = itsSessionIsStillBound && this.turnReadAsHistory(t, turnsAfterIt)
+      const readAsHistory = itsSessionIsStillBound && t.turns.withTurnsAfterIt(turnsAfterIt)
       if (!readAsHistory) return
+      if (readAsHistory === t.openAtTheCatchUpAndEndedAsHistory)
+        this.forgetTheTurnOpenAtTheCatchUp(t)
       this.markStopFailed(readAsHistory, failed)
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
@@ -948,9 +1003,36 @@ export class SessionTracker extends EventEmitter<{
     if (t) t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = turnsAfterIt
   }
 
-  private turnReadAsHistory(t: Tracked, turnsAfterIt: number): TalkTurn | undefined {
-    const fromIt = t.turns.last(turnsAfterIt + 1)
-    return fromIt.length === turnsAfterIt + 1 ? fromIt[0] : undefined
+  theTurnOpenAtTheCatchUpGoesOn(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    t.aStopIsComingForTheTurnOpenAtTheCatchUp = true
+    if (t.caughtUp) this.reopenTheTurnAStopIsComingFor(t)
+  }
+
+  private reopenTheTurnAStopIsComingFor(t: Tracked): void {
+    const turn = t.openAtTheCatchUpAndEndedAsHistory
+    if (turn && (t.turns.reopen(turn) || t.turns.open() === turn))
+      t.historyTurnAwaitsItsStop = false
+  }
+
+  private forgetTheTurnOpenAtTheCatchUp(t: Tracked): void {
+    t.openAtTheCatchUpAndEndedAsHistory = undefined
+    t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
+  }
+
+  private linesAfterTheCatchUpGoOnWithItsOpenTurn(t: Tracked, piece: TurnPiece): void {
+    const turn = t.openAtTheCatchUpAndEndedAsHistory
+    if (!turn || !t.linesMayGoOnWithTheTurnOpenAtTheCatchUp) return
+    if (piece === 'tool' || piece.midTurn || piece.line.who === 'assistant') t.turns.reopen(turn)
+    else this.forgetTheTurnOpenAtTheCatchUp(t)
+  }
+
+  private theTurnOpenAtTheCatchUpEndedOnDisk(t: Tracked): void {
+    t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
+    const turn = t.openAtTheCatchUpAndEndedAsHistory
+    if (turn && !t.aStopIsComingForTheTurnOpenAtTheCatchUp && t.turns.open() === turn)
+      t.turns.end(turn)
   }
 
   private emitTurnEnded(t: Tracked, turn: TalkTurn, endedAfterTheNextBegan: boolean): void {
@@ -1318,6 +1400,24 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
+  setOwnPick(tabId: string, pick: OwnPick): void {
+    this.ownPicks.set(tabId, pick)
+    const t = this.tracked.get(tabId)
+    if (!t?.info.alive) return
+    t.info.ownPick = pick
+    this.updateSoon()
+  }
+
+  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+    const before = t.info.ownPick
+    const now = printed
+      ? pickAfterCommand(printed, before)
+      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
+        ? { ...before, model: undefined }
+        : before
+    if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+  }
+
   movePick(from: string, to: string): void {
     const pick = this.pendingPicked.get(from)
     if (!pick) return
@@ -1543,8 +1643,11 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = undefined
     t.stopsBeforeTheirLines = []
     t.historyTurnEnded = undefined
+    t.openAtTheCatchUpAndEndedAsHistory = undefined
+    t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
     if (!keepBindMs) {
+      t.aStopIsComingForTheTurnOpenAtTheCatchUp = false
       t.bindMs = Date.now()
       t.promptedSinceBind = false
       t.fresh = false
@@ -1809,8 +1912,13 @@ export class SessionTracker extends EventEmitter<{
       if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
+        if (t.remote && history !== t.historyTurnEnded) {
+          t.openAtTheCatchUpAndEndedAsHistory = history
+          t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = true
+        }
       }
       t.caughtUp = true
+      if (t.aStopIsComingForTheTurnOpenAtTheCatchUp) this.reopenTheTurnAStopIsComingFor(t)
     }
     const open = t.turns.open()
     const stop = open && this.takeStopBeforeItsLines(t, open)
@@ -1956,12 +2064,13 @@ export class SessionTracker extends EventEmitter<{
       if (b?.type !== 'tool_result') continue
       const noteIt = t.notedOnceItRan.get(b.tool_use_id)
       t.notedOnceItRan.delete(b.tool_use_id)
-      noteIt?.(b)
+      noteIt?.(b, obj)
       const open = t.openTools.get(b.tool_use_id)
       if (!open) continue
       t.openTools.delete(b.tool_use_id)
       const { main, ...call } = open
-      const did = main && !neverRan(b) ? claudeToolDid(call.name, call.input) : undefined
+      const did =
+        main && !neverRan(call.name, b, obj) ? claudeToolDid(call.name, call.input) : undefined
       t.info.lastAction = did ?? t.info.lastAction
       if (!t.caughtUp) continue
       if (did) this.emit('did', { tabId: t.info.tabId, what: did })
@@ -2006,7 +2115,10 @@ export class SessionTracker extends EventEmitter<{
       }
     }
     const pieces = claudeTurnPieces(obj)
+    if (aMainThreadUserRecordThatIsNoToolResult(obj)) this.forgetTheTurnOpenAtTheCatchUp(t)
+    else if (theTurnEndsHere(obj)) this.theTurnOpenAtTheCatchUpEndedOnDisk(t)
     for (const piece of pieces) {
+      this.linesAfterTheCatchUpGoOnWithItsOpenTurn(t, piece)
       if (piece === 'tool') {
         t.replyDone = false
         t.turns.toolUsed()
@@ -2052,8 +2164,10 @@ export class SessionTracker extends EventEmitter<{
       this.ingestToolDone(t, obj)
     }
     this.ingestTaskNotification(t, obj)
-    const output = t.caughtUp ? commandOutputOf(obj) : null
-    if (output) this.emit('command-output', { tabId: t.info.tabId, ...output })
+    const live = t.caughtUp || t.fresh || recTs >= t.bindMs
+    const output = live ? commandOutputOf(obj) : null
+    if (live) this.followOwnPick(t, obj, output?.text)
+    if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content
       let raw: string | null = null
@@ -2110,8 +2224,8 @@ export class SessionTracker extends EventEmitter<{
         const fp = raw ? this.resolvePath(t, raw) : null
         if (!fp && !shellWrites) continue
         const at = isFinite(recTs) ? recTs : Date.now()
-        const noteIt = (result?: ToolResultBlock): void => {
-          if (shellWrites && !(result && neverRan(result))) t.liveWrites++
+        const noteIt = (result?: ToolResultBlock, record?: TranscriptRecord): void => {
+          if (shellWrites && !(result && record && neverRan(b.name, result, record))) t.liveWrites++
           if (result?.is_error === true || !fp) return
           if (t.touched.noteToolCall(b.name, b.input, fp, at) && liveNow) t.liveWrites++
         }

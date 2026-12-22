@@ -2025,7 +2025,23 @@ no key.
   the real binary, with `[projects."<repo real path>"]` `trust_level = "trusted"` in its
   `CODEX_HOME/config.toml` (written by the test and by Koloft), showed "Folder access …
   Trust this folder?" for `<repo>/.claude/worktrees/<name>`. A second table for the
-  worktree path itself stopped it.
+  worktree path itself stopped it. Whether that run's TUI went over `--remote` was not
+  recorded, so it did not tell a version change from `--remote` (next entry).
+- **Codex CLI 0.177.3 (2026-12-17): the repository's table covers its linked worktree
+  without `--remote`, and not with it.** Homebrew cask build (standalone, macOS arm64),
+  a Python PTY at 120×40 answering the cursor, colour and keyboard queries, a throwaway
+  `HOME` and `CODEX_HOME` holding an API-key `auth.json` and a test provider on an unused
+  localhost port, `-c check_for_update_on_startup=false`, a one-commit repository with a
+  `git worktree add` at `<repo>/.claude/worktrees/wt`, the screen read at 12 s, no key
+  pressed. With `[projects."<repo real path>"]` `trust_level = "trusted"` alone: plain
+  `codex -C <worktree>` showed the composer and no question (3 runs of 3); `codex
+  --remote unix://<sock> -C <worktree>` against a `codex app-server --listen
+  unix://<sock>` in the same home showed "Folder access", the worktree path, "Trust this
+  folder?" (3 runs of 3). In the repository itself neither asked; a table for the
+  worktree path stopped the question both ways; with no table, plain `codex` in the
+  worktree asked with an extra line, "Note: You’re in a subdirectory of a Git project.
+  Trusting will apply to the repository root: <repo>", which the `--remote` question
+  does not show. Linux and the remote machine's Codex: not probed.
 - Unanswered, the question left `config.toml` byte-for-byte unchanged.
 - **Codex CLI 0.162.0 (2026-10-26) has no No**: in a git repository the question
   offers "1. Trust and continue / 2. Back to Agent Command Center". Picking 2 (↓ then
@@ -2938,6 +2954,22 @@ start, 0.178.0 wrote none. On both builds a new chat's logo animates at 6–7 fr
 second (8–9 KB/s while idle); 0.177.4 stops it once the composer holds text, 0.178.0 does
 not.
 
+**A bare resume keeps an old model version, and `-m` alone on a resume drops the thread's
+thinking level.** 2026-12-21, codex-cli 0.177.3 darwin-arm64, a throwaway `CODEX_HOME`, a
+stand-in Responses server set as a custom provider, `app-server --listen unix://` and the
+TUI on `--remote` in a python pty, one run per case. A thread started `-m gpt-6.1-sol -c
+model_reasoning_effort="high"` ran `gpt-6.1-sol` / `high` on `resume <id>`; `-m gpt-6.2-sol
+resume <id>` ran `gpt-6.2-sol` / `low` (that model's default), `thread/list` then gave
+`reasoningEffort: null`, and the next bare resume stayed on it. `thread/list` and
+`thread/read` give the thread's `model`, `reasoningEffort` and `modelProvider`. With two
+homes sharing one `sessions/`, `thread/read` answers from the asked home's own record: a
+home that never ran the thread gave `model: null`, and one that ran it before the other
+home changed its model still gave the old model, which its bare resume then ran.
+`model/list` listed the bundled OpenAI models under the custom provider too. Koloft
+dependent: `newerModelToResumeOn` (`src/agents/codex/main/codexSessions.ts`) asks the home
+the session last ran on, passes the thinking level with the model, and leaves a thread of
+another provider alone.
+
 ## 15. One login per CODEX_HOME, and its rate limits
 
 **The browser login ends on a loopback address that takes the redirect from anywhere on
@@ -3743,6 +3775,36 @@ scrollback) does not reach a remote tab: its TUI runs on the Mac, in xterm.js.
 **Ending.** A SIGTERM to the ssh client of an idle `--stdio` app-server ended the remote
 process within 0.3 s. Mid-turn: not probed.
 
+**A tab's `--listen` server left working with no client: Koloft's stop ends it, and a
+second server cannot resume its thread meanwhile.** Measured 2026-12-17,
+`@openai/codex@0.178.0-linux-arm64` (from `npm pack`, the native binary run directly) in
+the e2e sshd image (Docker, arm64, `--network none`) as `kuser`, no account: a stand-in
+Responses server in the container as the model provider (made-up key,
+`danger-full-access`, `approval_policy = "never"`) whose first answer was an
+`exec_command` of `sleep 90; touch <file>` (`yield_time_ms` 1000) and every later one a
+`write_stdin` poll (empty `chars`, `yield_time_ms` 20000), so the turn kept working. The
+server ran as `codexTabScript` starts it (`setsid nohup codex app-server --listen
+"unix://~/.koloft/cx/<instance>/<tab>.sock"`, its pid in `<tab>.pid`); a Node client
+(`ws`) sent `initialize`, `thread/start`, `turn/start` and `terminate()`d at the
+command's `item/started`. One run of each case.
+- With no client, 25 s on, the server, the command's `bash` and its `sleep` all still
+  ran and model requests kept coming.
+- `stopCodexServerCmd` and `sweepCodexServersCmd`, rendered from this repo, each ended the
+  server and the command in about 225 ms (exit 0); the file was never written.
+- A second `--listen` server on the same `CODEX_HOME`, asked `thread/resume` of that
+  thread while the first still ran it, answered `-32600 "thread <id> already has an active
+  writer"` (its log: `thread-store conflict`); the first server's `thread/loaded/list`
+  held the thread, the second's was empty. Once the first was stopped with
+  `stopCodexServerCmd`, the same `thread/resume` on the second answered `idle`, its last
+  turn `completed`, since the stand-in answered at once.
+- Whether the stopped turn reads `completed` depends on how fast the model answers the
+  killed command. Measured 2026-12-21 on the same setup, 4 s after the client left, two
+  runs each, the turn read with `thread/read` on a new server: the stop's SIGTERM ended
+  the command (`exited with code 143`) and Codex asked the model once more. An answer after 0
+  or 500 ms ended the turn `completed` with that answer (the stop took 0.23 and 0.65 s);
+  one after 3 s came too late, the stop's SIGKILL ended the server at 1.25 s, and the turn
+  read `interrupted`, `completedAt: null`.
+
 **A `--stdio` app-server outlives a link that drops without a word.** Measured 2026-10-17,
 `@openai/codex@0.162.0` by npm on the Docker SSH lab's Debian 12 target, reached from the
 Mac's OpenSSH through the lab's jump host on one ControlMaster (`ControlPersist=yes`,
@@ -3786,6 +3848,24 @@ app-server on the same `CODEX_HOME` resuming the thread drew the TUI's "This con
 is open in another app" (§5). SIGKILL to every process of the tree ended them, and the
 resume then worked. Debian's `sh` (dash) refuses `kill -KILL -- -<pgid>` ("Illegal number:
 -"); `kill -- -<pgid>` and `kill -s KILL <pid> …` work.
+
+**A turn left with no client finishes, and a later server's `thread/resume` hands it back
+`completed` under the same id.** Checked 2026-12-21 with codex-cli 0.177.3 on macOS, one
+run each, a throwaway `CODEX_HOME` with a made-up API key and a local stand-in Responses
+server that answered after 6 s: `app-server --listen ws://…`, `thread/start`, `turn/start`
+(its reply's `turn.id`), the WebSocket closed 0.8 s later. With the server left 10 s, the
+stand-in answered, and after a SIGKILL to the server's process group a fresh stdio
+`app-server`'s `thread/resume` answered the thread `idle` and that turn
+`{id: <the same id>, status: "completed", completedAt, items: [userMessage, agentMessage
+"LAST-WORDS-1"]}`. With the server SIGKILLed 1 s after the close, before the answer, the
+same resume held the turn `status: "interrupted"`, `completedAt: null`, only its
+`userMessage`. So the id `turn/started` gave says, on the next resume, whether that turn
+ran to its end while nobody watched. The TUI's own first resume does not show it: the
+real TUI (`--remote ws://<relay> -C <dir> resume <id>`, in a Python pty, the same day and
+build) sent `thread/resume` with `excludeTurns: true`, and the reply's `thread.turns` was
+`[]`; it then paged with `thread/turns/list` and `thread/items/list`. A `thread/read
+{threadId, includeTurns: true}` from another stdio `app-server` on that home answered the
+turn `completed` with its 2 items.
 
 **`--listen` refuses a socket folder others can write.** Measured 2026-10-17 on an Ubuntu
 24.04.5 VM (tart, arm64, kernel 7.0), `@openai/codex@0.162.0` by npm, login umask `0002`:
@@ -3917,6 +3997,29 @@ account); one run of each case unless a bullet says more.
     `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
     went out as `turn/steer` of it; refused the same way, the TUI sent the words as
     `turn/start`.
+
+**The machine owner's own `~/.codex` reaches a server on Koloft's home only through
+links.** Measured 2026-12-17, `@openai/codex@0.177.3` by npm in `node:22-bookworm-slim`
+(Docker, arm64) as a non-root user, `codex app-server --stdio` with `CODEX_HOME` =
+`~/.koloft/codex-home` and a JSON-RPC client sending `initialize` (`experimentalApi:
+true`), `config/read {cwd}`, `thread/start`, `turn/start` and `config/value/write`; a
+stand-in Responses provider that saved each request body. `~/.codex/AGENTS.md` held one
+codeword, `~/.codex/config.toml` a `developer_instructions` codeword and an
+`[mcp_servers.probe]` whose command touched a file; the server got `-c
+developer_instructions=` with a third codeword, as a tab's does (§17).
+
+| Koloft's home | in the model request | MCP server | `config/read` `developer_instructions` |
+|---|---|---|---|
+| its own `config.toml` (the provider only), no `AGENTS.md` | Koloft's word only | not started | Koloft's |
+| `AGENTS.md` and `config.toml` symbolic links to `~/.codex`'s | the `AGENTS.md` word and Koloft's; not the owner's `developer_instructions` | started | Koloft's |
+| the same links, `-c` holding the owner's text, a blank line, then Koloft's | all three | started | both, in that order |
+| the same links, no `-c developer_instructions` | the `AGENTS.md` word and the owner's | started | the owner's |
+
+`config/value/write` through the linked `config.toml` answered `filePath` = the link's
+path, wrote the key into `~/.codex/config.toml`, and left the link a link. So a remote
+tab's server, started with Koloft's `-c developer_instructions=`, gets the owner's text
+only when Koloft reads it first from a server without that flag (the side app-server)
+and puts it in front.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
@@ -4376,7 +4479,8 @@ Codex's own full-screen screen from one that prints and exits.
   `features.default_mode_request_user_input`, `model_reasoning_effort`), the server's
   (`mcp_servers.<name>.env_vars`, `mcp_servers.<name>.default_tools_approval_mode`,
   `sandbox_workspace_write.writable_roots` and `.network_access`,
-  `developer_instructions`, a resume's `approval_policy` and `sandbox_mode`, and the four
+  `developer_instructions`, `shell_environment_policy.inherit`, `.include_only` and
+  `.filters.<pattern>` (§38), a resume's `approval_policy` and `sandbox_mode`, and the four
   `hooks.<Event>=[{matcher=…,hooks=[{type="command",command=…}]}]`, one per event, five
   hooks in all), and Assist's
   `approval_policy="never"`. Each one alone and all of them at once on `exec` exited 0.
@@ -4550,6 +4654,17 @@ sentence, then `ls`, then `DONE`; turn 2 was sent with `thread/queue/add`.
   same, and so after `/compact` (one `compacted` record with the same keys). The
   compaction request differs only by `client_metadata.originator: "codex-tui"` on
   0.179.0 (openai/codex#68053); its text is the same.
+- **An MCP tool call is a `mcpToolCall` item.** 2026-12-18, `codex app-server
+  generate-json-schema` of 0.177.3 and of 0.179.0 (`npm pack
+  @openai/codex@0.179.0-darwin-arm64`), `definitions.ThreadItem` in
+  `codex_app_server_protocol.v2.schemas.json`, the same on both: required `type:
+  "mcpToolCall"`, `id`, `server`, `tool` (strings), `arguments` (any JSON) and `status`
+  (`inProgress`, `completed` or `failed`); optional `result` (`{content[],
+  structuredContent?, _meta?}`), `error` (`{message}`), `durationMs`, `appContext`
+  (`{connectorId, appName?, actionName?, linkId?, resourceUri?}`), `pluginId`,
+  `environmentId`, `readOnlyHint`, `mcpAppUi`, `mcpAppResourceUri`. Read from the schema;
+  no real turn with an MCP server was run for this. Koloft names a finished call by its
+  `tool` alone ("Used <tool>"), as it names a Claude Code MCP tool without its server.
 
 ## 20. A question the model asks, and an MCP server's form
 
@@ -6983,7 +7098,34 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   `BASH_ENV` too.** With `-c shell_environment_policy.inherit=core` the same command saw no
   `KOLOFT_TAB_PASS`, no `KOLOFT_TAB_ID`, no `ZDOTDIR` and no `BASH_ENV`, so the shell never
   reads the files that put Koloft's shim folder on `PATH` (§12) and `koloft` is not found
-  there at all.
+  there at all, unless the `PATH` the app-server was started with already holds that folder.
+- **How the policy is worked out** (`populate_env`, `codex-rs/protocol/src/shell_environment.rs`
+  at `rust-v0.169.0`, the same at `rust-v0.177.3`): `inherit` picks the start (`core` = `PATH
+  SHELL TMPDIR TEMP TMP HOME LANG LC_ALL LC_CTYPE LOGNAME USER`), then the default excludes
+  (`*KEY*`, `*SECRET*`, `*TOKEN*`, only with `ignore_default_excludes = false`), then
+  `exclude`, then `set` is added, then only names matching `include_only` stay, those from
+  `set` too. `filters` (`{"<pattern>" = "include" | "exclude"}`) is the newer way to write
+  both lists; a config with `filters` and either list is refused ("cannot mix `filters`
+  with legacy `exclude` or `include_only`"). Patterns take `*` and ignore case.
+- **`inherit="all"` with `include_only` naming the core variables gives what `core` gives,
+  plus any name added, with no value on the command line.** 2026-12-21, codex-cli 0.169.0,
+  0.177.3 and 0.179.0 (macOS 27.2, arm64), `codex app-server --stdio` in a temp `CODEX_HOME`, a
+  stand-in Responses API answering one `exec_command` that prints the names in `env`. With
+  the owner's `inherit = "core"` alone, `KOLOFT_TAB_PASS` and `ZDOTDIR` were gone; with
+  `-c shell_environment_policy.inherit="all"` and `-c
+  shell_environment_policy.include_only=[<core>,<names in set>,"KOLOFT_*","ZDOTDIR"]` they
+  were there, and a private variable of the owner's still was not. The same held for an
+  owner's `include_only` (the list repeated with ours added; `-c` replaces it) and
+  `filters` (`-c 'shell_environment_policy.filters.KOLOFT_*="include"'`, merged into the
+  owner's table).
+- **A name with a dot cannot go in `filters` by flag**: on 0.177.3 `-c
+  shell_environment_policy.filters.MY.VAR="include"` stopped the app-server at start
+  ("unknown variant `VAR`"), as the flag splits its key on every dot (§26). `?` stands for
+  any one character in a pattern, so the app-server starts with `filters.MY?VAR="include"`
+  (zsh itself hands no dotted name on to a command, with or without the flag). A name
+  given by flag takes the place of the same name in the owner's `filters`, an `exclude` too.
+- `config/read` hands the policy back as `config.shell_environment_policy`, every field
+  there, `null` when not set.
 - Measured 2026-11-21: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), `codex exec -s
   read-only` in a temp `CODEX_HOME` against a fake Responses API (`env_key` provider) that
   answered with one `exec_command`. The app-server Koloft runs gets `KOLOFT_TAB_PASS` in the
@@ -6992,7 +7134,8 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   that, not run.
 
 Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-server in
-`src/agents/codex/main/codexSessions.ts`.
+`src/agents/codex/main/codexSessions.ts`; `commandsKeepKoloftsVariables` in
+`src/agents/codex/main/codexLaunchConfig.ts`.
 
 ## 39. A model error inside a turn: the `error` notification and `systemError`
 
@@ -7226,12 +7369,19 @@ One run per case.
   `gpt-6.3-astra` while it was at capacity, drew `◦ Reconnecting... 1/5 (2m …` where it
   draws `Working`; its rollout held no error. Another stalled tab drew only `Working (2m
   59s …)` and `⚠ 1 warning`, so not every stall seen that night showed this retry.
-- **The real service over the app-server: not caught yet.** 2026-12-14 13:21–14:08Z (a
-  copied ChatGPT login), every `codex exec` probe (`gpt-6.1-sol`, `gpt-6.3-astra`,
-  `gpt-6-luna`, `gpt-6.2-sol`, the default; 3 rounds) and every app-server turn on the
-  four named models (33 rounds, one a minute) answered. That the real service's retry carries
-  the capacity words in `additionalDetails` is inferred from §43's `exec --json` line, which
-  prints `message (additionalDetails)`, and from the TUI line above.
+- **The real service sends the same two shapes.** Read on 2026-12-22 from the saved
+  app-server traffic of real runs on a ChatGPT login, 2026-12-10 to 2026-12-14
+  (`gpt-6.2-astra`, `gpt-6.3-astra` and `gpt-6.2-sol`, a Node client on a stdio
+  `app-server`): 289 capacity errors in 122 of 399 runs, every one with `willRetry: true`,
+  `message: "Reconnecting... n/5"` and `additionalDetails: "Selected model is at capacity.
+  Please try a different model."`; 127 had `codexErrorInfo: "serverOverloaded"`, 162
+  `{"responseStreamDisconnected":{"httpStatusCode":null}}`. One other retry in them, a real
+  dropped stream, had neither the kind nor the words.
+- **A wait lasts 5 to 7 minutes a try**: 302–411 s between two tries, median 353–357 s (106
+  waits). Just before the next `error` come `turn/moderationMetadata`,
+  `account/rateLimits/updated` and often `thread/tokenUsage/updated`, within 0.1 s of it.
+- **0.169.0 never told the first try**: its count began at `2/5` in 56 waits of 57 (at `3/5`
+  in one), so the first word came one wait late; 0.177.3 began at `1/5` in all 126.
 
 Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
 reads an `error` with `willRetry: true` whose `codexErrorInfo` or `additionalDetails` says

@@ -19,6 +19,7 @@ export class WebPages {
   private ownerWaiters = new Map<number, ((owner: string | null) => void)[]>()
   private overlay = new Set<number>()
   private gestures = new WeakMap<WebContents, number>()
+  private openers = new WeakMap<WebContents, WebContents>()
 
   constructor(private d: WebPagesDeps) {}
 
@@ -37,8 +38,14 @@ export class WebPages {
     this.watchers.push(watch)
   }
 
-  popupOpened(popup: WebContents): void {
+  popupOpened(popup: WebContents, opener: WebContents): void {
+    this.openers.set(popup, opener)
     for (const w of this.watchers) w(popup)
+  }
+
+  tabPageBehind(page: WebContents): WebContents {
+    const opener = this.openers.get(page)
+    return opener ? this.tabPageBehind(opener) : page
   }
 
   ownerOf(page: WebContents): string | undefined {
@@ -107,7 +114,7 @@ export class WebPages {
   }
 
   isOverlay(contents: WebContents): boolean {
-    return this.overlay.has(contents.id)
+    return this.overlay.has(this.tabPageBehind(contents).id)
   }
 
   watchGestures(): void {

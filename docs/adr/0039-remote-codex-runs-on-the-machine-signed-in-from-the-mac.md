@@ -17,7 +17,9 @@ through `ssh … codex app-server proxy`, speaks WebSocket over that line, and a
 opens a new line and resumes the thread. After the TUI's `initialized` the relay signs
 the server in with `chatgptAuthTokens` read from the picked account's home on the Mac,
 holds the TUI's frames until `account/login/completed`, and answers every token refresh
-request itself. Closing the tab ends the server. Quitting Koloft ends it too, unless
+request itself. Closing the tab ends the server; when ssh is down then, the server is
+left, and its row reads running with no tab until Force Close, or a resume of that
+session, ends it, since no other server can resume a thread one still runs. Quitting Koloft ends it too, unless
 its tab's turn is still working: that server is left to finish the turn with no client,
 as a remote Claude tab's tmux is. The first launch or side question on a
 machine in each app run ends the servers a crash or a quit left behind, the side

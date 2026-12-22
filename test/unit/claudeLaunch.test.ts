@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
@@ -12,7 +13,17 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
+const homeOfThisMac = await vi.hoisted(async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  return (process.env.HOME = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-claude-home-')))
+})
+
+afterAll(() => {
+  for (const dir of [app.getPath('userData'), homeOfThisMac])
+    fs.rmSync(dir, { recursive: true, force: true })
+})
 
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { CreateTabOptions } from '@shared/types'
@@ -23,6 +34,8 @@ import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
 import { mirrorHookDir, tabPackageDir } from '../../src/main/remote/paths'
 import { mirrorProjectsRoot } from '../../src/agents/claude/main/claudeMirror'
 import type { BytesResult } from '../../src/main/remote/ssh'
+import { BackgroundFile } from '../../src/main/backgroundFile'
+import { SessionOwnPicks } from '../../src/main/sessionOwnPicks'
 import { meta, NOW_MS, NOW_S, usage } from './helpers/accounts'
 import {
   claudeBackendIn,
@@ -35,8 +48,10 @@ import {
   shellOnThisMacAsTheMachine,
   type ClaudeSetup,
   type MachineSetup,
+  type TabStarted,
   type World
 } from './helpers/agentTabs'
+import { trackerWiredAsTheAppWiresIt } from './helpers/claudeRunState'
 
 const TAB = 'pty-t1'
 let world: World
@@ -360,5 +375,432 @@ describe('a Claude Code session started on another machine', () => {
     const tabId = await startedThere(backend, { resumeSessionId: stillRunning })
     expect(bindSession).toHaveBeenCalledWith(tabId, '', stillRunning, MACHINE_FOLDER)
     expect(movePick).not.toHaveBeenCalled()
+  })
+})
+
+// CC§3
+describe.each([
+  { where: 'on this Mac', machine: false },
+  { where: 'on another machine', machine: true }
+])('a Claude Code conversation opened again $where', ({ machine }) => {
+  const READS_CLAUDES_OWN_FILES = /\.claude\b[\s\S]*\bprojects\b/
+  const PAST_THE_FIRST_READ_FROM_THE_END = 'x'.repeat(200 * 1024)
+  const prompt = (content: string): object => ({ type: 'user', message: { role: 'user', content } })
+  const reply = (model: string, more: object = {}): object => ({
+    type: 'assistant',
+    isSidechain: false,
+    ...more,
+    message: { role: 'assistant', model, content: [{ type: 'text', text: 'ok' }] }
+  })
+  const claudeFolder = (): string => path.join(machine ? world.home : homeOfThisMac, '.claude')
+  const transcriptIn = (projects: string, sessionId: string): string => {
+    const folder = path.join(projects, '-work')
+    fs.mkdirSync(folder, { recursive: true })
+    return path.join(folder, `${sessionId}.jsonl`)
+  }
+  const write = (file: string, records: object[]): void =>
+    fs.writeFileSync(file, records.map((r) => `${JSON.stringify(r)}\n`).join(''))
+  const conversation = (records: object[]): string => {
+    const sessionId = randomUUID()
+    write(transcriptIn(path.join(claudeFolder(), 'projects'), sessionId), records)
+    if (machine)
+      write(transcriptIn(mirrorProjectsRoot(world.userData, MACHINE), sessionId), [
+        reply('claude-fable-5-1')
+      ])
+    return sessionId
+  }
+  const claudesFilesReadThere = (): MachineSetup['run'] => {
+    const overSsh = recordingSsh()
+    const inItsShell = shellOnThisMacAsTheMachine(
+      () => world.home,
+      () => loginShell
+    )
+    return (cmd, opts) => {
+      const script = Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
+      return (READS_CLAUDES_OWN_FILES.test(script) ? inItsShell : overSsh.run)(cmd, opts)
+    }
+  }
+  const lineThatStarted = (started: TabStarted[]): string =>
+    machine
+      ? fs.readFileSync(path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`), 'utf8')
+      : started.at(-1)!.typedLine!
+  const withClaudesSettings = async (
+    settings: object,
+    during: () => Promise<void>
+  ): Promise<void> => {
+    fs.mkdirSync(claudeFolder(), { recursive: true })
+    const file = path.join(claudeFolder(), 'settings.json')
+    fs.writeFileSync(file, JSON.stringify(settings, null, 2))
+    try {
+      await during()
+    } finally {
+      fs.rmSync(file)
+    }
+  }
+  const modelNamedFor = async (
+    sessionId: string,
+    asked: { model?: string } = {}
+  ): Promise<string> => {
+    const { started, pty } = recordingPty(TAB)
+    const cwd = machine ? ON_THE_MACHINE : world.repo
+    const backend = claudeBackendIn(world, pty, { machine: { run: claudesFilesReadThere() } })
+    expect(await backend.resume({ sessionId, cwd, ...asked })).toMatchObject({ ok: true })
+    const line = lineThatStarted(started)
+    expect(line).toMatch(new RegExp(`--resume'? '?${sessionId}`))
+    return /--model'? '?([\w.-]+)/.exec(line)?.[1] ?? 'no model'
+  }
+
+  it.each([
+    {
+      ran: 'last answered by an old Opus, after an earlier part on Sonnet and before a helper’s reply, a made-up one and a long tool result',
+      records: [
+        reply('claude-sonnet-5-6'),
+        reply('claude-opus-5-5'),
+        ...Array.from({ length: 5 }, () => reply('claude-haiku-5-5', { isSidechain: true })),
+        reply('<synthetic>'),
+        prompt(PAST_THE_FIRST_READ_FROM_THE_END)
+      ],
+      named: 'opus'
+    },
+    {
+      ran: 'the owner moved from Opus to Sonnet',
+      records: [reply('claude-opus-5-6'), prompt('go on'), reply('claude-sonnet-5')],
+      named: 'sonnet'
+    },
+    {
+      ran: 'on a Haiku whose name ends in its date',
+      records: [reply('claude-haiku-4-5-20251001')],
+      named: 'haiku'
+    },
+    {
+      ran: 'on a model of a custom endpoint, of no family Koloft knows',
+      records: [reply('claude-opus-5-5'), reply('gw-model-x')],
+      named: 'no model'
+    },
+    { ran: 'that has no reply yet', records: [prompt('hello')], named: 'no model' }
+  ])('one $ran names $named', async ({ records, named }) => {
+    expect(await modelNamedFor(conversation(records))).toBe(named)
+  })
+
+  it('keeps the model its caller names', async () => {
+    expect(await modelNamedFor(conversation([reply('claude-opus-5-5')]), { model: 'haiku' })).toBe(
+      'haiku'
+    )
+  })
+
+  it.each([
+    { inSettings: 'opusplan', named: 'no model' },
+    { inSettings: 'claude-opus-5-5', named: 'no model' },
+    { inSettings: 'opus', named: 'opus' }
+  ])(
+    'one that ran on Opus, while Claude Code’s own settings there say $inSettings, names $named',
+    async ({ inSettings, named }) => {
+      const sessionId = conversation([reply('claude-opus-5-5')])
+      await withClaudesSettings({ model: inSettings }, async () =>
+        expect(await modelNamedFor(sessionId)).toBe(named)
+      )
+    }
+  )
+
+  it('still starts, naming no model, when its file cannot be read', async () => {
+    const sessionId = randomUUID()
+    fs.mkdirSync(transcriptIn(path.join(claudeFolder(), 'projects'), sessionId))
+    expect(await modelNamedFor(sessionId)).toBe('no model')
+  })
+
+  describe('with what Koloft remembers of it', () => {
+    let remembered: string
+    beforeEach(() => (remembered = path.join(world.home, 'session-own-picks.json')))
+
+    const LAST_LINE_READ = 'the last line written so far'
+    const printed = (words: string): object =>
+      prompt(`<local-command-stdout>${words}</local-command-stdout>`)
+    const EFFORT_HIGH = printed(
+      'Set effort level to high (saved as your default for new sessions): Comprehensive'
+    )
+    const EFFORT_MAX = printed('Set effort level to max (this session only): Maximum capability')
+    const EFFORT_AUTO = printed('Effort level set to auto')
+    const MODEL_SONNET = printed(
+      'Set model to `Sonnet 5.6` and saved as your default for new sessions'
+    )
+    const HAIKU_AT_MEDIUM = printed(
+      'Set model to `Haiku 5.5` for this session only with `medium` effort'
+    )
+    const OPUS_PLAN = printed(
+      'Set model to `Opus in plan mode, else Sonnet` and saved as your default for new sessions'
+    )
+    const OPUS_ANSWERED = [prompt('hello'), reply('claude-opus-5-6')]
+
+    const projectsTheTrackerReads = (): string =>
+      machine ? mirrorProjectsRoot(world.userData, MACHINE) : path.join(claudeFolder(), 'projects')
+    const written = (sessionId: string, records: object[]): void => {
+      const lines = records.map((r) => `${JSON.stringify(r)}\n`).join('')
+      const places = new Set([path.join(claudeFolder(), 'projects'), projectsTheTrackerReads()])
+      for (const projects of places) fs.appendFileSync(transcriptIn(projects, sessionId), lines)
+    }
+
+    type Conversation = { sessionId: string; source: string; records: object[] }
+    const koloftStarted = (
+      stillRunning: ReadonlySet<string> = new Set()
+    ): {
+      open: (launch: Partial<CreateTabOptions>, conversations?: Conversation[]) => Promise<string[]>
+      tabEnds: () => void
+      quit: () => Promise<void>
+    } => {
+      const tracker = trackerWiredAsTheAppWiresIt()
+      const picks = new SessionOwnPicks(remembered)
+      tracker.on('update', (all) =>
+        picks.note(all.map((s) => ({ ...s, backendId: 'claude' as const })))
+      )
+      const { started, pty } = recordingPty(TAB)
+      const cwd = machine ? ON_THE_MACHINE : world.repo
+      const backend = claudeBackendIn(world, pty, {
+        machine: { run: claudesFilesReadThere(), alive: () => stillRunning },
+        realTracker: tracker,
+        keptPickOf: (sessionId) => picks.of('claude', sessionId)
+      })
+      const everythingNoted = async (): Promise<void> => {
+        tracker.updateSoon()
+        await new Promise((r) => tracker.once('update', r))
+      }
+      return {
+        open: async (launch, conversations = []) => {
+          const anEarlierSessionHadThisTab = tracker.list().length > 0
+          const made = await backend.create({ kind: 'claude', cwd, tabId: TAB, ...launch })
+          expect(made).toMatchObject({ ok: true })
+          if (anEarlierSessionHadThisTab) await everythingNoted()
+          if (!machine) tracker.track(TAB, cwd)
+          for (const { sessionId, source, records } of conversations) {
+            const transcript = transcriptIn(projectsTheTrackerReads(), sessionId)
+            tracker.bindSession(TAB, transcript, sessionId, world.repo, '', source)
+            const title = `${LAST_LINE_READ} (${randomUUID()})`
+            written(sessionId, [...records, { type: 'custom-title', customTitle: title }])
+            await vi.waitFor(() => expect(tracker.list()[0].title).toBe(title), { timeout: 5000 })
+          }
+          await everythingNoted()
+          return [...lineThatStarted(started).matchAll(/--(model|effort)'? '?([\w.-]+)/g)].map(
+            ([, flag, value]) => `${flag} ${value}`
+          )
+        },
+        tabEnds: () => tracker.setAlive(TAB, false),
+        quit: async () => {
+          tracker.untrack(TAB)
+          picks.flushSync()
+          await BackgroundFile.whenAllWritten()
+        }
+      }
+    }
+
+    const oneRunOfKoloft = async (
+      launch: Partial<CreateTabOptions>,
+      conversations: Conversation[] = [],
+      stillRunning?: ReadonlySet<string>
+    ): Promise<string[]> => {
+      const koloft = koloftStarted(stillRunning)
+      const named = await koloft.open(launch, conversations)
+      await koloft.quit()
+      return named
+    }
+
+    const openedAgainAfter = async (
+      launch: Partial<CreateTabOptions>,
+      records: object[]
+    ): Promise<string[]> => {
+      const sessionId = randomUUID()
+      await oneRunOfKoloft(launch, [{ sessionId, source: 'startup', records }])
+      return oneRunOfKoloft({ resumeSessionId: sessionId })
+    }
+
+    it.each<{
+      was: string
+      launch?: Partial<CreateTabOptions>
+      records: object[]
+      named: string[]
+    }>([
+      {
+        was: 'opened at high names high',
+        launch: { effort: 'high' },
+        records: OPUS_ANSWERED,
+        named: ['model opus', 'effort high']
+      },
+      {
+        was: 'opened at low and set to high with /effort names high, with no message sent since',
+        launch: { effort: 'low' },
+        records: [...OPUS_ANSWERED, EFFORT_HIGH],
+        named: ['model opus', 'effort high']
+      },
+      {
+        was: 'set to high and then to max for that session alone names max',
+        records: [EFFORT_HIGH, ...OPUS_ANSWERED, EFFORT_MAX],
+        named: ['model opus', 'effort max']
+      },
+      {
+        was: 'opened at high and set to auto names no level',
+        launch: { effort: 'high' },
+        records: [...OPUS_ANSWERED, EFFORT_AUTO],
+        named: ['model opus']
+      },
+      {
+        was: 'opened with nothing named and never changed names no level',
+        records: OPUS_ANSWERED,
+        named: ['model opus']
+      },
+      {
+        was: 'opened at medium whose last turn ran a skill that raised the level for itself names medium',
+        launch: { effort: 'medium' },
+        records: [
+          ...OPUS_ANSWERED,
+          prompt('/deep-review'),
+          { ...reply('claude-opus-5-6'), effort: 'xhigh', perTurnEffort: 'xhigh' }
+        ],
+        named: ['model opus', 'effort medium']
+      },
+      {
+        was: 'moved in the /model picker to Haiku at medium names both, with no reply from Haiku yet',
+        launch: { effort: 'high' },
+        records: [...OPUS_ANSWERED, HAIKU_AT_MEDIUM],
+        named: ['model haiku', 'effort medium']
+      },
+      {
+        was: 'moved with /model to Haiku before its first message names Haiku',
+        records: [HAIKU_AT_MEDIUM],
+        named: ['model haiku', 'effort medium']
+      },
+      {
+        was: 'moved with /model to Sonnet in the middle of a turn Opus then finished names Sonnet',
+        records: [...OPUS_ANSWERED, MODEL_SONNET, reply('claude-opus-5-6')],
+        named: ['model sonnet']
+      },
+      {
+        was: 'moved with /model to Sonnet, which answered, and then answered by Opus names Opus',
+        records: [MODEL_SONNET, reply('claude-sonnet-5-6'), ...OPUS_ANSWERED],
+        named: ['model opus']
+      },
+      {
+        was: 'moved with /model to Sonnet and then to Opus in plan mode, before any reply, names the model of its last reply',
+        records: [...OPUS_ANSWERED, MODEL_SONNET, OPUS_PLAN],
+        named: ['model opus']
+      },
+      {
+        was: 'opened with Haiku named and closed before its first reply names Haiku',
+        launch: { model: 'haiku' },
+        records: [prompt('hello')],
+        named: ['model haiku']
+      }
+    ])('one $was', async ({ launch = {}, records, named }) => {
+      expect(await openedAgainAfter(launch, records)).toEqual(named)
+    })
+
+    it('one opened at high names high each time it is opened again, and after a /clear in its tab the new conversation does too', async () => {
+      const [first, cleared] = [randomUUID(), randomUUID()]
+      const answered = { records: OPUS_ANSWERED }
+      await oneRunOfKoloft({ effort: 'high' }, [
+        { sessionId: first, source: 'startup', ...answered }
+      ])
+      const named = ['model opus', 'effort high']
+      expect(
+        await oneRunOfKoloft({ resumeSessionId: first }, [
+          { sessionId: first, source: 'resume', ...answered },
+          { sessionId: cleared, source: 'clear', ...answered }
+        ])
+      ).toEqual(named)
+      expect(await oneRunOfKoloft({ resumeSessionId: cleared })).toEqual(named)
+    })
+
+    it.each(['opusplan', 'claude-opus-5-5'])(
+      'one moved with /model to Sonnet names no model while Claude Code’s own settings there say %s',
+      (inSettings) =>
+        withClaudesSettings({ model: inSettings }, async () => {
+          expect(await openedAgainAfter({}, [...OPUS_ANSWERED, MODEL_SONNET])).toEqual([])
+        })
+    )
+
+    it('one moved with /model to Haiku names Haiku even when its file cannot be read', async () => {
+      const resumeSessionId = randomUUID()
+      const records = [...OPUS_ANSWERED, HAIKU_AT_MEDIUM]
+      await oneRunOfKoloft({}, [{ sessionId: resumeSessionId, source: 'startup', records }])
+      const file = transcriptIn(path.join(claudeFolder(), 'projects'), resumeSessionId)
+      fs.rmSync(file)
+      fs.mkdirSync(file)
+      expect(await oneRunOfKoloft({ resumeSessionId })).toEqual(['model haiku', 'effort medium'])
+    })
+
+    it('one Koloft has no record of names no level, though its transcript has a /effort', async () => {
+      const sessionId = randomUUID()
+      written(sessionId, [EFFORT_HIGH, ...OPUS_ANSWERED])
+      expect(await oneRunOfKoloft({ resumeSessionId: sessionId })).toEqual(['model opus'])
+    })
+
+    it('one moved with /model to Sonnet and then opened with Haiku named names Haiku the next time, with no reply from it yet', async () => {
+      const resumeSessionId = randomUUID()
+      await oneRunOfKoloft({}, [
+        {
+          sessionId: resumeSessionId,
+          source: 'startup',
+          records: [...OPUS_ANSWERED, MODEL_SONNET]
+        }
+      ])
+      expect(
+        await oneRunOfKoloft({ resumeSessionId, model: 'haiku' }, [
+          { sessionId: resumeSessionId, source: 'resume', records: [] }
+        ])
+      ).toEqual(['model haiku'])
+      expect(await oneRunOfKoloft({ resumeSessionId })).toEqual(['model haiku'])
+    })
+
+    it.each([
+      { set: 'after its tab was bound names max', msFromNow: 60_000, level: 'max' },
+      {
+        set: 'before its tab was bound names the level it was opened with',
+        msFromNow: -60_000,
+        level: 'low'
+      }
+    ])(
+      'one whose /effort max is read together with its old history, but was typed $set',
+      async ({ msFromNow, level }) => {
+        const resumeSessionId = randomUUID()
+        const timestamp = new Date(Date.now() + msFromNow).toISOString()
+        written(resumeSessionId, [...OPUS_ANSWERED, { ...EFFORT_MAX, timestamp }])
+        await oneRunOfKoloft({ resumeSessionId, effort: 'low' }, [
+          { sessionId: resumeSessionId, source: 'resume', records: [] }
+        ])
+        expect(await oneRunOfKoloft({ resumeSessionId })).toEqual(['model opus', `effort ${level}`])
+      }
+    )
+
+    it('one opened at high still names high after its tab ended and another session was started in that tab', async () => {
+      const [earlier, later] = [randomUUID(), randomUUID()]
+      const koloft = koloftStarted()
+      await koloft.open({ effort: 'high' }, [
+        { sessionId: earlier, source: 'startup', records: OPUS_ANSWERED }
+      ])
+      koloft.tabEnds()
+      await koloft.open({}, [{ sessionId: later, source: 'startup', records: OPUS_ANSWERED }])
+      await koloft.quit()
+      expect(await oneRunOfKoloft({ resumeSessionId: earlier })).toEqual([
+        'model opus',
+        'effort high'
+      ])
+    })
+
+    it.runIf(machine)(
+      'one still running there, attached to again with another model and level named, keeps the ones it runs on for the next time it is opened',
+      async () => {
+        const resumeSessionId = randomUUID()
+        await oneRunOfKoloft({}, [
+          {
+            sessionId: resumeSessionId,
+            source: 'startup',
+            records: [...OPUS_ANSWERED, HAIKU_AT_MEDIUM]
+          }
+        ])
+        await oneRunOfKoloft(
+          { resumeSessionId, model: 'sonnet', effort: 'low' },
+          [],
+          new Set([resumeSessionId])
+        )
+        expect(await oneRunOfKoloft({ resumeSessionId })).toEqual(['model haiku', 'effort medium'])
+      }
+    )
   })
 })

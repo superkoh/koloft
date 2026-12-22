@@ -18,6 +18,7 @@ import { GithubRepos } from '../../../src/main/githubRepos'
 import type { RemoteTab } from '../../../src/main/host/host'
 import { Hosts } from '../../../src/main/host/hosts'
 import { localHost } from '../../../src/main/host/localHost'
+import type { Machine } from '../../../src/main/host/machine'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
@@ -252,6 +253,8 @@ export interface ClaudeSetup {
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
   tracker?: Partial<ClaudeBackendDeps['tracker']>
+  realTracker?: ClaudeBackendDeps['tracker']
+  keptPickOf?: ClaudeBackendDeps['keptPickOf']
   events?: ClaudeBackendDeps['events']
   hookSettings?: ClaudeBackendDeps['hookSettings']
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
@@ -263,9 +266,10 @@ export interface ClaudeSetup {
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
   return new ClaudeBackend({
     pty,
-    tracker: {
+    tracker: c.realTracker ?? {
       track: () => {},
       movePick: () => {},
+      setOwnPick: () => {},
       bindSession: () => {},
       untrack: () => {},
       list: () => [],
@@ -321,7 +325,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     error: () => {},
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
-    messages: c.messages
+    messages: c.messages,
+    keptPickOf: c.keptPickOf ?? (() => undefined)
   } as unknown as ClaudeBackendDeps)
 }
 
@@ -392,6 +397,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     docsWritingOn,
     pickHome: () => ({ account: 'work', home: accountHome }),
     apiKeyOf: async () => a.apiKey,
+    keptPickOf: () => undefined,
+    listedModels: async () => undefined,
     playwrightBin: tools,
     startToolShim,
     browserEndpoint: () => '',
@@ -424,6 +431,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
 export interface CodexSetup extends WiredIntoTheApp {
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
+  realMachine?: (name: string) => Machine
   agentTools?: boolean
   builtInStatusLine?: boolean
   browserEndpoint?: string
@@ -454,6 +462,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
       instance: 'table-instance',
       connected: () => true,
       machine: (name) =>
+        c.realMachine?.(name) ??
         standInMachine(name, {
           run: (cmd) => {
             const readable = readableCommand(cmd)

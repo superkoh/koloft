@@ -35,7 +35,7 @@ const CLOSING_FILE = path.join(SHARED, 'closing')
 const LAST_USE_FILE = path.join(SHARED, 'last-use')
 const LOCK_FILE = path.join(KIT, 'lock')
 const COPIES_LOCK_FILE = path.join(KIT, 'copies.lock')
-const COPYING_LOCKS = path.join(KIT, 'copying')
+const COPYING_LOCK_FILE = path.join(KIT, 'copying.lock')
 const RUNS = path.join(SHARED, 'runs')
 const LEASE_FILE = 'copy'
 const STOPPED_FILE = 'stopped'
@@ -63,13 +63,16 @@ const NOT_COPIED_INTO_THE_VM = [
   '/test-results',
   '/.claude',
   `/${BATCH_CHECKOUT_FOLDER}`,
-  '/dist'
+  '/dist',
+  '/node_modules/.vitest-cache*',
+  '/node_modules/.vite/vitest'
 ]
 const PACKED_APP_FOLDER_THE_RELEASE_BUILD_TESTS_IN_THE_VM = '/release/mac-arm64'
 // PLATFORM§85
 const NOT_COPIED_AND_DELETED_FROM_THE_VM_COPY = ['/release/*', '/release-beta']
-const LEAST_FREE_GIB_FOR_A_FIRST_COPY = 2
-const LEAST_FREE_GIB_TO_UPDATE_A_COPY = 0.5
+// PLATFORM§85
+const GIB_ALL_RUNS_WRITE_AT_THEIR_PEAK = 4
+const GIB_A_FIRST_COPY_TAKES = 1.5
 const KIB_PER_GIB = 1024 * 1024
 const HAS_A_COPY = 'has-a-copy'
 const PROCESS_LIST_MAX_BYTES = 64 * 1024 * 1024
@@ -182,19 +185,17 @@ async function closingSettled(stop) {
   throw new Error(`${VM_NAME} was shutting down and did not stop in ${SHUTDOWN_WAIT_SECONDS} s`)
 }
 
-// PLATFORM§85
 function create() {
   console.log(
     `e2e: creating the test VM ${VM_NAME} from ${BASE_IMAGE}, once (tart downloads the image first if this Mac does not have it, about 30 GB)`
   )
   tart(['clone', BASE_IMAGE, VM_NAME], { stdio: 'inherit' })
-  try {
-    const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
-    if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
-  } catch (error) {
-    spawnSync('tart', ['delete', VM_NAME], { stdio: 'ignore' })
-    throw error
-  }
+}
+
+// PLATFORM§85
+function growDisk() {
+  const { Disk } = JSON.parse(tart(['get', VM_NAME, '--format', 'json']))
+  if (Disk < DISK_GB) tart(['set', VM_NAME, '--disk-size', String(DISK_GB)])
 }
 
 function shareOfThisMac() {
@@ -208,6 +209,7 @@ function shareOfThisMac() {
 
 async function startAndPrepare() {
   const { cpus, memoryMb } = shareOfThisMac()
+  growDisk()
   tart(['set', VM_NAME, '--cpu', String(cpus), '--memory', String(memoryMb), '--display', SCREEN])
   writeAskpass(KIT)
   fs.copyFileSync(process.execPath, path.join(SHARED, 'node'), fs.constants.COPYFILE_FICLONE)
@@ -554,16 +556,17 @@ function removeCopiesOfGoneWorktrees(ip, cwd) {
   )
 }
 
+const tooLittle = (room) => room && room.freeGib < room.neededGib
+
 async function makeRoomFromIdleCopies(stop, ip, cwd) {
-  const short = (room) => room && room.freeGib < room.neededGib
   let room = roomForTheCopy(ip, cwd)
   const folder = copiesFolder(cwd)
-  if (!folder || !short(room)) return room
+  if (!folder || !tooLittle(room)) return room
   const removed = []
   const failed = new Set()
   const removeOldestIdle = () => {
     room = roomForTheCopy(ip, cwd)
-    if (!short(room)) return false
+    if (!tooLittle(room)) return false
     const listed = ssh(ip, KIT, `ls -1tr ${quote(folder)}`)
     if (listed.status !== 0) return false
     const inUse = processesInVm(ip, 'idle copies')
@@ -591,6 +594,20 @@ async function makeRoomFromIdleCopies(stop, ip, cwd) {
   return room
 }
 
+async function waitForRoomForTheCopy(stop, ip, cwd) {
+  let told = false
+  for (;;) {
+    const room = await makeRoomFromIdleCopies(stop, ip, cwd)
+    if (!tooLittle(room)) return
+    const free = `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
+    if (!liveRuns().some((run) => testsHeldBy(run) > 0)) throw new Error(free)
+    if (!told) console.log(`e2e: ${free}; waiting for other runs in it to give some back`)
+    told = true
+    await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
+    stopIfAsked(stop)
+  }
+}
+
 function roomForTheCopy(ip, cwd) {
   const r = ssh(
     ip,
@@ -600,9 +617,8 @@ function roomForTheCopy(ip, cwd) {
   if (r.status !== 0) return null
   const lines = r.stdout.trim().split('\n')
   const freeGib = Number(lines[1]?.split(/\s+/)[3]) / KIB_PER_GIB
-  const neededGib = lines.includes(HAS_A_COPY)
-    ? LEAST_FREE_GIB_TO_UPDATE_A_COPY
-    : LEAST_FREE_GIB_FOR_A_FIRST_COPY
+  const neededGib =
+    GIB_ALL_RUNS_WRITE_AT_THEIR_PEAK + (lines.includes(HAS_A_COPY) ? 0 : GIB_A_FIRST_COPY_TAKES)
   return Number.isFinite(freeGib) ? { freeGib, neededGib } : null
 }
 
@@ -620,23 +636,14 @@ async function copyIntoVm(stop, ip, cwd) {
   await withLock(
     stop,
     async () => {
-      const room = await makeRoomFromIdleCopies(stop, ip, cwd)
-      if (room && room.freeGib < room.neededGib)
-        throw new Error(
-          `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
-        )
+      await waitForRoomForTheCopy(stop, ip, cwd)
       const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
       if (r.status !== 0)
         throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
     },
-    copyingLock(cwd),
-    `copying ${cwd} into ${VM_NAME}`
+    COPYING_LOCK_FILE,
+    `copying its checkout into ${VM_NAME}`
   )
-}
-
-function copyingLock(cwd) {
-  const id = crypto.createHash('sha256').update(cwd).digest('hex').slice(0, 16)
-  return path.join(COPYING_LOCKS, `${id}.lock`)
 }
 
 // PLATFORM§85

@@ -12,7 +12,8 @@ import type {
   ResumePlan,
   SessionResumeRequest,
   SessionResumeResult,
-  SessionRow
+  SessionRow,
+  OwnPick
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import {
@@ -24,6 +25,7 @@ import {
   parseRemoteKey
 } from '@shared/remoteKey'
 import { hasUsableAccount } from '@shared/accountUsage'
+import { ownPickOf } from '@shared/sessionPicks'
 import type { Turn } from '@shared/turns'
 import { isValidWorktreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import type {
@@ -150,7 +152,11 @@ import type {
 } from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
-import { copyWorktreeIncludes, type ScriptRunner } from '../../../main/sessionWorktrees'
+import {
+  copyWorktreeIncludes,
+  dropAHalfMadeWorktree,
+  type ScriptRunner
+} from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
@@ -210,6 +216,7 @@ export interface ClaudeBackendDeps {
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
   workspaceInstructions?(workspace: string): Promise<string[]>
+  keptPickOf(sessionId: string | undefined): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
 }
 
@@ -293,7 +300,11 @@ export async function rebuildWorktree(
   const args = branchLives
     ? ['worktree', 'add', spec.worktreePath, spec.branch]
     : ['worktree', 'add', '-b', spec.branch, spec.worktreePath, spec.baseRef]
-  if ((await host.gitRun(at, args)).code !== 0) return false
+  const added = await host.gitRun(at, args)
+  if (added.code !== 0) {
+    await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
+    return false
+  }
   await copyWorktreeIncludes(root, spec.worktreePath, machine)
   return true
 }
@@ -717,9 +728,7 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   transcriptExists(key: string): boolean {
-    const listed = this.d.store()?.transcriptFileOf(key)
-    if (listed && fs.existsSync(listed)) return true
-    return this.d.tracker.transcriptExists(key) || !!this.storedTranscript(key)
+    return !!this.storedTranscript(key)
   }
 
   transcriptPlaces(key: string): TranscriptPlaces | undefined {
@@ -734,6 +743,11 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   private storedTranscript(key: string): string | null {
+    const known = [
+      this.d.tracker.list().find((s) => s.alive && s.sessionId === key)?.jsonlPath,
+      this.d.store()?.transcriptFileOf(key)
+    ].find((file) => file && fs.existsSync(file))
+    if (known) return known
     const remote = parseRemoteKey(this.homeOf(key) ?? '')
     const root = remote ? mirrorProjectsRoot(this.d.userData(), remote.host) : PROJECTS_ROOT
     return findTranscript(root, key)
@@ -1208,6 +1222,7 @@ export class ClaudeBackend implements SessionBackend {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
     if (openTurnFrom >= 0) {
+      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
       for (const line of itsSession.slice(openTurnFrom)) this.handleStatusLine(line, 'itsEvent')
       return
     }
@@ -1699,14 +1714,23 @@ export class ClaudeBackend implements SessionBackend {
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
+    const keptPick = this.d.keptPickOf(spec.resumeSessionId)
+    const effort = spec.effort ?? keptPick?.effort
     const launch: ClaudeLaunch = {
       ...spec,
+      effort,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
     }
     const plan = onMachine
-      ? await launchClaudeOnMachine(onMachine, this.d.launchOnMachine, this.d.userData(), launch)
-      : await launchClaudeHere(this.d.launchHere, launch)
+      ? await launchClaudeOnMachine(
+          onMachine,
+          this.d.launchOnMachine,
+          this.d.userData(),
+          launch,
+          keptPick?.model
+        )
+      : await launchClaudeHere(this.d.launchHere, launch, keptPick?.model)
     if (!plan.ok) return plan
     const machine = plan.machine
     const playwrightServers = machine ? [] : await this.d.playwrightMcp(plan.spawnCwd)
@@ -1734,6 +1758,8 @@ export class ClaudeBackend implements SessionBackend {
       extraEnv: plan.extraEnv,
       envSetForThisTab: plan.envSetForThisTab
     })
+    const ownPick = machine?.attachTo ? keptPick : ownPickOf(spec.model ?? keptPick?.model, effort)
+    tracker.setOwnPick(handle.id, ownPick ?? {})
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)

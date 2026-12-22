@@ -943,7 +943,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
 
   it('the same quiet notice told twice before the first answer to it ends keeps both answers off Discord', async () => {
     const { relay, handOver, posts, conductor } = setup()
-    const notice = 'NOTICE: the same away digest'
+    const notice = 'NOTICE: the same reminder'
     const quietTurn = { said: [{ who: 'owner' as const, text: notice, at: 1 }], at: 1 }
     expect(await handOver.tell(conductor, notice, relay.quietMarks())).toBe(true)
     expect(await handOver.tell(conductor, notice, relay.quietMarks())).toBe(true)
@@ -959,7 +959,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
 
   it('two copies of a quiet notice that land in one turn are both used up, so a later turn of the owner’s that quotes the notice is still posted', async () => {
     const { relay, handOver, posts, conductor } = setup()
-    const notice = 'NOTICE: the same away digest'
+    const notice = 'NOTICE: the same reminder'
     await handOver.tell(conductor, notice, relay.quietMarks())
     await handOver.tell(conductor, notice, relay.quietMarks())
     relay.turnEnded(TAB, {

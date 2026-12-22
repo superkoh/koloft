@@ -743,6 +743,24 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   again, and the same note's claim for a finished background command did not hold here.
   `!cmd` sends no `working`. No OSC 9, OSC 777 or bare BEL was seen; no OSC 0/2
   unless a title script is set (§11).
+- **The turn's reply is in the transcript before `done` arrives (Linux build).**
+  2026-11-25, agy 1.5.10, Linux arm64, Docker `--network none`, the API-key route against
+  a fake Gemini server, onboarding and trust seeded (§5), a python pty answering the
+  terminal's queries, `AGY_CLI_OSC7501=on`. The driver typed a line, then Enter; it
+  timestamped every `state=done` frame it read from the pty and polled
+  `transcript.jsonl` (§8) every ~3 ms for the `PLANNER_RESPONSE` line holding the reply.
+
+  | Batch | Model delay | Reply size | Turns | Reply line seen, relative to `done` |
+  |---|---|---|---|---|
+  | 1 | 300 ms | 31 chars | 5 | −9.5 … −20.4 ms |
+  | 2 | 0 ms | 31 chars | 10 | −0.9 … −20.5 ms |
+  | 3 | 500 ms | ~30 KB | 4 | −9.1 … −21.3 ms |
+
+  In all 19 turns the reply line was on disk before `done`; the narrowest gap was 0.9 ms.
+  So Koloft reads an Antigravity turn's reply from the transcript at `done` without
+  waiting for it. A remote tab runs this Linux build. Not measured: the macOS build (a
+  local tab on a Mac), agy 1.5.17 and later, a turn that ends after tool calls, a real
+  Google model.
 
 ## §11 Status line and window title scripts
 
@@ -2201,6 +2219,30 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   conversation a default-model `-p` had started in the same folder: `num_turns` 2, and
   the answer named the earlier turn's word (same day and build). Which model the second
   turn ran on is not in the JSON; it took 3.9 s against the first turn's 9.7 s.
+- **A resume with no `--model` does not keep the conversation's model.** 2026-12-21, agy
+  1.6.1 on macOS, a throwaway `--gemini_dir`, the API-key route on a fake Gemini server
+  that logged each call's model, one run per case: a conversation started `-p --model
+  gemini-3.8-flash` ran `gemini-3.8-flash`; `--conversation=<id>` with no `--model` ran
+  `gemini-3.1-pro-preview`, what a fresh start with no `--model` ran, with `-p` and in the
+  TUI alike. So a resumed tab never stays on an old version because its conversation did.
+  Not run on a Google account.
+- **It drops the effort too, and `/model` changes the account's default.** 2026-12-21, the
+  same build and setup, `-p` and the TUI in a python pty, one run per case. Started `--model
+  gemini-3.8-flash --effort high`, a bare resume ran the default model at low, and a resume
+  with `--model gemini-3.8-flash` alone ran medium, that model's default. Started with only
+  `--effort high`, a bare resume ran low. A pick in `/model` writes its label to that
+  `--gemini_dir`'s `settings.json` (`"model": "Gemini 3.7 Flash (High)"`); from then on every
+  start and resume with no `--model` ran it, and with the key deleted the same conversation
+  resumed on the default again (this build; a 1.5.27 run on the Google route saw no effect,
+  §23).
+- **What the title script's `model` says as it changes** (same day and build): `id` and
+  `display_name` are the label (`Gemini 3.7 Flash (High)`), and the input after a `/model`
+  pick has the new one before any message is sent. The first inputs of a launch may have no
+  `effort`; on a real Google account (a copied token file, three TUI starts, no message
+  sent) a start with `"model": "Gemini 4 Neon (Low)"` in `settings.json` gave that label
+  without `effort`, then `Gemini Neon (Low)` with `effort: "low"` for the same model once
+  the account's list was in. So a change counts only between inputs that have `effort`,
+  compared by family and effort.
 - **Turn judgement on Neon** (2026-11-19, agy 1.5.13, same bench and route, three runs
   each, four at a time): `gemini-4-argon` `medium` 83 / 82 / 82 right, 3 asks read as
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;

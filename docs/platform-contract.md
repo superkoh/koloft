@@ -128,6 +128,15 @@ method. A recheck adds its date, version and command to the bullet.
   powerlevel10k's instant prompt writes the signal at the top of `.zshrc`, before the
   rest of it runs; two short lines written then, with 2 s of `.zshrc` still to go, both
   ran in order once zsh's own prompt came.
+- **A line typed while the rc files still run comes back as its exact text and CR LF.**
+  Two lines written together (`export …; clear` CR, `printf …; echo …` CR) 1.6 s into a
+  `.zshrc` or `.bash_profile` that was still running came back at once as each line's
+  exact bytes followed by `\r\n`, with no colour or cursor codes, before the shell read
+  them; text the rc printed later followed after them. An rc line left unfinished
+  (`printf 'Loading...'`) got the first typed line glued onto its end. `/bin/sh` (bash
+  3.2) that had reached its prompt instead wrote `ESC [ ? 1034 h`, then its prompt,
+  then drew the typed line itself. (2026-12-18, macOS 27.2, Python `pty` probe with a scratch HOME:
+  `/bin/zsh` 5.9, `/bin/bash` and `/bin/sh` 3.2.57.)
 - **A busy tty keeps at most 1023 bytes of a typed line.** While the tty is in canonical
   mode — the rc files are still running, or the line before is still running — a line
   of 1023 bytes before its Enter ran, and one of 1024 was lost with everything after
@@ -267,6 +276,18 @@ method. A recheck adds its date, version and command to the bullet.
   (Tailscale.app): 199 files tagged by makehybrid, 0 by `create`.
 - **A launch in roughly the first half-minute after wake fails**: the network, the
   Keychain and file watches all need a moment to come back.
+- **macOS `grep -o` reads about 150 MB a second; `perl` reads the same file 8 times
+  faster.** Finding the last `"modelId":"…"` in a 20 MiB transcript took 133 ms with
+  `grep -h -o … | tail -n 1` (`LC_ALL=C` or `-F` first saved at most 40 ms), and 16 ms with
+  `perl -ne 'while (/…/g) { $m = $1 } END { print $m }'` (the same loop read through
+  `while (<<>>)`, which opens each name as given, took 15–30 ms); a `/.*(…)/` match in
+  place of the `while` took 48 ms, and `awk` with `index` 250 ms. `cat` alone took 8 ms.
+  `perl` exits 0 when a name it is given does not exist, and non-zero when it cannot
+  start (a `PERL5OPT` naming a missing module), so its status says whether it read. A resume
+  waited for this before `claude` started, so a 20 MiB session opened about 260 ms later
+  than an empty one when the transcript had no `modelId` and both greps ran. (2026-12-21,
+  macOS 27.2, `/usr/bin/grep` 2.6.0-FreeBSD, `/usr/bin/perl` 5.34.1, 5 runs each from a
+  scratch node script; the resume gap from a hidden e2e build in the test VM.)
 - **A unix socket path is capped at 104 bytes** (`sun_path`). `os.tmpdir()`
   (`/var/folders/…`) already uses most of that, and a path under the app's userData
   folder is too long.
@@ -535,6 +556,19 @@ promise nobody handled to the same log, with no toast.
   refused URL. Measured in ccremote (its platform ledger §66, Electron 43.8.3) and checked here
   2026-11-03, Electron 43.8.1, by BB-M35 (redirect, `pushState`, `resizeTo`, a trusted and a
   refused certificate, `window.close()`).
+- **A popup opened on `about:blank` needs an `allow` answer, and can become a tab later.**
+  `window.open('')` and `window.open('about:blank')` both reach the window-open handler with
+  `url` `'about:blank'`. Answered with `deny`, `window.open` returns `null`, so a page that
+  then sets `w.location` or calls `w.document.write` throws a `TypeError`. Answered with
+  `allow` and a `createWindow` that returns `options.webContents` itself, put in no window,
+  the page gets its window and no `BrowserWindow` is made. The first address the page gives
+  it (`location =`, `location.href =`, `location.replace`, one second later too, or a form
+  sent with `target` its name) fires `will-navigate` on that `webContents`;
+  `preventDefault()` there kept the request from being sent (the server counted none), and
+  `close()` right after makes the page's `w.closed` true. `will-navigate` does not say that
+  the navigation was a form POST, so its body is lost. `document.write` fires no
+  `will-navigate`. The popup is destroyed with its opener. Measured 2026-12-21, Electron
+  43.9.1, by a scratch main script with a `<webview>` in a `show: false` window.
 - **Chrome's address bar puts no mark on a local address or a failed load.** Chrome's
   security level (`components/security_state/core/security_state.cc`, `GetSecurityLevel`)
   marks a major certificate error dangerous first; then a page with no connection info, which
@@ -1036,6 +1070,22 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   reports "Frame has been detached" on the first `newPage` (measured).
 - **Flat mode**: a guest announces its sub-targets (a cross-origin iframe, a worker) on
   the ROOT session, with the child's `sessionId` inside `params`.
+- **A service worker can start paused, and a detach leaves it paused.** After
+  `Target.setAutoAttach` with `waitForDebuggerOnStart: true` on a page, that page's
+  service worker (and one a cross-origin iframe in it uses) comes as
+  `Target.attachedToTarget` with `waitingForDebugger: true` when it is first installed
+  and each time it starts again after stopping. Only `Runtime.runIfWaitingForDebugger`
+  lets it go, answered once the worker runs. `Target.detachFromTarget`, or the debugger
+  letting go, before that answer leaves the worker paused: every request it handles
+  hangs, in every tab of that site, also after the debugger has left the page, until the
+  worker is stopped. Now and then the detach comes before the pause takes hold and nothing
+  hangs. With `filter: [{ type: 'service_worker', exclude: true }, {}]` in that
+  `setAutoAttach` the worker is neither announced nor paused, and iframes still are
+  announced; with `autoAttach: false` any filter is refused ("Target filter should be
+  empty when disabling auto-attach"). With no debugger, 40 s of nothing to do stops a worker and the next request
+  starts it in 2–10 ms. (Measured 2026-12-21, Electron 43.9.1, a scratch main script with
+  `<webview>` guests in a hidden window, workers stopped with
+  `ServiceWorker.stopAllWorkers`.)
 - **Chrome's rules**: `Target.targetCreated` belongs to discovery and
   `Target.attachedToTarget` to auto-attach — a client that asked for one is not sent the
   other. `Target.setAutoAttach` never fails just because one target could not attach.
@@ -1307,6 +1357,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   made one run with the click before them. That run used the Playwright library as the
   client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
   inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
+- **Playwright never lets a page's paused service worker go; it only detaches from it.**
+  On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
+  true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
+  nothing else, while for a dedicated worker or an iframe it does send
+  `Runtime.runIfWaitingForDebugger`. In Chrome the browser's own session, which is told
+  of every service worker, lets it go; Koloft's relay announces only pages there, so a
+  worker the page session hears of stays paused (§16). Seen through the relay 2026-12-21 with @playwright/mcp 0.0.88
+  (playwright-core 1.67.0-alpha-2026-12-17) and @playwright/cli 0.1.25
+  (1.66.0-alpha-2026-11-18); the code was read in both and in 1.65.2.
+- **`context.newCDPSession(page)` and `browser.newBrowserCDPSession()` start with
+  `Target.attachToBrowserTarget`**, then attach a second session to the page
+  (`Target.attachToTarget`) on the session that answers, so a relay that gives each page
+  one session cannot serve them by answering that one command (read in playwright-core
+  1.65.2, 2026-12-21).
 - **Target id must equal main-frame id.** Playwright stores a page's session by target
   id and looks it up by main-frame id (crPage.ts); in Chrome both are the same 32-hex
   string, so made-up target ids break every page action with "Frame has been detached"
@@ -2016,6 +2080,26 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   process group, so `kill -9 -<pid>` reaches it and whatever it started in that group;
   a job an interactive shell put in a group of its own is not in it. macOS `pgrep` has
   no session-id filter (`-s`), so the whole session cannot be listed that way.
+- **`write()` text a program does not read stays in node-pty's own queue, and only
+  emptying that queue stops it.** Read in the node-pty 1.2.0-beta.19 source and measured
+  2026-12-21 (Electron 43.9.1 run as node, macOS 27.2): on Unix `write()` goes through
+  `CustomWriteStream` (`lib/unixTerminal.js`), which on `EAGAIN` tries the raw fd number
+  again on the next `setImmediate`, about 100 000 times a second; it gives up only on
+  another error, which it logs as `Unhandled pty write error`. A terminal in raw mode
+  (`stty raw`) whose program does not read fills after about 1 KB and answers `EAGAIN`;
+  one in line mode throws the extra text away and never answers `EAGAIN`.
+  - `kill()` alone: the queue goes on for 13–21 more writes, then logs the error:
+    `EIO` once the terminal is gone, or `EBADF`, a write to the fd number after
+    node-pty had closed it, as timing falls. A bare node-pty probe got `EIO` in 19 of
+    20 runs; the same paste and close through Koloft's `PtyManager` got `EBADF` in each
+    of its runs.
+  - `destroy()`: it clears only the pending `setImmediate`; the write already in flight
+    comes back `EAGAIN` and queues the next one, on the fd `destroy()` just closed —
+    `EBADF` in 10 of 10 runs.
+  - Emptying `_writeStream._writeQueue` before `kill()`: 0 writes after it and no error,
+    10 of 10 runs.
+
+  No run of 40+ saw the queued text reach a new pty given the same fd number.
 
 ## §30 git
 
@@ -2084,6 +2168,17 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `/private/var/…`), answers "is not a working tree" for a path git never registered,
   and refuses a locked one. A tree deleted with `git worktree remove` leaves nothing
   registered. (Measured, git 2.54.0, macOS, 2026-10-18, on a throwaway repo.)
+- **`git worktree add` stopped by SIGTERM mid-checkout can leave a half-filled folder that
+  still has its `.git` file, though git already dropped the worktree**: it deletes
+  `<repo>/.git/worktrees/<name>` first, then the folder, and gives up on the folder at the
+  first subfolder its own checkout, a child that keeps writing for up to about 0.7 s,
+  puts a file back into. Whether `.git` went before that follows the folder's read order.
+  Stopped at a random moment in repos of 30,000 and 120,000 small files in subfolders, 92
+  times: 40 left no folder, 13 a folder with no `.git`, 39 a folder whose `.git` names a
+  gone folder, none one whose `.git` still led somewhere. In such a folder `git status`
+  exits 128 ("not a git repository"), `git worktree list` does not show it, and
+  `git worktree add` on it exits 128, "already exists". (Measured, git 2.54.0, macOS APFS,
+  2026-12-21, on throwaway repos.)
 - **`git worktree remove` (no `--force`) removes a tree whose only extra files are
   ignored** (`node_modules/`, `out/`), and refuses one with uncommitted or untracked
   files. **It refuses a locked tree** ("cannot remove a locked working tree"), and a
@@ -2476,6 +2571,29 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
   OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
   lab image reached on a published port, a scratch node script.)
+- **`ssh -W <socket>` is not a session: a full master still carries it, and its only
+  "refused" means the socket is not there.** With `MaxSessions 2` and two `sleep`
+  sessions held on the master (a plain command then printed the refusal line), `-W` to a
+  socket a program listened on exited 0 and the bytes arrived, as it did with room. `-W`
+  to a path with nothing behind it printed `Stdio forwarding request failed: Session
+  open refused by peer` and exited 255 both with room and with the master full — the
+  same words a full master gives a session. So how a `-W` ends says nothing about the
+  master's room.
+- **An ssh riding a ControlMaster exits 255 when sent SIGTERM, printing nothing**, the
+  same code as a broken link. A `sleep 30` and a `cat` riding the master, and a `cat`
+  whose process group got SIGTERM just after its stdin was closed, each exited 255
+  within 2 ms with empty stderr (Node saw code 255, no signal); an ssh that had made a
+  connection of its own after the refusal also exited 255, its stderr holding only the
+  refusal lines from before. A `-W` held open exited 0. Node's
+  `close` for the `sleep 30` came 28 s later, when the command ended on the machine,
+  as the master still held the stdio passed to it; for the `cat`, at once. Closing the
+  `cat`'s stdin alone made it exit 0. So only the caller knows that a 255 after its own
+  SIGTERM is not a broken link.
+
+  (2026-12-18, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm, the e2e
+  Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
+  opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
+  with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
 - **A reverse forward can be added to a live ControlMaster.** `ssh -O forward -R
   0:127.0.0.1:<port> host` prints the port sshd picked on **stdout** and exits 0; the
   machine listens on its 127.0.0.1 and ::1 only, and normal commands keep riding the
@@ -2656,6 +2774,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   OpenSSH_10.3p1 to rsync 3.2.7 in the e2e sshd image, reached directly on a published
   port with Koloft's own ssh options, delay added with `tc netem` in the container; a
   scratch node script.)
+- **A pull that could not copy one file still copies the others, and exits 23 or 24.**
+  With the hook pull's flags (`-a -I --inplace --delete`), a source folder holding one
+  file the user cannot read: openrsync (protocol 29) and GNU rsync 3.5.2 both exited 23
+  and copied the readable file. A file deleted while the pull ran (a second file held
+  back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
+  and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
+  rsync 3.5.2, local folders, a scratch script.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
@@ -3714,6 +3839,16 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   namespaces each got their own token back. `erase` with the provider's own rules leaves
   Gitea's refresh token behind; an `erase` naming the host `refresh_token.<host>` (Gitea)
   or `oauth-refresh-token.<host>` (GitLab) removes it.
+- **A quiet `erase` exits 0 when there is nothing to erase** and exits 255 with
+  `fatal: Access to the path '…' is denied.` when the store refuses, leaving the entry in
+  place; so exit 0 from each erase means none is left. Measured 2026-12-17 with the
+  bundled GCM 3.0.1 on macOS 27.2, generic provider, plaintext store in a temporary
+  folder made read-only for the refused case. The Keychain store was not run (the real
+  Keychain is off limits to probes); read in the GCM 3.0.1 source instead:
+  `src/Core/Interop/MacOS/MacOSKeychain.cs` `Remove` returns `false` on
+  `errSecItemNotFound` and throws on any other search or delete error, and
+  `src/Core/GenericHostProvider.cs` `EraseCredentialAsync` only traces `No credential was
+  erased.` when `Remove` is `false`.
 - **A quiet `get`** (`GCM_INTERACTIVE=never`, `GIT_TERMINAL_PROMPT=0`) with nothing it can
   use exits 255 with `fatal: Cannot prompt because user interactivity has been
   disabled.`; with the server down GitLab still hands back its stored token, while a
@@ -5027,6 +5162,29 @@ Koloft dependents: the script that stops a Claude Code background command
 - **One worktree's copy in the guest takes about 1.2 GiB** (`node_modules` 1.0 GiB, `out`
   26 MB) of a 41 GiB data volume, so six copies of worktrees still on the host left 0.8
   GiB free and the next run could not start. (2026-12-14, `du` and `df` in the guest.)
+- **A VM keeps the disk size it was made with, and `tart list`'s Size is not that size.**
+  `tart list` and `tart get` report `Size`, the space the disk file takes on the host (45
+  GB), beside `Disk`, the size the guest sees (50 GB, and empty while the VM runs). A VM in
+  use since November, set from 50 to 60 while stopped, had a data volume of 50 GiB instead
+  of 41 after its next boot. (2026-12-21, tart 2.43.0, guest macOS 27.2.)
+- **An e2e run takes up to 2.6 GiB of the guest's disk for a moment, and about half of it
+  is hidden from `du`.** 232 cases at 8 at a time (six remote-workspace spec files,
+  `packaged-app`, `reload-recovery` and `browser-lifecycle`) moved the free space between
+  12.8 and 10.2 GiB; 405 other cases took 2.0 GiB. When the test app crashes,
+  `ReportCrash` has `coresymbolicationd` write Electron's symbols to
+  `/System/Library/Caches/com.apple.coresymbolicationd/data`, each time as a new, larger
+  file (258, 478, then 656 MB within 10 s), and the deleted ones stay open, 1.4 GB
+  together, until the report is done. The file left behind was 731 MB after five crashes;
+  after a boot it is gone. macOS's own disk-write reports in
+  `/Library/Logs/DiagnosticReports` had it writing 8.6 GB in the 20 minutes before a run
+  that ended with `ENOSPC`. The rest of the 2.6 GiB is mostly that file itself, the packed app
+  (0.5 GiB) and the tests' home folders (0.1-0.4 GiB together). All runs in the VM
+  together hold at most 1.5 times one run's tests, so up to about 4 GiB (scaled, not
+  measured). A `du` of the usual folders also misses
+  the 3.6 GiB macOS itself downloads into `/System/Library/AssetsV2` (language data 1.8
+  GiB, fonts 1.0 GiB); with that folder counted, `du` and the volume's use were 0.4 GiB
+  apart. (2026-12-21, guest macOS 27.2, 24 GB and 15 CPUs, Electron 43.9.1; `df`, `du` and
+  `lsof +L1` in the guest every 2-3 s.)
 - **One test at a time per 2 GB of the VM's memory leaves room on a 4 GB and an 8 GB VM
   too.** The same 188 cases from 20 spec files that open many web pages, extensions,
   tabs or a flood of terminal output (picked by what they do, not by a memory

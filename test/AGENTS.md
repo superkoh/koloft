@@ -164,7 +164,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     `/compact` (PreCompact, a compact SessionStart, then the "Compacted" line Claude
     writes), `/compact-while-idle` (Claude compacting a finished session on its own:
     the `idle_prompt` Notification, then an `auto` PreCompact and a compact
-    SessionStart, with no prompt and no Stop around them), `/context` (the two records Claude writes for it), `/resume <id>`, `/exit` (also
+    SessionStart, with no prompt and no Stop around them), `/context` (the two records Claude writes for it),
+    `/effort <level>` (only the record of what the real one prints, CC§3: its own argv and
+    the `settings.json` the real one writes stay as they were), `/resume <id>`, `/exit` (also
     `exit` and `/quit`; in a `-w` worktree with uncommitted files it first asks keep or
     remove, and a typed `2` removes; a removal prints what CC prints, CC§4),
     `/enter-worktree <name>`, `/exit-worktree`, `/bg-work`, `/bg-reported`,
@@ -254,7 +256,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   without it agy reads as not installed. It asks agy's trust question unless the owner's
   `~/.gemini` settings trust the folder (`trustInAgy`), logs every launch to
   `<home>/fake-agy-calls.jsonl` (the account probe's `-p /usage` and `--version` too),
-  and serves agy's local API. On the fake remote machine `installRemoteAgy`
+  and serves agy's local API. `/model <id>` typed with an id picks it at once, where the
+  real one takes keys in its list: the title script's next input has the new model, with no
+  message sent (AGY§21). On the fake remote machine `installRemoteAgy`
   (helpers/remote.ts) puts it at `.local/bin/agy` and trusts the remote folder. The real
   agy needs no account on the Docker lab machine: fixtures/fake-gemini.js
   (`startFakeGeminiOnTarget`, helpers/docker.ts) answers it there in place of Google.
@@ -325,16 +329,12 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
 - The app has no `data-testid`s: prefer role/text/stable-class selectors. Workbench,
   Browser and edit-pane selectors are constants — `WORKBENCH` (helpers/workbench.ts),
   `BROWSER` (helpers/browser.ts), `EDIT` (helpers/editPane.ts). Their traps:
-  - The strip shows only the tabs of the category on screen (the rail: Web pages, Changes,
-    Files, Terminal), and Changes has no strip at all: `showCategory(page, …)`
-    before touching a tab, and remember that showing Web or Terminal activates its last
-    used tab, or opens one when it has none. The pinned Browse tab sits only in the
-    Files strip, so a tab count there is off by one: count `BROWSER.tabOpen` /
-    `openTabs()`.
+  - The pinned `files` tab is always in the strip, so a tab count is off by one: count
+    `BROWSER.tabOpen` / `openTabs()`.
   - Hidden things stay mounted: an inactive tab's body is `visibility: hidden`, every
     visited file tab keeps a hidden `.wb-artifact`, and every live session's terminals
-    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and call
-    `showFilesTab(page)` before touching rows in the Browse tab.
+    stay mounted. Use `artifactBody()` / `panelTerm()`, never the bare class, and click
+    `WORKBENCH.tabFiles` before touching rows in the Files tab.
   - Shared classes: `.wb-bar` + `.wb-title` is both the reading-area header and a file
     tab's bar (`readingTitle`, `EDIT.tabEdit` / `EDIT.readEdit` say which). The Notes
     island reuses `.ed-area`, `.wb-bar`, `.wb-title`, `.icobtn` and the edit pane, so

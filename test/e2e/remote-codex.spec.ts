@@ -80,7 +80,6 @@ import {
 } from './helpers/codex'
 import { turnOffItsOnlyAccountRestartAndSeeWhy } from './helpers/restartNoAccount'
 import { BROWSER } from './helpers/browser'
-import { showCategory } from './helpers/workbench'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 
 test.setTimeout(180_000)
@@ -283,6 +282,37 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await sendShortcut(app, 'shortcut:close-tab')
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/cold/, { timeout: 30_000 })
       await expect.poll(() => serverAlive(env, server.tabId!), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§15 CODEX§16 CODEX§17
+  test("E-RC-26: a Codex session there reads the machine owner's own ~/.codex/AGENTS.md from Koloft's Codex home, and its app-server is handed the owner's own developer_instructions from ~/.codex/config.toml first, then Koloft's after them", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const ownersRules = '# Rules\nAlways answer in French.\n'
+    const ownersInstructions = 'Answer like a pirate, said the machine owner.'
+    const owner = path.join(machineHome(env), '.codex')
+    fs.mkdirSync(owner, { recursive: true })
+    fs.writeFileSync(path.join(owner, 'AGENTS.md'), ownersRules, { mode: 0o600 })
+    fs.writeFileSync(
+      path.join(owner, 'config.toml'),
+      `developer_instructions = ${JSON.stringify(ownersInstructions)}\nmodel = "gpt-5.5"\n`,
+      { mode: 0o600 }
+    )
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const server = await startRemoteCodex(page, env)
+      expect(fs.readFileSync(path.join(server.codexHome, 'AGENTS.md'), 'utf8')).toBe(ownersRules)
+      const handed = server.argv
+        .filter((a) => a.startsWith('developer_instructions='))
+        .map((a) => JSON.parse(a.slice('developer_instructions='.length)) as string)
+      expect(handed).toHaveLength(1)
+      expect(handed[0].startsWith(`${ownersInstructions}\n\n`)).toBe(true)
+      expect(handed[0].slice(ownersInstructions.length)).toContain('You are running inside Koloft')
     } finally {
       await quitAndClose(app)
     }
@@ -1134,6 +1164,84 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
+  // ADR-0039 CODEX§16
+  test('E-RC-27: a remote Codex tab whose turn was working when Koloft quit, and that finished on the machine while Koloft was closed, comes back after the relaunch with a new hollow ring on its row for that turn; the idle tab beside it keeps only the ring it already had', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    fs.writeFileSync(
+      path.join(machineHome(env), 'fake-codex-busy-ms'),
+      String(TURN_OUTLIVES_THE_QUIT_MS)
+    )
+    const answers = (): string[] =>
+      codexAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
+    const sessionOfTab = async (page: Page, tabId: string): Promise<string | undefined> =>
+      (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+        ?.sessionId
+    const ringsBySession = async (page: Page): Promise<Record<string, number>> =>
+      Object.fromEntries(
+        (await pendingAttention(page)).flatMap((mark) =>
+          mark.kind === 'turn-done' && mark.sessionId ? [[mark.sessionId, mark.at]] : []
+        )
+      )
+    const first = await launchWithRemote(env)
+    let idleSession: string | undefined
+    let workingSession: string | undefined
+    let idleRingAt = 0
+    let quitAt = 0
+    try {
+      await addRemoteWorkspace(first.page, env)
+      await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+      await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(1)
+      await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+      await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(2)
+      const [idleTab, workingTab] = machineServers(env).map((s) => s.tabId!)
+      const rows = wsRows(first.page, REMOTE_WS_NAME)
+      await expect(rows.and(first.page.locator('.st-waiting'))).toHaveCount(2, {
+        timeout: 60_000
+      })
+      await expect.poll(() => sessionOfTab(first.page, idleTab)).toBeTruthy()
+      await expect.poll(() => sessionOfTab(first.page, workingTab)).toBeTruthy()
+      idleSession = await sessionOfTab(first.page, idleTab)
+      workingSession = await sessionOfTab(first.page, workingTab)
+      await first.page.evaluate(
+        ([id, line]) => window.api.terminal.write(id, line),
+        [workingTab, '/busy\r']
+      )
+      await expect(rows.and(first.page.locator('.st-working'))).toHaveCount(1, {
+        timeout: 30_000
+      })
+      await expect
+        .poll(async () => Object.keys(await ringsBySession(first.page)), { timeout: 30_000 })
+        .toEqual([idleSession])
+      idleRingAt = (await ringsBySession(first.page))[idleSession!]
+      quitAt = Date.now()
+    } finally {
+      await quitAndClose(first.app)
+    }
+    await expect
+      .poll(answers, { timeout: TURN_OUTLIVES_THE_QUIT_MS + 30_000 })
+      .toContain('Codex fixture answered: /busy')
+
+    const again = await launchWithRemote(env)
+    try {
+      await expect
+        .poll(async () => Object.keys(await ringsBySession(again.page)).sort(), {
+          timeout: 90_000
+        })
+        .toEqual([idleSession, workingSession].sort())
+      const rings = await ringsBySession(again.page)
+      expect(rings[idleSession!]).toBe(idleRingAt)
+      expect(rings[workingSession!]).toBeGreaterThan(quitAt)
+      await expect(
+        wsRows(again.page, REMOTE_WS_NAME).locator('.ws-tab-unread.just-done')
+      ).toHaveCount(2)
+    } finally {
+      await quitAndClose(again.app)
+    }
+  })
+
   test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, the hollow ring of its unseen turn and its tab stay — and clicking it wakes the same thread on a new server there', async ({
     env
   }) => {
@@ -1376,7 +1484,6 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
       const run = shellOfTheCodexOnTheMachine(page, env)
       expect(await run(`playwright-cli open ${url}`)).toContain(`Page Title: ${title}`)
-      await showCategory(page, 'web')
       await expect(page.locator(BROWSER.drivenTab)).toHaveCount(1, { timeout: 30_000 })
       const macFile = path.join(env.home, 'only-on-the-mac.html')
       fs.writeFileSync(macFile, '<title>only-on-the-mac</title>')
