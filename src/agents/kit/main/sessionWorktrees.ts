@@ -353,8 +353,7 @@ export class SessionWorktrees {
         { branch: resource.worktreeBranch, base: resource.originalHeadCommit, rebuild },
         io.machine
       )
-      if ('failed' in outcome) throw new Error(outcome.failed)
-      if ('alreadyThere' in outcome) {
+      if (outcome === 'there') {
         if (!rebuild || !listed) throw new Error('Worktree directory already exists')
         const ready: WorktreeResource = {
           ...pending,

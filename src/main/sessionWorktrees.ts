@@ -163,11 +163,11 @@ fi
 git -C "$root" worktree remove "$tree" 2>/dev/null
 if git_said=$(git -C "$root" worktree add "$tree" "$@" 2>&1); then echo ${MADE}
 else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$git_said"; fi`
-const REMOVE_THEN_ADD_TIMEOUT_MS = 2 * GIT_STEP_TIMEOUT_MS
+const CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 
 const THIS_MAC: ScriptRunner = {
-  runScript: (script, args) =>
-    execFileAsync('sh', ['-c', script, 'sh', ...args]).then(
+  runScript: (script, args, timeoutMs) =>
+    execFileAsync('sh', ['-c', script, 'sh', ...args], { timeout: timeoutMs }).then(
       (r) => r.stdout,
       () => null
     )
@@ -178,17 +178,16 @@ export async function makeOrRefillWorktree(
   worktreePath: string,
   on: { branch: string | null; base: string; rebuild: boolean },
   machine: ScriptRunner = THIS_MAC
-): Promise<{ made: true } | { alreadyThere: true } | { failed: string }> {
+): Promise<typeof MADE | typeof THERE> {
   const answer = await machine.runScript(
     MAKE_OR_REFILL_THE_WORKTREE_SH,
     [barePath(root), barePath(worktreePath), on.branch ?? '', on.base, on.rebuild ? '1' : ''],
-    REMOVE_THEN_ADD_TIMEOUT_MS
+    CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS
   )
-  if (answer === null) return { failed: 'No answer came back while the worktree was being made' }
+  if (answer === null) throw new Error('No answer came back while the worktree was being made')
   const [outcome, ...why] = answer.split('\n')
-  if (outcome === MADE) return { made: true }
-  if (outcome === THERE) return { alreadyThere: true }
-  return { failed: why.join('\n').trim() }
+  if (outcome === MADE || outcome === THERE) return outcome
+  throw new Error(why.join('\n').trim())
 }
 
 // CC§3

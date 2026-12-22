@@ -298,9 +298,9 @@ export async function rebuildWorktree(
     spec.worktreePath,
     { branch: spec.branch, base: spec.baseRef, rebuild: true },
     machine
-  )
-  if ('made' in outcome) await copyWorktreeIncludes(root, spec.worktreePath, machine)
-  return !('failed' in outcome)
+  ).catch(() => null)
+  if (outcome === 'made') await copyWorktreeIncludes(root, spec.worktreePath, machine)
+  return outcome !== null
 }
 
 interface RemoteExitDrop {
