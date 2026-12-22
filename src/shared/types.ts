@@ -183,7 +183,7 @@ export type GitAccountSuggestion =
       reason: GitClueReason
     }
   | { kind: 'only-one-can-push' | 'default-can-push'; host: string; login: string }
-  | { kind: 'org-blocked'; host: string; login: string; org: string }
+  | { kind: 'org-blocked'; host: string; login: string; org: string; sso?: true }
 
 export interface WorkspaceGitAccount {
   id: string
@@ -194,6 +194,7 @@ export interface WorkspaceGitAccount {
   status: AccountStatus
   sharedWith: string[]
   pushBlockedByOrg?: string
+  pushNeedsSso?: true
   ssh?: WorkspaceGitSsh
 }
 

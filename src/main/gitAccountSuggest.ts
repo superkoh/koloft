@@ -13,8 +13,7 @@ import {
 } from './gitClues'
 import type { PushAccess } from './githubApi'
 import type { GitRunResult } from './gitSteps'
-import type { GitTarget } from './gitPlatformApi'
-import { apiTargetOf, withoutConfigEntries } from './gitConfigFile'
+import { withoutConfigEntries } from './gitConfigFile'
 import { AZURE_HOST, AZURE_SSH_HOST, azureSshPath, sshTarget, trimRepoPath } from './gitSshRemotes'
 import { GIT_PUBLIC_HOSTS, isGhPlatform } from '@shared/gitAccountOps'
 
@@ -31,8 +30,7 @@ export interface SuggestDeps {
   githubUrl: string
   accounts(): GitAccount[]
   serverOf(a: GitAccount): string
-  token(a: GitAccount): Promise<string | null>
-  pushAccess(t: GitTarget, token: string, repoPath: string): Promise<PushAccess>
+  pushAccess(accounts: GitAccount[], repoPath: string): Promise<PushAccess[] | null>
 }
 
 const OFF: GitAccountSuggestion = { kind: 'off' }
@@ -67,7 +65,7 @@ interface Here {
 
 export async function suggestFor(
   wsPath: string,
-  opts: { network: boolean; pushChecks?: boolean },
+  opts: { network: boolean; sshGreeting?: boolean },
   d: SuggestDeps
 ): Promise<GitAccountSuggestion> {
   const env = clueEnv(d.env)
@@ -81,10 +79,9 @@ export async function suggestFor(
   if (!remote) return OFF
   const here = whereIs(remote, d)
   if (!here) return OFF
-  const clue = await firstClue(here, opts.network, git, out, d)
-  const checks = opts.network && opts.pushChecks !== false
-  if (clue) return decide(clue, here, checks, d)
-  return noClue(here, checks, out, d)
+  const clue = await firstClue(here, opts.network && opts.sshGreeting !== false, git, out, d)
+  if (clue) return decide(clue, here, opts.network, d)
+  return noClue(here, opts.network, out, d)
 }
 
 function whereIs(remote: Remote, d: SuggestDeps): Here | null {
@@ -221,12 +218,17 @@ async function decide(
   if (!account) return { kind: 'add', host, login: clue.login, reason: clue.reason }
   const use: GitAccountSuggestion = { kind: 'use', host, login: account.login, reason: clue.reason }
   if (!network || account.platform === 'other') return use
-  const token = await d.token(account)
-  if (!token) return { kind: 'cannot-push', host, login: account.login, reason: clue.reason }
-  const access = await d.pushAccess(apiTargetOf(account), token, here.remote.path)
+  const access = (await d.pushAccess([account], here.remote.path))?.[0]
+  if (!access) return use
   if (access.kind === 'offline') return { kind: 'none', host }
   if (access.kind === 'org-blocked')
-    return { kind: 'org-blocked', host, login: account.login, org: access.org }
+    return {
+      kind: 'org-blocked',
+      host,
+      login: account.login,
+      org: access.org,
+      ...(access.sso && { sso: true })
+    }
   if (access.kind === 'push' && access.allowed) return use
   return { kind: 'cannot-push', host, login: account.login, reason: clue.reason }
 }
@@ -243,19 +245,14 @@ async function noClue(
   const hint = await commitEmailHint(out, accounts, host)
   const fallback = hint ?? none
   if (!network || !accounts.length) return fallback
-  const accesses = await Promise.all(
-    accounts.map(async (a) => {
-      const token = await d.token(a)
-      return {
-        login: a.login,
-        access: token && (await d.pushAccess(apiTargetOf(a), token, here.remote.path))
-      }
+  const accesses = await d.pushAccess(accounts, here.remote.path)
+  if (!accesses || accesses.some((x) => x.kind === 'offline')) return fallback
+  const pushers = accounts
+    .filter((_, i) => {
+      const access = accesses[i]
+      return access.kind === 'push' && access.allowed
     })
-  )
-  if (accesses.some((x) => x.access && x.access.kind === 'offline')) return fallback
-  const pushers = accesses
-    .filter((x) => x.access && x.access.kind === 'push' && x.access.allowed)
-    .map((x) => x.login)
+    .map((a) => a.login)
   if (pushers.length === 1) return { kind: 'only-one-can-push', host, login: pushers[0] }
   const byDefault = accounts.find((a) => a.default && pushers.includes(a.login))
   return byDefault ? { kind: 'default-can-push', host, login: byDefault.login } : fallback

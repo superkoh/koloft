@@ -4,7 +4,8 @@ import { formatRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountRemoveResult, GitRepoPick } from '@shared/types'
 import type { AccountHealth } from './gitAccountChecks'
 import { accountConfigText, apiTargetOf, fileNameOf, gitAccountFiles } from './gitConfigFile'
-import { healthSaidBy, whoAmIUrl } from './gitPlatformApi'
+import type { PushAccess } from './githubApi'
+import { healthSaidBy, pushAccessSaidBy, pushAccessUrl, whoAmIUrl } from './gitPlatformApi'
 import type { GhResult } from '@core/gh'
 import { problemOf, sshLinkBroke, type RunResult } from './remote/ssh'
 import {
@@ -198,6 +199,28 @@ export class GitMachineAccounts {
         typeof answers === 'string' ? answers : healthOf(account, answers[i])
       ])
     )
+  }
+
+  async pushAccess(
+    machine: string,
+    accounts: GitAccount[],
+    repoPath: string
+  ): Promise<PushAccess[] | null> {
+    const asks = accounts.flatMap((account) => {
+      const url = pushAccessUrl(apiTargetOf(account), repoPath)
+      return url ? [{ account, url }] : []
+    })
+    const answers = asks.length ? await this.askPlatforms(machine, asks) : []
+    if (typeof answers === 'string') return null
+    const said = new Map(asks.map(({ account }, i) => [account.id, answers[i]]))
+    const accesses = accounts.map((a): PushAccess => {
+      const answer = said.get(a.id)
+      if (!answer?.hadToken) return { kind: 'none' }
+      return answer.reply
+        ? pushAccessSaidBy(a.platform, answer.reply, repoPath)
+        : { kind: 'offline' }
+    })
+    return accesses.some((x) => x.kind === 'offline') ? null : accesses
   }
 
   async forget(machine: string, a: GitAccount): Promise<GitAccountRemoveResult> {

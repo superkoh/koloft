@@ -2421,7 +2421,11 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `X-OAuth-Scopes: repo, read:org, …` and a fine-grained token's carries none; with a
   token, `GET /repos/<o>/<r>` adds `permissions.push`; a private repo the token cannot see
   answers 404; an organization that restricts OAuth apps answers 403 with a message about
-  "OAuth App access restrictions"; the private commit address is
+  "OAuth App access restrictions"; an organization that enforces SAML single sign-on
+  answers a token it has not authorized with 403, a header `X-GitHub-SSO` and "Resource
+  protected by organization SAML enforcement. You must grant your … token access to this
+  organization." (the wording is from public bug reports, not from the docs), with no name
+  of the organization in the text; the private commit address is
   `<id>+<login>@users.noreply.github.com`.
 - **`--jq` can read the environment of the `gh` process**: `gh pr view 389 --repo
   superkoh/koloft --json number --jq '$ENV.HOME'` printed the home folder. So a `--jq`
