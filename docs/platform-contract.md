@@ -2168,6 +2168,17 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `/private/var/…`), answers "is not a working tree" for a path git never registered,
   and refuses a locked one. A tree deleted with `git worktree remove` leaves nothing
   registered. (Measured, git 2.54.0, macOS, 2026-10-18, on a throwaway repo.)
+- **`git worktree add` stopped by SIGTERM mid-checkout can leave a half-filled folder that
+  still has its `.git` file, though git already dropped the worktree**: it deletes
+  `<repo>/.git/worktrees/<name>` first, then the folder, and gives up on the folder at the
+  first subfolder its own checkout, a child that keeps writing for up to about 0.7 s,
+  puts a file back into. Whether `.git` went before that follows the folder's read order.
+  Stopped at a random moment in repos of 30,000 and 120,000 small files in subfolders, 92
+  times: 40 left no folder, 13 a folder with no `.git`, 39 a folder whose `.git` names a
+  gone folder, none one whose `.git` still led somewhere. In such a folder `git status`
+  exits 128 ("not a git repository"), `git worktree list` does not show it, and
+  `git worktree add` on it exits 128, "already exists". (Measured, git 2.54.0, macOS APFS,
+  2026-12-21, on throwaway repos.)
 - **`git worktree remove` (no `--force`) removes a tree whose only extra files are
   ignored** (`node_modules/`, `out/`), and refuses one with uncommitted or untracked
   files. **It refuses a locked tree** ("cannot remove a locked working tree"), and a
