@@ -37,7 +37,7 @@ import {
   CODEX_REPLY_LANGUAGE_HOOKS,
   CODEX_SHELL_WRITES_HOOKS
 } from '../../../../src/agents/codex/main/codexHooks'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
@@ -967,6 +967,270 @@ describe('CodexSessions', () => {
     vi.mocked(deps.homeOf).mockReturnValue('/homes/gone')
     const turns = await sessions.readTurns(codexSessionKey(A), 5)
     expect(turns.map((t) => t.reply)).toEqual(['Still here'])
+  })
+
+  describe('what a session said with the questions it asked in between, which only its rollout holds (CODEX§20)', () => {
+    const COLOUR = {
+      id: 'colour',
+      question: 'Which colour?',
+      options: [
+        { label: 'Red', description: 'Choose red.' },
+        { label: 'Green', description: 'Choose "green".' }
+      ]
+    }
+    const SIZE = { id: 'size', question: 'Which size?', options: [{ label: 'S' }, { label: 'L' }] }
+    const payload = (type: string, of: object): object => ({
+      timestamp: '2026-12-21T10:00:00.000Z',
+      type,
+      payload: of
+    })
+    const message = (type: 'UserMessage' | 'AgentMessage', id: string): object =>
+      payload('event_msg', { type: 'item_completed', item: { type, id, content: [] } })
+    const plainCall = (call_id: string): object =>
+      payload('response_item', {
+        type: 'function_call',
+        name: 'request_user_input',
+        arguments: JSON.stringify({ questions: [COLOUR, SIZE] }),
+        call_id
+      })
+    const literal = ({ id, question, options }: typeof COLOUR | typeof SIZE): string => {
+      const each = options.map((o) =>
+        Object.entries(o)
+          .map(([k, v]) => `${k}:${JSON.stringify(v)}`)
+          .join(',')
+      )
+      return `{header:"Pick",id:"${id}",question:${JSON.stringify(question)},options:[{${each.join('},{')}}]}`
+    }
+    const callFromCodeMode = (call_id: string): object =>
+      payload('response_item', {
+        type: 'custom_tool_call',
+        call_id,
+        name: 'exec',
+        input: `text(await tools.message_user__request_user_input({questions:[${literal(COLOUR)},${literal(SIZE)}]}))`
+      })
+    const output = (call_id: string, words: string): object =>
+      payload('response_item', { type: 'function_call_output', call_id, output: words })
+    const bothAnswers = JSON.stringify({
+      answers: {
+        size: { answers: ['None of the above', 'user_note: medium please'] },
+        colour: { answers: ['Green'] }
+      }
+    })
+    const verified = (call_id: string, questions: object[]): object =>
+      payload('retained_context', { type: 'verified_answer', call_id, questions })
+    const colourVerified = {
+      question: 'Which colour?\nGreen: Choose "green".',
+      answer: 'Green'
+    }
+    const sizeVerified = {
+      question: 'Which size?',
+      answer: 'None of the above\nuser_note: medium please'
+    }
+    const ASKED_AND_ANSWERED: [string, object[]][] = [
+      [
+        'called plainly',
+        [
+          plainCall('call_1'),
+          verified('call_1', [colourVerified, sizeVerified]),
+          output('call_1', bothAnswers)
+        ]
+      ],
+      [
+        'called plainly by an older Codex, which kept no verified answer',
+        [plainCall('call_1'), output('call_1', bothAnswers)]
+      ],
+      [
+        'called plainly, with a verified answer to only one of the two after the call’s own output',
+        [plainCall('call_1'), output('call_1', bothAnswers), verified('call_1', [colourVerified])]
+      ],
+      [
+        'called from code mode, whose verified answer names another call',
+        [
+          callFromCodeMode('call_1'),
+          verified('exec-932da096', [colourVerified, sizeVerified]),
+          payload('response_item', {
+            type: 'custom_tool_call_output',
+            call_id: 'call_1',
+            output: 'Script running with cell ID 1'
+          })
+        ]
+      ]
+    ]
+    const rolloutWith = (asked: object[]): string =>
+      [
+        payload('session_meta', { id: A, base_instructions: 'request_user_input answers' }),
+        message('UserMessage', 'u1'),
+        message('AgentMessage', 'a1'),
+        ...asked,
+        message('UserMessage', 'u2'),
+        message('AgentMessage', 'a2'),
+        message('UserMessage', 'u3'),
+        message('AgentMessage', 'a3'),
+        plainCall('call_3'),
+        output('call_3', 'aborted by user after 0.1s')
+      ]
+        .map((r) => JSON.stringify(r) + '\n')
+        .join('')
+    const user = (id: string, text: string): object => ({
+      type: 'userMessage',
+      id,
+      content: [{ type: 'text', text }]
+    })
+    const agent = (id: string, text: string): object => ({ type: 'agentMessage', id, text })
+    const TURNS = [
+      {
+        id: 't1',
+        status: 'completed',
+        completedAt: 1,
+        items: [
+          user('u1', 'paint the door'),
+          agent('a1', 'Two things first.'),
+          user('u2', 'the window too'),
+          agent('a2', 'Both done.')
+        ]
+      },
+      {
+        id: 't2',
+        status: 'interrupted',
+        completedAt: 2,
+        items: [user('u3', 'and the roof?'), agent('a3', 'Again.')]
+      }
+    ]
+    const asked = (...answers: (string | undefined)[]): unknown => [
+      ['Which colour?', ['Red — Choose red.', 'Green — Choose "green".'], answers[0]],
+      ['Which size?', ['S', 'L'], answers[1]]
+    ]
+    const FIRST_TURN = [
+      'owner: paint the door',
+      'assistant: Two things first.',
+      asked('Green', 'medium please'),
+      'owner: the window too',
+      'assistant: Both done.'
+    ]
+    const SECOND_TURN = ['owner: and the roof?', 'assistant: Again.', asked()]
+    const MESSAGES_ALONE = [
+      FIRST_TURN.filter((l) => typeof l === 'string'),
+      SECOND_TURN.filter((l) => typeof l === 'string')
+    ]
+
+    const read = async (key: string, n: number): Promise<unknown[]> =>
+      (await sessions.readTurnsInOrder(key, n)).map((turn) =>
+        turn.lines.map((l) =>
+          l.who === 'question'
+            ? l.questions.map((q) => [
+                q.question,
+                q.options.map((o) => (o.description ? `${o.label} — ${o.description}` : o.label)),
+                q.answer
+              ])
+            : `${l.who}: ${l.text}`
+        )
+      )
+    const codexKnows = (rollout: string, home?: string): void => {
+      mocks.request.mockImplementation(async (method, params, askedHome) => {
+        if (method !== 'thread/read') return historyOrTrustedHooks(method)
+        if (askedHome !== home) throw new Error('thread not found')
+        return {
+          thread: { id: A, cwd: repo, path: rollout, turns: params.includeTurns ? TURNS : [] }
+        }
+      })
+    }
+    const machineRunsTheRealShell = (): MachineDeps =>
+      fakeMachine({
+        sh: (script, args) => {
+          const { status, stdout, stderr } = spawnSync('sh', ['-c', script, 'sh', ...args], {
+            encoding: 'utf8'
+          })
+          return { code: status, stdout, stderr }
+        }
+      })
+
+    it.each(ASKED_AND_ANSWERED)(
+      'a closed session’s two questions, %s, stand where they were asked with their options and what the owner picked or wrote, and one the owner stopped has no answer',
+      async (_how, records) => {
+        const rollout = path.join(directory, 'rollout-a.jsonl')
+        fs.writeFileSync(rollout, rolloutWith(records))
+        codexKnows(rollout)
+        expect(await read(codexSessionKey(A), 5)).toEqual([FIRST_TURN, SECOND_TURN])
+        expect(await read(codexSessionKey(A), 1)).toEqual([SECOND_TURN])
+      }
+    )
+
+    it('a session on a remote machine shows them the same, read from the file on that machine', async () => {
+      const rollout = path.join(directory, "it's a rollout.jsonl")
+      fs.writeFileSync(rollout, rolloutWith(ASKED_AND_ANSWERED[0][1]))
+      codexKnows(rollout)
+      deps.machine = machineRunsTheRealShell()
+      expect(await read(codexSessionKey(A, 'box'), 5)).toEqual([FIRST_TURN, SECOND_TURN])
+    })
+
+    it('a session another account’s home ran shows them before any listing has it', async () => {
+      const rollout = path.join(directory, 'rollout-a.jsonl')
+      fs.writeFileSync(rollout, rolloutWith(ASKED_AND_ANSWERED[0][1]))
+      codexKnows(rollout, '/homes/work')
+      vi.mocked(deps.homeOf).mockReturnValue('/homes/work')
+      expect(await read(codexSessionKey(A), 5)).toEqual([FIRST_TURN, SECOND_TURN])
+    })
+
+    const heard = (method: string, params: object): void =>
+      transports[0].options.onFrame('server', { method, params: { threadId: A, ...params } })
+    const hearsTheRestOf = (turn: (typeof TURNS)[number]): void => {
+      for (const item of turn.items) heard('item/completed', { turnId: turn.id, item })
+      heard('turn/completed', { turn: { id: turn.id, status: turn.status } })
+    }
+    const hears = (turn: (typeof TURNS)[number]): void => {
+      heard('turn/started', { turn: { id: turn.id } })
+      hearsTheRestOf(turn)
+    }
+
+    it('an open tab shows them among the messages it heard live', async () => {
+      const rollout = path.join(directory, 'rollout-a.jsonl')
+      fs.writeFileSync(rollout, rolloutWith(ASKED_AND_ANSWERED[0][1]))
+      codexKnows(rollout)
+      await sessions.launch({ kind: 'codex', cwd: repo })
+      bind()
+      TURNS.forEach(hears)
+      expect(await read(codexSessionKey(A), 5)).toEqual([FIRST_TURN, SECOND_TURN])
+    })
+
+    // CODEX§16
+    it.each([
+      ['after its first turn', 'idle'],
+      ['in the middle of its first turn', 'active']
+    ])(
+      'an open tab resumed %s, whose resume reply carries no old turns, shows what was said and asked before the resume and what it heard since, each once and in order',
+      async (_when, type) => {
+        const rollout = path.join(directory, 'rollout-a.jsonl')
+        fs.writeFileSync(rollout, rolloutWith(ASKED_AND_ANSWERED[0][1]))
+        codexKnows(rollout)
+        addMember()
+        await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+        const receive = transports[0].options.onFrame
+        receive('client', {
+          id: 1,
+          method: 'thread/resume',
+          params: { threadId: A, excludeTurns: true }
+        })
+        const status = type === 'active' ? { type, activeFlags: [] } : { type }
+        const thread = { id: A, cwd: repo, name: 'A session', createdAt: 1, turns: [], status }
+        receive('server', { id: 1, result: { thread } })
+        if (type === 'active') hearsTheRestOf({ ...TURNS[0], items: TURNS[0].items.slice(3) })
+        hears(TURNS[1])
+        const all = [...FIRST_TURN, ...SECOND_TURN]
+        expect((await read(codexSessionKey(A), 5)).flat()).toEqual(all)
+      }
+    )
+
+    it.each(['this Mac', 'a remote machine'])(
+      'a session on %s whose rollout cannot be read still shows every message, and the owner is told once, not at each read',
+      async (where) => {
+        codexKnows(path.join(directory, 'gone.jsonl'))
+        deps.machine = machineRunsTheRealShell()
+        const key = codexSessionKey(A, where === 'this Mac' ? undefined : 'box')
+        expect(await read(key, 5)).toEqual(MESSAGES_ALONE)
+        expect(await read(key, 5)).toEqual(MESSAGES_ALONE)
+        expect(deps.error).toHaveBeenCalledTimes(1)
+      }
+    )
   })
 
   // CODEX§15

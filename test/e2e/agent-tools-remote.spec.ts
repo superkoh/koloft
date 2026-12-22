@@ -35,7 +35,12 @@ import {
   wsRows,
   type ClaudeCall
 } from './helpers/p1'
-import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import {
+  aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered,
+  installOnTheMachine,
+  koloftInSession,
+  startRemoteTab
+} from './helpers/remoteTab'
 import { switchPlugin } from './helpers/extensions'
 import {
   REMOTE_WS_NAME,
@@ -277,6 +282,26 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         const skills = koloftSkillsUnder(machineHome(env))
         expect(skills.length).toBeGreaterThan(0)
         for (const skill of skills) expect(skill).not.toContain('koloft gh ')
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft session read of a ${backend} session on the machine, run from a Claude session beside it, prints the question the owner answered in its tab where it was asked: its words, its options, then what the owner picked`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const tab = await startRemoteTab(page, env, backend)
+        await aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
+          page,
+          REMOTE_WS_NAME,
+          tab,
+          backend
+        )
       } finally {
         await quitAndClose(app)
       }

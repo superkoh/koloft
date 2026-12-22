@@ -75,3 +75,62 @@ export async function koloftInSession(page: Page, tabId: string, args: string): 
     .toBe(before + 1)
   return (await koloftExits(page, tabId))[before]
 }
+
+const COLOUR = 'Which colour do you prefer?'
+const ASKS_WHICH_COLOUR: Record<BackendId, { line: string; options: string[]; reply: string }> = {
+  claude: {
+    line: `/ask ${COLOUR}|Red|Green`,
+    options: ['1. Red — The Red one', '2. Green — The Green one'],
+    reply: 'Picked: Green'
+  },
+  codex: {
+    line: 'ask me',
+    options: ['1. Red — Choose red.', '2. Green — Choose green.'],
+    reply: 'Codex fixture answered: ask me'
+  },
+  agy: {
+    line: `/ask ${COLOUR}|Red|Green`,
+    options: ['1. Red', '2. Green'],
+    reply: 'Picked: Green'
+  }
+}
+const A_QUESTION_SHOWS_OR_ITS_TURN_ENDS_WITHIN_MS = 60_000
+
+export async function aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
+  page: Page,
+  wsName: string,
+  askingTab: string,
+  backend: BackendId
+): Promise<void> {
+  const sessions = () => page.evaluate(() => window.api.sessions.list())
+  const type = (keys: string): Promise<void> =>
+    page.evaluate(([id, k]) => window.api.terminal.write(id, k), [askingTab, keys])
+  const row = page.locator(`.ws .ws-tab[data-tab-id="${askingTab}"]`)
+  const { line, options, reply } = ASKS_WHICH_COLOUR[backend]
+  const within = { timeout: A_QUESTION_SHOWS_OR_ITS_TURN_ENDS_WITHIN_MS }
+
+  await type(line + '\r')
+  await expect(row).toHaveClass(/\bst-approval\b/, within)
+  await type('2')
+  await expect(row).toHaveClass(/\bst-waiting\b/, within)
+
+  await startSessionIn(page, wsName, { remote: wsName === REMOTE_WS_NAME, method: 'Claude' })
+  const open = (await sessions()).filter((s) => s.alive)
+  const reader = open.find((s) => s.tabId !== askingTab)!.tabId
+  const asker = open.find((s) => s.tabId === askingTab)!
+  const id = asker.nativeSessionId ?? asker.sessionId
+  await expect
+    .poll(async () => {
+      await koloftInSession(page, reader, `session read ${id}`)
+      return terminalText(page, reader)
+    }, within)
+    .toContain(
+      [
+        `owner: ${line}`,
+        `question: ${COLOUR}`,
+        ...options,
+        'owner: Green',
+        `assistant: ${reply}`
+      ].join('\n')
+    )
+}

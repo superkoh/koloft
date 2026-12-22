@@ -1074,7 +1074,7 @@ function questionDialogKeys(questions) {
           ...(s.words && !s.wordsUnticked ? [s.words] : [])
         ].join(', ')
       : s.words || q.labels[s.pick - 1]
-  const answers = () => questions.map((q, i) => answerOf(q, state[i])).join(', ')
+  const answers = () => questions.map((q, i) => answerOf(q, state[i]))
   const press = (key) => {
     const q = questions[at]
     const s = state[at]
@@ -2114,7 +2114,14 @@ function handleLine(line, peerMessage) {
       for (const content of waitedOnTheQuestion.splice(0)) peerTurn(content)
     }
   }
-  const askOnce = async (name, input, allowed, keyed, dialogKeys = (key) => key) => {
+  const askOnce = async (
+    name,
+    input,
+    allowed,
+    keyed,
+    dialogKeys = (key) => key,
+    toolUseResult = () => undefined
+  ) => {
     const toolUseId = `toolu_ask_${Date.now()}`
     fireHook('prompt', {
       hook_event_name: 'UserPromptSubmit',
@@ -2196,6 +2203,7 @@ function handleLine(line, peerMessage) {
           role: 'user',
           content: [{ type: 'tool_result', tool_use_id: toolUseId, content: picked }]
         },
+        toolUseResult: toolUseResult(),
         cwd
       },
       {
@@ -2225,13 +2233,18 @@ function handleLine(line, peerMessage) {
         multiSelect: q.multiSelect
       }))
     }
-    const pickedText = (answer) => `Picked: ${answer}`
+    let answers
+    const picked = (given) => {
+      answers = given
+      return `Picked: ${Object.values(given).join(', ')}`
+    }
     return ask(
       'AskUserQuestion',
       input,
-      (updated) => pickedText(Object.values(updated.answers).join(', ')),
-      pickedText,
-      questionDialogKeys(questions)
+      (updated) => picked(updated.answers),
+      (given) => picked(Object.fromEntries(questions.map((q, i) => [q.question, given[i]]))),
+      questionDialogKeys(questions),
+      () => answers && { ...input, answers, annotations: {} }
     )
   }
   if (text.startsWith('/bash ')) {
