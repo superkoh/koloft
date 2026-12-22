@@ -5,7 +5,7 @@ import { localDayKey } from '@shared/usageFormat'
 import type { UsageWorkerScan } from '@core/agent/usage'
 import { linesWithAny, num, RecordsByDayAndModel } from '@agents/kit/main/usageLines'
 import { stepOf } from './agyStore'
-import { geminiPricing } from '../shared/agyPrices'
+import { agyPriceOf } from '../shared/agyPrices'
 
 export const AGY_USAGE_WORDS = ['PLANNER_RESPONSE']
 
@@ -102,7 +102,7 @@ async function agyModels(db = ''): Promise<{ calls: string[]; configured: string
 
 export const usageWorkerScan: UsageWorkerScan = {
   id: 'agy',
-  priceOf: geminiPricing,
+  priceOf: agyPriceOf,
   async scan(f, priceOf) {
     const sessionId = f.sessionId ?? ''
     const { calls, configured } = await agyModels(f.db)
