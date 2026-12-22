@@ -450,13 +450,15 @@ while [ $# -gt 0 ]; do
   case "$1" in -O) out="$2"; shift ;; -U) shift ;; -*) ;; *) url="$1" ;; esac
   shift
 done
-sed 's/^header = \\(.*\\)/header = "\\1"/' "$WGETRC" | /usr/bin/curl -s -K - -D "$out.head" -o "$out" "$url" || exit 4
+sed 's/^header = \\(.*\\)/header = "\\1"/' "$WGETRC" | /usr/bin/curl -q -s -K - -D "$out.head" -o "$out" "$url" || exit 4
 sed -n 's/^HTTP/  HTTP/p' "$out.head" >&2
 grep -q ' 401 ' "$out.head" && rm -f "$out"
 exit 0`
   const BUSYBOX_WGET = `echo "wget: unrecognized option '--version'" >&2
 echo 'BusyBox v1.32.1 multi-call binary.' >&2
 exit 1`
+  const WGET2 = `echo 'GNU Wget2 2.1.0 - multithreaded metalink/file/website downloader'`
+  const USERS_CURLRC = 'fail\n'
 
   const keptEnv = {
     KOLOFT_GITHUB_API_URL: process.env.KOLOFT_GITHUB_API_URL,
@@ -579,7 +581,7 @@ exit 1`
     ['curl', { curl: 'exec /usr/bin/curl "$@"' }],
     ['GNU wget', { wget: GNU_WGET }]
   ])(
-    'with %s there, one trip tells for every platform which tokens work and which expired, a platform out of reach as offline, and nothing about a server with no API or a token file that is gone; no token is sent, comes back, shows in a command line there or stays in a file',
+    'with %s there, one trip tells for every platform which tokens work and which expired, a platform out of reach as offline, whatever the user’s own .curlrc says, and nothing about a server with no API or a token file that is gone; no token is sent, comes back, shows in a command line there or stays in a file',
     async (_name, webTool) => {
       const nobodyListensHere = 'http://127.0.0.1:9'
       const byPlatform = Object.values(WHO_AM_I).map(({ platform }) => platform)
@@ -592,6 +594,7 @@ exit 1`
         keptOnTheMachine('gone', 'gitlab', null),
         keptOnTheMachine('plain', 'other', 'REVOKED-SECRET-other')
       ]
+      fs.writeFileSync(path.join(home, '.curlrc'), USERS_CURLRC)
       const filesBefore = filesOnTheMachine()
       const machine = machineWith(webTool)
 
@@ -625,14 +628,14 @@ exit 1`
     }
   )
 
-  it('on a machine with neither curl nor GNU wget (no web tool at all, or only the wget of BusyBox) nothing is told about any account', async () => {
+  it('on a machine with neither curl nor GNU wget (no web tool at all, or only the wget of BusyBox or wget2) nothing is told about any account', async () => {
     const revoked = keptOnTheMachine('revoked', 'gitlab', secretOf('gitlab', false))
-    const noneThatCanAsk: Record<string, string>[] = [{}, { wget: BUSYBOX_WGET }]
+    const noneThatCanAsk: Record<string, string>[] = [{}, { wget: BUSYBOX_WGET }, { wget: WGET2 }]
     for (const webTool of noneThatCanAsk) {
       const machine = machineWith(webTool)
       const health = await machine.accounts.health('box', [revoked])
       expect(machine.trips).toHaveLength(1)
-      expect(health.get(revoked.id) ?? 'unknown').toBe('unknown')
+      expect(health.get(revoked.id)).toBe('unknown')
     }
     expect(requests).toBe(0)
   })

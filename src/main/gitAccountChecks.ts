@@ -22,7 +22,7 @@ export function accountKey(id: string, machine?: string): string {
 export class GitAccountChecks {
   private lastStarted = new Map<string, number>()
   private running = new Map<string, Promise<void>>()
-  private signedInSinceAsked = new Set<string>()
+  private signInSavedAt = new Map<string, number>()
 
   constructor(private d: GitAccountChecksDeps) {}
 
@@ -31,8 +31,20 @@ export class GitAccountChecks {
     setInterval(() => void this.checkAll(), GIT_ACCOUNT_CHECK_EVERY_MS).unref?.()
   }
 
+  async whileSavingSignIn(id: string, machine: string, save: () => Promise<void>): Promise<void> {
+    const key = accountKey(id, machine)
+    this.signInSavedAt.set(key, Infinity)
+    try {
+      await save()
+    } catch (e) {
+      this.signInSavedAt.delete(key)
+      throw e
+    }
+    this.signedIn(id, machine)
+  }
+
   signedIn(id: string, machine?: string): void {
-    this.signedInSinceAsked.add(accountKey(id, machine))
+    this.signInSavedAt.set(accountKey(id, machine), Date.now())
     this.d.setOffline(id, false, machine)
   }
 
@@ -61,21 +73,21 @@ export class GitAccountChecks {
   private async check(id: string): Promise<void> {
     const a = this.d.accounts().find((x) => x.id === id)
     if (!a) return
-    this.signedInSinceAsked.delete(id)
-    this.found(id, await this.d.health(a))
+    const askedAt = Date.now()
+    this.found(id, await this.d.health(a), askedAt)
   }
 
   private async checkMachine(machine: string): Promise<void> {
-    const accounts = this.d.accounts(machine)
-    for (const a of accounts) this.signedInSinceAsked.delete(accountKey(a.id, machine))
-    const health = await this.d.healthOnMachine(machine, accounts)
-    for (const [id, h] of health) this.found(id, h, machine)
+    const askedAt = Date.now()
+    const health = await this.d.healthOnMachine(machine, this.d.accounts(machine))
+    for (const [id, h] of health) this.found(id, h, askedAt, machine)
   }
 
-  private found(id: string, h: AccountHealth, machine?: string): void {
-    if (h === 'unknown' || this.signedInSinceAsked.has(accountKey(id, machine))) return
-    this.d.setOffline(id, h === 'offline', machine)
-    if (h !== 'offline') this.setStatus(id, h, machine)
+  private found(id: string, h: AccountHealth, askedAt: number, machine?: string): void {
+    if ((this.signInSavedAt.get(accountKey(id, machine)) ?? -1) >= askedAt) return
+    const machineAnswered = machine !== undefined && h !== 'offline'
+    if (h !== 'unknown' || machineAnswered) this.d.setOffline(id, h === 'offline', machine)
+    if (h === 'ok' || h === 'expired') this.setStatus(id, h, machine)
   }
 
   private setStatus(id: string, s: AccountStatus, machine?: string): void {

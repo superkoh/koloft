@@ -152,7 +152,7 @@ export interface MachineAnswer {
 // PLATFORM§95 ADR-0036
 export const ASK_PLATFORMS = `umask 077
 if command -v curl >/dev/null 2>&1; then by=curl
-elif wget --version 2>/dev/null | grep -q '^GNU Wget'; then by=wget
+elif wget --version 2>/dev/null | grep -q '^GNU Wget [0-9]'; then by=wget
 else echo ${NO_WAY_TO_ASK}; exit 0; fi
 t="$(mktemp -d "$HOME/${REMOTE_GIT_DIR}/ask.XXXXXX")" || exit 1
 trap 'rm -rf "$t"' EXIT
@@ -160,7 +160,7 @@ trap 'exit 1' HUP INT TERM PIPE
 b64() { base64 | tr -d '\\n'; }
 headers() { printf "$1" "Authorization: $auth" 'Accept: application/json' 'X-TFS-FedAuthRedirect: Suppress'; }
 with_curl() {
-  headers 'header = "%s"\\n' | curl -sS -K - -A Koloft --max-time ${API_TIMEOUT_MS / 1000} -o "$1" -w '%{http_code}' "$2" 2>/dev/null || echo failed
+  headers 'header = "%s"\\n' | curl -sS --no-fail -K - -A Koloft --max-time ${API_TIMEOUT_MS / 1000} -o "$1" -w '%{http_code}' "$2" 2>/dev/null || echo failed
 }
 with_wget() {
   headers 'header = %s\\n' > "$1.rc"

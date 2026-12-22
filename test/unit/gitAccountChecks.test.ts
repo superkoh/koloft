@@ -26,6 +26,7 @@ describe('GitAccountChecks', () => {
   let asked: string[]
   let onMachines: Record<string, GitAccount[]>
   let machinesAsked: [string, string[]][]
+  let onMachinesAll: AccountHealth
   let statuses: [string, AccountStatus][]
   let offline: [string, boolean][]
   let checks: GitAccountChecks
@@ -37,6 +38,7 @@ describe('GitAccountChecks', () => {
     asked = []
     onMachines = {}
     machinesAsked = []
+    onMachinesAll = 'ok'
     statuses = []
     offline = []
     checks = new GitAccountChecks({
@@ -48,7 +50,7 @@ describe('GitAccountChecks', () => {
       },
       healthOnMachine: async (machine, there) => {
         machinesAsked.push([machine, there.map((a) => a.login)])
-        return new Map(there.map((a) => [a.id, 'ok']))
+        return new Map(there.map((a) => [a.id, onMachinesAll]))
       },
       setStatus: (id, s) => {
         statuses.push([id, s])
@@ -118,5 +120,18 @@ describe('GitAccountChecks', () => {
     await vi.advanceTimersByTimeAsync(SAME_CHECK_GAP_MS)
     await checks.checkAll()
     expect(machinesAsked).toHaveLength(2)
+  })
+
+  it('a machine out of reach at one check and reached at the next no longer shows its account offline, even when that check cannot tell its state', async () => {
+    accounts = []
+    onMachines = { box: [account('bob')] }
+    onMachinesAll = 'offline'
+    await checks.checkAll()
+    expect(offline.at(-1)).toEqual(['github.com/bob', true])
+    onMachinesAll = 'unknown'
+    await vi.advanceTimersByTimeAsync(SAME_CHECK_GAP_MS)
+    await checks.checkAll()
+    expect(offline.at(-1)).toEqual(['github.com/bob', false])
+    expect(statuses).toEqual([])
   })
 })

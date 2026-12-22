@@ -17,14 +17,20 @@ import { GitAccountService } from '../../src/main/gitAccountService'
 import { listGitAccounts } from '../../src/main/gitAccounts'
 import { fileNameOf } from '../../src/main/gitConfigFile'
 import type { MachineRun } from '../../src/main/gitMachineAccounts'
-import { ASK_PLATFORMS, machineHelperScript, machinePaths } from '../../src/main/remote/gitAccounts'
+import {
+  ASK_PLATFORMS,
+  FORGET_SECRETS,
+  machineHelperScript,
+  machinePaths,
+  type MachinePaths
+} from '../../src/main/remote/gitAccounts'
 import { REMOTE_GIT_DIR, remoteShCommand } from '../../src/main/remote/install'
 import type { RunResult } from '../../src/main/remote/ssh'
 import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { startFakeForge, type FakeForge } from '../e2e/helpers/fakeForge'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
-import type { GitAccount } from '../../src/shared/types'
+import type { GitAccount, GitLoginProgress } from '../../src/shared/types'
 
 const MACHINE = 'devbox'
 const A_CHECK_IS_DONE_WITHIN_MS = 10_000
@@ -58,6 +64,7 @@ const FAKE_GCM = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-gcm.js')
 let machineHome: string
 let machine: 'up' | 'down' | 'silent'
 let linkBreaksDuringACheck: Promise<void> | undefined
+let beforeForgetting: (() => Promise<void>) | undefined
 
 function tokenFile(): string {
   return path.join(machineHome, REMOTE_GIT_DIR, 'secrets', fileNameOf(carol.id))
@@ -70,6 +77,7 @@ const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
     await linkBreaksDuringACheck
     return { code: 255, stdout: '', stderr: 'Connection closed\n' }
   }
+  if (script === FORGET_SECRETS) await beforeForgetting?.()
   return new Promise<RunResult>((done) => {
     const child = spawn('sh', ['-c', remoteShCommand(script, args)], {
       env: { PATH: '/usr/bin:/bin', HOME: machineHome, GIT_CONFIG_NOSYSTEM: '1' },
@@ -83,7 +91,7 @@ const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
   })
 }
 
-function service(): GitAccountService {
+function service(progress: (p: GitLoginProgress) => void = () => {}): GitAccountService {
   const userData = app.getPath('userData')
   return new GitAccountService({
     userData,
@@ -95,7 +103,7 @@ function service(): GitAccountService {
     baseEnv: async () => ({}),
     repoOf: async () => null,
     openInBrowser: () => {},
-    progress: () => {},
+    progress,
     accountsChanged: () => {},
     picksChanged: () => {},
     runOnMachine
@@ -115,6 +123,7 @@ beforeEach(async () => {
   })
   machine = 'up'
   linkBreaksDuringACheck = undefined
+  beforeForgetting = undefined
 })
 
 const listedOnMachine = (): string[] => listGitAccounts(MACHINE).map((a) => a.login)
@@ -251,11 +260,17 @@ describe('checking the same account kept on this Mac and on a machine', () => {
     return { ...carol, id: `${host}/${login}`, platform: 'gitea', url: forge.url, host, login }
   }
 
+  const onDevbox = (): MachinePaths => machinePaths(machineHome, fileNameOf)
+
+  function putHelperOnTheMachine(a: GitAccount): void {
+    const helper = onDevbox().helper(a)
+    fs.mkdirSync(path.dirname(helper), { recursive: true })
+    fs.writeFileSync(helper, machineHelperScript(a, onDevbox()))
+  }
+
   async function keepTokens(a: GitAccount, here: string, there: string): Promise<void> {
-    const at = machinePaths(machineHome, fileNameOf)
-    fs.mkdirSync(path.dirname(at.helper(a)), { recursive: true })
-    fs.writeFileSync(at.helper(a), machineHelperScript(a, at))
-    fs.writeFileSync(at.secret(a), there)
+    putHelperOnTheMachine(a)
+    fs.writeFileSync(onDevbox().secret(a), there)
     await gitTokenWrite(a.host, a.login, here)
   }
 
@@ -369,6 +384,64 @@ describe('checking the same account kept on this Mac and on a machine', () => {
       } finally {
         vi.useRealTimers()
         fetching.mockRestore()
+      }
+    },
+    FOUR_CHECKS_MS
+  )
+
+  it(
+    'a browser sign-in that replaces an older one on the machine keeps the account there, signed in and with the new sign-in, though a check starts and answers while it is still being put there',
+    async () => {
+      const erin = { ...onTheForge('erin'), gcmNamespace: 'koloft-test-older' }
+      const frank = onTheForge('frank')
+      putHelperOnTheMachine(erin)
+      await keepTokens(frank, 'revoked', 'revoked')
+      const { gcmBin } = onDevbox()
+      fs.mkdirSync(path.dirname(gcmBin), { recursive: true })
+      fs.writeFileSync(gcmBin, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_GCM}' "$@"\n`, {
+        mode: 0o755
+      })
+      saveSettings({
+        gitAccounts: [],
+        gitMachines: { [MACHINE]: { accounts: [erin, frank], picks: [], dismissed: [] } }
+      })
+      forge.addUser('new-oauth-token', { login: 'erin' })
+      const gcmHome = tempFolderGoneAfterTheTest('koloft-gcm-home-')
+      fs.writeFileSync(
+        path.join(gcmHome, 'approve-gcm-login'),
+        JSON.stringify({ username: 'oauth2', password: 'new-oauth-token' })
+      )
+      process.env.KOLOFT_TEST_GCM = FAKE_GCM
+      process.env.KOLOFT_FAKE_GCM_HOME = gcmHome
+      try {
+        const said: GitLoginProgress[] = []
+        const s = service((p) => said.push(p))
+        let answeredMidway = false
+        beforeForgetting = async () => {
+          beforeForgetting = undefined
+          s.checkAll()
+          await expect
+            .poll(() => shownBy(s), { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+            .toContain('frank on devbox expired')
+          answeredMidway = true
+        }
+
+        expect(await s.loginStart('gitea', forge.url, MACHINE)).toEqual({ ok: true })
+        await expect
+          .poll(() => said.at(-1)?.phase, { timeout: 2 * A_CHECK_IS_DONE_WITHIN_MS })
+          .not.toBe('browser')
+
+        expect(said.at(-1)).toEqual({ phase: 'saved', login: 'erin' })
+        expect(answeredMidway).toBe(true)
+        expect(shownBy(s)).toContain('erin on devbox ok')
+        const kept = listGitAccounts(MACHINE).find((a) => a.login === 'erin')
+        expect(kept?.gcmNamespace).toMatch(/^koloft-test-/)
+        expect(kept?.gcmNamespace).not.toBe(erin.gcmNamespace)
+        const answer = await runOnMachine(MACHINE, `sh '${onDevbox().helper(erin)}' x get`)
+        expect(answer.stdout).toBe('username=erin\npassword=new-oauth-token\n')
+      } finally {
+        delete process.env.KOLOFT_TEST_GCM
+        delete process.env.KOLOFT_FAKE_GCM_HOME
       }
     },
     FOUR_CHECKS_MS

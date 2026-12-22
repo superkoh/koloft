@@ -662,13 +662,23 @@ export class GitAccountService {
     secret: { token: string } | { gcmNamespace: string; store: string }
   ): Promise<void> {
     const { account, before } = this.newAccount(platform, url, me, secret, machine)
+    await this.checks.whileSavingSignIn(account.id, machine, () =>
+      this.putOnMachine(machine, account, before, secret)
+    )
+  }
+
+  private async putOnMachine(
+    machine: string,
+    account: GitAccount,
+    before: GitAccount | undefined,
+    secret: { token: string } | { store: string }
+  ): Promise<void> {
     const sent =
       'token' in secret
         ? await this.onMachine.writeToken(machine, account, secret.token)
         : await this.onMachine.moveGcmStore(machine, secret.store)
     if (!sent) throw new Error('machine write failed')
     upsertGitAccount(account, machine)
-    this.checks.signedIn(account.id, machine)
     if (before && before.gcmNamespace !== account.gcmNamespace)
       await this.onMachine.forget(machine, before)
     const synced = await this.changedOn(machine)
