@@ -1256,6 +1256,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - Each runs as `bash -c <command>`, a direct child of agy, and outlives the turn: both
     were alive at 35 min (`ps` pcpu 0.0 each), `Stop` says `fullyIdle:false` and the
     status line's `task_count` is 2. A new plain turn after 35 min left both running.
+  - A later turn that only answers with text says agy is not fully idle either. With one
+    plain `while` command running, a turn sent with `SendUserCascadeMessage` and then a
+    typed one each ended with `Stop` `fullyIdle:false` and the stream's `IDLE` with
+    `fullyIdle` omitted (§16), `ListBackgroundTasks` still listing the command; `Stop` said
+    `true` only after the command ended and agy's own turn on it was over. 2026-12-22, agy
+    1.5.10 linux-arm64, Docker `--network none`, tmux, a fake Gemini server, 1 run.
   - Nothing on the hooks tells a quiet command from a printing one: no hook came in the
     35 min. The printing one grows its `brain/<conv>/.system_generated/tasks/task-N.log`
     (642 bytes at 35 min); the quiet one's stays 0 bytes. The status line script ran

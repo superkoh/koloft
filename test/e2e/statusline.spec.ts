@@ -301,7 +301,12 @@ test.describe('built-in statusline', () => {
       await agyReady(page)
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
       await agyRunsOnNeon(page, tabId!)
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, env.home)
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        env.home,
+        agySessionCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }
