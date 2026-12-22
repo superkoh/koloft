@@ -316,7 +316,7 @@ describe.each(SIDES)('a Claude Code session resumed into its worktree, $where', 
     expect(s.claudeOccupant()).toBeNull()
   })
 
-  it('does not count as working there when it is resumed into a new worktree of another name', async () => {
+  it('does not count as working there when it is resumed from the main folder into a new worktree of another name', async () => {
     const s = withTheFolder()
     await expect(s.claudeResumesRenamed('foo-2', side.at(repo))).resolves.toMatchObject({
       ok: true
