@@ -2067,6 +2067,15 @@ function slashCommand(command, argument) {
     const rows = apiKeyRoute() ? ['Loading quota summary...'] : usageRows(usageData())
     return openPanel('usage', ['Models & Quota', ...rows].join('\n'))
   }
+  // AGY§21
+  if (command === '/model' && argument) {
+    const picked = resolveModel(argument)
+    if (picked.error) return say(picked.error)
+    model = picked
+    say(`Model: ${model.display_name}`)
+    runScripts()
+    return
+  }
   if (command === '/model')
     return openPanel(
       'model',

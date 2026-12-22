@@ -145,7 +145,7 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
 cd "$HOME/.claude" || exit 0
-grep -Eq '"model"[[:space:]]*:[[:space:]]*"(opusplan|claude-)' settings.json 2>/dev/null && exit 0
+grep -Eq '"model"[[:space:]]*:[[:space:]]*"(opusplan|claude-)' settings.json 2>/dev/null && echo 'the settings decide' && exit 0
 grep -h '"type":"assistant"' projects/*/"$1".jsonl 2>/dev/null | grep -v -e '"model":"<synthetic>"' -e '"isSidechain":true' | tail -n 1
 --- the next one ---
 sh -c 'eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>

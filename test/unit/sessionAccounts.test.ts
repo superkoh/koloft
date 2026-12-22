@@ -3,7 +3,8 @@ import os from 'os'
 import path from 'path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SESSIONS_REMEMBERED, SessionAccounts } from '../../src/main/sessionAccounts'
+import { SESSIONS_REMEMBERED } from '../../src/main/keptBySession'
+import { SessionAccounts } from '../../src/main/sessionAccounts'
 
 const fileIn = (): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'session-accounts-'))

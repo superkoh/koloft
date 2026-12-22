@@ -13,6 +13,8 @@ import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/m
 import type { Machine } from '../../../../src/main/host/machine'
 import { PROGRAM_STATUS_REPLY } from '../../../../src/main/programStatus'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
+import type { CronEffort } from '../../../../src/shared/efforts'
+import type { ListedModel } from '../../../../src/shared/modelNames'
 import {
   appendConversation,
   ownerTyped,
@@ -80,6 +82,7 @@ import {
   sessions,
   pty,
   runtime,
+  ownPicks,
   created,
   fake,
   machine,
@@ -99,6 +102,7 @@ import {
   storedMember,
   server,
   koloftQuitWithTheMirrorAsItIsNow,
+  koloftRelaunchedWithWhatItRemembered,
   useAgySessions
 } from '../../helpers/agySessions'
 
@@ -273,7 +277,7 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§23
-  it('picks the account for the model the tab will run, so the quota of that model’s group decides', async () => {
+  it('picks the account for the model the tab will run, the one a resumed conversation comes back on included, so the quota of that model’s group decides', async () => {
     const asked: (string | undefined)[] = []
     sessions['deps'].pickHome = (_resumeSessionId, _onlyAsking, model) => {
       asked.push(model)
@@ -281,7 +285,17 @@ describe('AgySessions launch', () => {
     }
     await launch({ model: 'claude-opus-5-5' })
     await launch()
-    expect(asked).toEqual(['claude-opus-5-5', undefined])
+    storedMember(A)
+    ownPicks.note([
+      {
+        backendId: 'agy',
+        sessionId: agySessionKey(A),
+        ownPick: { model: 'gemini-4-neon' },
+        alive: true
+      }
+    ])
+    await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    expect(asked).toEqual(['claude-opus-5-5', undefined, 'gemini-4-neon'])
   })
 
   it("writes the folder into agy's own trust list only when Koloft was told to trust it", async () => {
@@ -608,6 +622,174 @@ describe('AgySessions launch', () => {
     await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
     expect(created[0].argv).toContain(`--conversation=${A}`)
   })
+})
+
+// AGY§21
+describe.each([
+  { where: 'on this Mac', cwd: () => repo, host: undefined },
+  { where: 'on another machine', cwd: () => REMOTE_WS, host: 'devbox' }
+])('an Antigravity conversation opened again $where', ({ cwd, host }) => {
+  const LISTED: ListedModel[] = [
+    { id: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'gemini-4.2-neon', efforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-3.8-flash', efforts: ['low', 'medium', 'high'] }
+  ]
+  type Shown = { id: string; effort?: string }
+  const NEON_HIGH: Shown = { id: 'Gemini 4 Neon (High)', effort: 'high' }
+  const NEON_LOW: Shown = { id: 'Gemini 4 Neon (Low)', effort: 'low' }
+  const FLASH_LOW: Shown = { id: 'Gemini 3.8 Flash (Low)', effort: 'low' }
+
+  const agyShows = async (tabId: string, conversation: string, models: (Shown | null)[]) => {
+    const lines = models.map((model) => ({
+      conversation_id: conversation,
+      agent_state: 'idle',
+      model: model && { display_name: model.id, ...model }
+    }))
+    if (host) {
+      const log = path.join(mirror, `${tabId}.agy.jsonl`)
+      fs.appendFileSync(log, lines.map((l) => JSON.stringify(l) + '\n').join(''))
+      sessions.mirrorPulled(host)
+    } else {
+      for (const line of lines) title(tabId, line)
+      await hooksTaken(tabId)
+    }
+    await vi.waitFor(
+      () => {
+        const shown = sessions.list().find((s) => s.tabId === tabId)
+        expect(shown?.nativeSessionId).toBe(conversation)
+        expect(sessions['emitTimer']).toBeUndefined()
+      },
+      { timeout: 3000 }
+    )
+  }
+
+  const openedAgainOn = async (
+    conversation: string,
+    asked: { effort?: CronEffort } = {}
+  ): Promise<string[]> => {
+    await koloftRelaunchedWithWhatItRemembered()
+    const { id } = await sessions.resume({
+      sessionId: agySessionKey(conversation, host),
+      cwd: cwd(),
+      ...asked
+    })
+    const line = host
+      ? machine.launches.at(-1)!.program.run.replaceAll("'", '')
+      : created.at(-1)!.argv.join(' ')
+    expect(line).toContain(`--conversation=${conversation}`)
+    await agyShows(id, conversation, [null])
+    await sessions.stop(id)
+    return [...line.matchAll(/--(?:model|effort) \S+/g)].map(([flag]) => flag)
+  }
+
+  const ranOnce = async (
+    asked: { model?: string; effort?: CronEffort },
+    shown: (Shown | null)[]
+  ): Promise<void> => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: cwd(), ...asked })
+    await agyShows(id, A, shown)
+    await sessions.stop(id)
+  }
+
+  it.each<{
+    was: string
+    asked: { model?: string; effort?: CronEffort }
+    shown: (Shown | null)[]
+    listed?: () => Promise<ListedModel[] | undefined>
+    named: string[]
+  }>([
+    {
+      was: 'opened on Neon at high names the newest Neon its account lists, at high',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [null, NEON_HIGH],
+      named: ['--model gemini-4.2-neon', '--effort high']
+    },
+    {
+      was: 'moved with /model to Flash at low names Flash at low, with no message sent since',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [NEON_HIGH, FLASH_LOW],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
+      was: 'moved with /model to another level of the same model names that level',
+      asked: { model: 'gemini-4-neon', effort: 'high' },
+      shown: [NEON_HIGH, NEON_LOW],
+      named: ['--model gemini-4.2-neon', '--effort low']
+    },
+    {
+      was: 'opened with nothing named, then moved with /model to Flash at low, names Flash at low',
+      asked: {},
+      shown: [NEON_HIGH, FLASH_LOW],
+      named: ['--model gemini-3.8-flash', '--effort low']
+    },
+    {
+      was: 'opened with nothing named names nothing, though agy itself renamed the model it runs once its list was in',
+      asked: {},
+      shown: [null, { id: 'Gemini 4 Neon (Low)' }, { id: 'Gemini Neon (Low)', effort: 'low' }],
+      named: []
+    },
+    {
+      was: 'opened at a level the newest of its family does not take names that newest and no level',
+      asked: { model: 'gemini-4-neon', effort: 'xhigh' },
+      shown: [{ id: 'Gemini 4 Neon (Xhigh)', effort: 'xhigh' }],
+      named: ['--model gemini-4.2-neon']
+    },
+    {
+      was: 'whose family its account no longer lists names no model',
+      asked: { model: 'gemini-3-carbon' },
+      shown: [{ id: 'Gemini 3 Carbon (Medium)', effort: 'medium' }],
+      named: []
+    },
+    {
+      was: 'whose account’s model list cannot be read names no model',
+      asked: { model: 'gemini-4-neon' },
+      shown: [{ id: 'Gemini 4 Neon (Medium)', effort: 'medium' }],
+      listed: async () => undefined,
+      named: []
+    }
+  ])('one $was', async ({ asked, shown, listed, named }) => {
+    fake.listedModels = listed ?? (async () => LISTED)
+    await ranOnce(asked, shown)
+    expect(await openedAgainOn(A)).toEqual(named)
+  })
+
+  it('keeps its model and level from one opening to the next, and /clear carries them to the new conversation', async () => {
+    fake.listedModels = async () => LISTED
+    const { id } = await sessions.launch({
+      kind: 'agy',
+      cwd: cwd(),
+      model: 'gemini-4-neon',
+      effort: 'high'
+    })
+    await agyShows(id, A, [NEON_HIGH])
+    await agyShows(id, B, [NEON_HIGH])
+    await sessions.stop(id)
+    const named = ['--model gemini-4.2-neon', '--effort high']
+    expect(await openedAgainOn(B)).toEqual(named)
+    expect(await openedAgainOn(B)).toEqual(named)
+  })
+
+  it('one opened again with a level named that the newest of its family does not take gets that level and no model', async () => {
+    fake.listedModels = async () => LISTED
+    await ranOnce({ model: 'gemini-4-neon', effort: 'high' }, [NEON_HIGH])
+    expect(await openedAgainOn(A, { effort: 'xhigh' })).toEqual(['--effort xhigh'])
+  })
+
+  it.runIf(host)(
+    'one still running there, attached to again, leaves what is remembered of it as it was, though the newest of its family does not take its level',
+    async () => {
+      fake.listedModels = async () => LISTED
+      await ranOnce({ model: 'gemini-4-neon', effort: 'xhigh' }, [
+        { id: 'Gemini 4 Neon (Xhigh)', effort: 'xhigh' }
+      ])
+      machine.attach = true
+      await openedAgainOn(A)
+      expect(ownPicks.of('agy', agySessionKey(A, host))).toEqual({
+        model: 'gemini-4-neon',
+        effort: 'xhigh'
+      })
+    }
+  )
 })
 
 describe('The butler on Antigravity', () => {

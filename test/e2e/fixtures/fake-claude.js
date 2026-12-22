@@ -1366,6 +1366,25 @@ function handleLine(line, peerMessage) {
     process.stdout.write(`\r\n[fake-claude] compacted while idle\r\n> `)
     return
   }
+  // CC§3
+  if (text.startsWith('/effort ')) {
+    const level = text.slice('/effort '.length).trim()
+    const kept = level === 'max' ? 'this session only' : 'saved as your default for new sessions'
+    const said =
+      level === 'auto' ? 'Effort level set to auto' : `Set effort level to ${level} (${kept})`
+    append([
+      {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: `<local-command-stdout>${said}</local-command-stdout>`
+        },
+        cwd
+      }
+    ])
+    process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
+    return
+  }
   // CC§2
   if (text === '/context') {
     append([

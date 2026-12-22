@@ -17,6 +17,8 @@ import type { Machine } from '../../../src/main/host/machine'
 import { TAB_TMUX_NAME_SH } from '../../../src/main/remote/launch'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import type { SessionEvent } from '../../../src/shared/sessionEvent'
+import type { ListedModel } from '../../../src/shared/modelNames'
+import { SessionOwnPicks } from '../../../src/main/sessionOwnPicks'
 import { NO_USABLE_ACCOUNT } from '../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
@@ -64,6 +66,7 @@ export let gemini: string
 export let sessions: AgySessions
 export let pty: EventEmitter & { write: ReturnType<typeof vi.fn>; type: ReturnType<typeof vi.fn> }
 export let runtime: SessionRuntime
+export let ownPicks: SessionOwnPicks
 export let created: {
   id: string
   argv: string[]
@@ -75,6 +78,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   browserEndpoint: string
   picked: AgyHomePick | undefined
   apiKey: string | undefined
+  listedModels: () => Promise<ListedModel[] | undefined>
   skipPermissions: boolean
   assist: { role: string } | undefined
   mirrorLookedBefore: number
@@ -109,6 +113,12 @@ export function koloftQuitWithTheMirrorAsItIsNow(): void {
     const file = path.join(mirror, name)
     machine.mirrorBeforeThisRun.set(file, fs.statSync(file).size)
   }
+}
+
+export async function koloftRelaunchedWithWhatItRemembered(): Promise<void> {
+  ownPicks.flushSync()
+  await BackgroundFile.whenAllWritten()
+  ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
 }
 
 export let server: http.Server
@@ -302,6 +312,8 @@ export function useAgySessions(): void {
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
+    fake.listedModels = async () => undefined
+    ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
     fake.mirrorLookedBefore = 0
     fake.skipPermissions = false
     fake.assist = undefined
@@ -371,7 +383,7 @@ export function useAgySessions(): void {
       projectInfo: (p) => ({ root: p.startsWith('ssh://') ? REMOTE_WS : repo, treeRoot: p }),
       remoteDirExists: async () => true,
       worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
-      changed: vi.fn(),
+      changed: vi.fn(() => ownPicks.note(sessions.list().map((s) => ({ ...s, backendId: 'agy' })))),
       pinnedWorkspaces: () => [],
       rereadRows: () => {},
       events: vi.fn((tabId, event) => sessions.observe(tabId, event)),
@@ -385,6 +397,8 @@ export function useAgySessions(): void {
       docsWritingOn,
       pickHome: () => fake.picked,
       apiKeyOf: async () => fake.apiKey,
+      keptPickOf: (key) => ownPicks.of('agy', key),
+      listedModels: () => fake.listedModels(),
       playwrightBin: tools,
       startToolShim,
       browserEndpoint: () => fake.browserEndpoint,
