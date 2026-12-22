@@ -143,7 +143,14 @@ async function claudeTab(
         return { id: TAB }
       }
     },
-    tracker: { track: () => {}, movePick: () => {}, list: () => [], infoOf: () => undefined },
+    tracker: {
+      track: () => {},
+      movePick: () => {},
+      setOwnPick: () => {},
+      list: () => [],
+      infoOf: () => undefined
+    },
+    keptPickOf: () => undefined,
     hosts: new Hosts(
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) =>

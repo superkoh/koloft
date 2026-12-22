@@ -38,6 +38,7 @@ import {
   type OpenTabs
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
+import { SessionOwnPicks } from './sessionOwnPicks'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -538,7 +539,10 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver) => {
     const session = sessionOfTab(tabId)
-    if (session) sessionAccounts?.note([session])
+    if (session) {
+      sessionAccounts?.note([session])
+      sessionOwnPicks?.note([session])
+    }
     if (!idleCompaction) attention.bound(tabId, key)
     if (startedOver) nudge.forget(tabId, true)
     followItsAsk(tabId)
@@ -833,6 +837,7 @@ const sleepersDeps: PluginStartDeps['sessions']['sleepers'] = {
 let openTabsRestoreStarted = false
 let openTabsFile: OpenTabsFile | undefined
 let sessionAccounts: SessionAccounts | undefined
+let sessionOwnPicks: SessionOwnPicks | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
@@ -904,6 +909,7 @@ function onSessionsChanged(): SessionInfo[] {
   settleWokenSleepers(all)
   rememberOpenTabs(all)
   sessionAccounts?.note(all)
+  sessionOwnPicks?.note(all)
   syncRelayBindings(all)
   void sessionSync.observe(syncSessionsOf(all))
   return all
@@ -3038,6 +3044,7 @@ app.whenReady().then(() => {
   savedOpenTabs = readOpenTabs(openTabsPath)
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
+  sessionOwnPicks = new SessionOwnPicks(path.join(userData, 'session-own-picks.json'))
   connectorAccounts = new ConnectorAccountStore({
     file: () => path.join(userData, 'connectors.json')
   })
@@ -3869,6 +3876,7 @@ app.on('before-quit', (e) => {
   flushSettings()
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
+  sessionOwnPicks?.flushSync()
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
@@ -6097,6 +6105,8 @@ const startedAgents: StartedAgent[] = AGENT_STARTS.map((start) =>
     keychainRead,
     keychainWrite,
     isGitCheckout: isGitCheckoutAsync,
+    keptPickOf: (backend, sessionId) => sessionOwnPicks?.of(backend, sessionId),
+    listedModels: modelsOfTheAccounts.ofOneAccount,
     oneShotsEnded,
     runtime,
     pty: ptyMgr,

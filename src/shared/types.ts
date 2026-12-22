@@ -875,6 +875,7 @@ export interface BackendSessionInfo {
   account?: string
   pickedAccount?: string
   pickedAccountKind?: AccountKind
+  ownPick?: OwnPick
   // CC§2
   scratchpadDir?: string
   alive: boolean
