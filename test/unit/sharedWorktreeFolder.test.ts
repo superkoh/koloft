@@ -147,8 +147,10 @@ function sharedFolder(
     cwd: string
     folderThere: boolean
     treeHeld: string[]
+    treeOccupant: string | null
     worktree?: string
   }[] = []
+  let startsFail = false
   const tabs = ClaudeBackend.prototype as unknown as {
     createTab(spec: { cwd: string; worktree?: string }): Promise<unknown>
   }
@@ -157,10 +159,14 @@ function sharedFolder(
       cwd: spec.cwd,
       folderThere: fs.existsSync(barePath(spec.cwd ?? '')),
       treeHeld: fs.existsSync(tree) ? fs.readdirSync(tree) : [],
+      treeOccupant: claude.occupantOf(side.at(tree)),
       worktree: spec.worktree
     })
+    if (startsFail) return { ok: false, code: 'no-account' }
     return { ok: true, id: 'claude-tab', cwd: spec.cwd }
   })
+  const aMachineTabIsTrackedBeforeItsSessionIsKnown = (): { sessionId: string } | undefined =>
+    side.machine && launched.length ? { sessionId: '' } : undefined
   const claudeGit: string[] = []
   const realHost = side.host()
   const host = {
@@ -171,7 +177,11 @@ function sharedFolder(
     }
   }
   const claude: ClaudeBackend = new ClaudeBackend({
-    tracker: { list: () => [], remoteOf: () => undefined, infoOf: () => undefined },
+    tracker: {
+      list: () => [],
+      remoteOf: () => undefined,
+      infoOf: aMachineTabIsTrackedBeforeItsSessionIsKnown
+    },
     store: () => ({
       findRow: (id: string) =>
         id !== SID
@@ -231,13 +241,14 @@ function sharedFolder(
       if (plan.action !== 'dialog') return plan
       return claude.resume({ sessionId: SID, cwd: plan.resumeCwd, mode: 'direct' })
     },
-    claudeResumesRenamed: (worktree: string) =>
-      claude.resume({ sessionId: SID, cwd: side.at(tree), mode: 'renamed', worktree }),
+    claudeResumesRenamed: (worktree: string, cwd = side.at(tree)) =>
+      claude.resume({ sessionId: SID, cwd, mode: 'renamed', worktree }),
     claudeStartsIn: (worktree: string, workspace = claudeRepo) =>
       claude.create({ kind: 'claude', cwd: side.at(workspace), worktree }),
     claudeStartsInTheFolder: () => claude.create({ kind: 'claude', cwd: side.at(tree) }),
     claudeOccupant: () => claude.occupantOf(side.at(tree)),
-    claudeTabExits: () => claude.onPtyExit('claude-tab', false)
+    claudeTabExits: () => claude.onPtyExit('claude-tab', false),
+    claudeStartsFail: () => void (startsFail = true)
   }
 }
 
@@ -251,6 +262,66 @@ describe.each(SIDES)('a new Claude Code session in an existing worktree folder, 
     await expect(starting).resolves.toMatchObject({ ok: true })
     expect(s.claudeOccupant()).not.toBeNull()
     s.claudeTabExits()
+    expect(s.claudeOccupant()).toBeNull()
+  })
+})
+
+describe.each(SIDES)('a Claude Code session resumed into its worktree, $where', (side) => {
+  function withTheFolder(unboundIn?: string): ReturnType<typeof sharedFolder> {
+    const s = sharedFolder(side, unboundIn)
+    git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+    return s
+  }
+
+  it.each([
+    { which: 'that last ran in the folder', unboundIn: undefined, clicked: false },
+    { which: 'with no worktree record', unboundIn: '.', clicked: false },
+    {
+      which: 'started with -w, whose resume starts in the main folder',
+      unboundIn: undefined,
+      clicked: true
+    }
+  ])(
+    'one $which counts as working there as it launches and until its tab ends, before Koloft knows the session in the tab',
+    async ({ unboundIn, clicked }) => {
+      const s = withTheFolder(unboundIn)
+      await expect(clicked ? s.claudeClicked() : s.claudeResumes()).resolves.toMatchObject({
+        ok: true
+      })
+      expect(s.launched).toEqual([
+        expect.objectContaining({
+          cwd: side.at(clicked ? path.dirname(path.dirname(path.dirname(s.tree))) : s.tree),
+          treeOccupant: expect.any(String)
+        })
+      ])
+      expect(s.claudeOccupant()).not.toBeNull()
+      s.claudeTabExits()
+      expect(s.claudeOccupant()).toBeNull()
+    }
+  )
+
+  it('counts as working there from the moment the resume is asked for, while Koloft still looks at the folder', async () => {
+    const s = withTheFolder()
+    const resuming = s.claudeResumes()
+    const occupantRightAway = s.claudeOccupant()
+    await expect(resuming).resolves.toMatchObject({ ok: true })
+    expect(occupantRightAway).not.toBeNull()
+  })
+
+  it('no longer counts as working there once its start failed', async () => {
+    const s = withTheFolder()
+    s.claudeStartsFail()
+    await expect(s.claudeResumes()).resolves.toMatchObject({ ok: false })
+    expect(s.launched).toEqual([expect.objectContaining({ treeOccupant: expect.any(String) })])
+    expect(s.claudeOccupant()).toBeNull()
+  })
+
+  it('does not count as working there when it is resumed into a new worktree of another name', async () => {
+    const s = withTheFolder()
+    await expect(s.claudeResumesRenamed('foo-2', side.at(repo))).resolves.toMatchObject({
+      ok: true
+    })
+    expect(s.launched).toEqual([expect.objectContaining({ worktree: 'foo-2', treeOccupant: null })])
     expect(s.claudeOccupant()).toBeNull()
   })
 })
