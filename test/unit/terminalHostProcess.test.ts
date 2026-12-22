@@ -1,0 +1,221 @@
+import { spawn } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { oneNodeFile } from '../../scripts/oneNodeFile'
+import { startTerminalHost, TerminalHost } from '../../src/main/terminals/terminalHost'
+import { processAlive } from '../e2e/helpers/processAlive'
+import {
+  linesIn,
+  openAndHear,
+  READY,
+  saysAndStaysOpen,
+  saysNumberedLines,
+  saysNumberedLinesOnceEnterIsPressed,
+  whereNumberedLinesGoWrong,
+  whileNobodyCatchesErrors
+} from './helpers/realTerminals'
+
+const REPO = path.resolve(__dirname, '..', '..')
+const MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT = 600_000
+const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 15_000
+const LINES_OF_A_FEW_HUNDRED_KB = 20_000
+const KOLOFT_IS_BUSY_FOR_MS = 1500
+const CLEANS_UP_AFTER_A_HANG_UP_FOR_S = 0.7
+const HUNG_UP_AT_ONCE_MS = 3000
+const GRACE_AND_A_MARGIN_MS = 15_000
+const SIGHUP = 1
+
+const eventually = <T>(read: () => T, { timeout = A_CROWDED_MAC_GETS_THERE_WITHIN_MS } = {}) =>
+  expect.poll(read, { timeout })
+
+let dir: string
+let hostProgram: string
+let koloftStandIn: string
+
+async function asOnePlainNodeProgram(entry: string, name: string): Promise<string> {
+  const file = path.join(dir, name)
+  const code = await oneNodeFile(path.join(REPO, entry), {
+    '@shared': path.join(REPO, 'src', 'shared'),
+    '@core': path.join(REPO, 'src', 'core')
+  })
+  fs.writeFileSync(file, code)
+  return file
+}
+
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-terminal-host-'))
+  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(dir, 'node_modules'))
+  hostProgram = await asOnePlainNodeProgram('src/main/terminals/hostProgram.ts', 'host.cjs')
+  koloftStandIn = await asOnePlainNodeProgram('test/unit/helpers/koloftStandIn.ts', 'koloft.cjs')
+})
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+const aHostOfItsOwn = (
+  wentWrong: string[] = [],
+  node = process.execPath,
+  program = hostProgram
+): TerminalHost =>
+  new TerminalHost(() => startTerminalHost(node, program, (what) => wentWrong.push(what)))
+
+function nodeHasSeenItEnd(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch {
+    return true
+  }
+}
+
+function killWhatIsLeftOf(pids: number[]): void {
+  for (const pid of pids) if (processAlive(pid)) process.kill(pid, 'SIGKILL')
+}
+
+const koloftIsTooBusyToReadFor = (ms: number): unknown =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+describe.skipIf(process.platform === 'win32')('the terminal host as a program of its own', () => {
+  it('gives Koloft all the output said while Koloft was too busy to read, in order, however much it was, before the end', async () => {
+    const terminals = aHostOfItsOwn()
+    try {
+      const heard = saysNumberedLines(terminals, MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT)
+      await eventually(() => heard.text).not.toBe('')
+      koloftIsTooBusyToReadFor(KOLOFT_IS_BUSY_FOR_MS)
+      expect(linesIn(heard.text)).toBeLessThan(MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT)
+      await eventually(() => heard.end).toMatchObject({ exitCode: 0 })
+      expect(whereNumberedLinesGoWrong(heard.text)).toBeUndefined()
+      expect(linesIn(heard.text)).toBe(MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT)
+    } finally {
+      terminals.endAllAndWait()
+    }
+  })
+
+  it('gives Koloft every word of a program that said a few hundred KB and exited while Koloft was too busy to read, and only then says it ended', async () => {
+    const terminals = aHostOfItsOwn()
+    try {
+      const heard = openAndHear(
+        terminals,
+        '/bin/sh',
+        saysNumberedLinesOnceEnterIsPressed(LINES_OF_A_FEW_HUNDRED_KB, 'exit 7')
+      )
+      let linesHeardWhenItEnded: number | undefined
+      heard.terminal.onExit(() => (linesHeardWhenItEnded = linesIn(heard.text) - linesIn(READY)))
+      await eventually(() => heard.text).toBe(READY)
+      heard.terminal.write('\r')
+      koloftIsTooBusyToReadFor(KOLOFT_IS_BUSY_FOR_MS)
+      expect(heard.text).toBe(READY)
+      await eventually(() => heard.end).toMatchObject({ exitCode: 7 })
+      expect(whereNumberedLinesGoWrong(heard.text.slice(READY.length))).toBeUndefined()
+      expect(linesHeardWhenItEnded).toBe(LINES_OF_A_FEW_HUNDRED_KB)
+    } finally {
+      terminals.endAllAndWait()
+    }
+  })
+
+  it('when the host dies, tells every terminal so in its own text and then that its program was hung up, even with one whose tab fails on both, tells Koloft how the host died, and opens the next terminal in a new host', async () => {
+    const wentWrong: string[] = []
+    const terminals = aHostOfItsOwn(wentWrong)
+    try {
+      const started = [1, 2, 3].map(() => {
+        const heard = openAndHear(terminals, '/bin/sh', saysAndStaysOpen('running'))
+        const atItsEnd = { ...heard, saidBefore: '' }
+        heard.terminal.onExit((end) => Object.assign(atItsEnd, { end, saidBefore: heard.text }))
+        return { heard, atItsEnd }
+      })
+      // PLATFORM§29
+      await eventually(() => started.every(({ heard }) => heard.text.endsWith('\n'))).toBe(true)
+      const open = started.map(({ atItsEnd }) => atItsEnd)
+      const [failing] = open
+      for (const listen of ['onData', 'onExit'] as const)
+        failing.terminal[listen](() => {
+          throw new Error(`the tab failed in ${listen}`)
+        })
+      const died = terminals.pid!
+      const uncaught = await whileNobodyCatchesErrors(async () => {
+        process.kill(died, 'SIGKILL')
+        await eventually(() => open.map(({ end }) => end)).toEqual(
+          open.map(() => ({ exitCode: 0, signal: SIGHUP }))
+        )
+        await eventually(() => wentWrong).toEqual(['was killed by SIGKILL'])
+      })
+      for (const { saidBefore } of open) expect(saidBefore).toContain('terminal host stopped')
+      expect(uncaught).toEqual(['the tab failed in onData', 'the tab failed in onExit'])
+      await eventually(() => open.some(({ terminal }) => processAlive(terminal.pid!))).toBe(false)
+
+      const next = openAndHear(terminals, '/bin/sh', saysAndStaysOpen('in a new host'))
+      await eventually(() => next.text).toContain('in a new host')
+      expect(terminals.pid).not.toBe(died)
+    } finally {
+      terminals.endAllAndWait()
+    }
+  })
+
+  it('tells Koloft when the host could not be started or ended with an exit code of its own, and ends the terminal that waited for it, but says nothing of a host that ended as asked', async () => {
+    const endsWith3 = path.join(dir, 'ends-with-3.cjs')
+    fs.writeFileSync(endsWith3, 'process.exit(3)')
+    const noNode = path.join(dir, 'no-node-here')
+    for (const [node, program, told] of [
+      [noNode, hostProgram, /did not start|exit code/],
+      [process.execPath, endsWith3, /ended with exit code 3/]
+    ] as const) {
+      const wentWrong: string[] = []
+      const waited = openAndHear(aHostOfItsOwn(wentWrong, node, program), '/bin/cat', [])
+      await eventually(() => wentWrong).toEqual([expect.stringMatching(told)])
+      await eventually(() => waited.end).toEqual({ exitCode: 0, signal: SIGHUP })
+    }
+
+    const wentWrong: string[] = []
+    const terminals = aHostOfItsOwn(wentWrong)
+    const heard = openAndHear(terminals, '/bin/cat', [])
+    await eventually(() => heard.terminal.pid).toBeDefined()
+    const { pid } = terminals
+    terminals.endAllAndWait()
+    await eventually(() => nodeHasSeenItEnd(pid!)).toBe(true)
+    expect(wentWrong).toEqual([])
+  })
+
+  it('at a quit Koloft waits until every program, one that takes a moment to clean up too, and the host itself are gone', async () => {
+    const terminals = aHostOfItsOwn()
+    const cleansUp = openAndHear(terminals, '/bin/sh', [
+      '-c',
+      `trap 'sleep ${CLEANS_UP_AFTER_A_HANG_UP_FOR_S}; exit 0' HUP; echo ready; while :; do sleep 0.05; done`
+    ])
+    const ordinary = openAndHear(terminals, '/bin/cat', [])
+    await eventually(() => cleansUp.text).toContain('ready')
+    await eventually(() => ordinary.terminal.pid).toBeDefined()
+    const pids = [terminals.pid!, cleansUp.terminal.pid!, ordinary.terminal.pid!]
+    expect(pids.every(processAlive)).toBe(true)
+    try {
+      terminals.endAllAndWait()
+      expect(pids.map(processAlive)).toEqual([false, false, false])
+    } finally {
+      killWhatIsLeftOf(pids)
+    }
+  })
+
+  it('when Koloft is killed outright, hangs up every program, one Koloft was holding back too, kills the one that ignores that after the grace, and goes away itself', async () => {
+    const koloft = spawn(process.execPath, [koloftStandIn, process.execPath, hostProgram], {
+      stdio: ['ignore', 'pipe', 'inherit']
+    })
+    let said = ''
+    koloft.stdout.on('data', (chunk: Buffer) => (said += chunk.toString()))
+    await eventually(() => said).toContain('\n')
+    const { host, ordinary, ignoresTheHangUp, heldBackMidOutput } = JSON.parse(said) as Record<
+      string,
+      number
+    >
+    try {
+      koloft.kill('SIGKILL')
+      await eventually(() => [ordinary, heldBackMidOutput].some(processAlive), {
+        timeout: HUNG_UP_AT_ONCE_MS
+      }).toBe(false)
+      expect([ignoresTheHangUp, host].map(processAlive)).toEqual([true, true])
+      await eventually(() => [ignoresTheHangUp, host].some(processAlive), {
+        timeout: GRACE_AND_A_MARGIN_MS
+      }).toBe(false)
+    } finally {
+      killWhatIsLeftOf([host, ordinary, ignoresTheHangUp, heldBackMidOutput])
+    }
+  })
+})

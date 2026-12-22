@@ -46,7 +46,7 @@ export interface Machine {
   ready(): Promise<void>
   run(cmd: string, opts?: RunOnMachineOptions): Promise<BytesResult>
   sh(script: string, args: string[], opts?: RunOnMachineOptions): Promise<BytesResult>
-  runScript(script: string, args: string[]): Promise<string | null>
+  runScript(script: string, args: string[], timeoutMs?: number): Promise<string | null>
   reachOrThrow(): Promise<void>
   sshArgs(background: boolean): string[]
   noteRoomWhenItEnds(backgroundSsh: ChildProcess): void

@@ -8,15 +8,22 @@ import {
   BROWSER_MENU_IDS,
   activeKind,
   addressField,
+  addressValue,
   browserSurface,
+  expectPopupFillsItsTab,
   globeIcon,
   guestByUrl,
   guestContents,
+  navButton,
+  navDisabled,
   newWebTab,
   openBrowser,
   openTabs,
   pinnedTab,
+  mouseAwayFromHoverTips,
+  popupDrawnAt,
   rendererZoomFactor,
+  tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
 import { WORKBENCH, openInBrowse, wbActiveTab } from './helpers/workbench'
@@ -441,6 +448,116 @@ test.describe('Workbench layout and keyboard: one panel holds both kinds without
       })
       await searchWith(page, 'previewonlymarker')
       await expect.poll(() => findTotal(page), { timeout: 20_000 }).toBeGreaterThan(0)
+    } finally {
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('a popup’s tab works like any other web tab — address bar, Back, Forward, Reload, find, zoom — and what Koloft draws over it (its page’s own alert, a menu, ⌘P, the tip of a tab the mouse rests on, another tab) is seen in place of the page, which is back once that is gone', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const server = await startEchoServer()
+    try {
+      const first = server.page(
+        '/first',
+        '<!doctype html><title>first</title><p>needle and needle</p><button id="ask">ask</button><p id="said"></p><script>' +
+          'document.getElementById("ask").onclick = () => { alert("first asks"); document.getElementById("said").textContent = "answered" }</script>'
+      )
+      const second = server.page('/second', '<!doctype html><title>second</title>')
+      const opener = server.page(
+        '/opener',
+        '<!doctype html><title>opener</title><button id="open">open</button><script>' +
+          'document.getElementById("open").onclick = () => { window.popup = window.open("/first") }</script>'
+      )
+      await sessionWithWebTab(page, env, opener)
+      const openerPage = await guestByUrl(app, '/opener')
+      await openerPage.click('#open')
+      const popup = await guestByUrl(app, '/first')
+      await expectPopupFillsItsTab(app, page, 'first')
+
+      const goesTo = async (url: string, title: string): Promise<void> => {
+        await expect.poll(() => addressValue(page)).toContain(new URL(url).pathname)
+        expect(popup.url()).toBe(url)
+        await expect(wbActiveTab(page)).toContainText(title)
+      }
+      await goesTo(first, 'first')
+      expect(await navDisabled(page, 'Back')).toBe(true)
+      await typeInAddressBar(page, second)
+      await goesTo(second, 'second')
+      await navButton(page, 'Back').click()
+      await goesTo(first, 'first')
+      await navButton(page, 'Forward').click()
+      await goesTo(second, 'second')
+      await navButton(page, 'Back').click()
+      await goesTo(first, 'first')
+      const loadsBefore = server.count('/first')
+      await navButton(page, 'Reload').click()
+      await expect.poll(() => server.count('/first')).toBe(loadsBefore + 1)
+      await expect(openTabs(page)).toHaveCount(2)
+
+      await clickAppMenuItem(app, page, BROWSER_MENU_IDS.findInPage)
+      await searchWith(page, 'needle')
+      await expect.poll(() => findTotal(page), { timeout: 20_000 }).toBe(2)
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.find-bar:visible')).toHaveCount(0)
+
+      const widthAtNormalSize = await popup.evaluate(() => innerWidth)
+      await clickAppMenuItem(app, page, BROWSER_MENU_IDS.zoomIn)
+      await expect.poll(() => popup.evaluate(() => innerWidth)).toBeLessThan(widthAtNormalSize)
+      expect(await rendererZoomFactor(app)).toBe(1)
+      await clickAppMenuItem(app, page, BROWSER_MENU_IDS.zoomReset)
+      await expect.poll(() => popup.evaluate(() => innerWidth)).toBe(widthAtNormalSize)
+
+      const givesWayTo = async (
+        show: () => Promise<unknown>,
+        over: Locator,
+        takeAway: () => Promise<unknown>
+      ): Promise<void> => {
+        await expectPopupFillsItsTab(app, page, 'first')
+        await show()
+        await expect(over).toBeVisible()
+        await expect.poll(() => popupDrawnAt(app, 'first')).toBeNull()
+        await takeAway()
+        await expectPopupFillsItsTab(app, page, 'first')
+      }
+      let asked: Promise<void> | undefined
+      const box = page.locator(BROWSER.modal, { hasText: 'first asks' })
+      await givesWayTo(
+        async () => {
+          asked = popup.click('#ask')
+        },
+        box,
+        () => box.getByRole('button', { name: 'OK' }).click()
+      )
+      await asked
+      await expect(popup.locator('#said')).toHaveText('answered')
+      await givesWayTo(
+        () => page.locator(BROWSER.overflowButton).click(),
+        page.locator(BROWSER.overflowMenu),
+        () => page.keyboard.press('Escape')
+      )
+      await givesWayTo(
+        () => sendShortcut(app, 'shortcut:command-palette'),
+        page.locator('.modal.palette'),
+        () => page.keyboard.press('Escape')
+      )
+      await givesWayTo(
+        () => tabByTitle(page, 'first').hover(),
+        page.locator('.kt-tip'),
+        () => mouseAwayFromHoverTips(page)
+      )
+      await givesWayTo(
+        () => tabByTitle(page, 'opener').click(),
+        page.locator('.wb-panel webview.bguest:visible'),
+        () => tabByTitle(page, 'first').click()
+      )
+      expect(
+        await openerPage.evaluate(() => (window as unknown as { popup: Window }).popup.closed)
+      ).toBe(false)
     } finally {
       await server.close()
     }

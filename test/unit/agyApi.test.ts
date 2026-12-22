@@ -77,7 +77,7 @@ beforeEach(() => {
   stream = (res) => res.end()
 })
 
-const api = (): AgyApi => new AgyApi(process.pid, TOKEN)
+const api = (): AgyApi => new AgyApi({ pid: process.pid }, TOKEN)
 const sent = (method: string): unknown[] =>
   calls.filter((c) => c.method === method).map((c) => c.body)
 const waiting = (requestedInteraction: unknown): unknown => ({
@@ -354,14 +354,14 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
 
   it('fails when the process serves no API, saying it listens on no TCP port', async () => {
     const gone = spawnSync('/usr/bin/true').pid
-    await expect(new AgyApi(gone, TOKEN).pending('c1')).rejects.toThrow(
+    await expect(new AgyApi({ pid: gone }, TOKEN).pending('c1')).rejects.toThrow(
       new RegExp(`not found.*${gone}.*no TCP port`)
     )
   })
 
   it("fails naming each port the process listens on with that port's own answer when none takes the call, and never says the CSRF token", async () => {
     const wrong = 'csrf-wrong-456'
-    const said = await new AgyApi(process.pid, wrong).pending('c1').then(
+    const said = await new AgyApi({ pid: process.pid }, wrong).pending('c1').then(
       () => 'answered',
       (error: Error) => error.message
     )
@@ -383,7 +383,7 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
     const path0 = process.env.PATH
     process.env.PATH = `${bin}:${path0}`
     try {
-      const said = await new AgyApi(broken, TOKEN).pending('c1').then(
+      const said = await new AgyApi({ pid: broken }, TOKEN).pending('c1').then(
         () => 'answered',
         (error: Error) => error.message
       )

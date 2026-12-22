@@ -55,9 +55,11 @@ describe('the browser guest factory', () => {
   })
 
   // PLATFORM§8
-  it('allows popups so main can route them, and main answers every one with deny', () => {
+  it('allows popups so main can route them, while Koloft’s own window opens none', () => {
     expect(code(FACTORY)).toMatch(/allowpopups:\s*true/)
-    expect(code('src/main/index.ts')).toMatch(/action:\s*'deny'/)
+    expect(code('src/main/index.ts')).toMatch(
+      /mainWindow\.webContents\.setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/
+    )
   })
 
   // PLATFORM§9

@@ -68,8 +68,11 @@ export function treesByTab(rows: TaggedProcess[]): Map<string, TaggedProcess[]> 
 }
 
 // ADR-0042
-export function toolsOf(members: TaggedProcess[], koloftPid: number): TaggedProcess[] {
-  return members.filter((p) => !p.agent && p.ppid !== koloftPid)
+export function toolsOf(
+  members: TaggedProcess[],
+  koloftPids: (number | undefined)[]
+): TaggedProcess[] {
+  return members.filter((p) => !p.agent && !koloftPids.includes(p.ppid))
 }
 
 export function withDescendants(rows: TaggedProcess[], roots: Set<number>): number[] {

@@ -31,6 +31,8 @@ export const CHANNELS = {
   notesPath: 'notes:path',
   guestLimit: 'browser:guest-limit',
   pageOpen: 'browser:open',
+  popupCall: 'browser:popup-call',
+  popupEvent: 'browser:popup-event',
   download: 'browser:download',
   downloadEvent: 'browser:download-event',
   downloadCancel: 'browser:download-cancel',

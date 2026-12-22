@@ -64,7 +64,7 @@ export let home: string
 export let repo: string
 export let gemini: string
 export let sessions: AgySessions
-export let pty: EventEmitter & { write: ReturnType<typeof vi.fn>; type: ReturnType<typeof vi.fn> }
+export let pty: EventEmitter & Record<'write' | 'type' | 'create', ReturnType<typeof vi.fn>>
 export let runtime: SessionRuntime
 export let ownPicks: SessionOwnPicks
 export let created: {
@@ -381,10 +381,9 @@ export function useAgySessions(): void {
             env: args.processEnv,
             setForTab: args.envSetForThisTab ?? {}
           })
-          return { id: args.id, startedAt: Date.now() }
+          return { id: args.id, startedAt: Date.now(), proc: { pid: process.pid } }
         }
       ),
-      pidOf: vi.fn(() => process.pid),
       write: vi.fn(),
       type: vi.fn(async () => undefined),
       wakeReady: vi.fn(),

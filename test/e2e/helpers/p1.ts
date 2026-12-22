@@ -6,6 +6,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
+export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
   ButlerSession,
@@ -110,13 +111,6 @@ export async function waitConductorStarted(env: E2EEnv, timeout: number): Promis
 export function resumedId(call: ClaudeCall): string | undefined {
   const i = call.argv.indexOf('--resume')
   return i >= 0 ? call.argv[i + 1] : undefined
-}
-
-export function processAlive(pid: number): boolean {
-  const res = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' })
-  if (res.status !== 0) return false
-  const stat = res.stdout.trim()
-  return stat.length > 0 && !stat.startsWith('Z')
 }
 
 export function killSession(pid: number, env: E2EEnv): void {

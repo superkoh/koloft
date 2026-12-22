@@ -1,6 +1,7 @@
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { SessionBackendIcon } from './components/SessionBackendIcon'
 import type { AgentChoice } from './agentChoice'
+import { A_WEB_PAGE } from './popupPage'
 import { UNAVAILABLE, type SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
 import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
@@ -208,7 +209,7 @@ function caretInNote(): boolean {
 // PLATFORM§10
 let windowFocused = true
 function guestHasCaret(): boolean {
-  return windowFocused && document.activeElement?.tagName === 'WEBVIEW'
+  return windowFocused && !!document.activeElement?.matches(A_WEB_PAGE)
 }
 
 function panelActionTab(): string | undefined {
@@ -735,7 +736,7 @@ export default function App(): JSX.Element {
     return window.api.browser.onOpenRequest((r) => {
       const st = useStore.getState()
       if (isWorkspaceWorkbenchKey(r.tabId)) {
-        st.openWorkbenchTarget(r.tabId, { url: r.url, source: r.source })
+        st.openWorkbenchTarget(r.tabId, { url: r.url, source: r.source, popup: r.popup })
         return
       }
       const named = { ...r, tabId: conversationTabFor(r.tabId) }
@@ -746,7 +747,8 @@ export default function App(): JSX.Element {
       }
       const landing = sess?.sessionId ? sess.tabId : undefined
       if (!landing) {
-        if (r.osFallback) {
+        if (r.popup !== undefined) void window.api.browser.callPopup(r.popup, 'close')
+        else if (r.osFallback) {
           st.landOverlay(r.url, overlayPresentation(r, st.tabs, st.sessions))
         } else window.api.extensions.openDropped(r.url)
         return
@@ -754,6 +756,7 @@ export default function App(): JSX.Element {
       st.openWorkbenchTarget(landing, {
         url: r.url,
         source: r.source,
+        popup: r.popup,
         fromShim: r.osFallback !== undefined
       })
     })
@@ -1437,10 +1440,10 @@ export default function App(): JSX.Element {
     (sid: string) => tabForSession(useStore.getState(), sid),
     []
   )
-  const createCdpTab = useCallback((sid: string, url: string) => {
+  const createCdpTab = useCallback((sid: string, url: string, popup?: number) => {
     const st = useStore.getState()
     const owner = tabForSession(st, sid)
-    return owner ? st.openCdpTab(owner, url) : Promise.resolve(null)
+    return owner ? st.openCdpTab(owner, url, popup) : Promise.resolve(null)
   }, [])
   // PLATFORM§9
   const staged =

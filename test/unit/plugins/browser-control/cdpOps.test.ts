@@ -21,7 +21,8 @@ function ops(
     },
     sessionForTab: () => null,
     anotherLiveKoloftOwns: () => false,
-    cameThroughAForward: () => false
+    cameThroughAForward: () => false,
+    pagesThatReachEachOther: (guestId) => [guestId]
   })
   return made
 }

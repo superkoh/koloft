@@ -1,14 +1,12 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolveCodexRuntime } from '../../src/agents/codex/main/codexRuntime'
 import { PtyManager } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
 import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
-
-const fake = vi.hoisted(() => ({ spawn: vi.fn() }))
-vi.mock('node-pty', () => ({ spawn: fake.spawn }))
+import { FakeTerminals } from './helpers/fakeTerminals'
 
 let directory: string
 let binary: string
@@ -38,11 +36,9 @@ beforeEach(() => {
     path.join(directory, '.zshrc'),
     'printf "interactive banner\\n"\nexport PATH="$ZDOTDIR/bin:$PATH"\nexport OPENAI_API_KEY="profile-fixture-key"\nexport NORMAL_MULTILINE="first\nsecond=part"\n'
   )
-  fake.spawn.mockReturnValue({ onData: vi.fn(), onExit: vi.fn(), pid: 123, process: 'codex' })
 })
 
 afterEach(() => {
-  vi.clearAllMocks()
   fs.rmSync(directory, { recursive: true, force: true })
 })
 
@@ -126,7 +122,8 @@ describe('Codex shell runtime', () => {
 
   it('passes the same resolved user configuration to the native PTY without Claude integration', async () => {
     const runtime = await resolveCodexRuntime({ env: environment })
-    const manager = new PtyManager()
+    const terminals = new FakeTerminals()
+    const manager = new PtyManager(terminals)
     manager.shimDir = '/must-not-prepend'
     manager.regDir = '/must-not-register'
     manager.pickDir = '/must-not-pick'
@@ -139,14 +136,14 @@ describe('Codex shell runtime', () => {
       argv: ['--remote', 'unix:///test/socket'],
       processEnv: runtime.env
     })
-    const [executable, args, options] = fake.spawn.mock.lastCall!
-    expect(executable).toBe(binary)
+    const { file, args, env } = terminals.last.asked
+    expect(file).toBe(binary)
     expect(args).toEqual(['--remote', 'unix:///test/socket'])
-    expect(options.env.PATH).toBe(runtime.env.PATH)
-    expect(options.env.CODEX_HOME).toBe(runtime.env.CODEX_HOME)
-    expect(options.env.CODEX_CUSTOM_OPTION).toBe('normal-config')
-    expect(options.env.OPENAI_API_KEY).toBe('profile-fixture-key')
-    expect(Object.keys(options.env).some((key) => key.startsWith('KOLOFT_'))).toBe(false)
-    expect(options.env.CODEX_THREAD_ID).toBeUndefined()
+    expect(env.PATH).toBe(runtime.env.PATH)
+    expect(env.CODEX_HOME).toBe(runtime.env.CODEX_HOME)
+    expect(env.CODEX_CUSTOM_OPTION).toBe('normal-config')
+    expect(env.OPENAI_API_KEY).toBe('profile-fixture-key')
+    expect(Object.keys(env).some((key) => key.startsWith('KOLOFT_'))).toBe(false)
+    expect(env.CODEX_THREAD_ID).toBeUndefined()
   })
 })

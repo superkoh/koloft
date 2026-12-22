@@ -20,6 +20,8 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs, shellsComingBack } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
+import { startTerminalHost, TerminalHost } from './terminals/terminalHost'
+import { shippedNode, terminalHostProgram } from './shippedFiles'
 import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
@@ -323,7 +325,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -488,7 +490,12 @@ const throwAsIfNobodyCaughtIt = (error: unknown): void =>
 const announceNow = <T>(moment: Moment<T>, m: T): void =>
   void moments.announce(moment, m).catch(throwAsIfNobodyCaughtIt)
 
-const ptyMgr = new PtyManager()
+const terminalHost = new TerminalHost(() =>
+  startTerminalHost(shippedNode(), terminalHostProgram(), (what) => {
+    throw new Error(`The terminal host ${what}`)
+  })
+)
+const ptyMgr = new PtyManager(terminalHost)
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -1751,6 +1758,7 @@ function machineProbes(cwd: string): ResumeProbes {
       host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
         throw new MachineOutOfReach(errorText(error))
       }),
+    halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
@@ -2621,6 +2629,7 @@ function rendererTeardown(shellsWaitForTheReload = false): void {
     ptyMgr.kill(id)
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
+  popupTabs.closeAll()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
   uiActiveTabId = null
   dirtyTabIds.clear()
@@ -2738,6 +2747,7 @@ function rendererUrl(): string {
 }
 
 app.whenReady().then(() => {
+  terminalHost.start()
   ptyMgr.sessionScreen = restoredWindowGeometry().sessionScreen
   const stallLog = signalLog(path.join(app.getPath('userData'), 'main-stalls.log'))
   const stalls = new StallWatchWhileFocused(stallLog)
@@ -2915,7 +2925,7 @@ app.whenReady().then(() => {
   gitAccounts.start()
   hookRegDir = hookDirs.regDir
   guard = new ResourceGuard({
-    koloftPid: process.pid,
+    koloftPids: () => [process.pid, terminalHost.pid],
     read: readTheMachine,
     log: signalLog(path.join(app.getPath('userData'), 'machine.log')),
     memoryStaysCritical: () => pushToPages.memoryCritical(pagesInUse()),
@@ -3899,7 +3909,7 @@ app.on('before-quit', (e) => {
   resetQuitGuard()
 })
 
-app.on('quit', () => ptyMgr.killWhatOutlivesTheQuit())
+app.on('quit', () => terminalHost.endAllAndWait())
 
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
@@ -4016,7 +4026,8 @@ const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
     return port !== null && pageForwards.carries(guestId, port)
-  }
+  },
+  pagesThatReachEachOther: (guestId) => webPages.pagesThatReachEachOther(guestId)
 }
 
 function drivenFromAnotherMachine(pageId: number): boolean {
@@ -4032,6 +4043,7 @@ const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   driverOf: (guestId) => sessionDrivingGuest(guestId),
   drivenFromAnotherMachine,
   openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
+  openPopupForItsDriver: (guestId, url, popup) => cdpOps.openPopupForItsDriver(guestId, url, popup),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
   showMainWindow,
@@ -5044,6 +5056,7 @@ function cronBindDeadlineMs(): number {
 
 const resumeProbes: ResumeProbes = {
   dirExists: dirExistsSync,
+  halfMade: isAHalfMadeWorktree,
   occupantOf: (dir) => sessionBackends.occupantOf(dir),
   recorded: (dir) => sessionBackends.worktreeRecords.recorded(dir),
   ...gitProbes(localGitOut)
@@ -5966,6 +5979,7 @@ const {
   pageDialogs,
   pageRouting,
   pageTools,
+  popupTabs,
   pagesInUse,
   pushOpenRequest,
   pushToPages,

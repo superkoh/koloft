@@ -556,19 +556,58 @@ promise nobody handled to the same log, with no toast.
   refused URL. Measured in ccremote (its platform ledger §66, Electron 43.8.3) and checked here
   2026-11-03, Electron 43.8.1, by BB-M35 (redirect, `pushState`, `resizeTo`, a trusted and a
   refused certificate, `window.close()`).
-- **A popup opened on `about:blank` needs an `allow` answer, and can become a tab later.**
-  `window.open('')` and `window.open('about:blank')` both reach the window-open handler with
-  `url` `'about:blank'`. Answered with `deny`, `window.open` returns `null`, so a page that
-  then sets `w.location` or calls `w.document.write` throws a `TypeError`. Answered with
-  `allow` and a `createWindow` that returns `options.webContents` itself, put in no window,
-  the page gets its window and no `BrowserWindow` is made. The first address the page gives
-  it (`location =`, `location.href =`, `location.replace`, one second later too, or a form
-  sent with `target` its name) fires `will-navigate` on that `webContents`;
-  `preventDefault()` there kept the request from being sent (the server counted none), and
-  `close()` right after makes the page's `w.closed` true. `will-navigate` does not say that
-  the navigation was a form POST, so its body is lost. `document.write` fires no
-  `will-navigate`. The popup is destroyed with its opener. Measured 2026-12-21, Electron
-  43.9.1, by a scratch main script with a `<webview>` in a `show: false` window.
+- **A popup opened on `about:blank` needs an `allow` answer.** `window.open('')` and
+  `window.open('about:blank')` both reach the window-open handler with `url`
+  `'about:blank'`. Answered with `deny`, `window.open` returns `null`, so a page that then
+  sets `w.location` or calls `w.document.write` throws a `TypeError`. Answered with `allow`
+  and a `createWindow` that returns `options.webContents` itself, put in no window, the page
+  gets its window and no `BrowserWindow` is made. The first address the page gives it fires
+  `will-navigate` on that `webContents`; `preventDefault()` there keeps the request from
+  being sent. `will-navigate` does not say that the navigation was a form POST, so a popup
+  closed there and opened again by address loses the form's body, its opener and whatever
+  was written into it. Without `outlivesOpener: true` the popup is destroyed with its opener.
+  Measured 2026-12-21, Electron 43.9.1, by a scratch main script with a `<webview>` in a
+  `show: false` window.
+- **A popup can never be put into a `<webview>`, but a `WebContentsView` can show it.** Its
+  `webContents` is always of type `window`; handed to a `<webview>`, `did-attach` never
+  fires. `new WebContentsView({ webContents: popup })` in the main window shows the real
+  popup: `opener.postMessage` works both ways across sites, `w.closed` stays `false` until
+  `w.close()` or a `close()` from main, `document.write` shows, a form POST to its name or to
+  `_blank` arrives with its body, and it outlives a reload of its opener. All of that also
+  holds while the view is out of the window. Measured the same way, 2026-12-21.
+- **A popup closed before its first `did-start-navigation` hangs the page that opened it.**
+  Closed in the microtask after `createWindow`, 1 ms later, or as soon as
+  `executeJavaScript('0')` on the opener's or the popup's `mainFrame` answered (3 ms), the
+  renderer they share never ran again: it sat in a wait for a Mach message, inside a native
+  call made by JavaScript inside another. Closed in the popup's first
+  `did-start-navigation`, 11–30 ms after it was made, 8 of 8 did not hang; a popup opened
+  empty fires it too. A scratch app without Koloft's preload scripts did not hang, so what
+  the wait is for is inferred, not checked: a synchronous call of the popup's preload.
+  Measured 2026-12-21, Electron 43.9.1, in Koloft, with `sample` on the hung process.
+- **A blank popup has the origin of its opener.** `popup.mainFrame.origin` reads it while
+  `getURL()` says `about:blank`. A request cancelled in `onBeforeRequest` still leaves the
+  refused address in `getURL()`. Measured 2026-12-21, Electron 43.9.1.
+- **Which popups have an opener.** `popup.opener` is set for `window.open` with or without a
+  size, for links and forms with a named target and for `rel=opener`; it is `null` for a
+  plain `target=_blank` link or form, `rel=noopener` and the `noopener` feature. A
+  `_blank` form still carries `details.postBody`. A popup without an opener that is
+  closed inside `createWindow` had its request sent all the same; cancelling requests by its
+  id in `onBeforeRequest` left none on the server. Measured the same way, 2026-12-21.
+- **A page that uses the name of a popup already open fires no event that says "show it".**
+  `window.open(url, 'name')`, a link with that target and `w.focus()` reach neither the
+  window-open handler nor `activate`, `focus` or `show`; the popup only navigates, and its
+  `did-start-navigation` names the opener's frame as `initiator`. Measured the same way,
+  2026-12-21.
+- **A `WebContentsView` draws above all of the window's HTML.** Koloft's menus cannot cover
+  it, so while something is over its tab it is moved until one pixel of it is left in the
+  window's bottom right corner, and the tab shows a picture of it. That pixel keeps the
+  keyboard: moved wholly outside, or hidden with `setVisible(false)`, a view with the focus
+  loses it, the keys typed go nowhere, and it does not get the focus back when it returns. `IntersectionObserver` with `trackVisibility` tells that within
+  its `delay`, for an element as small as 60 × 30 too, and also calls a page covered by a
+  transparent, click-through element covered. `capturePage` answers in 11–17 ms. CDP's
+  `Page.captureScreenshot` hangs on a view that never had a size and works on one that had,
+  in the window or out of it. Measured 2026-12-21, Electron
+  43.9.1: the keyboard in a real window with posted keys, the rest in hidden windows.
 - **Chrome's address bar puts no mark on a local address or a failed load.** Chrome's
   security level (`components/security_state/core/security_state.cc`, `GetSecurityLevel`)
   marks a major certificate error dangerous first; then a page with no connection info, which
@@ -1990,6 +2029,12 @@ inferred, not checked.
   on macOS 27, a scratch script; pinned by a unit test.)
 - **`https.get` throws synchronously on a non-https URL**; during a redirect that throw
   is inside the parent response callback and escapes to `uncaughtException`.
+- **`process.exit()` can hang for good**: the main thread waits for V8's background
+  compile thread, and that thread waits for the main thread to collect garbage. Seen
+  once, in a terminal host whose stack was sampled about 13 minutes after it had called
+  `process.exit(0)`; 2800 exits made on purpose afterwards (2500 of them on Node 24.23.0)
+  did not repeat it (2026-12-21, macOS 27.2). A process that must be gone kills itself
+  with SIGKILL instead.
 - **A failed `fetch`'s error `cause` chain can turn the request options into text,
   Authorization header included.**
 
@@ -2073,6 +2118,18 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   in `uv_tty_init` → `open` (`sample`), with parent pid 1, on 2026-10-08 and 2026-10-09.
   Making all three handles at startup, before any `SIGHUP` handler, removed the stuck
   child in the probe.
+- **node-pty's own `spawn-helper` can get stuck in that same `open()`.** It opens the
+  terminal by name before it runs the program, and node-pty has reported the pid by then.
+  Close the master side in that moment (its process gets SIGKILL) and the helper stays for
+  good, with parent pid 1 and one of the Mac's 511 ptys (`kern.tty.ptmx_max`). Measured
+  2026-12-22 (node-pty 1.2.0-beta.19, macOS 27.2.1; `sample` shows `main` → `open`).
+  A program that has printed something is past it.
+- **macOS throws away what a program printed if the program exits at once and nobody reads
+  the terminal for about 0.6 s.** Measured 2026-12-22 (macOS 27.2.1) with Python's
+  `pty.fork`, no node-pty: `/bin/echo` and a one-line `perl` kept their text in 6 of 6 runs
+  read after 0.2 s, 3 of 6 after 0.6 s, 0 of 6 after 0.9 s and later. `/bin/sh -c 'echo …'`,
+  and a program that prints and stays open, kept it in 6 of 6 up to 3 s. Through node-pty,
+  with the reading process busy for 1.5 s, `/bin/echo` lost it in 16 of 16 runs.
 - **`kill()` is one SIGHUP and nothing after it.** A pty program that ignores SIGHUP
   keeps running with its terminal gone. Measured 2026-10-28 (Electron 43.8.1, node-pty
   1.1.0, macOS 27.0) in the e2e app: a Workbench shell that `exec`ed a script with
@@ -2100,6 +2157,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
     10 of 10 runs.
 
   No run of 40+ saw the queued text reach a new pty given the same fd number.
+- **node-pty cannot open a terminal from inside `app.asar.unpacked`.** It turns the first
+  `app.asar` in its own folder's path into `app.asar.unpacked` to find `spawn-helper`
+  (`lib/unixTerminal.js`), so a copy already loaded from `app.asar.unpacked` looks in
+  `app.asar.unpacked.unpacked`. Read 2026-12-21 in the 1.2.0-beta.19 source, not run.
+- **The binary built against Electron's headers loads in plain Node too.** Measured
+  2026-12-21: `pty.node` from `npm run rebuild` (Electron 43.9.1, node-pty 1.2.0-beta.19)
+  opened terminals in Node 24.23.0.
 
 ## §30 git
 
@@ -2179,6 +2243,19 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   exits 128 ("not a git repository"), `git worktree list` does not show it, and
   `git worktree add` on it exits 128, "already exists". (Measured, git 2.54.0, macOS APFS,
   2026-12-21, on throwaway repos.)
+- **`git checkout-index -a` without `-f` never touches a file that is there**, so it puts
+  back only the missing ones; it then exits 1, with `-q` in silence, so whether all are
+  back is read from `git ls-files --deleted`. It stops with 128 at the first path whose
+  folder is a file ("cannot create directory"). With `--git-dir`, `--work-tree` and a
+  `GIT_INDEX_FILE` of its own, read with `read-tree -m <commit>`, it fills any folder and
+  registers nothing; a sparse checkout stays sparse. Stopping the `sh` that runs it leaves
+  git filling on; a second one started then fails on files the first is just making
+  ("File exists") and passes when run again. (Measured, git 2.54.0, macOS, 2026-12-21, on
+  throwaway repos.)
+- **A worktree made elsewhere with `git worktree add --no-checkout` becomes the worktree of
+  another folder** once its `.git` file is moved there and
+  `<repo>/.git/worktrees/<name>/gitdir` names the new place; `git worktree list` then shows
+  that folder. No `post-checkout` hook runs. (Measured, git 2.54.0, macOS, 2026-12-21.)
 - **`git worktree remove` (no `--force`) removes a tree whose only extra files are
   ignored** (`node_modules/`, `out/`), and refuses one with uncommitted or untracked
   files. **It refuses a locked tree** ("cannot remove a locked working tree"), and a

@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import { describe, expect, it, vi } from 'vitest'
 import { PtyManager } from '../../src/main/ptyManager'
+import { terminalsOfThisProcess } from './helpers/realTerminals'
 
 const TERMINALS_OF_EACH_KIND = 20
 const A_CLOSED_TERMINAL_LETS_GO_OF_ITS_PTY_WITHIN_MS = 5000
@@ -37,7 +38,7 @@ describe('PtyManager with real terminals', () => {
   it.skipIf(process.platform !== 'darwin')(
     'terminals that exit on their own or that Koloft closes leave no pty held by Koloft, so a long-running Koloft never runs out of ptys',
     async () => {
-      const ptys = new PtyManager()
+      const ptys = new PtyManager(terminalsOfThisProcess())
       const before = ptysThisProcessHolds()
       const open = (program: string, ...argv: string[]): string =>
         ptys.create({
@@ -83,7 +84,7 @@ describe('PtyManager with real terminals', () => {
       }) as unknown as typeof fs.write)
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
-        const ptys = new PtyManager()
+        const ptys = new PtyManager(terminalsOfThisProcess())
         const { id } = ptys.create({
           executable: '/bin/sh',
           argv: ['-c', `stty raw -echo; printf ${PROGRAM_IN_RAW_MODE}; exec sleep 1000`],

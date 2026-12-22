@@ -37,6 +37,7 @@ let extensions: ElectronChromeExtensions | null = null
 
 export interface ExtensionHost {
   window(): BrowserWindow | null
+  isTabPage(page: WebContents): boolean
   openTab(url: string): Promise<WebContents | null>
   ask(request: ExtensionPermissionRequest): void
 }
@@ -444,7 +445,8 @@ function confirmInstall(details: {
 
 const adoptedGuests = new WeakSet<WebContents>()
 
-function adoptGuest(contents: WebContents): void {
+export function adoptGuest(contents: WebContents): void {
+  if (contents.session !== browserSession()) return
   const win = host?.window()
   if (!extensions || !win || win.isDestroyed()) return
   if (contents.isDestroyed() || adoptedGuests.has(contents)) return
@@ -453,11 +455,9 @@ function adoptGuest(contents: WebContents): void {
   contents.on('focus', () => extensions?.selectTab(contents))
 }
 
-function adoptExistingGuests(ses: Session): void {
+function adoptExistingGuests(): void {
   for (const contents of webContents.getAllWebContents()) {
-    if (contents.isDestroyed()) continue
-    if (contents.getType() !== 'webview' || contents.session !== ses) continue
-    adoptGuest(contents)
+    if (!contents.isDestroyed() && host?.isTabPage(contents)) adoptGuest(contents)
   }
 }
 
@@ -466,11 +466,6 @@ export function setupExtensions(extensionHost: ExtensionHost): void {
   const ses = browserSession()
   const store = extensionsPath()
   host = extensionHost
-
-  app.on('web-contents-created', (_e, contents) => {
-    if (contents.getType() !== 'webview' || contents.session !== ses) return
-    adoptGuest(contents)
-  })
 
   void (async () => {
     const { ElectronChromeExtensions } = await import('electron-chrome-extensions')
@@ -483,7 +478,7 @@ export function setupExtensions(extensionHost: ExtensionHost): void {
       createTab,
       requestPermissions
     })
-    adoptExistingGuests(ses)
+    adoptExistingGuests()
     extensions.on('browser-action-popup-created', (view: ActionPopup) => {
       popup = view
       placePopup(view)

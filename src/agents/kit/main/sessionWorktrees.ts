@@ -12,10 +12,12 @@ import {
 import {
   copyWorktreeIncludes,
   dropAHalfMadeWorktree,
+  isAHalfMadeWorktree,
+  refillAHalfMadeWorktree,
   TREE_IO_ON_THIS_MAC,
   type TreeIo
 } from '../../../main/sessionWorktrees'
-import { worktreeHomeRoot } from '../../../main/resumePlan'
+import { halfMadeByGit, worktreeHomeRoot } from '../../../main/resumePlan'
 import { preparedKeyOf, whenNobodyPrepares } from '../../../main/worktreesBeingPrepared'
 import type { SessionStore } from './sessionStore'
 
@@ -52,6 +54,10 @@ async function rootOf(io: TreeIo, cwd: string): Promise<string> {
     throw new Error('A Git working repository is required')
   }
   return io.real(root)
+}
+
+async function worktreeThere(io: TreeIo, tree: string): Promise<boolean> {
+  return (await io.exists(tree)) && !(await isAHalfMadeWorktree(tree, io.machine))
 }
 
 async function branchExists(io: TreeIo, cwd: string, branch: string): Promise<boolean> {
@@ -143,6 +149,17 @@ export class SessionWorktrees {
     return whenNobodyPrepares(this.everyAgent.preparing, preparedKeyOf(worktreePath))
   }
 
+  halfMade(worktreePath: string): Promise<boolean> {
+    return isAHalfMadeWorktree(worktreePath, this.io(worktreePath).machine)
+  }
+
+  halfMadeWithNoRecord(cwd: string): Promise<boolean> {
+    return halfMadeByGit(cwd, {
+      halfMade: (tree) => this.halfMade(tree),
+      branchExists: (root, branch) => branchExists(this.io(root), root, branch).catch(() => false)
+    })
+  }
+
   async adopt(originalCwd: string, checkoutPath: string): Promise<WorktreeResource> {
     const { preparing } = this.everyAgent
     const target = this.io(originalCwd).real(checkoutPath)
@@ -216,7 +233,7 @@ export class SessionWorktrees {
   async rebuild(resourceId: string): Promise<WorktreeResource> {
     const resource = this.requiredResource(resourceId)
     await this.afterOtherAgentsPreparing(resource.worktreePath)
-    if (await this.io(resource.worktreePath).exists(resource.worktreePath)) {
+    if (await worktreeThere(this.io(resource.worktreePath), resource.worktreePath)) {
       return this.adopt(resource.originalCwd, resource.worktreePath)
     }
     return this.materialize(resource)
@@ -232,7 +249,7 @@ export class SessionWorktrees {
     const root = io.real(listedRoot)
     const worktreePath = `${root}/${SESSION_WORKTREES_FOLDER}/${name}`
     await this.afterOtherAgentsPreparing(worktreePath)
-    if (await io.exists(worktreePath)) return this.adopt(root, worktreePath)
+    if (await worktreeThere(io, worktreePath)) return this.adopt(root, worktreePath)
     return this.materialize({
       id: randomUUID(),
       originalCwd: root,
@@ -331,7 +348,8 @@ export class SessionWorktrees {
     try {
       const root = await rootOf(io, resource.originalCwd)
       if (root !== resource.originalCwd) throw new Error('The recorded repository has changed')
-      if (await io.exists(resource.worktreePath)) {
+      const halfMade = reuseBranch && (await isAHalfMadeWorktree(resource.worktreePath, io.machine))
+      if (!halfMade && (await io.exists(resource.worktreePath))) {
         const checkout =
           reuseBranch && (await checkouts(io, root)).find((c) => c.path === resource.worktreePath)
         if (!checkout) throw new Error('Worktree directory already exists')
@@ -344,22 +362,29 @@ export class SessionWorktrees {
         return ready
       }
       const stale = (await checkouts(io, root)).find((c) => c.path === resource.worktreePath)
-      if (stale) {
+      if (stale && !halfMade) {
         if (stale.locked)
           throw new Error('The missing worktree is locked; unlock it before rebuilding')
         await io.git(root, ['worktree', 'remove', barePath(resource.worktreePath)])
       }
       const tree = barePath(resource.worktreePath)
       const branch = resource.worktreeBranch
-      const args = branch
+      const checkedOutAt = branch
         ? reuseBranch && (await branchExists(io, root, branch))
-          ? ['worktree', 'add', tree, branch]
-          : ['worktree', 'add', '-b', branch, tree, resource.originalHeadCommit]
-        : ['worktree', 'add', '--detach', tree, resource.originalHeadCommit]
-      await io.git(root, args).catch(async (error: unknown) => {
-        await dropAHalfMadeWorktree(resource.worktreePath, String(error), io.machine)
-        throw error
-      })
+          ? [branch]
+          : ['-b', branch, resource.originalHeadCommit]
+        : ['--detach', resource.originalHeadCommit]
+      if (halfMade) {
+        if (!(await refillAHalfMadeWorktree(root, tree, checkedOutAt, io.machine)))
+          throw new Error('The files missing from the worktree could not be put back')
+      } else {
+        await io
+          .git(root, ['worktree', 'add', tree, ...checkedOutAt])
+          .catch(async (error: unknown) => {
+            await dropAHalfMadeWorktree(resource.worktreePath, String(error), io.machine)
+            throw error
+          })
+      }
       await copyWorktreeIncludes(root, resource.worktreePath, io.machine)
       const ready: WorktreeResource = { ...pending, state: 'ready' }
       this.store.putResource(ready)

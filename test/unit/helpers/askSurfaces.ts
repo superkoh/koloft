@@ -36,7 +36,7 @@ export const CHANNEL = 'channel-1'
 export const SESSION_TITLE = 'Fix the docs'
 const ASKED_AT = 1_700_000_000_000
 
-export class FakeTerminals extends EventEmitter {
+export class FakePtyManager extends EventEmitter {
   readonly reached: string[] = []
   readonly created: {
     id: string
@@ -63,11 +63,11 @@ export class FakeTerminals extends EventEmitter {
     argv?: string[]
     processEnv?: NodeJS.ProcessEnv
     envSetForThisTab?: Record<string, string>
-  }): { id: string; startedAt: number } => {
+  }): { id: string; startedAt: number; proc: { pid: number } } => {
     const id = args.id ?? this.nextId()
     this.live.set(id, args.kind ?? 'agent')
     this.created.push({ ...args, id })
-    return { id, startedAt: 0 }
+    return { id, startedAt: 0, proc: { pid: process.pid } }
   }
 
   get = (tabId: string): { alive: boolean; kind: string } | undefined => {
@@ -75,7 +75,6 @@ export class FakeTerminals extends EventEmitter {
     return kind ? { alive: true, kind } : undefined
   }
 
-  pidOf = (): number => process.pid
   kill = (): void => {}
   wakeReady = (): void => {}
   clearResumeIntent = (): void => {}
@@ -103,7 +102,7 @@ export interface SurfacesOptions {
 export class AskSurfaces {
   readonly runtime = new SessionRuntime()
   readonly moments = new Moments(PLUGINS)
-  readonly terminals: FakeTerminals
+  readonly terminals: FakePtyManager
   readonly asks: SessionAsks
   readonly wiring: ReturnType<typeof askWiring>
   readonly backends: SessionBackends
@@ -129,7 +128,7 @@ export class AskSurfaces {
     readonly world: World,
     private readonly o: SurfacesOptions
   ) {
-    this.terminals = new FakeTerminals('pty')
+    this.terminals = new FakePtyManager('pty')
     const lifecycle: SessionLifecycle = {
       prompted: () => {},
       didSomething: () => {},

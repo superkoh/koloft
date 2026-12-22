@@ -1,4 +1,5 @@
 import dns from 'dns'
+import { EventEmitter } from 'events'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -17,8 +18,13 @@ vi.mock('electron', () => ({
 }))
 
 interface FakeGuest {
+  id: number
   isDestroyed(): boolean
   getURL(): string
+  isCrashed(): boolean
+  mainFrame: { origin: string }
+  on(event: string, fn: (...a: never[]) => void): void
+  pageEvents: EventEmitter
   loadURL: ReturnType<typeof vi.fn>
   once(event: string, fn: () => void): void
   destroy(): void
@@ -38,7 +44,10 @@ interface FakeGuest {
   emit(event: string, ...args: unknown[]): void
 }
 
-function fakeGuest(id: number, opts: { holdFrameTree?: boolean; url?: string } = {}): FakeGuest {
+function fakeGuest(
+  id: number,
+  opts: { holdFrameTree?: boolean; url?: string; origin?: string; crashed?: boolean } = {}
+): FakeGuest {
   const listeners = new Map<string, Set<(...a: never[]) => void>>()
   let attached = false
   let release = (): void => {}
@@ -49,8 +58,18 @@ function fakeGuest(id: number, opts: { holdFrameTree?: boolean; url?: string } =
   const onDestroyed: (() => void)[] = []
   let destroyed = false
   const guest: FakeGuest = {
+    id,
     isDestroyed: () => destroyed,
     getURL: () => opts.url ?? 'http://x/a',
+    isCrashed: () => !!opts.crashed,
+    mainFrame: {
+      get origin() {
+        if (opts.crashed) throw new Error('its renderer is gone')
+        return opts.origin ?? new URL(guest.getURL()).origin
+      }
+    },
+    pageEvents: new EventEmitter(),
+    on: (event, fn) => void guest.pageEvents.on(event, fn as (...a: unknown[]) => void),
     loadURL: vi.fn(async () => {}),
     once: (event, fn) => {
       if (event === 'destroyed') onDestroyed.push(fn)
@@ -98,12 +117,14 @@ const GUEST_ON_A_FORWARD = 18
 interface Harness extends RelayDeps {
   session: string | null
   strip: RelayTarget[]
+  popupFamily: number[]
 }
 
 function makeDeps(): Harness {
   const h: Harness = {
     session: SESSION,
     strip: [{ targetId: 'bt1', url: 'http://x/a', title: 'A', guestId: 11 }],
+    popupFamily: [],
     sessionForTab: () => h.session,
     mount: vi.fn(async (_s: string, tabId: string) => Number(tabId.replace('bt', '1'))),
     create: vi.fn(async (_s: string, url: string) => ({
@@ -116,7 +137,9 @@ function makeDeps(): Harness {
     stage: vi.fn(async () => {}),
     setAttached: vi.fn(),
     cameThroughAForward: vi.fn((guestId: number) => guestId === GUEST_ON_A_FORWARD),
-    anotherLiveKoloftOwns: () => false
+    anotherLiveKoloftOwns: () => false,
+    pagesThatReachEachOther: (guestId: number) =>
+      h.popupFamily.includes(guestId) ? h.popupFamily : [guestId]
   } as unknown as Harness
   return h
 }
@@ -444,7 +467,8 @@ describe("a session on another machine never reaches this Mac's files or servers
     relay.relayEndpointOnMachine(TAB)
     fakeGuest(11)
     fakeGuest(13, { url: NOTES })
-    fakeGuest(14, { url: NOTES })
+    const movesToAFile = { url: 'http://x/before' }
+    const moving = fakeGuest(14, movesToAFile)
     relay.relayStripChanged(SESSION, [
       ...deps.strip,
       { targetId: 'bt3', url: NOTES, title: 'notes', guestId: 13 },
@@ -475,7 +499,9 @@ describe("a session on another machine never reaches this Mac's files or servers
       'http://localhost:5173/'
     ])
     const lagging = listed.targetInfos[1]?.targetId ?? ''
-    expect(errorOf(await c.cmd('Target.attachToTarget', { targetId: lagging }))).toContain(REFUSED)
+    movesToAFile.url = NOTES
+    expect(errorOf(await c.cmd('Target.attachToTarget', { targetId: lagging }))).not.toBe('')
+    expect(moving.debugger.attach).not.toHaveBeenCalled()
 
     relay.relayStripChanged(SESSION, [
       ...deps.strip,
@@ -486,6 +512,155 @@ describe("a session on another machine never reaches this Mac's files or servers
     await c.cmd('Browser.getVersion')
     expect(JSON.stringify(c.events)).not.toContain('file:')
     expect(c.events.map((e) => e.method)).toContain('Target.targetDestroyed')
+  })
+
+  describe('a page and the popups it opened can read each other, so they count as one', () => {
+    const OPENER = 20
+    const BLANK_POPUP = 21
+    const OTHER_POPUP = 22
+    const NEITHER = 23
+    const ON_THE_WEB = 'https://example.com/'
+
+    function familyInTheStrip(openerUrl: string): {
+      opener: { url: string }
+      blankPopup: { url: string; origin: string; crashed?: boolean }
+    } {
+      const opener = { url: openerUrl }
+      const blankPopup: { url: string; origin: string; crashed?: boolean } = {
+        url: 'about:blank',
+        origin: new URL(openerUrl).origin
+      }
+      fakeGuest(OPENER, opener)
+      fakeGuest(BLANK_POPUP, blankPopup)
+      fakeGuest(OTHER_POPUP, { url: 'http://x/other-popup' })
+      fakeGuest(NEITHER, { url: 'http://x/neither' })
+      deps.popupFamily = [OPENER, BLANK_POPUP, OTHER_POPUP]
+      deps.mount = async (_session, tabId) => Number(tabId.replace('bt', ''))
+      relay.relayStripChanged(SESSION, [
+        { targetId: 'bt20', url: openerUrl, title: 'opener', guestId: OPENER },
+        { targetId: 'bt21', url: 'about:blank', title: 'written', guestId: BLANK_POPUP },
+        { targetId: 'bt22', url: 'http://x/other-popup', title: 'other', guestId: OTHER_POPUP },
+        { targetId: 'bt23', url: 'http://x/neither', title: 'neither', guestId: NEITHER }
+      ])
+      return { opener, blankPopup }
+    }
+    const listedUrls = async (c: Conn): Promise<string[]> =>
+      (
+        (await c.cmd('Target.getTargets')).result as { targetInfos: { url: string }[] }
+      ).targetInfos.map((t) => t.url)
+    const fenced = (): number[] =>
+      [OPENER, BLANK_POPUP, OTHER_POPUP, NEITHER].filter(relay.guestDrivenFromAnotherMachine)
+
+    beforeEach(() => void relay.relayEndpointOnMachine(TAB))
+
+    it('while one of them shows a Mac file, none of them is listed, not the blank popup either', async () => {
+      const { opener } = familyInTheStrip(NOTES)
+      const c = await registered()
+      expect(await listedUrls(c)).toEqual(['http://x/neither'])
+
+      opener.url = ON_THE_WEB
+      expect(await listedUrls(c)).toContain('about:blank')
+    })
+
+    it('a popup a server on the Mac wrote into stays hidden after the page that wrote it is closed', async () => {
+      familyInTheStrip('http://localhost:5173/')
+      const c = await registered()
+      deps.popupFamily = [BLANK_POPUP]
+      expect(await listedUrls(c)).not.toContain('about:blank')
+    })
+
+    it('a blank popup whose page crashed does not stop the others from being listed', async () => {
+      familyInTheStrip(ON_THE_WEB).blankPopup.crashed = true
+      const c = await registered()
+      expect(await listedUrls(c)).toEqual(
+        expect.arrayContaining([ON_THE_WEB, 'http://x/other-popup', 'http://x/neither'])
+      )
+    })
+
+    const startsLoading = (guestId: number, url: string): void =>
+      void guests
+        .get(guestId)
+        ?.pageEvents.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false })
+    const failsToLoad = (guestId: number, code: number, url: string): void =>
+      void guests.get(guestId)?.pageEvents.emit('did-fail-load', {}, code, '', url, true)
+    const ABORTED = -3
+    const BLOCKED_BY_CLIENT = -20
+
+    it('a popup sent to the Mac once it is fenced, which is refused, is hidden alone and the page that opened it can still be driven, until it goes back to a page of the Mac', async () => {
+      const { blankPopup } = familyInTheStrip(ON_THE_WEB)
+      const c = await registered()
+      await attachedTo(c, ON_THE_WEB)
+
+      startsLoading(BLANK_POPUP, NOTES)
+      blankPopup.url = NOTES
+      failsToLoad(BLANK_POPUP, ABORTED, NOTES)
+      expect(await listedUrls(c)).toEqual(['http://x/neither'])
+
+      failsToLoad(BLANK_POPUP, BLOCKED_BY_CLIENT, NOTES)
+      expect(await listedUrls(c)).toEqual([ON_THE_WEB, 'http://x/other-popup', 'http://x/neither'])
+      expect(await attachedTo(c, ON_THE_WEB)).toBeTruthy()
+
+      guests.get(BLANK_POPUP)?.pageEvents.emit('did-navigate', {}, NOTES)
+      expect(await listedUrls(c)).toEqual(['http://x/neither'])
+    })
+
+    it('a page of the Mac that was already on its way when the fence came, and is there only after it, still hides them all', async () => {
+      const { opener } = familyInTheStrip(ON_THE_WEB)
+      const c = await registered()
+      startsLoading(OPENER, NOTES)
+      await attachedTo(c, 'about:blank')
+      opener.url = NOTES
+      guests.get(OPENER)?.pageEvents.emit('did-navigate', {}, NOTES)
+      expect(await listedUrls(c)).toEqual(['http://x/neither'])
+    })
+
+    it('it cannot attach to a popup it was shown before the page that opened it went to a Mac file or a server on the Mac, and being refused fences no other page of theirs', async () => {
+      const { opener } = familyInTheStrip(ON_THE_WEB)
+      const c = await registered()
+      const { targetInfos } = (await c.cmd('Target.getTargets')).result as {
+        targetInfos: { targetId: string; url: string }[]
+      }
+      const attachTo = (url: string): Promise<Record<string, unknown>> =>
+        c.cmd('Target.attachToTarget', {
+          targetId: targetInfos.find((t) => t.url === url)!.targetId
+        })
+      for (const onTheMac of [NOTES, NAME_FOR_THE_MAC]) {
+        opener.url = onTheMac
+        for (const popup of ['about:blank', 'http://x/other-popup'])
+          expect(errorOf(await attachTo(popup)), `${popup} of ${onTheMac}`).not.toBe('')
+      }
+      for (const popup of [BLANK_POPUP, OTHER_POPUP])
+        expect(guests.get(popup)?.debugger.attach).not.toHaveBeenCalled()
+      expect(fenced()).not.toContain(OPENER)
+
+      opener.url = ON_THE_WEB
+      expect(errorOf(await attachTo('about:blank'))).toBe('')
+      expect(fenced()).toEqual([OPENER, BLANK_POPUP, OTHER_POPUP])
+    })
+
+    it('once it drives one of them, all of them are fenced, each until it is closed, and a popup any of them opens belongs to its session', async () => {
+      familyInTheStrip(ON_THE_WEB)
+      const c = await registered()
+      expect(fenced()).toEqual([])
+      expect(relay.sessionDrivingAPageReachedFrom(OPENER)).toBeNull()
+
+      await attachedTo(c, 'about:blank')
+      expect(fenced()).toEqual([OPENER, BLANK_POPUP, OTHER_POPUP])
+      expect(relay.sessionDrivingAPageReachedFrom(OPENER)).toBe(SESSION)
+
+      guests.get(BLANK_POPUP)?.destroy()
+      expect(fenced()).toEqual([OPENER, OTHER_POPUP])
+    })
+
+    it('a new popup is fenced at once, before Koloft has looked up where its address leads, and one that leads to the Mac is refused', async () => {
+      familyInTheStrip(ON_THE_WEB)
+      const toTheMac = relay.machineMayHavePopup(OTHER_POPUP, NAME_FOR_THE_MAC)
+      expect(fenced()).toContain(OTHER_POPUP)
+      expect(await toTheMac).toBe(false)
+      expect(await relay.machineMayHavePopup(OTHER_POPUP, MAC_FILE)).toBe(false)
+      expect(await relay.machineMayHavePopup(OTHER_POPUP, ON_THE_WEB)).toBe(true)
+      expect(await relay.machineMayHavePopup(OTHER_POPUP, 'about:blank')).toBe(true)
+    })
   })
 
   it("a session on this Mac still opens this Mac's files", async () => {

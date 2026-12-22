@@ -17,6 +17,7 @@ export interface BrowserPartitionDeps {
     callback: (response: CallbackResponse) => void
   ): void
   downloads: PageDownloads
+  mayNotLoad(guestId: number | undefined): boolean
   guestPreload: string
 }
 
@@ -86,7 +87,11 @@ export function setupBrowserPartition(d: BrowserPartitionDeps): void {
     type: 'frame',
     filePath: d.guestPreload
   })
-  ses.webRequest.onBeforeRequest(d.beforeRequest)
+  // PLATFORM§8
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    if (d.mayNotLoad(details.webContentsId)) callback({ cancel: true })
+    else d.beforeRequest(details, callback)
+  })
   // PLATFORM§13
   ses.webRequest.onHeadersReceived((details, callback) => {
     const headers = details.responseHeaders

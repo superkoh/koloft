@@ -5,7 +5,9 @@ import fs from 'fs'
 import path from 'path'
 import tls from 'tls'
 
-const NATIVE_DIGESTS_KEY = 'KoloftNativeDigests'
+const DIGESTS_KEY = 'KoloftTerminalHostDigests'
+export const TERMINAL_HOST_FOLDER = 'terminal-host'
+const LEFT_BY_FINDER_IN_A_FOLDER_IT_SHOWED = '.DS_Store'
 const LAUNCHCTL_ANSWERS_WITHIN_MS = 2000
 // PLATFORM§92
 const SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM = [
@@ -20,10 +22,8 @@ const SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM = [
 const NODE_VARIABLES_THE_FUSE_CLEARS = ['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS']
 
 // ADR-0060
-export function nativeDigestsIn(infoPlist: string): Record<string, string> | undefined {
-  const block = new RegExp(`<key>${NATIVE_DIGESTS_KEY}</key>\\s*<dict>([\\s\\S]*?)</dict>`).exec(
-    infoPlist
-  )
+export function terminalHostDigestsIn(infoPlist: string): Record<string, string> | undefined {
+  const block = new RegExp(`<key>${DIGESTS_KEY}</key>\\s*<dict>([\\s\\S]*?)</dict>`).exec(infoPlist)
   if (!block) return undefined
   const digests: Record<string, string> = {}
   for (const [, file, digest] of block[1].matchAll(
@@ -33,22 +33,37 @@ export function nativeDigestsIn(infoPlist: string): Record<string, string> | und
   return Object.keys(digests).length ? digests : undefined
 }
 
+function digestOf(file: string): string | undefined {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+  } catch {
+    return undefined
+  }
+}
+
 // ADR-0060
-export function changedNativeFiles(
-  unpackedDir: string,
+export function terminalHostFilesNotAsBuilt(
+  resourcesDir: string,
   digests: Record<string, string> | undefined
 ): string[] {
   if (!digests) return ['(no digests in Info.plist)']
-  return Object.entries(digests)
-    .filter(([file, digest]) => {
-      try {
-        const bytes = fs.readFileSync(path.join(unpackedDir, file))
-        return crypto.createHash('sha256').update(bytes).digest('hex') !== digest
-      } catch {
-        return true
-      }
-    })
-    .map(([file]) => file)
+  let there: string[]
+  try {
+    there = fs
+      .readdirSync(path.join(resourcesDir, TERMINAL_HOST_FOLDER), {
+        recursive: true,
+        withFileTypes: true
+      })
+      .filter(
+        (entry) => !entry.isDirectory() && entry.name !== LEFT_BY_FINDER_IN_A_FOLDER_IT_SHOWED
+      )
+      .map((entry) => path.relative(resourcesDir, path.join(entry.parentPath, entry.name)))
+  } catch {
+    return [`${TERMINAL_HOST_FOLDER} (a folder in it cannot be read)`]
+  }
+  return [...new Set([...Object.keys(digests), ...there])].filter(
+    (file) => !digests[file] || digestOf(path.join(resourcesDir, file)) !== digests[file]
+  )
 }
 
 function fromLaunchd(name: string): string {
@@ -96,12 +111,14 @@ export function lockThePackagedApp(): boolean {
   for (const name of SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM)
     app.commandLine.removeSwitch(name)
   restoreNodeVariables()
-  const changed = changedNativeFiles(
-    path.join(process.resourcesPath, 'app.asar.unpacked'),
-    nativeDigestsIn(fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8'))
+  const changed = terminalHostFilesNotAsBuilt(
+    process.resourcesPath,
+    terminalHostDigestsIn(
+      fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8')
+    )
   )
   if (!changed.length) return true
-  const message = `These files inside Koloft.app were changed after it was built:\n\n${changed.join('\n')}\n\nKoloft will not start. Install it again from koloft.ai.`
+  const message = `These files inside Koloft.app were changed or added after it was built:\n\n${changed.join('\n')}\n\nKoloft will not start. Install it again from koloft.ai.`
   console.error(message)
   if (process.env.KOLOFT_TEST_BACKGROUND !== '1')
     dialog.showErrorBox('Koloft cannot start', message)

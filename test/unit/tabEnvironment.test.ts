@@ -13,20 +13,6 @@ import os from 'os'
 import path from 'path'
 import { app } from 'electron'
 
-const terminal = vi.hoisted(() => {
-  const proc = {
-    pid: 4242,
-    onData: () => {},
-    onExit: () => {},
-    write: () => {},
-    resize: () => {},
-    kill: () => {},
-    process: 'zsh'
-  }
-  return { spawn: vi.fn((..._args: unknown[]) => proc) }
-})
-vi.mock('node-pty', () => ({ spawn: terminal.spawn }))
-
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
   const nos = await import('node:os')
@@ -78,6 +64,7 @@ import {
   sameOnEveryRun,
   type World
 } from './helpers/agentTabs'
+import { FakeTerminals } from './helpers/fakeTerminals'
 
 const TAB = 'pty-t1'
 const PINNED = './tab-environment'
@@ -156,6 +143,7 @@ const OF_THE_KOLOFT_TAB_IT_WAS_STARTED_IN = {
 }
 
 let world: World
+let opened: FakeTerminals
 let inherited: Record<string, string>
 let stops: (() => Promise<void>)[]
 let loginShellOfWhoeverRunsTheTests: MockInstance
@@ -175,7 +163,7 @@ beforeEach(() => {
     ...OF_A_CODEX_SESSION,
     ...OF_THE_KOLOFT_TAB_IT_WAS_STARTED_IN
   }
-  terminal.spawn.mockClear()
+  opened = new FakeTerminals()
   codexServer.started.length = 0
   stops = []
 })
@@ -204,7 +192,7 @@ async function whileKoloftsOwnEnvironmentIsOnlyWhatItInherited<T>(
 }
 
 function koloftsTerminals(): PtyManager {
-  const terminals = new PtyManager()
+  const terminals = new PtyManager(opened)
   terminals.shimDir = '/koloft/shim'
   terminals.regDir = world.regDir
   terminals.openDir = '/koloft/opens'
@@ -234,12 +222,7 @@ function asATable(env: NodeJS.ProcessEnv): string {
 }
 
 function ofTheLastTerminalStarted(): string {
-  const [, , opts] = terminal.spawn.mock.calls.at(-1) as [
-    string,
-    string[],
-    { env: NodeJS.ProcessEnv }
-  ]
-  return asATable(opts.env)
+  return asATable(opened.last.asked.env)
 }
 
 const pin = (table: string, name: string): Promise<void> =>

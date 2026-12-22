@@ -1,10 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { spawn } from 'child_process'
-
-vi.mock('node-pty', () => ({ spawn: vi.fn() }))
 
 import {
   SHARED_FOLDER_AGENT_SHIM,
