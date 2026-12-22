@@ -3275,7 +3275,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       cacheWrite1hTok: 0
     }
     const model = run.title?.model
-    const pricing = model ? resolvePricing(model) : undefined
+    // AGY§21
+    const pricing = model ? resolvePricing(agyModelIdOfLabel(model)) : undefined
     const used = run.title?.contextUsed
     const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
     if (costUsd !== undefined && run.dir)

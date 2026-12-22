@@ -862,7 +862,8 @@ function statusInput() {
     conversation_title: c?.conversationTitle ?? null,
     cwd: process.cwd(),
     exceeds_200k_tokens: false,
-    model: term.agentState === 'authenticating' ? null : { ...model },
+    // AGY§21
+    model: term.agentState === 'authenticating' ? null : { ...model, id: model.display_name },
     product: 'antigravity',
     sandbox: { enabled: flags['--sandbox'] === true },
     session_id: c?.id ?? '',
