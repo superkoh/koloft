@@ -1,4 +1,4 @@
-import { dedupKey } from '@shared/browserRoute'
+import { dedupKey, madeInsideAPage } from '@shared/browserRoute'
 import { basename, dirname } from '@shared/preview'
 import type { ArtifactView, PersistedTab, WorkbenchTabKind } from '@shared/types'
 import { PERSISTED_TAB_CAP } from '@shared/workbenchState'
@@ -86,6 +86,7 @@ export function persistTabs(set: WorkbenchTabSet): PersistedTab[] {
   const out: PersistedTab[] = []
   for (const t of set.tabs) {
     if (t.popup !== undefined && t.url === 'about:blank') continue
+    if (madeInsideAPage(t.url ?? '')) continue
     if (t.kind === 'web')
       out.push({
         kind: 'web',

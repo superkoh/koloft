@@ -24,6 +24,7 @@ function ops(
     relayListensOn: () => {},
     addressThatOutlivesKoloft: () => undefined,
     cameThroughAForward: () => false,
+    addressItWasOpenedFrom: () => undefined,
     pagesThatReachEachOther: (guestId) => [guestId]
   })
   return made

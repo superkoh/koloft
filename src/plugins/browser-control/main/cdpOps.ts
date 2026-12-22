@@ -16,6 +16,7 @@ export interface CdpOpsDeps extends Pick<
   | 'sessionForTab'
   | 'anotherLiveKoloftOwns'
   | 'cameThroughAForward'
+  | 'addressItWasOpenedFrom'
   | 'pagesThatReachEachOther'
   | 'relayListensOn'
   | 'addressThatOutlivesKoloft'
@@ -57,6 +58,7 @@ export class CdpOps {
         d.push(CHANNELS.cdpAttached, payload)
       },
       cameThroughAForward: d.cameThroughAForward,
+      addressItWasOpenedFrom: d.addressItWasOpenedFrom,
       pagesThatReachEachOther: d.pagesThatReachEachOther
     }
   }

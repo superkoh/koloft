@@ -888,10 +888,16 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(persistTabs(mixedSet()).some((t) => (t.kind as string) === 'files')).toBe(false)
   })
 
-  it('a popup’s tab comes back as an ordinary web tab at its address, and one that never had an address does not come back, while a blank tab the user opened does', () => {
+  it('a popup’s tab comes back as an ordinary web tab at its address, and one that never had an address, or shows a file its page made (a blob: address), does not come back, while a blank tab the user opened does', () => {
     let set = openTab(emptyTabSet(), { kind: 'web', url: 'about:blank', source: 'user' }).set
     set = openTab(set, { kind: 'web', url: 'http://x.test/a', source: 'user', popup: 7 }).set
     set = openTab(set, { kind: 'web', url: 'about:blank', source: 'user', popup: 8 }).set
+    set = openTab(set, {
+      kind: 'web',
+      url: 'blob:http://x.test/0b8a3c52-9d1f',
+      source: 'user',
+      popup: 9
+    }).set
     const back = restoreTabSet(persistTabs(set)).tabs.filter((t) => t.kind === 'web')
     expect(back.map((t) => t.url)).toEqual(['about:blank', 'http://x.test/a'])
     expect(back.map((t) => t.popup)).toEqual([undefined, undefined])

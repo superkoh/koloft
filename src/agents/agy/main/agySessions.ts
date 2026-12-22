@@ -69,6 +69,7 @@ import {
   readAgyTurnsInOrder,
   saidInTranscript,
   TranscriptFollower,
+  type TokensOfAModelOnADay,
   type TokenTotals
 } from './agyStore'
 import {
@@ -551,14 +552,14 @@ const tokenCounts = (t: TokenTotals): TokenCounts => ({
 })
 
 // AGY§21
-function costOfEachCallOnItsModel(
-  tokensByModel: ReadonlyMap<string, TokenTotals>,
+function costOfEachCallOnItsModelAndDay(
+  tokensByModelAndDay: TokensOfAModelOnADay[],
   label: string
 ): number | undefined {
-  if (!tokensByModel.size) return undefined
+  if (!tokensByModelAndDay.length) return undefined
   let usd = 0
-  for (const [model, tokens] of tokensByModel) {
-    const pricing = resolvePricing(model || agyModelIdOfLabel(label))
+  for (const { model, day, ...tokens } of tokensByModelAndDay) {
+    const pricing = resolvePricing(model || agyModelIdOfLabel(label), day)
     if (!pricing) return undefined
     usd += costUsdOf(pricing, tokenCounts(tokens))
   }
@@ -3432,7 +3433,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     const model = run.title?.model
     const used = run.title?.contextUsed
-    const costUsd = costOfEachCallOnItsModel(read.tokensByModel, model ?? '')
+    const costUsd = costOfEachCallOnItsModelAndDay(read.tokensByModelAndDay, model ?? '')
     this.keepCost(run, costUsd)
     this.deps.events(run.tabId, {
       type: 'usage',
