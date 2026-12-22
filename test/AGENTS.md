@@ -42,9 +42,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   per-tab state, so give each case its own tab ids (restartSession.test.ts); a module
   with a one-shot latch is imported fresh per test with `vi.resetModules`
   (updater.test.ts).
-- `PtyManager` is given what opens its terminals: `FakeTerminals`
-  (helpers/fakeTerminals.ts), or real ones served in the test's own process
-  (`terminalsOfThisProcess`, helpers/realTerminals.ts). node-pty loads in plain Node.
+- `PtyManager` takes `FakeTerminals` (helpers/fakeTerminals.ts) or real ones
+  (`terminalsOfThisProcess`, helpers/realTerminals.ts).
 - A suite that covers a script Koloft writes to disk (`shim`, `openShim`, `hooks`)
   or a process it inspects (`claudeLiveness`) executes the real thing, with fake
   binaries on PATH recording argv. Never reimplement the script logic inside a test.
