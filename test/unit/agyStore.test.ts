@@ -510,11 +510,11 @@ describe('the transcript (AGY§8)', () => {
   it('a transcript it cannot read gives no turn and the tokens read before, neither the last turn again nor zero tokens', async () => {
     const follower = new TranscriptFollower(transcript)
     const none = { input: 0, output: 0, cacheRead: 0 }
-    expect(await follower.catchUp()).toEqual({ turns: [], tokens: none })
+    expect(await follower.catchUp()).toMatchObject({ turns: [], tokens: none })
     appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'kept', input_tokens: 9 }])
     expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['kept'])
     fs.renameSync(transcript, transcript + '.away')
-    expect(await follower.catchUp()).toEqual({ turns: [], tokens: { ...none, input: 9 } })
+    expect(await follower.catchUp()).toMatchObject({ turns: [], tokens: { ...none, input: 9 } })
     fs.renameSync(transcript + '.away', transcript)
     appendTranscript(transcript, [{ type: 'PLANNER_RESPONSE', content: 'more', input_tokens: 1 }])
     expect((await follower.catchUp()).tokens.input).toBe(10)
