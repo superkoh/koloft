@@ -28,7 +28,12 @@ export function startToolShim(
 ): ToolShim {
   removeFoldersLeftByEndedRuns(deps.openShimRoot, OPEN_SHIM_FOLDER)
   removeFoldersLeftByEndedRuns(SHORT_TMP_DIR, OPEN_REQUEST_FOLDER)
-  const shim = writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
+  const shim = writeOpenShim(
+    deps.openShimRoot,
+    ownedByThisRun(randomUUID()),
+    opts.userZdotdir,
+    opts.userBashEnv
+  )
   try {
     fs.symlinkSync(
       path.join(deps.playwrightBin, 'playwright-cli'),

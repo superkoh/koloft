@@ -164,6 +164,7 @@ export interface ToolShimAsk {
   backend: BackendId
   cannotWriteTheRequest: string
   userZdotdir: string | undefined
+  userBashEnv?: string
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
 }

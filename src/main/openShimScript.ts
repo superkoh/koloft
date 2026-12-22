@@ -162,9 +162,17 @@ export function bashEnvFileIn(shimDir: string): string {
   return path.join(shimDir, 'bash_env')
 }
 
+function wordBashExpandsAsItDoesBashEnv(value: string): string {
+  return `"${value.replace(/^~(?=\/)/, '$HOME').replace(/"/g, '\\"')}"`
+}
+
 // CODEX§12
-function bashEnvScript(shimDir: string): string {
-  return `if shopt -q login_shell && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi\nexport PATH=${shq(shimDir)}:"$PATH"\n`
+function bashEnvScript(shimDir: string, userBashEnv: string | undefined): string {
+  const own = userBashEnv && wordBashExpandsAsItDoesBashEnv(userBashEnv)
+  const usersFile = own
+    ? `if [ -r ${own} ]; then . ${own}; fi`
+    : 'if shopt -q login_shell && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi'
+  return `${usersFile}\nexport PATH=${shq(shimDir)}:"$PATH"\n`
 }
 
 export interface OpenShim {
@@ -177,7 +185,8 @@ export interface OpenShim {
 export function writeOpenShim(
   root: string,
   token: string,
-  userZdotdir: string | undefined
+  userZdotdir: string | undefined,
+  userBashEnv?: string
 ): OpenShim {
   const shimDir = path.join(root, token)
   const zdotDir = path.join(shimDir, 'zdot')
@@ -194,7 +203,7 @@ export function writeOpenShim(
     })
     for (const name of ZSH_DOTFILES)
       fs.writeFileSync(path.join(zdotDir, name), zdotFile(name, userZdotdir, zdotDir, shimDir))
-    fs.writeFileSync(shim.bashEnv, bashEnvScript(shimDir))
+    fs.writeFileSync(shim.bashEnv, bashEnvScript(shimDir, userBashEnv))
     fs.mkdirSync(shim.requestDir, { mode: 0o700 })
   } catch (error) {
     removeOpenShim(shim)
