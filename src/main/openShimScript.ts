@@ -103,10 +103,7 @@ const USER_BASH_ENV_VAR = 'koloft_user_bash_env'
 
 const SHELL_FILE_VARS = ['ZDOTDIR', 'BASH_ENV'] as const
 
-function usersValueBehind(
-  name: (typeof SHELL_FILE_VARS)[number],
-  found: string
-): string | undefined {
+function usersValueBehind(name: string, found: string): string | undefined {
   const [file, variable] =
     name === 'ZDOTDIR'
       ? [path.join(found, '.zshenv'), USER_ZDOTDIR_VAR]
@@ -172,7 +169,10 @@ export function bashEnvFileIn(shimDir: string): string {
 
 function wordBashExpandsAsItDoesBashEnv(value: string): string {
   const tilde = /^~[\w.+-]*\//.exec(value)?.[0] ?? ''
-  return `${tilde}"${value.slice(tilde.length).replace(/"/g, '\\"')}"`
+  const loneQuotesEscaped = value
+    .slice(tilde.length)
+    .replace(/\\.|["\\]/gs, (found) => (found.length === 2 ? found : `\\${found}`))
+  return `${tilde}"${loneQuotesEscaped}"`
 }
 
 // CODEX§12

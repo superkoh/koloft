@@ -392,16 +392,20 @@ describe('Codex open shim BASH_ENV file', () => {
       })
   })
 
-  it("runs the user's own BASH_ENV file when they wrote it with $HOME, ~, ~name or ~+ left for bash to fill in, as bash does", () => {
+  it("runs the user's own BASH_ENV file however they wrote its path, as bash does: with $HOME, ~, ~name or ~+ left to fill in, with a double quote, escaped or not, or with a backslash at the end", () => {
     const home = homeWithBashrc('home-unexpanded-bash-env')
     const file = path.join(home, 'own-env')
-    fs.writeFileSync(file, OWN_FILE)
+    for (const name of ['own-env', 'own"env', 'own-env\\'])
+      fs.writeFileSync(path.join(home, name), OWN_FILE)
     const { username, homedir } = os.userInfo()
     const ways = [
       '$HOME/own-env',
       '~/own-env',
       `~${username}/${path.relative(fs.realpathSync(homedir), file)}`,
-      `~+/${path.relative(process.cwd(), file)}`
+      `~+/${path.relative(process.cwd(), file)}`,
+      `${home}/own"env`,
+      `${home}/own\\"env`,
+      `${home}/own-env\\`
     ]
     for (const own of ways) {
       expect(runBash('-lc', home, own).stdout, `bash itself: ${own}`).toContain('own=1')
