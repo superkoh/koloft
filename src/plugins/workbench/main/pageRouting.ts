@@ -30,7 +30,6 @@ export interface PageRoutingDeps {
   driverOf(guestId: number): string | null
   drivenFromAnotherMachine(guestId: number): boolean
   openAsDrivingAgentsTab(guestId: number, url: string): boolean
-  fenceForGood(guestId: number): void
   handsOn(event: unknown, input: { type: string }): void
   mainWindow(): BrowserWindow | null
   showMainWindow(win: BrowserWindow): void
@@ -70,7 +69,8 @@ export class PageRouting {
     this.overlayListening = false
   }
 
-  routeGuestPopup(url: string, from: WebContents): void {
+  routeGuestPopup(url: string, page: WebContents): void {
+    const from = this.d.pages.tabPageBehind(page)
     if (this.d.pages.isOverlay(from)) {
       const decision = routeFor(url, 'user')
       if (decision.dest === 'browser') this.sendOverlayOpen(decision.target, 'now')
@@ -112,17 +112,18 @@ export class PageRouting {
   openBackground(e: IpcMainEvent, url: unknown): void {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
     if (typeof url !== 'string' || !url) return
-    if (this.d.pages.isOverlay(e.sender)) {
-      this.routeGuestPopup(url.slice(0, 4096), e.sender)
+    const from = this.d.pages.tabPageBehind(e.sender)
+    if (this.d.pages.isOverlay(from)) {
+      this.routeGuestPopup(url.slice(0, 4096), from)
       return
     }
     const decision = routeFor(url.slice(0, 4096), 'user')
     if (decision.dest !== 'browser') {
-      this.routeGuestPopup(url, e.sender)
+      this.routeGuestPopup(url, from)
       return
     }
-    if (this.d.openAsDrivingAgentsTab(e.sender.id, decision.target)) return
-    const tabId = this.d.pages.tabOwning(e.sender)
+    if (this.d.openAsDrivingAgentsTab(from.id, decision.target)) return
+    const tabId = this.d.pages.tabOwning(from)
     if (!tabId) return
     const payload: BrowserOpenRequest = { tabId, url: decision.target, source: 'agent' }
     this.d.push(CHANNELS.pageOpen, payload)
@@ -173,11 +174,10 @@ export class PageRouting {
     void this.d.pages.reportedOwner(opener.id).then((owner) => {
       if (owner) this.d.pages.recordOwner(popupId, owner)
     })
-    this.d.pages.popupOpened(popup)
+    this.d.pages.popupOpened(popup, opener)
   }
 
   private becomesATabOnceItHasAnAddress(popup: WebContents, opener: WebContents): void {
-    if (this.d.drivenFromAnotherMachine(opener.id)) this.d.fenceForGood(popup.id)
     this.watchLikeItsOpener(popup, opener)
     popup.on('will-navigate', (e) => e.preventDefault())
     popup.once('will-navigate', ({ url }) => {

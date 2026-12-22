@@ -151,7 +151,7 @@ export function guestDrivenFromAnotherMachine(guestId: number): boolean {
   return machineDrivenGuests.has(guestId)
 }
 
-export function fenceForGood(guestId: number): void {
+function fenceForGood(guestId: number): void {
   if (machineDrivenGuests.has(guestId)) return
   machineDrivenGuests.add(guestId)
   webContents.fromId(guestId)?.once('destroyed', () => machineDrivenGuests.delete(guestId))

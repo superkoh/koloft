@@ -7,13 +7,13 @@ import {
   type BrowserJsDialog
 } from '@shared/types'
 import { authPromptFor, certHostOf, certTrusted, jsDialogFor } from './pageRules'
-import { isWorkbenchPage } from './webPages'
 import { CHANNELS } from '../shared/ipc'
 
 export interface PageDialogsDeps {
   push(channel: string, ...args: unknown[]): boolean
   isOverlay(page: WebContents): boolean
   ownerOf(page: WebContents): string | undefined
+  tabPageBehind(page: WebContents): WebContents
 }
 
 export class PageDialogs {
@@ -63,9 +63,9 @@ export class PageDialogs {
   }
 
   private shownWhere(page: WebContents): { guestId: number; overlay: boolean; onPage: boolean } {
-    const overlay = this.d.isOverlay(page)
-    const drawnInATab = isWorkbenchPage(page) && !overlay && !!this.d.ownerOf(page)
-    return { guestId: page.id, overlay, onPage: drawnInATab }
+    const drawnOn = this.d.tabPageBehind(page)
+    const overlay = this.d.isOverlay(drawnOn)
+    return { guestId: drawnOn.id, overlay, onPage: !overlay && !!this.d.ownerOf(drawnOn) }
   }
 
   // PLATFORM§12
