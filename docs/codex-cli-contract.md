@@ -4994,6 +4994,37 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   elicitation `mode` other than `form`, a form left open longer than 150 s, and what the
   default MCP tool timeout (`tool_timeout_sec` unset) is.
 
+- **`thread/read` and `thread/resume` leave a question and its answer out; only the
+  rollout holds them.** 2026-12-21, codex-cli 0.169.0, 0.177.3 and 0.179.0, an
+  `app-server --stdio` in a throwaway `HOME` and `CODEX_HOME`, a stand-in Responses server
+  whose first reply held a message and a question call of two questions, a `turn/steer`
+  sent while it was open, then the answer; a second turn's question was stopped with
+  `turn/interrupt`; one run per build and way of calling. `thread.turns[].items` held only
+  the `userMessage` and `agentMessage` items around it, and no `item/completed` came for
+  it. In the rollout:
+  - The call is a `response_item`: `function_call` with `name: "request_user_input"`, the
+    whole `questions` as JSON text in `arguments` (0.177.3 and 0.179.0 add `namespace:
+    "message_user"`), or, called from code mode (0.177.3, 0.179.0), a `custom_tool_call`
+    `exec` whose `input` is JavaScript holding `tools.message_user__request_user_input(
+    {questions:[{header:"…",id:"…",question:"…",options:[{label:"…",description:"…"}]}]})`.
+    In 21 such calls in one of this Mac's own rollouts (0.177.3) every field was a
+    double-quoted literal and `question` came before its `options`.
+  - The answer is a `retained_context` record, `{type: "verified_answer", turn_id, call_id,
+    questions: [{question, answer}], acceptance_order}`, on all three builds and both ways.
+    `question` is the question's text, then, for a picked option, a new line and
+    `<label>: <description>`; `answer` is the label, or `None of the above\nuser_note:
+    <words>`. Its `call_id` is the `function_call`'s; from code mode it is an `exec-<uuid>`
+    that is in no other record, so only the question's text ties it to its call.
+  - A plain call also gets a `function_call_output` with `{"answers":{<id>:{"answers":
+    [...]}}}` as text. One 0.162.0 rollout on this Mac has that and no `verified_answer`.
+  - From code mode the answer may come in the output of a later `wait` call, so the
+    call's own `custom_tool_call_output` is not always the answer.
+  - Stopped, the output reads `aborted by user after 0.1s` and no `verified_answer` comes.
+  - The `item_completed` events of `UserMessage` and `AgentMessage` items carry the same
+    `id` as the items of `thread/read` and of the live `item/completed` frames, in the
+    order they happened, so they give a question its place among the messages.
+  - Not probed: 0.161.0, and a rollout compressed to `.jsonl.zst` (§15).
+
 ## 21. Slash commands typed into the TUI
 
 **Checked on 2026-10-04 and 2026-10-05 with Codex CLI 0.159.3, real model turns

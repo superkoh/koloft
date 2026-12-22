@@ -13,7 +13,7 @@ import {
   type LaunchPermission,
   type ModelOnAccounts
 } from '@shared/types'
-import { turnErrorLine, type Turn } from '@shared/turns'
+import { turnErrorLine, type Turn, type TurnInOrder } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
@@ -60,6 +60,7 @@ import {
   listAgyConversations,
   readAgyConversationTitle,
   readAgyTurns,
+  readAgyTurnsInOrder,
   saidInTranscript,
   TranscriptFollower
 } from './agyStore'
@@ -1001,9 +1002,17 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§8
-  async readTurns(key: string, n: number): Promise<Turn[]> {
+  readTurns(key: string, n: number): Promise<Turn[]> {
+    return this.readTranscript(key, (file) => readAgyTurns(file, n))
+  }
+
+  readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
+    return this.readTranscript(key, (file) => readAgyTurnsInOrder(file, n))
+  }
+
+  private async readTranscript<T>(key: string, read: (file: string) => Promise<T[]>): Promise<T[]> {
     try {
-      const turns = await readAgyTurns(this.transcriptOf(key), n)
+      const turns = await read(this.transcriptOf(key))
       this.unreadable.delete(key)
       return turns
     } catch (error) {

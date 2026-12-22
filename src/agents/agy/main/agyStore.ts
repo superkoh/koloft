@@ -3,7 +3,15 @@ import os from 'os'
 import path from 'path'
 import readline from 'readline'
 import { fileURLToPath } from 'url'
-import { ReplyTails, type SaidLine, type Turn } from '@shared/turns'
+import {
+  ReplyTails,
+  type AskedLine,
+  type SaidLine,
+  type Turn,
+  type TurnInOrder,
+  type TurnLine
+} from '@shared/turns'
+import { labelsOf } from '@core/agent/ask'
 import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { nonEmptyString, record } from '@core/unknownValue'
 import { readAppendedLines, type AppendCursor } from '../../../main/appendedLines'
@@ -11,6 +19,10 @@ import type { HistoryStore } from '../../../main/historyWatch'
 import type { HistoryEntry } from '@agents/kit/main/storedSessions'
 
 export const AGY_APP_DIR = 'antigravity-cli'
+
+const ASK_QUESTION = 'ask_question'
+// AGY§14
+const SKIPPED = 'User Skipped'
 
 // AGY§4
 export function ownersGeminiDir(env: NodeJS.ProcessEnv): string {
@@ -427,6 +439,60 @@ export async function readAgyTurns(file: string, n: number): Promise<Turn[]> {
   return turns.slice(-n)
 }
 
+// AGY§8 AGY§14
+export async function readAgyTurnsInOrder(file: string, n: number): Promise<TurnInOrder[]> {
+  const turns: Turn[] = []
+  const linesOf = new Map<Turn, TurnLine[]>()
+  let calls: (AskedLine | undefined)[] = []
+  await eachTranscriptStep(file, (step) => {
+    addToTurns(turns, step)
+    if (step.type === 'GENERIC') {
+      const answers = answersIn(step)
+      calls.shift()?.questions.forEach((q, i) => (q.answer = answers[i]))
+      return
+    }
+    const said = saidOf(step)
+    if (said || step.type === 'PLANNER_RESPONSE')
+      calls = (Array.isArray(step.toolCalls) ? step.toolCalls : []).map((c) => askedIn(c, step.at))
+    const open = turns[turns.length - 1]
+    if (!open) return
+    const lines = linesOf.get(open) ?? []
+    linesOf.set(open, lines)
+    lines.push(...[said, ...calls].filter((line) => line !== undefined))
+  })
+  return turns.slice(-n).map((turn) => ({ ...turn, lines: linesOf.get(turn) ?? [] }))
+}
+
+// AGY§14
+function askedIn(call: unknown, at: number): AskedLine | undefined {
+  const { name, args } = record(call)
+  if (name !== ASK_QUESTION) return undefined
+  const questions = parsedList(record(args).questions)
+    .map(record)
+    .map((q) => ({ question: String(q.question), options: labelsOf(q.options) }))
+  return questions.length ? { who: 'question', questions, at } : undefined
+}
+
+function parsedList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value
+  try {
+    const list: unknown = JSON.parse(String(value))
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+// AGY§14
+function answersIn(step: TranscriptStep): (string | undefined)[] {
+  if (step.status !== 'DONE') return []
+  return step.content
+    .split(/^A\d+: /m)
+    .slice(1)
+    .map((answer) => answer.trim())
+    .map((answer) => (answer === SKIPPED ? undefined : nonEmptyString(answer)))
+}
+
 function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): void {
   const said = saidOf(step)
   if (said) {
@@ -542,7 +608,6 @@ export interface TurnsAndTokens {
   tokens: TokenTotals
 }
 
-const ASK_QUESTION = 'ask_question'
 const TIMESTAMP_LINE = /^(?:Created|Completed) At: /
 const CANCELLED_QUESTION_ERROR = 'user cancelled ask_question'
 
@@ -554,7 +619,7 @@ function questionWasSkipped(step: TranscriptStep): boolean {
   let i = 0
   while (i < lines.length && TIMESTAMP_LINE.test(lines[i])) i++
   const answers = lines.slice(i)
-  return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: User Skipped`)
+  return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: ${SKIPPED}`)
 }
 
 // AGY§8 AGY§14

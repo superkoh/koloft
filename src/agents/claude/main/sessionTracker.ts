@@ -11,7 +11,8 @@ import {
   saidNothing,
   turnErrorLine,
   type SaidLine,
-  type Turn as TalkTurn
+  type Turn as TalkTurn,
+  type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
@@ -31,6 +32,7 @@ import {
 } from '../../../main/realFiles'
 import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
+import { noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
 import { UsageMeter } from '../../../main/usageMeter'
 import { wakeupItem } from '@core/scheduleLabel'
@@ -434,10 +436,12 @@ function endTheTurnItsRecordsEnded(log: TurnLog, ended: TalkTurn | undefined): v
   if (ended && ended === log.open()) log.end(ended)
 }
 
-export function lastTurnsOfLines(
-  lines: string[],
-  n: number
-): { turns: TalkTurn[]; started: number } {
+interface TurnsReadBack {
+  turns: TalkTurn[]
+  inOrder: TurnInOrder[]
+}
+
+export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { started: number } {
   const log = new TurnLog()
   let started = 0
   let ended: TalkTurn | undefined
@@ -455,6 +459,7 @@ export function lastTurnsOfLines(
       log.add(piece.line, piece.midTurn)
       if (log.open() !== before || itSaidNothingYet) started++
     }
+    if (obj) noteQuestions(log, obj, recordTime(obj))
     // CC§34
     if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
       const open = log.open()
@@ -466,12 +471,20 @@ export function lastTurnsOfLines(
     }
     if (theTurnEndsHere(obj)) ended = log.open()
   }
-  return { turns: log.last(n), started }
+  return { turns: log.last(n), inOrder: log.inOrder(n), started }
 }
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
 
 export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+  return (await readBack(file, n)).turns
+}
+
+export async function transcriptTurnsInOrder(file: string, n: number): Promise<TurnInOrder[]> {
+  return (await readBack(file, n)).inOrder
+}
+
+async function readBack(file: string, n: number): Promise<TurnsReadBack> {
   const fh = await fs.promises.open(file, 'r')
   try {
     let start = (await fh.stat()).size
@@ -484,8 +497,8 @@ export async function transcriptTurns(file: string, n: number): Promise<TalkTurn
       start = from
       const lines = tail.toString('utf8').split('\n')
       const whole = start === 0 ? lines : lines.slice(1)
-      const { turns, started } = lastTurnsOfLines(whole, n)
-      if (start === 0 || started > n) return turns
+      const read = lastTurnsOfLines(whole, n)
+      if (start === 0 || read.started > n) return read
     }
   } finally {
     await fh.close()
@@ -1489,8 +1502,16 @@ export class SessionTracker extends EventEmitter<{
   }
 
   turnsOf(sessionId: string, n: number): TalkTurn[] | undefined {
+    return this.liveTurns(sessionId)?.last(n)
+  }
+
+  turnsInOrderOf(sessionId: string, n: number): TurnInOrder[] | undefined {
+    return this.liveTurns(sessionId)?.inOrder(n)
+  }
+
+  private liveTurns(sessionId: string): TurnLog | undefined {
     for (const t of this.tracked.values())
-      if (t.info.alive && t.info.sessionId === sessionId) return t.turns.last(n)
+      if (t.info.alive && t.info.sessionId === sessionId) return t.turns
     return undefined
   }
 
@@ -2080,6 +2101,7 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
       }
     }
+    noteQuestions(t.turns, obj, recordTime(obj))
     // CC§34
     if (mainThread && obj.isApiErrorMessage === true) {
       const errText = turnErrorLine(messageText(obj.message?.content) ?? undefined)

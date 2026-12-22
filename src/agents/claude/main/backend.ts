@@ -24,7 +24,7 @@ import {
   parseRemoteKey
 } from '@shared/remoteKey'
 import { hasUsableAccount } from '@shared/accountUsage'
-import type { Turn } from '@shared/turns'
+import type { Turn, TurnInOrder } from '@shared/turns'
 import { isValidWorktreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import type {
   HandOverLaunch,
@@ -127,7 +127,8 @@ import {
   parseReportedTasks,
   PROJECTS_ROOT,
   sessionEventFromHook,
-  transcriptTurns
+  transcriptTurns,
+  transcriptTurnsInOrder
 } from './sessionTracker'
 import { readAppendedLines, type AppendCursor } from '../../../main/appendedLines'
 import {
@@ -737,6 +738,13 @@ export class ClaudeBackend implements SessionBackend {
     if (live) return live
     const file = this.storedTranscript(key)
     return file ? transcriptTurns(file, n) : []
+  }
+
+  async turnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
+    const live = this.d.tracker.turnsInOrderOf(key, n)
+    if (live) return live
+    const file = this.storedTranscript(key)
+    return file ? transcriptTurnsInOrder(file, n) : []
   }
 
   private storedTranscript(key: string): string | null {

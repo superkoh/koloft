@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import readline from 'readline'
 import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
 import {
@@ -13,13 +14,14 @@ import {
 } from '@shared/types'
 import { CODEX_RESET_OUTCOMES, type CodexResetOutcome } from '../shared/savedResets'
 import { barePath, keyedOn, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
-import type { Turn } from '@shared/turns'
+import { MAX_READ_TURNS, type Turn, type TurnInOrder, type TurnLog } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { record } from '@core/unknownValue'
 import { errorText } from '@core/errorText'
 import {
   CodexObservation,
   codexTurns,
+  itemIdOf,
   userThread,
   type CodexEvent,
   type CodexThread
@@ -105,6 +107,12 @@ import { pipeSecretTo } from '../../../main/secretOnStdin'
 import { SHORT_TMP_DIR, removeFoldersLeftByEndedRuns } from '../../../main/leftovers'
 import { CODEX_TMP_FOLDER, endCodexAppServersLeftByACrash } from './codexLeftovers'
 import { codexSessionKey } from './codexSessionKey'
+import {
+  questionsInRollout,
+  ROLLOUT_LINES_ABOUT_QUESTIONS,
+  withQuestions,
+  type MessageOrQuestion
+} from './codexQuestions'
 import { PICK_THE_NEW_MODEL, readForModelRetirement } from './modelRetirement'
 import { TurnsLeftRunning } from './turnsLeftRunning'
 import { resolveCodexRuntime, updateCodex } from './codexRuntime'
@@ -180,6 +188,24 @@ export const CODEX_HISTORY_STORE: HistoryStore = {
 const rolloutFiles = (listedPath: string): string[] => [listedPath, listedPath + '.zst']
 const rolloutOnThisMac = (listedPath: string): boolean =>
   rolloutFiles(listedPath).some((f) => fs.existsSync(f))
+
+async function linesHere(rollout: string): Promise<string[]> {
+  const about = new RegExp(ROLLOUT_LINES_ABOUT_QUESTIONS)
+  const found: string[] = []
+  const lines = readline.createInterface({
+    input: fs.createReadStream(rollout),
+    crlfDelay: Infinity
+  })
+  for await (const line of lines) if (about.test(line)) found.push(line)
+  return found
+}
+
+async function linesOnTheMachine(machine: Machine, rollout: string): Promise<string[]> {
+  const script = 'LC_ALL=C grep -E "$1" "$2" || [ $? -eq 1 ]'
+  const r = await machine.sh(script, [ROLLOUT_LINES_ABOUT_QUESTIONS, rollout])
+  if (r.code !== 0) throw new Error(problemOf(r))
+  return r.stdout.toString('utf8').split('\n').filter(Boolean)
+}
 
 // CODEX§12
 const IMAGES_FOLDER = 'generated_images'
@@ -939,11 +965,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const machine = hostOfKey(key)
     const listed = machine ? undefined : this.history.get(key)?.path
     if (listed && rolloutOnThisMac(listed)) return true
-    const id = this.nativeId(key)
-    const file = await this.withRpcFor(key, async (rpc) => {
-      const reply = record(await rpc.request('thread/read', { threadId: id, includeTurns: false }))
-      return userThread(reply.thread)?.path
-    })
+    const file = await this.rolloutOf(key)
     if (!file) return false
     if (!machine) return rolloutOnThisMac(file)
     const there = this.machine(machine)
@@ -951,6 +973,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       rolloutFiles(file).map(async (f) => (await there.sh('test -f "$1"', [f])).code === 0)
     )
     return found.includes(true)
+  }
+
+  private rolloutOf(key: string): Promise<string | null | undefined> {
+    return this.withRpcFor(key, async (rpc) => {
+      const threadId = this.nativeId(key)
+      const reply = record(await rpc.request('thread/read', { threadId, includeTurns: false }))
+      return userThread(reply.thread)?.path
+    })
   }
 
   openApproval(tabId: string): StoredApproval | undefined {
@@ -974,20 +1004,51 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   turnsOf(key: string, n: number): Turn[] | undefined {
-    return [...this.runs.values()].find((r) => r.info?.sessionId === key)?.observer.turns.last(n)
+    return this.liveTurns(key)?.last(n)
+  }
+
+  private liveTurns(key: string): TurnLog | undefined {
+    return [...this.runs.values()].find((r) => r.info?.sessionId === key)?.observer.turns
+  }
+
+  async readTurns(key: string, n: number): Promise<Turn[]> {
+    return (await this.storedTurns(key)).last(n)
+  }
+
+  async readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
+    const turns = (this.liveTurns(key) ?? (await this.storedTurns(key))).inOrder(MAX_READ_TURNS)
+    const questions = await this.questionsOf(key).catch((error): MessageOrQuestion[] => {
+      this.deps.error(
+        `Koloft could not read the questions this Codex session asked: ${errorText(error)}`
+      )
+      return []
+    })
+    return withQuestions(turns, questions, itemIdOf).slice(-n)
+  }
+
+  // CODEX§19 CODEX§20
+  private async questionsOf(key: string): Promise<MessageOrQuestion[]> {
+    const file = this.history.get(key)?.path ?? (await this.rolloutOf(key))
+    if (!file) return []
+    const machine = hostOfKey(key)
+    return questionsInRollout(
+      machine
+        ? await linesOnTheMachine(this.machine(machine), barePath(file))
+        : await linesHere(file)
+    )
   }
 
   // CODEX§15 CODEX§19
-  async readTurns(key: string, n: number): Promise<Turn[]> {
+  private async storedTurns(key: string): Promise<TurnLog> {
     const id = this.nativeId(key)
-    const read = async (rpc: CodexRpc): Promise<Turn[]> => {
+    const read = async (rpc: CodexRpc): Promise<TurnLog> => {
       const reply = record(await rpc.request('thread/read', { threadId: id, includeTurns: true }))
-      return codexTurns(record(reply.thread).turns).last(n)
+      return codexTurns(record(reply.thread).turns)
     }
     const machine = hostOfKey(key)
     if (machine) return this.withMachineRpc(machine, read)
-    const turns = await this.withRpc(this.deps.homeOf(key), read).catch((): Turn[] => [])
-    if (turns.length > 0) return turns
+    const turns = await this.withRpc(this.deps.homeOf(key), read).catch(() => undefined)
+    if (turns?.last(1).length) return turns
     await this.indexInDefaultHome(id)
     return this.withRpc(undefined, read)
   }

@@ -65,7 +65,12 @@ import {
   MAX_READ_TURNS,
   priorReplyBeforeError,
   turnErrorLine,
-  type Turn
+  type AskedLine,
+  type SaidLine,
+  type Speaker,
+  type Turn,
+  type TurnInOrder,
+  type TurnLine
 } from '@shared/turns'
 import { MYSELF, slashCommandProblem } from '@shared/slashCommands'
 import {
@@ -87,8 +92,9 @@ import type { Commands } from '@core/commands'
 import type { SessionStarted, SessionStarting } from '@core/moment'
 import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
-import { FROM_A_SESSION, FROM_KOLOFT } from '../shared/messageOpenings'
+import { FROM_A_SESSION, FROM_KOLOFT, koloftSpeaks } from '../shared/messageOpenings'
 import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
+import { questionText } from '@core/agent/ask'
 import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   OWNER_WORDS_QUOTED_CHARS,
@@ -290,16 +296,45 @@ function rowLines(
   })
 }
 
-function formatTurns(turns: Turn[]): string {
+const NOT_VISIBLE_ASCII_IN_FRONT = /^[^!-~]+/
+
+function whoSaid({ who, text }: SaidLine): Speaker | 'koloft' {
+  if (who === 'assistant') return who
+  if (koloftSpeaks(text.replace(NOT_VISIBLE_ASCII_IN_FRONT, ''))) return 'koloft'
+  return opensAsSomeoneElse(text) ? 'peer' : who
+}
+
+const askedAndAnswered = ({ questions }: AskedLine): string =>
+  questions
+    .map((q) => `question: ${questionText(q)}\nowner: ${q.answer ?? '(no answer)'}`)
+    .join('\n')
+
+function repliesJoined(lines: TurnLine[]): TurnLine[] {
+  const joined: TurnLine[] = []
+  for (const line of lines) {
+    const last = joined.at(-1)
+    if (line.who === 'assistant' && last?.who === 'assistant')
+      joined[joined.length - 1] = { ...last, text: `${last.text}\n\n${line.text}` }
+    else joined.push(line)
+  }
+  return joined
+}
+
+function formatTurns(turns: TurnInOrder[]): string {
   return turns
     .map((turn) => {
-      const reason = turn.cutShort === 'failed' ? turnErrorLine(turn.error) : ''
-      const reply =
-        turn.cutShort === 'failed' ? priorReplyBeforeError(turn.reply, reason) : turn.reply
+      const failed = turn.cutShort === 'failed'
+      const reason = failed ? turnErrorLine(turn.error) : ''
+      const lines = repliesJoined(turn.lines)
+      const lastReply = lines.findLast((line) => line.who === 'assistant')
       return [
-        ...turn.said.map((line) => `${line.who}: ${line.text}`),
-        ...(reply ? [`assistant: ${reply}`] : []),
-        ...(turn.cutShort === 'failed' ? [`error: ${reason || 'turn failed'}`] : [])
+        ...lines.flatMap((line) => {
+          if (line.who === 'question') return [askedAndAnswered(line)]
+          const text =
+            failed && line === lastReply ? priorReplyBeforeError(line.text, reason) : line.text
+          return text ? [`${whoSaid(line)}: ${text}`] : []
+        }),
+        ...(failed ? [`error: ${reason || 'turn failed'}`] : [])
       ].join('\n')
     })
     .join('\n\n')
@@ -428,6 +463,7 @@ export interface SessionVerbDeps extends Pick<
   worktrees(workspace: string): Promise<WorktreeInfo[]>
   worktreeNamesTakenIn(workspace: string): Promise<(name: string) => Promise<boolean>>
   readTurns(key: string, n: number): Promise<Turn[]>
+  readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   resume(row: SessionRow): Promise<string>
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
@@ -911,7 +947,7 @@ async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentRep
   const found = await findRow(d, 'read', ref)
   if (!found.ok) return refused(found.error)
   const { row, title, live } = found.value
-  const turns = await d.readTurns(row.id, last)
+  const turns = await d.readTurnsInOrder(row.id, last)
   const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
   if (!live || !d.asking(live.tabId)) return answered(said)
   // CC§2
@@ -1047,22 +1083,19 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
-const NOT_VISIBLE_ASCII_IN_FRONT = /^[^!-~]+/
-
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
+function opensAsSomeoneElse(text: string): boolean {
+  const seen = text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '')
+  return [...openingsThatAreNotTheOwnersWords(), ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS].some(
+    (opening) => seen.startsWith(opening)
+  )
+}
+
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
-  const notTheOwners = [
-    ...openingsThatAreNotTheOwnersWords(),
-    ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
-  ]
   const lines = turns
     .flatMap((t) => t.said)
-    .filter(
-      (l) =>
-        l.who === 'owner' &&
-        !notTheOwners.some((o) => l.text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '').startsWith(o))
-    )
+    .filter((l) => l.who === 'owner' && !opensAsSomeoneElse(l.text))
     .map((l) => d.ownersWords(l.text).trim().slice(0, OWNER_WORDS_QUOTED_CHARS))
     .filter(Boolean)
   return lines.findLast(showsALanguage) ?? lines.at(-1)

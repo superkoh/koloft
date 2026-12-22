@@ -5870,6 +5870,19 @@ below was one run.
   before plan mode.
 - **`{"behavior":"deny","message":"<text>"}`** hands claude the text; it carries on and
   `Stop` fires at the end of the turn.
+- **What a question and its answer look like in the transcript.** 2026-12-21, read from
+  this Mac's own transcripts (CC 2.1.322 to 2.1.353, 444 answers) and, for the
+  hook's deny, from one run each on 2.1.354 (a python pty, scratch `HOME`, a stand-in
+  Messages API, a `PermissionRequest` hook). The call is a `tool_use` named
+  `AskUserQuestion` with `input.questions`. Answered, the `tool_result`'s record has
+  `toolUseResult: {questions, answers: {"<question>": "<label or typed words>"},
+  annotations?}`. Declined with Esc, or denied by a hook with `interrupt: true` and no
+  message, it is an `is_error` result "The user doesn't want to proceed with this tool
+  use…". Denied by a hook with a message, it is an `is_error` result whose `content` is
+  that message word for word, with `toolUseResult: "Error: <message>"` and
+  `permissionDecision: {decision: "reject", source: "hook", reasonCode:
+  "hook:PermissionRequest"}`. `annotations` was empty in every record read; that it holds
+  `{"<question>": {notes, preview}}` is from the tool's own schema, not seen.
 - **A hook may wait for the answer.** One that answered after 120 s with
   `"timeout": 900` took effect. At its `timeout` (20 s in one run) claude ends the hook
   with SIGTERM and the dialog stays on screen; nothing is denied.

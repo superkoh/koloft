@@ -6,6 +6,20 @@ export interface SaidLine {
   at: number
 }
 
+export interface AskedQuestion {
+  question: string
+  options: { label: string; description?: string }[]
+  answer?: string
+}
+
+export interface AskedLine {
+  who: 'question'
+  questions: AskedQuestion[]
+  at: number
+}
+
+export type TurnLine = SaidLine | AskedLine
+
 export type TurnCutShort = 'failed' | 'interrupted'
 
 export interface Turn {
@@ -15,6 +29,13 @@ export interface Turn {
   cutShort?: TurnCutShort
   error?: string
 }
+
+export interface TurnInOrder extends Turn {
+  lines: TurnLine[]
+}
+
+export const pickWithNote = (pick: string, note: string | undefined): string =>
+  note ? `${pick} (note: ${note})` : pick
 
 const MAX_TURN_ERROR_CHARS = 400
 
@@ -77,6 +98,8 @@ export class TurnLog {
   private ended = new WeakSet<Turn>()
   private silentTurnsDroppedAfter = new WeakMap<Turn, number>()
   private tails = new ReplyTails()
+  private lines = new WeakMap<Turn, TurnLine[]>()
+  private questions = new Map<string, AskedLine>()
 
   add(line: SaidLine, joinsOpenTurn = false, recordTail = true): void {
     const open = this.open()
@@ -85,12 +108,29 @@ export class TurnLog {
       turn.reply = turn.reply ? `${turn.reply}\n\n${line.text}` : line.text
       if (recordTail) this.tails.spoke(turn, line.text)
       turn.at = line.at
+      this.linesOf(turn).push(line)
       return
     }
     const turn =
       open && (joinsOpenTurn || (!open.reply && !saidNothing(open))) ? open : this.start()
     turn.said.push(line)
     turn.at = line.at
+    this.linesOf(turn).push(line)
+  }
+
+  asked(id: string, line: AskedLine): void {
+    const latest = this.turns[this.turns.length - 1]
+    if (!latest || !line.questions.length) return
+    this.linesOf(latest).push(line)
+    this.questions.set(id, line)
+  }
+
+  answered(
+    id: string,
+    answerOf: (q: AskedQuestion, i: number, all: AskedQuestion[]) => string | undefined
+  ): void {
+    this.questions.get(id)?.questions.forEach((q, i, all) => (q.answer = answerOf(q, i, all)))
+    this.questions.delete(id)
   }
 
   promptWithNoLine(at: number): void {
@@ -130,6 +170,13 @@ export class TurnLog {
     return this.turns.filter((turn) => !saidNothing(turn)).slice(-n)
   }
 
+  inOrder(n: number): TurnInOrder[] {
+    return this.turns
+      .map((turn) => ({ ...turn, lines: [...this.linesOf(turn)] }))
+      .filter((turn) => turn.lines.length || !saidNothing(turn))
+      .slice(-n)
+  }
+
   withTurnsAfterIt(turnsAfterIt: number): Turn | undefined {
     let left = turnsAfterIt
     for (let i = this.turns.length - 1; i >= 0; i--) {
@@ -142,17 +189,25 @@ export class TurnLog {
     return undefined
   }
 
+  private linesOf(turn: Turn): TurnLine[] {
+    const lines = this.lines.get(turn) ?? []
+    this.lines.set(turn, lines)
+    return lines
+  }
+
   private start(): Turn {
     const turn: Turn = { said: [], reply: '', at: 0 }
     const latest = this.turns[this.turns.length - 1]
     if (latest && saidNothing(latest)) {
       this.turns.pop()
       const before = this.turns[this.turns.length - 1]
-      if (before)
+      if (before) {
         this.silentTurnsDroppedAfter.set(
           before,
           (this.silentTurnsDroppedAfter.get(before) ?? 0) + 1
         )
+        this.linesOf(before).push(...this.linesOf(latest))
+      }
     }
     this.turns.push(turn)
     if (this.turns.length > MAX_READ_TURNS) this.turns.shift()
