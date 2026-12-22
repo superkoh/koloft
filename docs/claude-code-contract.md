@@ -1708,6 +1708,16 @@ key, a stand-in Messages API that logged each request's model, one run per case:
     the only turn.
   - `--resume <id> --model haiku` on 2.1.355 ran Haiku, and the next bare resume stayed on
     Haiku: a model given on the resume makes the skill's model the session's.
+  - The skill's model lasts until the next turn, and these `user` records do not start one:
+    the skill's own text (`isMeta`, no `turnOrigin`) and the summary of a compaction
+    (`isCompactSummary: true`, no `isMeta`, `turnOrigin` or not). A compaction in the middle
+    of the skill's turn left the rest of it on Haiku (2.1.355, one run). A message from
+    another session (`turnOrigin: "peer"`) or a wake-up (`"scheduled"`) starts a turn though
+    it is `isMeta`: counted 2026-12-22 in 400 real transcripts of 2.1.289 to 2.1.355, all
+    2844 and 14 of them carry that key, and no skill's text, Stop hook's feedback or
+    command's caveat does.
+  - `/effort` typed while the skill's turn ran was written only after that turn's end, as
+    `system` `local_command` records and not `user` ones (one run per build).
   - The transcript is the same on both builds. The skill's turn is: the `user` record
     `<command-name>/hk</command-name>`, a meta `user` record with the skill's text, an
     `attachment` `{"type": "command_permissions", "allowedTools": [], "model":
