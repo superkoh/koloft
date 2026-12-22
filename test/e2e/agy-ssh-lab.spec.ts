@@ -150,7 +150,7 @@ const COMMAND_OUTLASTING_ITS_TURN = 'sleep 45'
 const MODEL_CALLS_OF_THE_TURN_THAT_STARTED_IT = 2
 const A_LATER_MIRROR_PULL_HAS_LANDED_MS = 6000
 
-const modelCallsOn = (lab: SshLab): number =>
+const standInLogEmptyUntilItsFirstRequest = (lab: SshLab): string[] =>
   lines(
     runOnTarget(
       lab,
@@ -158,13 +158,14 @@ const modelCallsOn = (lab: SshLab): number =>
       `cat ${STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY} 2>/dev/null || true`
     )
   )
+
+const modelCallsOn = (lab: SshLab): number =>
+  standInLogEmptyUntilItsFirstRequest(lab)
     .map((line) => JSON.parse(line) as { tools: number })
     .filter((call) => call.tools > 0).length
 
 const commandOutputsOn = (lab: SshLab): string[] =>
-  lines(
-    runOnTarget(lab, 'kuser', `cat ${STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY}`)
-  ).flatMap((line) => {
+  standInLogEmptyUntilItsFirstRequest(lab).flatMap((line) => {
     const { ran } = JSON.parse(line) as { ran?: string }
     return ran === undefined ? [] : [ran]
   })
