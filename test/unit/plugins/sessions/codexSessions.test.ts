@@ -2050,9 +2050,10 @@ describe('CodexSessions', () => {
     { how: 'a click', recorded: true },
     { how: 'a resume with no mode', recorded: true },
     { how: 'a click', recorded: false },
-    { how: 'a resume with no mode', recorded: false }
+    { how: 'a resume with no mode', recorded: false },
+    { how: '"resume here" beside another session', recorded: true }
   ])(
-    'a session whose worktree folder an interrupted rebuild left half made starts again by $how only once that folder is whole, with the work left in it kept (Koloft has a record of the worktree: $recorded)',
+    'a session whose worktree folder an interrupted rebuild left half made starts again by $how only once that folder is whole, with the work left in it kept, and not at all while it cannot be made whole (Koloft has a record of the worktree: $recorded)',
     async ({ how, recorded }) => {
       seedRepo(repo)
       commitIncludeRules(repo)
@@ -2060,9 +2061,10 @@ describe('CodexSessions', () => {
       addMember(A, worktreePath, recorded ? id : undefined)
       if (!recorded) sessions.worktrees.records.forgetUnusedAt(worktreePath)
       const half = leaveHalfMade(repo, worktreePath, HALF_MADE_SHAPES[0])
+      const inUse = how.startsWith('"resume here"')
       const backend = storedBackend(
         sessions,
-        ON_DISK,
+        { ...ON_DISK, occupantOf: () => (inUse ? 'Another session at work' : null) },
         { runningElsewhere: async () => false } as never,
         () => false
       )
@@ -2073,15 +2075,23 @@ describe('CodexSessions', () => {
       })
 
       const key = codexSessionKey(A)
-      let mode: 'rebuild' | undefined
-      if (how === 'a click') {
-        expect(await backend.resumePlan(key)).toMatchObject({ action: 'rebuild' })
-        mode = 'rebuild'
+      let mode: 'rebuild' | 'direct' | undefined
+      if (how !== 'a resume with no mode') {
+        expect(await backend.resumePlan(key)).toMatchObject({
+          action: inUse ? 'dialog' : 'rebuild',
+          resumeCwd: worktreePath
+        })
+        mode = inUse ? 'direct' : 'rebuild'
       }
-      expect(await backend.resume({ sessionId: key, cwd: worktreePath, mode })).toMatchObject({
-        ok: true,
-        cwd: worktreePath
-      })
+      const resume = () => backend.resume({ sessionId: key, cwd: worktreePath, mode })
+      const inTheWay = path.join(worktreePath, 'folder')
+      fs.writeFileSync(inTheWay, 'a file where a folder goes\n')
+      expect(await resume()).toEqual({ ok: false, code: 'rebuild-failed' })
+      expect(startedIn).toEqual([])
+      fs.rmSync(inTheWay)
+      half.expectStillHalfMade()
+
+      expect(await resume()).toMatchObject({ ok: true, cwd: worktreePath })
       expect(startedIn).toEqual([
         { cwd: worktreePath, held: expect.arrayContaining(['.git', 'missing.txt', 'folder']) }
       ])

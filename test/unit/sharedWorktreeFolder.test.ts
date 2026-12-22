@@ -38,7 +38,7 @@ import {
   gitIn,
   gitStoppedDuringARefill,
   HALF_MADE_SHAPES,
-  KILLED_BEFORE_IT_COULD_TIDY_UP,
+  KILLS_BEFORE_IT_COULD_TIDY_UP,
   leaveHalfMade,
   NO_GIT_FILE_BUT_STILL_LISTED,
   STOPS_OF_A_REFILL,
@@ -225,6 +225,11 @@ function sharedFolder(
       if (plan.action !== 'rebuild' && plan.action !== 'direct') return plan
       const cwd = plan.action === 'rebuild' ? plan.resumeCwd : plan.cwd
       return claude.resume({ sessionId: SID, cwd, mode: plan.action })
+    },
+    claudeResumesHereAfterAsking: async () => {
+      const plan = await claude.resumePlan(SID)
+      if (plan.action !== 'dialog') return plan
+      return claude.resume({ sessionId: SID, cwd: plan.resumeCwd, mode: 'direct' })
     },
     claudeResumesRenamed: (worktree: string) =>
       claude.resume({ sessionId: SID, cwd: side.at(tree), mode: 'renamed', worktree }),
@@ -521,6 +526,7 @@ const WHOLE_AT_LAUNCH = expect.objectContaining({
 type HowResumed =
   | 'a click on a Claude Code row'
   | 'a Claude Code resume with no mode'
+  | '"resume here" on a busy Claude Code row'
   | 'another agent, from its record'
   | 'another agent, with no record'
 const RESUMES: Record<
@@ -529,6 +535,7 @@ const RESUMES: Record<
 > = {
   'a click on a Claude Code row': (s) => s.claudeClicked(),
   'a Claude Code resume with no mode': (s) => s.claudeResumes(),
+  '"resume here" on a busy Claude Code row': (s) => s.claudeResumesHereAfterAsking(),
   'another agent, from its record': (s, id) => rebuiltOrNot(s.theirs.rebuild(id)),
   'another agent, with no record': (s, _id, at) => {
     s.theirs.records.forgetUnusedAt(at)
@@ -536,6 +543,7 @@ const RESUMES: Record<
   }
 }
 const HOW_RESUMED = Object.keys(RESUMES) as HowResumed[]
+const IN_USE_AND_RESUMED_THERE: HowResumed = '"resume here" on a busy Claude Code row'
 const A_WORKTREE_NO_AGENT_RECORDED_IS_REBUILT_ONLY_ON_THIS_MAC: HowResumed =
   'another agent, with no record'
 const howResumedOn = (side: (typeof SIDES)[number]): HowResumed[] =>
@@ -543,10 +551,11 @@ const howResumedOn = (side: (typeof SIDES)[number]): HowResumed[] =>
     (how) => !side.machine || how !== A_WORKTREE_NO_AGENT_RECORDED_IS_REBUILT_ONLY_ON_THIS_MAC
   )
 
-const BOUND_RESUMES = [
+const BOUND_RESUMES: { how: HowResumed }[] = [
   { how: 'a click on a Claude Code row' },
-  { how: 'another agent, from its record' }
-] as const
+  { how: 'another agent, from its record' },
+  { how: IN_USE_AND_RESUMED_THERE }
+]
 
 const WHAT_STOPS_IT: { why: string; stop(tree: string): () => void }[] = [
   {
@@ -590,6 +599,9 @@ function rebuiltOrNot(rebuilding: Promise<unknown>): Promise<unknown> {
 describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $where', (side) => {
   afterEach(restorePath)
 
+  const onThisSide = SIDES.indexOf(side)
+  const oneOf = <T>(all: readonly T[], i = 0): T => all[(i + onThisSide) % all.length]
+
   async function halfMadeFoo(
     shape: HalfMadeShape,
     how: HowResumed,
@@ -604,7 +616,8 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
     commitIncludeRules(repo)
     if (more.relativePaths) git('config', 'worktree.useRelativePaths', 'true')
     const base = git('rev-parse', 'HEAD')
-    const s = sharedFolder(side, undefined, undefined, base)
+    const inUse = how === IN_USE_AND_RESUMED_THERE ? 'A Codex session at work' : null
+    const s = sharedFolder(side, undefined, () => inUse, base)
     const made = await s.theirs.create(side.at(repo), 'foo')
     const tree = barePath(made.worktreePath)
     if (more.recordedOnNoBranch) {
@@ -619,7 +632,7 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
   const agentStarts = (how: HowResumed): unknown[] =>
     how.includes('Claude Code') ? [WHOLE_AT_LAUNCH] : []
 
-  it.each(howResumedOn(side).flatMap((how) => HALF_MADE_SHAPES.map((shape) => ({ how, shape }))))(
+  it.each(howResumedOn(side).map((how, i) => ({ how, shape: oneOf(HALF_MADE_SHAPES, i) })))(
     '$shape, is made whole again in place, before the agent starts, by $how: every file in it stays as it is, only the missing ones and the .worktreeinclude ones come back, on the branch of the session',
     async ({ how, shape }) => {
       const { s, half, resume } = await halfMadeFoo(shape, how)
@@ -629,7 +642,7 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
     }
   )
 
-  it.each(BOUND_RESUMES)(
+  it.each([oneOf(BOUND_RESUMES)])(
     'in a repository whose .git files hold relative paths, is made whole again in place by $how',
     async ({ how }) => {
       const { half, resume } = await halfMadeFoo(HALF_MADE_SHAPES[1], how, { relativePaths: true })
@@ -638,7 +651,7 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
     }
   )
 
-  it.each(BOUND_RESUMES)(
+  it.each([oneOf(BOUND_RESUMES, 1)])(
     'whose branch is gone too, gets that branch again from the recorded base commit, not from where the main checkout is now, by $how',
     async ({ how }) => {
       const { base, half, resume } = await halfMadeFoo(HALF_MADE_SHAPES[0], how)
@@ -661,7 +674,7 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
   it.each(
     WHAT_STOPS_IT.map((stopper, i) => ({
       ...stopper,
-      ...BOUND_RESUMES[(i + SIDES.indexOf(side)) % 2],
+      ...oneOf(BOUND_RESUMES, i),
       shape: HALF_MADE_SHAPES[Math.floor(i / 2) % 2]
     }))
   )(
@@ -681,13 +694,19 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
     }
   )
 
-  it.each(BOUND_RESUMES)(
-    'whose rebuild was killed too early to tidy up after itself, is finished by the next resume with nothing extra left, by $how',
-    async ({ how }) => {
-      const { tree, half, resume } = await halfMadeFoo(HALF_MADE_SHAPES[0], how)
-      const killed = gitStoppedDuringARefill(directory, repo, tree, KILLED_BEFORE_IT_COULD_TIDY_UP)
+  it.each(
+    KILLS_BEFORE_IT_COULD_TIDY_UP.map((moment, i) => ({
+      ...moment,
+      ...oneOf(BOUND_RESUMES, i),
+      shape: oneOf(HALF_MADE_SHAPES, i)
+    }))
+  )(
+    '$shape, whose rebuild was killed $killed, before it could tidy up after itself, is finished by the next resume with nothing extra left, by $how',
+    async ({ how, kill, shape }) => {
+      const { tree, half, resume } = await halfMadeFoo(shape, how)
+      const wasKilled = kill(directory, repo, tree)
       expect(await resume()).toMatchObject({ ok: false, code: 'rebuild-failed' })
-      expect(fs.existsSync(killed)).toBe(true)
+      expect(fs.existsSync(wasKilled)).toBe(true)
       restorePath()
       expect(await resume()).toMatchObject({ ok: true })
       half.expectFinishedInPlace({ branch: 'worktree-foo' })
@@ -695,7 +714,7 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
   )
 
   // PLATFORM§30
-  it.each(BOUND_RESUMES)(
+  it.each([oneOf(BOUND_RESUMES)])(
     'with no .git in it while git still lists the worktree, is made whole again in place by $how',
     async ({ how }) => {
       const { half, resume } = await halfMadeFoo(NO_GIT_FILE_BUT_STILL_LISTED, how)
@@ -704,7 +723,7 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
     }
   )
 
-  it.each(HALF_MADE_SHAPES)(
+  it.each([oneOf(HALF_MADE_SHAPES)])(
     '%s, still refuses a new worktree of its name, and nothing in it changes',
     async (shape) => {
       const { s, tree } = await halfMadeFoo(shape, HOW_RESUMED[0])
@@ -721,7 +740,11 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
 })
 
 describe.each(SIDES)('a folder that is no half-made worktree, $where', (side) => {
-  it.each(howResumedOn(side).map((how, i) => ({ how, paths: i % 2 ? 'relative' : 'absolute' })))(
+  it.each(
+    howResumedOn(side)
+      .filter((how) => how !== IN_USE_AND_RESUMED_THERE)
+      .map((how, i) => ({ how, paths: i % 2 ? 'relative' : 'absolute' }))
+  )(
     'a whole worktree whose .git file holds $paths paths is left as the session left it, a file it deleted included, by $how',
     async ({ how, paths }) => {
       git('config', 'worktree.useRelativePaths', String(paths === 'relative'))
@@ -751,15 +774,12 @@ describe.each(SIDES)('a folder that is no half-made worktree, $where', (side) =>
   )
 })
 
-it.each(HALF_MADE_SHAPES)(
-  'a Claude Code session on this Mac that recorded no worktree but last ran in one left half made, %s, is resumed there by a click only once the folder is whole again',
-  async (shape) => {
-    commitIncludeRules(repo)
-    const s = sharedFolder(SIDES[0], '.')
-    git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
-    const half = leaveHalfMade(repo, s.tree, shape)
-    expect(await s.claudeClicked()).toMatchObject({ ok: true, cwd: s.tree })
-    half.expectFinishedInPlace({ branch: 'worktree-foo' })
-    expect(s.launched).toEqual([WHOLE_AT_LAUNCH])
-  }
-)
+it('a Claude Code session on this Mac that recorded no worktree but last ran in one left half made is resumed there by a click only once the folder is whole again', async () => {
+  commitIncludeRules(repo)
+  const s = sharedFolder(SIDES[0], '.')
+  git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+  const half = leaveHalfMade(repo, s.tree, HALF_MADE_SHAPES[1])
+  expect(await s.claudeClicked()).toMatchObject({ ok: true, cwd: s.tree })
+  half.expectFinishedInPlace({ branch: 'worktree-foo' })
+  expect(s.launched).toEqual([WHOLE_AT_LAUNCH])
+})

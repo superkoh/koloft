@@ -113,10 +113,6 @@ while [ -n "$missing" ]; do
 done`
 // PLATFORM§30
 const REGISTER_THE_WORKTREE_AGAIN_SH = `${IS_IT_STILL_REGISTERED_SH}
-if [ -n "$registered" ]; then
-  printf 'gitdir: %s\\n' "$registered" > "$tree/.git"
-  exit
-fi
 beside=$(dirname "$tree")/.koloft-refill/$(basename "$tree")
 clear_beside() {
   git -C "$root" worktree remove --force "$beside"
@@ -127,18 +123,24 @@ register() {
   git -C "$root" -c worktree.useRelativePaths=false worktree add --no-checkout "$beside" "$@" &&
     git -C "$tree" --git-dir="$beside/.git" --work-tree=. reset -q &&
     registered=$(git -C "$beside" rev-parse --absolute-git-dir) &&
-    mv -f "$beside/.git" "$tree/.git" &&
-    printf '%s\\n' "$tree/.git" > "$registered/gitdir"
+    printf '%s\\n' "$tree/.git" > "$registered/gitdir" &&
+    mv -f "$beside/.git" "$tree/.git"
 }
 clear_beside
-register "$@"
-made=$?
+if [ -n "$registered" ]; then
+  printf 'gitdir: %s\\n' "$registered" > "$tree/.git"
+  exit
+fi
+dead_link=$(cat "$tree/.git" 2>/dev/null)
+rm -f "$tree/.git"
+register "$@" && made=0 || made=1
 clear_beside
+[ $made = 0 ] || [ -z "$dead_link" ] || printf '%s\\n' "$dead_link" > "$tree/.git"
 exit $made`
 
 const THIS_MAC: ScriptRunner = {
-  runScript: (script, args, timeout) =>
-    execFileAsync('sh', ['-c', script, 'sh', ...args], { timeout }).then(
+  runScript: (script, args) =>
+    execFileAsync('sh', ['-c', script, 'sh', ...args]).then(
       (r) => r.stdout,
       () => null
     )

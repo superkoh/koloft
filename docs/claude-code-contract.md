@@ -1353,6 +1353,12 @@ synthetic `"No response requested."` reply of a resume.
   `.claude/worktrees`; with the dead `.git` file it asks whether to trust the folder.
   (Measured on 2.1.354, macOS, 2026-12-21, a scratch `HOME` and repo, a stand-in Messages
   API, one run each.)
+- **A worktree a `WorktreeCreate` hook made is recorded with `"hookBased":true` and no
+  `worktreeBranch` or `originalHeadCommit`** in its `worktree-state` line, so Koloft reads
+  no binding from it (`readWorktreeState`). In a folder that is no git repo the session
+  runs in it. In a git repo, a hook folder with no `.git` of its own is refused at `-w`
+  ("Refusing to use … as an isolation worktree") and no session starts. (Measured on
+  2.1.354, macOS, 2026-12-21, one run each.)
 - **Re-entering never loses work** (CC 2.1.285, 2026-09-30; through 2.1.333 one case
   does: a worktree whose base commit only its own branch holds, next bullet; the
   conditions below were read before that case was found). The one `reset --hard` on

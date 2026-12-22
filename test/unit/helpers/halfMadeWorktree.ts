@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
 import { expect } from 'vitest'
-import { gitOnPath, realGit } from './gitShim'
+import { gitOnPath, programOnPath, realGit } from './gitShim'
 
 export const HALF_MADE_SHAPES = [
   'with no .git in it',
@@ -152,13 +152,6 @@ export const STOPS_OF_A_REFILL: StopOfARefill[] = [
   }
 ]
 
-export const KILLED_BEFORE_IT_COULD_TIDY_UP: StopOfARefill = {
-  why: 'git and its script are killed once it is registered',
-  eachTime: false,
-  when: IT_IS_REGISTERED,
-  then: KILL_THE_SCRIPT_TOO
-}
-
 export function gitStoppedDuringARefill(
   tmp: string,
   repo: string,
@@ -182,3 +175,35 @@ exit $code
   )
   return stopped
 }
+
+function killedAsTheGitFileIsPutBack(tmp: string, _repo: string, tree: string): string {
+  const killed = path.join(tmp, 'the-refill-was-killed')
+  programOnPath(
+    tmp,
+    'mv',
+    `#!/bin/sh
+for target do :; done
+if [ ! -e "${killed}" ] && [ "$target" = "${fs.realpathSync(tree)}/.git" ]; then
+  : > "${killed}"
+  ${KILL_THE_SCRIPT_TOO}
+  exit 137
+fi
+exec /bin/mv "$@"
+`
+  )
+  return killed
+}
+
+export const KILLS_BEFORE_IT_COULD_TIDY_UP = [
+  {
+    killed: 'once git registered it',
+    kill: (tmp: string, repo: string, tree: string): string =>
+      gitStoppedDuringARefill(tmp, repo, tree, {
+        why: 'git and its script are killed once it is registered',
+        eachTime: false,
+        when: IT_IS_REGISTERED,
+        then: KILL_THE_SCRIPT_TOO
+      })
+  },
+  { killed: 'as its .git file was put back', kill: killedAsTheGitFileIsPutBack }
+]

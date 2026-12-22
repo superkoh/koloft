@@ -1596,23 +1596,32 @@ export class ClaudeBackend implements SessionBackend {
       (await host.dirExists(tree)) && !(await isAHalfMadeWorktree(tree, machine))
     const folderThere = (dir: string): Promise<boolean> =>
       worktreeHomeRoot(barePath(dir)) ? treeThere(dir) : host.dirExists(dir)
-    if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || folderThere(cwd))) {
+    const rebuilt = async (spec: {
+      worktreePath: string
+      branch: string
+      baseRef: string
+    }): Promise<boolean> => {
+      const tree = host.keyed(spec.worktreePath)
+      return (
+        GIT_REF_RE.test(spec.branch) &&
+        GIT_REF_RE.test(spec.baseRef) &&
+        holdingTheFolder(
+          worktreesBeingPrepared,
+          preparedKeyOf(tree),
+          async () => (await treeThere(tree)) || rebuildWorktree(spec, host, machine)
+        )
+      )
+    }
+    if (mode === 'direct' && bound && (await isAHalfMadeWorktree(bound.worktreePath, machine))) {
+      const { worktreePath, worktreeBranch, originalHeadCommit } = bound
+      if (!(await rebuilt({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })))
+        return { ok: false, code: 'rebuild-failed' }
+    } else if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || folderThere(cwd))) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
       if (plan.action === 'rebuild') {
-        const tree = host.keyed(plan.worktreePath)
-        if (
-          !GIT_REF_RE.test(plan.branch) ||
-          !GIT_REF_RE.test(plan.baseRef) ||
-          !(await holdingTheFolder(
-            worktreesBeingPrepared,
-            preparedKeyOf(tree),
-            async () => (await treeThere(tree)) || rebuildWorktree(plan, host, machine)
-          ))
-        ) {
-          return { ok: false, code: 'rebuild-failed' }
-        }
+        if (!(await rebuilt(plan))) return { ok: false, code: 'rebuild-failed' }
       } else if (req.mode === 'rebuild') {
         if (plan.action !== 'direct') return { ok: false, code: 'rebuild-failed' }
         cwd = host.keyed(plan.cwd)

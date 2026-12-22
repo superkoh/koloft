@@ -147,7 +147,11 @@ async function planWithProbes(
       ? ws.worktreePath
       : ws.originalCwd
 
-  if (!(await probes.dirExists(ws.worktreePath)) || (await probes.halfMade(ws.worktreePath))) {
+  const occupiedBy = probes.occupantOf(ws.worktreePath)
+  if (
+    !(await probes.dirExists(ws.worktreePath)) ||
+    (!occupiedBy && (await probes.halfMade(ws.worktreePath)))
+  ) {
     // CC§3
     const branchLives = await probes.branchExists(ws.originalCwd, ws.worktreeBranch)
     return {
@@ -160,7 +164,6 @@ async function planWithProbes(
     }
   }
 
-  const occupiedBy = probes.occupantOf(ws.worktreePath)
   // CC§3
   if (!occupiedBy) return { action: 'direct', cwd: resumeCwd }
   return {
