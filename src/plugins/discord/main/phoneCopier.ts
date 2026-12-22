@@ -51,7 +51,7 @@ export function phoneCopier(d: PhoneCopierDeps) {
         }),
       fileDiff: d.fileDiff,
       send: (files, parts) => relay.sendParts(channelId, files, parts),
-      cardsWaitFor: (copy) => relay.cardsWaitFor(tabId, copy)
+      cardsWaitFor: (copy) => relay.cardsWaitFor(channelId, copy)
     })
     if (!relay.reaches(tabId)) {
       relay.sendWithNextAsk(tabId, (askedIn) => sendWholeCopy(copyTo(askedIn), shown))
