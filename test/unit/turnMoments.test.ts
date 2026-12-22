@@ -5,7 +5,8 @@ import {
   TAB_EXITED,
   SESSION_BOUND,
   TURN_ENDED,
-  TURN_STARTED
+  TURN_STARTED,
+  MODEL_BUSY
 } from '../../src/core/moment'
 import { knowPluginStates } from '../../src/core/switches'
 import type { Turn } from '../../src/shared/turns'
@@ -75,7 +76,8 @@ function wired(
       turnEnded: (tabId, _turn, onlyAnsweredANudge) =>
         say('relay.turnEnded')(tabId, onlyAnsweredANudge),
       stoppedAsking: () => {},
-      askedAtItsState: () => {}
+      askedAtItsState: () => {},
+      modelBusy: say('relay.modelBusy')
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => ({
@@ -144,6 +146,12 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     const { moments, calls } = wired()
     void moments.announce(TURN_STARTED, 't1')
     expect(calls).toEqual(['relay.turnStarted t1', 'typing.refresh t1'])
+  })
+
+  it('a turn waiting on a busy model tells Discord', () => {
+    const { moments, calls } = wired()
+    void moments.announce(MODEL_BUSY, 't1')
+    expect(calls).toEqual(['relay.modelBusy t1'])
   })
 
   it('Discord hears that a tab started over, and nothing else of a bind tells it so', async () => {

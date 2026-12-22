@@ -21,7 +21,7 @@ import {
 } from '@shared/sessionBackend'
 import { hostOf, isAbsoluteOnHost, isRemoteKey } from '@shared/remoteKey'
 import type { SessionEvent } from '@shared/sessionEvent'
-import type { Turn } from '@shared/turns'
+import type { Turn, TurnInOrder } from '@shared/turns'
 import type { SearchCandidate } from '@core/agent/search'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import type { SessionPlace, UsagePlaces } from '@core/agent/usage'
@@ -333,6 +333,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
   abstract transcriptExists(key: string): Promise<boolean>
   abstract readTurns(key: string, n: number): Promise<Turn[]>
+  abstract readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   abstract transcriptPlaces(key: string): TranscriptPlaces | undefined
   abstract showsPromptBeforeBind(tabId: string): boolean
   abstract noticeRemoteExits(host: string, sessionIds: string[]): void
@@ -1003,6 +1004,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       case 'did':
         if (info.lastAction === event.what) return
         info.lastAction = event.what
+        return this.changedSoon()
+      case 'model-busy':
+        if (!!info.modelBusy === event.busy) return
+        info.modelBusy = event.busy || undefined
         return this.changedSoon()
     }
   }

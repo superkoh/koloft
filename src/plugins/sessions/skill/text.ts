@@ -40,7 +40,7 @@ koloft session list [--workspace <workspace>]
     List every session the workspace shows in Koloft's sidebar: first the open ones, with name and state (working, asking the owner a question, finished its turn, or idle), the id of each one you reach with "koloft session send", and the path of its transcript, the file that holds its whole conversation, every turn and tool call, from its first turn on: a file you can read where you run, or machine:path for one only on a machine you reach with ssh; then the rest, closed or asleep, with the machine each runs on, when it was last active and its id. A session started with "koloft session new" says who started it: "started by: you", or the name of the session that did.
 
 koloft session read <id or name> [--last <number>]
-    Print what was said in a session's last turns (1 if you leave out --last, at most 20): the owner's messages, messages from other sessions, and the session's replies. Works for ${ALL_KINDS} sessions, open or closed.
+    Print what was said in a session's last turns (1 if you leave out --last, at most 20): in the order it was said: the owner's messages, messages from other sessions and from Koloft, each question the session asked in a question box with its options and the owner's answer, and the session's replies. Works for ${ALL_KINDS} sessions, open or closed.
     Example: koloft session read "Fix docs links" --last 3
 
 koloft workspace list

@@ -263,6 +263,7 @@ import type { ScannedFile } from '@core/agent/usage'
 import { applyWindowCommand } from '@shared/shortcutDispatch'
 import {
   attentionReason,
+  MODEL_AT_CAPACITY,
   sessionsAskingTheOwner,
   BROWSER_PARTITION,
   PLACEHOLDER_TITLES,
@@ -364,6 +365,7 @@ import {
   ATTENTION_CHANGED,
   DIALOG_CLOSED,
   TURN_STARTED,
+  MODEL_BUSY,
   type LeftTab,
   type Moment,
   type StateChanged,
@@ -573,6 +575,12 @@ backendHooks.endsItsTurnsQuietly = (sessionId) =>
 backendHooks.ownerWantsWhatIsNextAsked = () => loadSettings().sessionsAskWhatIsNext
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
+backendHooks.modelBusy = (tabId) => {
+  void secretAskerName(tabId).then((who) =>
+    sendToRenderer(CH.toast.show, `${who} — ${MODEL_AT_CAPACITY}.`)
+  )
+  announceNow(MODEL_BUSY, tabId)
+}
 function showAskOnItsRow(tabId: string): void {
   if (runtime.statusOf(tabId) !== 'approval') return
   pushToSessions.sessions(onSessionsChanged())
@@ -2178,6 +2186,7 @@ const sessionDeps: SessionVerbDeps = {
   worktrees: async (wsPath) => (await workspaceMgr?.worktrees(wsPath).catch(() => [])) ?? [],
   worktreeNamesTakenIn: (wsPath) => sessionBackends.worktreeNamesTakenIn(wsPath),
   readTurns: (key, n) => sessionBackends.turns(key, n),
+  readTurnsInOrder: (key, n) => sessionBackends.turnsInOrder(key, n),
   transcriptPlaces: (key) => sessionBackends.transcriptPlaces(key),
   ownerWordsItQuotes: (backend, tabId) => sessionBackends.ownerWordsItQuotes(backend, tabId),
   resume: async (row) => {

@@ -1217,7 +1217,8 @@ describe('ClaudeBackend: the resume check before a restart', () => {
       tracker: {
         list: () => (where.tab ? [{ tabId: 'pty-tracked', sessionId, ...where.tab }] : []),
         remoteOf: () => undefined,
-        turnsOf: () => undefined
+        turnsOf: () => undefined,
+        turnsInOrderOf: () => undefined
       },
       store: () => ({
         transcriptFileOf: (key: string) => (key === sessionId ? where.listed : undefined),
@@ -1239,6 +1240,8 @@ describe('ClaudeBackend: the resume check before a restart', () => {
 
     expect(backend.transcriptExists(sessionId)).toBe(true)
     expect(await lastReply(backend)).toEqual(['from the listed copy'])
+    const [turn] = await backend.turnsInOrder(sessionId, 1)
+    expect(turn.lines.map((l) => l.who)).toEqual(['owner', 'assistant'])
     expect(listedFolders).not.toHaveBeenCalled()
   })
 

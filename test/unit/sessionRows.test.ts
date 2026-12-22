@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { BackgroundItem } from '../../src/shared/types'
 import {
   PLACEHOLDER_TITLES,
+  MODEL_AT_CAPACITY,
   PLAN_READY,
   type AttentionEvent,
   type WorkspaceRows
@@ -217,6 +218,10 @@ describe('rowActivityLine (C2 the line under a live row)', () => {
     expect(rowActivityLine('st-waiting', s)).toBe('Last: Edited foo.ts')
     expect(rowActivityLine('st-working st-bg-run', s)).toBe('Last: Edited foo.ts')
     expect(rowActivityLine('st-idle', s)).toBe('Last: Edited foo.ts')
+  })
+  it('a turn waiting on a model at capacity says so while it works, and only then', () => {
+    expect(rowActivityLine('st-working', { ...s, modelBusy: true })).toBe(MODEL_AT_CAPACITY)
+    expect(rowActivityLine('st-waiting', { ...s, modelBusy: true })).toBe('Last: Edited foo.ts')
   })
   it('a ready Codex plan reads as itself, never as Last:', () => {
     expect(rowActivityLine('st-waiting', { lastAction: PLAN_READY })).toBe(PLAN_READY)

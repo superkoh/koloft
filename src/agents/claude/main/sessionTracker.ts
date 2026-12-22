@@ -11,7 +11,8 @@ import {
   saidNothing,
   turnErrorLine,
   type SaidLine,
-  type Turn as TalkTurn
+  type Turn as TalkTurn,
+  type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
 import { shortModelName } from '@shared/modelNames'
@@ -32,6 +33,7 @@ import {
 } from '../../../main/realFiles'
 import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
+import { noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
 import { UsageMeter } from '../../../main/usageMeter'
 import { wakeupItem } from '@core/scheduleLabel'
@@ -436,10 +438,12 @@ function endTheTurnItsRecordsEnded(log: TurnLog, ended: TalkTurn | undefined): v
   if (ended && ended === log.open()) log.end(ended)
 }
 
-export function lastTurnsOfLines(
-  lines: string[],
-  n: number
-): { turns: TalkTurn[]; started: number } {
+interface TurnsReadBack {
+  turns: TalkTurn[]
+  inOrder: TurnInOrder[]
+}
+
+export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { started: number } {
   const log = new TurnLog()
   let started = 0
   let ended: TalkTurn | undefined
@@ -457,6 +461,7 @@ export function lastTurnsOfLines(
       log.add(piece.line, piece.midTurn)
       if (log.open() !== before || itSaidNothingYet) started++
     }
+    if (obj) noteQuestions(log, obj, recordTime(obj), ended)
     // CC§34
     if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
       const open = log.open()
@@ -468,7 +473,7 @@ export function lastTurnsOfLines(
     }
     if (theTurnEndsHere(obj)) ended = log.open()
   }
-  return { turns: log.last(n), started }
+  return { turns: log.last(n), inOrder: log.inOrder(n), started }
 }
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
@@ -496,12 +501,18 @@ async function readFromTheEnd<T>(
   }
 }
 
-export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
-  const read = await readFromTheEnd(file, (lines, wholeFile) => {
-    const { turns, started } = lastTurnsOfLines(lines, n)
-    return wholeFile || started > n ? turns : undefined
+const readBack = (file: string, n: number): Promise<TurnsReadBack | undefined> =>
+  readFromTheEnd(file, (lines, wholeFile) => {
+    const read = lastTurnsOfLines(lines, n)
+    return wholeFile || read.started > n ? read : undefined
   })
-  return read ?? []
+
+export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+  return (await readBack(file, n))?.turns ?? []
+}
+
+export async function transcriptTurnsInOrder(file: string, n: number): Promise<TurnInOrder[]> {
+  return (await readBack(file, n))?.inOrder ?? []
 }
 
 export const modelThatAnswered = (line: string): string | undefined =>
@@ -626,6 +637,7 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
+  stoppedBeforeTheLatestPrompt?: TalkTurn
   openAtTheCatchUpAndEndedAsHistory?: TalkTurn
   linesMayGoOnWithTheTurnOpenAtTheCatchUp: boolean
   aStopIsComingForTheTurnOpenAtTheCatchUp: boolean
@@ -1546,8 +1558,16 @@ export class SessionTracker extends EventEmitter<{
   }
 
   turnsOf(sessionId: string, n: number): TalkTurn[] | undefined {
+    return this.liveTurns(sessionId)?.last(n)
+  }
+
+  turnsInOrderOf(sessionId: string, n: number): TurnInOrder[] | undefined {
+    return this.liveTurns(sessionId)?.inOrder(n)
+  }
+
+  private liveTurns(sessionId: string): TurnLog | undefined {
     for (const t of this.tracked.values())
-      if (t.info.alive && t.info.sessionId === sessionId) return t.turns.last(n)
+      if (t.info.alive && t.info.sessionId === sessionId) return t.turns
     return undefined
   }
 
@@ -1643,6 +1663,7 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = undefined
     t.stopsBeforeTheirLines = []
     t.historyTurnEnded = undefined
+    t.stoppedBeforeTheLatestPrompt = undefined
     t.openAtTheCatchUpAndEndedAsHistory = undefined
     t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
@@ -2137,6 +2158,12 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
       }
     }
+    noteQuestions(
+      t.turns,
+      obj,
+      recordTime(obj),
+      t.caughtUp ? t.stoppedBeforeTheLatestPrompt : t.historyTurnEnded
+    )
     // CC§34
     if (mainThread && obj.isApiErrorMessage === true) {
       const errText = turnErrorLine(messageText(obj.message?.content) ?? undefined)
@@ -2152,7 +2179,10 @@ export class SessionTracker extends EventEmitter<{
     }
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
-    if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
+    if (aPromptThatOpensNoLine(obj, pieces)) {
+      t.stoppedBeforeTheLatestPrompt = t.endingTurn?.turn
+      this.closeTheTurnItsStopEnded(t)
+    }
     if (aTaskNotificationOpensATurn(obj)) {
       if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
       const before = t.turns.open()

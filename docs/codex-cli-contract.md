@@ -5034,6 +5034,39 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   elicitation `mode` other than `form`, a form left open longer than 150 s, and what the
   default MCP tool timeout (`tool_timeout_sec` unset) is.
 
+- **`thread/read` and `thread/resume` leave a question and its answer out; only the
+  rollout holds them.** 2026-12-21, codex-cli 0.169.0, 0.177.3 and 0.179.0, an
+  `app-server --stdio` in a throwaway `HOME` and `CODEX_HOME`, a stand-in Responses server
+  whose first reply held a message and a question call of two questions, a `turn/steer`
+  sent while it was open, then the answer; a second turn's question was stopped with
+  `turn/interrupt`; one run per build and way of calling. `thread.turns[].items` held only
+  the `userMessage` and `agentMessage` items around it, and no `item/completed` came for
+  it. In the rollout:
+  - The call is a `response_item`: `function_call` with `name: "request_user_input"`, the
+    whole `questions` as JSON text in `arguments` (0.177.3 and 0.179.0 add `namespace:
+    "message_user"`), or, called from code mode (0.177.3, 0.179.0), a `custom_tool_call`
+    `exec` whose `input` is JavaScript holding `tools.message_user__request_user_input(
+    {questions:[{header:"…",id:"…",question:"…",options:[{label:"…",description:"…"}]}]})`.
+    In 21 such calls in one of this Mac's own rollouts (0.177.3) every field was a
+    double-quoted literal and `question` came before its `options`.
+  - The answer is a `retained_context` record, `{type: "verified_answer", turn_id, call_id,
+    questions: [{question, answer}], acceptance_order}`, on all three builds and both ways.
+    `question` is the question's text, then, for a picked option, a new line and
+    `<label>: <description>`; `answer` is the label, or `None of the above\nuser_note:
+    <words>`. Its `call_id` is the `function_call`'s; from code mode it is an `exec-<uuid>`
+    that is in no other record, so only the question's text ties it to its call.
+  - A plain call also gets a `function_call_output` with `{"answers":{<id>:{"answers":
+    [...]}}}` as text. One 0.162.0 rollout on this Mac has that and no `verified_answer`.
+  - From code mode the answer may come in the output of a later `wait` call, so the
+    call's own `custom_tool_call_output` is not always the answer.
+  - Stopped, the output reads `aborted by user after 0.1s` and no `verified_answer` comes.
+  - The `item_completed` events of `UserMessage` and `AgentMessage` items carry the same
+    `id` as the items of `thread/read` and of the live `item/completed` frames, in the
+    order they happened, so they give a question its place among the messages.
+  - Not probed: 0.161.0, and a rollout compressed to `.jsonl.zst` (§15);
+    `local_thread_store_compression` is still `under development false` in `codex features
+    list` on 0.177.3 and 0.179.0.
+
 ## 21. Slash commands typed into the TUI
 
 **Checked on 2026-10-04 and 2026-10-05 with Codex CLI 0.159.3, real model turns
@@ -7340,6 +7373,54 @@ N7 was 0/3. The five-sentence form (the Claude Code ledger §41) gave N1 3/3 and
 It asks in some runs with `request_user_input` and in others in plain words that end the turn.
 
 Koloft dependents: `THINK_FROM_THE_NEED` (`src/plugins/sessions/prompts/text.ts`).
+
+## 45. A tab's turn whose model is at capacity: an `error` with `willRetry: true` names it
+
+2026-12-14, codex-cli 0.177.3 (Homebrew cask, macOS 27.2), a Node client on a stdio
+`app-server` in a throwaway `CODEX_HOME` with an API-key login and `-c openai_base_url=…`
+pointed at a stand-in Responses server that answers each `response.create` on its WebSocket
+with the §43 shape (`{"type":"error","status":503,"error":{"code":"server_is_overloaded",
+"message":"Selected model is at capacity. Please try a different model.","headers":
+{"Retry-After":…}}}`); `thread/start` with `model: "gpt-6.3-astra"`, then one `turn/start`.
+One run per case.
+
+- **Each try the app-server waits out is told as an `error` of that thread and turn.**
+  `{"method":"error","params":{"error":{"message":"Reconnecting... 1/5","codexErrorInfo":
+  "serverOverloaded","additionalDetails":"Selected model is at capacity. Please try a
+  different model."},"willRetry":true,"threadId":…,"turnId":…}}`, 0.1 s after the request;
+  the thread stays `active` and nothing else comes for the wait (`Retry-After: 300`, watched
+  for 15 s).
+- **`codexErrorInfo` does not always say it; `additionalDetails` does.** With `Retry-After: 1`
+  the tries numbered `2/5` and `3/5` came with `codexErrorInfo: {"responseStreamDisconnected":
+  {"httpStatusCode":null}}` and the same capacity words in `additionalDetails`. In that run the
+  first failed try sent no `error` at all and the count started at `2/5`; why is not known.
+- **A try that then answers needs no clearing word.** After the retries the next request
+  answered: `item/started` of the `agentMessage`, then `idle` and `turn/completed`
+  `completed` with `error: null`, as a turn with no error ends. Nothing says the capacity is
+  over except that the turn moves on.
+- **The TUI draws the same words.** A real Codex tab in the 2026-12-14 test run, on
+  `gpt-6.3-astra` while it was at capacity, drew `◦ Reconnecting... 1/5 (2m …` where it
+  draws `Working`; its rollout held no error. Another stalled tab drew only `Working (2m
+  59s …)` and `⚠ 1 warning`, so not every stall seen that night showed this retry.
+- **The real service sends the same two shapes.** Read on 2026-12-22 from the saved
+  app-server traffic of real runs on a ChatGPT login, 2026-12-10 to 2026-12-14
+  (`gpt-6.2-astra`, `gpt-6.3-astra` and `gpt-6.2-sol`, a Node client on a stdio
+  `app-server`): 289 capacity errors in 122 of 399 runs, every one with `willRetry: true`,
+  `message: "Reconnecting... n/5"` and `additionalDetails: "Selected model is at capacity.
+  Please try a different model."`; 127 had `codexErrorInfo: "serverOverloaded"`, 162
+  `{"responseStreamDisconnected":{"httpStatusCode":null}}`. One other retry in them, a real
+  dropped stream, had neither the kind nor the words.
+- **A wait lasts 5 to 7 minutes a try**: 302–411 s between two tries, median 353–357 s (106
+  waits). Just before the next `error` come `turn/moderationMetadata`,
+  `account/rateLimits/updated` and often `thread/tokenUsage/updated`, within 0.1 s of it.
+- **0.169.0 never told the first try**: its count began at `2/5` in 56 waits of 57 (at `3/5`
+  in one), so the first word came one wait late; 0.177.3 began at `1/5` in all 126.
+
+Koloft dependents: `CodexObservation` in `src/agents/codex/main/codexObservation.ts`, which
+reads an `error` with `willRetry: true` whose `codexErrorInfo` or `additionalDetails` says
+the model is at capacity as the turn waiting on a busy model, and the turn's next item,
+token count, question to the owner, final error or end as the wait being over; a
+sub-agent's thread is not read this way.
 
 ## 46. A command that waits 11 or 15 minutes in the TUI is never stopped; the model gets its output by polling
 
