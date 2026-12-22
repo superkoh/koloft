@@ -77,19 +77,27 @@ export async function koloftInSession(page: Page, tabId: string, args: string): 
 }
 
 const COLOUR = 'Which colour do you prefer?'
-const ASKS_WHICH_COLOUR: Record<BackendId, { line: string; options: string[]; reply: string }> = {
+// CC§2
+const A_SLASH_LINE_WITH_NO_ORIGIN_IS_NOT_PRINTED: string[] = []
+const ASKS_WHICH_COLOUR: Record<
+  BackendId,
+  { line: string; printed: string[]; options: string[]; reply: string }
+> = {
   claude: {
+    printed: A_SLASH_LINE_WITH_NO_ORIGIN_IS_NOT_PRINTED,
     line: `/ask ${COLOUR}|Red|Green`,
     options: ['1. Red — The Red one', '2. Green — The Green one'],
     reply: 'Picked: Green'
   },
   codex: {
     line: 'ask me',
+    printed: ['owner: ask me'],
     options: ['1. Red — Choose red.', '2. Green — Choose green.'],
     reply: 'Codex fixture answered: ask me'
   },
   agy: {
     line: `/ask ${COLOUR}|Red|Green`,
+    printed: [`owner: /ask ${COLOUR}|Red|Green`],
     options: ['1. Red', '2. Green'],
     reply: 'Picked: Green'
   }
@@ -106,7 +114,7 @@ export async function aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
   const type = (keys: string): Promise<void> =>
     page.evaluate(([id, k]) => window.api.terminal.write(id, k), [askingTab, keys])
   const row = page.locator(`.ws .ws-tab[data-tab-id="${askingTab}"]`)
-  const { line, options, reply } = ASKS_WHICH_COLOUR[backend]
+  const { line, printed, options, reply } = ASKS_WHICH_COLOUR[backend]
   const within = { timeout: A_QUESTION_SHOWS_OR_ITS_TURN_ENDS_WITHIN_MS }
 
   await type(line + '\r')
@@ -114,7 +122,10 @@ export async function aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
   await type('2')
   await expect(row).toHaveClass(/\bst-waiting\b/, within)
 
-  await startSessionIn(page, wsName, { remote: wsName === REMOTE_WS_NAME, method: 'Claude' })
+  await startSessionIn(page, wsName, {
+    remote: wsName === REMOTE_WS_NAME,
+    ...(backend !== 'claude' && { method: 'Claude' as const })
+  })
   const open = (await sessions()).filter((s) => s.alive)
   const reader = open.find((s) => s.tabId !== askingTab)!.tabId
   const asker = open.find((s) => s.tabId === askingTab)!
@@ -125,12 +136,8 @@ export async function aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered(
       return terminalText(page, reader)
     }, within)
     .toContain(
-      [
-        `owner: ${line}`,
-        `question: ${COLOUR}`,
-        ...options,
-        'owner: Green',
-        `assistant: ${reply}`
-      ].join('\n')
+      [...printed, `question: ${COLOUR}`, ...options, 'owner: Green', `assistant: ${reply}`].join(
+        '\n'
+      )
     )
 }
