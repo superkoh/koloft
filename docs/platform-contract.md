@@ -2118,6 +2118,18 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   in `uv_tty_init` → `open` (`sample`), with parent pid 1, on 2026-10-08 and 2026-10-09.
   Making all three handles at startup, before any `SIGHUP` handler, removed the stuck
   child in the probe.
+- **node-pty's own `spawn-helper` can get stuck in that same `open()`.** It opens the
+  terminal by name before it runs the program, and node-pty has reported the pid by then.
+  Close the master side in that moment (its process gets SIGKILL) and the helper stays for
+  good, with parent pid 1 and one of the Mac's 511 ptys (`kern.tty.ptmx_max`). Measured
+  2026-12-22 (node-pty 1.2.0-beta.19, macOS 27.2.1; `sample` shows `main` → `open`).
+  A program that has printed something is past it.
+- **macOS throws away what a program printed if the program exits at once and nobody reads
+  the terminal for about 0.6 s.** Measured 2026-12-22 (macOS 27.2.1) with Python's
+  `pty.fork`, no node-pty: `/bin/echo` and a one-line `perl` kept their text in 6 of 6 runs
+  read after 0.2 s, 3 of 6 after 0.6 s, 0 of 6 after 0.9 s and later. `/bin/sh -c 'echo …'`,
+  and a program that prints and stays open, kept it in 6 of 6 up to 3 s. Through node-pty,
+  with the reading process busy for 1.5 s, `/bin/echo` lost it in 16 of 16 runs.
 - **`kill()` is one SIGHUP and nothing after it.** A pty program that ignores SIGHUP
   keeps running with its terminal gone. Measured 2026-10-28 (Electron 43.8.1, node-pty
   1.1.0, macOS 27.0) in the e2e app: a Workbench shell that `exec`ed a script with

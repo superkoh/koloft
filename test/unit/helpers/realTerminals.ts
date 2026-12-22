@@ -86,6 +86,12 @@ export const saysNumberedLines = (terminals: Terminals, count: number): Heard =>
     `${WITHOUT_THE_CARRIAGE_RETURNS_MACOS_NOW_AND_THEN_DOUBLES}; exec ${numberedLines(count)}`
   ])
 
+// PLATFORM§29
+export const saysAndStaysOpen = (words: string): string[] => [
+  '-c',
+  `echo '${words}'; exec sleep 600`
+]
+
 export const READY = 'ready\n'
 
 export const saysNumberedLinesOnceEnterIsPressed = (count: number, then: string): string[] => [
