@@ -15,6 +15,7 @@ import {
   KOLOFTS_FD,
   readFrames,
   socketOf,
+  STOPPED_BY_MACOS,
   THE_HOST_ITSELF,
   told,
   type Settling,
@@ -22,11 +23,14 @@ import {
 } from './wire'
 
 const A_KOLOFT_PROVES_ITSELF_WITHIN_MS = 10_000
+// PLATFORM§96
+const MACOS_STOPS_WHAT_MAY_NOT_RUN_ON_WITHIN_MS = 5_000
 
 function serve(): void {
   process.on('uncaughtException', (error) => console.error(error))
 
   let settled: Settling | undefined
+  let koloftLeftAt = -Infinity
   let koloft: net.Socket = new net.Socket({ fd: KOLOFTS_FD, readable: true, writable: true })
 
   const ownFile = (name: string): string => path.join(settled!.folder, name)
@@ -60,6 +64,7 @@ function serve(): void {
       else if ('browserControlOn' in message) door.leadsTo(message.browserControlOn)
     },
     koloftLeft: () => {
+      koloftLeftAt = Date.now()
       noteHolder(undefined)
       door.leadsTo(null)
     },
@@ -96,7 +101,13 @@ function serve(): void {
     inFolder(folder, () => server.listen(socketOf(process.pid)))
   }
 
-  process.on('SIGTERM', () => terminals.hangUpAllAndEnd())
+  process.on('SIGTERM', () => {
+    const justLeftAlone =
+      !terminals.hasKoloft() &&
+      Date.now() - koloftLeftAt < MACOS_STOPS_WHAT_MAY_NOT_RUN_ON_WITHIN_MS
+    terminals.hangUpAllAndEnd()
+    if (settled && justLeftAlone) fs.writeFileSync(ownFile(STOPPED_BY_MACOS), '')
+  })
 }
 
 if (isMainThread) serve()

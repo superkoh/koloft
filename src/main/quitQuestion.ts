@@ -15,11 +15,7 @@ function workOf({ status, background }: TabAtQuit): WorkInHand | undefined {
   return background?.some((item) => item.state !== 'waiting') ? 'background' : undefined
 }
 
-export function quitQuestion(
-  tabs: TabAtQuit[],
-  terminals: string[],
-  canKeepRunning: () => boolean
-): QuitQuestion | undefined {
+export function quitQuestion(tabs: TabAtQuit[], terminals: string[]): QuitQuestion | undefined {
   const here = tabs.filter((tab) => !tab.onAMachine)
   const sessions = here
     .filter((tab) => tab.outlivesKoloft)
@@ -33,8 +29,7 @@ export function quitQuestion(
     sessions,
     terminals,
     stopEitherWay: [...new Set(stopEitherWay.map((tab) => tab.agent))],
-    remoteSessionsOpen: tabs.some((tab) => tab.onAMachine),
-    canKeepRunning: canKeepRunning()
+    remoteSessionsOpen: tabs.some((tab) => tab.onAMachine)
   }
 }
 

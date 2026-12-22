@@ -16,8 +16,15 @@ export interface LaunchNotice {
   opens: SettingToOpen
 }
 
-export const openerLabel = (opens: SettingToOpen): string =>
-  opens.at === 'accounts' ? 'Open account settings' : 'Pick again'
+export interface Notice {
+  text: string
+  opens: SettingToOpen | { at: 'login-items' }
+}
+
+export function openerLabel({ at }: Notice['opens']): string {
+  if (at === 'login-items') return 'Open System Settings'
+  return at === 'accounts' ? 'Open account settings' : 'Pick again'
+}
 
 export function cleanModelSetting(s: unknown): ModelSetting | undefined {
   if (!isRecord(s)) return undefined

@@ -30,7 +30,7 @@ import type {
   ConnectorsSnapshot,
   WriteAskView
 } from '@core/connector'
-import type { LaunchNotice } from '@shared/pickAgain'
+import type { Notice } from '@shared/pickAgain'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -66,7 +66,7 @@ const api: KoloftApi = {
     approveQuit: (sessionsRunOn) => ipcRenderer.send(CH.app.quitApproved, sessionsRunOn),
     holdQuit: () => ipcRenderer.send(CH.app.quitHeld),
     declineQuit: () => ipcRenderer.send(CH.app.quitDeclined),
-    openBackgroundSwitches: () => ipcRenderer.send(CH.app.openBackgroundSwitches)
+    openLoginItems: () => ipcRenderer.send(CH.app.openLoginItems)
   },
   terminal: {
     create: (opts: CreateTabOptions) => ipcRenderer.invoke(CH.terminal.create, opts),
@@ -140,7 +140,7 @@ const api: KoloftApi = {
       return () => ipcRenderer.removeListener(CH.toast.show, handler)
     },
     onNotice: (cb) => {
-      const handler = (_e: unknown, notice: LaunchNotice): void => cb(notice)
+      const handler = (_e: unknown, notice: Notice): void => cb(notice)
       ipcRenderer.on(CH.toast.notice, handler)
       return () => ipcRenderer.removeListener(CH.toast.notice, handler)
     }

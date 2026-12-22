@@ -21,6 +21,7 @@ import {
   SAID,
   said,
   socketOf,
+  STOPPED_BY_MACOS,
   THE_HOST_ITSELF,
   throwingOnlyLater,
   told,
@@ -315,9 +316,12 @@ export class TerminalHost implements Terminals {
     for (const link of this.links) link.tell(THE_HOST_ITSELF, { browserControlOn: relayPort })
   }
 
-  async takeBack(each: (back: TerminalBack) => void): Promise<void> {
-    if (!this.settling) return
+  async takeBack(
+    each: (back: TerminalBack) => void
+  ): Promise<{ macosStoppedWhatWasLeft: boolean }> {
+    if (!this.settling) return { macosStoppedWhatWasLeft: false }
     const { folder } = this.settling
+    const macosStoppedWhatWasLeft = fs.existsSync(path.join(folder, STOPPED_BY_MACOS))
     const { key } = this
     const left = fs
       .readdirSync(folder)
@@ -331,6 +335,12 @@ export class TerminalHost implements Terminals {
         removeItsFiles(folder, pid)
       })
     )
+    this.nothingWasStoppedByMacos()
+    return { macosStoppedWhatWasLeft }
+  }
+
+  private nothingWasStoppedByMacos(): void {
+    if (this.settling) fs.rmSync(path.join(this.settling.folder, STOPPED_BY_MACOS), { force: true })
   }
 
   leaveRunning(): void {
@@ -358,6 +368,7 @@ export class TerminalHost implements Terminals {
         timeout: HOST_ENDS_WITHIN_MS,
         stdio: 'ignore'
       })
+    this.nothingWasStoppedByMacos()
   }
 
   private startOwn(): HostLink {

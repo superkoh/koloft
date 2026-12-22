@@ -172,12 +172,11 @@ export function FullCloseDialog(): JSX.Element | null {
 export function QuitDialog(): JSX.Element | null {
   const question = useStore((s) => s.quitAsked)
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const settingsRef = useRef<HTMLButtonElement>(null)
   const stopRef = useRef<HTMLButtonElement>(null)
   const keepRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    if (question) (question.canKeepRunning ? keepRef : cancelRef).current?.focus()
+    if (question) keepRef.current?.focus()
   }, [question])
 
   const leave = (answer: () => void): void => {
@@ -185,7 +184,7 @@ export function QuitDialog(): JSX.Element | null {
     answer()
   }
   const cancel = (): void => leave(() => window.api.app.declineQuit())
-  useDialogKeys(!!question, [cancelRef, settingsRef, stopRef, keepRef], cancel)
+  useDialogKeys(!!question, [cancelRef, stopRef, keepRef], cancel)
 
   if (!question) return null
   return (
@@ -205,20 +204,6 @@ export function QuitDialog(): JSX.Element | null {
           <button ref={cancelRef} className="mini" onClick={cancel}>
             Cancel
           </button>
-          {!question.canKeepRunning && (
-            <button
-              ref={settingsRef}
-              className="mini"
-              onClick={() =>
-                leave(() => {
-                  window.api.app.declineQuit()
-                  window.api.app.openBackgroundSwitches()
-                })
-              }
-            >
-              Open System Settings
-            </button>
-          )}
           <button
             ref={stopRef}
             className="mini danger"
@@ -226,15 +211,13 @@ export function QuitDialog(): JSX.Element | null {
           >
             Stop all &amp; quit
           </button>
-          {question.canKeepRunning && (
-            <button
-              ref={keepRef}
-              className="btn-primary"
-              onClick={() => leave(() => window.api.app.approveQuit(true))}
-            >
-              Keep running &amp; quit
-            </button>
-          )}
+          <button
+            ref={keepRef}
+            className="btn-primary"
+            onClick={() => leave(() => window.api.app.approveQuit(true))}
+          >
+            Keep running &amp; quit
+          </button>
         </div>
       </div>
     </div>

@@ -22,7 +22,6 @@ import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
 import { startTerminalHost, TerminalHost, type TerminalBack } from './terminals/terminalHost'
 import { keyOfTheTerminalHosts } from './accounts'
-import { macosLetsItRunInTheBackground, SWITCHES_PAGE } from './backgroundSwitch'
 import { commandsRunIn, quitQuestion } from './quitQuestion'
 import { browserControlPathOf } from './tabPass'
 import { shippedNode, terminalHostProgram } from './shippedFiles'
@@ -63,7 +62,7 @@ import {
   type ModelCheck,
   type ModelFound
 } from '@shared/modelCheck'
-import type { LaunchNotice, ModelSetting } from '@shared/pickAgain'
+import type { LaunchNotice, ModelSetting, Notice } from '@shared/pickAgain'
 import type { ModelAndEffort } from '@core/assistModels'
 import { effortLabel } from '@shared/efforts'
 import { BUTLER_OFF_ITS_AGENT_LOG, butlerStart } from '@shared/butlerStart'
@@ -2642,11 +2641,21 @@ function terminalsMayOutliveKoloft(): Promise<void> {
 
 let terminalsBack: Promise<void> | undefined
 
+// PLATFORM§96
+const LOGIN_ITEMS_PAGE = 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'
+const MACOS_STOPPED_THEM: Notice = {
+  text: 'macOS stopped what you left running. To let it run on next time, turn on Koloft in System Settings ▸ General ▸ Login Items.',
+  opens: { at: 'login-items' }
+}
+
 function takeBackTerminals(): Promise<void> {
   return (terminalsBack ??= (async () => {
     await terminalsMayOutliveKoloft()
     const agentsBack: Promise<void>[] = []
-    await terminalHost.takeBack((back) => agentsBack.push(takeBackTerminal(back)))
+    const { macosStoppedWhatWasLeft } = await terminalHost.takeBack((back) =>
+      agentsBack.push(takeBackTerminal(back))
+    )
+    if (macosStoppedWhatWasLeft) sendToRenderer(CH.toast.notice, MACOS_STOPPED_THEM)
     await Promise.all(agentsBack)
     if (agentsBack.length) guard?.liftWhatRanOnWithoutKoloft(ptyTabIds())
     writeRelayEnv(ptyTabIds())
@@ -3944,8 +3953,6 @@ const A_SHUTDOWN_NOT_DONE_BY_THEN_WAS_CALLED_OFF_MS = 120_000
 let macBeganToShutDownAt = -Infinity
 const macIsShuttingDown = (): boolean =>
   Date.now() - macBeganToShutDownAt < A_SHUTDOWN_NOT_DONE_BY_THEN_WAS_CALLED_OFF_MS
-const koloftMayRunInTheBackground = (): boolean =>
-  macosLetsItRunInTheBackground(path.resolve(app.getPath('exe'), '../../..'))
 
 function quitQuestionNow(): QuitQuestion | undefined {
   if (macIsShuttingDown() || quitsForAnUpdate() || !terminalHost.keepsTerminals) return undefined
@@ -3960,8 +3967,7 @@ function quitQuestionNow(): QuitQuestion | undefined {
       onAMachine: !!s.remote,
       outlivesKoloft: !!ptyMgr.get(s.tabId)?.outlivesKoloft
     })),
-    commandsRunIn(shells.flatMap((h) => h.proc.pid ?? [])),
-    koloftMayRunInTheBackground
+    commandsRunIn(shells.flatMap((h) => h.proc.pid ?? []))
   )
 }
 
@@ -3993,10 +3999,7 @@ app.on('before-quit', (e) => {
   clearQuitFallback()
   if (!quitCommitted) {
     terminalsRunOn =
-      sessionsRunOnAfterThisQuit() &&
-      !macIsShuttingDown() &&
-      terminalHost.keepsTerminals &&
-      koloftMayRunInTheBackground()
+      sessionsRunOnAfterThisQuit() && !macIsShuttingDown() && terminalHost.keepsTerminals
     rememberOpenTabs()
     browserTunnels.cancelOnQuit()
     pageForwards.cancelOnQuit()
@@ -5780,7 +5783,7 @@ function registerIpc(): void {
     clearQuitFallback()
     approveAndRun(() => app.quit(), sessionsRunOn === true)
   })
-  ipcMain.on(CH.app.openBackgroundSwitches, () => void shell.openExternal(SWITCHES_PAGE))
+  ipcMain.on(CH.app.openLoginItems, () => void shell.openExternal(LOGIN_ITEMS_PAGE))
   ipcMain.on(CH.app.quitHeld, () => {
     clearQuitFallback()
     resetQuitGuard()

@@ -66,6 +66,8 @@ export type FromHost =
 // ADR-0062
 export const socketOf = (hostPid: number): string => `${hostPid}.sock`
 export const holderFileOf = (hostPid: number): string => `${hostPid}.koloft`
+// PLATFORM§96
+export const STOPPED_BY_MACOS = 'stopped-by-macos'
 
 // ADR-0062 PLATFORM§95
 export const BOTH_ENDS_PROVE_THE_KEY = {

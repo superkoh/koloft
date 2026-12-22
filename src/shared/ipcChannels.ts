@@ -28,7 +28,7 @@ export const CH = {
     quitApproved: 'app:quit-approved',
     quitHeld: 'app:quit-held',
     quitDeclined: 'app:quit-declined',
-    openBackgroundSwitches: 'app:open-background-switches',
+    openLoginItems: 'app:open-login-items',
     version: 'app:version'
   },
   tabs: {

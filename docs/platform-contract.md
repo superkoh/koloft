@@ -5587,15 +5587,13 @@ signals `-pgid` only while the check says the group is there.
 - **A child that outlives an app puts the app under System Settings ▸ General ▸ Login
   Items ▸ "Allow in the Background"**, with one notification the first time. Nothing in the
   app turns that notification off.
-- **Turning the app's switch off ends such a child**: SIGTERM at once, and
-  again about 1 s after the app quits while the switch is off. A child
-  started while the app is open works as usual until then.
-- **An ordinary user can read the switch.** `/var/db/com.apple.backgroundtaskmanagement/`
-  holds `BackgroundItems-v<n>-<user UUID>.btm`, mode 0644, a keyed-archive plist;
-  `dsmemberutil getuuid -u <uid>` gives the UUID. The item named `8192.<bundle id>` has a
-  `disposition`: 11 with the switch on, 9 with it off (the bit worth 2 is "allowed"). No such item: the app
-  never had a child outlive it, so nothing was turned off. Apple documents none of
-  this.
+- **With the app's switch off, such a child gets SIGTERM 1–2 s after the app quits.** While
+  the app is open, a child works as usual.
+- **An app cannot read the switch.** `/var/db/com.apple.backgroundtaskmanagement/` holds
+  `BackgroundItems-v<n>-<user UUID>.btm`, mode 0644, where the item `8192.<bundle id>` has a
+  `disposition` of 11 with the switch on and 9 with it off. The mode is no help: from a
+  signed app and from a shell inside it, listing the folder and opening the file both fail
+  with `Operation not permitted`. A shell over ssh, which has Full Disk Access, reads it.
 - **Shutdown, restart and logout fire `powerMonitor`'s `shutdown` 6–27 ms before
   `before-quit`; ⌘Q fires no `shutdown`.** A quit held for 3 s and then let through still
   let the logout finish.

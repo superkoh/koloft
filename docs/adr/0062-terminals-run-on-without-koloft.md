@@ -50,5 +50,7 @@ goes on anyway, and a kept `ssh` would hold a connection nobody looks at, throug
 a change of network, to save the reconnect that reopening does today. Codex on this Mac: its
 app-server is Koloft's own child, so its tab still ends with Koloft and is resumed.
 **Cost taken**: macOS lists Koloft under "Allow in the Background", shows one notification of
-its own the first time, and ends the host when the owner turns that switch off (PLATFORM§96);
-Koloft then offers only to stop. The update that brings this in still ends every session once.
+its own the first time, and ends the host when the owner turns that switch off (PLATFORM§96).
+macOS does not let Koloft read the switch, so quitting asks the same question either way; a
+host told to end within seconds of Koloft leaving writes that down, and the next Koloft says
+so and offers the settings page. The update that brings this in still ends every session once.

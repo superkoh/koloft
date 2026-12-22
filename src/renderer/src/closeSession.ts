@@ -114,18 +114,11 @@ export function quitWorkLines({ sessions, terminals }: QuitQuestion): string {
 }
 
 export function quitNotes(question: QuitQuestion): string[] {
-  const { stopEitherWay, remoteSessionsOpen, canKeepRunning } = question
+  const { stopEitherWay, remoteSessionsOpen } = question
   const agents = stopEitherWay.join(' and ')
   return [
-    ...(canKeepRunning
-      ? [
-          'Keep them running and the work goes on without Koloft. Open Koloft again and you are back in the same tabs. Until then Discord, scheduled tasks and the koloft command do not work.'
-        ]
-      : [
-          'Quitting stops them. They resume when you open Koloft again.',
-          'To keep them running, turn on Koloft in System Settings ▸ General ▸ Login Items.'
-        ]),
-    ...(canKeepRunning && agents
+    'Keep them running and the work goes on without Koloft. Open Koloft again and you are back in the same tabs. Until then Discord, scheduled tasks and the koloft command do not work.',
+    ...(agents
       ? [`${agents} sessions on this Mac stop either way. They resume when you open Koloft again.`]
       : []),
     ...(remoteSessionsOpen ? ['Sessions on remote machines are not stopped.'] : [])

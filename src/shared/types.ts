@@ -14,7 +14,7 @@ import type {
 } from '@core/connector'
 import type { CronEffort } from './efforts'
 import type { ModelChoices } from './modelNames'
-import type { LaunchNotice } from './pickAgain'
+import type { LaunchNotice, Notice } from './pickAgain'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -833,7 +833,6 @@ export interface QuitQuestion {
   terminals: string[]
   stopEitherWay: string[]
   remoteSessionsOpen: boolean
-  canKeepRunning: boolean
 }
 
 export interface SessionUsage {
@@ -1239,7 +1238,7 @@ export interface CoreApi {
     approveQuit(sessionsRunOn?: boolean): void
     holdQuit(): void
     declineQuit(): void
-    openBackgroundSwitches(): void
+    openLoginItems(): void
   }
   terminal: {
     create(opts: CreateTabOptions): Promise<TabCreateAnswer>
@@ -1395,7 +1394,7 @@ export interface CoreApi {
   }
   toast: {
     onShow(cb: (text: string) => void): () => void
-    onNotice(cb: (notice: LaunchNotice) => void): () => void
+    onNotice(cb: (notice: Notice) => void): () => void
   }
   machine: {
     onState(cb: (s: MachineState) => void): () => void
