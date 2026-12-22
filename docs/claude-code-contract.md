@@ -5881,7 +5881,9 @@ below was one run.
   use…". Denied by a hook with a message, it is an `is_error` result whose `content` is
   that message word for word, with `toolUseResult: "Error: <message>"` and
   `permissionDecision: {decision: "reject", source: "hook", reasonCode:
-  "hook:PermissionRequest"}`. `annotations` was empty in every record read; that it holds
+  "hook:PermissionRequest"}`. Denied by a `PreToolUse` hook (one run, the same day and
+  build), `content` is `PreToolUse:AskUserQuestion hook error: <reason>` and `reasonCode`
+  is `"hook:PreToolUse"`. `annotations` was empty in every record read; that it holds
   `{"<question>": {notes, preview}}` is from the tool's own schema, not seen.
 - **A hook may wait for the answer.** One that answered after 120 s with
   `"timeout": 900` took effect. At its `timeout` (20 s in one run) claude ends the hook

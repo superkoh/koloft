@@ -32,7 +32,7 @@ import {
 } from '../../../main/realFiles'
 import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
-import { noteQuestions } from './claudeQuestions'
+import { asksTheOwner, noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
 import { UsageMeter } from '../../../main/usageMeter'
 import { wakeupItem } from '@core/scheduleLabel'
@@ -459,7 +459,10 @@ export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { 
       log.add(piece.line, piece.midTurn)
       if (log.open() !== before || itSaidNothingYet) started++
     }
-    if (obj) noteQuestions(log, obj, recordTime(obj))
+    if (obj) {
+      if (asksTheOwner(obj)) endTheTurnItsRecordsEnded(log, ended)
+      noteQuestions(log, obj, recordTime(obj))
+    }
     // CC§34
     if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
       const open = log.open()

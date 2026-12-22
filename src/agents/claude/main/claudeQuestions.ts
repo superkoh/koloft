@@ -7,8 +7,9 @@ const ASKS_THE_OWNER = 'AskUserQuestion'
 
 // CC§14
 function wordsItsHookHandedOver(obj: TranscriptRecord, content: unknown): string | undefined {
-  const source = record(record(obj).permissionDecision).source
-  return source === 'hook' && String(obj.toolUseResult) === `Error: ${content}`
+  const { reasonCode } = record(record(obj).permissionDecision)
+  return reasonCode === 'hook:PermissionRequest' &&
+    String(obj.toolUseResult) === `Error: ${content}`
     ? nonEmptyString(content)
     : undefined
 }
@@ -19,6 +20,11 @@ function pickedOrTyped(obj: TranscriptRecord, { question }: AskedQuestion): stri
   const picked = nonEmptyString(record(answers)[question])
   return picked && pickWithNote(picked, nonEmptyString(record(record(annotations)[question]).notes))
 }
+
+export const asksTheOwner = ({ isSidechain, message }: TranscriptRecord): boolean =>
+  isSidechain !== true &&
+  Array.isArray(message?.content) &&
+  message.content.some((b) => b?.type === 'tool_use' && b.name === ASKS_THE_OWNER)
 
 // CC§14
 export function noteQuestions(log: TurnLog, obj: TranscriptRecord, at: number): void {

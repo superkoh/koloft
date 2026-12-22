@@ -119,11 +119,29 @@ export function questionsInRollout(lines: string[]): MessageOrQuestion[] {
   return found
 }
 
+const messageIdOf = (line: TurnLine): string | undefined =>
+  line.who === 'question' ? undefined : itemIdOf(line)
+
+export function storedThenLive(stored: TurnInOrder[], live: TurnInOrder[]): TurnInOrder[] {
+  const heardLive = new Set(live.flatMap((turn) => turn.lines.map(messageIdOf)))
+  heardLive.delete(undefined)
+  const beforeLive: TurnInOrder[] = []
+  for (const turn of stored) {
+    const liveFrom = turn.lines.findIndex((line) => heardLive.has(messageIdOf(line)))
+    if (liveFrom < 0) beforeLive.push(turn)
+    else {
+      if (liveFrom > 0) beforeLive.push({ lines: turn.lines.slice(0, liveFrom) })
+      break
+    }
+  }
+  return [...beforeLive, ...live]
+}
+
 export function withQuestions(turns: TurnInOrder[], inRollout: MessageOrQuestion[]): TurnInOrder[] {
   const placeOf = new Map<string, { lines: TurnLine[]; line: TurnLine }>()
   for (const { lines } of turns)
     for (const line of lines) {
-      const id = line.who === 'question' ? undefined : itemIdOf(line)
+      const id = messageIdOf(line)
       if (id) placeOf.set(id, { lines, line })
     }
   let after: { lines: TurnLine[]; line: TurnLine } | undefined

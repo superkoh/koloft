@@ -110,6 +110,7 @@ import { codexSessionKey } from './codexSessionKey'
 import {
   questionsInRollout,
   ROLLOUT_LINES_ABOUT_QUESTIONS,
+  storedThenLive,
   withQuestions,
   type MessageOrQuestion
 } from './codexQuestions'
@@ -1046,7 +1047,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   async readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]> {
-    const turns = (this.liveTurns(key) ?? (await this.storedTurns(key))).inOrder(MAX_READ_TURNS)
+    const live = this.liveTurns(key)
+    const stored = await (live
+      ? this.threadTurns(key, this.deps.homeOf(key)).catch(() => undefined)
+      : this.storedTurns(key))
+    const turns = storedThenLive(
+      stored?.inOrder(MAX_READ_TURNS) ?? [],
+      live?.inOrder(MAX_READ_TURNS) ?? []
+    )
     const questions = await this.questionsOf(key).catch((error): MessageOrQuestion[] => {
       if (!this.questionsUnreadable.has(key))
         this.deps.error(
@@ -1072,17 +1080,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§15 CODEX§19
   private async storedTurns(key: string): Promise<TurnLog> {
-    const id = this.nativeId(key)
-    const read = async (rpc: CodexRpc): Promise<TurnLog> => {
-      const reply = record(await rpc.request('thread/read', { threadId: id, includeTurns: true }))
-      return codexTurns(record(reply.thread).turns)
-    }
-    const machine = hostOfKey(key)
-    if (machine) return this.withMachineRpc(machine, read)
-    const turns = await this.withRpc(this.deps.homeOf(key), read).catch(() => undefined)
+    if (hostOfKey(key)) return this.threadTurns(key)
+    const turns = await this.threadTurns(key, this.deps.homeOf(key)).catch(() => undefined)
     if (turns?.last(1).length) return turns
-    await this.indexInDefaultHome(id)
-    return this.withRpc(undefined, read)
+    await this.indexInDefaultHome(this.nativeId(key))
+    return this.threadTurns(key)
+  }
+
+  // CODEX§19
+  private threadTurns(key: string, home?: string): Promise<TurnLog> {
+    return this.withRpcFor(key, home, async (rpc) => {
+      const threadId = this.nativeId(key)
+      const reply = record(await rpc.request('thread/read', { threadId, includeTurns: true }))
+      return codexTurns(record(reply.thread).turns)
+    })
   }
 
   // CODEX§15

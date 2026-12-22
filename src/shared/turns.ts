@@ -100,6 +100,7 @@ export class TurnLog {
   private tails = new ReplyTails()
   private lines = new WeakMap<Turn, TurnLine[]>()
   private questions = new Map<string, AskedLine>()
+  private askedBetweenTurns: AskedLine[] = []
 
   add(line: SaidLine, joinsOpenTurn = false, recordTail = true): void {
     const open = this.open()
@@ -119,9 +120,10 @@ export class TurnLog {
   }
 
   asked(id: string, line: AskedLine): void {
-    const latest = this.turns[this.turns.length - 1]
-    if (!latest || !line.questions.length) return
-    this.linesOf(latest).push(line)
+    if (!line.questions.length) return
+    const open = this.open()
+    if (open) this.linesOf(open).push(line)
+    else this.askedBetweenTurns.push(line)
     this.questions.set(id, line)
   }
 
@@ -171,14 +173,15 @@ export class TurnLog {
   }
 
   inOrder(n: number): TurnInOrder[] {
-    return this.turns
+    const inOrder: TurnInOrder[] = this.turns
       .filter((turn) => this.linesOf(turn).length || !saidNothing(turn))
-      .slice(-n)
       .map((turn) => ({
         cutShort: turn.cutShort,
         error: turn.error,
         lines: [...this.linesOf(turn)]
       }))
+    if (this.askedBetweenTurns.length) inOrder.push({ lines: [...this.askedBetweenTurns] })
+    return inOrder.slice(-n)
   }
 
   withTurnsAfterIt(turnsAfterIt: number): Turn | undefined {
@@ -202,17 +205,18 @@ export class TurnLog {
   private start(): Turn {
     const turn: Turn = { said: [], reply: '', at: 0 }
     const latest = this.turns[this.turns.length - 1]
+    const askedBefore: TurnLine[] = this.askedBetweenTurns.splice(0)
     if (latest && saidNothing(latest)) {
       this.turns.pop()
+      askedBefore.unshift(...this.linesOf(latest))
       const before = this.turns[this.turns.length - 1]
-      if (before) {
+      if (before)
         this.silentTurnsDroppedAfter.set(
           before,
           (this.silentTurnsDroppedAfter.get(before) ?? 0) + 1
         )
-        this.linesOf(before).push(...this.linesOf(latest))
-      }
     }
+    this.lines.set(turn, askedBefore)
     this.turns.push(turn)
     if (this.turns.length > MAX_READ_TURNS) this.turns.shift()
     return turn
