@@ -1379,17 +1379,56 @@ describe.each([
     await world.gone()
   })
 
-  it('leaves no folder behind when git worktree add was stopped before its checkout ended, so the next rebuild makes the worktree', async () => {
-    const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(world.home, worktreePath)
+  it.each(['left', 'deleted'] as const)(
+    'leaves no folder behind when git worktree add was stopped before its checkout ended, with the .git file %s, so the next rebuild makes the worktree',
+    async (dotGitFile) => {
+      const stopped = gitWhoseNextWorktreeAddIsStoppedMidCheckout(
+        world.home,
+        worktreePath,
+        dotGitFile
+      )
 
-    expect(await rebuild()).toBe(false)
-    expect(fs.existsSync(stopped)).toBe(true)
-    expect(fs.existsSync(worktreePath)).toBe(false)
+      expect(await rebuild()).toBe(false)
+      expect(fs.existsSync(stopped)).toBe(true)
+      expect(fs.existsSync(worktreePath)).toBe(false)
 
-    expect(await rebuild()).toBe(true)
-    expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
-    expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
-  })
+      expect(await rebuild()).toBe(true)
+      expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
+      expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
+    }
+  )
+
+  it.each([
+    { gitdir: 'an absolute', relativePaths: 'false', claudeFolder: 'a plain folder' },
+    { gitdir: 'a relative', relativePaths: 'true', claudeFolder: 'a plain folder' },
+    {
+      gitdir: 'a relative',
+      relativePaths: 'true',
+      claudeFolder: 'a link to a folder outside the repo',
+      linkedTo: path.join('elsewhere', 'deeper', 'claude')
+    }
+  ])(
+    'leaves the worktree git worktree add made alone when the add still ended with an error, its .git file holding $gitdir path and .claude being $claudeFolder',
+    async ({ relativePaths, linkedTo }) => {
+      if (linkedTo) {
+        const target = path.join(world.home, linkedTo)
+        fs.mkdirSync(target, { recursive: true })
+        fs.symlinkSync(target, path.join(world.repo, '.claude'))
+      }
+      execFileSync('git', ['-C', world.repo, 'config', 'worktree.useRelativePaths', relativePaths])
+      fs.writeFileSync(
+        path.join(world.repo, '.git', 'hooks', 'post-checkout'),
+        '#!/bin/sh\nexit 1\n',
+        { mode: 0o755 }
+      )
+
+      expect(await rebuild()).toBe(false)
+      expect(
+        execFileSync('git', ['-C', worktreePath, 'branch', '--show-current'], { encoding: 'utf8' })
+      ).toBe('worktree-wt\n')
+      expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
+    }
+  )
 
   it('leaves a folder git found already at the path, made by someone else and with no .git in it, alone with what is in it', async () => {
     const theirs = path.join(worktreePath, 'someone-elses.txt')
