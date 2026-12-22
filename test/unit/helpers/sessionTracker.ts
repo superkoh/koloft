@@ -11,6 +11,7 @@ export let runtimeOf: typeof import('./claudeRunState').runtimeOf
 export let scratchpadDirFor: typeof import('../../../src/agents/claude/main/sessionTracker').scratchpadDirFor
 export let classifyUserPrompt: typeof import('../../../src/agents/claude/main/sessionTracker').classifyUserPrompt
 export let transcriptTurns: typeof import('../../../src/agents/claude/main/sessionTracker').transcriptTurns
+export let transcriptTurnsInOrder: typeof import('../../../src/agents/claude/main/sessionTracker').transcriptTurnsInOrder
 export let lastTurnsOfLines: typeof import('../../../src/agents/claude/main/sessionTracker').lastTurnsOfLines
 export let TRANSCRIPT_TAIL_FIRST_READ_BYTES: number
 export let home: string
@@ -196,6 +197,7 @@ export function useSessionTrackers(turnTextWaitMs = TURN_TEXT_WAIT_SHORTENED_MS)
       scratchpadDirFor,
       classifyUserPrompt,
       transcriptTurns,
+      transcriptTurnsInOrder,
       lastTurnsOfLines,
       TRANSCRIPT_TAIL_FIRST_READ_BYTES
     } = await import('../../../src/agents/claude/main/sessionTracker'))

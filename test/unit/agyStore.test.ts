@@ -14,11 +14,12 @@ import {
   ownersWords,
   readAgyConversationTitle,
   readAgyTurns,
+  readAgyTurnsInOrder,
   saidInTranscript,
   TranscriptFollower
 } from '../../src/agents/agy/main/agyStore'
 import type { Turn } from '../../src/shared/turns'
-import { appendTranscript, ownerTyped, writeSummaries } from './helpers/agyStore'
+import { appendTranscript, ownerTyped, writeSummaries, type StepFixture } from './helpers/agyStore'
 
 let gemini: string
 let transcript: string
@@ -249,6 +250,94 @@ describe('the transcript (AGY§8)', () => {
     ])
     expect((await readAgyTurns(transcript, 5)).map((t) => [t.said, t.reply])).toEqual([
       [[], 'done']
+    ])
+  })
+
+  // AGY§14
+  it('each question agy asked stands between the words before and after it, with its options and what the owner picked or wrote, past another tool called with it; a skipped, cancelled or dropped one has no answer', async () => {
+    const fruit = { question: 'Which fruit?', options: ['Apple', 'Banana'], is_multi_select: false }
+    const size = { question: 'Which size?', options: ['Small'], is_multi_select: false }
+    const ask = (...questions: object[]) => ({
+      name: 'ask_question',
+      args: { questions: JSON.stringify(questions), toolSummary: '"Asking"' }
+    })
+    const look = { name: 'run_command', args: { CommandLine: '"ls"' } }
+    const stamped = (body: string): string =>
+      `Created At: 2026-12-21T10:00:00-08:00\nCompleted At: 2026-12-21T10:00:09-08:00\nDuration: 9s\n${body}`
+    const answered = (body: string) => ({ type: 'GENERIC', status: 'DONE', content: stamped(body) })
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('buy fruit') },
+      { type: 'PLANNER_RESPONSE', content: 'Two things.', tool_calls: [look, ask(fruit, size)] },
+      answered('A1: not a question'),
+      answered('A1: Banana\nA2: a full crate,\nripe ones only'),
+      { type: 'PLANNER_RESPONSE', tool_calls: [ask(size)] },
+      answered('A1: User Skipped'),
+      { type: 'PLANNER_RESPONSE', content: 'Bought.' },
+      { type: 'USER_INPUT', content: ownerTyped('and more') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [ask(fruit)] },
+      { type: 'GENERIC', status: 'ERROR', content: stamped('user cancelled ask_question') },
+      { type: 'PLANNER_RESPONSE', tool_calls: [ask(fruit)] },
+      { type: 'GENERIC', status: 'CANCELED', content: stamped('Step was canceled') }
+    ])
+    const fruitAnswered = (answer?: string) => ['Which fruit?', ['Apple', 'Banana'], answer]
+    const sizeAnswered = (answer?: string) => ['Which size?', ['Small'], answer]
+    const lines = (await readAgyTurnsInOrder(transcript, 5)).map((t) =>
+      t.lines.map((l) =>
+        l.who === 'question'
+          ? l.questions.map((q) => [q.question, q.options.map((o) => o.label), q.answer])
+          : [l.who, l.text]
+      )
+    )
+    const andMore = [['owner', 'and more'], [fruitAnswered()], [fruitAnswered()]]
+    expect(lines).toEqual([
+      [
+        ['owner', 'buy fruit'],
+        ['assistant', 'Two things.'],
+        [fruitAnswered('Banana'), sizeAnswered('a full crate,\nripe ones only')],
+        [sizeAnswered()],
+        ['assistant', 'Bought.']
+      ],
+      andMore
+    ])
+    expect((await readAgyTurnsInOrder(transcript, 1)).map((t) => t.lines.length)).toEqual([
+      andMore.length
+    ])
+  })
+
+  // AGY§14
+  it('a question agy asked is listed once and keeps its answer when agy writes other steps, or the owner’s next message, before its result', async () => {
+    const ask = (question: string): StepFixture => ({
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        {
+          name: 'ask_question',
+          args: { questions: JSON.stringify([{ question, options: ['Yes', 'No'] }]) }
+        }
+      ]
+    })
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('ship it') },
+      ask('Run the tests?'),
+      { type: 'EPHEMERAL_MESSAGE', content: 'a note to the model' },
+      { type: 'CHECKPOINT', content: 'a summary' },
+      { type: 'SYSTEM_MESSAGE', content: 'a command ended' },
+      { type: 'GENERIC', status: 'DONE', content: 'A1: Yes' },
+      ask('Tag it?'),
+      { type: 'USER_INPUT', content: ownerTyped('and tell the team') },
+      { type: 'GENERIC', status: 'DONE', content: 'A1: No' },
+      { type: 'PLANNER_RESPONSE', content: 'Shipped.' }
+    ])
+    const asked = (await readAgyTurnsInOrder(transcript, 5))
+      .flatMap((t) => t.lines)
+      .map((l) =>
+        l.who === 'question' ? l.questions.map((q) => `${q.question} ${q.answer}`)[0] : l.text
+      )
+    expect(asked).toEqual([
+      'ship it',
+      'Run the tests? Yes',
+      'Tag it? No',
+      'and tell the team',
+      'Shipped.'
     ])
   })
 
