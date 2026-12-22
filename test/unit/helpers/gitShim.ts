@@ -39,8 +39,9 @@ case " $* " in *" worktree add "*)
     "$real" -C "$2" worktree prune
     (
       i=0
-      while [ -d "$tree" ] && [ $i -lt ${WRITES_OF_A_STOPPED_CHECKOUT} ]; do
-        : > "$tree/written-after-the-stop-$i"
+      cd "$tree" || exit
+      while [ $i -lt ${WRITES_OF_A_STOPPED_CHECKOUT} ]; do
+        : > "written-after-the-stop-$i" || exit
         i=$((i + 1))
         sleep 0.01
       done
