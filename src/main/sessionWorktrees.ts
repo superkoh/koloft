@@ -155,7 +155,7 @@ export async function refillAHalfMadeWorktree(
   const args = [barePath(root), barePath(worktreePath), ...checkedOutAt]
   return (
     (await machine.runScript(PUT_BACK_THE_MISSING_FILES_SH, args, GIT_STEP_TIMEOUT_MS)) !== null &&
-    (await machine.runScript(REGISTER_THE_WORKTREE_AGAIN_SH, args)) !== null
+    (await machine.runScript(REGISTER_THE_WORKTREE_AGAIN_SH, args, GIT_STEP_TIMEOUT_MS)) !== null
   )
 }
 
