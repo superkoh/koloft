@@ -764,6 +764,13 @@ interface Box {
   runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string }
 }
 
+function leaveOutTheFoldersOfThisMacsOwnTools(tabScript: string): void {
+  const text = fs.readFileSync(tabScript, 'utf8')
+  const without = text.replaceAll(':/opt/homebrew/bin:/usr/local/bin:', ':')
+  if (without === text) throw new Error(`no Homebrew folder on the PATH in ${tabScript}`)
+  fs.writeFileSync(tabScript, without)
+}
+
 function box(
   s: TabSpec,
   opts: {
@@ -864,6 +871,7 @@ exit ${opts.claudeExit ?? 0}
   )
 
   writeTabPackage(tabs, s)
+  if (opts.machineTools) leaveOutTheFoldersOfThisMacsOwnTools(path.join(tabs, `${s.tabId}.sh`))
   const read = (n: string): string => fs.readFileSync(path.join(logs, n), 'utf8')
   const envOf = (n: string): Record<string, string> =>
     Object.fromEntries(
