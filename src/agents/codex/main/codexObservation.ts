@@ -392,6 +392,10 @@ export class CodexObservation {
     return true
   }
 
+  openThreadId(): string | undefined {
+    return this.threadId
+  }
+
   turnRunning(): boolean {
     return this.publishedTurn === 'working'
   }
@@ -412,8 +416,8 @@ export class CodexObservation {
     this.requests.clear()
   }
 
-  serverReplaced(): void {
-    this.serverWasReplaced ||= this.liveTurns.size > 0
+  serverReplaced(itsTurnWasCutOff: boolean): void {
+    this.serverWasReplaced ||= itsTurnWasCutOff
     this.forgetRunningTurns()
     this.activities.clear()
     this.childRoots.clear()

@@ -24,10 +24,10 @@ import {
 import {
   answerStreamOf,
   markEndedByKoloft,
+  SSH_LINK_BROKE_EXIT,
   sshLinkBroke,
   type BytesResult
 } from '../../../main/remote/ssh'
-import { userThread } from './codexObservation'
 import {
   asError,
   KOLOFT_INITIALIZE,
@@ -144,6 +144,7 @@ function browserRulesLine(on: boolean): string {
 }
 
 const SERVER_START_TRIES = 150
+const START_AGAIN = 'again'
 
 // CODEX§16
 const NO_LOGIN_SHELL = 'allow_login_shell=false'
@@ -289,7 +290,8 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
-rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
+rm -f "$S".*
+[ "$1" = ${START_AGAIN} ] || rm -f "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${loginPathToo}
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
@@ -366,14 +368,14 @@ export function stopCodexServerCmd(instance: string, tabId: string): string {
   ])
 }
 
-export const CODEX_SERVER_STARTS_AGAIN_WITHIN_MS = 30_000
+export const CODEX_SERVER_STARTS_AGAIN_WITHIN_MS = 60_000
 
 // ADR-0039 ADR-0052
 export function startCodexServerAgainCmd(instance: string, tabId: string): string {
   assertSafeNames(instance, tabId)
   return remoteShCommand(
     `set -a; eval "$(cat)"; set +a\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nstop_one "$1"\n` +
-      'exec sh "$HOME/.koloft/tabs/$1.sh" start </dev/null',
+      `exec sh "$HOME/.koloft/tabs/$1.sh" ${START_AGAIN} </dev/null`,
     [tabId]
   )
 }
@@ -430,6 +432,7 @@ export interface MachineUpstreamOptions {
   login: MachineLogin
   macCwd: string
   machineCwd(): string
+  openThreadId(): string | undefined
   startServer(): Promise<BytesResult>
   stopServer(): Promise<void>
   maxFrameBytes: number
@@ -472,12 +475,6 @@ const typedPrompt = (line: string | Buffer): TypedPrompt | undefined => {
     : undefined
 }
 
-const resumeAsked = (line: string | Buffer): unknown => {
-  if (!line.includes('"thread/resume"')) return undefined
-  const frame = record(JSON.parse(line.toString()))
-  return frame.method === 'thread/resume' ? frame.id : undefined
-}
-
 const NO_TURN_YET = /^no rollout found for thread id /
 
 // CODEX§16
@@ -486,7 +483,8 @@ const refusedForNoTurnYet = (resumed: CodexFrame | undefined): boolean => {
   return refused.code === -32600 && NO_TURN_YET.test(String(refused.message))
 }
 
-const threadIsActive = (thread: unknown): boolean => record(record(thread).status).type === 'active'
+const threadIsActive = (resumed: CodexFrame): boolean =>
+  record(record(record(resumed.result).thread).status).type === 'active'
 
 // CODEX§16
 const clientIdsTheThreadHolds = (resumed: CodexFrame | undefined): Set<unknown> | undefined => {
@@ -513,9 +511,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   private tuiJoined = false
   private signedIn = false
   private stopping?: Promise<void>
-  private threadId?: string
-  private resumeOfTheScreen?: unknown
-  private turnRuns = false
+  private turnRunsIn?: string
   private reachedAServer = false
   private onANewServer = false
   private replacements = 0
@@ -555,7 +551,6 @@ export class MachineCodexUpstream implements CodexUpstream {
     const prompt = typedPrompt(line)
     this.send(line)
     if (prompt) this.promptsNotAnswered.set(prompt.id, prompt)
-    this.resumeOfTheScreen = resumeAsked(line) ?? this.resumeOfTheScreen
     if (this.signedIn || !isInitialized(line)) return false
     this.tuiJoined = true
     this.onANewServer = false
@@ -572,7 +567,6 @@ export class MachineCodexUpstream implements CodexUpstream {
     this.queue = []
     this.queuedBytes = 0
     this.promptsNotAnswered.clear()
-    this.resumeOfTheScreen = undefined
     this.ws?.terminate()
   }
 
@@ -665,24 +659,26 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.ownRequest('initialize', KOLOFT_INITIALIZE)
     this.send(JSON.stringify({ method: 'initialized' }))
     await this.signIn()
-    const resumed = this.threadId
-      ? await this.ownRequest('thread/resume', { threadId: this.threadId })
-      : undefined
+    const threadId = this.o.openThreadId()
+    const resumed = threadId ? await this.ownRequest('thread/resume', { threadId }) : undefined
     if (this.stopping || this.ws !== ws) return
     if (this.onANewServer && refusedForNoTurnYet(resumed)) return this.failure(noLongerRunning(''))
     this.onANewServer = false
-    if (resumed?.result) this.turnRuns = threadIsActive(record(resumed.result).thread)
-    this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? this.threadId : undefined
-    this.sendAgainPromptsThatNeverArrived(resumed)
+    if (resumed?.result) this.turnRunsIn = threadIsActive(resumed) ? threadId : undefined
+    this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? threadId : undefined
+    this.sendAgainPromptsThatNeverArrived(threadId, resumed)
     this.release()
   }
 
   // CODEX§16
-  private sendAgainPromptsThatNeverArrived(resumed: CodexFrame | undefined): void {
+  private sendAgainPromptsThatNeverArrived(
+    threadId: string | undefined,
+    resumed: CodexFrame | undefined
+  ): void {
     if (!this.promptsNotAnswered.size) return
     const arrived = clientIdsTheThreadHolds(resumed)
     for (const [id, prompt] of this.promptsNotAnswered) {
-      if (!arrived || prompt.threadId !== this.threadId || arrived.has(prompt.clientId))
+      if (!arrived || prompt.threadId !== threadId || arrived.has(prompt.clientId))
         this.promptsNotAnswered.delete(id)
       else if (this.ws?.readyState === WebSocket.OPEN) this.send(prompt.line)
     }
@@ -711,29 +707,14 @@ export class MachineCodexUpstream implements CodexUpstream {
       }
       if (replyTo !== undefined) this.answered(replyTo, read)
       // CODEX§34
-      if (replyTo !== undefined && replyTo === this.resumeOfTheScreen) {
-        this.resumeOfTheScreen = undefined
-        const thread = userThread(record(read.parse().result).thread)
-        if (thread) {
-          this.threadId = thread.id
-          this.turnRuns = threadIsActive(thread)
-        }
-      }
-      if (method === 'turn/started' || method === 'turn/completed') {
-        if (record(read.parse().params).threadId === this.threadId)
-          this.turnRuns = method === 'turn/started'
-      }
+      if (method === 'turn/started' || method === 'turn/completed')
+        this.noteTurn(method === 'turn/started', record(read.parse().params).threadId)
       // CODEX§16
       if (method === 'account/chatgptAuthTokens/refresh' && read.parse().id !== undefined) {
         void this.answerRefresh(read.parse().id)
         return
       }
       if (method === 'account/login/completed') this.loginCompleted?.()
-      // CODEX§16
-      if (method === 'thread/started') {
-        const thread = record(record(read.parse().params).thread)
-        if (typeof thread.id === 'string' && thread.ephemeral !== true) this.threadId = thread.id
-      }
       this.frame(read)
     } catch (error) {
       this.failure(asError(error))
@@ -753,23 +734,27 @@ export class MachineCodexUpstream implements CodexUpstream {
     }
   }
 
+  private noteTurn(started: boolean, threadId: unknown): void {
+    if (started && threadId === this.o.openThreadId()) this.turnRunsIn = this.o.openThreadId()
+    else if (!started && threadId === this.turnRunsIn) this.turnRunsIn = undefined
+  }
+
   // CODEX§34
   private serverDied(refusal: string): void {
     if (!this.reachedAServer || this.replacements >= MOST_APP_SERVER_REPLACEMENTS_PER_TAB)
       return this.failure(noLongerRunning(refusal))
-    const cutOff = this.turnRuns
-    this.turnRuns = false
     this.connecting = true
-    this.serverReplaced(cutOff)
+    this.onANewServer = true
+    this.serverReplaced(!!this.turnRunsIn && this.turnRunsIn === this.o.openThreadId())
+    this.turnRunsIn = undefined
     this.starting = this.o.startServer().then(
       (ran) => {
         this.connecting = false
         if (this.stopping) return
+        if (ran.code !== SSH_LINK_BROKE_EXIT) this.replacements++
         if (sshLinkBroke(ran)) return this.connectLater()
         if (ran.code !== 0)
           return this.failure(noLongerRunning(ran.stderr.trim() || ran.stdout.toString()))
-        this.replacements++
-        this.onANewServer = true
         this.connect()
       },
       (error) => this.failure(asError(error))

@@ -1368,7 +1368,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ...(machine && {
           upstream: (frame, failure, serverReplaced) =>
             new MachineCodexUpstream(
-              this.machineUpstream(machine, tabId, home, () => bound?.cwd ?? cwd),
+              this.machineUpstream(machine, tabId, home, observer, () => bound?.cwd ?? cwd),
               frame,
               failure,
               serverReplaced
@@ -1381,7 +1381,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           observer.screenLeft()
           this.markDegraded(bound)
         },
-        onServerReplaced: () => observer.serverReplaced(),
+        onServerReplaced: (cutOff) => observer.serverReplaced(cutOff),
         onError: (error) => {
           this.markDegraded(bound)
           this.deps.error(String(error))
@@ -1515,6 +1515,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     machine: string,
     tabId: string,
     home: string,
+    observer: CodexObservation,
     cwdNow: () => string
   ): MachineUpstreamOptions {
     const there = this.machine(machine)
@@ -1530,6 +1531,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       login: this.machineLogin(home),
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
+      openThreadId: () => observer.openThreadId(),
       startServer: () =>
         there.run(startCodexServerAgainCmd(instance, tabId), {
           input: Buffer.from(tabPassLine(tabId)),

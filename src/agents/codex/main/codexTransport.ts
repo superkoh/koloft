@@ -50,7 +50,7 @@ export interface CodexTransportOptions extends CodexProcessOptions {
   onFrame(direction: 'client' | 'server', frame: CodexFrame): void
   observes?(direction: 'client' | 'server', head: CodexFrameHead): boolean
   onDisconnect?(): void
-  onServerReplaced?(): void
+  onServerReplaced?(itsTurnWasCutOff: boolean): void
   onError?(error: Error): void
 }
 
@@ -568,7 +568,7 @@ export async function createCodexTransport(
       },
       // CODEX§34
       (itsTurnWasCutOff) => {
-        tell(options.onServerReplaced)
+        tell(() => options.onServerReplaced?.(itsTurnWasCutOff))
         if (itsTurnWasCutOff) client?.terminate()
       }
     )
@@ -583,7 +583,7 @@ export async function createCodexTransport(
     await upstream.stop().catch(report)
     if (stopping) return
     upstream = startUpstream()
-    tell(options.onServerReplaced)
+    tell(() => options.onServerReplaced?.(true))
   }
   // CODEX§34
   const screenLeft = (): void => {
