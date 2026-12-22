@@ -41,6 +41,8 @@ import { SessionBackends, type LeftTheMachine } from '../../../../src/core/agent
 import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
+import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
+import { human, said, text } from '../../helpers/sessionTracker'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
 import type { RemoteTab } from '../../../../src/main/host/host'
 import {
@@ -1185,32 +1187,118 @@ describe('ClaudeBackend: Force Close of a session still running on a machine wit
 })
 
 describe('ClaudeBackend: the resume check before a restart', () => {
-  it('takes a transcript the session list already found without listing every project folder, and asks the tracker once that file is gone', () => {
-    const dir = tempFolderGoneAfterTheTest('koloft-backend-listed-')
-    const listed = path.join(dir, `${sessionId}.jsonl`)
-    fs.writeFileSync(listed, '{}\n')
-    const swept: string[] = []
-    const backend = new ClaudeBackend({
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function writeTranscript(file: string, reply: string, extraBytes = 0): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const lines = [human(`what happened? ${'x'.repeat(extraBytes)}`, 1), said(text(reply), 2)]
+    fs.writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''))
+  }
+
+  function sessionWith(where: {
+    listed?: string
+    tab?: { jsonlPath: string; alive: boolean }
+    workspace?: string
+    userData?: string
+  }): ClaudeBackend {
+    return new ClaudeBackend({
       tracker: {
-        transcriptExists: (key: string) => {
-          swept.push(key)
-          return true
-        }
+        list: () => (where.tab ? [{ tabId: 'pty-tracked', sessionId, ...where.tab }] : []),
+        remoteOf: () => undefined,
+        turnsOf: () => undefined
       },
       store: () => ({
-        transcriptFileOf: (key: string) => (key === sessionId ? listed : undefined)
-      })
+        transcriptFileOf: (key: string) => (key === sessionId ? where.listed : undefined),
+        workspaceOf: (key: string) => (key === sessionId ? where.workspace : undefined)
+      }),
+      userData: () => where.userData
     } as unknown as ClaudeBackendDeps)
+  }
+
+  const lastReply = async (backend: ClaudeBackend): Promise<string[]> =>
+    (await backend.turns(sessionId, 1)).map((t) => t.reply)
+
+  it('reads the transcript the session list found, for the resume check and for the last turns, without listing a single project folder', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-listed-')
+    const listed = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    writeTranscript(listed, 'from the listed copy')
+    const backend = sessionWith({ listed })
     const listedFolders = vi.spyOn(fs, 'readdirSync')
 
     expect(backend.transcriptExists(sessionId)).toBe(true)
-    expect(swept).toEqual([])
+    expect(await lastReply(backend)).toEqual(['from the listed copy'])
     expect(listedFolders).not.toHaveBeenCalled()
+  })
 
-    fs.rmSync(listed)
+  it('a session whose claude still runs in a tab answers from the transcript its hook named, without listing a single project folder', () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-tracked-')
+    const jsonlPath = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    writeTranscript(jsonlPath, 'from the tracked copy')
+    const backend = sessionWith({ tab: { jsonlPath, alive: true } })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
     expect(backend.transcriptExists(sessionId)).toBe(true)
-    expect(swept).toEqual([sessionId])
-    listedFolders.mockRestore()
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('a session whose claude still runs in a tab reads its last turns from the transcript its hook named, not from an older copy the session list still points at, without listing a single project folder', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-tracked-moved-')
+    const listed = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    const jsonlPath = path.join(dir, '-srv-repo--claude-worktrees-w1', `${sessionId}.jsonl`)
+    writeTranscript(listed, 'from the copy left behind')
+    writeTranscript(jsonlPath, 'from the copy the tab wrote')
+    const backend = sessionWith({ listed, tab: { jsonlPath, alive: true } })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(await lastReply(backend)).toEqual(['from the copy the tab wrote'])
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('a tab whose claude has exited does not hold on to its old transcript: the copy the session list found is read, without listing a single project folder', async () => {
+    const dir = tempFolderGoneAfterTheTest('koloft-backend-exited-')
+    const jsonlPath = path.join(dir, '-srv-repo', `${sessionId}.jsonl`)
+    const listed = path.join(dir, '-srv-repo--claude-worktrees-w1', `${sessionId}.jsonl`)
+    writeTranscript(jsonlPath, 'from the copy the exited tab wrote')
+    writeTranscript(listed, 'from the copy resumed elsewhere')
+    const backend = sessionWith({ listed, tab: { jsonlPath, alive: false } })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(await lastReply(backend)).toEqual(['from the copy resumed elsewhere'])
+    expect(listedFolders).not.toHaveBeenCalled()
+  })
+
+  // CC§2
+  it('once the listed file is gone, a remote session looks through the project folders of its machine’s mirror once per ask, and reads the newest copy, not the largest', async () => {
+    const userData = tempFolderGoneAfterTheTest('koloft-backend-moved-')
+    const mirror = mirrorProjectsRoot(userData, 'devbox')
+    const listed = path.join(mirror, '-srv-repo-gone', `${sessionId}.jsonl`)
+    const olderAndLarger = path.join(mirror, '-srv-repo', `${sessionId}.jsonl`)
+    const newerAndSmaller = path.join(
+      mirror,
+      '-srv-repo--claude-worktrees-w1',
+      `${sessionId}.jsonl`
+    )
+    writeTranscript(olderAndLarger, 'from the older copy', 20_000)
+    writeTranscript(newerAndSmaller, 'from the newest copy')
+    const nowSec = Date.now() / 1000
+    fs.utimesSync(olderAndLarger, nowSec - 60, nowSec - 60)
+    fs.utimesSync(newerAndSmaller, nowSec - 10, nowSec - 10)
+    expect(fs.statSync(olderAndLarger).size).toBeGreaterThan(fs.statSync(newerAndSmaller).size)
+    const backend = sessionWith({ listed, workspace: 'ssh://devbox/srv/repo', userData })
+    const listedFolders = vi.spyOn(fs, 'readdirSync')
+
+    expect(backend.transcriptExists(sessionId)).toBe(true)
+    expect(listedFolders.mock.calls.map(([folder]) => folder)).toEqual([mirror])
+
+    listedFolders.mockClear()
+    expect(await lastReply(backend)).toEqual(['from the newest copy'])
+    expect(listedFolders.mock.calls.map(([folder]) => folder)).toEqual([mirror])
   })
 })
 
