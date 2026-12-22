@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from 'child_process'
 import { constants } from 'os'
+import { EventEmitter } from 'events'
 import type { Duplex } from 'stream'
 import { aboveItsTools } from '../agentLift'
-import { KOLOFTS_FD } from './koloftsFd'
 import {
+  HANGUP_GRACE_MS,
+  KOLOFTS_FD,
   readFrames,
   SAID,
   said,
+  throwingOnlyLater,
   told,
   type FromHost,
   type TerminalEnd,
@@ -18,7 +21,6 @@ export interface Terminal {
   readonly pid: number | undefined
   readonly cols: number
   readonly rows: number
-  oncePidIsKnown(then: (pid: number) => void): void
   onData(then: (text: string) => void): void
   onProgram(then: (name: string) => void): void
   onExit(then: (end: TerminalEnd) => void): void
@@ -36,12 +38,17 @@ export interface Terminals {
 export interface RunningHost {
   pid: number | undefined
   link: Duplex
+  isToldToEnd?: boolean
 }
 
 const PATH_OF_THE_SYSTEMS_OWN_TOOLS = '/usr/bin:/bin:/usr/sbin:/sbin'
 const HUNG_UP: TerminalEnd = { exitCode: 0, signal: constants.signals.SIGHUP }
 
-export function startTerminalHost(node: string, program: string): RunningHost {
+export function startTerminalHost(
+  node: string,
+  program: string,
+  wentWrong: (what: string) => void
+): RunningHost {
   // ADR-0042
   const [file, ...args] = aboveItsTools([node, program])
   const child = spawn(file, args, {
@@ -50,19 +57,22 @@ export function startTerminalHost(node: string, program: string): RunningHost {
     detached: true,
     stdio: ['ignore', 'ignore', 'inherit', 'pipe']
   })
-  child.on('error', (error) => console.error('[koloft] the terminal host did not start:', error))
+  const host: RunningHost = { pid: child.pid, link: child.stdio[KOLOFTS_FD] as Duplex }
+  child.on('error', (error) => wentWrong(`did not start: ${error.message}`))
+  child.on('exit', (code, signal) => {
+    if (host.isToldToEnd) return
+    if (signal) wentWrong(`was killed by ${signal}`)
+    else if (code) wentWrong(`ended with exit code ${code}`)
+  })
   child.unref()
-  return { pid: child.pid, link: child.stdio[KOLOFTS_FD] as Duplex }
+  return host
 }
 
-class HostedTerminal implements Terminal {
+export class HostedTerminal implements Terminal {
   pid: number | undefined
   cols: number
   rows: number
-  private waitForPid: ((pid: number) => void)[] = []
-  private hearData: ((text: string) => void)[] = []
-  private hearProgram: ((name: string) => void)[] = []
-  private hearExit: ((end: TerminalEnd) => void)[] = []
+  private readonly heard = new EventEmitter()
 
   constructor(
     { cols, rows }: TerminalToOpen,
@@ -73,21 +83,16 @@ class HostedTerminal implements Terminal {
     this.rows = rows
   }
 
-  oncePidIsKnown(then: (pid: number) => void): void {
-    if (this.pid === undefined) this.waitForPid.push(then)
-    else then(this.pid)
-  }
-
   onData(then: (text: string) => void): void {
-    this.hearData.push(then)
+    this.heard.on('data', then)
   }
 
   onProgram(then: (name: string) => void): void {
-    this.hearProgram.push(then)
+    this.heard.on('program', then)
   }
 
   onExit(then: (end: TerminalEnd) => void): void {
-    this.hearExit.push(then)
+    this.heard.on('exit', then)
   }
 
   write(text: string): void {
@@ -114,23 +119,23 @@ class HostedTerminal implements Terminal {
 
   opened(pid: number): void {
     this.pid = pid
-    for (const then of this.waitForPid.splice(0)) then(pid)
   }
 
   said(text: string): void {
-    for (const then of this.hearData) then(text)
+    this.heard.emit('data', text)
   }
 
   runs(name: string): void {
-    for (const then of this.hearProgram) then(name)
+    this.heard.emit('program', name)
   }
 
   ended(end: TerminalEnd): void {
-    for (const then of this.hearExit) then(end)
+    this.heard.emit('exit', end)
   }
 }
 
-const HOST_ENDS_WITHIN_MS = 15_000
+const HOST_ENDS_WITHIN_MS = HANGUP_GRACE_MS + 5000
+const HOST_IS_GONE = '\r\nKoloft’s terminal host stopped, and this terminal ended with it.\r\n'
 const WAIT_UNTIL_IT_HAS_ENDED =
   'while s=$(ps -o stat= -p "$1"); do case $s in Z*) exit;; esac; sleep 0.05; done'
 
@@ -150,17 +155,20 @@ export class TerminalHost implements Terminals {
     if (this.host) return this.host
     const host = this.startHost()
     this.host = host
-    const read = readFrames((kind, id, body) => this.heard(kind, id, body))
-    host.link.on('data', (chunk: Buffer) => {
-      if (this.host === host) read(chunk)
-    })
+    host.link.on(
+      'data',
+      readFrames((kind, id, body) => this.heard(kind, id, body))
+    )
     host.link.on('error', () => {})
     host.link.on('close', () => {
       if (this.host !== host) return
       this.host = undefined
       const hungUp = [...this.running.values()]
       this.running.clear()
-      for (const terminal of hungUp) terminal.ended(HUNG_UP)
+      for (const terminal of hungUp) {
+        throwingOnlyLater(() => terminal.said(HOST_IS_GONE))
+        throwingOnlyLater(() => terminal.ended(HUNG_UP))
+      }
     })
     return host
   }
@@ -186,6 +194,7 @@ export class TerminalHost implements Terminals {
     const host = this.host
     if (!host) return
     this.host = undefined
+    host.isToldToEnd = true
     host.link.destroy()
     if (host.pid !== undefined)
       spawnSync('/bin/sh', ['-c', WAIT_UNTIL_IT_HAS_ENDED, 'sh', String(host.pid)], {

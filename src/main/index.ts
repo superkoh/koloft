@@ -487,7 +487,11 @@ const throwAsIfNobodyCaughtIt = (error: unknown): void =>
 const announceNow = <T>(moment: Moment<T>, m: T): void =>
   void moments.announce(moment, m).catch(throwAsIfNobodyCaughtIt)
 
-const terminalHost = new TerminalHost(() => startTerminalHost(shippedNode(), terminalHostProgram()))
+const terminalHost = new TerminalHost(() =>
+  startTerminalHost(shippedNode(), terminalHostProgram(), (what) => {
+    throw new Error(`The terminal host ${what}`)
+  })
+)
 const ptyMgr = new PtyManager(terminalHost)
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),

@@ -195,11 +195,10 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
           extraEnv: args.extraEnv,
           envSetForThisTab: args.envSetForThisTab
         })
-        return { id, startedAt: 0 }
+        return { id, startedAt: 0, proc: { pid: undefined } }
       },
       get: () => undefined,
       pidOf: () => undefined,
-      oncePidIsKnown: () => {},
       kill: () => {},
       on: () => {},
       write: () => {},

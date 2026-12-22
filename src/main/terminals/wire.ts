@@ -1,5 +1,7 @@
+export const KOLOFTS_FD = 3
+export const HANGUP_GRACE_MS = 10_000
 export const SAID = 0
-export const TOLD = 1
+const TOLD = 1
 
 const HEADER_BYTES = 9
 
@@ -41,22 +43,42 @@ export const said = (terminal: number, text: string): Buffer => frame(SAID, term
 export const told = (terminal: number, message: ToHost | FromHost): Buffer =>
   frame(TOLD, terminal, JSON.stringify(message))
 
+export function throwingOnlyLater(run: () => void): void {
+  try {
+    run()
+  } catch (error) {
+    setImmediate(() => {
+      throw error
+    })
+  }
+}
+
 export function readFrames(
   each: (kind: number, terminal: number, body: string) => void
 ): (chunk: Buffer) => void {
-  let rest: Buffer = Buffer.alloc(0)
+  let waiting: Buffer[] = []
+  let waitingBytes = 0
+  let nextFrameBytes = HEADER_BYTES
   return (chunk) => {
-    const all = rest.length ? Buffer.concat([rest, chunk]) : chunk
+    waiting.push(chunk)
+    waitingBytes += chunk.length
+    if (waitingBytes < nextFrameBytes) return
+    const all = waiting.length > 1 ? Buffer.concat(waiting) : chunk
     let at = 0
+    nextFrameBytes = HEADER_BYTES
     while (all.length - at >= HEADER_BYTES) {
       const start = at + HEADER_BYTES
       const end = start + all.readUInt32BE(at)
-      if (all.length < end) break
+      if (all.length < end) {
+        nextFrameBytes = end - at
+        break
+      }
       const kind = all.readUInt8(at + 4)
       const terminal = all.readUInt32BE(at + 5)
       at = end
-      each(kind, terminal, all.toString('utf8', start, end))
+      throwingOnlyLater(() => each(kind, terminal, all.toString('utf8', start, end)))
     }
-    rest = all.subarray(at)
+    waiting = [all.subarray(at)]
+    waitingBytes = all.length - at
   }
 }

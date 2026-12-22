@@ -24,9 +24,9 @@ node scripts/app-identity.cjs "$APP"
 # ticket.
 spctl --assess --type execute --verbose=2 "$APP"
 
-# The packaged app refuses to start when node-pty's native files differ from the digests
+# The packaged app refuses to start when the terminal host's files differ from the digests
 # in its Info.plist (docs/adr/0060); catch that here, after signing and notarization.
-node scripts/native-digests.cjs "$APP"
+node scripts/terminal-host-digests.cjs "$APP"
 
 # The signed app still refuses code that is not its own and still runs a session; the
 # spec tampers only with copies.

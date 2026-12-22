@@ -1390,17 +1390,19 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(await sessions.deliver(id, 'again')).toBe(false)
   })
 
-  it("opens the tab before it knows its agy's process id, and reaches that agy's API once it does", async () => {
-    let pidIsKnown = (_pid: number): void => {}
-    pty.oncePidIsKnown.mockImplementationOnce((_id: string, then: (pid: number) => void) => {
-      pidIsKnown = then
-    })
+  it("runs a tab whose agy's process id is not known yet, and reaches that agy's API once it is", async () => {
+    const terminal: { pid: number | undefined } = { pid: undefined }
+    const create = pty.create.getMockImplementation() as (args: unknown) => object
+    pty.create.mockImplementationOnce((args: unknown) => ({ ...create(args), proc: terminal }))
     fake.apiAnswers = true
     fake.trajectory = waitingStep({})
     const { id } = await launch()
-    pidIsKnown(process.pid)
     title(id, { conversation_id: A, model: { id: 'gemini-3.1-pro-low' } })
     say(id, state('idle'))
+    expect(runtime.statusOf(id)).toBe('waiting')
+    expect(await sessions.deliver(id, 'too early')).toBe(false)
+
+    terminal.pid = process.pid
     expect(await sessions.deliver(id, 'hi')).toBe(true)
     expect(sent('SendUserCascadeMessage')).toMatchObject([{ items: [{ text: 'hi' }] }])
   })

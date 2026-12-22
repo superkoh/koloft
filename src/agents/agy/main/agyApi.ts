@@ -213,20 +213,26 @@ function latestUserConfig(trajectory: Record<string, unknown>): unknown {
   return undefined
 }
 
+export interface AgyTerminal {
+  readonly pid: number | undefined
+}
+
 export class AgyApi {
   private port?: number
   private finding?: Promise<number>
 
   constructor(
-    private pid: number,
+    private terminal: AgyTerminal,
     private token: string
   ) {}
 
   private findPort(): Promise<number> {
+    const { pid } = this.terminal
+    if (pid === undefined) return Promise.reject(new Error('its process is not known yet'))
     return (this.finding ??= (async () => {
       try {
         const refused: string[] = []
-        for (const port of await listeningPorts(this.pid)) {
+        for (const port of await listeningPorts(pid)) {
           try {
             await post(port, this.token, 'GetStatus', {})
             this.port = port
@@ -236,7 +242,7 @@ export class AgyApi {
           }
         }
         throw new Error(
-          refused.length ? refused.join('; ') : `process ${this.pid} listens on no TCP port`
+          refused.length ? refused.join('; ') : `process ${pid} listens on no TCP port`
         )
       } finally {
         this.finding = undefined

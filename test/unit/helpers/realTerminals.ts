@@ -25,6 +25,20 @@ function aHostInThisProcess(): RunningHost {
 
 export const terminalsOfThisProcess = (): TerminalHost => new TerminalHost(aHostInThisProcess)
 
+export async function whileNobodyCatchesErrors(run: () => Promise<void>): Promise<string[]> {
+  const caughtByTheTestRunner = process.listeners('uncaughtException')
+  const uncaught: string[] = []
+  process.removeAllListeners('uncaughtException')
+  process.on('uncaughtException', (error) => uncaught.push(error.message))
+  try {
+    await run()
+  } finally {
+    process.removeAllListeners('uncaughtException')
+    for (const caught of caughtByTheTestRunner) process.on('uncaughtException', caught)
+  }
+  return uncaught
+}
+
 export interface Heard {
   terminal: Terminal
   text: string
@@ -32,22 +46,28 @@ export interface Heard {
   end: TerminalEnd | undefined
 }
 
+export const toOpen = (
+  file: string,
+  args: string[],
+  asked: Partial<TerminalToOpen> = {}
+): TerminalToOpen => ({
+  file,
+  args,
+  cwd: '/',
+  env: { PATH: '/usr/bin:/bin', TERM: 'xterm-256color', LANG: 'en_US.UTF-8' },
+  cols: 80,
+  rows: 24,
+  namesItsProgram: false,
+  ...asked
+})
+
 export function openAndHear(
   terminals: Terminals,
   file: string,
   args: string[],
   asked: Partial<TerminalToOpen> = {}
 ): Heard {
-  const terminal = terminals.open({
-    file,
-    args,
-    cwd: '/',
-    env: { PATH: '/usr/bin:/bin', TERM: 'xterm-256color', LANG: 'en_US.UTF-8' },
-    cols: 80,
-    rows: 24,
-    namesItsProgram: false,
-    ...asked
-  })
+  const terminal = terminals.open(toOpen(file, args, asked))
   const heard: Heard = { terminal, text: '', programs: [], end: undefined }
   terminal.onData((text) => (heard.text += text))
   terminal.onProgram((name) => heard.programs.push(name))

@@ -451,14 +451,14 @@ async function stage(kind: Kind): Promise<Stage> {
         env,
         encoding: 'utf8'
       })
-      proc.says(`${ESC}]7501;state=idle:app=antigravity${ESC}\\`)
+      proc.said(`${ESC}]7501;state=idle:app=antigravity${ESC}\\`)
     }
     await vi.waitFor(() =>
       expect(agy!.list().find((s) => s.tabId === TARGET_TAB)?.nativeSessionId).toBe(TARGET_SESSION)
     )
   }
   const proc = opened.last
-  proc.says(THE_SHELL_STARTS_READING)
+  proc.said(THE_SHELL_STARTS_READING)
   ptyMgr.agentBound(TARGET_TAB)
   let typedFrom = proc.written.length
 

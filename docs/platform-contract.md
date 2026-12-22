@@ -1960,6 +1960,12 @@ inferred, not checked.
   on macOS 27, a scratch script; pinned by a unit test.)
 - **`https.get` throws synchronously on a non-https URL**; during a redirect that throw
   is inside the parent response callback and escapes to `uncaughtException`.
+- **`process.exit()` can hang for good**: the main thread waits for V8's background
+  compile thread, and that thread waits for the main thread to collect garbage. Seen
+  once, in a terminal host whose stack was sampled about 13 minutes after it had called
+  `process.exit(0)`; 2800 exits made on purpose afterwards (2500 of them on Node 24.23.0)
+  did not repeat it (2026-12-21, macOS 27.2). A process that must be gone kills itself
+  with SIGKILL instead.
 - **A failed `fetch`'s error `cause` chain can turn the request options into text,
   Authorization header included.**
 

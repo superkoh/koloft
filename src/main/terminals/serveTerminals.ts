@@ -1,32 +1,17 @@
-import { spawn } from 'child_process'
 import type { Duplex } from 'stream'
 import * as pty from 'node-pty'
 import { errorText } from '@core/errorText'
-import { readFrames, SAID, said, told, type TerminalToOpen, type ToHost } from './wire'
+import {
+  HANGUP_GRACE_MS,
+  readFrames,
+  SAID,
+  said,
+  told,
+  type TerminalToOpen,
+  type ToHost
+} from './wire'
 
 const PROGRAM_NAME_POLL_MS = 1500
-const WAITING_FOR_KOLOFT_MAX_BYTES = 8 * 1024 * 1024
-const HANGUP_GRACE_SECONDS = 10
-const KILL_IF_STILL_OURS = `sleep "$3"
-[ "$(ps -o ppid= -p "$2" | tr -d ' ')" = "$1" ] && kill -9 -- "-$2"`
-
-// PLATFORM§41
-function killLaterIfStillOurs(pid: number): void {
-  spawn(
-    '/bin/sh',
-    [
-      '-c',
-      KILL_IF_STILL_OURS,
-      'sh',
-      String(process.pid),
-      String(pid),
-      String(HANGUP_GRACE_SECONDS)
-    ],
-    { detached: true, stdio: 'ignore' }
-  )
-    .on('error', () => {})
-    .unref()
-}
 
 interface NodePtysOwnWriteQueue {
   _writeStream?: { _writeQueue: unknown[] }
@@ -47,7 +32,7 @@ interface Served {
 // ADR-0061
 export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
   const served = new Map<number, Served>()
-  let koloftIsGone = false
+  let sendingTogether = false
 
   const flow = (t: Served): void => {
     if (t.koloftTakesMore && t.roomToSend) t.proc.resume()
@@ -55,15 +40,29 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
   }
 
   const send = (bytes: Buffer): void => {
-    if (!koloftIsGone) koloft.write(bytes)
+    if (koloft.destroyed) return
+    if (!sendingTogether) {
+      sendingTogether = true
+      koloft.cork()
+      setImmediate(() => {
+        sendingTogether = false
+        koloft.uncork()
+      })
+    }
+    koloft.write(bytes)
   }
 
-  const hangUp = ({ proc }: Served): void => {
+  const hangUp = (id: number, { proc }: Served): void => {
     forgetWhatIsStillToBeWritten(proc)
     try {
       proc.kill()
     } catch {}
-    killLaterIfStillOurs(proc.pid)
+    setTimeout(() => {
+      if (!served.has(id)) return
+      try {
+        process.kill(-proc.pid, 'SIGKILL')
+      } catch {}
+    }, HANGUP_GRACE_MS).unref()
   }
 
   const open = (id: number, o: TerminalToOpen): void => {
@@ -79,7 +78,7 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
     send(told(id, { opened: { pid: proc.pid } }))
     proc.onData((text) => {
       send(said(id, text))
-      if (t.roomToSend && koloft.writableLength > WAITING_FOR_KOLOFT_MAX_BYTES) {
+      if (t.roomToSend && koloft.writableNeedDrain) {
         t.roomToSend = false
         flow(t)
       }
@@ -98,7 +97,7 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
       clearInterval(naming)
       served.delete(id)
       send(told(id, { ended }))
-      if (koloftIsGone && !served.size) allEnded()
+      if (koloft.destroyed && !served.size) allEnded()
     })
   }
 
@@ -114,7 +113,7 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
     }
     const t = served.get(id)
     if (!t) return
-    if ('hangUp' in message) return hangUp(t)
+    if ('hangUp' in message) return hangUp(id, t)
     try {
       if ('size' in message) t.proc.resize(message.size.cols, message.size.rows)
       else {
@@ -139,13 +138,10 @@ export function serveTerminals(koloft: Duplex, allEnded: () => void): void {
   })
   koloft.on('error', () => {})
   koloft.on('close', () => {
-    koloftIsGone = true
     if (!served.size) return allEnded()
-    for (const t of served.values()) {
-      t.roomToSend = true
-      t.koloftTakesMore = true
-      flow(t)
-      hangUp(t)
+    for (const [id, t] of served) {
+      t.proc.resume()
+      hangUp(id, t)
     }
   })
 }

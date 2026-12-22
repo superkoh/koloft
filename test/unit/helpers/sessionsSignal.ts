@@ -71,10 +71,9 @@ export function terminals(prefix: string) {
     }) => {
       const id = args.id ?? `${prefix}-${++made}`
       envOf.set(id, { ...args.processEnv, ...args.envSetForThisTab })
-      return { id, startedAt: Date.now() }
+      return { id, startedAt: Date.now(), proc: { pid: process.pid } }
     },
     get: () => undefined,
-    oncePidIsKnown: (_tabId: string, then: (pid: number) => void) => then(process.pid),
     write: () => {},
     type: async () => true,
     wakeReady: () => {},

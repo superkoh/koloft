@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { duplexPair } from 'stream'
 import type { IPty } from 'node-pty'
-import type { TerminalHost } from '../../src/main/terminals/terminalHost'
+import { serveTerminals } from '../../src/main/terminals/serveTerminals'
+import { TerminalHost } from '../../src/main/terminals/terminalHost'
+import { readFrames, SAID, said, told } from '../../src/main/terminals/wire'
 import {
   linesIn,
   openAndHear,
   saysNumberedLines,
   terminalsOfThisProcess,
+  toOpen,
   whereNumberedLinesGoWrong,
+  whileNobodyCatchesErrors,
   type Heard
 } from './helpers/realTerminals'
 
@@ -28,6 +33,8 @@ const LONGER_THAN_ANY_ARGUMENT_MACOS_TAKES = 'x'.repeat(4 * 1024 * 1024)
 const WHAT_WAS_ON_ITS_WAY_HAS_ARRIVED_AFTER_MS = 1000
 const A_TERMINAL_THAT_STILL_TALKS_SAYS_MORE_WITHIN_MS = 400
 const SEVERAL_LOOKS_AT_THE_PROGRAM_MS = 10_000
+const FAR_LESS_THAN_HOLDS_UP_AN_ECHO_BYTES = 1024 * 1024
+const CUTS_THE_LAST_MESSAGE_IN_TWO_BYTES = 5
 const SIGTERM = 15
 const SIGHUP = 1
 
@@ -148,5 +155,81 @@ describe('a terminal opened by the terminal host', () => {
     const looksWhileItRan = looks
     vi.advanceTimersByTime(SEVERAL_LOOKS_AT_THE_PROGRAM_MS)
     expect(looks).toBe(looksWhileItRan)
+  })
+})
+
+describe('the link between Koloft and the terminal host', () => {
+  it('a tab that fails on one piece of output misses nothing after it and takes nothing from the other tabs, and Koloft still hears of the error as one nobody caught', async () => {
+    const [link, host] = duplexPair()
+    const opened: number[] = []
+    host.on(
+      'data',
+      readFrames((_kind, terminal) => opened.push(terminal))
+    )
+    const koloft = new TerminalHost(() => ({ pid: undefined, link }))
+    const failing = openAndHear(koloft, '/bin/cat', [])
+    const other = openAndHear(koloft, '/bin/cat', [])
+    failing.terminal.onData((text) => {
+      if (text === 'cannot be drawn, ') throw new Error('the tab failed')
+    })
+    await expect.poll(() => opened).toHaveLength(2)
+    const [failingOne, otherOne] = opened
+    const allAtOnce = Buffer.concat([
+      said(failingOne, 'cannot be drawn, '),
+      said(otherOne, 'é长🙂'),
+      said(failingOne, 'goes on'),
+      told(otherOne, { ended: { exitCode: 0 } }),
+      told(failingOne, { ended: { exitCode: 7 } })
+    ])
+    const uncaught = await whileNobodyCatchesErrors(async () => {
+      host.write(allAtOnce.subarray(0, -CUTS_THE_LAST_MESSAGE_IN_TWO_BYTES))
+      host.write(allAtOnce.subarray(-CUTS_THE_LAST_MESSAGE_IN_TWO_BYTES))
+      await expect.poll(() => failing.end).toEqual({ exitCode: 7 })
+    })
+    expect(failing.text).toBe('cannot be drawn, goes on')
+    expect(other).toMatchObject({ text: 'é长🙂', end: { exitCode: 0 } })
+    expect(uncaught).toEqual(['the tab failed'])
+  })
+
+  it('a message the host fails on is the only one lost: what was typed into another terminal right after it arrives', async () => {
+    const [koloft, link] = duplexPair()
+    let heardFromOther = ''
+    koloft.on(
+      'data',
+      readFrames((kind, terminal, body) => {
+        if (kind === SAID && terminal === 2) heardFromOther += body
+      })
+    )
+    serveTerminals(link, () => {})
+    try {
+      for (const id of [1, 2]) koloft.write(told(id, { open: toOpen('/bin/cat', []) }))
+      await expect.poll(() => nodePty.opened).toHaveLength(2)
+      ;(nodePty.opened[0] as IPty).write = () => {
+        throw new Error('the pty failed')
+      }
+      const uncaught = await whileNobodyCatchesErrors(async () => {
+        koloft.write(Buffer.concat([said(1, 'lost\r'), said(2, 'arrives\r')]))
+        await expect.poll(() => heardFromOther).toContain('arrives')
+      })
+      expect(uncaught).toEqual(['the pty failed'])
+    } finally {
+      link.destroy()
+    }
+  })
+
+  it('a terminal that floods a Koloft that is not reading is stopped before much piles up, as another terminal has its echo wait behind that pile', async () => {
+    const [koloft, link] = duplexPair()
+    serveTerminals(link, () => {})
+    try {
+      koloft.write(told(1, { open: toOpen('/usr/bin/yes', []) }))
+      await expect.poll(() => link.writableLength).toBeGreaterThan(0)
+      await pause(WHAT_WAS_ON_ITS_WAY_HAS_ARRIVED_AFTER_MS)
+      const piledUp = link.writableLength
+      await pause(A_TERMINAL_THAT_STILL_TALKS_SAYS_MORE_WITHIN_MS)
+      expect(link.writableLength).toBe(piledUp)
+      expect(piledUp).toBeLessThan(FAR_LESS_THAN_HOLDS_UP_AN_ECHO_BYTES)
+    } finally {
+      link.destroy()
+    }
   })
 })

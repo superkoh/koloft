@@ -97,6 +97,7 @@ import { isNewer } from '../../../main/releaseNotes'
 import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
 import {
   AgyApi,
+  type AgyTerminal,
   agentStateUpdate,
   CSRF_ENV,
   CSRF_ENV_TAKEN_SINCE,
@@ -292,7 +293,7 @@ interface KnownChild {
 interface AgyRun extends StoredRun {
   account: string
   brain?: string
-  pid?: number
+  terminal?: AgyTerminal
   api?: AgyApi
   dir?: string
   remote?: { host: string; tmuxName: string; costFile: string; costWrite?: Promise<unknown> }
@@ -1077,7 +1078,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const lock = path.join(this.gemini, AGY_APP_DIR, 'presence', `${conversationId}.lock`)
     if (!fs.existsSync(lock)) return false
     const { stdout } = await exec('lsof', ['-t', lock]).catch(() => ({ stdout: '' }))
-    const ours = new Set([...this.runs.values()].map((r) => r.pid))
+    const ours = new Set([...this.runs.values()].map((r) => r.terminal?.pid))
     return stdout
       .split('\n')
       .map(Number)
@@ -1223,6 +1224,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         firstLine,
         account: pick.account,
         brain: agyBrain(pick.home),
+        terminal: handle.proc,
+        api: new AgyApi(handle.proc, token),
         dir,
         log: new LineTail(log, (line) => bound && this.onLogLine(bound, line)),
         touched: new Map(),
@@ -1233,10 +1236,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
       }
       bound = run
-      this.deps.pty.oncePidIsKnown(handle.id, (pid) => {
-        run.pid = pid
-        run.api = new AgyApi(pid, token)
-      })
       this.startTicking()
       return run
     } catch (error) {

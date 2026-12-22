@@ -3,7 +3,7 @@ const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const KEY = 'KoloftNativeDigests'
+const KEY = 'KoloftTerminalHostDigests'
 const CHECKED_FOLDER = 'terminal-host'
 const PLIST_BUDDY = '/usr/libexec/PlistBuddy'
 
@@ -17,7 +17,7 @@ function terminalHostFilesIn(app) {
       recursive: true,
       withFileTypes: true
     })
-    .filter((entry) => entry.isFile())
+    .filter((entry) => !entry.isDirectory())
     .map((entry) => path.join(entry.parentPath, entry.name))
 }
 
@@ -26,53 +26,47 @@ const nativeFilesIn = (app) =>
     (file) => file.endsWith('.node') || path.basename(file) === 'spawn-helper'
   )
 
+const digestsOfFilesIn = (app) =>
+  Object.fromEntries(
+    terminalHostFilesIn(app).map((file) => [path.relative(resourcesDir(app), file), sha256Of(file)])
+  )
+
 // ADR-0060
-function sealNativeDigests(app) {
+function sealTerminalHostDigests(app) {
   const plist = infoPlist(app)
   try {
     execFileSync(PLIST_BUDDY, ['-c', `Delete :${KEY}`, plist], { stdio: 'ignore' })
   } catch {}
   execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY} dict`, plist])
-  for (const file of terminalHostFilesIn(app)) {
-    const rel = path.relative(resourcesDir(app), file)
-    execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY}:${rel} string ${sha256Of(file)}`, plist])
-  }
+  for (const [rel, digest] of Object.entries(digestsOfFilesIn(app)))
+    execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY}:${rel} string ${digest}`, plist])
 }
 
 // ADR-0060
-function assertNativeDigestsSealed(app) {
+function assertTerminalHostDigestsSealed(app) {
   const sealed = JSON.parse(
     execFileSync('plutil', ['-extract', KEY, 'json', '-o', '-', infoPlist(app)], {
       encoding: 'utf8'
     })
   )
-  const unsealed = Object.keys(sealed).length
-    ? Object.entries(sealed)
-        .filter(([rel, digest]) => {
-          try {
-            return sha256Of(path.join(resourcesDir(app), rel)) !== digest
-          } catch {
-            return true
-          }
-        })
-        .map(([rel]) => rel)
-    : [`(no digests in ${KEY})`]
+  const now = digestsOfFilesIn(app)
+  const unsealed = Object.keys({ ...sealed, ...now }).filter((rel) => sealed[rel] !== now[rel])
   if (unsealed.length) {
     throw new Error(
-      `these files no longer match their digest in ${KEY} (Info.plist), so the app would refuse to start:\n${unsealed.join('\n')}`
+      `these files do not match their digest in ${KEY} (Info.plist), so the app would refuse to start:\n${unsealed.join('\n')}`
     )
   }
 }
 
 exports.nativeFilesIn = nativeFilesIn
-exports.sealNativeDigests = sealNativeDigests
-exports.assertNativeDigestsSealed = assertNativeDigestsSealed
+exports.sealTerminalHostDigests = sealTerminalHostDigests
+exports.assertTerminalHostDigestsSealed = assertTerminalHostDigestsSealed
 
 if (require.main === module) {
   if (!process.argv[2]) {
-    console.error('usage: node scripts/native-digests.cjs <path to .app>')
+    console.error('usage: node scripts/terminal-host-digests.cjs <path to .app>')
     process.exit(2)
   }
-  assertNativeDigestsSealed(process.argv[2])
-  console.log(`native-digests: OK (${process.argv[2]})`)
+  assertTerminalHostDigestsSealed(process.argv[2])
+  console.log(`terminal-host-digests: OK (${process.argv[2]})`)
 }

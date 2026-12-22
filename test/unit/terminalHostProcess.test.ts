@@ -1,15 +1,17 @@
-import { spawn, spawnSync } from 'child_process'
+import { spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { build, type Rollup } from 'vite'
+import { oneNodeFile } from '../../scripts/oneNodeFile'
 import { startTerminalHost, TerminalHost } from '../../src/main/terminals/terminalHost'
+import { processAlive } from '../e2e/helpers/processAlive'
 import {
   linesIn,
   openAndHear,
   saysNumberedLines,
-  whereNumberedLinesGoWrong
+  whereNumberedLinesGoWrong,
+  whileNobodyCatchesErrors
 } from './helpers/realTerminals'
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -25,23 +27,12 @@ let hostProgram: string
 let koloftStandIn: string
 
 async function asOnePlainNodeProgram(entry: string, name: string): Promise<string> {
-  const built = (await build({
-    configFile: false,
-    logLevel: 'error',
-    resolve: {
-      alias: {
-        '@shared': path.join(REPO, 'src', 'shared'),
-        '@core': path.join(REPO, 'src', 'core')
-      }
-    },
-    build: {
-      write: false,
-      ssr: path.join(REPO, entry),
-      rollupOptions: { output: { format: 'cjs' } }
-    }
-  })) as Rollup.RollupOutput
   const file = path.join(dir, name)
-  fs.writeFileSync(file, built.output[0].code)
+  const code = await oneNodeFile(path.join(REPO, entry), {
+    '@shared': path.join(REPO, 'src', 'shared'),
+    '@core': path.join(REPO, 'src', 'core')
+  })
+  fs.writeFileSync(file, code)
   return file
 }
 
@@ -53,16 +44,24 @@ beforeAll(async () => {
 })
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-const aHostOfItsOwn = (): TerminalHost =>
-  new TerminalHost(() => startTerminalHost(process.execPath, hostProgram))
+const aHostOfItsOwn = (
+  wentWrong: string[] = [],
+  node = process.execPath,
+  program = hostProgram
+): TerminalHost =>
+  new TerminalHost(() => startTerminalHost(node, program, (what) => wentWrong.push(what)))
 
-function stillRuns(pid: number): boolean {
-  const { stdout } = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' })
-  return stdout.trim() !== '' && !stdout.trim().startsWith('Z')
+function nodeHasSeenItEnd(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch {
+    return true
+  }
 }
 
 function killWhatIsLeftOf(pids: number[]): void {
-  for (const pid of pids) if (stillRuns(pid)) process.kill(pid, 'SIGKILL')
+  for (const pid of pids) if (processAlive(pid)) process.kill(pid, 'SIGKILL')
 }
 
 const koloftIsTooBusyToReadFor = (ms: number): unknown =>
@@ -84,17 +83,33 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     }
   })
 
-  it('tells every terminal its program was hung up when the host dies, and opens the next one in a new host', async () => {
-    const terminals = aHostOfItsOwn()
+  it('when the host dies, tells every terminal so in its own text and then that its program was hung up, even with one whose tab fails on both, tells Koloft how the host died, and opens the next terminal in a new host', async () => {
+    const wentWrong: string[] = []
+    const terminals = aHostOfItsOwn(wentWrong)
     try {
-      const open = [1, 2].map(() => openAndHear(terminals, '/bin/sleep', ['600']))
+      const open = [1, 2, 3].map(() => {
+        const heard = openAndHear(terminals, '/bin/sleep', ['600'])
+        const atItsEnd = { ...heard, saidBefore: '' }
+        heard.terminal.onExit((end) => Object.assign(atItsEnd, { end, saidBefore: heard.text }))
+        return atItsEnd
+      })
+      const [failing] = open
+      for (const listen of ['onData', 'onExit'] as const)
+        failing.terminal[listen](() => {
+          throw new Error(`the tab failed in ${listen}`)
+        })
       await expect.poll(() => open.every(({ terminal }) => terminal.pid)).toBe(true)
       const died = terminals.pid!
-      process.kill(died, 'SIGKILL')
-      await expect
-        .poll(() => open.map(({ end }) => end))
-        .toEqual(open.map(() => ({ exitCode: 0, signal: SIGHUP })))
-      await expect.poll(() => open.some(({ terminal }) => stillRuns(terminal.pid!))).toBe(false)
+      const uncaught = await whileNobodyCatchesErrors(async () => {
+        process.kill(died, 'SIGKILL')
+        await expect
+          .poll(() => open.map(({ end }) => end))
+          .toEqual(open.map(() => ({ exitCode: 0, signal: SIGHUP })))
+        await expect.poll(() => wentWrong).toEqual(['was killed by SIGKILL'])
+      })
+      for (const { saidBefore } of open) expect(saidBefore).toContain('terminal host stopped')
+      expect(uncaught).toEqual(['the tab failed in onData', 'the tab failed in onExit'])
+      await expect.poll(() => open.some(({ terminal }) => processAlive(terminal.pid!))).toBe(false)
 
       const next = openAndHear(terminals, '/bin/echo', ['in a new host'])
       await expect.poll(() => next.text).toContain('in a new host')
@@ -102,6 +117,30 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     } finally {
       terminals.endAllAndWait()
     }
+  })
+
+  it('tells Koloft when the host could not be started or ended with an exit code of its own, and ends the terminal that waited for it, but says nothing of a host that ended as asked', async () => {
+    const endsWith3 = path.join(dir, 'ends-with-3.cjs')
+    fs.writeFileSync(endsWith3, 'process.exit(3)')
+    const noNode = path.join(dir, 'no-node-here')
+    for (const [node, program, told] of [
+      [noNode, hostProgram, /did not start|exit code/],
+      [process.execPath, endsWith3, /ended with exit code 3/]
+    ] as const) {
+      const wentWrong: string[] = []
+      const waited = openAndHear(aHostOfItsOwn(wentWrong, node, program), '/bin/cat', [])
+      await expect.poll(() => wentWrong).toEqual([expect.stringMatching(told)])
+      await expect.poll(() => waited.end).toEqual({ exitCode: 0, signal: SIGHUP })
+    }
+
+    const wentWrong: string[] = []
+    const terminals = aHostOfItsOwn(wentWrong)
+    const heard = openAndHear(terminals, '/bin/cat', [])
+    await expect.poll(() => heard.terminal.pid).toBeDefined()
+    const { pid } = terminals
+    terminals.endAllAndWait()
+    await expect.poll(() => nodeHasSeenItEnd(pid!)).toBe(true)
+    expect(wentWrong).toEqual([])
   })
 
   it('at a quit Koloft waits until every program, one that takes a moment to clean up too, and the host itself are gone', async () => {
@@ -114,10 +153,10 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     await expect.poll(() => cleansUp.text).toContain('ready')
     await expect.poll(() => ordinary.terminal.pid).toBeDefined()
     const pids = [terminals.pid!, cleansUp.terminal.pid!, ordinary.terminal.pid!]
-    expect(pids.every(stillRuns)).toBe(true)
+    expect(pids.every(processAlive)).toBe(true)
     try {
       terminals.endAllAndWait()
-      expect(pids.map(stillRuns)).toEqual([false, false, false])
+      expect(pids.map(processAlive)).toEqual([false, false, false])
     } finally {
       killWhatIsLeftOf(pids)
     }
@@ -137,11 +176,13 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
     try {
       koloft.kill('SIGKILL')
       await expect
-        .poll(() => [ordinary, heldBackMidOutput].some(stillRuns), { timeout: HUNG_UP_AT_ONCE_MS })
+        .poll(() => [ordinary, heldBackMidOutput].some(processAlive), {
+          timeout: HUNG_UP_AT_ONCE_MS
+        })
         .toBe(false)
-      expect([ignoresTheHangUp, host].map(stillRuns)).toEqual([true, true])
+      expect([ignoresTheHangUp, host].map(processAlive)).toEqual([true, true])
       await expect
-        .poll(() => [ignoresTheHangUp, host].some(stillRuns), { timeout: GRACE_AND_A_MARGIN_MS })
+        .poll(() => [ignoresTheHangUp, host].some(processAlive), { timeout: GRACE_AND_A_MARGIN_MS })
         .toBe(false)
     } finally {
       killWhatIsLeftOf([host, ordinary, ignoresTheHangUp, heldBackMidOutput])

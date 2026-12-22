@@ -6,7 +6,7 @@
 stop a changed script there, and the host opens every terminal and is given every tab's
 environment, sign-ins included.
 **Decision**: the build writes the SHA-256 of every file under `terminal-host` into
-`Info.plist` under `KoloftNativeDigests`. The packaged app starts at `out/main/boot.js`,
+`Info.plist` under `KoloftTerminalHostDigests`. The packaged app starts at `out/main/boot.js`,
 which compares them before it loads `index.js` (which starts the host) and quits with a
 message when one differs, the digests are missing, or the folder holds a file with no
 digest (Node takes an added `node_modules/node-pty.js` before the `node-pty` folder). Signing changes a Mach-O file's

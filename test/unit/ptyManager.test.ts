@@ -311,7 +311,7 @@ describe('PtyManager handles after the pty exits', () => {
   it('keeps an exited pty findable through get() until reapDead() runs at teardown, so a late SessionStart hook for a tab that just died still finds its handle', () => {
     const mgr = new PtyManager(terminals)
     const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-    terminals.last.ends({ exitCode: 0 })
+    terminals.last.ended({ exitCode: 0 })
     expect(mgr.get(h.id)).toBe(h)
     expect(h.alive).toBe(false)
 
@@ -325,9 +325,9 @@ describe('PtyManager handles after the pty exits', () => {
     mgr.on('exit', (e) => exits.push(e))
     const killed = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     mgr.kill(killed.id)
-    terminals.last.ends({ exitCode: 0, signal: 1 })
+    terminals.last.ended({ exitCode: 0, signal: 1 })
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-    terminals.last.ends({ exitCode: 1 })
+    terminals.last.ended({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
   })
 
@@ -409,7 +409,7 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
       await expect(mgr.whenReady(h.id, isReady, 0)).resolves.toBe(false)
 
       const exiting = mgr.whenReady(h.id, isReady, 60_000)
-      terminals.last.ends({ exitCode: 0 })
+      terminals.last.ended({ exitCode: 0 })
       await expect(exiting).resolves.toBe(false)
     } finally {
       vi.useRealTimers()
@@ -475,8 +475,8 @@ it("puts a tab's account line above the program's first output, once, the way th
     banner: 'koloft: → ann · 5h 10%'
   })
   expect(seen).toEqual([])
-  terminals.last.says('\x1b[6n')
-  terminals.last.says('prompt')
+  terminals.last.said('\x1b[6n')
+  terminals.last.said('prompt')
   expect(seen).toEqual(['koloft: → ann · 5h 10%\r\n\x1b[6n', 'prompt'])
 })
 
@@ -520,34 +520,34 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   const SHELL_TAKES_A_LINE = '\x1b[?2004l\r\r\n'
   const BRACKETED_PASTE_ON = '\x1b[?2004h'
   const shellTakesBothLinesAndTheAgentStarts = (): void => {
-    terminals.last.says(SHELL_TAKES_A_LINE)
-    terminals.last.says(ZSH_PROMPT)
-    terminals.last.says(SHELL_TAKES_A_LINE)
-    terminals.last.says(BRACKETED_PASTE_ON)
+    terminals.last.said(SHELL_TAKES_A_LINE)
+    terminals.last.said(ZSH_PROMPT)
+    terminals.last.said(SHELL_TAKES_A_LINE)
+    terminals.last.said(BRACKETED_PASTE_ON)
   }
 
   it('types nothing while the rc files still run, then both lines in order the moment the line editor turns on bracketed paste, and nothing again', () => {
     launch()
-    terminals.last.says('Last login: Fri Oct  9 on ttys004\r\nrc output\r\n')
+    terminals.last.said('Last login: Fri Oct  9 on ttys004\r\nrc output\r\n')
     expect(typed()).toEqual([])
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     expect(typed()).toEqual(BOTH)
-    terminals.last.says('\x1b[?2004h')
+    terminals.last.said('\x1b[?2004h')
     vi.runAllTimers()
     expect(typed()).toEqual(BOTH)
   })
 
   it('still sees the signal when the pty splits it across two chunks', () => {
     launch()
-    terminals.last.says(ZSH_PROMPT.slice(0, -4))
+    terminals.last.said(ZSH_PROMPT.slice(0, -4))
     expect(typed()).toEqual([])
-    terminals.last.says(ZSH_PROMPT.slice(-4))
+    terminals.last.said(ZSH_PROMPT.slice(-4))
     expect(typed()).toEqual(BOTH)
   })
 
   it("takes macOS bash 3.2's meta-key switch as the same signal, since its readline has no bracketed paste", () => {
     launch()
-    terminals.last.says('\x1b[?1034hMac:~ me$ ')
+    terminals.last.said('\x1b[?1034hMac:~ me$ ')
     expect(typed()).toEqual(BOTH)
   })
 
@@ -557,19 +557,19 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     expect(typed()).toEqual([])
     vi.advanceTimersByTime(1)
     expect(typed()).toEqual(BOTH)
-    terminals.last.says('\x1b[?2004h')
+    terminals.last.said('\x1b[?2004h')
     expect(typed()).toEqual(BOTH)
   })
 
   it('types a command too long for one line of a busy tty as a file the shell sources, and removes the file when the pty exits', async () => {
     const remoteLine = 'h=$(ssh -n host true); ' + 'x'.repeat(1100)
     launch(remoteLine)
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     const [line] = typed()
     const file = /^[^\r]*\r\. '([^']+)'\r$/.exec(line)?.[1] ?? ''
     expect(line.startsWith(SETUP + '\r')).toBe(true)
     expect(fs.readFileSync(file, 'utf8')).toBe(remoteLine + '\n')
-    terminals.last.ends({ exitCode: 0 })
+    terminals.last.ended({ exitCode: 0 })
     vi.useRealTimers()
     await vi.waitFor(() => expect(fs.existsSync(file)).toBe(false))
   })
@@ -580,14 +580,14 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('\x1b[I')
     type('ello\r')
     expect(typed()).toEqual([])
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     type('!')
     expect(typed()).toEqual(BOTH)
-    terminals.last.says(SHELL_TAKES_A_LINE)
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(SHELL_TAKES_A_LINE)
+    terminals.last.said(ZSH_PROMPT)
     expect(typed()).toEqual(BOTH)
-    terminals.last.says(SHELL_TAKES_A_LINE)
-    terminals.last.says(BRACKETED_PASTE_ON)
+    terminals.last.said(SHELL_TAKES_A_LINE)
+    terminals.last.said(BRACKETED_PASTE_ON)
     expect(typed()).toEqual([...BOTH, 'hello'])
     await vi.advanceTimersByTimeAsync(300)
     expect(typed()).toEqual([...BOTH, 'hello', '\r'])
@@ -600,7 +600,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   it('keeps what a person types while the held keys go out behind them, so it never lands between a held line and its Enter', async () => {
     const type = launch()
     type('hello\r')
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     type(' world')
     expect(typed()).toEqual([...BOTH, 'hello'])
@@ -611,7 +611,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   it('stops giving the held keys at a Ctrl+C, so a line the person cancelled is never sent', async () => {
     const type = launch()
     type('a\rb\r')
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     expect(typed()).toEqual([...BOTH, 'a'])
     type('\x03')
@@ -625,7 +625,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('one\x1b\rtwo')
     type(paste)
     type('\r')
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     await vi.advanceTimersByTimeAsync(600)
     expect(typed()).toEqual([...BOTH, 'one\x1b\rtwo', paste, '\r'])
@@ -634,16 +634,16 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   it("takes the agent's first bracketed-paste switch as its signal behind macOS bash 3.2, whose readline never switches it", () => {
     const type = launch()
     type('hi')
-    terminals.last.says('\x1b[?1034hMac:~ me$ ')
+    terminals.last.said('\x1b[?1034hMac:~ me$ ')
     expect(typed()).toEqual(BOTH)
-    terminals.last.says(BRACKETED_PASTE_ON)
+    terminals.last.said(BRACKETED_PASTE_ON)
     expect(typed()).toEqual([...BOTH, 'hi'])
   })
 
   it('gives the agent the held keys as soon as its session binds, for an agent that never turns bracketed paste on', () => {
     const type = launch()
     type('hi')
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     type('!')
     expect(typed()).toEqual(BOTH)
     type.sessionBinds()
@@ -668,7 +668,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('\x1b]11;rgb:0000/0000/0000\x1b\\')
     type('x')
     expect(typed()).toEqual(['\x1b[12;1R', '\x1b[?1;2c', '\x1b]11;rgb:0000/0000/0000\x1b\\'])
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     expect(typed().slice(-2)).toEqual([BOTH[0], 'x'])
   })
@@ -679,7 +679,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('\x03')
     type('hi')
     expect(typed()).toEqual(['\x03'])
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     expect(typed()).toEqual(['\x03', BOTH[0], 'hi'])
   })
@@ -688,7 +688,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     const type = launch(LAUNCH, 'shell')
     type('ls\r')
     expect(typed()).toEqual([])
-    terminals.last.says(ZSH_PROMPT)
+    terminals.last.said(ZSH_PROMPT)
     expect(typed()).toEqual(BOTH)
     shellTakesBothLinesAndTheAgentStarts()
     await vi.advanceTimersByTimeAsync(300)
@@ -704,7 +704,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
       executable: '/bin/codex'
     })
     mgr.write(tab.id, 'h')
-    terminals.last.says('\x1b[?2004h')
+    terminals.last.said('\x1b[?2004h')
     vi.runAllTimers()
     expect(typed()).toEqual(['h'])
   })
@@ -846,7 +846,7 @@ describe('PtyManager utility-shell process title', () => {
     const mgr = new PtyManager(terminals)
     const seen = titles(mgr)
     const h = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    for (const name of ['zsh', 'node', 'node']) terminals.last.nowRuns(name)
+    for (const name of ['zsh', 'node', 'node']) terminals.last.runs(name)
     expect(seen).toEqual([
       { id: h.id, name: 'zsh' },
       { id: h.id, name: 'node' }
@@ -857,7 +857,7 @@ describe('PtyManager utility-shell process title', () => {
     const mgr = new PtyManager(terminals)
     const seen = titles(mgr)
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    terminals.last.nowRuns('/bin/zsh')
+    terminals.last.runs('/bin/zsh')
     expect(seen.map((t) => t.name)).toEqual(['zsh'])
   })
 
@@ -884,7 +884,7 @@ describe('PtyManager utility-shell process title', () => {
       util: true,
       utilMachine: 'box'
     })
-    terminals.last.says(`\x1b]7;file://${os.hostname()}/Users/me\x07`)
+    terminals.last.said(`\x1b]7;file://${os.hostname()}/Users/me\x07`)
     expect(cwds).toEqual([])
     mgr.shellOnMachineSaid('box', h.id, 'bash', '/home/u/proj')
     mgr.shellOnMachineSaid('box', h.id, 'bash', '/home/u/proj')
@@ -907,7 +907,7 @@ describe('PtyManager utility-shell cwd tracking (D13)', () => {
     const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     const h = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
-    terminals.last.says(`$ cd /var/log\r\n${report('/var/log')}`)
+    terminals.last.said(`$ cd /var/log\r\n${report('/var/log')}`)
     expect(seen).toEqual([{ id: h.id, cwd: '/var/log' }])
     expect(mgr.get(h.id)?.cwd).toBe('/var/log')
   })
@@ -916,10 +916,10 @@ describe('PtyManager utility-shell cwd tracking (D13)', () => {
     const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     const h = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
-    terminals.last.says(report('/tmp'))
-    terminals.last.says(report('/tmp'))
+    terminals.last.said(report('/tmp'))
+    terminals.last.said(report('/tmp'))
     expect(seen).toEqual([])
-    terminals.last.says(report('/tmp/sub'))
+    terminals.last.said(report('/tmp/sub'))
     expect(seen).toEqual([{ id: h.id, cwd: '/tmp/sub' }])
   })
 
@@ -928,9 +928,9 @@ describe('PtyManager utility-shell cwd tracking (D13)', () => {
     const seen = cwds(mgr)
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
     const whole = report('/tmp/torn')
-    terminals.last.says(whole.slice(0, 12))
+    terminals.last.said(whole.slice(0, 12))
     expect(seen).toEqual([])
-    terminals.last.says(whole.slice(12))
+    terminals.last.said(whole.slice(12))
     expect(seen.map((c) => c.cwd)).toEqual(['/tmp/torn'])
   })
 
@@ -938,7 +938,7 @@ describe('PtyManager utility-shell cwd tracking (D13)', () => {
     const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: '/tmp' })
-    terminals.last.says(report('/var/log'))
+    terminals.last.said(report('/var/log'))
     expect(seen).toEqual([])
   })
 
@@ -948,12 +948,12 @@ describe('PtyManager utility-shell cwd tracking (D13)', () => {
     mgr.on('data', (d: { data: string }) => chunks.push(d.data))
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
     const chunk = `ls\r\n${report('/tmp/x')}`
-    terminals.last.says(chunk)
+    terminals.last.said(chunk)
     expect(chunks).toEqual([chunk])
   })
 })
 
-describe("foregroundName: node-pty's report is untrusted input whatever its typing claims", () => {
+describe('foregroundName', () => {
   it('reduces a reported path to its command name', () => {
     expect(foregroundName('node')).toBe('node')
     expect(foregroundName('/bin/zsh')).toBe('zsh')
@@ -961,12 +961,9 @@ describe("foregroundName: node-pty's report is untrusted input whatever its typi
   })
 
   it('answers null for anything that is not a usable name', () => {
-    expect(foregroundName(undefined)).toBeNull()
-    expect(foregroundName(null)).toBeNull()
     expect(foregroundName('')).toBeNull()
     expect(foregroundName('/')).toBeNull()
     expect(foregroundName('/bin/')).toBeNull()
-    expect(foregroundName(42)).toBeNull()
   })
 })
 

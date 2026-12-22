@@ -1,39 +1,25 @@
 import { startTerminalHost, TerminalHost } from '../../../src/main/terminals/terminalHost'
-import type { Terminal } from '../../../src/main/terminals/terminalHost'
+import { openAndHear, type Heard } from './realTerminals'
 
 const [node, hostProgram] = process.argv.slice(2)
-const host = new TerminalHost(() => startTerminalHost(node, hostProgram))
-
-const running = (script: string): Promise<Terminal> =>
-  new Promise((resolve) => {
-    const terminal = host.open({
-      file: '/bin/sh',
-      args: ['-c', script],
-      cwd: '/',
-      env: { PATH: '/usr/bin:/bin' },
-      cols: 80,
-      rows: 24,
-      namesItsProgram: false
-    })
-    let itSpoke = false
-    terminal.onData(() => {
-      if (!itSpoke) resolve(terminal)
-      itSpoke = true
-    })
-  })
+const host = new TerminalHost(() =>
+  startTerminalHost(node, hostProgram, (what) => console.error(what))
+)
 
 async function openTerminals(): Promise<void> {
-  const [ordinary, ignoresTheHangUp, heldBackMidOutput] = await Promise.all([
-    running('echo ready; exec sleep 600'),
-    running("trap '' HUP; echo ready; while :; do sleep 1; done"),
-    running('exec yes')
-  ])
-  heldBackMidOutput.pause()
+  const [ordinary, ignoresTheHangUp, heldBackMidOutput] = [
+    'echo ready; exec sleep 600',
+    "trap '' HUP; echo ready; while :; do sleep 1; done",
+    'exec yes'
+  ].map((script): Heard => openAndHear(host, '/bin/sh', ['-c', script]))
+  while (![ordinary, ignoresTheHangUp, heldBackMidOutput].every((heard) => heard.text))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  heldBackMidOutput.terminal.pause()
   const pids = {
     host: host.pid,
-    ordinary: ordinary.pid,
-    ignoresTheHangUp: ignoresTheHangUp.pid,
-    heldBackMidOutput: heldBackMidOutput.pid
+    ordinary: ordinary.terminal.pid,
+    ignoresTheHangUp: ignoresTheHangUp.terminal.pid,
+    heldBackMidOutput: heldBackMidOutput.terminal.pid
   }
   process.stdout.write(JSON.stringify(pids) + '\n')
 }

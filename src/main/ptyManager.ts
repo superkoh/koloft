@@ -148,8 +148,7 @@ function typeOnceTheShellReads(write: (text: string) => void, text: string): Lin
   }
 }
 
-export function foregroundName(reported: unknown): string | null {
-  if (typeof reported !== 'string') return null
+export function foregroundName(reported: string): string | null {
   const name = reported.slice(reported.lastIndexOf('/') + 1)
   return name === '' ? null : name
 }
@@ -365,7 +364,7 @@ export class PtyManager extends EventEmitter {
     if (cwd.startsWith('/')) this.noticeCwd(handle, formatRemoteKey(machine, cwd))
   }
 
-  private noticeTitle(handle: PtyHandle, reported: unknown): void {
+  private noticeTitle(handle: PtyHandle, reported: string): void {
     const name = foregroundName(reported)
     if (name === null || name === handle.title) return
     handle.title = name
@@ -485,10 +484,6 @@ export class PtyManager extends EventEmitter {
 
   get(id: string): PtyHandle | undefined {
     return this.ptys.get(id)
-  }
-
-  oncePidIsKnown(id: string, then: (pid: number) => void): void {
-    this.ptys.get(id)?.proc.oncePidIsKnown(then)
   }
 
   pidOf(id: string): number | undefined {
