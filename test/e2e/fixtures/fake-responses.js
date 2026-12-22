@@ -20,6 +20,19 @@ http
       } catch {}
       const outputs = (request.input ?? []).filter((i) => i.type === 'function_call_output')
       fs.appendFileSync(log, JSON.stringify({ url: req.url, outputs }) + '\n')
+      const textOf = (content) =>
+        typeof content === 'string'
+          ? content
+          : (content ?? []).map((part) => part.text ?? '').join('')
+      fs.appendFileSync(
+        `${log}.messages.jsonl`,
+        JSON.stringify({
+          instructions: request.instructions ?? '',
+          messages: (request.input ?? [])
+            .filter((i) => i.role)
+            .map((i) => ({ role: i.role, text: textOf(i.content) }))
+        }) + '\n'
+      )
       const send = (type, data) =>
         res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
       res.writeHead(200, { 'content-type': 'text/event-stream' })
