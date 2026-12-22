@@ -4,6 +4,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { barePath } from '@shared/remoteKey'
 import { gitIgnoredAmong } from './gitIgnored'
+import { realpathSafe } from './projectInfo'
 
 const execFileAsync = promisify(execFile)
 
@@ -66,7 +67,7 @@ function isNoWorktree(tree: string): boolean {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
   }
   const gitdir = /^gitdir: (.+)$/m.exec(dotGit)?.[1]
-  return !!gitdir && !fs.existsSync(path.resolve(tree, gitdir))
+  return !!gitdir && !fs.existsSync(path.resolve(realpathSafe(tree), gitdir))
 }
 
 export async function dropAHalfMadeWorktree(
