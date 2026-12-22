@@ -41,6 +41,7 @@ import {
   AGY_OWNER_TITLE_ENV,
   AGY_START_ENV,
   agyLogLine,
+  tmuxNameTold,
   koloftHookEntry,
   NO_CONVERSATION_YET,
   runWithSh,
@@ -2185,6 +2186,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   // AGY§11 AGY§12
   private onLogLine(run: AgyRun, line: string): void {
+    const tmuxName = tmuxNameTold(line)
+    if (run.remote && tmuxName) run.remote.tmuxName = tmuxName
     const read = agyLogLine(line)
     if (!read) return
     if ('hook' in read) this.learnBrain(run, read.hook.input.artifactDirectoryPath)
@@ -2306,8 +2309,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
     // ADR-0044
-    if (run.remote && state.conversationId)
-      run.remote.tmuxName = state.tmux ?? tmuxSessionName(state.conversationId)
+    if (run.remote && state.conversationId && state.conversationId !== before?.conversationId)
+      run.remote.tmuxName = tmuxSessionName(state.conversationId)
     // AGY§31
     if (!run.info)
       return this.deps.events(run.tabId, {

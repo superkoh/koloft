@@ -56,11 +56,7 @@ import type { BackendId } from '../../../../src/shared/types'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { dq, REMOTE_HOOK_DIR, remoteMachineDir } from '../../../../src/main/remote/paths'
 import { machineHookSettings } from '../../../../src/agents/claude/main/backend'
-import {
-  AGY_HOOK_SCRIPT,
-  AGY_TITLE_SCRIPT,
-  agyLogLine
-} from '../../../../src/agents/agy/main/agyHooks'
+import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '../../../../src/agents/agy/main/agyHooks'
 
 let hookScript: string
 let codexReplyLanguage: string
@@ -240,6 +236,7 @@ describe('injected hook script', () => {
   describe("a tab's name file already holds the new tmux name when the session is renamed, so a close landing between the two still finds the session", () => {
     let home: string
     const nameFile = (tab: string): string => path.join(home, '.koloft', 'tabs', `${tab}.tmux`)
+    const logAtTheFirstTmuxCall = (): string => path.join(home, 'log-at-the-first-tmux-call')
     const tmuxStub = (
       renameExit: number,
       sessionNamedNow = 'k-sess-old',
@@ -252,6 +249,7 @@ describe('injected hook script', () => {
       fs.writeFileSync(
         path.join(stubBin, 'tmux'),
         `#!/bin/sh
+[ -e "${logAtTheFirstTmuxCall()}" ] || cat "$KOLOFT_AGY_LOG" > "${logAtTheFirstTmuxCall()}" 2>/dev/null
 case "$1" in
   display-message) cat ${sessionName} ;;
   rename-session)
@@ -299,11 +297,13 @@ esac
       conversation_title: 'Tidy {the} docs, 文档',
       context_window: { used_percentage: 12.5 }
     }
+    const agySaysPrettyPrinted = JSON.stringify(agySays, null, 2)
+    const agySaysInOneLine = agySaysPrettyPrinted.replaceAll('\n', '')
     const runAgyTitle = (tab: string, extraEnv: Record<string, string> = {}): void => {
       const script = path.join(home, 'agy-title.sh')
       fs.writeFileSync(script, AGY_TITLE_SCRIPT)
       const res = spawnSync('sh', [script], {
-        input: JSON.stringify(agySays, null, 2),
+        input: agySaysPrettyPrinted,
         encoding: 'utf8',
         env: hookEnv({
           ...inTmuxOnTheMachine,
@@ -317,28 +317,18 @@ esac
     }
     const logPointer = (): string => path.join(home, `k-${CONVERSATION}.agy-log`)
     const expectKoloftTold = (tab: string, tmux: string | undefined): void => {
-      const [line, ...more] = fs
-        .readFileSync(path.join(home, `${tab}.agy.jsonl`), 'utf8')
-        .trimEnd()
-        .split('\n')
-      expect(more).toEqual([])
-      expect(JSON.parse(line)).toMatchObject(agySays)
-      const read = agyLogLine(line)
-      expect(read && 'title' in read && read.title).toEqual({
-        conversationId: CONVERSATION,
-        agentState: 'working',
-        confirmationPending: false,
-        title: 'Tidy {the} docs, 文档',
-        contextUsed: 12.5,
-        tmux
-      })
+      const nameLine = tmux ? `{"tmux":"${tmux}"}\n` : ''
+      expect(fs.readFileSync(path.join(home, `${tab}.agy.jsonl`), 'utf8')).toBe(
+        `${agySaysInOneLine}\n${nameLine}`
+      )
     }
 
-    it("Antigravity's title script, once the conversation has its id, and it tells Koloft the new name with all agy reported and points a later attach at this tab's log; on a local tab it renames nothing and tells no name", () => {
+    it("Antigravity's title script, once the conversation has its id, and it logs all agy reported before it asks tmux anything, then the new name, and points a later attach at this tab's log; on a local tab it renames nothing and tells no name", () => {
       const seen = tmuxStub(0)
       runAgyTitle('tabN3')
       expect(fs.readFileSync(seen, 'utf8')).toBe(`k-${CONVERSATION}`)
       expect(fs.readFileSync(nameFile('tabN3'), 'utf8')).toBe(`k-${CONVERSATION}`)
+      expect(fs.readFileSync(logAtTheFirstTmuxCall(), 'utf8')).toBe(`${agySaysInOneLine}\n`)
       expectKoloftTold('tabN3', `k-${CONVERSATION}`)
       expect(fs.readFileSync(logPointer(), 'utf8')).toBe('tabN3.agy.jsonl')
 
@@ -365,6 +355,7 @@ esac
       tmuxStub(1, '')
       runAgyTitle('tabN6')
       expect(fs.existsSync(nameFile('tabN6'))).toBe(false)
+      expectKoloftTold('tabN6', undefined)
     })
 
     it("Antigravity's title script keeps the conversation's name in the file once the session already has it", () => {
