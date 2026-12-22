@@ -596,6 +596,15 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
         ])
       ).toBeCloseTo(2 * FLASH_3_8_CALL_USD, 10)
     })
+
+    it('a session whose first turn fails before the model answers once shows no cost, not $0', async () => {
+      const id = await boundTab()
+      appendConversation(gemini, A, [{ type: 'USER_INPUT', content: ownerTyped('fix the docs') }])
+      say(id, state('working') + state('error', `:msg=${b64('Error 500')}`))
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+      expect(events('usage')[0]).not.toHaveProperty('usage.costUsd')
+      expect(shownOnTheStatusLine(id)).toBe('')
+    })
   })
 
   // ADR-0031 AGY§12

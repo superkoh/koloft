@@ -546,6 +546,7 @@ function costOfEachCallOnItsModel(
   tokensByModel: ReadonlyMap<string, TokenTotals>,
   label: string
 ): number | undefined {
+  if (!tokensByModel.size) return undefined
   let usd = 0
   for (const [model, tokens] of tokensByModel) {
     const pricing = resolvePricing(model || agyModelIdOfLabel(label))
