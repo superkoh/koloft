@@ -99,12 +99,14 @@ export function useGitChangeSet(
     if (!active || !root) return
     const dir = root
     let seq = 0
+    let newestShown = 0
     const fetchGit = (): void => {
       const mine = ++seq
       window.api.fs
         .gitChanges(dir, baseChoice)
         .then((r) => {
-          if (mine !== seq) return
+          if (mine < newestShown) return
+          newestShown = mine
           setBase(r.base)
           setHead((prev) => (sameHead(prev, r.head) ? prev : r.head))
           setGit((prev) => (sameMap(prev, r.status, (x, y) => x === y) ? prev : r.status))
@@ -130,7 +132,7 @@ export function useGitChangeSet(
       if (changed === dir) fetchGit()
     })
     return () => {
-      seq++
+      newestShown = ++seq
       fetchNow.current = null
       watching = false
       off()

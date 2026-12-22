@@ -1732,9 +1732,10 @@ key, a stand-in Messages API that logged each request's model, one run per case:
   - Run by the model through the `Skill` tool, the same skill writes the same
     `command_permissions` attachment but the turn stays on Opus, on both builds.
 
-Koloft dependent: a resume with no model named passes the alias of the family the last
-reply names, unless the user's settings say `opusplan` or name one version
-(`src/agents/claude/main/resumeModel.ts`).
+Koloft dependent: a resume with no model named passes the alias of the family of the last
+reply outside a turn whose `command_permissions` names a model (or of the `modelId` told
+just before that attachment, when it is newer), unless the user's settings say `opusplan`
+or name one version (`src/agents/claude/main/resumeModel.ts`).
 
 **A session's own thinking level lives only in the running process: a bare resume takes the
 user's setting for that exact model, else the default.** 2026-12-21, CC 2.1.354
@@ -1788,12 +1789,29 @@ levels read from each request's `output_config.effort`:
   `model.id`. The `Stop` hook's `effort.level` and the `assistant` record's `effort` take
   the skill's level in its turn; that turn has a `command_permissions` attachment, which
   names no level.
+- **While `model.id` stays the same, `effort.level` there moves only when the person moves
+  it.** 2026-12-22, CC 2.1.356 darwin-arm64, the same setup, one run per case:
+  - Each of the keys ran the command 0.35 to 0.4 s later with the new level. `/effort high`
+    and `/effort auto` did too, 0.33 to 0.35 s after the time on their transcript record;
+    after `auto` it shows the default, so that run looks like a key press. A second
+    `/effort auto`, which changed nothing, ran it not at all.
+  - Another writer putting a `modelSettings` level for the running model in
+    `settings.json`, twice, changed neither `effort.level` nor the level of the next
+    request, with or without a key pressed before.
+  - `/model` ran it within 0.1 s of its record, with the new `model.id`. `xhigh` set with
+    the keys on Opus stayed `xhigh` on Sonnet.
+  - After `/clear` it came with the new `session_id` and the same level. `/effort
+    ultracode` left the level at `medium` and ran nothing.
+  - The JSON was one line ending in a newline, stdin was closed at once, and the command
+    had the variables of Claude Code's own environment (`TMUX`, `TMUX_PANE` and one of
+    Koloft's were read back).
 - The `/effort` and `/model` lines above read the same on 2.1.355 as on 2.1.353
   (2026-12-22, one run each: `/effort high`, `max` and `auto`, `/model sonnet` and `haiku`,
   `s` and Enter in the `/model` picker, `s` in the `/effort` one).
 
 Koloft dependents: Koloft keeps the level each session was launched with, follows the lines
-above (`src/agents/claude/main/claudeOwnPick.ts`) and passes the last one on a resume.
+above (`src/agents/claude/main/claudeOwnPick.ts`) and the level its own status line is given
+(`report_a_changed_level` in `src/main/statusline.ts`), and passes the last one on a resume.
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a
@@ -3208,6 +3226,16 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   prices every token at the short-prompt rate (Codex's long-context tier, CODEX§13, is
   applied per request; this one is not). Both bare ids were in transcripts on the dev Mac on 2026-10-11
   (17 and 5 records).
+  **Opus 5.6 (`claude-opus-5-6`) $4/$20, 1M, cache read $0.20, and Sonnet 5.6
+  (`claude-sonnet-5-6`) $2/$10, 1M, cache read $0.10** — the default `opus` and `sonnet`
+  on most plans since CC 2.1.354. Input, output and window: the 2.1.354 changelog ("Added
+  Claude Opus 5.6 (`claude-opus-5-6`) … 1M context, $4/$20 per Mtok"; "Added Claude Sonnet
+  5.6 (`claude-sonnet-5-6`) … 1M context, $2/$10 per Mtok"). Anthropic's pricing page gives
+  the same input and output, the cache reads (0.05× input on both, as on the 5.5 models),
+  the usual 1.25× and 2× cache writes ($5 and $8; $2.50 and $4) and no long-prompt tier;
+  the claude-api skill's catalog (cached 2026-12-10) agrees on the cache reads. All read
+  2026-12-22. The bare Opus id was in transcripts on the dev Mac that day; the Sonnet one
+  was not yet.
 
 Evidence: probe edge shapes curl-verified 2026-08-17; latency measured 2026-08-19–20;
 classifier fallback seen 2026-08-20. Koloft dependents:
@@ -8561,7 +8589,8 @@ precedence of a project's `settings.json` `model`.
 
 Koloft dependents: the claude shim on the Mac and the `bin/claude` wrapper on a
 remote machine turn the advisor off for each Fable launch and back on for each other one,
-tab or nested, and read a resumed session's model from its transcript
+tab or nested, and read a resumed session's model from its transcript, leaving out what
+follows a `command_permissions` that names a model until the next turn
 (`src/agents/claude/main/advisorOnFable.ts`).
 
 ## §30 Which of a folder's instruction files CC reads
