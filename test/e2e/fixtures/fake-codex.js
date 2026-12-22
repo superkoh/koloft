@@ -959,8 +959,15 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       if (method === 'config/read') {
         const mcpServers = read('fake-codex-mcp-servers.json')
+        const developerInstructions = topLevelStringInConfig('developer_instructions')
         result(id, {
-          config: { model: 'gpt-5.5', ...(mcpServers && { mcp_servers: JSON.parse(mcpServers) }) },
+          config: {
+            model: 'gpt-5.5',
+            ...(mcpServers && { mcp_servers: JSON.parse(mcpServers) }),
+            ...(developerInstructions !== undefined && {
+              developer_instructions: developerInstructions
+            })
+          },
           origins: {},
           layers: []
         })
@@ -1130,6 +1137,20 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
   }
 } else {
   void startTui()
+}
+
+function topLevelStringInConfig(key) {
+  let config = ''
+  try {
+    config = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8')
+  } catch {}
+  for (const line of config.split('\n')) {
+    const t = line.trim()
+    if (t.startsWith('[')) return undefined
+    const m = new RegExp(`^${key}\\s*=\\s*(".*")$`).exec(t)
+    if (m) return JSON.parse(m[1])
+  }
+  return undefined
 }
 
 function trustedInConfig(dir) {

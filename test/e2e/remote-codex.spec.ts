@@ -287,6 +287,37 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
+  // CODEX§15 CODEX§16 CODEX§17
+  test("E-RC-26: a Codex session there reads the machine owner's own ~/.codex/AGENTS.md from Koloft's Codex home, and its app-server is handed the owner's own developer_instructions from ~/.codex/config.toml first, then Koloft's after them", async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const ownersRules = '# Rules\nAlways answer in French.\n'
+    const ownersInstructions = 'Answer like a pirate, said the machine owner.'
+    const owner = path.join(machineHome(env), '.codex')
+    fs.mkdirSync(owner, { recursive: true })
+    fs.writeFileSync(path.join(owner, 'AGENTS.md'), ownersRules, { mode: 0o600 })
+    fs.writeFileSync(
+      path.join(owner, 'config.toml'),
+      `developer_instructions = ${JSON.stringify(ownersInstructions)}\nmodel = "gpt-5.5"\n`,
+      { mode: 0o600 }
+    )
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const server = await startRemoteCodex(page, env)
+      expect(fs.readFileSync(path.join(server.codexHome, 'AGENTS.md'), 'utf8')).toBe(ownersRules)
+      const handed = server.argv
+        .filter((a) => a.startsWith('developer_instructions='))
+        .map((a) => JSON.parse(a.slice('developer_instructions='.length)) as string)
+      expect(handed).toHaveLength(1)
+      expect(handed[0].startsWith(`${ownersInstructions}\n\n`)).toBe(true)
+      expect(handed[0].slice(ownersInstructions.length)).toContain('You are running inside Koloft')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CODEX§14 CODEX§16
   test('E-RC-25: a Codex session there whose screen on this Mac stops before the thread opens at Codex’s question about a retiring model gets "1. Try new model" picked by Koloft, and then starts on the machine and binds', async ({
     env
