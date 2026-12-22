@@ -8046,9 +8046,8 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   manage approvals")" and a `branch` key in the `ReportFindings` schema. `scripts/code-review.mjs` itself, run as it is with `PATH`
   leading to each build, said "2 of 2 reviews finished" for three findings, a `nit` alone
   and `[]`, on both builds with cached flags; its report then lists `important` findings
-  only. That each real run now spends at least one more model turn, with tool calls, and
-  that a slow one may reach the script's 25-minute limit (`RUN_TIME_LIMIT_MINUTES`), is
-  inferred, not checked.
+  only. Real runs do make the second pass, and the slowest of 16 took 7.0 of the script's 25
+  minutes (2.1.356, below).
 - **The `-p` fix for answers cut to their last part (§9) does not reach `/code-review`.**
   Same setup, cached flags: when the review's reply held the findings, then thinking, then
   `Review done.`, `result` was `Review done.` on both builds (and on 2.1.352 with the two
@@ -8084,12 +8083,36 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   then thinking: the `NOTE: this skill ended without a final reply…` text and the findings.
   Findings inside a `thinking` block alone (2.1.355, both models): `NOTE: this skill ended
   without a final reply. No report is included.`, which the script counts as a failed review
-  (read from the code; the script itself was not rerun). How many bugs Opus 5.6 catches was
-  not measured. The changelog's "Fixed `/code-review --base <branch>` often reviewing that
+  (read from the code; the script itself was not rerun). How many bugs Opus 5.6 catches is
+  measured below. The changelog's "Fixed `/code-review --base <branch>` often reviewing that
   branch instead of your own changes (regression in 2.1.349)" does not reach the script: it
   passes a range, which both builds hand the model as "Review target:
   `origin/main...HEAD`". With `--base origin/main` both builds wrote "Review target: `--base
   origin/main`" and sent the same request, so the fault did not show here.
+- **On 2.1.356 two `high` runs on Opus 5.6 caught 6 of the 12, 2 of them only in the second
+  pass.** Measured 2026-12-22 with the command in "How established" but `high` and
+  `--model claude-opus-5-6`, through the claude shim, at most 3 at a time, on the same 8 PRs
+  and 12 bugs (counted over all 8 PRs, not per PR), 2 fresh runs per PR; all 16 finished.
+  The same Fable 5.2 judge read these findings mixed with those of 2.1.329's three `high`
+  runs on Opus 5.5, not told which was which, and gave the old runs 3.3 again. An
+  agent that took no part recomputed the numbers and graded every catch again, with the same
+  result.
+
+  | PRs with bugs, `high` ×2 | bugs caught, of 12 | per PR, list price | median / slowest run |
+  |---|---|---|---|
+  | Opus 5.5, 2.1.329 (one pass) | 3.3 | $4.91 | 6.7 / 13.4 min |
+  | Opus 5.6, 2.1.356, first pass alone | 4 | $3.28 | not split out |
+  | Opus 5.6, 2.1.356, as handed back | 6 | $5.21 | 5.7 / 7.0 min |
+
+  Every run made the second pass described for 2.1.352. Opus 5.5 was not measured on a
+  build that makes it, so the gain cannot be put down to the model. One 5.6 run per PR
+  caught 4 (5.5: 2.3), and 4 of the 6 were handed back by one run of the two. 5.6 caught four
+  bugs that no 5.5 `high` run had (fixed later by #241, #262, #421 and #610; 5.5 at `xhigh`
+  had caught #262 and #610) and missed two that some had (#297 and #374). Leaving out `nit`
+  findings cost one catch: a first pass named #262's bug as a `nit`, and `result` did not
+  hold it. In a blind sample of 24 findings from each side, checked against the code, 1 of
+  5.5's was wrong and none of 5.6's; 5 and 18 were worth fixing. The two runs merged gave 21
+  separate findings a PR beside the known bugs, 12.7 before.
 
 Koloft dependents: `scripts/code-review.mjs` and ADR-0040.
 
