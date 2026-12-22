@@ -290,9 +290,12 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.tabId}"
-rm -f "$S".*
-[ "$1" = ${START_AGAIN} ] || rm -f "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
-${ownerWords}${loginPathToo}
+if [ "$1" = ${START_AGAIN} ]; then
+  rm -f "$S.sock" "$S.pid" "$S.log"
+else
+  rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
+${ownerWords}fi
+${loginPathToo}
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
@@ -347,7 +350,7 @@ signal_and_wait() {
   n=0
   while [ "$n" -lt "$2" ] && any_alive; do sleep 0.2; n=$((n+1)); done
 }
-stop_one() {
+end_one() {
   p="$D/$1.pid"
   if [ -f "$p" ]; then
     pid=$(cat "$p")
@@ -358,6 +361,9 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+}
+stop_one() {
+  end_one "$1"
   rm -f "$D/$1".*
 }`
 
@@ -374,7 +380,7 @@ export const CODEX_SERVER_STARTS_AGAIN_WITHIN_MS = 60_000
 export function startCodexServerAgainCmd(instance: string, tabId: string): string {
   assertSafeNames(instance, tabId)
   return remoteShCommand(
-    `set -a; eval "$(cat)"; set +a\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nstop_one "$1"\n` +
+    `set -a; eval "$(cat)"; set +a\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nend_one "$1"\n` +
       `exec sh "$HOME/.koloft/tabs/$1.sh" ${START_AGAIN} </dev/null`,
     [tabId]
   )
@@ -662,8 +668,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     const threadId = this.o.openThreadId()
     const resumed = threadId ? await this.ownRequest('thread/resume', { threadId }) : undefined
     if (this.stopping || this.ws !== ws) return
-    if (this.onANewServer && (!threadId || refusedForNoTurnYet(resumed)))
-      return this.failure(noLongerRunning(''))
+    if (this.onANewServer && !resumed?.result) return this.failure(noLongerRunning(''))
     this.onANewServer = false
     if (resumed?.result) this.turnRunsIn = threadIsActive(resumed) ? threadId : undefined
     this.resumeOnceItsFirstTurnStarts = refusedForNoTurnYet(resumed) ? threadId : undefined
@@ -755,7 +760,7 @@ export class MachineCodexUpstream implements CodexUpstream {
         if (ran.code !== SSH_LINK_BROKE_EXIT) this.replacements++
         if (sshLinkBroke(ran)) return this.connectLater()
         if (ran.code !== 0)
-          return this.failure(noLongerRunning(ran.stderr.trim() || ran.stdout.toString()))
+          return this.failure(noLongerRunning(ran.stdout.toString().trim() || ran.stderr))
         this.connect()
       },
       (error) => this.failure(asError(error))
