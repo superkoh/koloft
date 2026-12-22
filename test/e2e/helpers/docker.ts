@@ -5,7 +5,7 @@ import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
 import { shq } from '../../../src/shared/shellQuote'
-import { seedSettings, type E2EEnv } from './env'
+import { addKeychainEntry, seedSettings, type E2EEnv } from './env'
 import { writeExec } from './remote'
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures')
@@ -516,14 +516,18 @@ function claudeTokenFromKeychain(): string {
 
 const LINUX_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE_LINUX ?? ''
 const CLAUDE_TOKEN = process.env.KOLOFT_SMOKE_OAUTH_TOKEN || claudeTokenFromKeychain()
-export const HAVE_LINUX_CLAUDE = fs.existsSync(LINUX_CLAUDE) && !!CLAUDE_TOKEN
+export const HAVE_LINUX_CLAUDE_BINARY = fs.existsSync(LINUX_CLAUDE)
+export const NEEDS_LINUX_CLAUDE_BINARY =
+  'set KOLOFT_SMOKE_CLAUDE_LINUX (a Linux claude binary for the lab machine’s CPU)'
+export const HAVE_LINUX_CLAUDE = HAVE_LINUX_CLAUDE_BINARY && !!CLAUDE_TOKEN
 export const NEEDS_LINUX_CLAUDE =
   'set KOLOFT_SMOKE_CLAUDE_LINUX (a Linux claude binary for the lab machine’s CPU) and KOLOFT_SMOKE_OAUTH_TOKEN or KOLOFT_SMOKE_ACCOUNT'
 
 export function installClaudeOnTheMachine(
   lab: SshLab,
   binary: string,
-  alsoTrusted: string[] = []
+  alsoTrusted: string[] = [],
+  alsoInClaudeJson: Record<string, unknown> = {}
 ): void {
   installOnTarget(lab, binary, '/usr/local/bin/claude')
   // CC§9 CC§10
@@ -532,6 +536,7 @@ export function installClaudeOnTheMachine(
     'kuser',
     `printf '%s' ${JSON.stringify(
       JSON.stringify({
+        ...alsoInClaudeJson,
         hasCompletedOnboarding: true,
         projects: Object.fromEntries(
           ['/home/kuser/proj', ...alsoTrusted].map((dir) => [dir, { hasTrustDialogAccepted: true }])
@@ -558,6 +563,60 @@ export function useRealClaudeOnTheMachine(
     : {}
   keychain['koloft-dev-claude-oauth'] = { alpha: CLAUDE_TOKEN }
   fs.writeFileSync(env.keychainFile, JSON.stringify(keychain))
+}
+
+const FAKE_MESSAGES_PORT = 8092
+const PLAYWRIGHT_MCP = '@playwright/mcp@0.0.88'
+export const PLAYWRIGHT_MCP_THE_OWNER_ADDED = {
+  playwright: { command: 'playwright-mcp', args: [] as string[] }
+}
+export const FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED = 'the page is open'
+
+// CC§7 CC§22
+export function useRealClaudeWithPlaywrightMcpAndAFakeModelOnTheMachine(
+  env: E2EEnv,
+  lab: SshLab
+): void {
+  installClaudeOnTheMachine(lab, LINUX_CLAUDE, [], { mcpServers: PLAYWRIGHT_MCP_THE_OWNER_ADDED })
+  runOnTargetAsRoot(lab, `npm install -g --no-audit --no-fund ${PLAYWRIGHT_MCP}`)
+  const asksBeforeAToolNoRuleAllows = {
+    permissions: { defaultMode: 'default' },
+    env: { ENABLE_TOOL_SEARCH: 'false' }
+  }
+  runOnTarget(
+    lab,
+    'kuser',
+    `mkdir -p .claude && printf '%s' ${shq(JSON.stringify(asksBeforeAToolNoRuleAllows))} > .claude/settings.json`
+  )
+  const at = '/usr/local/lib/fake-messages.js'
+  dk(['cp', path.join(FIXTURES, 'fake-messages.js'), `${lab.target}:${at}`])
+  dk(
+    labExec(
+      lab.target,
+      [
+        'node',
+        at,
+        String(FAKE_MESSAGES_PORT),
+        'mcp__playwright__browser_navigate',
+        FAKE_MODEL_SAYS_ONCE_ITS_TOOL_ANSWERED
+      ],
+      ['-d', '-u', 'kuser']
+    )
+  )
+  addKeychainEntry(env, 'koloft-dev-custom-endpoint', 'fake-model', 'a-made-up-token')
+  seedSettings(env, {
+    accounts: [
+      {
+        name: 'fake-model',
+        kind: 'custom',
+        enabled: true,
+        fable: 'unknown',
+        status: 'ok',
+        addedAt: 1,
+        baseUrl: `http://127.0.0.1:${FAKE_MESSAGES_PORT}`
+      }
+    ]
+  })
 }
 
 export function transcriptOnTarget(lab: SshLab, sessionId: string): string {

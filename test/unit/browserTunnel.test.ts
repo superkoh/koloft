@@ -2,7 +2,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync, type ChildProcess } from 'child_process'
+import http from 'http'
+import type { AddressInfo } from 'net'
+import { WebSocket, WebSocketServer } from 'ws'
 import {
   BrowserTunnels,
   addressFilesCmd,
@@ -14,6 +17,7 @@ import {
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME,
   PLAYWRIGHT_CLI_VERSION
 } from '../../src/main/remote/playwrightCli'
+import { BROWSER_RELAY_FILE, BROWSER_RELAY_JS } from '../../src/main/remote/browserRelay'
 import type { RunResult } from '../../src/main/remote/ssh'
 
 const HOST = 'devbox'
@@ -287,6 +291,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
       listeners?: { port: number; uid: number }[]
       readOnly?: string[]
       xdgCacheHome?: string
+      mcpAddressOfItsClaude?: string
     } = {}
   ): {
     home: string
@@ -325,6 +330,9 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
             HOME: home,
             PATH: `${bin}:/usr/bin:/bin`,
             KOLOFT_TAB_ID: 'tab1',
+            ...(opts.mcpAddressOfItsClaude && {
+              PLAYWRIGHT_MCP_CDP_ENDPOINT: opts.mcpAddressOfItsClaude
+            }),
             ...(opts.listeners && { KOLOFT_TEST_PROC_NET_TCP: tcp })
           }
         })
@@ -394,6 +402,21 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(r.env).not.toContain('PLAYWRIGHT_MCP_CDP_ENDPOINT')
     expect(r.stderr).toContain('no way to the Workbench browser')
     expect(r.stderr).toContain('playwright-cli.js snapshot')
+  })
+
+  // ADR-0062
+  it('run by a Claude Code that was handed an address for its Playwright MCP, never goes to that one: it uses the address in its tab’s file, and none when there is no file', () => {
+    const mcpAddressOfItsClaude = 'ws://127.0.0.1:40009/?key'
+    const withFile = machine({
+      installed: true,
+      mcpAddressOfItsClaude,
+      address: relay(40001, PATH_A)
+    }).run()
+    expect(withFile.env).toContain(`PLAYWRIGHT_MCP_CDP_ENDPOINT=${relay(40001, PATH_A)}\n`)
+    fs.rmSync(path.join(dir, 'home'), { recursive: true })
+    const withNone = machine({ installed: true, mcpAddressOfItsClaude }).run()
+    expect(withNone.env).not.toContain('PLAYWRIGHT_MCP_CDP_ENDPOINT')
+    expect(withNone.stderr).toContain('no way to the Workbench browser')
   })
 
   it('fetches the version this Koloft ships with npm on first use, into a folder of its own, and never again', () => {
@@ -485,4 +508,128 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(r.stderr).not.toContain('could not be installed')
     expect(mc.npmCalls()).toEqual([])
   })
+})
+
+// PLATFORM§17 PLATFORM§33 ADR-0062
+describe('the address a remote Claude Code hands its Playwright MCP, which stays the same while the tab’s own changes', () => {
+  const A_DROPPED_LINE_IS_SEEN_WITHIN = { timeout: 10_000, interval: 50 }
+  const THE_RELAY_LOOKED_AT_THE_FILE_AGAIN_MS = 2500
+  const processes: ChildProcess[] = []
+  const browsers: http.Server[] = []
+  const sockets: WebSocket[] = []
+  afterEach(() => {
+    for (const s of sockets.splice(0)) s.terminate()
+    for (const p of processes.splice(0)) p.kill('SIGKILL')
+    for (const b of browsers.splice(0)) {
+      b.closeAllConnections()
+      b.close()
+    }
+  })
+
+  interface Browser {
+    address: string
+    connections: () => number
+  }
+
+  async function browser(name: string): Promise<Browser> {
+    let connections = 0
+    const server = http.createServer((_, res) => res.writeHead(400).end())
+    server.on('connection', () => connections++)
+    new WebSocketServer({ server, path: `/cdp/${name}` }).on('connection', (ws) =>
+      ws.on('message', (m) => ws.send(`${name} heard ${String(m)}`))
+    )
+    browsers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return {
+      address: relay((server.address() as AddressInfo).port, name),
+      connections: () => connections
+    }
+  }
+
+  const theTabsAddressIs = (address: string): void =>
+    expect(runOnMachine(addressFilesCmd([['tab1', address]])).code).toBe(0)
+
+  async function addressForTheMcp(): Promise<string> {
+    const script = path.join(dir, BROWSER_RELAY_FILE)
+    fs.writeFileSync(script, BROWSER_RELAY_JS)
+    const tabs = path.join(dir, 'machine', '.koloft', 'tabs')
+    const p = spawn(process.execPath, [script, tabs, 'tab1'], {
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    processes.push(p)
+    return new Promise((resolve) => p.stdout!.once('data', (b) => resolve(String(b).trim())))
+  }
+
+  const connected = (address: string): Promise<WebSocket> =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(address)
+      sockets.push(ws)
+      ws.once('open', () => resolve(ws)).once('error', reject)
+    })
+
+  const says = (ws: WebSocket, text: string): Promise<string> =>
+    new Promise((resolve) => {
+      ws.once('message', (m) => resolve(String(m)))
+      ws.send(text)
+    })
+
+  const refusal = (address: string): Promise<{ status?: number; why: string }> =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(address)
+      ws.on('error', reject)
+      ws.on('open', () => reject(new Error(`${address} let a connection in`)))
+      ws.on('unexpected-response', (_, res) => {
+        let why = ''
+        res.on('data', (d) => (why += String(d)))
+        res.on('end', () => resolve({ status: res.statusCode, why }))
+      })
+    })
+
+  it('carries a connection to the browser the tab’s file names now; one without the key, as another account on the machine would make, is refused and never reaches the browser', async () => {
+    const workbench = await browser('one')
+    theTabsAddressIs(workbench.address)
+    const address = await addressForTheMcp()
+    const { host, search } = new URL(address)
+    for (const wrong of [
+      `ws://${host}/`,
+      `ws://${host}/?${'0'.repeat(32)}`,
+      `ws://${host}/cdp/one`
+    ])
+      expect((await refusal(wrong)).status).toBe(403)
+    expect((await fetch(`http://${host}/json/version${search}`)).status).toBe(403)
+    expect(workbench.connections()).toBe(0)
+    expect(await says(await connected(address), 'hello')).toBe('one heard hello')
+  })
+
+  it('once the tab’s file names a new port and secret, as after ssh came back, drops a connection the old port still holds open without answering, and the next one at the same address reaches the new browser', async () => {
+    theTabsAddressIs((await browser('one')).address)
+    const address = await addressForTheMcp()
+    const open = await connected(address)
+    expect(await says(open, 'hello')).toBe('one heard hello')
+    theTabsAddressIs((await browser('two')).address)
+    await expect.poll(() => open.readyState, A_DROPPED_LINE_IS_SEEN_WITHIN).toBe(WebSocket.CLOSED)
+    expect(await says(await connected(address), 'again')).toBe('two heard again')
+  }, 20_000)
+
+  const NO_WAY_YET = { status: 503, why: expect.stringContaining('browser control is off') }
+
+  it('once browser control is switched off and the tab’s file goes, drops an open connection and refuses the next one with the reason', async () => {
+    theTabsAddressIs((await browser('one')).address)
+    const address = await addressForTheMcp()
+    const open = await connected(address)
+    theTabsAddressIs('')
+    await expect.poll(() => open.readyState, A_DROPPED_LINE_IS_SEEN_WITHIN).toBe(WebSocket.CLOSED)
+    expect(await refusal(address)).toEqual(NO_WAY_YET)
+  }, 20_000)
+
+  it('before the tab’s address is there a connection is refused with the reason, and one made the moment it is there stays open, so the call that made it does not fail halfway', async () => {
+    const workbench = await browser('one')
+    const address = await addressForTheMcp()
+    expect(await refusal(address)).toEqual(NO_WAY_YET)
+    theTabsAddressIs(workbench.address)
+    const open = await connected(address)
+    await new Promise((resolve) => setTimeout(resolve, THE_RELAY_LOOKED_AT_THE_FILE_AGAIN_MS))
+    expect(open.readyState).toBe(WebSocket.OPEN)
+    expect(await says(open, 'hello')).toBe('one heard hello')
+  }, 20_000)
 })
