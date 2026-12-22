@@ -1399,11 +1399,22 @@ describe.each([
   )
 
   it.each([
-    { gitdir: 'an absolute', relativePaths: 'false' },
-    { gitdir: 'a relative', relativePaths: 'true' }
+    { gitdir: 'an absolute', relativePaths: 'false', claudeFolder: 'a plain folder' },
+    { gitdir: 'a relative', relativePaths: 'true', claudeFolder: 'a plain folder' },
+    {
+      gitdir: 'a relative',
+      relativePaths: 'true',
+      claudeFolder: 'a link to a folder outside the repo',
+      linkedTo: path.join('elsewhere', 'deeper', 'claude')
+    }
   ])(
-    'leaves the worktree git worktree add made alone when the add still ended with an error, its .git file holding $gitdir path',
-    async ({ relativePaths }) => {
+    'leaves the worktree git worktree add made alone when the add still ended with an error, its .git file holding $gitdir path and .claude being $claudeFolder',
+    async ({ relativePaths, linkedTo }) => {
+      if (linkedTo) {
+        const target = path.join(world.home, linkedTo)
+        fs.mkdirSync(target, { recursive: true })
+        fs.symlinkSync(target, path.join(world.repo, '.claude'))
+      }
       execFileSync('git', ['-C', world.repo, 'config', 'worktree.useRelativePaths', relativePaths])
       fs.writeFileSync(
         path.join(world.repo, '.git', 'hooks', 'post-checkout'),
