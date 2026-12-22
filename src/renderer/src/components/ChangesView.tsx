@@ -259,6 +259,8 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         ? []
         : paths.filter((p) => git[p] === 'untracked' && !map[p]).slice(0, UNTRACKED_DIFF_SPAWN_CAP)
       setAgg((prev) => mergeSections(prev, map))
+      const listIsOlderThanTheDiff = secs.some((s) => !map[`${toplevel}/${s.rel}`])
+      if (listIsOlderThanTheDiff) onReread()
       setLoad({
         done: true,
         failed: false,

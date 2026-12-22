@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest'
+import type { GitChanges } from '../../src/shared/types'
+
+const ROOT = '/repo'
+const README = `${ROOT}/README.md`
+const README_DIFF = [
+  'diff --git a/README.md b/README.md',
+  'index 1111111..2222222 100644',
+  '--- a/README.md',
+  '+++ b/README.md',
+  '@@ -1 +1,2 @@',
+  ' # readme',
+  '+one more line',
+  ''
+].join('\n')
+
+const clean: GitChanges = {
+  base: 'abc',
+  head: { branch: 'work' },
+  status: {},
+  numstat: {},
+  missing: false
+}
+const readmeChanged: GitChanges = {
+  ...clean,
+  status: { [README]: 'modified' },
+  numstat: { [README]: { added: 1, removed: 0 } }
+}
+
+let dirChanged: (root: string) => void = () => {}
+const gitChanges = vi.fn<() => Promise<GitChanges>>()
+const gitDiff = vi.fn(async () => ({
+  text: README_DIFF,
+  truncated: false,
+  notRepo: false,
+  toplevel: ROOT
+}))
+;(window as unknown as { api: unknown }).api = {
+  fs: {
+    gitChanges,
+    gitDiff,
+    gitFileDiff: async () => ({ text: '', truncated: false }),
+    gitFileDiffFull: async () => ({ text: '', truncated: false }),
+    gitHeadLog: async () => null,
+    watchDir: async () => true,
+    unwatchDir: () => {},
+    watchFile: () => {},
+    unwatchFile: () => {},
+    onFileChange: () => () => {},
+    onDirChange: (cb: typeof dirChanged) => {
+      dirChanged = cb
+      return () => {}
+    }
+  }
+}
+
+const { render, cleanup, act, screen, waitFor } = await import('@testing-library/react')
+const { ChangesView } = await import('../../src/renderer/src/components/ChangesView')
+const { useGitChangeSet } = await import('../../src/renderer/src/components/gitChangeSet')
+const { DEFAULT_FILTERS } = await import('../../src/renderer/src/components/filesModel')
+
+beforeAll(() => {
+  globalThis.IntersectionObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as unknown as typeof IntersectionObserver
+  globalThis.ResizeObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  gitChanges.mockReset()
+  gitDiff.mockClear()
+})
+
+const noop = (): void => {}
+
+function Changes() {
+  const { git, numstat, base, firstReadFailed, reread } = useGitChangeSet(
+    ROOT,
+    true,
+    'merge-base',
+    0
+  )
+  return (
+    <ChangesView
+      root={ROOT}
+      base={base}
+      firstReadFailed={firstReadFailed}
+      onReread={reread}
+      git={git}
+      numstat={numstat}
+      filters={DEFAULT_FILTERS}
+      session={null}
+      refreshNonce={0}
+      anchor={null}
+      active
+      onOpenWeb={noop}
+      sideWidth={200}
+      onSplit={noop}
+      onContextMenu={noop}
+      onScrollRequest={noop}
+      commentTo={{ blocked: null, put: async () => true } as never}
+      streamRef={{ current: null }}
+    />
+  )
+}
+
+const listed = (): string[] =>
+  [...document.querySelectorAll<HTMLElement>('.cv-blk')].map((el) => el.dataset.path ?? '')
+const settle = (): Promise<void> =>
+  act(async () => void (await new Promise((r) => setTimeout(r, 50))))
+
+describe('Changes when the file watcher is late or busy', () => {
+  it('a file edited after the list was read shows once the diff names it, with no word from the watcher', async () => {
+    gitChanges.mockResolvedValueOnce(clean).mockResolvedValue(readmeChanged)
+    render(<Changes />)
+    await waitFor(() => expect(listed()).toEqual(['README.md']))
+  })
+
+  it('a diff that names a file git never lists asks for the list once more, not over and over', async () => {
+    gitChanges.mockResolvedValue(clean)
+    render(<Changes />)
+    await waitFor(() => expect(gitChanges).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(gitChanges).toHaveBeenCalledTimes(2)
+    expect(gitDiff).toHaveBeenCalledTimes(1)
+  })
+
+  it('the list shows while changes keep coming faster than git answers', async () => {
+    const answers: ((r: GitChanges) => void)[] = []
+    gitChanges.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    render(<Changes />)
+    await act(async () => dirChanged(ROOT))
+    expect(answers).toHaveLength(2)
+    await act(async () => answers[0](readmeChanged))
+    expect(listed()).toEqual(['README.md'])
+    expect(screen.queryByText('Reading the change set…')).toBeNull()
+  })
+
+  it('an answer that arrives after a newer one is dropped', async () => {
+    const answers: ((r: GitChanges) => void)[] = []
+    gitChanges.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    render(<Changes />)
+    await act(async () => dirChanged(ROOT))
+    await act(async () => answers[1](readmeChanged))
+    await act(async () => answers[0](clean))
+    await settle()
+    expect(listed()).toEqual(['README.md'])
+  })
+})
