@@ -219,6 +219,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
   const trigger = useRef({ refreshNonce, retryNonce, base, root })
   const failed = useRef(false)
+  const askedToList = useRef<ReadonlySet<string>>(new Set())
   const rootTheBaselineIsFor = useRef(root)
   useEffect(() => {
     // ADR-0024
@@ -259,8 +260,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         ? []
         : paths.filter((p) => git[p] === 'untracked' && !map[p]).slice(0, UNTRACKED_DIFF_SPAWN_CAP)
       setAgg((prev) => mergeSections(prev, map))
-      const listIsOlderThanTheDiff = secs.some((s) => !map[`${toplevel}/${s.rel}`])
-      if (listIsOlderThanTheDiff) onReread()
+      const unlisted = secs.map((s) => `${toplevel}/${s.rel}`).filter((p) => !map[p])
+      const listNotYetAskedForThem = unlisted.some((p) => !askedToList.current.has(p))
+      askedToList.current = new Set(unlisted)
+      if (listNotYetAskedForThem) onReread()
       setLoad({
         done: true,
         failed: false,

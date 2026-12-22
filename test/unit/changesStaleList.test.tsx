@@ -124,13 +124,25 @@ describe('Changes when the file watcher is late or busy', () => {
     await waitFor(() => expect(listed()).toEqual(['README.md']))
   })
 
-  it('a diff that names a file git never lists asks for the list once more, not over and over', async () => {
-    gitChanges.mockResolvedValue(clean)
+  it('a file the diff names but git never lists costs one more read of the list, not one more at every later change', async () => {
+    const other = `${ROOT}/other.md`
+    const otherWithLines = (added: number): GitChanges => ({
+      ...clean,
+      status: { [other]: 'modified' },
+      numstat: { [other]: { added, removed: 0 } }
+    })
+    gitChanges.mockResolvedValue(otherWithLines(1))
     render(<Changes />)
     await waitFor(() => expect(gitChanges).toHaveBeenCalledTimes(2))
     await settle()
     expect(gitChanges).toHaveBeenCalledTimes(2)
-    expect(gitDiff).toHaveBeenCalledTimes(1)
+
+    const diffsSoFar = gitDiff.mock.calls.length
+    gitChanges.mockResolvedValue(otherWithLines(2))
+    await act(async () => dirChanged(ROOT))
+    await waitFor(() => expect(gitDiff.mock.calls.length).toBeGreaterThan(diffsSoFar))
+    await settle()
+    expect(gitChanges).toHaveBeenCalledTimes(3)
   })
 
   it('the list shows while changes keep coming faster than git answers', async () => {
