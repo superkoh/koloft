@@ -9,21 +9,23 @@ import {
 
 const AT = 'Thu Nov 12 00:51:03 2026    '
 const KOLOFT = 100
+const TERMINAL_HOST = 110
 const PS = [
   `  100     1  200000 ${AT} /Applications/Koloft.app/Contents/MacOS/Koloft`,
-  `  200   100  300000 ${AT} /Users/me/.local/bin/claude --settings x KOLOFT_TAB_ID=pty-1 HOME=/Users/me`,
+  `  110   100   60000 ${AT} /Applications/Koloft.app/Contents/Resources/node /Applications/Koloft.app/Contents/Resources/terminal-host/terminalHost.js`,
+  `  200   110  300000 ${AT} /Users/me/.local/bin/claude --settings x KOLOFT_TAB_ID=pty-1 HOME=/Users/me`,
   `  201   200   50000 ${AT} node vitest KOLOFT_TAB_ID=pty-1 PATH=/bin`,
   `  202   201  900000 ${AT} /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless`,
   `  203   200  100000 ${AT} /Users/me/.local/bin/claude -p KOLOFT_TAB_ID=pty-1`,
-  `  300   100  250000 ${AT} /Users/me/.local/bin/codex --remote ws://x KOLOFT_TAB_ID=pty-2`,
+  `  300   110  250000 ${AT} /Users/me/.local/bin/codex --remote ws://x KOLOFT_TAB_ID=pty-2`,
   `  400     1   40000 Mon Nov  9 04:15:47 2026     node daemon.js KOLOFT_TAB_ID=pty-1`,
   `  600   201   10000 ${AT} node child KOLOFT_TAB_ID=pty-9`,
   `  700     1  200000 ${AT} /opt/homebrew/bin/node /opt/homebrew/bin/claude --settings y KOLOFT_TAB_ID=pty-3`,
   `  800   100  150000 ${AT} /Users/me/.local/bin/codex app-server --stdio KOLOFT_TAB_ID=pty-4`,
   `  801   800   90000 ${AT} /bin/zsh -lc npm test`,
-  `  900   100  120000 ${AT} /Users/me/.local/share/agy/agy-bin-1.4.0 KOLOFT_TAB_ID=pty-5`,
+  `  900   110  120000 ${AT} /Users/me/.local/share/agy/agy-bin-1.4.0 KOLOFT_TAB_ID=pty-5`,
   `  901   900   30000 ${AT} node srv.mjs`,
-  `  950   100   20000 ${AT} /bin/zsh -l KOLOFT_TAB_ID=pty-6`,
+  `  950   110   20000 ${AT} /bin/zsh -l KOLOFT_TAB_ID=pty-6`,
   `  951   950   20000 ${AT} /bin/sh /Users/me/rc-helper`
 ].join('\n')
 
@@ -64,7 +66,7 @@ describe('what a slowed process started since', () => {
 describe('which of a tab’s processes are tools that may give way', () => {
   const trees = treesByTab(parseTaggedTable(PS))
   const tools = (tab: string): number[] =>
-    toolsOf(trees.get(tab) ?? [], KOLOFT)
+    toolsOf(trees.get(tab) ?? [], [KOLOFT, TERMINAL_HOST])
       .map((p) => p.pid)
       .sort((a, b) => a - b)
 
@@ -76,7 +78,7 @@ describe('which of a tab’s processes are tools that may give way', () => {
     expect(tools('pty-4')).toEqual([801])
   })
 
-  it('never the process Koloft started for the tab, whatever its command line says', () => {
+  it('never the process the terminal host started for the tab, whatever its command line says', () => {
     expect(tools('pty-5')).toEqual([901])
     expect(tools('pty-6')).toEqual([951])
   })

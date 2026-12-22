@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
+import { TERMINAL_HOST_FOLDER } from './packagedLocks'
 
 // PLATFORM§4
 export function unpackedModulePath(...parts: string[]): string {
@@ -22,4 +23,11 @@ export function shippedNode(): string {
   if (!app.isPackaged && !fs.existsSync(node))
     throw new Error(`${node} is missing: run node scripts/fetch-vendor.cjs`)
   return node
+}
+
+// ADR-0060 ADR-0061
+export function terminalHostProgram(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, TERMINAL_HOST_FOLDER, 'terminalHost.js')
+    : path.join(__dirname, 'terminalHost.js')
 }

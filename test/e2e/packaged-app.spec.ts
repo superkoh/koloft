@@ -112,8 +112,14 @@ async function expectTheChangedCopyNeverRan(env: E2EEnv, copy: string, run: Run)
   expect(playwrightCliWritten(env)).toBe(false)
 }
 
-const ptyDirOf = (app: string): string =>
-  path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'node-pty')
+const resourcesOf = (app: string): string => path.join(app, 'Contents', 'Resources')
+
+const filesUnder = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => path.relative(dir, path.join(d.parentPath, d.name)))
+    .sort()
 
 interface Run {
   child: ChildProcess
@@ -195,12 +201,17 @@ function portAnswers(port: number): Promise<boolean> {
   })
 }
 
-function renameAFileInTheAsarHeader(asar: string): void {
+function headerOf(asar: string): { at: number; text: string } {
+  const at = 16
   const bytes = fs.readFileSync(asar)
-  const headerEnd = 16 + bytes.readUInt32LE(12)
-  const name = bytes.indexOf('"LICENSE"')
-  expect(name).toBeGreaterThan(16)
-  expect(name).toBeLessThan(headerEnd)
+  return { at, text: bytes.toString('latin1', at, at + bytes.readUInt32LE(12)) }
+}
+
+function renameAFileInTheAsarHeader(asar: string): void {
+  const header = headerOf(asar)
+  const inHeader = header.text.indexOf('"LICENSE"')
+  expect(inHeader).toBeGreaterThan(0)
+  const name = header.at + inHeader
   const fd = fs.openSync(asar, 'r+')
   fs.writeSync(fd, Buffer.from('X'), 0, 1, name + 1)
   fs.closeSync(fd)
@@ -281,33 +292,49 @@ test.describe('the packaged Koloft.app runs no code but its own', () => {
     }
   })
 
-  test('only the two native files node-pty loads sit outside app.asar', () => {
-    const ptyDir = ptyDirOf(koloftApp)
-    const files = fs
-      .readdirSync(ptyDir, { recursive: true, withFileTypes: true })
-      .filter((d) => d.isFile())
-      .map((d) => path.relative(ptyDir, path.join(d.parentPath, d.name)))
-      .sort()
-    expect(files).toEqual(['build/Release/pty.node', 'build/Release/spawn-helper'])
+  test('of node-pty only what the terminal host loads ships, beside it in terminal-host, and none of it is left in app.asar or app.asar.unpacked', () => {
+    const resources = resourcesOf(koloftApp)
+    const shipped = filesUnder(path.join(resources, 'terminal-host'))
+    const scripts = shipped.filter((file) => file.startsWith('node_modules/node-pty/lib/'))
+    expect(scripts).toContain('node_modules/node-pty/lib/index.js')
+    expect(scripts.filter((file) => !file.endsWith('.js') || file.endsWith('.test.js'))).toEqual([])
+    expect(shipped.filter((file) => !scripts.includes(file))).toEqual([
+      'node_modules/node-pty/LICENSE',
+      'node_modules/node-pty/build/Release/pty.node',
+      'node_modules/node-pty/build/Release/spawn-helper',
+      'node_modules/node-pty/package.json',
+      'terminalHost.js'
+    ])
+    expect(
+      filesUnder(path.join(resources, 'app.asar.unpacked')).filter((file) =>
+        file.includes('node-pty')
+      )
+    ).toEqual([])
+    const listed = headerOf(path.join(resources, 'app.asar')).text
+    expect(listed).toContain('"index.js":{')
+    expect(listed).not.toContain('"node-pty":{')
+    expect(listed).not.toContain('"terminalHost.js":{')
   })
 
-  test('a changed pty.node stops it before it starts, saying which file changed', async ({
-    env
-  }) => {
-    allowTimeToStartChangedCopies(1)
-    const copy = copyOfTheApp(env)
-    fs.appendFileSync(path.join(ptyDirOf(copy), 'build', 'Release', 'pty.node'), 'changed')
-    const run = start(env, { app: copy })
-    try {
-      await expectTheChangedCopyNeverRan(env, copy, run)
-      const macOSHeldItBeforeKoloftCouldSpeak = signedByADeveloper && run.output() === ''
-      if (!macOSHeldItBeforeKoloftCouldSpeak) {
-        expect(run.output()).toContain('node_modules/node-pty/build/Release/pty.node')
+  for (const { what, file } of [
+    { what: 'a changed', file: 'terminal-host/terminalHost.js' },
+    { what: 'a changed', file: 'terminal-host/node_modules/node-pty/build/Release/pty.node' },
+    { what: 'an added', file: 'terminal-host/node_modules/node-pty.js' }
+  ])
+    test(`${what} ${file} stops it before it starts, saying which file it is`, async ({ env }) => {
+      allowTimeToStartChangedCopies(1)
+      const copy = copyOfTheApp(env)
+      expect(fs.existsSync(path.join(resourcesOf(copy), file))).toBe(what === 'a changed')
+      fs.appendFileSync(path.join(resourcesOf(copy), file), '\n')
+      const run = start(env, { app: copy })
+      try {
+        await expectTheChangedCopyNeverRan(env, copy, run)
+        const macOSHeldItBeforeKoloftCouldSpeak = signedByADeveloper && run.output() === ''
+        if (!macOSHeldItBeforeKoloftCouldSpeak) expect(run.output()).toContain(file)
+      } finally {
+        await stop(run)
       }
-    } finally {
-      await stop(run)
-    }
-  })
+    })
 
   test('a changed app.asar header does not run, nor an app folder in place of app.asar', async ({
     env

@@ -2029,6 +2029,12 @@ inferred, not checked.
   on macOS 27, a scratch script; pinned by a unit test.)
 - **`https.get` throws synchronously on a non-https URL**; during a redirect that throw
   is inside the parent response callback and escapes to `uncaughtException`.
+- **`process.exit()` can hang for good**: the main thread waits for V8's background
+  compile thread, and that thread waits for the main thread to collect garbage. Seen
+  once, in a terminal host whose stack was sampled about 13 minutes after it had called
+  `process.exit(0)`; 2800 exits made on purpose afterwards (2500 of them on Node 24.23.0)
+  did not repeat it (2026-12-21, macOS 27.2). A process that must be gone kills itself
+  with SIGKILL instead.
 - **A failed `fetch`'s error `cause` chain can turn the request options into text,
   Authorization header included.**
 
@@ -2139,6 +2145,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
     10 of 10 runs.
 
   No run of 40+ saw the queued text reach a new pty given the same fd number.
+- **node-pty cannot open a terminal from inside `app.asar.unpacked`.** It turns the first
+  `app.asar` in its own folder's path into `app.asar.unpacked` to find `spawn-helper`
+  (`lib/unixTerminal.js`), so a copy already loaded from `app.asar.unpacked` looks in
+  `app.asar.unpacked.unpacked`. Read 2026-12-21 in the 1.2.0-beta.19 source, not run.
+- **The binary built against Electron's headers loads in plain Node too.** Measured
+  2026-12-21: `pty.node` from `npm run rebuild` (Electron 43.9.1, node-pty 1.2.0-beta.19)
+  opened terminals in Node 24.23.0.
 
 ## §30 git
 

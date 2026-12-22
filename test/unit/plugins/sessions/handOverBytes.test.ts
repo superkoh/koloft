@@ -3,26 +3,6 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 
-const terminal = vi.hoisted(() => {
-  const spawned: { file: string; args: string[]; env: NodeJS.ProcessEnv }[] = []
-  return {
-    spawned,
-    spawn: (file: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
-      spawned.push({ file, args, env: opts.env })
-      return {
-        pid: process.pid,
-        onData() {},
-        onExit() {},
-        write() {},
-        resize() {},
-        kill() {},
-        process: 'zsh'
-      }
-    }
-  }
-})
-vi.mock('node-pty', () => ({ spawn: terminal.spawn }))
-
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
   const nos = await import('node:os')
@@ -85,6 +65,7 @@ import {
   sameOnEveryRun,
   type World
 } from '../../helpers/agentTabs'
+import { FakeTerminals } from '../../helpers/fakeTerminals'
 
 const PINNED = './hand-over-bytes'
 const NEW_TAB = 'pty-new'
@@ -139,12 +120,13 @@ const KINDS: (Kind & { file: string; says: string })[] = [
 ]
 
 let world: World
+let opened: FakeTerminals
 let stops: (() => Promise<void>)[]
 
 beforeEach(() => {
   world = makeWorld()
   stops = []
-  terminal.spawned.length = 0
+  opened = new FakeTerminals()
   appServer.started.length = 0
 })
 
@@ -154,7 +136,7 @@ afterEach(async () => {
 })
 
 function koloftsTerminals(): PtyManager {
-  const terminals = new PtyManager()
+  const terminals = new PtyManager(opened)
   terminals.shimDir = '/koloft/shim'
   terminals.regDir = world.regDir
   terminals.openDir = '/koloft/opens'
@@ -381,7 +363,10 @@ async function bench(scene: Scene): Promise<Bench> {
         [
           `The caller is told: ${reply}`,
           `Turns read: ${read.length ? read.join(', ') : '(none)'}`,
-          ...carrying(terminal.spawned, 'the terminal'),
+          ...carrying(
+            opened.opened.map(({ asked: { file, args, env } }) => ({ file, args, env })),
+            'the terminal'
+          ),
           ...carrying(appServer.started, "Codex's app-server"),
           ...carrying(onTheMachine.ran, 'run on the machine'),
           ...carrying(codexRan, 'run on the machine for Codex'),
@@ -460,7 +445,7 @@ describe('what a session started by koloft session new ends with in its agent’
         ["a Claude Code caller whose hook kept the owner's words", CLAUDE_CALLER_WITH_WORDS],
         ['a Claude Code caller whose hook kept none', CLAUDE_CALLER_WITH_NONE]
       ] as const) {
-        terminal.spawned.length = 0
+        opened.opened.length = 0
         appServer.started.length = 0
         const b = await bench({ callers: [caller], from: CALLER_TAB })
         await b.run(newSession(kind.backend, kind.remote))
@@ -669,7 +654,7 @@ describe("where a hand-over takes the owner's last words from, by the kind of th
     it(file, async () => {
       const sections: string[] = []
       for (const [says, scene] of cells) {
-        terminal.spawned.length = 0
+        opened.opened.length = 0
         appServer.started.length = 0
         const b = await bench(scene)
         await b.run(newSession('claude', false))
