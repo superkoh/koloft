@@ -2031,7 +2031,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // PLATFORM§33
-  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, and switching browser control off takes the address away", async ({
+  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, not through a popup opened empty either, and switching browser control off takes the address away", async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -2079,14 +2079,33 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
         `playwright-cli eval "() => { location.href = '${onTheMac.replace(NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST, '127.0.0.2')}' }"`
       )
       expect(lastStep(await unwrapped('playwright-cli eval "() => location.href"'))).toContain(url)
-      expect(
-        lastStep(
-          await unwrapped(
-            `playwright-cli eval "() => fetch('${onTheMac}', { mode: 'no-cors' }).then(() => 'reached', () => 'blocked')"`
+      for (const from of ['window', "window.open('')"])
+        expect(
+          lastStep(
+            await unwrapped(
+              `playwright-cli eval "() => ${from}.fetch('${onTheMac}', { mode: 'no-cors' }).then(() => 'reached', () => 'blocked')"`
+            )
           )
-        )
-      ).toContain('blocked')
+        ).toContain('"blocked"')
       await run(`playwright-cli eval "() => { window.open('${onTheMac}') }"`)
+      await run(
+        `playwright-cli eval "() => { for (const to of ['${onTheMac}', 'file://${macFile}']) window.open('').location = to }"`
+      )
+      const poppedTitle = `popped-${Date.now().toString(36)}`
+      const popped = server
+        .page('/popped', `<title>${poppedTitle}</title>`)
+        .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
+      await run(
+        `playwright-cli eval "() => { window.open('', '_blank', 'width=400,height=300').location = '${popped}' }"`
+      )
+      await expect(page.locator(BROWSER.drivenTab)).toHaveCount(2, { timeout: 30_000 })
+      await run('playwright-cli tab-select 1')
+      expect(lastStep(await unwrapped('playwright-cli eval "() => document.title"'))).toContain(
+        `"${poppedTitle}"`
+      )
+      expect(server.count('/popped')).toBe(1)
+      await expect(page.locator(BROWSER.tabOpen)).toHaveCount(2)
+      await run('playwright-cli tab-select 0')
       expect(lastStep(await unwrapped(`playwright-cli tab-new file://${macFile}`))).toContain(
         refused
       )
@@ -2095,12 +2114,11 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await typeInAddressBar(page, `file://${macFile}`)
       await page.waitForTimeout(A_REFUSED_LOAD_SETTLES_MS)
       const titles = await app.evaluate(({ webContents }) =>
-        Promise.all(
-          webContents.getAllWebContents().map((w) => w.executeJavaScript('document.title'))
-        )
+        webContents.getAllWebContents().map((w) => w.getTitle())
       )
       expect(titles).not.toContain('only-on-the-mac')
       expect(titles).not.toContain('mac-only-server')
+      expect(server.count('/mac-only')).toBe(0)
 
       await page.evaluate(() => window.api.settings.set({ browserControl: false }))
       await expect.poll(() => fs.existsSync(address), { timeout: 30_000 }).toBe(false)

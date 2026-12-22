@@ -52,7 +52,8 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
   const pageDialogs = new PageDialogs({
     push,
     isOverlay: (page) => webPages.isOverlay(page),
-    ownerOf: (page) => webPages.ownerOf(page)
+    ownerOf: (page) => webPages.ownerOf(page),
+    tabPageBehind: (page) => webPages.tabPageBehind(page)
   })
   const pushOpenRequest = pushOpenFile(ipc)
   const pageRouting = new PageRouting({ ...d, push, pages: webPages, openFile: pushOpenRequest })

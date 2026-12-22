@@ -556,6 +556,19 @@ promise nobody handled to the same log, with no toast.
   refused URL. Measured in ccremote (its platform ledger §66, Electron 43.8.3) and checked here
   2026-11-03, Electron 43.8.1, by BB-M35 (redirect, `pushState`, `resizeTo`, a trusted and a
   refused certificate, `window.close()`).
+- **A popup opened on `about:blank` needs an `allow` answer, and can become a tab later.**
+  `window.open('')` and `window.open('about:blank')` both reach the window-open handler with
+  `url` `'about:blank'`. Answered with `deny`, `window.open` returns `null`, so a page that
+  then sets `w.location` or calls `w.document.write` throws a `TypeError`. Answered with
+  `allow` and a `createWindow` that returns `options.webContents` itself, put in no window,
+  the page gets its window and no `BrowserWindow` is made. The first address the page gives
+  it (`location =`, `location.href =`, `location.replace`, one second later too, or a form
+  sent with `target` its name) fires `will-navigate` on that `webContents`;
+  `preventDefault()` there kept the request from being sent (the server counted none), and
+  `close()` right after makes the page's `w.closed` true. `will-navigate` does not say that
+  the navigation was a form POST, so its body is lost. `document.write` fires no
+  `will-navigate`. The popup is destroyed with its opener. Measured 2026-12-21, Electron
+  43.9.1, by a scratch main script with a `<webview>` in a `show: false` window.
 - **Chrome's address bar puts no mark on a local address or a failed load.** Chrome's
   security level (`components/security_state/core/security_state.cc`, `GetSecurityLevel`)
   marks a major certificate error dangerous first; then a page with no connection info, which
