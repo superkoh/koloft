@@ -887,6 +887,15 @@ describe('persistence round-trip (WB-P01)', () => {
     expect(persistTabs(mixedSet()).some((t) => (t.kind as string) === 'files')).toBe(false)
   })
 
+  it('a popup’s tab comes back as an ordinary web tab at its address, and one that never had an address does not come back, while a blank tab the user opened does', () => {
+    let set = openTab(emptyTabSet(), { kind: 'web', url: 'about:blank', source: 'user' }).set
+    set = openTab(set, { kind: 'web', url: 'http://x.test/a', source: 'user', popup: 7 }).set
+    set = openTab(set, { kind: 'web', url: 'about:blank', source: 'user', popup: 8 }).set
+    const back = restoreTabSet(persistTabs(set)).tabs.filter((t) => t.kind === 'web')
+    expect(back.map((t) => t.url)).toEqual(['about:blank', 'http://x.test/a'])
+    expect(back.map((t) => t.popup)).toEqual([undefined, undefined])
+  })
+
   it('WB-P01: comes back in the same order with files pinned back in front', () => {
     const set = restoreTabSet(persistTabs(mixedSet()))
     expect(kinds(set)).toEqual(['files', 'web', 'file'])
@@ -1282,6 +1291,57 @@ describe('a terminal tab (R2/R19)', () => {
   it('is never written to disk — a shell opening or closing is not a layout change', () => {
     const set = openTab(withShells(3), { kind: 'web', url: 'http://h/p', source: 'user' }).set
     expect(persistTabs(set)).toEqual([{ kind: 'web', title: '', url: 'http://h/p' }])
+  })
+})
+
+describe('a popup a page opened and still talks to', () => {
+  const ADDRESS = 'http://x.test/a'
+
+  it('gets its own tab though another tab shows the same address, since only that one page has the opener', () => {
+    const ordinary = openTab(emptyTabSet(), { kind: 'web', url: ADDRESS, source: 'user' })
+    const popup = openTab(ordinary.set, { kind: 'web', url: ADDRESS, source: 'user', popup: 7 })
+    expect(popup.created).toBe(true)
+    expect(popup.set.activeId).not.toBe(ordinary.tabId)
+  })
+
+  it('comes to the front in the tab it already has when its opener uses its name again, whatever address it goes to', () => {
+    const popup = openTab(emptyTabSet(), { kind: 'web', url: ADDRESS, source: 'user', popup: 7 })
+    const elsewhere = openTab(popup.set, { kind: 'web', url: 'http://x.test/b', source: 'user' })
+    const again = openTab(elsewhere.set, {
+      kind: 'web',
+      url: 'http://x.test/c',
+      source: 'user',
+      popup: 7
+    })
+    expect(again).toMatchObject({ created: false, tabId: popup.tabId })
+    expect(again.set.activeId).toBe(popup.tabId)
+    expect(again.set.tabs).toHaveLength(elsewhere.set.tabs.length)
+  })
+
+  it('in a full strip, a new tab closes a tab that has nothing to do with popups first, then a popup, and the page that has a popup open last, however long ago each was looked at', () => {
+    const page = (id: string, popup?: number): void => {
+      set = openTab(set, { id, kind: 'web', url: `http://x.test/${id}`, source: 'user', popup }).set
+    }
+    let set = emptyTabSet()
+    page('opener')
+    for (let i = 1; i <= KIND_TAB_CAP - 3; i++) page(`popup${i}`, i)
+    page('ordinary')
+    page('on-screen')
+
+    const closed: (string | undefined)[] = []
+    for (let i = 0; i < KIND_TAB_CAP - 1; i++) {
+      const next = openTab(set, {
+        kind: 'web',
+        url: `http://x.test/new${i}`,
+        source: 'cdp',
+        popup: 100 + i,
+        pinned: new Set(set.tabs.filter((t) => t.url?.includes('/new')).map((t) => t.id)),
+        popupOpeners: new Set(['opener'])
+      })
+      closed.push(next.evicted?.id)
+      set = next.set
+    }
+    expect(closed).toEqual(['ordinary', 'popup1', 'popup2', 'popup3', 'popup4', 'popup5', 'opener'])
   })
 })
 

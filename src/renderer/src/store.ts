@@ -54,6 +54,7 @@ import {
   workspaceOfRow
 } from './sessionRows'
 import { inRoot } from './browseModel'
+import { tabsWithAPopupOpen } from './guestElements'
 import {
   activateTab as activateWbTab,
   closeTab as closeWbTab,
@@ -63,6 +64,7 @@ import {
   KIND_TAB_CAP,
   openTab,
   persistTabs,
+  popupsIn,
   restoreTabSet,
   retitleTab,
   tabLabel,
@@ -282,6 +284,7 @@ interface AppState {
       fromShim?: boolean
       sourceTabId?: string
       sourcePath?: string
+      popup?: number
     }
   ) => void
   setWorkbenchFull: (on: boolean) => void
@@ -290,7 +293,7 @@ interface AppState {
   closeOverlay: () => void
   setOverlayDialog: (d: BrowserJsDialog | BrowserAuthChallenge | null) => void
   setCdpAttached: (sessionId: string, targetIds: string[]) => void
-  openCdpTab: (tabId: string, url: string) => Promise<string | null>
+  openCdpTab: (tabId: string, url: string, popup?: number) => Promise<string | null>
   followAgentBrowser: (tabId: string) => void
   setLastWsPath: (p: string) => void
   selectWorkspace: (path: string) => void
@@ -728,17 +731,18 @@ function workbenchAllowed(
   return hasWorkbench(s.tabs.find((t) => t.id === tabId))
 }
 
-function whenWorkbenchFetched(tabId: string, fn: () => void): void {
+function whenWorkbenchFetched(tabId: string, fn: () => void, never?: () => void): void {
   const s = useStore.getState()
-  if (!workbenchAllowed(s, tabId)) return
+  if (!workbenchAllowed(s, tabId)) return never?.()
   if (s.workbenchFetched[tabId]) return fn()
   if (!workbenchStoreKey(s, tabId)) return parkWorkbench(tabId, fn)
   void s
     .ensureWorkbench(tabId)
     .catch(() => useStore.getState().ensureWorkbench(tabId))
-    .then(fn, () =>
+    .then(fn, () => {
+      never?.()
       useStore.getState().showToast('Could not read this session’s panel state — try again.')
-    )
+    })
 }
 
 function writeWorkbench(tabId: string, s: AppState): void {
@@ -1362,31 +1366,40 @@ export const useStore = create<AppState>((set, get) => ({
       if (!samePersistedTabs(prev, next)) persistWorkbench(tabId)
       after?.()
     }),
-  openWorkbenchTarget: (tabId, opts) =>
-    whenWorkbenchFetched(tabId, () => {
-      const s = get()
-      const base = s.workbench[tabId] ?? emptyTabSet()
-      const r = openTab(base, {
-        kind: 'web',
-        ...opts,
-        openedByAgent: opts.fromShim,
-        agentOpenedAt: opts.fromShim ? Date.now() : undefined
-      })
-      set((st) => ({ workbench: { ...st.workbench, [tabId]: r.set } }))
-      persistWorkbench(tabId)
-      if (r.evicted) s.showToast(tabEvictedNotice(tabLabel(r.set, r.evicted)))
-      if (opts.source !== 'user') {
-        if (!opts.fromShim) return
-        set((st) => ({
-          agentOpen: {
-            ownerTabId: tabId,
-            tabId: r.tabId,
-            nonce: (st.agentOpen?.nonce ?? 0) + 1
-          }
-        }))
-      }
-      landInWorkbench(tabId, r.tabId)
-    }),
+  openWorkbenchTarget: (tabId, opts) => {
+    const noTabForIt = (): void => {
+      if (opts.popup !== undefined) void window.api.browser.callPopup(opts.popup, 'close')
+    }
+    whenWorkbenchFetched(
+      tabId,
+      () => {
+        const s = get()
+        const base = s.workbench[tabId] ?? emptyTabSet()
+        const r = openTab(base, {
+          kind: 'web',
+          ...opts,
+          popupOpeners: tabsWithAPopupOpen(),
+          openedByAgent: opts.fromShim,
+          agentOpenedAt: opts.fromShim ? Date.now() : undefined
+        })
+        set((st) => ({ workbench: { ...st.workbench, [tabId]: r.set } }))
+        persistWorkbench(tabId)
+        if (r.evicted) s.showToast(tabEvictedNotice(tabLabel(r.set, r.evicted)))
+        if (opts.source !== 'user') {
+          if (!opts.fromShim) return
+          set((st) => ({
+            agentOpen: {
+              ownerTabId: tabId,
+              tabId: r.tabId,
+              nonce: (st.agentOpen?.nonce ?? 0) + 1
+            }
+          }))
+        }
+        landInWorkbench(tabId, r.tabId)
+      },
+      noTabForIt
+    )
+  },
   setWorkbenchFull: (workbenchFull) => {
     if (workbenchFull && !workbenchAllowed(get(), panelTabId(get()))) return
     set({ workbenchFull })
@@ -1402,7 +1415,7 @@ export const useStore = create<AppState>((set, get) => ({
   setOverlayDialog: (overlayDialog) => set({ overlayDialog }),
   setCdpAttached: (sessionId, targetIds) =>
     set((s) => ({ cdpAttached: { ...s.cdpAttached, [sessionId]: targetIds } })),
-  openCdpTab: async (tabId, url) => {
+  openCdpTab: async (tabId, url, popup) => {
     await get().ensureWorkbench(tabId)
     const s = get()
     const sid = boundSessionId(s, tabId)
@@ -1411,6 +1424,8 @@ export const useStore = create<AppState>((set, get) => ({
       url,
       source: 'cdp',
       openedByAgent: true,
+      popup,
+      popupOpeners: tabsWithAPopupOpen(),
       pinned: new Set((sid && s.cdpAttached[sid]) || [])
     })
     if (r.refused) return null
@@ -1741,6 +1756,15 @@ useStore.subscribe((state, prev) => {
     useStore.setState((s) => ({
       openFiles: { ...s.openFiles, [tabId]: { ...waiting, unseen: undefined } }
     }))
+})
+
+useStore.subscribe((state, prev) => {
+  if (state.workbench === prev.workbench) return
+  const before = popupsIn(prev.workbench)
+  if (!before.size) return
+  const open = popupsIn(state.workbench)
+  for (const popup of before)
+    if (!open.has(popup)) void window.api.browser.callPopup(popup, 'close')
 })
 
 useStore.subscribe((state) => {

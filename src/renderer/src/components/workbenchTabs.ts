@@ -28,6 +28,7 @@ export interface WorkbenchTab {
   cwd?: string
   openedByAgent?: true
   agentOpenedAt?: number
+  popup?: number
 }
 
 export interface WorkbenchTabSet {
@@ -83,6 +84,7 @@ export function restoreTabSet(tabs: PersistedTab[]): WorkbenchTabSet {
 export function persistTabs(set: WorkbenchTabSet): PersistedTab[] {
   const out: PersistedTab[] = []
   for (const t of set.tabs) {
+    if (t.popup !== undefined && t.url === 'about:blank') continue
     if (t.kind === 'web') out.push({ kind: 'web', title: t.title, url: t.url ?? '' })
     else if (t.kind === 'file') {
       out.push({ kind: 'file', title: t.title, path: t.path ?? '', view: t.view })
@@ -97,8 +99,9 @@ function touch(recency: string[], id: string): string[] {
 
 function sameTarget(
   tab: WorkbenchTab,
-  target: { kind: 'web' | 'file' | 'terminal'; url?: string; path?: string }
+  target: { kind: 'web' | 'file' | 'terminal'; url?: string; path?: string; popup?: number }
 ): boolean {
+  if (target.popup !== undefined) return tab.popup === target.popup
   if (tab.kind !== target.kind) return false
   if (target.kind === 'web') {
     return !!tab.url && !!target.url && dedupKey(tab.url) === dedupKey(target.url)
@@ -178,6 +181,8 @@ export function openTab(
     isDirty?: (tabId: string) => boolean
     openedByAgent?: boolean
     agentOpenedAt?: number
+    popup?: number
+    popupOpeners?: ReadonlySet<string>
   }
 ): OpenTabResult {
   const hasTarget = opts.kind === 'web' ? !!opts.url : opts.kind === 'file' ? !!opts.path : false
@@ -231,9 +236,13 @@ export function openTab(
     const pinned = opts.pinned
     const skip = (id: string): boolean =>
       id === base.activeId || (opts.source === 'cdp' && pinned !== undefined && pinned.has(id))
-    const candidates = base.recency.filter(
-      (id) => !skip(id) && base.tabs.some((t) => t.id === id && t.kind === opts.kind)
-    )
+    const lossToAPopup = (id: string): number => {
+      if (opts.popupOpeners?.has(id)) return 2
+      return base.tabs.some((t) => t.id === id && t.popup !== undefined) ? 1 : 0
+    }
+    const candidates = base.recency
+      .filter((id) => !skip(id) && base.tabs.some((t) => t.id === id && t.kind === opts.kind))
+      .sort((a, b) => lossToAPopup(a) - lossToAPopup(b))
     const victimId = opts.isDirty ? candidates.find((id) => !opts.isDirty!(id)) : candidates[0]
     const victim = base.tabs.find((t) => t.id === victimId)
     if (victim) {
@@ -261,7 +270,8 @@ export function openTab(
     scrollTop: opts.scrollTop,
     cwd: opts.cwd,
     openedByAgent: opts.openedByAgent ? true : undefined,
-    agentOpenedAt: opts.agentOpenedAt
+    agentOpenedAt: opts.agentOpenedAt,
+    popup: opts.popup
   }
   return {
     set: {
@@ -312,6 +322,14 @@ export function navigateTab(set: WorkbenchTabSet, id: string, url: string): Work
 
 export function retitleTab(set: WorkbenchTabSet, id: string, title: string): WorkbenchTabSet {
   return { ...set, tabs: set.tabs.map((t) => (t.id === id ? { ...t, title } : t)) }
+}
+
+export function forgetPopup(set: WorkbenchTabSet, id: string): WorkbenchTabSet {
+  return { ...set, tabs: set.tabs.map((t) => (t.id === id ? { ...t, popup: undefined } : t)) }
+}
+
+export function popupsIn(states: Record<string, WorkbenchTabSet>): Set<number> {
+  return new Set(Object.values(states).flatMap((s) => s.tabs.flatMap((t) => t.popup ?? [])))
 }
 
 export function setTabView(set: WorkbenchTabSet, id: string, view: ArtifactView): WorkbenchTabSet {

@@ -13,6 +13,7 @@ import type {
   BrowserPagesInUse,
   BrowserPermissionAsk,
   BrowserPermissionRefusal,
+  PopupEvent,
   ExtensionInfo,
   ExtensionPermissionRequest,
   ExtensionPopupAnchor,
@@ -101,6 +102,8 @@ export interface WorkbenchBridge {
   browserGuestLimit: number
   browser: {
     onOpenRequest(cb: (r: BrowserOpenRequest) => void): () => void
+    callPopup(guestId: number, what: string, ...args: unknown[]): Promise<unknown>
+    onPopupEvent(cb: (e: PopupEvent) => void): () => void
     onDownload(cb: (d: BrowserDownload) => void): () => void
     onDownloadEvent(cb: (e: BrowserDownloadEvent) => void): () => void
     cancelDownload(id: string): void
@@ -196,6 +199,8 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
   browserGuestLimit: ipc.sendSync(CHANNELS.guestLimit),
   browser: {
     onOpenRequest: (cb) => ipc.listen(CHANNELS.pageOpen, cb),
+    callPopup: (guestId, what, ...args) => ipc.invoke(CHANNELS.popupCall, guestId, what, ...args),
+    onPopupEvent: (cb) => ipc.listen(CHANNELS.popupEvent, cb),
     onDownload: (cb) => ipc.listen(CHANNELS.download, cb),
     onDownloadEvent: (cb) => ipc.listen(CHANNELS.downloadEvent, cb),
     cancelDownload: (id) => ipc.send(CHANNELS.downloadCancel, id),

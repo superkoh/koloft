@@ -562,6 +562,8 @@
   height: 100%;
   border: none;
   background: #fff;
+  background-size: 100% 100%;
+  outline: none;
 }
 .bempty,
 .berror,

@@ -3,21 +3,33 @@ import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, osOutlets, pendingAttention, quitAndClose } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
-import { gitInit, startSessionIn, clickAppMenuItem, switchToRow, wsRows } from './helpers/p1'
+import {
+  gitInit,
+  startSessionIn,
+  clickAppMenuItem,
+  switchToRow,
+  waitBooted,
+  wsRows
+} from './helpers/p1'
 import { BROWSER_PARTITION } from '../../src/shared/types'
 import {
   BROWSER,
   BROWSER_MENU_IDS,
   closeBrowser,
   downloadedFiles,
+  expectPopupFillsItsTab,
   globeIcon,
+  guestByTitle,
   guestByUrl,
   guestPages,
   newWebTab,
   openBrowser,
   openTabs,
+  popupPages,
   readExternalOpens,
   readOpenCalls,
+  tabByTitle,
+  tabTitles,
   typeInAddressBar,
   windowStates
 } from './helpers/browser'
@@ -118,7 +130,8 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
     }
   })
 
-  test('BB-M24: a `window.open` with no size is routed into a new Browser tab, never a window, also when the page opens it empty and gives it the address after', async ({
+  // PLATFORM§8
+  test('BB-M24: a popup opened with no size — at once, empty with the address after, or by a link with a named target — is a new Browser tab, never a window, and keeps its opener: the two pages talk both ways, the opener sees it closed only once its tab is, can close it itself, and using its name again brings the same tab to the front at the new address', async ({
     app,
     page,
     env
@@ -132,40 +145,195 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
       await browserSession(page)
 
       const openCallsBefore = readOpenCalls(env)
-      const landing = server.page('/landing', '<!doctype html><title>landing</title>')
+      const talks = (title: string): string =>
+        `<!doctype html><title>${title}</title><p id="heard"></p><script>` +
+        'addEventListener("message", (e) => { document.getElementById("heard").textContent = e.data });' +
+        `window.opener.postMessage("${title} is here", "*")</script>`
+      idp.page('/app', talks('signed in'))
+      const landing = server.page('/landing', talks('landing'))
+      server.page('/report-1', talks('report one'))
+      server.page('/report-2', talks('report two'))
       await typeInAddressBar(
         page,
         server.page(
-          '/opens-both-ways',
-          '<!doctype html><title>opens both ways</title>' +
-            '<button id="open-popup">at once</button><button id="open-empty">empty first</button><script>' +
+          '/opens-popups',
+          '<!doctype html><title>opens popups</title><p id="heard"></p>' +
+            '<button id="open-popup">at once</button><button id="open-empty">empty first</button>' +
+            '<a id="named" target="report" href="/report-1">named</a><button id="named-again">again</button><script>' +
+            'addEventListener("message", (e) => { window.popup = e.source; document.getElementById("heard").textContent = e.data; e.source.postMessage("heard you", "*") });' +
             `document.getElementById("open-popup").onclick = () => window.open(${JSON.stringify(idp.loginUrl)}, "_blank");` +
-            `document.getElementById("open-empty").onclick = () => { const w = window.open(); w.location = ${JSON.stringify(landing)} }` +
+            `document.getElementById("open-empty").onclick = () => { const w = window.open(); w.location = ${JSON.stringify(landing)} };` +
+            'document.getElementById("named-again").onclick = () => { window.open("/report-2", "report") }' +
             '</script>'
         )
       )
-      const opener = await guestByUrl(app, '/opens-both-ways')
-      await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
+      const opener = await guestByUrl(app, '/opens-popups')
+      const openerTab = tabByTitle(page, 'opens popups')
+      await expect(openerTab).toHaveCount(1, { timeout: 30_000 })
       const windowsBefore = (await windowStates(app)).length
+      const popupClosed = (): Promise<boolean> =>
+        opener.evaluate(() => (window as unknown as { popup: Window }).popup.closed)
+      const theyTalk = async (popup: Page, title: string): Promise<void> => {
+        await expect(opener.locator('#heard')).toHaveText(`${title} is here`, { timeout: 30_000 })
+        await expect(popup.locator('#heard')).toHaveText('heard you')
+        await expect(openTabs(page)).toHaveCount(2)
+        await expect(page.locator(BROWSER.tabActive)).toContainText(title)
+        await expectPopupFillsItsTab(app, page, title)
+        expect(await popupClosed()).toBe(false)
+      }
 
       await opener.click('#open-popup')
-
-      const popup = await guestByUrl(app, idp.finalUrl, { timeout: 40_000 })
-      await expect(popup.locator('#idp-app')).toBeVisible({ timeout: 30_000 })
-      await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
+      await theyTalk(await guestByUrl(app, idp.finalUrl, { timeout: 40_000 }), 'signed in')
       expect(idp.count('/login')).toBe(1)
       expect(idp.count('/callback')).toBe(1)
       expect(idp.requestsFor('/callback')[0].search).toContain(idp.code)
+      await page.locator(BROWSER.tabActive).locator(BROWSER.tabCloseIn).click()
+      await expect.poll(popupClosed).toBe(true)
+      await expect(openTabs(page)).toHaveCount(1)
 
       await opener.click('#open-empty')
-      await guestByUrl(app, landing, { timeout: 40_000 })
-      await expect(openTabs(page)).toHaveCount(3)
+      await theyTalk(await guestByUrl(app, landing, { timeout: 40_000 }), 'landing')
       expect(server.count('/landing')).toBe(1)
+      await opener.evaluate(() => (window as unknown as { popup: Window }).popup.close())
+      await expect(openTabs(page)).toHaveCount(1)
+      await expect.poll(popupClosed).toBe(true)
+
+      await opener.click('#named')
+      await theyTalk(await guestByUrl(app, '/report-1'), 'report one')
+      await openerTab.click()
+      await expect(openerTab).toHaveClass(/\bon\b/)
+      await opener.click('#named-again')
+      await theyTalk(await guestByUrl(app, '/report-2'), 'report two')
+      expect(server.count('/report-1')).toBe(1)
+      expect(server.count('/report-2')).toBe(1)
 
       expect((await windowStates(app)).length).toBe(windowsBefore)
       expect(readOpenCalls(env)).toEqual(openCallsBefore)
     } finally {
       await idp.close()
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('in a workspace’s own Workbench too, a page that opens an empty popup and writes into it shows what it wrote in a tab, and a form sent to `_blank` or to a popup opened by name reaches the server once with its data; closing those tabs leaves no page of them running', async ({
+    app,
+    page
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      const bodies: string[] = []
+      for (const to of ['blank', 'named'])
+        server.route(`/sent-to-${to}`, async (req, res) => {
+          let body = ''
+          for await (const chunk of req) body += String(chunk)
+          bodies.push(`${to} ${req.method} ${body}`)
+          res.writeHead(200, { 'content-type': 'text/html' })
+          res.end(`<!doctype html><title>sent to ${to}</title><p>${body}</p>`)
+        })
+      const form = (to: string, target: string, onclick: string): string =>
+        `<form method="post" target="${target}" action="/sent-to-${to}"><input name="card" value="${to}-card">` +
+        `<button id="${to}" onclick="${onclick}">${to}</button></form>`
+      await waitBooted(page)
+      await browserSession(page)
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/prints',
+          '<!doctype html><title>prints</title><button id="write">write</button>' +
+            form('blank', '_blank', '') +
+            form('named', 'receipt', "window.open('', 'receipt')") +
+            '<script>let n = 0; document.getElementById("write").onclick = () => { const w = window.open(""); n += 1;' +
+            'w.document.write("<title>report " + n + "</title><h1>total " + n + "</h1>"); w.document.close() }</script>'
+        )
+      )
+      const opener = await guestByUrl(app, '/prints')
+      const back = (): Promise<void> => tabByTitle(page, 'prints').click()
+
+      for (const n of [1, 2]) {
+        await back()
+        await opener.click('#write')
+        await expect(page.locator(BROWSER.tabActive)).toContainText(`report ${n}`)
+        await expect((await guestByTitle(app, `report ${n}`)).locator('h1')).toHaveText(
+          `total ${n}`
+        )
+        await expectPopupFillsItsTab(app, page, `report ${n}`)
+      }
+      for (const to of ['blank', 'named']) {
+        await back()
+        await opener.click(`#${to}`)
+        await expect(page.locator(BROWSER.tabActive)).toContainText(`sent to ${to}`)
+        await expect((await guestByUrl(app, `/sent-to-${to}`)).locator('p')).toHaveText(
+          `card=${to}-card`
+        )
+      }
+      expect(bodies).toEqual(['blank POST card=blank-card', 'named POST card=named-card'])
+      await expect(openTabs(page)).toHaveCount(5)
+      expect((await popupPages(app)).sort()).toEqual([
+        'report 1',
+        'report 2',
+        'sent to blank',
+        'sent to named'
+      ])
+
+      for (const left of [4, 3, 2, 1]) {
+        await openTabs(page).last().click()
+        await openTabs(page).last().locator(BROWSER.tabCloseIn).click()
+        await expect(openTabs(page)).toHaveCount(left)
+      }
+      await expect.poll(() => popupPages(app)).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('after Koloft restarts, a popup’s tab is an ordinary web tab at the address it had, and a popup that was only written into does not come back', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const server = await startEchoServer()
+    try {
+      server.page('/invoice', '<!doctype html><title>invoice</title><p>invoice</p>')
+      const opener = server.page(
+        '/shop',
+        '<!doctype html><title>shop</title><button id="address">a</button><button id="written">w</button><script>' +
+          'document.getElementById("address").onclick = () => { window.open("/invoice") };' +
+          'document.getElementById("written").onclick = () => { const w = window.open(""); w.document.write("<title>written</title>w"); w.document.close() }' +
+          '</script>'
+      )
+      const before = await launchApp(env)
+      try {
+        const page = await before.firstWindow()
+        await waitBooted(page)
+        await browserSession(page)
+        await typeInAddressBar(page, opener)
+        const guest = await guestByUrl(before, '/shop')
+        await guest.click('#address')
+        await guestByUrl(before, '/invoice')
+        await guest.click('#written')
+        await expect(tabByTitle(page, 'written')).toHaveCount(1)
+        await expect(openTabs(page)).toHaveCount(3)
+        expect(await popupPages(before)).toHaveLength(2)
+      } finally {
+        await quitAndClose(before)
+      }
+
+      const after = await launchApp(env)
+      try {
+        const page = await after.firstWindow()
+        await waitBooted(page)
+        await openBrowser(page)
+        await expect(tabByTitle(page, 'invoice')).toHaveCount(1, { timeout: 30_000 })
+        expect(await tabTitles(page)).toEqual(['Files', 'shop', 'invoice'])
+        await tabByTitle(page, 'invoice').click()
+        const invoice = await guestByUrl(after, '/invoice')
+        await expect(invoice.locator('p')).toHaveText('invoice')
+        expect(await popupPages(after)).toEqual([])
+      } finally {
+        await quitAndClose(after)
+      }
+    } finally {
       await server.close()
     }
   })
