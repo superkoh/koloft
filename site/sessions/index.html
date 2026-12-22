@@ -155,8 +155,8 @@
             for a <a href="../scheduled/">scheduled job</a>, for each part it leaves on
             <code>Default</code> or <code>Same as usual</code>, and for a session an agent starts in
             this folder, for each part the agent does not name itself. A session you open again does
-            not take it (see <a href="#same-model">what it runs on</a>). Every agent gets this, on
-            your Mac and in a <a href="../remote/">remote folder</a>.
+            not take it (see <a href="#same-model">what such a session runs on</a>). Every agent
+            gets this, on your Mac and in a <a href="../remote/">remote folder</a>.
           </li>
           <li id="model-list">
             Which models you can pick: for Claude, <code>Opus</code>, <code>Sonnet</code>,
@@ -195,14 +195,15 @@
           </li>
           <li id="same-model">
             A session you open again (click its row, restart it with <kbd>⇧⌘R</kbd>, or reopen
-            Koloft) goes on with the model it was using, usually on that model's newest version: one
-            last answered by an older Opus comes back on the newest Opus. If it was given a thinking
-            level, or you changed the level while it ran, it keeps that too when the model takes it.
-            When your own Claude Code settings name one exact version of a model, or
+            Koloft) goes on with the model it was using, usually on that model's newest version: a
+            session last answered by an older Opus comes back on the newest Opus. If it was given a
+            thinking level, or you changed the level while it ran, it keeps that too when the model
+            takes it. When your own Claude Code settings name one exact version of a model, or
             <code>opusplan</code>, Koloft leaves the model to Claude Code. An Antigravity session
-            nobody picked a model for usually opens on Antigravity's own default. This is the same
-            on your Mac and in a <a href="../remote/">remote folder</a>; there, a Claude Code or
-            Antigravity session that is still running just goes on as it is.
+            nobody picked a model for usually opens on Antigravity's own default. Your butler is
+            different: it takes the model and thinking <a href="../accounts/#assist">set for it</a>.
+            This is the same on your Mac and in a <a href="../remote/">remote folder</a>; there, a
+            Claude Code or Antigravity session that is still running just goes on as it is.
           </li>
           <li id="instructions">
             Last in the <code>Session defaults…</code> box is <code>Instructions</code>: write what
@@ -744,8 +745,8 @@
           <code>“…” needs you — its worktree changed. Click it to resume.</code> If its folder is
           gone: <code>Could not start “…” — its folder is gone.</code> For a Codex or Antigravity
           session on a machine Koloft cannot reach:
-          <code>Could not start “…” — &lt;machine&gt; cannot be reached.</code> If it crashes while
-          Koloft is open, Koloft does not start it again.
+          <code>Could not start “…” — &lt;machine&gt; cannot be reached.</code> If the session
+          crashes while Koloft is open, Koloft does not start it again.
         </p>
         <ul class="dash">
           <li>Claude: after <code>/clear</code>, the mark moves to the new chat in that tab.</li>

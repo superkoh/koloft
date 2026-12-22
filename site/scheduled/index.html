@@ -482,9 +482,8 @@
                 <td>Skipped — 3 runs are still waiting on work they left</td>
                 <td>
                   The time came, but three runs of this job are still open, each kept open by
-                  nothing but background work that only waits. A message pops up for the first skip
-                  in a row, not for each one; a skipped <code>Run now</code> always says so. Once
-                  one of the three ends, or you close it, the next run starts as usual.
+                  nothing but background work that only waits. Once one of the three ends, or you
+                  close it, the next run starts as usual.
                 </td>
               </tr>
               <tr>
@@ -496,7 +495,8 @@
         </div>
         <p>
           When a run is missed or skipped more than once in a row, the line says how many times,
-          such as "Missed 3 times — Koloft was closed or asleep".
+          such as "Missed 3 times — Koloft was closed or asleep". Of several skips in a row, only
+          the first pops up a message; a skipped <code>Run now</code> always does.
         </p>
         <p>
           A run that could not start for the same reason as the line just before it joins that line
@@ -566,7 +566,9 @@
         <ul class="dash">
           <li>
             <s class="struck">type into your session</s>
-            <span class="why">(it hands the job's task to the agent as the session starts)</span>
+            <span class="why"
+              >(each run starts a session of its own, and the job's task goes there)</span
+            >
           </li>
           <li>
             <s class="struck">run a missed time later</s>
