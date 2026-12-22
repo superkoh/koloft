@@ -121,7 +121,7 @@ import {
 } from './resumeFlow'
 import { openSessionRow, visitAndReveal, visitNextAsking, visitTab } from './sessionClick'
 import { adoptionIsSettled, adoptionSettled, markAdoptionSettled, preAdoptExits } from './adoption'
-import { CloseSessionDialog, FullCloseDialog } from './components/CloseSessionDialog'
+import { CloseSessionDialog, FullCloseDialog, QuitDialog } from './components/CloseSessionDialog'
 import { useOverTerminal, useWatchOwnerAsks } from './ownerAsks'
 import { instructionAskOf, InstructionsAskDialog } from './components/InstructionsChange'
 import { fillsOf, fillsOfOnOrOff, OpenCentrePage, PartsAt, useShowsGlobalNote } from './pluginUi'
@@ -633,25 +633,29 @@ export default function App(): JSX.Element {
   }, [dispatchPanel])
 
   useEffect(() => {
-    return window.api.app.onQuitRequested(() => {
+    return window.api.app.onQuitRequested((question) => {
+      const { setQuitAsked } = useStore.getState()
+      const nothingToSave = (): void => {
+        if (!question) return window.api.app.approveQuit()
+        window.api.app.holdQuit()
+        setQuitAsked(question)
+      }
+      setQuitAsked(null)
       void flushNotes().then(() => {
         const dirty = allDirty()
-        if (dirty.length === 0) {
-          window.api.app.approveQuit()
-          return
-        }
+        if (dirty.length === 0) return nothingToSave()
         window.api.app.holdQuit()
         useStore.getState().setUnsavedPrompt({
           files: labelPaths(dirty),
           onCancel: () => window.api.app.declineQuit(),
           onDiscard: () => {
             discardAll(dirty)
-            window.api.app.approveQuit()
+            nothingToSave()
           },
           onSave: async () => {
             const ok = await saveAll(dirty)
             useStore.getState().setUnsavedPrompt(null)
-            if (ok) window.api.app.approveQuit()
+            if (ok) nothingToSave()
             else window.api.app.declineQuit()
           }
         })
@@ -971,9 +975,13 @@ export default function App(): JSX.Element {
         ...(t.sessionId ? { sessionId: t.sessionId, resuming: true } : {})
       })
     })
+    const offShellBack = window.api.terminal.onShellBack((shell) =>
+      useStore.getState().adoptTerminalTab(shell)
+    )
     const offFeeds = fillsOf(WINDOW_FEED).map((feed) => feed(adoptionSettled))
     return () => {
       offSpawned()
+      offShellBack()
       for (const off of offFeeds) off()
     }
   }, [])
@@ -2137,6 +2145,7 @@ export default function App(): JSX.Element {
             />
           )}
           <UnsavedDialog />
+          <QuitDialog />
           {toast ? (
             <div
               className={'toast' + (toastReveal ? ' link' : '')}

@@ -29,7 +29,24 @@ const OPEN_SHIM_TOKEN = `(${MACOS_PID_AT_MOST_FIVE_DIGITS})-[0-9a-f-]{36}$`
 export const OPEN_SHIM_FOLDER = new RegExp(`^${OPEN_SHIM_TOKEN}`)
 export const OPEN_REQUEST_FOLDER = new RegExp(`^koloft-cx-open-${OPEN_SHIM_TOKEN}`)
 
-export const ownedByThisRun = (name: string): string => `${process.pid}-${name}`
+export interface TerminalHostPids {
+  own(): number | undefined
+  all(): number[]
+}
+
+let hosts: TerminalHostPids = { own: () => undefined, all: () => [] }
+
+export function followTerminalHosts(pids: TerminalHostPids): void {
+  hosts = pids
+}
+
+// ADR-0062
+export const pidThatOutlivesThisRun = (): number => hosts.own() ?? process.pid
+
+export const isThisKolofts = (pid: number): boolean =>
+  pid === process.pid || hosts.all().includes(pid)
+
+export const ownedByThisRun = (name: string): string => `${pidThatOutlivesThisRun()}-${name}`
 
 export function removeFoldersLeftByEndedRuns(dir: string, ours: RegExp): void {
   let names: string[]

@@ -11,6 +11,8 @@ import type {
   ScreenSize,
   TerminalProcessTitle,
   SpawnedTab,
+  ShellTabBack,
+  QuitQuestion,
   UsageRead,
   MachineState,
   AccountView,
@@ -57,13 +59,14 @@ const api: KoloftApi = {
   home: ipcRenderer.sendSync(CH.app.home) as string,
   app: {
     onQuitRequested: (cb) => {
-      const handler = (): void => cb()
+      const handler = (_e: unknown, question?: QuitQuestion): void => cb(question)
       ipcRenderer.on(CH.app.quitRequested, handler)
       return () => ipcRenderer.removeListener(CH.app.quitRequested, handler)
     },
-    approveQuit: () => ipcRenderer.send(CH.app.quitApproved),
+    approveQuit: (sessionsRunOn) => ipcRenderer.send(CH.app.quitApproved, sessionsRunOn),
     holdQuit: () => ipcRenderer.send(CH.app.quitHeld),
-    declineQuit: () => ipcRenderer.send(CH.app.quitDeclined)
+    declineQuit: () => ipcRenderer.send(CH.app.quitDeclined),
+    openBackgroundSwitches: () => ipcRenderer.send(CH.app.openBackgroundSwitches)
   },
   terminal: {
     create: (opts: CreateTabOptions) => ipcRenderer.invoke(CH.terminal.create, opts),
@@ -97,6 +100,11 @@ const api: KoloftApi = {
       const handler = (_e: unknown, t: SpawnedTab): void => cb(t)
       ipcRenderer.on(CH.terminal.spawned, handler)
       return () => ipcRenderer.removeListener(CH.terminal.spawned, handler)
+    },
+    onShellBack: (cb) => {
+      const handler = (_e: unknown, shell: ShellTabBack): void => cb(shell)
+      ipcRenderer.on(CH.terminal.shellBack, handler)
+      return () => ipcRenderer.removeListener(CH.terminal.shellBack, handler)
     },
     onScreenRequest: (cb) => {
       const handler = (_e: unknown, r: ScreenRequest): void => cb(r)

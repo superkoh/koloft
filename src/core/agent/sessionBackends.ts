@@ -68,6 +68,12 @@ export interface WorktreeExitWatch {
   koloftQuits(): void
 }
 
+export interface TabTakenBack {
+  tabId: string
+  facts: unknown
+  logBytesWhenKoloftLeft: number
+}
+
 export interface SessionBackend extends SessionRowsSource, SessionMessages, AgentAsks {
   id: BackendId
   recoversWorktrees?: true
@@ -80,6 +86,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   handOverLaunch(handOver: string, task: string): HandOverLaunch
   resume(request: SessionResumeRequest): Promise<SessionResumeResult>
   resumePlan(key: string): Promise<ResumePlan>
+  takeBack(tab: TabTakenBack): Promise<void>
   hasTab(tabId: string): boolean
   workspaceOfTab(tabId: string): string | undefined
   aliveTabFor(key: string): string | undefined
@@ -104,7 +111,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   worktreeExitWatch(tabId: string, hostOfTab: () => HostId): WorktreeExitWatch | undefined
   tabExited(exit: TabExit): void | Promise<void>
   quitWaitsForIt(): boolean
-  endBeforeQuit(): Promise<void>
+  endBeforeQuit(whatOutlivesKoloftToo: boolean): Promise<void>
   flushSync(): void
   beforeWorkspaceRemoved(workspace: string): Promise<void>
   showsPromptBeforeBind(tabId: string): boolean
@@ -410,14 +417,17 @@ export class SessionBackends {
 
   holdsQuitUntilAgentsEnded(
     quit: () => void,
-    endFailed: (backend: BackendId, error: unknown) => void
+    endFailed: (backend: BackendId, error: unknown) => void,
+    whatOutlivesKoloftToo: boolean
   ): boolean {
     const backends = this.builtInListOrder()
     if (this.agentsAtQuit === 'ended' || !backends.some((b) => b.quitWaitsForIt())) return false
     if (this.agentsAtQuit === 'not asked to end') {
       this.agentsAtQuit = 'ending'
       void Promise.all(
-        backends.map((b) => b.endBeforeQuit().catch((error) => endFailed(b.id, error)))
+        backends.map((b) =>
+          b.endBeforeQuit(whatOutlivesKoloftToo).catch((error) => endFailed(b.id, error))
+        )
       ).finally(() => {
         this.agentsAtQuit = 'ended'
         quit()

@@ -20,6 +20,16 @@ export function rewriteSudoShimsOfOpenToolShims(writeSudoShims: WriteSudoShims):
   for (const dir of openAgentShimDirs) writeSudoShims(dir)
 }
 
+function linkShippedTools(
+  shimDir: string,
+  { playwrightBin, gitBin, ghWrapper }: ToolShimFolders
+): void {
+  fs.symlinkSync(path.join(playwrightBin, 'playwright-cli'), path.join(shimDir, 'playwright-cli'))
+  // PLATFORM§2
+  if (gitBin) fs.symlinkSync(path.join(gitBin, 'git'), path.join(shimDir, 'git'))
+  fs.symlinkSync(ghWrapper, path.join(shimDir, 'gh'))
+}
+
 // CODEX§12
 export function startToolShim(
   deps: ToolShimFolders,
@@ -28,15 +38,11 @@ export function startToolShim(
 ): ToolShim {
   removeFoldersLeftByEndedRuns(deps.openShimRoot, OPEN_SHIM_FOLDER)
   removeFoldersLeftByEndedRuns(SHORT_TMP_DIR, OPEN_REQUEST_FOLDER)
-  const shim = writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
+  const shim =
+    opts.takesBack ??
+    writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
   try {
-    fs.symlinkSync(
-      path.join(deps.playwrightBin, 'playwright-cli'),
-      path.join(shim.shimDir, 'playwright-cli')
-    )
-    // PLATFORM§2
-    if (deps.gitBin) fs.symlinkSync(path.join(deps.gitBin, 'git'), path.join(shim.shimDir, 'git'))
-    fs.symlinkSync(deps.ghWrapper, path.join(shim.shimDir, 'gh'))
+    if (!opts.takesBack) linkShippedTools(shim.shimDir, deps)
     const { agent } = opts
     if (agent)
       writeAgentShim(

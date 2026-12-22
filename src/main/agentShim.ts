@@ -6,7 +6,7 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
 import { GIT_TIMEOUT_MS } from './gitStatus'
-import { NEWID_FN, NO_REPLY_ENV } from './openShimScript'
+import { KOLOFT_IS_RUNNING, NEWID_FN, NO_REPLY_ENV } from './openShimScript'
 import { REMOTE_HOOK_DIR } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
@@ -121,7 +121,7 @@ export function buildSharedFolderAgentShim(
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
-if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || [ -z "$KOLOFT_PID" ] || ! kill -0 "$KOLOFT_PID" 2>/dev/null; then
+if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ] || ! ${KOLOFT_IS_RUNNING}; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
   exit 1
 fi

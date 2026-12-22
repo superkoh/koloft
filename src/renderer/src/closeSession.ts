@@ -2,7 +2,7 @@ import { BACKEND_LABEL } from '@shared/sessionBackend'
 import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
 import { agentUi } from '@agents/uis'
 import { isSessionKind, type SessionBackend } from './agentUi'
-import type { SessionInfo, TabKind, TerminalExit } from '@shared/types'
+import type { QuitQuestion, SessionInfo, TabKind, TerminalExit, WorkInHand } from '@shared/types'
 
 export type BusyStatus = 'working' | 'approval'
 
@@ -86,6 +86,50 @@ export function fullCloseBody(title: string, status?: BusyStatus): string {
 
 export function fullCloseRefusedBody(title: string): string {
   return `Koloft cannot close "${title}" for good. You can still close just its tab: the session stays in the list.`
+}
+
+export const QUIT_TITLE = 'Quit Koloft?'
+
+const WORK_SAID: Record<WorkInHand, string> = {
+  working: 'working',
+  approval: 'waiting for approval',
+  background: 'background command running'
+}
+
+function counted(n: number, one: string): string[] {
+  return n ? [`${n} ${one}${n === 1 ? '' : 's'}`] : []
+}
+
+export function quitLead({ sessions, terminals }: QuitQuestion): string {
+  const have = sessions.length + terminals.length === 1 ? 'has' : 'have'
+  const who = [...counted(sessions.length, 'session'), ...counted(terminals.length, 'terminal')]
+  return `${who.join(' and ')} still ${have} work in hand:`
+}
+
+export function quitWorkLines({ sessions, terminals }: QuitQuestion): string {
+  return [
+    ...sessions.map(({ title, work }) => `${title} · ${WORK_SAID[work]}`),
+    ...terminals.map((command) => `${command} · terminal`)
+  ].join('\n')
+}
+
+export function quitNotes(question: QuitQuestion): string[] {
+  const { stopEitherWay, remoteSessionsOpen, canKeepRunning } = question
+  const agents = stopEitherWay.join(' and ')
+  return [
+    ...(canKeepRunning
+      ? [
+          'Keep them running and the work goes on without Koloft. Open Koloft again and you are back in the same tabs. Until then Discord, scheduled tasks and the koloft command do not work.'
+        ]
+      : [
+          'Quitting stops them. They resume when you open Koloft again.',
+          'To keep them running, turn on Koloft in System Settings ▸ General ▸ Login Items.'
+        ]),
+    ...(canKeepRunning && agents
+      ? [`${agents} sessions on this Mac stop either way. They resume when you open Koloft again.`]
+      : []),
+    ...(remoteSessionsOpen ? ['Sessions on remote machines are not stopped.'] : [])
+  ]
 }
 
 export const UNSAVED_TITLE = 'Unsaved changes'

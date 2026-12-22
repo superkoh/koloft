@@ -13,6 +13,10 @@ export const NEWID_FN = `newid() {
   echo "$u"
 }`
 
+// ADR-0062
+export const KOLOFT_PID_FILE_ENV = 'KOLOFT_PID_FILE'
+export const KOLOFT_IS_RUNNING = `kill -0 "$(cat "$${KOLOFT_PID_FILE_ENV}" 2>/dev/null)" 2>/dev/null`
+
 export const OPEN_SHIM_HEAD = `#!/usr/bin/env bash
 : koloft open shim
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"

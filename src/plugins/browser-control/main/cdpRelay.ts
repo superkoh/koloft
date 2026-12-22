@@ -20,6 +20,8 @@ export interface RelayDeps {
   cameThroughAForward(guestId: number, url: string): boolean
   anotherLiveKoloftOwns(tabId: string): boolean
   pagesThatReachEachOther(guestId: number): number[]
+  relayListensOn(port: number | null): void
+  addressThatOutlivesKoloft(tabId: string): { port: number; path: string } | undefined
 }
 
 // PLATFORM§9
@@ -256,7 +258,9 @@ function pathFor(tabId: string): string {
 // ADR-0008
 export function relayEndpoint(tabId: string): string {
   if (!enabled || !port) return ''
-  return `ws://127.0.0.1:${port}/cdp/${pathFor(tabId)}`
+  const lasting = machineTabs.has(tabId) ? undefined : deps?.addressThatOutlivesKoloft(tabId)
+  if (lasting) paths.set(tabId, lasting.path)
+  return `ws://127.0.0.1:${lasting?.port ?? port}/cdp/${pathFor(tabId)}`
 }
 
 export function relayEndpointOnMachine(tabId: string): string {
@@ -691,6 +695,7 @@ export function setRelayEnabled(on: boolean, openTabIds: string[] = []): void {
     server?.close()
     server = null
     port = 0
+    deps?.relayListensOn(null)
     writeRelayEnv(openTabIds)
     return
   }
@@ -700,7 +705,10 @@ export function setRelayEnabled(on: boolean, openTabIds: string[] = []): void {
   wss.on('connection', (ws, req) => void onConnection(ws, req.url ?? ''))
   wss.on('listening', () => {
     const addr = wss.address()
-    if (addr && typeof addr === 'object') port = addr.port
+    if (addr && typeof addr === 'object') {
+      port = addr.port
+      deps?.relayListensOn(port)
+    }
     writeRelayEnv(openTabIds)
   })
   wss.on('error', () => {
@@ -708,6 +716,7 @@ export function setRelayEnabled(on: boolean, openTabIds: string[] = []): void {
     if (server === wss) server = null
     enabled = false
     port = 0
+    deps?.relayListensOn(null)
     for (const tabId of [...clients.keys()]) dropClient(tabId)
     writeRelayEnv(openTabIds)
   })

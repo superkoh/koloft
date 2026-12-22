@@ -34,7 +34,8 @@ import {
   type ReleaseNotes,
   type UpdateCheckResult,
   type WorkspaceRows,
-  type BackendId
+  type BackendId,
+  type QuitQuestion
 } from '@shared/types'
 import type { LaunchNotice, ModelSetting, SettingToOpen } from '@shared/pickAgain'
 import { BUTLER_PANE } from './components/settings/settingsNav'
@@ -199,6 +200,7 @@ interface AppState {
     }
   } | null
   fullClose: (FullCloseTarget & { left: string[] | null }) | null
+  quitAsked: QuitQuestion | null
   unsavedPrompt: {
     files: string[]
     lost?: number
@@ -266,6 +268,7 @@ interface AppState {
   setCloseConfirm: (c: AppState['closeConfirm']) => void
   setFullClose: (c: AppState['fullClose']) => void
   setUnsavedPrompt: (p: AppState['unsavedPrompt']) => void
+  setQuitAsked: (question: QuitQuestion | null) => void
   setOrphanConfirm: (rowId: string | null) => void
 
   ensureWorkbench: (tabId: string) => Promise<void>
@@ -830,6 +833,7 @@ export const useStore = create<AppState>((set, get) => ({
   fullClose: null,
   machine: null,
   unsavedPrompt: null,
+  quitAsked: null,
   orphanConfirm: null,
 
   addTab: (t) => {
@@ -1324,6 +1328,7 @@ export const useStore = create<AppState>((set, get) => ({
   setCloseConfirm: (closeConfirm) => set({ closeConfirm }),
   setFullClose: (fullClose) => set({ fullClose }),
   setUnsavedPrompt: (unsavedPrompt) => set({ unsavedPrompt }),
+  setQuitAsked: (quitAsked) => set({ quitAsked }),
   setOrphanConfirm: (orphanConfirm) => set({ orphanConfirm }),
 
   ensureWorkbench: (tabId) => {

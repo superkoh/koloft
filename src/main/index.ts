@@ -20,7 +20,11 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs, shellsComingBack } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
-import { startTerminalHost, TerminalHost } from './terminals/terminalHost'
+import { startTerminalHost, TerminalHost, type TerminalBack } from './terminals/terminalHost'
+import { keyOfTheTerminalHosts } from './accounts'
+import { macosLetsItRunInTheBackground, SWITCHES_PAGE } from './backgroundSwitch'
+import { commandsRunIn, quitQuestion } from './quitQuestion'
+import { browserControlPathOf } from './tabPass'
 import { shippedNode, terminalHostProgram } from './shippedFiles'
 import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
@@ -170,6 +174,8 @@ import {
 import { applyKeepAwake } from './keepAwake'
 import {
   approve as approveQuit,
+  quitsForAnUpdate,
+  sessionsRunOnAfterThisQuit,
   approveAndRun,
   declineQuit,
   QUIT_ANSWER_GRACE_MS,
@@ -252,7 +258,7 @@ import {
 } from '@shared/browserRoute'
 import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shared/pastedPictures'
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
-import { pidAlive } from './leftovers'
+import { followTerminalHosts, pidAlive } from './leftovers'
 import { rewriteSudoShimsOfOpenToolShims, startToolShim } from './toolShim'
 import { scanLeftovers, stopLeftover } from './leftoverProcesses'
 import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionPorts'
@@ -317,6 +323,8 @@ import type {
   SessionRow,
   WorkspaceRows,
   SpawnedTab,
+  ShellTabBack,
+  QuitQuestion,
   AdoptableTab,
   TabInventoryReply,
   OpenRequest,
@@ -490,11 +498,15 @@ const throwAsIfNobodyCaughtIt = (error: unknown): void =>
 const announceNow = <T>(moment: Moment<T>, m: T): void =>
   void moments.announce(moment, m).catch(throwAsIfNobodyCaughtIt)
 
-const terminalHost = new TerminalHost(() =>
-  startTerminalHost(shippedNode(), terminalHostProgram(), (what) => {
-    throw new Error(`The terminal host ${what}`)
-  })
+const terminalHostsFolder = (): string => path.join(app.getPath('userData'), 'terminal-hosts')
+const terminalHost = new TerminalHost(
+  () =>
+    startTerminalHost(shippedNode(), terminalHostProgram(), terminalHostsFolder(), (what) => {
+      throw new Error(`The terminal host ${what}`)
+    }),
+  () => writeRelayEnv(ptyTabIds())
 )
+followTerminalHosts({ own: () => terminalHost.pid, all: () => terminalHost.pids })
 const ptyMgr = new PtyManager(terminalHost)
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
@@ -793,6 +805,7 @@ if (process.platform !== 'win32') {
   void refreshLeftovers()
 }
 let quitCommitted = false
+let terminalsRunOn = false
 
 const worktreeExits = worktreeExitFollow({
   ptyMgr,
@@ -2610,6 +2623,70 @@ function hostPreload(): string {
 // PLATFORM§5
 const teardownKilledPtys = new Set<string>()
 
+// ADR-0062
+const STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS = 30 * 60_000
+let hostKeyRead: Promise<void> | undefined
+
+function terminalsMayOutliveKoloft(): Promise<void> {
+  return (hostKeyRead ??= keyOfTheTerminalHosts().then((key) => {
+    if (key) terminalHost.adoptableWith(key)
+  }))
+}
+
+let terminalsBack: Promise<void> | undefined
+
+function takeBackTerminals(): Promise<void> {
+  return (terminalsBack ??= (async () => {
+    await terminalsMayOutliveKoloft()
+    const agentsBack: Promise<void>[] = []
+    await terminalHost.takeBack((back) => agentsBack.push(takeBackTerminal(back)))
+    await Promise.all(agentsBack)
+    if (agentsBack.length) guard?.liftWhatRanOnWithoutKoloft(ptyTabIds())
+    writeRelayEnv(ptyTabIds())
+  })())
+}
+
+async function takeBackTerminal(back: TerminalBack): Promise<void> {
+  try {
+    const { id, kind, util, agentFacts } = ptyMgr.takeBack(back)
+    if (util) return terminalOutput.keepForAReload(id)
+    const backend = backendIdOf(kind)
+    if (!backend) return
+    const { logBytesWhenKoloftLeft } = back
+    await sessionBackends
+      .get(backend)
+      .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
+  } catch (error) {
+    console.error('[koloft] a terminal that ran on without Koloft could not be taken back:', error)
+    back.terminal.hangUp()
+  }
+}
+
+function shellsOf(tabIds: string[] = []): string[] {
+  return ptyMgr
+    .list()
+    .filter((h) => h.util && h.alive && h.ownerTabId && tabIds.includes(h.ownerTabId))
+    .map((h) => h.id)
+}
+
+function shellsGoToTheTabReopened(shells: string[], newTabId: string | undefined): void {
+  if (!newTabId) return endShellsNobodyShows(shells)
+  for (const id of shells) {
+    const { ownerTabId, cwd, title } = ptyMgr.get(id)!
+    ptyMgr.moveOwner(ownerTabId!, newTabId)
+    const shell: ShellTabBack = { id, ownerTabId: newTabId, cwd, title }
+    sendToRenderer(CH.terminal.shellBack, shell)
+  }
+}
+
+function liveTabOfSession(sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined
+  return (
+    allSessions().find((s) => s.alive && s.sessionId === sessionId)?.tabId ??
+    ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id
+  )
+}
+
 function endShellsNobodyShows(ids: string[]): void {
   for (const id of ids) {
     teardownKilledPtys.add(id)
@@ -2633,7 +2710,7 @@ function rendererTeardown(shellsWaitForTheReload = false): void {
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
   uiActiveTabId = null
   dirtyTabIds.clear()
-  if (!shellsWaitForTheReload)
+  if (!shellsWaitForTheReload && !terminalsRunOn)
     endShellsNobodyShows(ptyMgr.list().flatMap((h) => (h.util ? [h.id] : [])))
   ptyMgr.reapDead()
 }
@@ -2747,7 +2824,12 @@ function rendererUrl(): string {
 }
 
 app.whenReady().then(() => {
+  terminalHost.settleIn(
+    terminalHostsFolder(),
+    envMs('KOLOFT_STOPS_WHAT_RESTS_MS', STOPS_WHAT_RESTS_WITHOUT_KOLOFT_AFTER_MS)
+  )
   terminalHost.start()
+  void terminalsMayOutliveKoloft()
   ptyMgr.sessionScreen = restoredWindowGeometry().sessionScreen
   const stallLog = signalLog(path.join(app.getPath('userData'), 'main-stalls.log'))
   const stalls = new StallWatchWhileFocused(stallLog)
@@ -2925,7 +3007,7 @@ app.whenReady().then(() => {
   gitAccounts.start()
   hookRegDir = hookDirs.regDir
   guard = new ResourceGuard({
-    koloftPids: () => [process.pid, terminalHost.pid],
+    koloftPids: () => [process.pid, ...terminalHost.pids],
     read: readTheMachine,
     log: signalLog(path.join(app.getPath('userData'), 'machine.log')),
     memoryStaysCritical: () => pushToPages.memoryCritical(pagesInUse()),
@@ -3812,6 +3894,10 @@ app.whenReady().then(() => {
     writeCards()?.checkHeld()
   })
   powerMonitor.on('resume', () => void freshness?.sweep({ host: null }))
+  // PLATFORM§95
+  powerMonitor.on('shutdown', () => {
+    macBeganToShutDownAt = Date.now()
+  })
   // PLATFORM§3
   powerMonitor.on('resume', () => cronRunner?.onResume())
   screen.on('display-added', requestWebglRepair)
@@ -3841,12 +3927,38 @@ function clearQuitFallback(): void {
   quitFallback = null
 }
 
+const A_SHUTDOWN_NOT_DONE_BY_THEN_WAS_CALLED_OFF_MS = 120_000
+let macBeganToShutDownAt = -Infinity
+const macIsShuttingDown = (): boolean =>
+  Date.now() - macBeganToShutDownAt < A_SHUTDOWN_NOT_DONE_BY_THEN_WAS_CALLED_OFF_MS
+const koloftMayRunInTheBackground = (): boolean =>
+  macosLetsItRunInTheBackground(path.resolve(app.getPath('exe'), '../../..'))
+
+function quitQuestionNow(): QuitQuestion | undefined {
+  if (macIsShuttingDown() || quitsForAnUpdate() || !terminalHost.keepsTerminals) return undefined
+  const tabs = allSessions().filter((s) => s.alive && !sleepers.has(s.tabId))
+  const shells = ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft)
+  return quitQuestion(
+    tabs.map((s) => ({
+      title: s.title,
+      agent: BACKEND_LABEL[s.backendId],
+      status: s.status,
+      background: s.background,
+      onAMachine: !!s.remote,
+      outlivesKoloft: !!ptyMgr.get(s.tabId)?.outlivesKoloft
+    })),
+    commandsRunIn(shells.flatMap((h) => h.proc.pid ?? [])),
+    koloftMayRunInTheBackground
+  )
+}
+
 function askQuit(): boolean {
-  if (!sendToRenderer(CH.app.quitRequested)) return false
+  const question = quitQuestionNow()
+  if (!sendToRenderer(CH.app.quitRequested, question)) return false
   clearQuitFallback()
   quitFallback = setTimeout(() => {
     quitFallback = null
-    approveAndRun(() => app.quit())
+    approveAndRun(() => app.quit(), !!question)
   }, QUIT_ANSWER_GRACE_MS)
   return true
 }
@@ -3863,10 +3975,15 @@ app.on('before-quit', (e) => {
       e.preventDefault()
       return
     }
-    approveQuit()
+    approveQuit(!!quitQuestionNow())
   }
   clearQuitFallback()
   if (!quitCommitted) {
+    terminalsRunOn =
+      sessionsRunOnAfterThisQuit() &&
+      !macIsShuttingDown() &&
+      terminalHost.keepsTerminals &&
+      koloftMayRunInTheBackground()
     rememberOpenTabs()
     browserTunnels.cancelOnQuit()
     pageForwards.cancelOnQuit()
@@ -3876,7 +3993,8 @@ app.on('before-quit', (e) => {
   const waitsForAnAgent = sessionBackends.holdsQuitUntilAgentsEnded(
     () => app.quit(),
     (backend, error) =>
-      console.error(`[koloft] ${BACKEND_LABEL[backend]} did not stop cleanly:`, error)
+      console.error(`[koloft] ${BACKEND_LABEL[backend]} did not stop cleanly:`, error),
+    !terminalsRunOn
   )
   if (waitsForAnAgent) {
     e.preventDefault()
@@ -3909,7 +4027,8 @@ app.on('before-quit', (e) => {
   resetQuitGuard()
 })
 
-app.on('quit', () => terminalHost.endAllAndWait())
+// ADR-0062
+app.on('quit', () => (terminalsRunOn ? terminalHost.leaveRunning() : terminalHost.endAllAndWait()))
 
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
@@ -4022,6 +4141,11 @@ function ptyTabIds(): string[] {
 
 const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   anotherLiveKoloftOwns: (tabId) => anotherLiveInstanceOwns(tabId, pidAlive),
+  relayListensOn: (port) => terminalHost.browserControlOn(port),
+  addressThatOutlivesKoloft: (tabId) => {
+    const port = ptyMgr.get(tabId)?.proc.browserControlPort() ?? terminalHost.browserControlPort
+    return port === undefined ? undefined : { port, path: browserControlPathOf(tabId) }
+  },
   sessionForTab: (tabId) => sessionOfTab(tabId)?.sessionId ?? null,
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
@@ -4080,8 +4204,8 @@ async function bytesOfAFileHere(file: string): Promise<Buffer> {
   return hosts.of(file).readBytes(file)
 }
 
-function bodyOf(data: Buffer): Uint8Array {
-  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+function bodyOf(data: Buffer): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength)
 }
 
 async function machinePageResponse(request: Request): Promise<Response> {
@@ -4684,8 +4808,9 @@ function restoreOpenTabs(): string | undefined {
     const id = sleepers.addRestored(t)
     if (t.sessionId === savedOpenTabs.active) activeAsleep = id
   }
-  const awake = [...plan.awake.map((t) => t.sessionId), ...plan.keepRunningOnly]
-  cronRunner?.expectReopened(awake)
+  const wereAwake = [...plan.awake.map((t) => t.sessionId), ...plan.keepRunningOnly]
+  cronRunner?.expectReopened(wereAwake)
+  const awake = wereAwake.filter((id) => !ranOnWithoutKoloft(id))
   void resumeAwake(awake, savedOpenTabs.active).finally(() => {
     openTabsRestored = true
     rememberOpenTabs()
@@ -4693,7 +4818,21 @@ function restoreOpenTabs(): string | undefined {
     cronRunner?.sweepLeftFolders()
   })
   tabLifecycle.emit('slept')
-  return activeAsleep
+  return activeAsleep ?? liveTabOfSession(savedOpenTabs.active)
+}
+
+function carrySavedTabIds(sessionId: string, tabId: string): string[] {
+  const saved = savedOpenTabs.tabs.find((t) => t.sessionId === sessionId)
+  if (saved?.tabIds) carryTabIds(tabId, saved.tabIds, saved.startedUnder)
+  return saved?.tabIds ?? []
+}
+
+function ranOnWithoutKoloft(sessionId: string): boolean {
+  const tabId = liveTabOfSession(sessionId)
+  if (!tabId) return false
+  cronRunner?.reopenedIn(sessionId, tabId)
+  carrySavedTabIds(sessionId, tabId)
+  return true
 }
 
 async function resumeAwake(ids: string[], active: string | undefined): Promise<void> {
@@ -4710,12 +4849,13 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
     cronRunner?.reopenedIn(id, reopenedTab)
+    const shells = shellsOf(savedOpenTabs.tabs.find((t) => t.sessionId === id)?.tabIds)
+    if (reopenedTab) carrySavedTabIds(id, reopenedTab)
+    shellsGoToTheTabReopened(shells, reopenedTab)
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       return
     }
-    const saved = savedOpenTabs.tabs.find((t) => t.sessionId === id)
-    if (saved?.tabIds && reopenedTab) carryTabIds(reopenedTab, saved.tabIds, saved.startedUnder)
     if (id === active) pushToSessions.activateTab(resumed.tabId)
     await tabReady(resumed.tabId, RESUMED_TAB_READY_MS, false)
   }
@@ -5264,21 +5404,22 @@ function registerIpc(): void {
     if (typeof id === 'string') connectorWriteAsks?.dismiss(id)
   })
 
-  ipcMain.handle(CH.tabs.list, (): TabInventoryReply => {
+  ipcMain.handle(CH.tabs.list, async (): Promise<TabInventoryReply> => {
     rendererReady = true
+    await takeBackTerminals()
     cdpOps.windowGone()
     if (probeOnceTheRendererIsUp) {
       void LAUNCH_PROBES[probeOnceTheRendererIsUp]().catch(() => {})
       probeOnceTheRendererIsUp = null
     }
-    const activeAsleep = restoreOpenTabs()
+    const activeAtTheQuit = restoreOpenTabs()
     cronRunner?.onRendererReady()
     if (pendingInboxFocusCardId) {
       const cardId = pendingInboxFocusCardId
       pendingInboxFocusCardId = null
       queueMicrotask(() => focusInboxCard(cardId))
     }
-    const active = activeAsleep ?? activeTabBeforeReload
+    const active = activeAtTheQuit ?? activeTabBeforeReload
     activeTabBeforeReload = null
     if (process.env.KOLOFT_TEST_NO_ADOPT === '1') {
       endShellsNobodyShows(shellsComingBack(ptyMgr.list(), new Set()).nobodyShows)
@@ -5303,7 +5444,9 @@ function registerIpc(): void {
     const asleep = [...sleepers].map(([id, t]): AdoptableTab => ({ id, ...t, asleep: true }))
     const all = [...tabs, ...asleep]
     const shells = shellsComingBack(ptyMgr.list(), new Set(all.map((t) => t.id)))
-    endShellsNobodyShows(shells.nobodyShows)
+    const tabsReopening = openTabsRestored ? [] : savedOpenTabs.tabs.flatMap((t) => t.tabIds ?? [])
+    const waiting = shellsOf(tabsReopening)
+    endShellsNobodyShows(shells.nobodyShows.filter((id) => !waiting.includes(id)))
     return { tabs: all, shells: shells.back, activeTabBeforeReload: active }
   })
 
@@ -5621,10 +5764,11 @@ function registerIpc(): void {
     e.returnValue = !app.isPackaged
   })
 
-  ipcMain.on(CH.app.quitApproved, () => {
+  ipcMain.on(CH.app.quitApproved, (_e, sessionsRunOn: unknown) => {
     clearQuitFallback()
-    approveAndRun(() => app.quit())
+    approveAndRun(() => app.quit(), sessionsRunOn === true)
   })
+  ipcMain.on(CH.app.openBackgroundSwitches, () => void shell.openExternal(SWITCHES_PAGE))
   ipcMain.on(CH.app.quitHeld, () => {
     clearQuitFallback()
     resetQuitGuard()

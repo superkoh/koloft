@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { execFile } from 'child_process'
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import {
@@ -74,6 +75,15 @@ export function discordTokenRead(): Promise<string | null> {
 
 export function discordTokenWrite(token: string): Promise<boolean> {
   return writeSecret(discordBotService(), DISCORD_BOT_ACCOUNT, token)
+}
+
+// ADR-0062
+export async function keyOfTheTerminalHosts(): Promise<string | null> {
+  const service = `${keychainNamespace(app.getName())}-terminal-hosts`
+  const kept = await readSecret(service, 'key')
+  if (kept) return kept
+  const fresh = crypto.randomBytes(32).toString('hex')
+  return (await writeSecret(service, 'key', fresh)) ? fresh : null
 }
 
 const workOnEntry = new Map<string, Promise<unknown>>()

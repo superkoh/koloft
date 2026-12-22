@@ -826,6 +826,16 @@ export interface BackgroundItem {
   stoppable?: boolean
 }
 
+export type WorkInHand = 'working' | 'approval' | 'background'
+
+export interface QuitQuestion {
+  sessions: { title: string; work: WorkInHand }[]
+  terminals: string[]
+  stopEitherWay: string[]
+  remoteSessionsOpen: boolean
+  canKeepRunning: boolean
+}
+
 export interface SessionUsage {
   inTok: number
   outTok: number
@@ -1225,10 +1235,11 @@ export interface CoreApi {
   home: string
   // PLATFORM§5
   app: {
-    onQuitRequested(cb: () => void): () => void
-    approveQuit(): void
+    onQuitRequested(cb: (question?: QuitQuestion) => void): () => void
+    approveQuit(sessionsRunOn?: boolean): void
     holdQuit(): void
     declineQuit(): void
+    openBackgroundSwitches(): void
   }
   terminal: {
     create(opts: CreateTabOptions): Promise<TabCreateAnswer>
@@ -1246,6 +1257,7 @@ export interface CoreApi {
     onProcessTitle(cb: (t: TerminalProcessTitle) => void): () => void
     onCwd(cb: (c: TerminalCwd) => void): () => void
     onSpawned(cb: (t: SpawnedTab) => void): () => void
+    onShellBack(cb: (shell: ShellTabBack) => void): () => void
     onScreenRequest(cb: (r: ScreenRequest) => void): () => void
     answerScreen(a: ScreenAnswer): void
     logUnexpectedExit(s: UnexpectedExitScreen): void

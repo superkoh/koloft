@@ -6,6 +6,7 @@ let approved = false
 let askedAt: number | null = null
 let pendingAction: (() => void) | null = null
 let pendingDecline: (() => void) | null = null
+let sessionsRunOn = false
 
 // PLATFORM§5
 export function quitDecision(now: number): QuitDecision {
@@ -17,8 +18,17 @@ export function quitDecision(now: number): QuitDecision {
   return now - askedAt >= QUIT_ANSWER_GRACE_MS ? 'allow' : 'wait'
 }
 
-export function approve(): void {
+export function approve(sessionsRunOnWithoutKoloft: boolean): void {
   approved = true
+  sessionsRunOn = sessionsRunOnWithoutKoloft
+}
+
+export function sessionsRunOnAfterThisQuit(): boolean {
+  return sessionsRunOn
+}
+
+export function quitsForAnUpdate(): boolean {
+  return pendingAction !== null
 }
 
 let askRenderer: () => boolean = () => false
@@ -36,19 +46,21 @@ export function withApproval(
     action()
     return 'ran'
   }
+  pendingAction = action
+  pendingDecline = onDecline ?? null
   if (!askRenderer()) {
-    approved = true
+    pendingAction = null
+    pendingDecline = null
+    approve(true)
     action()
     return 'ran'
   }
-  pendingAction = action
-  pendingDecline = onDecline ?? null
   askedAt = now
   return 'waiting'
 }
 
-export function approveAndRun(fallback: () => void): void {
-  approved = true
+export function approveAndRun(fallback: () => void, sessionsRunOnWithoutKoloft: boolean): void {
+  approve(sessionsRunOnWithoutKoloft || quitsForAnUpdate())
   const run = pendingAction ?? fallback
   pendingAction = null
   pendingDecline = null
@@ -66,4 +78,5 @@ export function declineQuit(): void {
 export function reset(): void {
   approved = false
   askedAt = null
+  sessionsRunOn = false
 }

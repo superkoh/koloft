@@ -25,6 +25,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     | 'showsAPanel'
     | 'queueDrained'
     | 'stopBackground'
+    | 'takeBack'
   > &
     AgentAsks,
   leftBehind: (sessionId: string) => boolean,
@@ -77,7 +78,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
     quitWaitsForIt: () => sessions.hasProcesses(),
-    endBeforeQuit: () => sessions.stopAll(),
+    endBeforeQuit: (whatOutlivesKoloftToo) => sessions.stopAll(whatOutlivesKoloftToo),
     flushSync: () => sessions.store.flushSync(),
     beforeWorkspaceRemoved: async (workspace) => {
       const tabs = new Set(
