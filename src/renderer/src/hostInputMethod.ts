@@ -1,5 +1,6 @@
 import type { GuestElement } from './components/BrowserGuest'
 import { guestId } from './components/WorkbenchWebGuests'
+import { A_WEB_PAGE } from './popupPage'
 
 const WHAT_A_FIELD_HEARS_WHEN_THE_CARET_MOVES = ['blur', 'focusout', 'focus', 'focusin'] as const
 const A_FIELD_WORDS_ARE_TYPED_IN =
@@ -15,7 +16,7 @@ function handTheInputMethodBack(): void {
   handBackFrame = 0
   const field = document.activeElement
   if (!(field instanceof HTMLElement)) return
-  if (field.matches('webview, .bguest')) {
+  if (field.matches(A_WEB_PAGE)) {
     window.api.browser.takeInputMethodBackInPage(guestId(field as GuestElement))
     return
   }

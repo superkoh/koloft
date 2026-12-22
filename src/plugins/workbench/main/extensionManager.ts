@@ -37,6 +37,7 @@ let extensions: ElectronChromeExtensions | null = null
 
 export interface ExtensionHost {
   window(): BrowserWindow | null
+  isTabPage(page: WebContents): boolean
   openTab(url: string): Promise<WebContents | null>
   ask(request: ExtensionPermissionRequest): void
 }
@@ -456,9 +457,7 @@ export function adoptGuest(contents: WebContents): void {
 
 function adoptExistingGuests(): void {
   for (const contents of webContents.getAllWebContents()) {
-    if (contents.isDestroyed()) continue
-    if (contents.getType() !== 'webview') continue
-    adoptGuest(contents)
+    if (!contents.isDestroyed() && host?.isTabPage(contents)) adoptGuest(contents)
   }
 }
 

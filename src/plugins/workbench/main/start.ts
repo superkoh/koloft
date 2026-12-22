@@ -128,6 +128,7 @@ export const start: PluginStart<
       // PLATFORM§15
       setupExtensions({
         window,
+        isTabPage: (page) => pages.webPages.isTabPage(page),
         openTab: (url) => pages.pageRouting.openExtensionTab(url),
         ask: (request) => pages.pushToPages.extensionAsks(request)
       })

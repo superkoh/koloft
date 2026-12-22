@@ -575,6 +575,18 @@ promise nobody handled to the same log, with no toast.
   `w.close()` or a `close()` from main, `document.write` shows, a form POST to its name or to
   `_blank` arrives with its body, and it outlives a reload of its opener. All of that also
   holds while the view is out of the window. Measured the same way, 2026-12-21.
+- **A popup closed before its first `did-start-navigation` hangs the page that opened it.**
+  Closed in the microtask after `createWindow`, 1 ms later, or as soon as
+  `executeJavaScript('0')` on the opener's or the popup's `mainFrame` answered (3 ms), the
+  renderer they share never ran again: it sat in a wait for a Mach message, inside a native
+  call made by JavaScript inside another. Closed in the popup's first
+  `did-start-navigation`, 11–30 ms after it was made, 8 of 8 did not hang; a popup opened
+  empty fires it too. A scratch app without Koloft's preload scripts did not hang, so what
+  the wait is for is inferred, not checked: a synchronous call of the popup's preload.
+  Measured 2026-12-21, Electron 43.9.1, in Koloft, with `sample` on the hung process.
+- **A blank popup has the origin of its opener.** `popup.mainFrame.origin` reads it while
+  `getURL()` says `about:blank`. A request cancelled in `onBeforeRequest` still leaves the
+  refused address in `getURL()`. Measured 2026-12-21, Electron 43.9.1.
 - **Which popups have an opener.** `popup.opener` is set for `window.open` with or without a
   size, for links and forms with a named target and for `rel=opener`; it is `null` for a
   plain `target=_blank` link or form, `rel=noopener` and the `noopener` feature. A

@@ -1,5 +1,6 @@
 import { WebContentsView, type BrowserWindow, type WebContents } from 'electron'
-import type { PopupBox, PopupShown, PopupState } from '@shared/types'
+import type { PopupShown, PopupState } from '@shared/types'
+import type { Box } from './guestTap'
 import { CHANNELS } from '../shared/ipc'
 
 export interface PopupTabsDeps {
@@ -14,7 +15,30 @@ interface PopupTab {
 }
 
 const KEEPS_THE_KEYS_PX = 1
+const PICTURE_QUALITY = 85
 const SIZE_UNTIL_ITS_TAB_IS_LAID_OUT = { x: 0, y: 0, width: 1000, height: 700 }
+
+const PAGE_CALLS_PASSED_ON = new Set([
+  'focus',
+  'reload',
+  'stop',
+  'setZoomFactor',
+  'stopFindInPage',
+  'executeJavaScript'
+])
+
+const startOf = new WeakMap<WebContents, Promise<void>>()
+
+export function watchItsStart(popup: WebContents): void {
+  startOf.set(popup, new Promise((resolve) => popup.once('did-start-navigation', () => resolve())))
+}
+
+// PLATFORM§8
+export function closeOnceItStarted(popup: WebContents): void {
+  void startOf.get(popup)?.then(() => {
+    if (!popup.isDestroyed()) popup.close()
+  })
+}
 
 // PLATFORM§8
 export class PopupTabs {
@@ -22,7 +46,7 @@ export class PopupTabs {
 
   constructor(private d: PopupTabsDeps) {}
 
-  adopt(page: WebContents): void {
+  adopt(page: WebContents, opener: number): void {
     const guestId = page.id
     const view = new WebContentsView({ webContents: page })
     view.setBounds(SIZE_UNTIL_ITS_TAB_IS_LAID_OUT)
@@ -33,7 +57,8 @@ export class PopupTabs {
         url: page.getURL() || 'about:blank',
         loading: page.isLoading(),
         canBack: page.navigationHistory.canGoBack(),
-        canForward: page.navigationHistory.canGoForward()
+        canForward: page.navigationHistory.canGoForward(),
+        opener
       }
       this.d.push(CHANNELS.popupEvent, { guestId, type, detail, state })
     }
@@ -88,7 +113,7 @@ export class PopupTabs {
     if (page.isFocused()) this.d.mainWindow()?.webContents.focus()
   }
 
-  private place({ view, page }: PopupTab, box: PopupBox, shown: PopupShown): void {
+  private place({ view, page }: PopupTab, box: Box, shown: PopupShown): void {
     const win = this.d.mainWindow()
     if (!win || win.isDestroyed()) return
     const zoom = win.webContents.getZoomFactor()
@@ -120,29 +145,26 @@ export class PopupTabs {
       return undefined
     }
     const { page } = tab
-    const history = page.navigationHistory
+    if (PAGE_CALLS_PASSED_ON.has(String(what)))
+      return await (page as unknown as Record<string, (...a: unknown[]) => unknown>)[String(what)](
+        ...args
+      )
     const calls: Record<string, (...a: never[]) => unknown> = {
       report: tab.report,
-      place: (box: PopupBox, shown: PopupShown) => this.place(tab, box, shown),
+      place: (box: Box, shown: PopupShown) => this.place(tab, box, shown),
       picture: () =>
         page.capturePage().then(
-          (picture) => picture.toDataURL(),
+          (picture) =>
+            `data:image/jpeg;base64,${picture.toJPEG(PICTURE_QUALITY).toString('base64')}`,
           () => null
         ),
       giveKoloftTheKeys: () => this.giveKoloftTheKeys(page),
-      focus: () => page.focus(),
-      close: () => page.close(),
+      close: () => closeOnceItStarted(page),
       loadURL: (url: string) => void page.loadURL(url).catch(() => {}),
-      reload: () => page.reload(),
-      stop: () => page.stop(),
-      goBack: () => history.goBack(),
-      goForward: () => history.goForward(),
-      setZoomFactor: (factor: number) => page.setZoomFactor(factor),
+      goBack: () => page.navigationHistory.goBack(),
+      goForward: () => page.navigationHistory.goForward(),
       findInPage: (text: string, options?: Electron.FindInPageOptions) =>
-        void page.findInPage(text, options),
-      stopFindInPage: (action: 'clearSelection' | 'keepSelection' | 'activateSelection') =>
-        page.stopFindInPage(action),
-      executeJavaScript: (code: string) => page.executeJavaScript(code)
+        void page.findInPage(text, options)
     }
     return await calls[String(what)]?.(...(args as never[]))
   }

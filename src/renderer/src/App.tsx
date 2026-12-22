@@ -1,6 +1,7 @@
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { SessionBackendIcon } from './components/SessionBackendIcon'
 import type { AgentChoice } from './agentChoice'
+import { A_WEB_PAGE } from './popupPage'
 import { UNAVAILABLE, type SessionLaunchOptions } from './components/SessionLaunchButtons'
 import { WelcomeLaunch } from './components/WelcomeLaunch'
 import { backendAvailable, BACKEND_LABEL, launchMenus } from '@shared/sessionBackend'
@@ -208,7 +209,7 @@ function caretInNote(): boolean {
 // PLATFORM§10
 let windowFocused = true
 function guestHasCaret(): boolean {
-  return windowFocused && !!document.activeElement?.matches('webview, .bguest')
+  return windowFocused && !!document.activeElement?.matches(A_WEB_PAGE)
 }
 
 function panelActionTab(): string | undefined {

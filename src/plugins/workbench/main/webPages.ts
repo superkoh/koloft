@@ -13,7 +13,6 @@ export interface WebPagesDeps {
 
 export class WebPages {
   private watchers: ((contents: WebContents) => void)[] = []
-  private tabWatchers: ((contents: WebContents) => void)[] = []
   private owners = new WeakMap<WebContents, string>()
   private ownerWaiters = new Map<number, ((owner: string | null) => void)[]>()
   private overlay = new Set<number>()
@@ -26,7 +25,7 @@ export class WebPages {
   start(): void {
     app.on('web-contents-created', (_e, contents) => {
       if (!this.isTabPage(contents)) return
-      for (const w of [...this.watchers, ...this.tabWatchers]) w(contents)
+      for (const w of this.watchers) w(contents)
     })
   }
 
@@ -39,7 +38,9 @@ export class WebPages {
   }
 
   onEveryTabPage(watch: (contents: WebContents) => void): void {
-    this.tabWatchers.push(watch)
+    this.onEveryWebPage((contents) => {
+      if (this.isTabPage(contents)) watch(contents)
+    })
   }
 
   isTabPage(page: WebContents): boolean {
@@ -47,7 +48,11 @@ export class WebPages {
   }
 
   popupOpened(popup: WebContents, opener: WebContents): void {
+    const popupId = popup.id
     this.openers.set(popup, opener)
+    void this.reportedOwner(opener.id).then((owner) => {
+      if (owner) this.recordOwner(popupId, owner)
+    })
     for (const w of this.watchers) w(popup)
   }
 
@@ -55,7 +60,6 @@ export class WebPages {
     this.popupTabs.add(popup)
     popup.once('destroyed', () => this.popupTabs.delete(popup))
     this.popupOpened(popup, opener)
-    for (const w of this.tabWatchers) w(popup)
   }
 
   tabPageBehind(page: WebContents): WebContents {
@@ -80,7 +84,8 @@ export class WebPages {
   pagesTiedToAPopupTab(): number[] {
     return [...this.popupTabs].flatMap((popup) => {
       const opener = this.openers.get(popup)
-      return opener && !opener.isDestroyed() ? [popup.id, opener.id] : []
+      if (opener && !opener.isDestroyed()) return [popup.id, opener.id]
+      return ['', 'about:blank'].includes(popup.getURL()) ? [popup.id] : []
     })
   }
 

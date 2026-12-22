@@ -99,8 +99,9 @@ function touch(recency: string[], id: string): string[] {
 
 function sameTarget(
   tab: WorkbenchTab,
-  target: { kind: 'web' | 'file' | 'terminal'; url?: string; path?: string }
+  target: { kind: 'web' | 'file' | 'terminal'; url?: string; path?: string; popup?: number }
 ): boolean {
+  if (target.popup !== undefined) return tab.popup === target.popup
   if (tab.kind !== target.kind) return false
   if (target.kind === 'web') {
     return !!tab.url && !!target.url && dedupKey(tab.url) === dedupKey(target.url)
@@ -185,11 +186,7 @@ export function openTab(
 ): OpenTabResult {
   const hasTarget = opts.kind === 'web' ? !!opts.url : opts.kind === 'file' ? !!opts.path : false
   const hit =
-    opts.popup !== undefined
-      ? set.tabs.find((t) => t.popup === opts.popup)
-      : hasTarget && opts.source !== 'cdp'
-        ? set.tabs.find((t) => sameTarget(t, opts))
-        : undefined
+    hasTarget && opts.source !== 'cdp' ? set.tabs.find((t) => sameTarget(t, opts)) : undefined
   if (hit) {
     if (opts.source === 'user') {
       const repointed =

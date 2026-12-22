@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, type WebContents } from 'electron'
+import { BrowserWindow, WebContentsView, screen, type WebContents } from 'electron'
 import { holdDebugger } from './guestDebugger'
 import { within } from '@core/within'
 
@@ -42,8 +42,14 @@ export const findPart = (selector: string, scroll: boolean): string => `(() => {
   return { count: 1, box: boxOf(els[0]), frames, view, ratio: devicePixelRatio }
 })()`
 
+function windowShowing(wc: WebContents): BrowserWindow | undefined {
+  return BrowserWindow.getAllWindows().find((win) =>
+    win.contentView.children.some((v) => v instanceof WebContentsView && v.webContents === wc)
+  )
+}
+
 function screenScaleOf(wc: WebContents): number {
-  const win = BrowserWindow.fromWebContents(wc.hostWebContents ?? wc)
+  const win = BrowserWindow.fromWebContents(wc.hostWebContents ?? wc) ?? windowShowing(wc)
   return (win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay()).scaleFactor
 }
 

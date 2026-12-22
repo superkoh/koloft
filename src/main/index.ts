@@ -4025,8 +4025,8 @@ const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   allowFullscreen: allowPageFullscreenWithoutTheWindow,
   driverOf: (guestId) => sessionDrivingGuest(guestId),
   drivenFromAnotherMachine,
-  openAsDrivingAgentsTab: (guestId, url, popup) =>
-    cdpOps.openAsDrivingAgentsTab(guestId, url, popup),
+  openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
+  openPopupForItsDriver: (guestId, url, popup) => cdpOps.openPopupForItsDriver(guestId, url, popup),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
   showMainWindow,

@@ -1,5 +1,4 @@
 import crypto from 'crypto'
-import { webContents } from 'electron'
 import type { BrowserCdpAttached, BrowserCdpOp, BrowserCdpOpResult } from '@shared/types'
 import { CDP_OP_BUDGET_MS } from '@shared/cdpBudget'
 import { CHANNELS } from '../shared/ipc'
@@ -90,30 +89,27 @@ export class CdpOps {
     pending(r)
   }
 
-  private async showPopup(
-    popup: number,
+  async openPopupForItsDriver(
+    guestId: number,
     url: string,
-    driver: string,
-    allowed: Promise<boolean> | true
-  ): Promise<void> {
-    const shown = (await allowed) && (await this.op('create', driver, { url, popup })).ok
-    if (!shown) webContents.fromId(popup)?.close()
-  }
-
-  openAsDrivingAgentsTab(guestId: number, url: string, popup?: number): boolean {
+    popup: number
+  ): Promise<'shown' | 'refused' | 'nobody-drives'> {
     const onMachine = guestDrivenFromAnotherMachine(guestId)
+    if (onMachine && !(await machineMayHavePopup(popup, url))) return 'refused'
     const driver = onMachine
       ? sessionDrivingAPageReachedFrom(guestId)
       : sessionDrivingGuest(guestId)
-    if (popup !== undefined) {
-      const allowed = onMachine ? machineMayHavePopup(popup, url) : true
-      if (driver) void this.showPopup(popup, url, driver, allowed)
-      return !!driver
-    }
-    if (onMachine) {
+    if (!driver) return 'nobody-drives'
+    return (await this.op('create', driver, { url, popup })).ok ? 'shown' : 'refused'
+  }
+
+  openAsDrivingAgentsTab(guestId: number, url: string): boolean {
+    if (guestDrivenFromAnotherMachine(guestId)) {
+      const driver = sessionDrivingAPageReachedFrom(guestId)
       if (driver) void openForMachine(driver, url, this.relay.create).catch(() => {})
       return true
     }
+    const driver = sessionDrivingGuest(guestId)
     if (driver) void this.op('create', driver, { url })
     return driver !== null
   }

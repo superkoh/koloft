@@ -1,6 +1,6 @@
 import { createElement, useEffect, useRef, type JSX } from 'react'
 import { BROWSER_PARTITION } from '@shared/types'
-import { standInForPopup } from '../popupPage'
+import { standInForPopup, type PopupStandIn } from '../popupPage'
 
 export type GuestElement = HTMLElement & {
   loadURL(url: string): Promise<void>
@@ -21,6 +21,7 @@ export type GuestElement = HTMLElement & {
     options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }
   ): number
   stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
+  openerGuestId?(): number
   executeJavaScript(code: string): Promise<unknown>
 }
 
@@ -68,13 +69,13 @@ export function BrowserGuest({
   const target = useRef(url)
   target.current = url
   const loadOwedAtDomReady = useRef(false)
-  const showPopup = useRef<(onScreen: boolean) => void>(() => {})
+  const shownPopup = useRef<PopupStandIn | null>(null)
 
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const standIn = popup === undefined ? null : standInForPopup(el, popup)
-    if (standIn) showPopup.current = standIn.show
+    shownPopup.current = standIn
     onElement(el)
 
     // PLATFORM§8
@@ -151,7 +152,6 @@ export function BrowserGuest({
     el.addEventListener('render-process-gone', onGone)
     el.addEventListener('crashed', onGone)
     el.addEventListener('close', onCloseEv)
-    standIn?.listen()
     return () => {
       standIn?.stop()
       el.removeEventListener('did-attach', onAttach)
@@ -170,7 +170,7 @@ export function BrowserGuest({
   }, [])
 
   const onScreen = visible && !staged
-  useEffect(() => showPopup.current(onScreen), [onScreen])
+  useEffect(() => shownPopup.current?.show(onScreen), [onScreen])
 
   const className = 'bguest' + (staged ? ' staged' : '')
   const style = { visibility: visible ? undefined : 'hidden' } as const

@@ -957,18 +957,12 @@ export interface BrowserOpenRequest {
 
 export type PopupShown = 'in-its-tab' | 'under-something' | 'off-screen'
 
-export interface PopupBox {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
 export interface PopupState {
   url: string
   loading: boolean
   canBack: boolean
   canForward: boolean
+  opener: number
 }
 
 export interface PopupEvent {

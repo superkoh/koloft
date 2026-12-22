@@ -161,6 +161,12 @@ export interface WorkbenchPaneProps {
   onCdpCreate: (sessionId: string, url: string, popup?: number) => Promise<string | null>
 }
 
+function tabsTiedToAPopup(els: Map<string, GuestElement>): Set<string> {
+  const popups = [...els.values()].filter((el) => el.openerGuestId)
+  const tied = new Set(popups.flatMap((el) => [guestId(el), el.openerGuestId?.()]))
+  return new Set([...els].filter(([, el]) => tied.has(guestId(el))).map(([tabId]) => tabId))
+}
+
 function pagesWaitIn(tabIds: string[]): void {
   useStore.getState().setPageAsks(tabIds.map((tabId) => ({ tabId })))
   window.api.attention.pagesWaiting(tabIds)
@@ -372,7 +378,8 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       next.push(id)
       const limit = globalLiveGuestLimit()
       while (next.length > limit) {
-        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x))
+        const tied = tabsTiedToAPopup(els.current)
+        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x) && !tied.has(x))
         if (!victim) break
         next.splice(next.indexOf(victim), 1)
       }

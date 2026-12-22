@@ -1748,8 +1748,10 @@ useStore.subscribe((state, prev) => {
 
 useStore.subscribe((state, prev) => {
   if (state.workbench === prev.workbench) return
+  const before = popupsIn(prev.workbench)
+  if (!before.size) return
   const open = popupsIn(state.workbench)
-  for (const popup of popupsIn(prev.workbench))
+  for (const popup of before)
     if (!open.has(popup)) void window.api.browser.callPopup(popup, 'close')
 })
 
