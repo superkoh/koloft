@@ -115,6 +115,8 @@ export const start: StartAgent = (koloft) => {
         docsWritingOn: k.docsWritingOn,
         pickHome: pickAgyHome,
         apiKeyOf: agyApiKeyOf,
+        keptPickOf: (key) => koloft.keptPickOf('agy', key),
+        listedModels: (account) => koloft.listedModels('agy', account),
         builtInStatusLine: k.builtInStatusLine,
         skipPermissions: k.skipPermissions,
         assistOf: k.assistOf,

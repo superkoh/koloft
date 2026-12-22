@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { AccountKind, BackendId, SessionStatus, BackgroundItem } from '@shared/types'
+import type { AccountKind, BackendId, SessionStatus, BackgroundItem, OwnPick } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from './claudeSessionInfo'
 import { agent } from '../agent'
 import type { ReportedTask, SessionEvent } from '@shared/sessionEvent'
@@ -11,9 +11,11 @@ import {
   saidNothing,
   turnErrorLine,
   type SaidLine,
-  type Turn as TalkTurn
+  type Turn as TalkTurn,
+  type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
 import { inspectTaskProcs, type ShellProc, type TaskProcs } from './taskProcs'
@@ -31,6 +33,7 @@ import {
 } from '../../../main/realFiles'
 import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
+import { noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
 import { UsageMeter } from '../../../main/usageMeter'
 import { wakeupItem } from '@core/scheduleLabel'
@@ -42,6 +45,7 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
+import { pickAfterCommand } from './claudeOwnPick'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -434,10 +438,12 @@ function endTheTurnItsRecordsEnded(log: TurnLog, ended: TalkTurn | undefined): v
   if (ended && ended === log.open()) log.end(ended)
 }
 
-export function lastTurnsOfLines(
-  lines: string[],
-  n: number
-): { turns: TalkTurn[]; started: number } {
+interface TurnsReadBack {
+  turns: TalkTurn[]
+  inOrder: TurnInOrder[]
+}
+
+export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { started: number } {
   const log = new TurnLog()
   let started = 0
   let ended: TalkTurn | undefined
@@ -455,6 +461,7 @@ export function lastTurnsOfLines(
       log.add(piece.line, piece.midTurn)
       if (log.open() !== before || itSaidNothingYet) started++
     }
+    if (obj) noteQuestions(log, obj, recordTime(obj), ended)
     // CC§34
     if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
       const open = log.open()
@@ -466,7 +473,7 @@ export function lastTurnsOfLines(
     }
     if (theTurnEndsHere(obj)) ended = log.open()
   }
-  return { turns: log.last(n), started }
+  return { turns: log.last(n), inOrder: log.inOrder(n), started }
 }
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
@@ -494,20 +501,30 @@ async function readFromTheEnd<T>(
   }
 }
 
-export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
-  const read = await readFromTheEnd(file, (lines, wholeFile) => {
-    const { turns, started } = lastTurnsOfLines(lines, n)
-    return wholeFile || started > n ? turns : undefined
+const readBack = (file: string, n: number): Promise<TurnsReadBack | undefined> =>
+  readFromTheEnd(file, (lines, wholeFile) => {
+    const read = lastTurnsOfLines(lines, n)
+    return wholeFile || read.started > n ? read : undefined
   })
-  return read ?? []
+
+export async function transcriptTurns(file: string, n: number): Promise<TalkTurn[]> {
+  return (await readBack(file, n))?.turns ?? []
 }
 
-export function modelThatAnswered(line: string): string | undefined {
-  if (!line.includes('"assistant"')) return undefined
-  const obj = parseRecord(line)
+export async function transcriptTurnsInOrder(file: string, n: number): Promise<TurnInOrder[]> {
+  return (await readBack(file, n))?.inOrder ?? []
+}
+
+export const modelThatAnswered = (line: string): string | undefined =>
+  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
+
+function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
 }
+
+const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
+  !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
 
 // CC§3
 export function lastModelThatAnswered(file: string): Promise<string | undefined> {
@@ -620,6 +637,7 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
+  stoppedBeforeTheLatestPrompt?: TalkTurn
   openAtTheCatchUpAndEndedAsHistory?: TalkTurn
   linesMayGoOnWithTheTurnOpenAtTheCatchUp: boolean
   aStopIsComingForTheTurnOpenAtTheCatchUp: boolean
@@ -645,6 +663,7 @@ export class SessionTracker extends EventEmitter<{
 }> {
   private tracked = new Map<string, Tracked>()
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
+  private ownPicks = new Map<string, OwnPick>()
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
 
@@ -703,6 +722,7 @@ export class SessionTracker extends EventEmitter<{
       updatedAt: Date.now()
     }
     if (remote) info.remote = { host: remote.host }
+    info.ownPick = this.ownPicks.get(tabId)
     const pendingPick = this.pendingPicked.get(tabId)
     if (pendingPick) {
       info.pickedAccount = pendingPick.account
@@ -760,7 +780,10 @@ export class SessionTracker extends EventEmitter<{
   }
 
   setAlive(tabId: string, alive: boolean): void {
-    if (!alive) this.pendingPicked.delete(tabId)
+    if (!alive) {
+      this.pendingPicked.delete(tabId)
+      this.ownPicks.delete(tabId)
+    }
     const t = this.tracked.get(tabId)
     if (t) {
       if (!alive) this.stopFollowing(t)
@@ -1389,6 +1412,24 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
+  setOwnPick(tabId: string, pick: OwnPick): void {
+    this.ownPicks.set(tabId, pick)
+    const t = this.tracked.get(tabId)
+    if (!t?.info.alive) return
+    t.info.ownPick = pick
+    this.updateSoon()
+  }
+
+  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+    const before = t.info.ownPick
+    const now = printed
+      ? pickAfterCommand(printed, before)
+      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
+        ? { ...before, model: undefined }
+        : before
+    if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+  }
+
   movePick(from: string, to: string): void {
     const pick = this.pendingPicked.get(from)
     if (!pick) return
@@ -1517,8 +1558,16 @@ export class SessionTracker extends EventEmitter<{
   }
 
   turnsOf(sessionId: string, n: number): TalkTurn[] | undefined {
+    return this.liveTurns(sessionId)?.last(n)
+  }
+
+  turnsInOrderOf(sessionId: string, n: number): TurnInOrder[] | undefined {
+    return this.liveTurns(sessionId)?.inOrder(n)
+  }
+
+  private liveTurns(sessionId: string): TurnLog | undefined {
     for (const t of this.tracked.values())
-      if (t.info.alive && t.info.sessionId === sessionId) return t.turns.last(n)
+      if (t.info.alive && t.info.sessionId === sessionId) return t.turns
     return undefined
   }
 
@@ -1614,6 +1663,7 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = undefined
     t.stopsBeforeTheirLines = []
     t.historyTurnEnded = undefined
+    t.stoppedBeforeTheLatestPrompt = undefined
     t.openAtTheCatchUpAndEndedAsHistory = undefined
     t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
@@ -2108,6 +2158,12 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
       }
     }
+    noteQuestions(
+      t.turns,
+      obj,
+      recordTime(obj),
+      t.caughtUp ? t.stoppedBeforeTheLatestPrompt : t.historyTurnEnded
+    )
     // CC§34
     if (mainThread && obj.isApiErrorMessage === true) {
       const errText = turnErrorLine(messageText(obj.message?.content) ?? undefined)
@@ -2123,7 +2179,10 @@ export class SessionTracker extends EventEmitter<{
     }
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
-    if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
+    if (aPromptThatOpensNoLine(obj, pieces)) {
+      t.stoppedBeforeTheLatestPrompt = t.endingTurn?.turn
+      this.closeTheTurnItsStopEnded(t)
+    }
     if (aTaskNotificationOpensATurn(obj)) {
       if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
       const before = t.turns.open()
@@ -2135,8 +2194,10 @@ export class SessionTracker extends EventEmitter<{
       this.ingestToolDone(t, obj)
     }
     this.ingestTaskNotification(t, obj)
-    const output = t.caughtUp ? commandOutputOf(obj) : null
-    if (output) this.emit('command-output', { tabId: t.info.tabId, ...output })
+    const live = t.caughtUp || t.fresh || recTs >= t.bindMs
+    const output = live ? commandOutputOf(obj) : null
+    if (live) this.followOwnPick(t, obj, output?.text)
+    if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content
       let raw: string | null = null

@@ -253,6 +253,8 @@ export interface ClaudeSetup {
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
   tracker?: Partial<ClaudeBackendDeps['tracker']>
+  realTracker?: ClaudeBackendDeps['tracker']
+  keptPickOf?: ClaudeBackendDeps['keptPickOf']
   events?: ClaudeBackendDeps['events']
   hookSettings?: ClaudeBackendDeps['hookSettings']
   liveRegistryOn?: ClaudeBackendDeps['liveRegistryOn']
@@ -264,9 +266,10 @@ export interface ClaudeSetup {
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
   return new ClaudeBackend({
     pty,
-    tracker: {
+    tracker: c.realTracker ?? {
       track: () => {},
       movePick: () => {},
+      setOwnPick: () => {},
       bindSession: () => {},
       untrack: () => {},
       list: () => [],
@@ -322,7 +325,8 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     error: () => {},
     liveRegistryOn: c.liveRegistryOn,
     showsDialogsClosing: () => false,
-    messages: c.messages
+    messages: c.messages,
+    keptPickOf: c.keptPickOf ?? (() => undefined)
   } as unknown as ClaudeBackendDeps)
 }
 
@@ -393,6 +397,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     docsWritingOn,
     pickHome: () => ({ account: 'work', home: accountHome }),
     apiKeyOf: async () => a.apiKey,
+    keptPickOf: () => undefined,
+    listedModels: async () => undefined,
     playwrightBin: tools,
     startToolShim,
     browserEndpoint: () => '',

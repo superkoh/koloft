@@ -26,7 +26,28 @@ import {
 import type { Question } from '@core/agent/ask'
 import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
 import { codexQuestionOf } from './codexAsk'
+import { WORDS_OF_A_MODEL_AT_CAPACITY } from './codexCatalog'
 import type { TurnsLeftRunning } from './turnsLeftRunning'
+
+// CODEX§45
+function saysTheModelIsAtCapacity(error: Record<string, unknown>): boolean {
+  return (
+    error.codexErrorInfo === 'serverOverloaded' ||
+    (typeof error.additionalDetails === 'string' &&
+      error.additionalDetails.includes(WORDS_OF_A_MODEL_AT_CAPACITY))
+  )
+}
+
+function turnMovedOn(method: string, item: Record<string, unknown>): boolean {
+  return (
+    ((method === 'item/started' || method === 'item/completed') && item.type !== 'userMessage') ||
+    method === 'error' ||
+    method === 'thread/tokenUsage/updated' ||
+    method === 'turn/started' ||
+    method === 'turn/completed' ||
+    asksTheOwner(method)
+  )
+}
 
 export function jsonRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string') return record(value)
@@ -119,8 +140,18 @@ function patchDelta(kind: unknown, diff: string): { added: number; removed: numb
   }
 }
 
-// CODEX§19
+const itemIds = new WeakMap<SaidLine, string>()
+
+export const itemIdOf = (line: SaidLine): string | undefined => itemIds.get(line)
+
 function codexTurnLine(item: Record<string, unknown>, at: number): SaidLine | null {
+  const line = saidInItem(item, at)
+  if (line && typeof item.id === 'string') itemIds.set(line, item.id)
+  return line
+}
+
+// CODEX§19
+function saidInItem(item: Record<string, unknown>, at: number): SaidLine | null {
   if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim())
     return { who: 'assistant', text: item.text.trim(), at }
   if (item.type !== 'userMessage' || !Array.isArray(item.content)) return null
@@ -319,6 +350,8 @@ export class CodexObservation {
   private lastWritten?: string
   private liveWrites = 0
   private planReady = false
+  private waitsOnABusyModel = false
+  private toldBusyInTurn?: string
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
@@ -412,6 +445,7 @@ export class CodexObservation {
     this.lastTurnError = undefined
     this.pendingStopFailed = undefined
     this.mainTurn = 'ended'
+    this.endABusyModelWait()
   }
 
   // CODEX§3
@@ -565,6 +599,7 @@ export class CodexObservation {
       typeof p.threadId === 'string' && this.childRoots.get(p.threadId) === this.threadId
     if (!this.threadId || (p.threadId !== this.threadId && !ownedChild)) return
     const item = record(p.item)
+    if (!ownedChild) this.noteABusyModel(method, p, item)
     // CODEX§17
     if (
       (method === 'item/started' || method === 'item/completed') &&
@@ -743,6 +778,30 @@ export class CodexObservation {
         message
       })
     }
+  }
+
+  // CODEX§45
+  private noteABusyModel(
+    method: string | undefined,
+    p: Record<string, unknown>,
+    item: Record<string, unknown>
+  ): void {
+    if (!method) return
+    if (method === 'error' && p.willRetry === true) {
+      if (this.waitsOnABusyModel || !saysTheModelIsAtCapacity(record(p.error))) return
+      this.waitsOnABusyModel = true
+      const turnId = typeof p.turnId === 'string' ? p.turnId : undefined
+      const tell = turnId === undefined || this.toldBusyInTurn !== turnId
+      this.toldBusyInTurn = turnId
+      return this.emit({ type: 'model-busy', busy: true, tell })
+    }
+    if (turnMovedOn(method, item)) this.endABusyModelWait()
+  }
+
+  private endABusyModelWait(): void {
+    if (!this.waitsOnABusyModel) return
+    this.waitsOnABusyModel = false
+    this.emit({ type: 'model-busy', busy: false, tell: false })
   }
 
   // CODEX§16

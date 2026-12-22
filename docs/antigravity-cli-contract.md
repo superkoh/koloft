@@ -1547,6 +1547,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
       its last `ask_question` result either is `ERROR` with `"user cancelled
       ask_question"` or is `DONE` with every `A<n>:` line equal to `User Skipped`, so
       both local and remote Antigravity tabs stop nudging until the owner speaks again.
+- **In the transcript a question's `args.questions` is JSON text, not a list.** 2026-12-21,
+  169 `ask_question` calls in this Mac's own transcripts: `tool_calls[].args` is
+  `{"questions": "[{\"question\":…,\"options\":[…],\"is_multi_select\":…}]"}` in every one.
+  The `GENERIC` steps after it come one per call, in the order of
+  the calls; an answered one is `DONE` with `Created At:`, `Completed At:` and sometimes a
+  `Duration:` line above `A1: <answer>`, one closed unanswered is `CANCELED` or `ERROR`.
 - **A question or command ask open when agy is killed does not come back on
   `--conversation`.** agy 1.5.3 (build `1.5.3-6604829099950080`, Linux arm64) and 1.3.6,
   Docker with no network, tmux 3.3a, a fresh `--gemini_dir`, a fake Gemini server, `AGY_CLI_OSC7501=on`,
@@ -2226,6 +2232,23 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `gemini-3.1-pro-preview`, what a fresh start with no `--model` ran, with `-p` and in the
   TUI alike. So a resumed tab never stays on an old version because its conversation did.
   Not run on a Google account.
+- **It drops the effort too, and `/model` changes the account's default.** 2026-12-21, the
+  same build and setup, `-p` and the TUI in a python pty, one run per case. Started `--model
+  gemini-3.8-flash --effort high`, a bare resume ran the default model at low, and a resume
+  with `--model gemini-3.8-flash` alone ran medium, that model's default. Started with only
+  `--effort high`, a bare resume ran low. A pick in `/model` writes its label to that
+  `--gemini_dir`'s `settings.json` (`"model": "Gemini 3.7 Flash (High)"`); from then on every
+  start and resume with no `--model` ran it, and with the key deleted the same conversation
+  resumed on the default again (this build; a 1.5.27 run on the Google route saw no effect,
+  §23).
+- **What the title script's `model` says as it changes** (same day and build): `id` and
+  `display_name` are the label (`Gemini 3.7 Flash (High)`), and the input after a `/model`
+  pick has the new one before any message is sent. The first inputs of a launch may have no
+  `effort`; on a real Google account (a copied token file, three TUI starts, no message
+  sent) a start with `"model": "Gemini 4 Neon (Low)"` in `settings.json` gave that label
+  without `effort`, then `Gemini Neon (Low)` with `effort: "low"` for the same model once
+  the account's list was in. So a change counts only between inputs that have `effort`,
+  compared by family and effort.
 - **Turn judgement on Neon** (2026-11-19, agy 1.5.13, same bench and route, three runs
   each, four at a time): `gemini-4-argon` `medium` 83 / 82 / 82 right, 3 asks read as
   news, mean 8.2 s, 0–2 of 65 calls over 15 s, one-tap replies on 27–28 of 33 asks;

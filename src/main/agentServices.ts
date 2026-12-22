@@ -8,8 +8,10 @@ import type {
   SignInCommand,
   SignInFolderKind,
   SignInProgress,
-  SignInStart
+  SignInStart,
+  OwnPick
 } from '@shared/types'
+import type { ListedModel } from '@shared/modelNames'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { AgentMain } from '@core/agent/agentsMain'
 import type { CommandOutput } from '@core/agent/commandOutput'
@@ -77,6 +79,8 @@ export interface KoloftForAgents {
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
   isGitCheckout(dir: string): Promise<boolean>
+  keptPickOf(backend: BackendId, sessionId: string | undefined): OwnPick | undefined
+  listedModels(backend: BackendId, account: string): Promise<ListedModel[] | undefined>
   oneShotsEnded(): boolean
   runtime: SessionRuntime
   pty: PtyManager

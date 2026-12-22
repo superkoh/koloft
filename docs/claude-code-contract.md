@@ -1594,8 +1594,7 @@ how it starts now),
 `--resume <id> --model haiku` ran Haiku, in the same session id; the next bare
 `--resume <id>` ran Haiku again. So a model given on a resume takes effect and stays,
 and leaving `--model` out never goes back to the model a fresh launch takes. `--effort` on a
-resume was passed and taken without error; that it is kept the same way is inferred,
-not checked. The TUI's `--resume` was not run. Koloft dependent: the butler
+resume is dropped by the next bare one (the effort entry below). The TUI's `--resume` was not run. Koloft dependent: the butler
 (`src/plugins/butler/main/butler.ts`) remembers the model and thinking it last carried, and
 starts a new conversation when it is set back to the tool's own.
 
@@ -1627,6 +1626,39 @@ key, a stand-in Messages API that logged each request's model, one run per case:
 Koloft dependent: a resume with no model named passes the alias of the family the last
 reply names, unless the user's settings say `opusplan` or name one version
 (`src/agents/claude/main/resumeModel.ts`).
+
+**A session's own thinking level lives only in the running process: a bare resume takes the
+user's setting for that exact model, else the default.** 2026-12-21, CC 2.1.354
+darwin-arm64, the same stand-in setup, the TUI in a python pty and `-p`, one run per case,
+levels read from each request's `output_config.effort`:
+- With `--effort low` on the start, a bare resume ran `medium`. With `"modelSettings":
+  {"claude-opus-5-6": {"effortLevel": "xhigh"}}` in `settings.json` it ran `xhigh`. A
+  top-level `"effortLevel": "high"` changed nothing (`medium`). That setting is per exact
+  model id: one for `claude-opus-5-5` ruled a bare resume on 5.5, and `--model opus` (5.6)
+  ran `medium`. `--effort` on the resume won over all of these.
+- `/effort high`, and Enter in the `/effort` or `/model` picker, write that `modelSettings`
+  entry, so a bare resume keeps them until any session changes the entry; `s` in a picker
+  and `/effort max` (always) are "this session only" and a bare resume drops them.
+- The transcript gets a `user` record with what the command printed, in
+  `<local-command-stdout>`, before any next reply: `Set effort level to high (saved as your
+  default for new sessions): …`, `Set effort level to max (this session only): …`, `Effort
+  level set to auto` (which also ends a `--effort` given on the start), ``Set model to
+  `Sonnet 5.6` and saved as your default for new sessions``, ``Set model to `Haiku 5.5` for
+  this session only with `medium` effort`` (the picker with its effort moved), ``Set model to
+  `Opus 5.6 (default)` …``, ``Set model to `Opus in plan mode, else Sonnet` …``,
+  `Ultracode on (this session only): … Effort stays medium.`
+- A level given with `--effort` or `/effort` stays through a typed `/model sonnet`, over
+  Sonnet's own `modelSettings` too, and through `/clear`.
+- `s` on Haiku in the `/model` picker before any message was sent: the transcript exists
+  with that record alone, `--resume` takes it, and ran Opus at `medium`, the default.
+- Each `assistant` record has `effort` and `perTurnEffort`, both the level that reply ran
+  at. A command or skill whose front matter names an `effort` puts its own there for its
+  turn, and the next turn is back: so the last reply's `effort` is not the session's level.
+- A level the model does not take is left out, with no error: `--model
+  claude-haiku-4-5-20251001 --effort xhigh` sent no `output_config.effort`, exit 0.
+
+Koloft dependents: Koloft keeps the level each session was launched with, follows the lines
+above (`src/agents/claude/main/claudeOwnPick.ts`) and passes the last one on a resume.
 
 **Up to 2.1.329 a transcript whose last assistant record has no `timestamp` cannot be
 resumed by id; 2.1.330 opens it.** 2026-11-21, a scratch `HOME`, a fake Messages API, a
@@ -5899,6 +5931,21 @@ below was one run.
   before plan mode.
 - **`{"behavior":"deny","message":"<text>"}`** hands claude the text; it carries on and
   `Stop` fires at the end of the turn.
+- **What a question and its answer look like in the transcript.** 2026-12-21, read from
+  this Mac's own transcripts (CC 2.1.322 to 2.1.353, 444 answers) and, for the
+  hook's deny, from one run each on 2.1.354 (a python pty, scratch `HOME`, a stand-in
+  Messages API, a `PermissionRequest` hook). The call is a `tool_use` named
+  `AskUserQuestion` with `input.questions`. Answered, the `tool_result`'s record has
+  `toolUseResult: {questions, answers: {"<question>": "<label or typed words>"},
+  annotations?}`. Declined with Esc, or denied by a hook with `interrupt: true` and no
+  message, it is an `is_error` result "The user doesn't want to proceed with this tool
+  use…". Denied by a hook with a message, it is an `is_error` result whose `content` is
+  that message word for word, with `toolUseResult: "Error: <message>"` and
+  `permissionDecision: {decision: "reject", source: "hook", reasonCode:
+  "hook:PermissionRequest"}`. Denied by a `PreToolUse` hook (one run, the same day and
+  build), `content` is `PreToolUse:AskUserQuestion hook error: <reason>` and `reasonCode`
+  is `"hook:PreToolUse"`. `annotations` was empty in every record read; that it holds
+  `{"<question>": {notes, preview}}` is from the tool's own schema, not seen.
 - **A hook may wait for the answer.** One that answered after 120 s with
   `"timeout": 900` took effect. At its `timeout` (20 s in one run) claude ends the hook
   with SIGTERM and the dialog stays on screen; nothing is denied.

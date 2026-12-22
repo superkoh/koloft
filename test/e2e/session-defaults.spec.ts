@@ -12,15 +12,20 @@ import {
 } from './helpers/env'
 import { codexCalls } from './helpers/codex'
 import {
+  centerTerm,
   chooseBackend,
+  closeActiveTab,
   newSessionInWith,
   openMenu,
   openPicker,
   processAlive,
   readAllCalls,
   readCalls,
+  runIn,
   sendShortcut,
   settingsOnDisk,
+  startSessionIn,
+  switchToRow,
   transcriptFile,
   waitBooted,
   waitForCalls,
@@ -33,6 +38,8 @@ import {
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   addRemoteWorkspace,
+  agyReady,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   launchWithRemote,
   machineAgyCalls
@@ -97,6 +104,9 @@ async function newClaudeCall(env: E2EEnv, before: number): Promise<ClaudeCall> {
   return (await waitForCalls(env, before + 1, 60_000))[before]
 }
 
+const claudeResumes = (env: E2EEnv): ClaudeCall[] =>
+  readAllCalls(env).filter((c) => c.argv.includes('--resume'))
+
 async function tabOf(row: Locator): Promise<string> {
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
   return (await row.getAttribute('data-tab-id'))!
@@ -120,7 +130,7 @@ function installAll(env: E2EEnv): void {
 }
 
 test.describe("a workspace's session defaults: the model and thinking its own sessions start on", () => {
-  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — and a session an agent starts naming no model, ahead of Koloft’s default; one naming only a model takes the thinking from them, one naming both keeps its own, and a resume takes neither from them: it names the newest version of the model its conversation last ran on', async ({
+  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — and a session an agent starts naming no model, ahead of Koloft’s default; one naming only a model takes the thinking from them, one naming both keeps its own, and a resume takes neither from them: it names the newest version of the model its conversation last ran on and the thinking it was opened with', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -198,14 +208,10 @@ test.describe("a workspace's session defaults: the model and thinking its own se
           }) + '\n'
         )
       )
-      await expect
-        .poll(() => readAllCalls(env).filter((c) => c.argv.includes('--resume')).length, {
-          timeout: 60_000
-        })
-        .toBe(1)
-      const resumed = readAllCalls(env).find((c) => c.argv.includes('--resume'))!
+      await expect.poll(() => claudeResumes(env).length, { timeout: 60_000 }).toBe(1)
+      const [resumed] = claudeResumes(env)
       expect(flagAfter(resumed.argv, '--model')).toBe('sonnet')
-      expect(resumed.argv).not.toContain('--effort')
+      expect(flagAfter(resumed.argv, '--effort')).toBe('high')
 
       const firstCodex = codexCalls(env)[0]
       const codexTab = await tabOf(
@@ -307,7 +313,7 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     }
   })
 
-  test('on a remote workspace each of the three agents starts on what was set there', async ({
+  test('on a remote workspace each of the three agents starts on what was set there, and a Claude and an Antigravity session closed and opened again from its row come back on it', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -338,10 +344,95 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       await expect.poll(() => machineAgyCalls(env).length, { timeout: 60_000 }).toBe(1)
       expect(flagAfter(machineAgyCalls(env)[0].argv, '--model')).toBe('gemini-4-neon')
       expect(flagAfter(machineAgyCalls(env)[0].argv, '--effort')).toBe('high')
+
+      const closeAndOpenAgain = async (agent: AgentName): Promise<void> => {
+        const row = rows.filter({ has: page.getByRole('img', { name: agent, exact: true }) })
+        await tabOf(row)
+        await switchToRow(page, row)
+        await closeActiveTab(app, page)
+        await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+        await row.click()
+      }
+      await closeAndOpenAgain('Antigravity')
+      await expect.poll(() => machineAgyCalls(env).length, { timeout: 90_000 }).toBe(2)
+      const agyAgain = machineAgyCalls(env)[1].argv
+      expect(agyAgain.join(' ')).toContain('--conversation=')
+      expect(flagAfter(agyAgain, '--model')).toBe('gemini-4-neon')
+      expect(flagAfter(agyAgain, '--effort')).toBe('high')
+
+      await closeAndOpenAgain('Claude')
+      await expect.poll(() => claudeResumes(env).length, { timeout: 90_000 }).toBe(1)
+      expect(flagAfter(claudeResumes(env)[0].argv, '--model')).toBe('opus')
+      expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('high')
     } finally {
       await quitAndClose(app)
     }
   })
+})
+
+test('a Claude session whose thinking was changed with /effort and an Antigravity one whose model was changed with /model come back on that change after Koloft is quit and opened again, with nothing sent since, not on what they were opened with nor on the Koloft default set since', async ({
+  env
+}) => {
+  test.setTimeout(300_000)
+  installAgy(env)
+  trustInAgy(env, env.workspaces.b)
+  seedSettings(env, {
+    hintsOff: true,
+    koloftPicks: {
+      claude: { model: 'opus', effort: 'low' },
+      agy: { model: 'neon', effort: 'high' }
+    }
+  })
+  let app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a', { method: 'Claude' })
+    const [claude] = await waitForCalls(env, 1, 60_000)
+    expect(flagAfter(claude.argv, '--effort')).toBe('low')
+    await tabOf(wsRows(page, 'ws-a').first())
+    await runIn(page, centerTerm(page), '/effort max')
+
+    await newSessionInWith(page, 'ws-b', 'Antigravity')
+    await agyReady(page)
+    await runIn(page, centerTerm(page), 'tidy the readme')
+    expect(flagAfter(agySessions(env)[0].argv, '--model')).toBe('gemini-4-neon')
+    await itsFirstTurnHasEndedOnItsRow(page, await tabOf(wsRows(page, 'ws-b').first()))
+    await runIn(page, centerTerm(page), '/model gemini-3.8-flash-low')
+
+    const remembered = path.join(env.userData, 'session-own-picks.json')
+    await expect
+      .poll(
+        () =>
+          fs.existsSync(remembered)
+            ? Object.values(JSON.parse(fs.readFileSync(remembered, 'utf8')))
+            : [],
+        { timeout: 30_000 }
+      )
+      .toEqual(
+        expect.arrayContaining([{ effort: 'max' }, { model: 'gemini-3.8-flash', effort: 'low' }])
+      )
+    const setSince = {
+      claude: { model: 'sonnet', effort: 'medium' },
+      agy: { model: 'argon', effort: 'medium' }
+    } as const
+    await page.evaluate((koloftPicks) => window.api.settings.set({ koloftPicks }), setSince)
+    await expect.poll(() => settingsOnDisk(env).koloftPicks).toEqual(setSince)
+    await quitAndClose(app)
+
+    app = await launchApp(env)
+    await waitBooted(await app.firstWindow())
+    await expect.poll(() => claudeResumes(env).length, { timeout: 60_000 }).toBe(1)
+    expect(flagAfter(claudeResumes(env)[0].argv, '--model')).toBe('opus')
+    expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('max')
+    await expect.poll(() => agySessions(env).length, { timeout: 60_000 }).toBe(2)
+    const agyAgain = agySessions(env)[1].argv
+    expect(agyAgain.join(' ')).toContain('--conversation=')
+    expect(flagAfter(agyAgain, '--model')).toBe('gemini-3.8-flash')
+    expect(flagAfter(agyAgain, '--effort')).toBe('low')
+  } finally {
+    await quitAndClose(app)
+  }
 })
 
 const ON_KOLOFT = 'Settings ▸ Sessions ▸ Default model'
