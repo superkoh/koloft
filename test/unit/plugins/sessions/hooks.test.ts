@@ -56,7 +56,11 @@ import type { BackendId } from '../../../../src/shared/types'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { dq, REMOTE_HOOK_DIR, remoteMachineDir } from '../../../../src/main/remote/paths'
 import { machineHookSettings } from '../../../../src/agents/claude/main/backend'
-import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '../../../../src/agents/agy/main/agyHooks'
+import {
+  AGY_HOOK_SCRIPT,
+  AGY_TITLE_SCRIPT,
+  agyLogLine
+} from '../../../../src/agents/agy/main/agyHooks'
 
 let hookScript: string
 let codexReplyLanguage: string
@@ -278,32 +282,64 @@ esac
       expect(fs.existsSync(nameFile('tabN4'))).toBe(false)
     })
 
-    const runAgyTitle = (tab: string): void => {
+    const CONVERSATION = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
+    const agySays = {
+      conversation_id: CONVERSATION,
+      agent_state: 'working',
+      conversation_title: 'Tidy {the} docs, 文档',
+      context_window: { used_percentage: 12.5 }
+    }
+    const runAgyTitle = (tab: string, extraEnv: Record<string, string> = {}): void => {
       const script = path.join(home, 'agy-title.sh')
       fs.writeFileSync(script, AGY_TITLE_SCRIPT)
       const res = spawnSync('sh', [script], {
-        input: JSON.stringify({ conversation_id: 'abc-123' }),
+        input: JSON.stringify(agySays, null, 2),
         encoding: 'utf8',
         env: hookEnv({
           ...inTmuxOnTheMachine,
           HOME: home,
-          KOLOFT_TAB_ID: tab
+          KOLOFT_TAB_ID: tab,
+          KOLOFT_AGY_LOG: path.join(home, `${tab}.agy.jsonl`),
+          ...extraEnv
         })
       })
       expect(res.status).toBe(0)
     }
+    const expectKoloftTold = (tab: string, tmux: string | undefined): void => {
+      const [line, ...more] = fs
+        .readFileSync(path.join(home, `${tab}.agy.jsonl`), 'utf8')
+        .trimEnd()
+        .split('\n')
+      expect(more).toEqual([])
+      expect(JSON.parse(line)).toMatchObject(agySays)
+      const read = agyLogLine(line)
+      expect(read && 'title' in read && read.title).toEqual({
+        conversationId: CONVERSATION,
+        agentState: 'working',
+        confirmationPending: false,
+        title: 'Tidy {the} docs, 文档',
+        contextUsed: 12.5,
+        tmux
+      })
+    }
 
-    it("Antigravity's title script, once the conversation has its id", () => {
+    it("Antigravity's title script, once the conversation has its id, and it tells Koloft the new name with all agy reported; on a local tab it renames nothing and tells no name", () => {
       const seen = tmuxStub(0)
       runAgyTitle('tabN3')
-      expect(fs.readFileSync(seen, 'utf8')).toBe('k-abc-123')
-      expect(fs.readFileSync(nameFile('tabN3'), 'utf8')).toBe('k-abc-123')
+      expect(fs.readFileSync(seen, 'utf8')).toBe(`k-${CONVERSATION}`)
+      expect(fs.readFileSync(nameFile('tabN3'), 'utf8')).toBe(`k-${CONVERSATION}`)
+      expectKoloftTold('tabN3', `k-${CONVERSATION}`)
+
+      runAgyTitle('tabN8', { KOLOFT_TMUX_FOLLOW: '' })
+      expect(fs.existsSync(nameFile('tabN8'))).toBe(false)
+      expectKoloftTold('tabN8', undefined)
     })
 
-    it("Antigravity's title script puts the name the session still has in the name file when the rename fails, so a reconnect and a close reach this tab's session, not the one that has the new name", () => {
+    it("Antigravity's title script puts the name the session still has in the name file and tells it to Koloft when the rename fails, so a reconnect, a close and a message reach this tab's session, not the one that has the new name", () => {
       tmuxStub(1)
       runAgyTitle('tabN5')
       expect(fs.readFileSync(nameFile('tabN5'), 'utf8')).toBe('k-sess-old')
+      expectKoloftTold('tabN5', 'k-sess-old')
 
       tmuxStub(1, '')
       runAgyTitle('tabN6')
@@ -311,9 +347,9 @@ esac
     })
 
     it("Antigravity's title script keeps the conversation's name in the file once the session already has it", () => {
-      tmuxStub(1, 'k-abc-123')
+      tmuxStub(1, `k-${CONVERSATION}`)
       runAgyTitle('tabN7')
-      expect(fs.readFileSync(nameFile('tabN7'), 'utf8')).toBe('k-abc-123')
+      expect(fs.readFileSync(nameFile('tabN7'), 'utf8')).toBe(`k-${CONVERSATION}`)
     })
   })
 

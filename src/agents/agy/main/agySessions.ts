@@ -1498,7 +1498,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.deps.error(`Could not remove the files of an Antigravity tab on ${host}: ${error}`)
     }
     if (this.shuttingDown) {
-      const noConversationSeenYet = !sessionIdOfTmux(tmuxName)
+      const noConversationSeenYet = !run.info && !sessionIdOfTmux(tmuxName)
       // ADR-0044
       if (noConversationSeenYet && this.deps.remote.connected(host))
         await this.endTmuxThere(host, tmuxName, title)
@@ -1953,6 +1953,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     for (const run of this.runs.values()) {
       const sid = run.info?.nativeSessionId
       if (run.remote?.host !== host || !sid || !sessionIds.includes(sid)) continue
+      if (run.remote.tmuxName !== tmuxSessionName(sid)) continue
       setTimeout(() => {
         const still = this.runs.get(run.tabId) === run && run.info?.nativeSessionId === sid
         if (!still || !this.goneThere(host, sid)) return
@@ -2304,6 +2305,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET
     if (state.conversationId && run.info?.nativeSessionId !== state.conversationId)
       this.bindTo(run, state.conversationId, picked)
+    // ADR-0044
+    if (run.remote && state.tmux) run.remote.tmuxName = state.tmux
     // AGY§31
     if (!run.info)
       return this.deps.events(run.tabId, {

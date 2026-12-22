@@ -62,9 +62,12 @@ When the rename fails (another session has that name, PLATFORM§35), the file go
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft
 learns a Claude tab's real name from that hook's report. Antigravity's title script
-asks tmux for the pane's session name instead: Koloft sets its tab's name
-to `k-<new id>` itself, and a tab's first rename finds no file to put back, so with no file
-a close would aim at the session that has the new name.
+asks tmux for the pane's session name instead: a tab's first rename finds no file to put
+back, and from a conversation's first hook on Koloft takes its tab's name to be
+`k-<new id>`, so with no file a close would aim at the session that has the new name. The
+script puts the name the session ended up with into every title line it logs, after the
+rename, and Koloft takes that name over its own guess. So a tab with a conversation can
+still have its first `m-` name; Koloft's quit leaves it running like any other.
 **Rejected**: renaming in the hook script on any report whose session id differs from the
 tmux name (as the Antigravity hook does). A fork's Stop would then rename the parent tab's
 tmux session to the fork's id whenever the fork's hook runs with the tab's `TMUX` (not

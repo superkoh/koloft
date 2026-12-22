@@ -7,11 +7,6 @@ name_tmux_session() {
 }
 input="$(cat)"
 log="$KOLOFT_AGY_LOG"
-if [ -n "$log" ]; then
-  logged="$(printf '%s' "$input" | tr -d '\n')"
-  [ "${#logged}" -gt 4096 ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"(([^"\\]|\\.){160,})"/"role":""/g')"
-  printf '%s\n' "$logged" >> "$log" 2>/dev/null
-fi
 id="$(printf '%s' "$input" | tr -d '\n' | sed -n 's/.*"conversation_id" *: *"\([0-9a-f-][0-9a-f-]*\)".*/\1/p')"
 notice="$KOLOFT_NOTICE"
 shown="$notice.shown"; left="$notice.left"
@@ -28,6 +23,13 @@ if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
     name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
     [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id.agy-log"
   fi
+  tmux_name="$(cat "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" 2>/dev/null)"
+fi
+if [ -n "$log" ]; then
+  logged="$(printf '%s' "$input" | tr -d '\n')"
+  [ "${#logged}" -gt 4096 ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"(([^"\\]|\\.){160,})"/"role":""/g')"
+  [ -n "$tmux_name" ] && logged="{\"tmux\":\"$tmux_name\",${logged#*\{}"
+  printf '%s\n' "$logged" >> "$log" 2>/dev/null
 fi
 [ -n "$KOLOFT_AGY_OWNER_TITLE" ] && printf '%s' "$input" | sh -c "$KOLOFT_AGY_OWNER_TITLE"
 exit 0

@@ -167,11 +167,6 @@ export const AGY_TITLE_SCRIPT = `#!/bin/sh
 ${NAME_THE_TMUX_SESSION_FN}
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
-if [ -n "$log" ]; then
-  logged="$(printf '%s' "$input" | tr -d '\\n')"
-  [ "\${#logged}" -gt ${TITLE_ROLE_STRIP_ABOVE_CHARS} ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"${LONG_ROLE_BODY}"/"role":""/g')"
-  printf '%s\\n' "$logged" >> "$log" 2>/dev/null
-fi
 id="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"conversation_id" *: *"\\([0-9a-f-][0-9a-f-]*\\)".*/\\1/p')"
 notice="$${NOTICE_ENV}"
 shown="$notice${SHOWN_CONVERSATION_SUFFIX}"; left="$notice${LEFT_CONVERSATIONS_SUFFIX}"
@@ -188,6 +183,13 @@ if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
     name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
     [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
   fi
+  tmux_name="$(cat "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" 2>/dev/null)"
+fi
+if [ -n "$log" ]; then
+  logged="$(printf '%s' "$input" | tr -d '\\n')"
+  [ "\${#logged}" -gt ${TITLE_ROLE_STRIP_ABOVE_CHARS} ] && logged="$(printf '%s' "$logged" | LC_ALL=C sed -E 's/"role" *: *"${LONG_ROLE_BODY}"/"role":""/g')"
+  [ -n "$tmux_name" ] && logged="{\\"tmux\\":\\"$tmux_name\\",\${logged#*\\{}"
+  printf '%s\\n' "$logged" >> "$log" 2>/dev/null
 fi
 [ -n "$${AGY_OWNER_TITLE_ENV}" ] && printf '%s' "$input" | sh -c "$${AGY_OWNER_TITLE_ENV}"
 exit 0
@@ -286,6 +288,7 @@ export interface AgyTitleState {
   effort?: CronEffort
   taskCount?: number
   subagents?: AgyTitleSubagent[]
+  tmux?: string
 }
 
 function titleSubagents(raw: unknown): AgyTitleSubagent[] | undefined {
@@ -332,7 +335,8 @@ function titleState(r: Record<string, unknown>): AgyTitleState | undefined {
     model: typeof model.id === 'string' ? model.id : undefined,
     effort: isCronEffort(model.effort) ? model.effort : undefined,
     taskCount: typeof r.task_count === 'number' ? r.task_count : undefined,
-    ...(subagents !== undefined && { subagents })
+    ...(subagents !== undefined && { subagents }),
+    tmux: str(r.tmux)
   }
 }
 
