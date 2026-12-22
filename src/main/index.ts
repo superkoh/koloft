@@ -47,7 +47,7 @@ import {
   BACKEND_LABEL,
   backendIdOf,
   identityOf,
-  sessionDataNotLoadedLine,
+  notLoadedLine,
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
@@ -797,8 +797,7 @@ let quitCommitted = false
 
 const worktreeExits = worktreeExitFollow({
   ptyMgr,
-  watchOf: (backend, tabId, host) =>
-    sessionBackends.loaded(backend)?.worktreeExitWatch(tabId, host),
+  watchOf: (backend, tabId, host) => sessionBackends.get(backend).worktreeExitWatch(tabId, host),
   hostOfTab,
   sendToRenderer
 })
@@ -1605,7 +1604,7 @@ function syncAnswerable(): void {
   for (const s of allSessions()) {
     if (!s.alive) continue
     const on = discordConnected() && !!binding.channelOfTab(s.tabId)
-    sessionBackends.loaded(s.backendId)?.answersMayComeFromElsewhere(s.tabId, on)
+    sessionBackends.get(s.backendId).answersMayComeFromElsewhere(s.tabId, on)
   }
 }
 
@@ -1833,10 +1832,6 @@ const assistRuns = new Map<number, AbortController>()
 
 function turnedOffNow(backend: BackendId): string | null {
   return loadSettings().sessionMethods.enabled[backend] ? null : turnedOffLine(backend)
-}
-
-function trustsFolderAsFarAsKnown(dir: string, backend: BackendId): boolean | Promise<boolean> {
-  return sessionBackends.loaded(backend)?.trustsFolder(dir) ?? true
 }
 
 function installedBackends(): Promise<BackendAvailability[]> {
@@ -3257,10 +3252,9 @@ app.whenReady().then(() => {
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
     tabAlive: (tabId) => !!ptyMgr.get(tabId)?.alive,
-    liveTabFor: (backend, key) => sessionBackends.loaded(backend)?.aliveTabFor(key),
+    liveTabFor: (_backend, key) => sessionBackends.aliveTabFor(key),
     runningElsewhere: (backend, key) => sessionBackends.runningElsewhere(backend, key),
-    transcriptExists: async (backend, key) =>
-      (await sessionBackends.loaded(backend)?.transcriptExists(key)) ?? false,
+    transcriptExists: async (_backend, key) => sessionBackends.transcriptExists(key),
     start: (l) =>
       launchQuietTab(
         {
@@ -3729,7 +3723,7 @@ app.whenReady().then(() => {
     quitting: () => quitCommitted,
     turnedOff: turnedOffNow,
     noUsableAccount: (backend) => sessionBackends.noUsableAccount(backend),
-    trusted: trustsFolderAsFarAsKnown,
+    trusted: (wsPath, backend) => sessionBackends.trustsFolder(backend, wsPath),
     ready: () => rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
@@ -4717,11 +4711,13 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
     cronRunner?.reopenedIn(id, reopenedTab)
+    const saved = savedOpenTabs.tabs.find((t) => t.sessionId === id)
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
+      else if (saved && startupErrors[saved.kind])
+        sendToRenderer(CH.toast.show, couldNotStart(saved.title, notLoadedLine(saved.kind)))
       return
     }
-    const saved = savedOpenTabs.tabs.find((t) => t.sessionId === id)
     if (saved?.tabIds && reopenedTab) carryTabIds(reopenedTab, saved.tabIds, saved.startedUnder)
     if (id === active) pushToSessions.activateTab(resumed.tabId)
     await tabReady(resumed.tabId, RESUMED_TAB_READY_MS, false)
@@ -4753,9 +4749,7 @@ async function resumeRow(
           ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
           : plan.reason === 'unreachable'
             ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
-            : plan.reason === 'agent-not-loaded'
-              ? couldNotStart(row.title, sessionDataNotLoadedLine(row.backendId))
-              : `Could not start “${row.title}” — its folder is gone.`
+            : `Could not start “${row.title}” — its folder is gone.`
     }
   }
   const res = await sessionBackends.resume({
@@ -5908,7 +5902,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       channels: {
         skills: (workspacePath, backend) =>
           hosts.of(workspacePath).listSkills(workspacePath, backend),
-        trusted: trustsFolderAsFarAsKnown
+        trusted: (workspacePath, backend) => sessionBackends.trustsFolder(backend, workspacePath)
       }
     },
     github: {

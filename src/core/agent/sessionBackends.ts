@@ -23,7 +23,7 @@ import {
   type WorktreeRecords,
   type WorktreeRecordsOfEveryAgent
 } from './worktreeRecords'
-import { identityOf, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
+import { identityOf, notLoadedLine, sourceOf, SESSION_BACKENDS } from '@shared/sessionBackend'
 import { hostOf } from '@shared/remoteKey'
 import { firstFreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
@@ -147,8 +147,6 @@ export interface SessionLifecycle {
 
 const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
 
-const unavailable = (id: BackendId): string => `Session backend is unavailable: ${id}`
-
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
   private cleanExitAt = new Map<string, number>()
@@ -234,12 +232,8 @@ export class SessionBackends {
 
   get(id: BackendId): SessionBackend {
     const backend = this.adapters.get(id)
-    if (!backend) throw new Error(unavailable(id))
+    if (!backend) throw new Error(notLoadedLine(id))
     return backend
-  }
-
-  loaded(id: BackendId): SessionBackend | undefined {
-    return this.adapters.get(id)
   }
 
   private ownerOfSession(key: string): SessionBackend | undefined {
@@ -253,6 +247,10 @@ export class SessionBackends {
 
   transcriptExists(key: string): boolean | Promise<boolean> {
     return this.ownerOfSession(key)?.transcriptExists(key) ?? false
+  }
+
+  trustsFolder(backend: BackendId, dir: string): boolean | Promise<boolean> {
+    return this.adapters.get(backend)?.trustsFolder(dir) ?? true
   }
 
   noAccountToResume(key: string): string | null {
@@ -615,7 +613,7 @@ export class SessionBackends {
   // ADR-0030
   noUsableAccount(kind: BackendId): string | null {
     const backend = this.adapters.get(kind)
-    if (!backend) return unavailable(kind)
+    if (!backend) return notLoadedLine(kind)
     return backend.accountUsable() ? null : this.noAccountMessage(kind)
   }
 }
