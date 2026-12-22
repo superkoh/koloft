@@ -447,7 +447,7 @@ const A_REFUSED_PROXY_EXITS_WITHIN_MS = 2000
 const A_DEAD_SERVER_SHOWS_WITHIN_MS = 10_000
 
 const noLongerRunning = (said: string): Error => {
-  const why = said.trim().split('\n').at(-1)
+  const why = said.trim().split('\n').at(-1)?.trim()
   return new Error(`Codex on the machine is no longer running${why ? `: ${why}` : ''}`)
 }
 
