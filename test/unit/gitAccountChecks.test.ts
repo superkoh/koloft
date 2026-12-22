@@ -7,7 +7,7 @@ import {
 } from '../../src/main/gitAccountChecks'
 
 const FIRST_CHECK_AFTER_MS = 3_000
-const SAME_ACCOUNT_CHECK_GAP_MS = 60_000
+const SAME_CHECK_GAP_MS = 60_000
 
 const account = (login: string, status: AccountStatus = 'ok'): GitAccount => ({
   id: `github.com/${login}`,
@@ -24,6 +24,8 @@ describe('GitAccountChecks', () => {
   let accounts: GitAccount[]
   let answers: Record<string, AccountHealth>
   let asked: string[]
+  let onMachines: Record<string, GitAccount[]>
+  let machinesAsked: [string, string[]][]
   let statuses: [string, AccountStatus][]
   let offline: [string, boolean][]
   let checks: GitAccountChecks
@@ -33,13 +35,20 @@ describe('GitAccountChecks', () => {
     accounts = [account('bob'), account('alice')]
     answers = { 'github.com/bob': 'ok', 'github.com/alice': 'ok' }
     asked = []
+    onMachines = {}
+    machinesAsked = []
     statuses = []
     offline = []
     checks = new GitAccountChecks({
-      accounts: () => accounts,
+      accounts: (machine) => (machine ? onMachines[machine] : accounts),
+      machines: () => Object.keys(onMachines),
       health: async (a) => {
         asked.push(a.id)
         return answers[a.id]
+      },
+      healthOnMachine: async (machine, there) => {
+        machinesAsked.push([machine, there.map((a) => a.login)])
+        return new Map(there.map((a) => [a.id, 'ok']))
       },
       setStatus: (id, s) => {
         statuses.push([id, s])
@@ -74,22 +83,40 @@ describe('GitAccountChecks', () => {
     expect(offline).toEqual([])
   })
 
-  it('checks 3 s after start and again every 6 h', async () => {
+  it('checks 3 s after start and again every 6 h, the accounts of each machine in the same rounds, one ask per machine for all of them', async () => {
+    onMachines = { box: [account('bob'), account('carol')], lab: [account('dan')] }
+    const machineRound = [
+      ['box', ['bob', 'carol']],
+      ['lab', ['dan']]
+    ]
     checks.start()
     await vi.advanceTimersByTimeAsync(FIRST_CHECK_AFTER_MS - 1)
     expect(asked).toEqual([])
+    expect(machinesAsked).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
     expect(asked.sort()).toEqual(['github.com/alice', 'github.com/bob'])
+    expect(machinesAsked).toEqual(machineRound)
     await vi.advanceTimersByTimeAsync(GIT_ACCOUNT_CHECK_EVERY_MS)
     expect(asked.length).toBe(4)
+    expect(machinesAsked).toEqual([...machineRound, ...machineRound])
   })
 
   it('asks about one account at most once a minute', async () => {
     await checks.checkOne('github.com/bob')
     await checks.checkOne('github.com/bob')
     expect(asked).toEqual(['github.com/bob'])
-    await vi.advanceTimersByTimeAsync(SAME_ACCOUNT_CHECK_GAP_MS)
+    await vi.advanceTimersByTimeAsync(SAME_CHECK_GAP_MS)
     await checks.checkOne('github.com/bob')
     expect(asked).toEqual(['github.com/bob', 'github.com/bob'])
+  })
+
+  it('asks one machine at most once a minute, however often a round is started', async () => {
+    onMachines = { box: [account('bob')] }
+    await checks.checkAll()
+    await checks.checkAll()
+    expect(machinesAsked).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(SAME_CHECK_GAP_MS)
+    await checks.checkAll()
+    expect(machinesAsked).toHaveLength(2)
   })
 })

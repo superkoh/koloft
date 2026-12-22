@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { REMOTE_ENV_LINES, remoteShCommand } from '../../src/main/remote/install'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 import {
@@ -26,7 +28,8 @@ import { GITHUB_URL, credentialUrlOf, fileNameOf } from '../../src/main/gitConfi
 import { suggestFor } from '../../src/main/gitAccountSuggest'
 import { pushAccessOn } from '../../src/main/gitPlatformApi'
 import { REMOTE_URLS } from '../../src/main/gitSshRemotes'
-import type { GitAccount, GitAccountSuggestion } from '../../src/shared/types'
+import type { RunResult } from '../../src/main/remote/ssh'
+import type { GitAccount, GitAccountSuggestion, GitPlatform } from '../../src/shared/types'
 
 let home: string
 
@@ -424,6 +427,214 @@ describe("an account's credential helper on a machine", () => {
     )
     const session = sh(`${REMOTE_ENV_LINES}\nenv`).stdout
     expect(session).not.toContain('DOTNET_SYSTEM_GLOBALIZATION_INVARIANT')
+  })
+})
+
+describe("whether a machine's accounts still work, asked from the machine", () => {
+  const AZURE_SIGN_IN_PAGE = 203
+  const WHO_AM_I: Record<string, { platform: GitPlatform; body: unknown }> = {
+    '/user': { platform: 'github', body: { login: 'bob' } },
+    '/api/v3/user': { platform: 'ghes', body: { login: 'bob' } },
+    '/api/v4/user': { platform: 'gitlab', body: { username: 'bob' } },
+    '/api/v1/user': { platform: 'gitea', body: { login: 'bob' } },
+    '/2.0/user': { platform: 'bitbucket', body: { username: 'bob' } },
+    '/acme/_apis/connectionData': {
+      platform: 'azure',
+      body: { authenticatedUser: { providerDisplayName: 'bob' } }
+    }
+  }
+  const NEEDED_BESIDES_A_WEB_TOOL = 'base64 cat grep mktemp rm sed sh tail tr'.split(' ')
+  // PLATFORM§95
+  const GNU_WGET = `[ "$1" = --version ] && { echo 'GNU Wget 1.21.3 built on linux-gnu.'; exit 0; }
+while [ $# -gt 0 ]; do
+  case "$1" in -O) out="$2"; shift ;; -U) shift ;; -*) ;; *) url="$1" ;; esac
+  shift
+done
+sed 's/^header = \\(.*\\)/header = "\\1"/' "$WGETRC" | /usr/bin/curl -s -K - -D "$out.head" -o "$out" "$url" || exit 4
+sed -n 's/^HTTP/  HTTP/p' "$out.head" >&2
+grep -q ' 401 ' "$out.head" && rm -f "$out"
+exit 0`
+  const BUSYBOX_WGET = `echo "wget: unrecognized option '--version'" >&2
+echo 'BusyBox v1.32.1 multi-call binary.' >&2
+exit 1`
+
+  const keptEnv = {
+    KOLOFT_GITHUB_API_URL: process.env.KOLOFT_GITHUB_API_URL,
+    KOLOFT_BITBUCKET_API_URL: process.env.KOLOFT_BITBUCKET_API_URL
+  }
+  let platforms: http.Server
+  let base: string
+  let requests: number
+  let Machines: typeof GitMachineAccounts
+
+  const secretOf = (platform: GitPlatform, works: boolean): string =>
+    `${works ? 'WORKING' : 'REVOKED'}-SECRET-${platform}`
+  const azureHeaderOf = (token: string): string => Buffer.from(`:${token}`).toString('base64')
+
+  beforeAll(async () => {
+    platforms = http.createServer((req, res) => {
+      requests++
+      const { platform, body } = WHO_AM_I[req.url ?? '']
+      const token = secretOf(platform, true)
+      const wanted = platform === 'azure' ? `Basic ${azureHeaderOf(token)}` : `Bearer ${token}`
+      if (req.headers.authorization === wanted) return res.end(JSON.stringify(body))
+      res.writeHead(platform === 'azure' ? AZURE_SIGN_IN_PAGE : 401)
+      res.end('<html>Sign in</html>')
+    })
+    await new Promise<void>((r) => platforms.listen(0, '127.0.0.1', r))
+    base = `http://127.0.0.1:${(platforms.address() as AddressInfo).port}`
+    for (const k of Object.keys(keptEnv)) process.env[k] = base
+    vi.resetModules()
+    Machines = (await import('../../src/main/gitMachineAccounts')).GitMachineAccounts
+  })
+
+  afterAll(async () => {
+    for (const [k, v] of Object.entries(keptEnv)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    platforms.closeAllConnections()
+    await new Promise((r) => platforms.close(r))
+  })
+
+  beforeEach(() => {
+    requests = 0
+  })
+
+  const urlOf = (platform: GitPlatform): string =>
+    ({
+      github: 'https://github.com',
+      ghes: base,
+      gitlab: base,
+      gitea: base,
+      bitbucket: 'https://bitbucket.org',
+      azure: `${base}/acme`,
+      other: base
+    })[platform]
+
+  function keptOnTheMachine(
+    login: string,
+    platform: GitPlatform,
+    token: string | null,
+    url = urlOf(platform)
+  ): GitAccount {
+    const { host } = new URL(url)
+    const a: GitAccount = { ...bob, id: `${host}/${platform}-${login}`, platform, url, host, login }
+    const at = machinePaths(home, fileNameOf)
+    for (const [file, text] of [
+      [at.helper(a), machineHelperScript(a, at)],
+      ...(token ? [[at.secret(a), token]] : [])
+    ]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, text)
+    }
+    return a
+  }
+
+  function machineWith(webTools: Record<string, string>): {
+    accounts: GitMachineAccounts
+    trips: { sent: string; back: string }[]
+    commandLines: () => string
+  } {
+    const bin = path.join(home, 'only-these')
+    const log = path.join(home, 'command-lines')
+    fs.rmSync(bin, { recursive: true, force: true })
+    fs.mkdirSync(bin)
+    const put = (name: string, then: string): void =>
+      fs.writeFileSync(
+        path.join(bin, name),
+        `#!/bin/sh\nprintf '%s\\n' "${name} $*" >> '${log}'\n${then}\n`,
+        { mode: 0o755 }
+      )
+    for (const name of NEEDED_BESIDES_A_WEB_TOOL) {
+      const real = ['/bin', '/usr/bin'].map((d) => path.join(d, name)).find((p) => fs.existsSync(p))
+      put(name, `exec ${real} "$@"`)
+    }
+    for (const [name, script] of Object.entries(webTools)) put(name, script)
+    const trips: { sent: string; back: string }[] = []
+    const accounts = new Machines(
+      (_m, script, args = [], opts = {}) =>
+        new Promise<RunResult>((done) => {
+          const child = spawn('/bin/sh', ['-c', script, 'sh', ...args], {
+            env: { PATH: bin, HOME: home },
+            cwd: home
+          })
+          const said = { stdout: '', stderr: '' }
+          child.stdout.on('data', (d) => (said.stdout += d))
+          child.stderr.on('data', (d) => (said.stderr += d))
+          child.on('close', (code) => {
+            trips.push({ sent: [script, ...args].join('\n'), back: said.stdout + said.stderr })
+            done({ code, ...said })
+          })
+          child.stdin.end(opts.input ?? '')
+        })
+    )
+    return { accounts, trips, commandLines: () => fs.readFileSync(log, 'utf8') }
+  }
+
+  const filesOnTheMachine = (): string[] =>
+    (fs.readdirSync(path.join(home, '.koloft'), { recursive: true }) as string[]).sort()
+
+  it.each([
+    ['curl', { curl: 'exec /usr/bin/curl "$@"' }],
+    ['GNU wget', { wget: GNU_WGET }]
+  ])(
+    'with %s there, one trip tells for every platform which tokens work and which expired, a platform out of reach as offline, and nothing about a server with no API or a token file that is gone; no token is sent, comes back, shows in a command line there or stays in a file',
+    async (_name, webTool) => {
+      const nobodyListensHere = 'http://127.0.0.1:9'
+      const byPlatform = Object.values(WHO_AM_I).map(({ platform }) => platform)
+      const kept = [
+        ...byPlatform.flatMap((p) => [
+          keptOnTheMachine('works', p, secretOf(p, true)),
+          keptOnTheMachine('revoked', p, secretOf(p, false))
+        ]),
+        keptOnTheMachine('far', 'gitea', secretOf('gitea', true), nobodyListensHere),
+        keptOnTheMachine('gone', 'gitlab', null),
+        keptOnTheMachine('plain', 'other', 'REVOKED-SECRET-other')
+      ]
+      const filesBefore = filesOnTheMachine()
+      const machine = machineWith(webTool)
+
+      const health = await machine.accounts.health('box', kept)
+
+      expect(
+        Object.fromEntries(
+          kept.map((a) => [`${a.platform} ${a.login}`, health.get(a.id) ?? 'unknown'])
+        )
+      ).toEqual({
+        ...Object.fromEntries(
+          byPlatform.flatMap((p) => [
+            [`${p} works`, 'ok'],
+            [`${p} revoked`, 'expired']
+          ])
+        ),
+        'gitea far': 'offline',
+        'gitlab gone': 'unknown',
+        'other plain': 'unknown'
+      })
+      expect(machine.trips).toHaveLength(1)
+      const [{ sent, back }] = machine.trips
+      expect(machine.commandLines()).toContain(`${base}/api/v4/user`)
+      const secrets = new RegExp(
+        ['SECRET', ...[true, false].map((works) => azureHeaderOf(secretOf('azure', works)))].join(
+          '|'
+        )
+      )
+      for (const seen of [sent, back, machine.commandLines()]) expect(seen).not.toMatch(secrets)
+      expect(filesOnTheMachine()).toEqual(filesBefore)
+    }
+  )
+
+  it('on a machine with neither curl nor GNU wget (no web tool at all, or only the wget of BusyBox) nothing is told about any account', async () => {
+    const revoked = keptOnTheMachine('revoked', 'gitlab', secretOf('gitlab', false))
+    const noneThatCanAsk: Record<string, string>[] = [{}, { wget: BUSYBOX_WGET }]
+    for (const webTool of noneThatCanAsk) {
+      const machine = machineWith(webTool)
+      const health = await machine.accounts.health('box', [revoked])
+      expect(machine.trips).toHaveLength(1)
+      expect(health.get(revoked.id) ?? 'unknown').toBe('unknown')
+    }
+    expect(requests).toBe(0)
   })
 })
 

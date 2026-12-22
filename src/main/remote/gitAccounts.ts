@@ -156,6 +156,7 @@ elif wget --version 2>/dev/null | grep -q '^GNU Wget'; then by=wget
 else echo ${NO_WAY_TO_ASK}; exit 0; fi
 t="$(mktemp -d "$HOME/${REMOTE_GIT_DIR}/ask.XXXXXX")" || exit 1
 trap 'rm -rf "$t"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 b64() { base64 | tr -d '\\n'; }
 headers() { printf "$1" "Authorization: $auth" 'Accept: application/json' 'X-TFS-FedAuthRedirect: Suppress'; }
 with_curl() {

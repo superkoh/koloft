@@ -44,7 +44,7 @@ import {
   suggestionDismissed,
   upsertGitAccount
 } from './gitAccounts'
-import { GitAccountChecks, type AccountHealth } from './gitAccountChecks'
+import { accountKey, GitAccountChecks, type AccountHealth } from './gitAccountChecks'
 import { suggestFor } from './gitAccountSuggest'
 import { GitAuthRequests, type GitAuthRequest, type GitCredential } from './gitAuthRequests'
 import {
@@ -149,10 +149,6 @@ function identityFailure(platform: GitPlatform, me: Identity & { ok: false }): s
     return `${who} could not be reached to read the new account. Check the connection and try again.`
   if (me.error === 'expired') return `${who} did not accept the new sign-in. Try again.`
   return `${who} did not say which account signed in. Try again.`
-}
-
-function accountKey(id: string, machine: string | undefined): string {
-  return machine ? `${machine} ${id}` : id
 }
 
 export interface GitAccountServiceDeps {
@@ -652,7 +648,7 @@ export class GitAccountService {
       void this.gcm.erase(before)
     if (before && !before.gcmNamespace && 'gcmNamespace' in secret)
       void gitTokenDelete(before.host, before.login)
-    this.offline.delete(account.id)
+    this.checks.signedIn(account.id)
     this.changed()
     return account
   }
@@ -672,7 +668,7 @@ export class GitAccountService {
         : await this.onMachine.moveGcmStore(machine, secret.store)
     if (!sent) throw new Error('machine write failed')
     upsertGitAccount(account, machine)
-    this.offline.delete(accountKey(account.id, machine))
+    this.checks.signedIn(account.id, machine)
     if (before && before.gcmNamespace !== account.gcmNamespace)
       await this.onMachine.forget(machine, before)
     const synced = await this.changedOn(machine)

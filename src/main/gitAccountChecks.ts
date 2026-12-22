@@ -15,15 +15,25 @@ export interface GitAccountChecksDeps {
   setOffline(id: string, offline: boolean, machine?: string): void
 }
 
+export function accountKey(id: string, machine?: string): string {
+  return machine ? `${machine} ${id}` : id
+}
+
 export class GitAccountChecks {
   private lastStarted = new Map<string, number>()
   private running = new Map<string, Promise<void>>()
+  private signedInSinceAsked = new Set<string>()
 
   constructor(private d: GitAccountChecksDeps) {}
 
   start(): void {
     setTimeout(() => void this.checkAll(), FIRST_CHECK_AFTER_MS).unref?.()
     setInterval(() => void this.checkAll(), GIT_ACCOUNT_CHECK_EVERY_MS).unref?.()
+  }
+
+  signedIn(id: string, machine?: string): void {
+    this.signedInSinceAsked.add(accountKey(id, machine))
+    this.d.setOffline(id, false, machine)
   }
 
   async checkAll(): Promise<void> {
@@ -51,16 +61,19 @@ export class GitAccountChecks {
   private async check(id: string): Promise<void> {
     const a = this.d.accounts().find((x) => x.id === id)
     if (!a) return
+    this.signedInSinceAsked.delete(id)
     this.found(id, await this.d.health(a))
   }
 
   private async checkMachine(machine: string): Promise<void> {
-    const health = await this.d.healthOnMachine(machine, this.d.accounts(machine))
+    const accounts = this.d.accounts(machine)
+    for (const a of accounts) this.signedInSinceAsked.delete(accountKey(a.id, machine))
+    const health = await this.d.healthOnMachine(machine, accounts)
     for (const [id, h] of health) this.found(id, h, machine)
   }
 
   private found(id: string, h: AccountHealth, machine?: string): void {
-    if (h === 'unknown') return
+    if (h === 'unknown' || this.signedInSinceAsked.has(accountKey(id, machine))) return
     this.d.setOffline(id, h === 'offline', machine)
     if (h !== 'offline') this.setStatus(id, h, machine)
   }
