@@ -764,13 +764,20 @@ interface Box {
   runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string }
 }
 
+function leaveOutTheFoldersOfThisMacsOwnTools(tabScript: string): void {
+  const text = fs.readFileSync(tabScript, 'utf8')
+  const without = text.replaceAll(':/opt/homebrew/bin:/usr/local/bin:', ':')
+  if (without === text) throw new Error(`no Homebrew folder on the PATH in ${tabScript}`)
+  fs.writeFileSync(tabScript, without)
+}
+
 function box(
   s: TabSpec,
   opts: {
     ensureExit?: number
     claudeExit?: number
     ensureBringsNode?: boolean
-    machineTools?: string
+    machineToolsAndNoOthers?: string
   } = {}
 ): Box {
   const home = mkroot('tabhome')
@@ -864,6 +871,8 @@ exit ${opts.claudeExit ?? 0}
   )
 
   writeTabPackage(tabs, s)
+  if (opts.machineToolsAndNoOthers)
+    leaveOutTheFoldersOfThisMacsOwnTools(path.join(tabs, `${s.tabId}.sh`))
   const read = (n: string): string => fs.readFileSync(path.join(logs, n), 'utf8')
   const envOf = (n: string): Record<string, string> =>
     Object.fromEntries(
@@ -900,7 +909,7 @@ exit ${opts.claudeExit ?? 0}
       encoding: 'utf8',
       env: {
         HOME: home,
-        PATH: opts.machineTools ?? '/usr/bin:/bin',
+        PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
         SHELL: path.join(bin, 'fish'),
         ANTHROPIC_API_KEY: 'stale-machine-key',
         ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
@@ -1232,9 +1241,9 @@ describe('U-TAB-*: the tab script on the machine', () => {
           : perl === 'cannot run'
             ? aPerlThatCannotRun()
             : undefined
-      const machineTools = perl === 'cannot run' ? `${perlDir}:/usr/bin:/bin` : perlDir
+      const machineToolsAndNoOthers = perl === 'cannot run' ? `${perlDir}:/usr/bin:/bin` : perlDir
       try {
-        const b = box(spec({ claudeArgs }), { machineTools })
+        const b = box(spec({ claudeArgs }), { machineToolsAndNoOthers })
         if (!throughTheStatusRelay) onAMachineWherePython3CannotRun(b)
         for (const [rel, text] of Object.entries(files)) {
           fs.mkdirSync(path.dirname(path.join(b.home, rel)), { recursive: true })

@@ -1070,6 +1070,22 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   reports "Frame has been detached" on the first `newPage` (measured).
 - **Flat mode**: a guest announces its sub-targets (a cross-origin iframe, a worker) on
   the ROOT session, with the child's `sessionId` inside `params`.
+- **A service worker can start paused, and a detach leaves it paused.** After
+  `Target.setAutoAttach` with `waitForDebuggerOnStart: true` on a page, that page's
+  service worker (and one a cross-origin iframe in it uses) comes as
+  `Target.attachedToTarget` with `waitingForDebugger: true` when it is first installed
+  and each time it starts again after stopping. Only `Runtime.runIfWaitingForDebugger`
+  lets it go, answered once the worker runs. `Target.detachFromTarget`, or the debugger
+  letting go, before that answer leaves the worker paused: every request it handles
+  hangs, in every tab of that site, also after the debugger has left the page, until the
+  worker is stopped. Now and then the detach comes before the pause takes hold and nothing
+  hangs. With `filter: [{ type: 'service_worker', exclude: true }, {}]` in that
+  `setAutoAttach` the worker is neither announced nor paused, and iframes still are
+  announced; with `autoAttach: false` any filter is refused ("Target filter should be
+  empty when disabling auto-attach"). With no debugger, 40 s of nothing to do stops a worker and the next request
+  starts it in 2–10 ms. (Measured 2026-12-21, Electron 43.9.1, a scratch main script with
+  `<webview>` guests in a hidden window, workers stopped with
+  `ServiceWorker.stopAllWorkers`.)
 - **Chrome's rules**: `Target.targetCreated` belongs to discovery and
   `Target.attachedToTarget` to auto-attach — a client that asked for one is not sent the
   other. `Target.setAutoAttach` never fails just because one target could not attach.
@@ -1341,6 +1357,20 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   made one run with the click before them. That run used the Playwright library as the
   client; through the playwright-cli daemon it is inferred, not checked. playwright-mcp's own action timeout is
   inferred, not checked, to be the same 5 s, as it reads the same `defaultConfig`.
+- **Playwright never lets a page's paused service worker go; it only detaches from it.**
+  On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
+  true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
+  nothing else, while for a dedicated worker or an iframe it does send
+  `Runtime.runIfWaitingForDebugger`. In Chrome the browser's own session, which is told
+  of every service worker, lets it go; Koloft's relay announces only pages there, so a
+  worker the page session hears of stays paused (§16). Seen through the relay 2026-12-21 with @playwright/mcp 0.0.88
+  (playwright-core 1.67.0-alpha-2026-12-17) and @playwright/cli 0.1.25
+  (1.66.0-alpha-2026-11-18); the code was read in both and in 1.65.2.
+- **`context.newCDPSession(page)` and `browser.newBrowserCDPSession()` start with
+  `Target.attachToBrowserTarget`**, then attach a second session to the page
+  (`Target.attachToTarget`) on the session that answers, so a relay that gives each page
+  one session cannot serve them by answering that one command (read in playwright-core
+  1.65.2, 2026-12-21).
 - **Target id must equal main-frame id.** Playwright stores a page's session by target
   id and looks it up by main-frame id (crPage.ts); in Chrome both are the same 32-hex
   string, so made-up target ids break every page action with "Frame has been detached"
