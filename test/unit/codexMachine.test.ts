@@ -645,6 +645,22 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
     expect(skillsIn(m.tabs)).toEqual(KOLOFTS)
     expect(fs.existsSync(m.owner)).toBe(false)
   })
+
+  it("stay out of Koloft's Codex home when ~/.agents/skills there has one of that name, also one added after a tab had brought the ~/.codex one in, as Codex runs neither of two skills of one name; both folders stay as the owner left them", async () => {
+    const m = aMachineWithKoloftsSkills()
+    const agents = path.join(m.home, '.agents')
+    put(m.owners, { ship: "owner's ship", tidy: "owner's tidy" })
+    put(path.join(agents, 'skills'), { ship: 'the ~/.agents ship' })
+    const codexBefore = everythingUnder(m.owner)
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual({ ...KOLOFTS, tidy: "owner's tidy" })
+    put(path.join(agents, 'skills'), { tidy: 'the ~/.agents tidy' })
+    const agentsBefore = everythingUnder(agents)
+    expect(await startTab(m)).toBe(0)
+    expect(skillsIn(m.tabs)).toEqual(KOLOFTS)
+    expect(everythingUnder(m.owner)).toEqual(codexBefore)
+    expect(everythingUnder(agents)).toEqual(agentsBefore)
+  })
 })
 
 describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and its app-server on a machine', () => {
