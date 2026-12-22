@@ -18,7 +18,7 @@ import {
 import { routeFor } from '@shared/browserRoute'
 import { guestMenuItems } from './pageRules'
 import { awaitGuestFor } from './extensionManager'
-import { openSignInWindow } from './signInWindow'
+import { openSignInWindow, type PopupWindowOptions } from './signInWindow'
 import type { WebPages } from './webPages'
 import { CHANNELS } from '../shared/ipc'
 
@@ -36,6 +36,7 @@ export interface PageRoutingDeps {
   showSignInWindows: boolean
 }
 
+const BLANK_PAGE = 'about:blank'
 const POPUP_WINDOW_FEATURES = /(^|[\s,])(popup|(inner)?width|(inner)?height)\s*(=|,|$)/i
 
 export class PageRouting {
@@ -68,7 +69,8 @@ export class PageRouting {
     this.overlayListening = false
   }
 
-  routeGuestPopup(url: string, from: WebContents): void {
+  routeGuestPopup(url: string, page: WebContents): void {
+    const from = this.d.pages.tabPageBehind(page)
     if (this.d.pages.isOverlay(from)) {
       const decision = routeFor(url, 'user')
       if (decision.dest === 'browser') this.sendOverlayOpen(decision.target, 'now')
@@ -110,17 +112,18 @@ export class PageRouting {
   openBackground(e: IpcMainEvent, url: unknown): void {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return
     if (typeof url !== 'string' || !url) return
-    if (this.d.pages.isOverlay(e.sender)) {
-      this.routeGuestPopup(url.slice(0, 4096), e.sender)
+    const from = this.d.pages.tabPageBehind(e.sender)
+    if (this.d.pages.isOverlay(from)) {
+      this.routeGuestPopup(url.slice(0, 4096), from)
       return
     }
     const decision = routeFor(url.slice(0, 4096), 'user')
     if (decision.dest !== 'browser') {
-      this.routeGuestPopup(url, e.sender)
+      this.routeGuestPopup(url, from)
       return
     }
-    if (this.d.openAsDrivingAgentsTab(e.sender.id, decision.target)) return
-    const tabId = this.d.pages.tabOwning(e.sender)
+    if (this.d.openAsDrivingAgentsTab(from.id, decision.target)) return
+    const tabId = this.d.pages.tabOwning(from)
     if (!tabId) return
     const payload: BrowserOpenRequest = { tabId, url: decision.target, source: 'agent' }
     this.d.push(CHANNELS.pageOpen, payload)
@@ -163,11 +166,26 @@ export class PageRouting {
       opener.removeListener('destroyed', close)
       host?.removeListener('closed', close)
     })
+    this.watchLikeItsOpener(popup, opener)
+  }
+
+  private watchLikeItsOpener(popup: WebContents, opener: WebContents): void {
     const popupId = popup.id
     void this.d.pages.reportedOwner(opener.id).then((owner) => {
       if (owner) this.d.pages.recordOwner(popupId, owner)
     })
-    this.d.pages.popupOpened(popup)
+    this.d.pages.popupOpened(popup, opener)
+  }
+
+  private becomesATabOnceItHasAnAddress(popup: WebContents, opener: WebContents): void {
+    this.watchLikeItsOpener(popup, opener)
+    popup.on('will-navigate', (e) => e.preventDefault())
+    popup.once('will-navigate', ({ url }) => {
+      this.routeGuestPopup(url, opener)
+      setImmediate(() => {
+        if (!popup.isDestroyed()) popup.close()
+      })
+    })
   }
 
   private opensAsSignInWindow(
@@ -177,7 +195,7 @@ export class PageRouting {
     return (
       disposition === 'new-window' &&
       POPUP_WINDOW_FEATURES.test(features) &&
-      /^https?:/i.test(url) &&
+      (url === BLANK_PAGE || /^https?:/i.test(url)) &&
       !this.d.pages.isOverlay(from) &&
       this.d.driverOf(from.id) === null &&
       !this.d.drivenFromAnotherMachine(from.id) &&
@@ -197,6 +215,16 @@ export class PageRouting {
               const { host, page } = openSignInWindow(options, this.d.showSignInWindows)
               this.adoptSignInWindow(host, page, contents)
               return page
+            }
+          }
+        }
+        // PLATFORM§8
+        if (details.url === BLANK_PAGE) {
+          return {
+            action: 'allow',
+            createWindow: ({ webContents: popup }: PopupWindowOptions) => {
+              this.becomesATabOnceItHasAnAddress(popup!, contents)
+              return popup!
             }
           }
         }
