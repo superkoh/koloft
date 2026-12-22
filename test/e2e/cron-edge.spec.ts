@@ -11,6 +11,7 @@ import {
   pendingAttention
 } from './helpers/app'
 import {
+  installCodex,
   seedClaudeTrust,
   seedNoClaudeAccountButStillSetUp,
   seedSettings,
@@ -534,6 +535,33 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
         .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
         .toBe('Could not start — Claude is turned off in Settings ▸ Sessions')
       expect(readCalls(env)).toHaveLength(0)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  test('BB-E39: a Codex job does not start while Codex session data could not be loaded, and the toast and History say so and point at Settings ▸ Sessions, with no button to the account settings', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installCodex(env)
+    fs.writeFileSync(path.join(env.userData, 'sessions.json'), 'not JSON')
+    edWriteStore(env, [{ name: JOB, backend: 'codex', schedule: { kind: 'daily', at: '03:00' } }])
+    const why = 'Codex session data could not be loaded; see Settings ▸ Sessions.'
+
+    const { app, page } = await edLaunch(env)
+    try {
+      await edOpenDialog(page, 'ws-a')
+      await edRunNow(page)
+
+      const toastWithItsButtons = page.locator('.toast')
+      await expect(toastWithItsButtons).toHaveText(`⏰ ${JOB} could not start: ${why}`, {
+        timeout: 20_000
+      })
+      await expect
+        .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
+        .toBe(`Could not start — ${why}`)
+      expect(await termIds(page)).toEqual([])
     } finally {
       await app.close().catch(() => {})
     }
