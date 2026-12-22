@@ -631,6 +631,7 @@ interface Tracked {
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
   historyTurnEnded?: TalkTurn
+  stoppedBeforeTheLatestPrompt?: TalkTurn
   openAtTheCatchUpAndEndedAsHistory?: TalkTurn
   linesMayGoOnWithTheTurnOpenAtTheCatchUp: boolean
   aStopIsComingForTheTurnOpenAtTheCatchUp: boolean
@@ -1633,6 +1634,7 @@ export class SessionTracker extends EventEmitter<{
     t.endingTurn = undefined
     t.stopsBeforeTheirLines = []
     t.historyTurnEnded = undefined
+    t.stoppedBeforeTheLatestPrompt = undefined
     t.openAtTheCatchUpAndEndedAsHistory = undefined
     t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = false
     t.lastTurnError = undefined
@@ -2127,7 +2129,12 @@ export class SessionTracker extends EventEmitter<{
         t.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
       }
     }
-    noteQuestions(t.turns, obj, recordTime(obj), t.caughtUp ? undefined : t.historyTurnEnded)
+    noteQuestions(
+      t.turns,
+      obj,
+      recordTime(obj),
+      t.caughtUp ? t.stoppedBeforeTheLatestPrompt : t.historyTurnEnded
+    )
     // CC§34
     if (mainThread && obj.isApiErrorMessage === true) {
       const errText = turnErrorLine(messageText(obj.message?.content) ?? undefined)
@@ -2143,7 +2150,10 @@ export class SessionTracker extends EventEmitter<{
     }
     const ending = t.endingTurn?.turn
     if (ending && (t.replyDone || ending !== t.turns.open())) this.finishTurn(t, ending)
-    if (aPromptThatOpensNoLine(obj, pieces)) this.closeTheTurnItsStopEnded(t)
+    if (aPromptThatOpensNoLine(obj, pieces)) {
+      t.stoppedBeforeTheLatestPrompt = t.endingTurn?.turn
+      this.closeTheTurnItsStopEnded(t)
+    }
     if (aTaskNotificationOpensATurn(obj)) {
       if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
       const before = t.turns.open()

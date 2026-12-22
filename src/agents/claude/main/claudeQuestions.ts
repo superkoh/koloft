@@ -26,14 +26,14 @@ export function noteQuestions(
   log: TurnLog,
   obj: TranscriptRecord,
   at: number,
-  endedByItsRecords: Turn | undefined
+  alreadyOver: Turn | undefined
 ): void {
   const content = obj.message?.content
   if (obj.isSidechain === true || !Array.isArray(content)) return
   for (const b of content) {
     if (b?.type === 'tool_use' && b.name === ASKS_THE_OWNER) {
       const questions = questionsOf({ tool_name: b.name, tool_input: b.input })
-      log.asked(b.id, { who: 'question', questions, at }, endedByItsRecords)
+      log.asked(b.id, { who: 'question', questions, at }, alreadyOver)
     } else if (b?.type === 'tool_result') {
       const handedOver = b.is_error ? wordsItsHookHandedOver(obj, b.content) : undefined
       log.answered(b.tool_use_id, (q, i, all) =>

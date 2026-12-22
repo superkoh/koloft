@@ -119,10 +119,10 @@ export class TurnLog {
     this.linesOf(turn).push(line)
   }
 
-  asked(id: string, line: AskedLine, endedByItsRecords?: Turn): void {
+  asked(id: string, line: AskedLine, alreadyOver?: Turn): void {
     if (!line.questions.length) return
     const open = this.open()
-    if (open && open !== endedByItsRecords) this.linesOf(open).push(line)
+    if (open && open !== alreadyOver) this.linesOf(open).push(line)
     else this.askedBetweenTurns.push(line)
     this.questions.set(id, line)
   }
