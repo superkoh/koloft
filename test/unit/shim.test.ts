@@ -23,7 +23,13 @@ import {
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
-import { modelTold, skillTurnThatCallsATool, userRecord } from './helpers/skillTurn'
+import {
+  modelTold,
+  replyFrom,
+  skillTurnThatCallsATool,
+  turnOpenedBy,
+  userRecord
+} from './helpers/skillTurn'
 
 let shimDir: string
 let regDir: string
@@ -325,8 +331,7 @@ describe('claude shim (the Fable advisor)', () => {
     }
     return dir
   }
-  const modelRecord = (id: string): string =>
-    JSON.stringify({ attachment: { type: 'model', identity: { modelId: id } } })
+  const modelRecord = (id: string): string => JSON.stringify(modelTold(id))
   const advisorRecord = JSON.stringify({
     attachment: { type: 'advisor_tool', model: 'claude-fable-5-2' }
   })
@@ -433,8 +438,7 @@ describe('claude shim (the Fable advisor)', () => {
     "reads a resumed session's model from the last model record its transcript names, else from its last reply, never from an advisor's model, and turns the advisor off only when that is Fable — on $machine",
     (machine) => {
       const resumed = resumedOn(machine)
-      const replies = (model: string): string =>
-        JSON.stringify({ type: 'assistant', message: { model, content: [] } })
+      const replies = (model: string): string => JSON.stringify(replyFrom(model))
       const fable = 'claude-fable-5-2'
       const opus = 'claude-opus-5-5'
       expect(resumed([modelRecord(opus), modelRecord(fable), advisorRecord])).toBe('1')
@@ -449,7 +453,7 @@ describe('claude shim (the Fable advisor)', () => {
 
   // CC§3
   it.for(MACHINES)(
-    'does not take the model a typed skill names for its own turn for that of the resumed session: a Fable one stays Fable, an Opus one stays Opus, and one moved to Fable after the skill is Fable — on $machine',
+    'does not take the model a typed skill names for its own turn for that of the resumed session: a Fable one stays Fable, an Opus one stays Opus, and one moved to Fable after the skill, in a turn typed or started by a schedule, is Fable — on $machine',
     (machine) => {
       const resumed = resumedOn(machine)
       const lines = (records: object[]): string[] => records.map((r) => JSON.stringify(r))
@@ -469,9 +473,8 @@ describe('claude shim (the Fable advisor)', () => {
       })
       expect(resumed(lines(fableRanAnOpusSkill))).toBe('1')
       expect(resumed(lines(opusRanAFableSkill))).toBe('')
-      expect(resumed(lines([...opusRanAHaikuSkill, userRecord('go on'), modelTold(fable)]))).toBe(
-        '1'
-      )
+      for (const nextTurn of [userRecord('go on'), turnOpenedBy('scheduled')])
+        expect(resumed(lines([...opusRanAHaikuSkill, nextTurn, modelTold(fable)]))).toBe('1')
     }
   )
 })

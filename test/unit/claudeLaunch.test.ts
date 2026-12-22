@@ -59,6 +59,7 @@ import {
   skillTurnThatCallsATool,
   skillTyped,
   toolAnswered,
+  turnOpenedBy,
   userRecord as prompt
 } from './helpers/skillTurn'
 
@@ -500,7 +501,8 @@ describe.each([
         reply('claude-opus-5-6'),
         ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
         prompt('This session is being continued from a previous conversation.', {
-          isCompactSummary: true
+          isCompactSummary: true,
+          turnOrigin: 'scheduled'
         }),
         reply('claude-haiku-5-5')
       ],
@@ -533,6 +535,18 @@ describe.each([
         reply('claude-opus-5-6'),
         ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
         prompt('go on'),
+        modelTold('claude-sonnet-5-6'),
+        reply('claude-sonnet-5-6')
+      ],
+      named: 'sonnet'
+    },
+    {
+      ran: 'on Opus whose skill turn, naming Haiku, was followed by a message from another session that Sonnet answered',
+      records: [
+        prompt('hello'),
+        reply('claude-opus-5-6'),
+        ...skillTurnThatCallsATool({ skillsModel: 'claude-haiku-5-5' }),
+        turnOpenedBy('peer'),
         modelTold('claude-sonnet-5-6'),
         reply('claude-sonnet-5-6')
       ],

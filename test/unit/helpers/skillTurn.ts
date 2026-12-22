@@ -5,6 +5,10 @@ export const userRecord = (content: unknown, more: object = {}): object => ({
   message: { role: 'user', content }
 })
 
+// CC§3 CC§13
+export const turnOpenedBy = (turnOrigin: 'peer' | 'scheduled'): object =>
+  userRecord('Check the build again.', { isMeta: true, turnOrigin })
+
 // CC§3
 export const replyFrom = (model: string, more: object = {}): object => ({
   type: 'assistant',
