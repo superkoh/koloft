@@ -2057,6 +2057,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
     10 of 10 runs.
 
   No run of 40+ saw the queued text reach a new pty given the same fd number.
+- **node-pty cannot open a terminal from inside `app.asar.unpacked`.** It turns the first
+  `app.asar` in its own folder's path into `app.asar.unpacked` to find `spawn-helper`
+  (`lib/unixTerminal.js`), so a copy already loaded from `app.asar.unpacked` looks in
+  `app.asar.unpacked.unpacked`. Read 2026-12-21 in the 1.2.0-beta.19 source, not run.
+- **The binary built against Electron's headers loads in plain Node too.** Measured
+  2026-12-21: `pty.node` from `npm run rebuild` (Electron 43.9.1, node-pty 1.2.0-beta.19)
+  opened terminals in Node 24.23.0.
 
 ## §30 git
 

@@ -1,6 +1,7 @@
 import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { build, type Plugin, type Rollup } from 'vite'
 
 const alias = {
   '@shared': resolve(__dirname, 'src/shared'),
@@ -10,11 +11,29 @@ const alias = {
   '@renderer': resolve(__dirname, 'src/renderer/src')
 }
 
+// ADR-0061
+const terminalHostInOneFile: Plugin = {
+  name: 'terminal-host-in-one-file',
+  async generateBundle() {
+    const built = (await build({
+      configFile: false,
+      logLevel: 'warn',
+      resolve: { alias },
+      build: {
+        write: false,
+        ssr: resolve(__dirname, 'src/main/terminals/hostProgram.ts'),
+        rollupOptions: { output: { format: 'cjs' } }
+      }
+    })) as Rollup.RollupOutput
+    this.emitFile({ type: 'asset', fileName: 'terminalHost.js', source: built.output[0].code })
+  }
+}
+
 const license = { fileName: '.vite/license.json' }
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), terminalHostInOneFile],
     build: {
       license,
       rollupOptions: {

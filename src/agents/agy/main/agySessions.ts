@@ -1209,7 +1209,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         resumeSessionId: opts.resumeSessionId,
         extraEnv: resource ? { KOLOFT_PORT_OFFSET: String(portOffset(resource.worktreeName)) } : {}
       })
-      const pid = this.deps.pty.pidOf(handle.id)
       const run: AgyRun = {
         tabId: handle.id,
         cwd,
@@ -1224,8 +1223,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         firstLine,
         account: pick.account,
         brain: agyBrain(pick.home),
-        pid,
-        api: pid ? new AgyApi(pid, token) : undefined,
         dir,
         log: new LineTail(log, (line) => bound && this.onLogLine(bound, line)),
         touched: new Map(),
@@ -1236,6 +1233,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
       }
       bound = run
+      this.deps.pty.oncePidIsKnown(handle.id, (pid) => {
+        run.pid = pid
+        run.api = new AgyApi(pid, token)
+      })
       this.startTicking()
       return run
     } catch (error) {

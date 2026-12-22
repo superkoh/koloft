@@ -20,6 +20,8 @@ import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } f
 import { adoptableTabs, shellsComingBack } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
 import { TerminalOutput } from './flowControl'
+import { startTerminalHost, TerminalHost } from './terminals/terminalHost'
+import { shippedNode, terminalHostProgram } from './shippedFiles'
 import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
@@ -485,7 +487,8 @@ const throwAsIfNobodyCaughtIt = (error: unknown): void =>
 const announceNow = <T>(moment: Moment<T>, m: T): void =>
   void moments.announce(moment, m).catch(throwAsIfNobodyCaughtIt)
 
-const ptyMgr = new PtyManager()
+const terminalHost = new TerminalHost(() => startTerminalHost(shippedNode(), terminalHostProgram()))
+const ptyMgr = new PtyManager(terminalHost)
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -2723,6 +2726,7 @@ function rendererUrl(): string {
 }
 
 app.whenReady().then(() => {
+  terminalHost.start()
   ptyMgr.sessionScreen = restoredWindowGeometry().sessionScreen
   const stallLog = signalLog(path.join(app.getPath('userData'), 'main-stalls.log'))
   const stalls = new StallWatchWhileFocused(stallLog)
@@ -2900,7 +2904,7 @@ app.whenReady().then(() => {
   gitAccounts.start()
   hookRegDir = hookDirs.regDir
   guard = new ResourceGuard({
-    koloftPid: process.pid,
+    koloftPids: () => [process.pid, terminalHost.pid],
     read: readTheMachine,
     log: signalLog(path.join(app.getPath('userData'), 'machine.log')),
     memoryStaysCritical: () => pushToPages.memoryCritical(pagesInUse()),
@@ -3882,7 +3886,7 @@ app.on('before-quit', (e) => {
   resetQuitGuard()
 })
 
-app.on('quit', () => ptyMgr.killWhatOutlivesTheQuit())
+app.on('quit', () => terminalHost.endAllAndWait())
 
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined

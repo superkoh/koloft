@@ -16,11 +16,9 @@ files:
   - out/**
   - '!out/THIRD-PARTY-NOTICES.txt'
   - '!out/*/.vite/**'
-  # node-pty loads only build/Release; its prebuilt binaries for other places and its
-  # sources would sit unchecked beside it (docs/adr/0060)
-  - '!**/node_modules/node-pty/{prebuilds,bin,src,deps,scripts,third_party,node-addon-api}/**'
-  - '!**/node_modules/node-pty/build/{Debug,Release/obj.target,Release/.deps,Release/node-addon-api}/**'
-  - '!**/node_modules/node-pty/build/Release/*.{a,mk,stamp,d}'
+  # only the terminal host loads node-pty: both go to Resources/terminal-host below
+  - '!out/main/terminalHost.js'
+  - '!**/node_modules/node-pty/**'
 
 # Chromium UI locales shipped inside Electron Framework — 220 .lproj folders, ~48 MB.
 # Koloft's own UI is English; these strings only surface in Chromium-internal chrome
@@ -45,6 +43,19 @@ extraResources:
   # runs every script Koloft hands to another program (docs/adr/0059)
   - from: vendor/node
     to: node
+  # the program that holds the terminals (docs/adr/0061), with the only files node-pty
+  # loads: its prebuilt binaries for other places and its sources stay out (docs/adr/0060)
+  - from: out/main/terminalHost.js
+    to: terminal-host/terminalHost.js
+  - from: node_modules/node-pty
+    to: terminal-host/node_modules/node-pty
+    filter:
+      - package.json
+      - LICENSE
+      - lib/**/*.js
+      - '!lib/**/*.test.js'
+      - build/Release/pty.node
+      - build/Release/spawn-helper
   - from: out/THIRD-PARTY-NOTICES.txt
     to: THIRD-PARTY-NOTICES.txt
 
@@ -63,17 +74,14 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   resetAdHocDarwinSignature: true
 
-# Only the two native files node-pty loads stay outside app.asar; main checks their
-# digests before it loads them (docs/adr/0060). The rest are run by the shipped Node, a
-# program of its own (docs/adr/0059), which cannot read inside app.asar; the packager
+# These are run by the shipped Node, a program of its own (docs/adr/0059), which cannot
+# read inside app.asar; the packager
 # hoists playwright and playwright-core to the top of node_modules, and the CLI's
 # require of them fails unless they sit unpacked beside it.
 asar:
   # left on, electron-builder unpacks every file of a package that holds a native binary
   smartUnpack: false
 asarUnpack:
-  - '**/node_modules/node-pty/build/Release/pty.node'
-  - '**/node_modules/node-pty/build/Release/spawn-helper'
   - '**/node_modules/ccstatusline/**'
   - '**/node_modules/@playwright/cli/**'
   - '**/node_modules/playwright/**'

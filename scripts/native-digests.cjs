@@ -4,22 +4,27 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const KEY = 'KoloftNativeDigests'
-const CHECKED_FOLDER = path.join('node_modules', 'node-pty')
+const CHECKED_FOLDER = 'terminal-host'
 const PLIST_BUDDY = '/usr/libexec/PlistBuddy'
 
-const unpackedDir = (app) => path.join(app, 'Contents', 'Resources', 'app.asar.unpacked')
+const resourcesDir = (app) => path.join(app, 'Contents', 'Resources')
 const infoPlist = (app) => path.join(app, 'Contents', 'Info.plist')
 const sha256Of = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
-function nativeFilesIn(app) {
+function terminalHostFilesIn(app) {
   return fs
-    .readdirSync(path.join(unpackedDir(app), CHECKED_FOLDER), {
+    .readdirSync(path.join(resourcesDir(app), CHECKED_FOLDER), {
       recursive: true,
       withFileTypes: true
     })
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name))
 }
+
+const nativeFilesIn = (app) =>
+  terminalHostFilesIn(app).filter(
+    (file) => file.endsWith('.node') || path.basename(file) === 'spawn-helper'
+  )
 
 // ADR-0060
 function sealNativeDigests(app) {
@@ -28,8 +33,8 @@ function sealNativeDigests(app) {
     execFileSync(PLIST_BUDDY, ['-c', `Delete :${KEY}`, plist], { stdio: 'ignore' })
   } catch {}
   execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY} dict`, plist])
-  for (const file of nativeFilesIn(app)) {
-    const rel = path.relative(unpackedDir(app), file)
+  for (const file of terminalHostFilesIn(app)) {
+    const rel = path.relative(resourcesDir(app), file)
     execFileSync(PLIST_BUDDY, ['-c', `Add :${KEY}:${rel} string ${sha256Of(file)}`, plist])
   }
 }
@@ -45,7 +50,7 @@ function assertNativeDigestsSealed(app) {
     ? Object.entries(sealed)
         .filter(([rel, digest]) => {
           try {
-            return sha256Of(path.join(unpackedDir(app), rel)) !== digest
+            return sha256Of(path.join(resourcesDir(app), rel)) !== digest
           } catch {
             return true
           }

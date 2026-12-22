@@ -23,12 +23,13 @@ function isNativeBinary(rel) {
 exports.default = function stripNativeBuildPaths(context) {
   const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
   const resources = path.join(app, 'Contents', 'Resources')
-  const unpacked = path.join(resources, 'app.asar.unpacked')
-  for (const rel of fs.readdirSync(unpacked, { recursive: true })) {
-    const file = path.join(unpacked, rel)
-    if (!isNativeBinary(rel) || !isMachO(file)) continue
-    execFileSync('strip', ['-S', file])
-    execFileSync('codesign', ['-s', '-', '-f', file], { stdio: 'ignore' })
+  for (const folder of ['app.asar.unpacked', 'terminal-host']) {
+    for (const rel of fs.readdirSync(path.join(resources, folder), { recursive: true })) {
+      const file = path.join(resources, folder, rel)
+      if (!isNativeBinary(rel) || !isMachO(file)) continue
+      execFileSync('strip', ['-S', file])
+      execFileSync('codesign', ['-s', '-', '-f', file], { stdio: 'ignore' })
+    }
   }
   const builtHere = fs
     .readdirSync(resources)

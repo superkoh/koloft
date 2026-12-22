@@ -23,3 +23,10 @@ export function shippedNode(): string {
     throw new Error(`${node} is missing: run node scripts/fetch-vendor.cjs`)
   return node
 }
+
+// ADR-0060 ADR-0061
+export function terminalHostProgram(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'terminal-host', 'terminalHost.js')
+    : path.join(__dirname, 'terminalHost.js')
+}

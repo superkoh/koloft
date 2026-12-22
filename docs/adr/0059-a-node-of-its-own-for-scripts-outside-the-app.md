@@ -7,13 +7,15 @@ wrapper, Antigravity's status line wrapper and the `playwright-cli` command agen
 **Decision**: the app ships Node's own darwin-arm64 binary, the same major version as
 Electron's Node, pinned with its checksum in `scripts/vendor-release.json` and fetched with
 gh, git and GCM into `vendor/`, then copied to `Contents/Resources/node`. Every script
-Koloft writes for another program runs that Node. It makes the zipped app 36 MB bigger
+Koloft writes for another program runs that Node, and so does Koloft's terminal host
+(ADR-0061). It makes the zipped app 36 MB bigger
 (168 → 204 MB; 401 → 513 MB installed). It is not stripped: stripping breaks Node's own
 signature, and the build signs it again anyway. It runs as its own program, not as
 Koloft: in the identity probes (round 3) a script it ran was asked before it could read a
 Koloft keychain item. Any program can run it, so it is signed with only the two JIT
 entitlements V8 needs (`build/entitlements.node.plist`), not the app's camera,
-microphone and library-validation ones; nothing it runs loads a native module.
+microphone and library-validation ones; the one native module it loads, node-pty in the
+terminal host, is signed by the same team, which library validation allows.
 **Rejected**: `utilityProcess.fork` — its Chromium sandbox cannot be turned off, it killed
 ccstatusline's custom commands (`SIGTRAP`) and `playwright-cli`'s background daemon
 (measured in a VM, round 3 of the identity probes). Running the status line in Koloft's

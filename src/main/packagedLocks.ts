@@ -35,14 +35,14 @@ export function nativeDigestsIn(infoPlist: string): Record<string, string> | und
 
 // ADR-0060
 export function changedNativeFiles(
-  unpackedDir: string,
+  resourcesDir: string,
   digests: Record<string, string> | undefined
 ): string[] {
   if (!digests) return ['(no digests in Info.plist)']
   return Object.entries(digests)
     .filter(([file, digest]) => {
       try {
-        const bytes = fs.readFileSync(path.join(unpackedDir, file))
+        const bytes = fs.readFileSync(path.join(resourcesDir, file))
         return crypto.createHash('sha256').update(bytes).digest('hex') !== digest
       } catch {
         return true
@@ -97,7 +97,7 @@ export function lockThePackagedApp(): boolean {
     app.commandLine.removeSwitch(name)
   restoreNodeVariables()
   const changed = changedNativeFiles(
-    path.join(process.resourcesPath, 'app.asar.unpacked'),
+    process.resourcesPath,
     nativeDigestsIn(fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8'))
   )
   if (!changed.length) return true
