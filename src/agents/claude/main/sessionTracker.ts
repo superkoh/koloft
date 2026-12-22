@@ -46,6 +46,7 @@ import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
 import { pickAfterCommand } from './claudeOwnPick'
+import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -515,9 +516,6 @@ export async function transcriptTurnsInOrder(file: string, n: number): Promise<T
   return (await readBack(file, n))?.inOrder ?? []
 }
 
-export const modelThatAnswered = (line: string): string | undefined =>
-  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
-
 function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
@@ -527,13 +525,48 @@ const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
   !!model && shortModelName(agent.id, model) === shortModelName(agent.id, family)
 
 // CC§3
-export function lastModelThatAnswered(file: string): Promise<string | undefined> {
-  return readFromTheEnd(file, (lines) => {
+const modelToldToTheAgent = (obj: TranscriptRecord | null): string | undefined =>
+  obj?.attachment?.type === 'model' ? obj.attachment.identity?.modelId : undefined
+
+export const modelNamedIn = (obj: TranscriptRecord | null): string | undefined =>
+  modelThatWrote(obj) ?? modelToldToTheAgent(obj)
+
+const MAY_TELL = new RegExp(MAY_TELL_THE_MODEL)
+const HOLDS_A_TOOL_RESULT = '"type":"tool_result"'
+const IS_A_REPLY = '"type":"assistant"'
+
+// CC§3
+const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
+  obj.attachment?.type === 'command_permissions' && !!obj.attachment.model
+
+// CC§3 CC§13
+const opensATurn = (obj: TranscriptRecord): boolean =>
+  aMainThreadUserRecordThatIsNoToolResult(obj) &&
+  !compactionSummary(obj) &&
+  (!obj.isMeta || !!obj.turnOrigin)
+
+// CC§3
+export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
+  return readFromTheEnd(file, (lines, wholeFile) => {
+    let model: string | undefined
+    let beforeTheSkillInItsTurn = false
     for (let i = lines.length - 1; i >= 0; i--) {
-      const model = modelThatAnswered(lines[i]!)
-      if (model) return model
+      const line = lines[i]!
+      if (!MAY_TELL.test(line) || line.includes(HOLDS_A_TOOL_RESULT)) continue
+      if (model && line.includes(IS_A_REPLY)) continue
+      const obj = parseRecord(line)
+      if (!obj || obj.isSidechain === true) continue
+      if (aSkillNamesTheModelOfItsTurn(obj)) {
+        model = undefined
+        beforeTheSkillInItsTurn = true
+      } else if (opensATurn(obj)) {
+        if (model) return model
+        beforeTheSkillInItsTurn = false
+      } else {
+        model ??= beforeTheSkillInItsTurn ? modelNamedIn(obj) : modelThatWrote(obj)
+      }
     }
-    return undefined
+    return wholeFile ? model : undefined
   })
 }
 
