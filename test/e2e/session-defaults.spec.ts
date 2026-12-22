@@ -45,7 +45,7 @@ import {
   machineAgyCalls,
   machineHome
 } from './helpers/remote'
-import { statusLineDrawnInto } from './helpers/statusline'
+import { COLD_STATUS_LINE_DRAW_TIMEOUT_MS, statusLineDrawnInto } from './helpers/statusline'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -121,7 +121,10 @@ async function closeFromItsTabAndOpenAgainFromItsRow(
   await row.click()
 }
 
-const STATUS_LINE_DRAWN_WITHIN = { timeout: 60_000 }
+function rememberedPicks(env: E2EEnv): unknown[] {
+  const file = path.join(env.userData, 'session-own-picks.json')
+  return fs.existsSync(file) ? Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))) : []
+}
 
 async function thinkingRaisedFromLowWithShiftUp(
   env: E2EEnv,
@@ -131,21 +134,15 @@ async function thinkingRaisedFromLowWithShiftUp(
 ): Promise<void> {
   const shown = (): string =>
     statusLineDrawnInto(path.join(claudesHome, 'fake-claude-statusline.out'))
-  await expect.poll(shown, STATUS_LINE_DRAWN_WITHIN).toContain('low')
+  const drawn = { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
+  await expect.poll(shown, drawn).toContain('low')
   await centerTerm(page).click()
   for (const level of levels) {
     await page.keyboard.press('Shift+ArrowUp')
-    await expect.poll(shown, STATUS_LINE_DRAWN_WITHIN).toContain(level)
+    await expect.poll(shown, drawn).toContain(level)
   }
-  const remembered = path.join(env.userData, 'session-own-picks.json')
   await expect
-    .poll(
-      () =>
-        fs.existsSync(remembered)
-          ? Object.values(JSON.parse(fs.readFileSync(remembered, 'utf8')))
-          : [],
-      STATUS_LINE_DRAWN_WITHIN
-    )
+    .poll(() => rememberedPicks(env), { timeout: 30_000 })
     .toEqual([{ effort: levels.at(-1) }])
 }
 
@@ -440,15 +437,8 @@ test('a Claude session whose thinking was changed with /effort and an Antigravit
     await itsFirstTurnHasEndedOnItsRow(page, await tabOf(wsRows(page, 'ws-b').first()))
     await runIn(page, centerTerm(page), '/model gemini-3.8-flash-low')
 
-    const remembered = path.join(env.userData, 'session-own-picks.json')
     await expect
-      .poll(
-        () =>
-          fs.existsSync(remembered)
-            ? Object.values(JSON.parse(fs.readFileSync(remembered, 'utf8')))
-            : [],
-        { timeout: 30_000 }
-      )
+      .poll(() => rememberedPicks(env), { timeout: 30_000 })
       .toEqual(
         expect.arrayContaining([{ effort: 'max' }, { model: 'gemini-3.8-flash', effort: 'low' }])
       )

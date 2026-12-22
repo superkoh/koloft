@@ -181,8 +181,8 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     new line to it, Backspace and Ctrl+U erase, Ctrl+C empties a line, and Ctrl+C or
     Ctrl+D pressed twice within 0.8 s on an empty line quits as `/exit` does. Its status
     line shows the level it was launched with (`--effort`, `xhigh` when none is named);
-    Shift+Up and Shift+Down, and Ctrl+X then `=` or `-`, move that level one step between
-    `low` and `xhigh`, run the status line again and write nothing down (CC§3). Esc and
+    Shift+Up and Shift+Down move that level one step between `low` and `xhigh`, run the
+    status line again and write nothing down (CC§3). Esc and
     every other escape sequence (arrows, focus reports, OSC replies) are dropped. A bracketed paste
     (`ESC[200~` … `ESC[201~`) waits, as in the real input box, until the Enter after
     it, and is then one prompt together with what was typed after it; fake-codex

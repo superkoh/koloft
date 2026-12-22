@@ -24,6 +24,7 @@ import {
 import {
   levelShownFile,
   NOTICE_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
   STATUS_LOG_SUFFIX,
   statusLogOf
@@ -76,10 +77,7 @@ if [ "$event" = "tool" ]; then
 fi
 input="$(cat | tr -d '\\n')"
 mkdir -p "$reg" 2>/dev/null
-tm=""
-if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
-  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
-fi
+${READ_ITS_TMUX_SESSION_INTO_TM}
 session_id() {
   printf '%s' "$input" |
     grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' |

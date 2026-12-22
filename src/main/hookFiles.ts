@@ -17,6 +17,11 @@ export const HANDED_OVER_TASK_COMES_FIRST = '.task-first'
 
 export const STATUS_LOG_SUFFIX = '.status.jsonl'
 
+export const READ_ITS_TMUX_SESSION_INTO_TM = `tm=""
+if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
+  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
+fi`
+
 export const LEVEL_CHANGED_EVENT = 'level'
 export const LEVEL_SHOWN_SUFFIX = '.level'
 

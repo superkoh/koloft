@@ -6,7 +6,7 @@ import { expect } from './app'
 import type { AgyCall } from './env'
 import { centerTerm, runIn, terminalText } from './p1'
 
-const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
+export const COLD_STATUS_LINE_DRAW_TIMEOUT_MS = 60_000
 
 const PROMPT_AFTER_THE_FOLDER_WENT = 'next words after the folder went'
 

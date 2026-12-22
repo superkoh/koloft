@@ -46,12 +46,7 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
-import {
-  levelNamedBy,
-  pickAfterCommand,
-  whoMovedTheLevel,
-  type LevelCommand
-} from './claudeOwnPick'
+import { levelNamedBy, levelSetLast, modelAfterCommand, type LevelSet } from './claudeOwnPick'
 import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
@@ -663,8 +658,8 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
-  levelCommand?: LevelCommand
-  levelReportedAtS?: number
+  levelsShown: LevelSet[]
+  levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
@@ -802,6 +797,7 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
       replyDone: false,
@@ -1468,34 +1464,26 @@ export class SessionTracker extends EventEmitter<{
     live: boolean
   ): void {
     const before = t.info.ownPick
-    const level = printed && levelNamedBy(printed)
-    if (level) t.levelCommand = { ...level, atMs: recordTime(obj) }
-    const reported =
-      level && t.levelReportedAtS !== undefined
-        ? whoMovedTheLevel(t.levelReportedAtS, t.levelCommand)
-        : undefined
-    if (!live) {
-      if (level && reported && reported !== 'keys')
-        this.setOwnPick(t.info.tabId, { ...before, ...level })
-      return
+    let now = before
+    if (live && printed) now = modelAfterCommand(printed, before)
+    else if (live && before?.model && ranOnTheFamily(before.model, modelThatWrote(obj)))
+      now = { ...before, model: undefined }
+    const typed = printed && levelNamedBy(printed)
+    if (typed) {
+      t.levelTyped = { ...typed, atMs: recordTime(obj) }
+      if (live || t.levelsShown.length)
+        now = { ...now, effort: levelSetLast(t.levelsShown, t.levelTyped)?.effort }
     }
-    const now = printed
-      ? pickAfterCommand(printed, before)
-      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
-        ? { ...before, model: undefined }
-        : before
-    if (now && now !== before)
-      this.setOwnPick(t.info.tabId, reported === 'keys' ? { ...now, effort: before?.effort } : now)
+    if (now && now !== before) this.setOwnPick(t.info.tabId, now)
   }
 
   // CC§3
   noteLevelChanged(tabId: string, { level, at }: { level?: unknown; at?: unknown }): void {
     const t = this.tracked.get(tabId)
     if (!t || !isCronEffort(level) || typeof at !== 'number') return
-    t.levelReportedAtS = at
-    const by = whoMovedTheLevel(at, t.levelCommand)
-    if (by !== 'keys-before-the-command')
-      this.setOwnPick(tabId, { ...t.info.ownPick, effort: by === 'keys' ? level : undefined })
+    t.levelsShown.push({ effort: level, atMs: at * 1000 })
+    const effort = levelSetLast(t.levelsShown, t.levelTyped)?.effort
+    this.setOwnPick(tabId, { ...t.info.ownPick, effort })
   }
 
   movePick(from: string, to: string): void {
@@ -1775,7 +1763,12 @@ export class SessionTracker extends EventEmitter<{
 
   private bind(t: Tracked, file: string, fresh = false): void {
     this.watchTranscript(t, file)
-    t.info.sessionId = path.basename(file, '.jsonl')
+    const sessionId = path.basename(file, '.jsonl')
+    if (t.info.sessionId && t.info.sessionId !== sessionId) {
+      t.levelsShown = []
+      t.levelTyped = undefined
+    }
+    t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined
     t.info.relocated = undefined

@@ -3,7 +3,12 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { shq } from '@shared/shellQuote'
-import { LEVEL_CHANGED_EVENT, LEVEL_SHOWN_SUFFIX, STATUS_LOG_SUFFIX } from './hookFiles'
+import {
+  LEVEL_CHANGED_EVENT,
+  LEVEL_SHOWN_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
+  STATUS_LOG_SUFFIX
+} from './hookFiles'
 import { REMOTE_ENV_LINES } from './remote/install'
 import { REMOTE_COMPILE_CACHE } from './remote/paths'
 import { shippedNode } from './shippedFiles'
@@ -112,8 +117,7 @@ const REPORT_A_CHANGED_LEVEL_FN = `report_a_changed_level() {
   [ "$before" = "$model $level" ] && return
   if [ "\${before% *}" = "$model" ]; then
     session='"session_id":"([^"]+)"'; [[ $input =~ $session ]] || return; session="\${BASH_REMATCH[1]}"
-    tm=""
-    [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' | tr -d '"\\\\[:cntrl:]')"
+    ${READ_ITS_TMUX_SESSION_INTO_TM}
     printf '{"tabId":"%s","event":"${LEVEL_CHANGED_EVENT}","sessionId":"%s","tmux":"%s","level":"%s","at":%s}\\n' "$2" "$session" "$tm" "$level" "$(date +%s)" >> "$1/$2${STATUS_LOG_SUFFIX}"
   fi
   printf '%s\\n' "$model $level" > "$shown"

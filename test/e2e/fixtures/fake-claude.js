@@ -1160,11 +1160,8 @@ const ERASE_KEYS = ['\x7f', '\b']
 const CLEAR_THE_LINE = '\x15'
 const CTRL_C = '\x03'
 const CTRL_D = '\x04'
-const CTRL_X = '\x18'
 // CC§3
 const KEYS_THAT_MOVE_THE_LEVEL = { '\x1b[1;2A': 1, '\x1b[1;2B': -1 }
-const KEYS_THAT_MOVE_IT_AFTER_CTRL_X = { '=': 1, '-': -1 }
-let afterCtrlX = false
 const SECOND_QUIT_PRESS_WITHIN_MS = 800
 let typed = ''
 let pasting = false
@@ -1205,12 +1202,6 @@ function takeKeys(chunk) {
     }
     const key = String.fromCodePoint(rest.codePointAt(0))
     rest = rest.slice(key.length)
-    const movesTheLevel = afterCtrlX && key in KEYS_THAT_MOVE_IT_AFTER_CTRL_X
-    afterCtrlX = key === CTRL_X && !pasting
-    if (movesTheLevel) {
-      moveLevel(KEYS_THAT_MOVE_IT_AFTER_CTRL_X[key])
-      continue
-    }
     const quitKey = !typed && !pasting && (key === CTRL_C || key === CTRL_D)
     const quitsNow =
       quitKey &&

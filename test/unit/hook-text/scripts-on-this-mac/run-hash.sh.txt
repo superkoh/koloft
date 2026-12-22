@@ -11,7 +11,9 @@ report_a_changed_level() {
   if [ "${before% *}" = "$model" ]; then
     session='"session_id":"([^"]+)"'; [[ $input =~ $session ]] || return; session="${BASH_REMATCH[1]}"
     tm=""
-    [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' | tr -d '"\\[:cntrl:]')"
+if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
+  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\[:cntrl:]')"
+fi
     printf '{"tabId":"%s","event":"level","sessionId":"%s","tmux":"%s","level":"%s","at":%s}\n' "$2" "$session" "$tm" "$level" "$(date +%s)" >> "$1/$2.status.jsonl"
   fi
   printf '%s\n' "$model $level" > "$shown"

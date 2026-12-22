@@ -644,7 +644,12 @@ describe.each([
     const FROM_A_COMMAND_TO_ITS_STATUS_LINE_S = 0.35
     const LONG_ENOUGH_AGO_FOR_ALL_OF_IT_S = 3600
     let clockS: number
-    beforeEach(() => (clockS = Date.now() / 1000 - LONG_ENOUGH_AGO_FOR_ALL_OF_IT_S))
+    const EARLY_IN_A_SECOND = 0.1
+    beforeEach(
+      () =>
+        (clockS =
+          Math.floor(Date.now() / 1000) - LONG_ENOUGH_AGO_FOR_ALL_OF_IT_S + EARLY_IN_A_SECOND)
+    )
 
     interface StatusLineRun {
       shows: string
@@ -808,27 +813,18 @@ describe.each([
               written(sessionId, [...told, last])
               await hasReadUpTo(last)
             }
-            let toldNotReadYet: object[] = []
-            let shownNotHeardYet = false
-            const hearsAllShown = async (): Promise<void> => {
-              if (!shownNotHeardYet) return
-              shownNotHeardYet = false
+            const toldNotReadYet: object[] = []
+            for (const moment of records) {
+              if (!isStatusLineRun(moment)) {
+                toldNotReadYet.push(recordNow(moment))
+                continue
+              }
+              if (toldNotReadYet.length) await readUpTo(toldNotReadYet.splice(0))
+              claudeRunsItsStatusLine(tab, sessionId, moment)
               const heardBefore = promptsHeard
               logLineAfterAllThatWasShown(tab, sessionId)
               await hearsOfAPrompt(heardBefore)
             }
-            for (const moment of records) {
-              if (isStatusLineRun(moment)) {
-                if (toldNotReadYet.length) await readUpTo(toldNotReadYet)
-                toldNotReadYet = []
-                claudeRunsItsStatusLine(tab, sessionId, moment)
-                shownNotHeardYet = true
-              } else {
-                await hearsAllShown()
-                toldNotReadYet.push(recordNow(moment))
-              }
-            }
-            await hearsAllShown()
             await readUpTo(toldNotReadYet)
           }
           return [...lineThatStarted(started, tab).matchAll(/--(model|effort)'? '?([\w.-]+)/g)].map(
@@ -971,6 +967,30 @@ describe.each([
           statusLineShows('low')
         ],
         named: ['model opus', 'effort low']
+      },
+      {
+        was: 'set to auto and moved to high with the keys a second and a half later names high',
+        launch: { effort: 'high' },
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('high'),
+          EFFORT_AUTO,
+          afterACommandShows('medium'),
+          statusLineShows('high', { afterS: 1.5 - FROM_A_COMMAND_TO_ITS_STATUS_LINE_S })
+        ],
+        named: ['model opus', 'effort high']
+      },
+      {
+        was: 'set to auto and moved to high with the keys a second and a half later names high, though Koloft reads of the auto only after both',
+        launch: { effort: 'high' },
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('high'),
+          afterACommandShows('medium'),
+          statusLineShows('high', { afterS: 1.5 - FROM_A_COMMAND_TO_ITS_STATUS_LINE_S }),
+          readLate(EFFORT_AUTO, 1.5)
+        ],
+        named: ['model opus', 'effort high']
       },
       {
         was: 'moved with /model to Sonnet, whose default level is another one, names Sonnet and no level',
@@ -1131,6 +1151,24 @@ describe.each([
       ])
     })
 
+    it('one opened with /resume in a tab whose level was moved to high with the keys names high, not the level its own history was set to by another tab after that key press', async () => {
+      const [movedWithTheKeys, openedWithResume] = [randomUUID(), randomUUID()]
+      const setByAnotherTab = { timestamp: new Date(Date.now() - 60_000).toISOString() }
+      written(openedWithResume, [...OPUS_ANSWERED, { ...EFFORT_MEDIUM, ...setByAnotherTab }])
+      await oneRunOfKoloft({}, [
+        {
+          sessionId: movedWithTheKeys,
+          source: 'startup',
+          records: [...OPUS_ANSWERED, statusLineShows('low'), statusLineShows('high')]
+        },
+        { sessionId: openedWithResume, source: 'resume', records: [] }
+      ])
+      expect(await oneRunOfKoloft({ resumeSessionId: openedWithResume })).toEqual([
+        'model opus',
+        'effort high'
+      ])
+    })
+
     it.runIf(!machine)(
       'one started in a tab an earlier one was moved with the keys in names no level, when only its status line shows another one',
       async () => {
@@ -1163,28 +1201,24 @@ describe.each([
       const takenBack = async (resumeSessionId: string): Promise<void> => {
         const last = lastLineSoFar()
         written(resumeSessionId, [last])
+        const transcript = transcriptIn(projectsTheTrackerReads(), resumeSessionId)
+        const whole = fs.readFileSync(transcript, 'utf8')
+        const noWholeLineYet = whole.slice(0, 1)
+        fs.writeFileSync(transcript, noWholeLineYet)
+        fs.rmSync(mirrorHookDir(world.userData, MACHINE), { recursive: true, force: true })
         const koloft = koloftStarted(new Set([resumeSessionId]), TAB_THAT_TOOK_IT_BACK)
-        if (logFirst) {
-          const transcript = transcriptIn(projectsTheTrackerReads(), resumeSessionId)
-          const whole = fs.readFileSync(transcript, 'utf8')
-          const noWholeLineYet = whole.slice(0, 1)
-          fs.writeFileSync(transcript, noWholeLineYet)
-          logLineAfterAllThatWasShown(TAB, resumeSessionId)
-          await koloft.open({ resumeSessionId })
-          await koloft.hasHeardTheLog()
+        await koloft.open({ resumeSessionId })
+        const readsWhatWasSaid = (): Promise<void> => {
           fs.appendFileSync(transcript, whole.slice(noWholeLineYet.length))
-          await koloft.hasReadUpTo(last)
-        } else {
-          const mirroredLog = path.join(
-            mirrorHookDir(world.userData, MACHINE),
-            `${TAB}.status.jsonl`
-          )
-          fs.rmSync(mirroredLog, { force: true })
-          await koloft.open({ resumeSessionId })
-          await koloft.hasReadUpTo(last)
-          logLineAfterAllThatWasShown(TAB, resumeSessionId)
-          await koloft.hasHeardTheLog()
+          return koloft.hasReadUpTo(last)
         }
+        const readsTheLog = (): Promise<void> => {
+          logLineAfterAllThatWasShown(TAB, resumeSessionId)
+          return koloft.hasHeardTheLog()
+        }
+        if (logFirst) await readsTheLog()
+        await readsWhatWasSaid()
+        if (!logFirst) await readsTheLog()
         await koloft.quit()
       }
 
