@@ -13,7 +13,11 @@ import {
 
 export interface CdpOpsDeps extends Pick<
   RelayDeps,
-  'sessionForTab' | 'anotherLiveKoloftOwns' | 'cameThroughAForward' | 'pagesThatReachEachOther'
+  | 'sessionForTab'
+  | 'anotherLiveKoloftOwns'
+  | 'cameThroughAForward'
+  | 'addressItWasOpenedFrom'
+  | 'pagesThatReachEachOther'
 > {
   push(channel: string, ...args: unknown[]): boolean
 }
@@ -50,6 +54,7 @@ export class CdpOps {
         d.push(CHANNELS.cdpAttached, payload)
       },
       cameThroughAForward: d.cameThroughAForward,
+      addressItWasOpenedFrom: d.addressItWasOpenedFrom,
       pagesThatReachEachOther: d.pagesThatReachEachOther
     }
   }
