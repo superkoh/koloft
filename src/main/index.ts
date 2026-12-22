@@ -4010,13 +4010,18 @@ const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   }
 }
 
+function drivenFromAnotherMachine(pageId: number): boolean {
+  const page = webContents.fromId(pageId)
+  return guestDrivenFromAnotherMachine(page ? webPages.tabPageBehind(page).id : pageId)
+}
+
 const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   activeTab: () => uiActiveTabId,
   machineOfTab,
   openExternally: openUrlExternally,
   allowFullscreen: allowPageFullscreenWithoutTheWindow,
   driverOf: (guestId) => sessionDrivingGuest(guestId),
-  drivenFromAnotherMachine: (guestId) => guestDrivenFromAnotherMachine(guestId),
+  drivenFromAnotherMachine,
   openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
@@ -4087,7 +4092,7 @@ function fenceRequest(
   const guest = details.webContentsId
   const fenced =
     guest !== undefined
-      ? guestDrivenFromAnotherMachine(guest)
+      ? drivenFromAnotherMachine(guest)
       : details.initiatorOrigin !== undefined &&
         originDrivenFromAnotherMachine(details.initiatorOrigin)
   if (!fenced) return callback({})
@@ -4106,7 +4111,7 @@ async function loopbackOnTheMachine(
 ): Promise<Electron.CallbackResponse> {
   if (!aPageOnTheMachineAsks(details.resourceType, details.initiatorOrigin)) return { cancel: true }
   const frame = FRAME_LOADS.has(details.resourceType)
-  if (frame && guestDrivenFromAnotherMachine(guest)) notePageOpenedForAMachine(details.url)
+  if (frame && drivenFromAnotherMachine(guest)) notePageOpenedForAMachine(details.url)
   const macPort = await pageForwards.macPortFor(host, machinePort, guest, frame)
   if (!webContents.fromId(guest)) pageForwards.pageGone(guest)
   if (macPort === null) return { cancel: true }
