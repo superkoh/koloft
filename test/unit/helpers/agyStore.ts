@@ -82,6 +82,7 @@ export interface StepFixture {
   tool_calls?: { name: string; args: Record<string, string> }[]
   content?: string
   created_at?: string
+  model?: string
   input_tokens?: number
   output_tokens?: number
   cache_read_tokens?: number

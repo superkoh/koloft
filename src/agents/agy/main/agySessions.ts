@@ -19,7 +19,7 @@ import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { newestNamed, shortModelName } from '@shared/modelNames'
 import { ownPickOf, type ListedModel } from '@shared/sessionPicks'
 import { portOffset } from '@shared/worktreeName'
-import { costUsdOf } from '@shared/pricing'
+import { costUsdOf, type TokenCounts } from '@shared/pricing'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
 import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
@@ -65,7 +65,8 @@ import {
   readAgyTurns,
   readAgyTurnsInOrder,
   saidInTranscript,
-  TranscriptFollower
+  TranscriptFollower,
+  type TokenTotals
 } from './agyStore'
 import {
   AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
@@ -531,6 +532,29 @@ const agyModelIdOfLabel = (label: string): string =>
     .replace(/ \([^)]*\)$/, '')
     .toLowerCase()
     .replaceAll(' ', '-')
+
+const tokenCounts = (t: TokenTotals): TokenCounts => ({
+  inTok: t.input,
+  outTok: t.output,
+  cacheReadTok: t.cacheRead,
+  cacheWriteTok: 0,
+  cacheWrite1hTok: 0
+})
+
+// AGY§21
+function costOfEachCallOnItsModel(
+  tokensByModel: ReadonlyMap<string, TokenTotals>,
+  label: string
+): number | undefined {
+  if (!tokensByModel.size) return undefined
+  let usd = 0
+  for (const [model, tokens] of tokensByModel) {
+    const pricing = resolvePricing(model || agyModelIdOfLabel(label))
+    if (!pricing) return undefined
+    usd += costUsdOf(pricing, tokenCounts(tokens))
+  }
+  return usd
+}
 
 // AGY§1 AGY§21 AGY§26 AGY§31
 function agyArgs(
@@ -3252,7 +3276,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
       return
     }
-    const { turns, tokens: t } = read
+    const { turns } = read
     const emitTurn = (turn: (typeof turns)[number], lastReply: string): void => {
       this.deps.events(run.tabId, {
         type: 'turn-ended',
@@ -3276,34 +3300,36 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     } else {
       for (const turn of turns) if (turn.reply) emitTurn(turn, run.transcript.lastReply(turn))
     }
-    const tokens = {
-      inTok: t.input,
-      outTok: t.output,
-      cacheReadTok: t.cacheRead,
-      cacheWriteTok: 0,
-      cacheWrite1hTok: 0
-    }
     const model = run.title?.model
-    // AGY§21
-    const pricing = model ? resolvePricing(agyModelIdOfLabel(model)) : undefined
     const used = run.title?.contextUsed
-    const costUsd = pricing ? costUsdOf(pricing, tokens) : undefined
-    if (costUsd !== undefined && run.dir)
-      fs.writeFile(path.join(run.dir, 'agy-cost'), String(costUsd), () => {})
-    else if (costUsd !== undefined && run.remote && !(run.explicitStop && !this.shuttingDown))
-      run.remote.costWrite = this.deps.remote
-        .machine(run.remote.host)
-        .sh(AGY_KEEP_COST_SH, [run.remote.costFile], { input: Buffer.from(String(costUsd)) })
-        .catch(() => undefined)
+    const costUsd = costOfEachCallOnItsModel(read.tokensByModel, model ?? '')
+    this.keepCost(run, costUsd)
     this.deps.events(run.tabId, {
       type: 'usage',
       usage: {
-        ...tokens,
+        ...tokenCounts(read.tokens),
         ...(costUsd !== undefined ? { costUsd } : {}),
         ...(used !== undefined ? { ctxPct: used / 100 } : {}),
         model
       }
     })
+  }
+
+  // AGY§11
+  private keepCost(run: AgyRun, costUsd: number | undefined): void {
+    if (run.dir) {
+      const file = path.join(run.dir, 'agy-cost')
+      if (costUsd === undefined) fs.rm(file, () => {})
+      else fs.writeFile(file, String(costUsd), () => {})
+    } else if (run.remote && !(run.explicitStop && !this.shuttingDown)) {
+      const machine = this.deps.remote.machine(run.remote.host)
+      const { costFile } = run.remote
+      run.remote.costWrite = (
+        costUsd === undefined
+          ? machine.sh(AGY_DROP_COST_SH, [costFile])
+          : machine.sh(AGY_KEEP_COST_SH, [costFile], { input: Buffer.from(String(costUsd)) })
+      ).catch(() => undefined)
+    }
   }
 
   // AGY§8 AGY§17
