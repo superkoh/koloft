@@ -1068,7 +1068,8 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   worker is stopped. Now and then the detach comes before the pause takes hold and nothing
   hangs. With `filter: [{ type: 'service_worker', exclude: true }, {}]` in that
   `setAutoAttach` the worker is neither announced nor paused, and iframes still are
-  announced. With no debugger, 40 s of nothing to do stops a worker and the next request
+  announced; with `autoAttach: false` any filter is refused ("Target filter should be
+  empty when disabling auto-attach"). With no debugger, 40 s of nothing to do stops a worker and the next request
   starts it in 2–10 ms. (Measured 2026-12-21, Electron 43.9.1, a scratch main script with
   `<webview>` guests in a hidden window, workers stopped with
   `ServiceWorker.stopAllWorkers`.)

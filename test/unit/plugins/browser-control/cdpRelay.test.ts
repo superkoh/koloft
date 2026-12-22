@@ -764,6 +764,66 @@ describe('a client driving a page while the user is mid-word in an input method'
 })
 
 // PLATFORM§16
+describe('a client that says itself which targets of a page it wants to be attached to', () => {
+  interface FilterEntry {
+    type?: string
+    exclude?: boolean
+  }
+  const firstMatchDecides = (filter: FilterEntry[], type: string): boolean => {
+    const entry = filter.find((e) => e.type === undefined || e.type === type)
+    return entry !== undefined && !entry.exclude
+  }
+
+  async function attachedToThePage(): Promise<{ guest: FakeGuest; a: Conn; sessionId: string }> {
+    const guest = fakeGuest(11)
+    const a = await registered()
+    const listed = (await a.cmd('Target.getTargets')).result as {
+      targetInfos: { targetId: string }[]
+    }
+    const targetId = listed.targetInfos[0]?.targetId ?? ''
+    const { sessionId } = (await a.cmd('Target.attachToTarget', { targetId })).result as {
+      sessionId: string
+    }
+    return { guest, a, sessionId }
+  }
+
+  it('can turn that off again, though Chrome refuses to turn it off when any filter comes along', async () => {
+    const { guest, a, sessionId } = await attachedToThePage()
+    guest.debugger.sendCommand.mockImplementation(
+      async (method: string, params?: { autoAttach?: boolean; filter?: FilterEntry[] }) => {
+        if (method === 'Target.setAutoAttach' && !params?.autoAttach && params?.filter?.length)
+          throw new Error('Target filter should be empty when disabling auto-attach')
+        return {}
+      }
+    )
+
+    const off = { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }
+    expect(await a.cmd('Target.setAutoAttach', off, sessionId)).toHaveProperty('result')
+  })
+
+  it('is not attached to what it left out, nor to a service worker even when it asked for one, and is attached to the rest', async () => {
+    const { guest, a, sessionId } = await attachedToThePage()
+
+    await a.cmd(
+      'Target.setAutoAttach',
+      {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+        filter: [{ type: 'worker', exclude: true }, { type: 'service_worker' }, {}]
+      },
+      sessionId
+    )
+
+    const asked = guest.debugger.sendCommand.mock.calls.find((c) => c[0] === 'Target.setAutoAttach')
+    const { filter } = asked?.[1] as { filter: FilterEntry[] }
+    expect(
+      ['worker', 'service_worker', 'iframe'].filter((type) => firstMatchDecides(filter, type))
+    ).toEqual(['iframe'])
+  })
+})
+
+// PLATFORM§16
 describe('a client reloading a page', () => {
   it('reloads that guest by itself and never sends Page.reload to its debugger, which reloads the whole Koloft window', async () => {
     const guest = fakeGuest(11)

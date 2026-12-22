@@ -513,8 +513,8 @@ function noteFrameSession(
 
 // PLATFORM§16
 function leavesServiceWorkersAlone(method: string, params: unknown): unknown {
-  if (method !== 'Target.setAutoAttach') return params
-  const p = params as { filter?: object[] }
+  const p = params as { autoAttach: boolean; filter?: object[] }
+  if (method !== 'Target.setAutoAttach' || !p.autoAttach) return params
   return { ...p, filter: [{ type: 'service_worker', exclude: true }, ...(p.filter ?? [{}])] }
 }
 
