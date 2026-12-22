@@ -37,7 +37,7 @@ import type { GitAccount, GitLoginProgress, WorkspaceGitAccount } from '../../sr
 
 const MACHINE = 'devbox'
 const A_CHECK_IS_DONE_WITHIN_MS = 10_000
-const A_LATE_ANSWER_IS_TAKEN_IN_WITHIN_MS = 500
+const AN_ANSWER_HANDED_OVER_IS_TAKEN_IN_WITHIN_MS = 100
 const SSH_REFUSED = 'ssh: connect to host devbox port 22: Connection refused'
 
 const carol: GitAccount = {
@@ -68,8 +68,7 @@ const FAKE_GCM = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-gcm.js')
 let machineHome: string
 let machine: 'up' | 'down' | 'silent'
 let linkBreaksDuringACheck: Promise<void> | undefined
-let answersArrive: Promise<void> | undefined
-let answersOnTheWay: number
+let pushQuestions: PushQuestions | undefined
 let beforeForgetting: (() => Promise<void>) | undefined
 let machineHasNoTimeoutCommand: boolean
 let githubRepo: { owner: string; name: string } | null
@@ -78,10 +77,19 @@ function tokenFile(): string {
   return path.join(machineHome, REMOTE_GIT_DIR, 'secrets', fileNameOf(carol.id))
 }
 
-async function untilAnswersArrive(arrive = answersArrive): Promise<void> {
-  if (!arrive) return
-  answersOnTheWay++
-  await arrive
+interface PushQuestions {
+  urlPrefix: string
+  answered: number
+  handedOver: number
+  heldBack?: Promise<void>
+}
+
+async function handOverAnswerTo(question: string): Promise<void> {
+  const q = pushQuestions
+  if (!q || !question.includes(q.urlPrefix)) return
+  q.answered++
+  await q.heldBack
+  q.handedOver++
 }
 
 const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
@@ -101,7 +109,7 @@ const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
     child.stdout.on('data', (d) => (said.stdout += d))
     child.stderr.on('data', (d) => (said.stderr += d))
     child.on('close', async (code) => {
-      if (script === ASK_PLATFORMS) await untilAnswersArrive()
+      if (script === ASK_PLATFORMS) await handOverAnswerTo(args.join(' '))
       if (script === MACHINE_PREFLIGHT && machineHasNoTimeoutCommand)
         said.stdout = said.stdout.replace(/^timeout\n/m, '')
       done({ code, ...said })
@@ -142,8 +150,7 @@ beforeEach(async () => {
   })
   machine = 'up'
   linkBreaksDuringACheck = undefined
-  answersArrive = undefined
-  answersOnTheWay = 0
+  pushQuestions = undefined
   beforeForgetting = undefined
   machineHasNoTimeoutCommand = false
   githubRepo = null
@@ -474,13 +481,26 @@ describe('checking the same account kept on this Mac and on a machine', () => {
 describe('a repository of an organization on GitHub Enterprise, and the accounts kept for it', () => {
   const REPO = 'acme/widget'
   let github: FakeGithub
+  let questions: PushQuestions
 
   eachCaseHasAnEmptyKeychain()
   beforeEach(async () => {
     github = await startFakeGithub()
     githubRepo = { owner: 'acme', name: 'widget' }
+    questions = { urlPrefix: `${github.url}/api/v3/repos/`, answered: 0, handedOver: 0 }
+    pushQuestions = questions
+    const realFetch = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const answer = await realFetch(url, init)
+      await answer.clone().text()
+      await handOverAnswerTo(String(url))
+      return answer
+    })
   })
-  afterEach(() => github.close())
+  afterEach(async () => {
+    vi.mocked(globalThis.fetch).mockRestore()
+    await github.close()
+  })
 
   const tokenOf = (login: string): string => `token-of-${login}`
 
@@ -520,16 +540,17 @@ describe('a repository of an organization on GitHub Enterprise, and the accounts
   const BLOCKED_APP: Warning = { pushBlockedByOrg: 'acme' }
   const WANTS_SSO: Warning = { pushBlockedByOrg: 'acme', pushNeedsSso: true }
 
-  function erinShows(s: GitAccountService, ws: string, warning: Warning): Promise<void> {
-    return expect
-      .poll(
-        () => {
-          const { login, pushBlockedByOrg, pushNeedsSso } = s.workspaceAccount(ws) ?? {}
-          return { login, pushBlockedByOrg, pushNeedsSso }
-        },
-        { timeout: A_CHECK_IS_DONE_WITHIN_MS }
-      )
-      .toEqual({ login: 'erin', ...warning })
+  function erinShows(s: GitAccountService, ws: string, warning: Warning): void {
+    const { login, pushBlockedByOrg, pushNeedsSso } = s.workspaceAccount(ws) ?? {}
+    expect({ login, pushBlockedByOrg, pushNeedsSso }).toEqual({ login: 'erin', ...warning })
+  }
+
+  async function answersTakenIn(count: number): Promise<void> {
+    await expect
+      .poll(() => questions.handedOver, { timeout: A_CHECK_IS_DONE_WITHIN_MS })
+      .toBe(count)
+    await new Promise((r) => setTimeout(r, AN_ANSWER_HANDED_OVER_IS_TAKEN_IN_WITHIN_MS))
+    expect(questions.answered).toBe(count)
   }
 
   const HERE_AND_THERE: [string, string | undefined][] = [
@@ -545,8 +566,10 @@ describe('a repository of an organization on GitHub Enterprise, and the accounts
       const s = service()
       const pickedShows = async (access: FakeRepoAccess, warning: Warning): Promise<void> => {
         github.setAccess(tokenOf('erin'), REPO, access)
+        const before = questions.handedOver
         await s.pick(ws, erin.id)
-        await erinShows(s, ws, warning)
+        await answersTakenIn(before + 1)
+        erinShows(s, ws, warning)
       }
 
       await pickedShows('org-blocked', BLOCKED_APP)
@@ -564,10 +587,9 @@ describe('a repository of an organization on GitHub Enterprise, and the accounts
       const ws = workspaceOn(where)
       const elsewhere = workspaceOn(where ? undefined : MACHINE)
       const s = service()
-      for (const w of [ws, elsewhere]) {
-        await s.pick(w, erin.id)
-        await erinShows(s, w, BLOCKED_APP)
-      }
+      for (const w of [ws, elsewhere]) await s.pick(w, erin.id)
+      await answersTakenIn(2)
+      for (const w of [ws, elsewhere]) erinShows(s, w, BLOCKED_APP)
       const signedInAgainShows = async (
         token: string,
         access: FakeRepoAccess,
@@ -575,12 +597,13 @@ describe('a repository of an organization on GitHub Enterprise, and the accounts
       ): Promise<void> => {
         github.addUser(token, { login: 'erin' })
         github.setAccess(token, REPO, access)
+        const before = questions.handedOver
         expect(
           await s.addToken({ platform: 'ghes', url: github.url, token, machine: where })
         ).toEqual({ ok: true, login: 'erin' })
-        await erinShows(s, ws, warning)
-        expect(s.workspaceAccount(elsewhere)).toMatchObject(BLOCKED_APP)
-        expect(s.workspaceAccount(elsewhere)?.pushNeedsSso).toBeUndefined()
+        await answersTakenIn(before + 1)
+        erinShows(s, ws, warning)
+        erinShows(s, elsewhere, BLOCKED_APP)
       }
 
       await signedInAgainShows('second-token', 'org-wants-sso', WANTS_SSO)
@@ -598,36 +621,19 @@ describe('a repository of an organization on GitHub Enterprise, and the accounts
       github.setAccess('new-token', REPO, 'org-wants-sso')
       const ws = workspaceOn(where)
       const s = service()
-      let letAnswersArrive = (): void => {}
-      answersArrive = new Promise<void>((r) => (letAnswersArrive = r))
-      const realFetch = globalThis.fetch
-      const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-        const answer = await realFetch(url, init)
-        await untilAnswersArrive()
-        return answer
-      })
-      try {
-        await s.pick(ws, erin.id)
-        await expect.poll(() => answersOnTheWay, { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toBe(1)
-        answersArrive = undefined
+      let letTheAnswerThrough = (): void => {}
+      questions.heldBack = new Promise<void>((r) => (letTheAnswerThrough = r))
+      await s.pick(ws, erin.id)
+      await expect.poll(() => questions.answered, { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toBe(1)
+      questions.heldBack = undefined
 
-        expect(
-          await s.addToken({
-            platform: 'ghes',
-            url: github.url,
-            token: 'new-token',
-            machine: where
-          })
-        ).toEqual({ ok: true, login: 'erin' })
-        await erinShows(s, ws, WANTS_SSO)
-
-        letAnswersArrive()
-        await new Promise((r) => setTimeout(r, A_LATE_ANSWER_IS_TAKEN_IN_WITHIN_MS))
-        await erinShows(s, ws, WANTS_SSO)
-      } finally {
-        letAnswersArrive()
-        fetching.mockRestore()
-      }
+      expect(
+        await s.addToken({ platform: 'ghes', url: github.url, token: 'new-token', machine: where })
+      ).toEqual({ ok: true, login: 'erin' })
+      await expect.poll(() => questions.handedOver, { timeout: A_CHECK_IS_DONE_WITHIN_MS }).toBe(1)
+      letTheAnswerThrough()
+      await answersTakenIn(2)
+      erinShows(s, ws, WANTS_SSO)
     },
     3 * A_CHECK_IS_DONE_WITHIN_MS
   )
