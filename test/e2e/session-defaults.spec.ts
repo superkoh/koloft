@@ -21,6 +21,7 @@ import {
   readCalls,
   sendShortcut,
   settingsOnDisk,
+  transcriptFile,
   waitBooted,
   waitForCalls,
   wsRows,
@@ -119,7 +120,7 @@ function installAll(env: E2EEnv): void {
 }
 
 test.describe("a workspace's session defaults: the model and thinking its own sessions start on", () => {
-  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — and a session an agent starts naming no model, ahead of Koloft’s default; one naming only a model takes the thinking from them, one naming both keeps its own, and a resume names none', async ({
+  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — and a session an agent starts naming no model, ahead of Koloft’s default; one naming only a model takes the thinking from them, one naming both keeps its own, and a resume takes neither from them: it names the newest version of the model its conversation last ran on', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -175,20 +176,64 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       expect(flagAfter(both.argv, '--model')).toBe('sonnet')
       expect(flagAfter(both.argv, '--effort')).toBe('medium')
 
-      await page.evaluate((tab) => window.api.terminal.kill(tab), claudeTab)
-      await expect.poll(() => processAlive(claude.pid), { timeout: 30_000 }).toBe(false)
-      await page.evaluate(([id, cwd]) => window.api.sessions.resume({ sessionId: id, cwd }), [
-        claude.sessionId,
-        claude.cwd
-      ] as const)
+      const endThenResume = async (
+        tab: string,
+        pid: number,
+        sessionId: string,
+        cwd: string,
+        whileClosed: () => void
+      ): Promise<void> => {
+        await page.evaluate((id) => window.api.terminal.kill(id), tab)
+        await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+        whileClosed()
+        await page.evaluate((req) => window.api.sessions.resume(req), { sessionId, cwd })
+      }
+
+      await endThenResume(claudeTab, claude.pid, claude.sessionId, claude.cwd, () =>
+        fs.appendFileSync(
+          transcriptFile(env.home, claude.cwd, claude.sessionId),
+          JSON.stringify({
+            type: 'assistant',
+            message: { role: 'assistant', model: 'claude-sonnet-5', content: [] }
+          }) + '\n'
+        )
+      )
       await expect
         .poll(() => readAllCalls(env).filter((c) => c.argv.includes('--resume')).length, {
           timeout: 60_000
         })
         .toBe(1)
       const resumed = readAllCalls(env).find((c) => c.argv.includes('--resume'))!
-      expect(resumed.argv).not.toContain('--model')
+      expect(flagAfter(resumed.argv, '--model')).toBe('sonnet')
       expect(resumed.argv).not.toContain('--effort')
+
+      const firstCodex = codexCalls(env)[0]
+      const codexTab = await tabOf(
+        wsRows(page, 'ws-a').filter({
+          has: page.getByRole('img', { name: 'Codex', exact: true })
+        })
+      )
+      const thread = path.join(firstCodex.codexHome!, 'sessions', `${firstCodex.sessionId}.json`)
+      await endThenResume(
+        codexTab,
+        firstCodex.pid,
+        `codex:local:${firstCodex.sessionId}`,
+        env.workspaces.a,
+        () =>
+          fs.writeFileSync(
+            thread,
+            JSON.stringify({
+              ...JSON.parse(fs.readFileSync(thread, 'utf8')),
+              model: 'gpt-5.5-luna',
+              reasoningEffort: 'low'
+            })
+          )
+      )
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(2)
+      const codexAgain = codexCalls(env)[1].argv
+      expect(codexAgain).toContain('resume')
+      expect(flagAfter(codexAgain, '-m')).toBe('gpt-6-luna')
+      expect(codexAgain).toContain('model_reasoning_effort="low"')
     } finally {
       await quitAndClose(app)
     }
