@@ -12,7 +12,7 @@ import {
 } from './leftovers'
 import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from './jsonDrops'
 import { openDropHandler } from '@core/openDrop'
-import { removeOpenShim, writeOpenShim } from './openShimScript'
+import { onlyOursAfterKoloftWasGone, removeOpenShim, writeOpenShim } from './openShimScript'
 
 const openAgentShimDirs = new Set<string>()
 
@@ -42,7 +42,8 @@ export function startToolShim(
     opts.takesBack ??
     writeOpenShim(deps.openShimRoot, ownedByThisRun(randomUUID()), opts.userZdotdir)
   try {
-    if (!opts.takesBack) linkShippedTools(shim.shimDir, deps)
+    if (opts.takesBack) onlyOursAfterKoloftWasGone(shim.requestDir)
+    else linkShippedTools(shim.shimDir, deps)
     const { agent } = opts
     if (agent)
       writeAgentShim(

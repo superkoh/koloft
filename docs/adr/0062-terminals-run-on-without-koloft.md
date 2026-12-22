@@ -11,8 +11,13 @@ type into the owner's agents, so a program that only looks like Koloft must get 
 pid>.sock`, in a 0700 folder, and speaks TLS with a shared key only (PLATFORM§95): both
 ends prove they hold the key before either says a word, so neither a false Koloft nor a
 false host learns anything. The key is random, one per install, and is kept where Koloft keeps
-account secrets, sealed by the login Keychain, never in a plain file. What Koloft knew of a tab
-is a note in the host's memory, gone with the tab. Closing the link means "keep them"; only
+account secrets, sealed by the login Keychain, never in a plain file. It is never taken from
+the old plain Keychain entries the other secrets are moved out of (ADR-0001), which any program of
+the owner's can write, and it carries a mark no moved secret may have, so no program
+can plant a key of its own. What Koloft knew of a tab
+is a note in the host's memory, gone with the tab. A holder file says which Koloft has a host, but only the host's own answer counts, and a
+host names its own pid over the proved link, since any program of the owner's can write or
+rename those files. Closing the link means "keep them"; only
 SIGTERM to the host means "end them all", so a crash can never be read as an order to stop.
 
 What an older host and a newer Koloft say to each other is fixed for good, since that is

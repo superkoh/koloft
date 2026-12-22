@@ -207,6 +207,14 @@ export function writeOpenShim(
   return shim
 }
 
+// ADR-0052 ADR-0062
+export function onlyOursAfterKoloftWasGone(requestDir: string): void {
+  fs.mkdirSync(requestDir, { recursive: true, mode: 0o700 })
+  const { uid, mode } = fs.lstatSync(requestDir)
+  if (uid !== process.getuid!() || mode & 0o077)
+    throw new Error(`${requestDir} belongs to someone else now`)
+}
+
 export function removeOpenShim(shim: OpenShim): void {
   fs.rmSync(shim.shimDir, { recursive: true, force: true })
   fs.rmSync(shim.requestDir, { recursive: true, force: true })

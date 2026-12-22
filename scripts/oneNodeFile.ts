@@ -1,6 +1,6 @@
 import { build, type Rollup } from 'vite'
 
-// PLATFORM§94
+// PLATFORM§95
 const HEADLESS_XTERM = {
   '@xterm/headless': '@xterm/headless/lib-headless/xterm-headless.mjs'
 }

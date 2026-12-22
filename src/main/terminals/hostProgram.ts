@@ -5,6 +5,7 @@ import { createServer, type TLSSocket } from 'tls'
 import { isMainThread, parentPort, Worker } from 'worker_threads'
 import { BrowserControlDoor } from './browserControlDoor'
 import { inFolder } from './inFolder'
+import { removeItsFiles } from './itsFiles'
 import { Screens } from './screens'
 import { drawScreens } from './screenWorker'
 import { serveTerminals } from './serveTerminals'
@@ -41,9 +42,7 @@ function serve(): void {
   }
 
   const end = (): void => {
-    if (settled)
-      for (const name of [socketOf, holderFileOf])
-        fs.rmSync(ownFile(name(process.pid)), { force: true })
+    if (settled) removeItsFiles(settled.folder, process.pid)
     // PLATFORM§27
     process.kill(process.pid, 'SIGKILL')
   }
@@ -91,7 +90,9 @@ function serve(): void {
     }
     const server = createServer({ ...BOTH_ENDS_PROVE_THE_KEY, ...proveWithin }, meet)
     server.on('error', (error) => console.error(error))
+    server.on('tlsClientError', (_error, link) => link.destroy())
     server.on('listening', () => terminals.keepsTerminalsWithoutKoloft(stopsWhatRestsForMs))
+    fs.rmSync(ownFile(socketOf(process.pid)), { force: true, recursive: true })
     inFolder(folder, () => server.listen(socketOf(process.pid)))
   }
 

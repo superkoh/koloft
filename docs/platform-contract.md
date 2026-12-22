@@ -5559,12 +5559,22 @@ signals `-pgid` only while the check says the group is there.
   same number of rows: with fewer, the next text lands on the last line. It does not replay
   a sequence that was cut in the middle, nor modes such as focus reports; writing the modes
   between `ESC 7` and `ESC 8` keeps the cursor where the text left it.
+- **`@xterm/headless` points `module` at a file that is not in the package**, so a bundler
+  asked for the ES module has to be given `lib-headless/xterm-headless.mjs` by name.
+- **`Terminal.resize()` replays or drops what is queued.** It first runs the write buffer's
+  `flushSync`, which starts at the head of the batch again and stops at the first empty
+  chunk. Called in a `write` callback after `a` and `b`, the screen held `a b a b`; with
+  `write('')` queued ahead of more text, that text and its callbacks never came. So a
+  resize is only safe once every `write` has called back and that callback has returned.
 - **A headless xterm answers terminal queries** (`onData`), so with no window open it can
   answer for the terminal; with one open, both would answer.
 - **TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305` works between Electron's Node (BoringSSL)
   and plain Node (OpenSSL)** over a Unix socket: right key connects, wrong key fails the
   handshake on both sides with no application data, and a client that offers no PSK is
   refused. Both ends were pinned to 1.2; 1.3 was not tried.
+- **`handshakeTimeout` on a Node TLS server only emits `tlsClientError`; it leaves the
+  connection open** (Node 24.23.0: still open after 25 s with a 10 s limit). The listener has
+  to destroy it.
 - **A Unix socket path longer than 103 bytes is refused** (§3); listening or connecting by a
   bare name from inside the folder works for any folder.
 - **`SIGUSR1` opens Node's inspector on a running process**, on a loopback port any

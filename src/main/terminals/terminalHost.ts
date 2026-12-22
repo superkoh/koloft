@@ -11,6 +11,7 @@ import { aboveItsTools } from '../agentLift'
 import { pidAlive } from '../leftovers'
 import { sharedProcessTable } from '../processTable'
 import { inFolder } from './inFolder'
+import { removeItsFiles } from './itsFiles'
 import {
   BOTH_ENDS_PROVE_THE_KEY,
   HANGUP_GRACE_MS,
@@ -321,14 +322,13 @@ export class TerminalHost implements Terminals {
     const left = fs
       .readdirSync(folder)
       .flatMap((name) => Number(A_HOSTS_SOCKET.exec(name)?.[1]) || [])
-      .filter((pid) => pid !== this.pid && !heldByALiveKoloft(folder, pid))
+      .filter((pid) => pid !== this.pid)
     await Promise.all(
       left.map(async (pid) => {
         const met = key && (await this.meet(folder, key, pid, each))
         if (met === 'back' || heldByALiveKoloft(folder, pid)) return
         await endTheHostAndItsTerminals(folder, pid)
-        for (const name of [socketOf, holderFileOf])
-          fs.rmSync(path.join(folder, name(pid)), { force: true })
+        removeItsFiles(folder, pid)
       })
     )
   }
@@ -427,7 +427,7 @@ export class TerminalHost implements Terminals {
           if (link) return link.heard(kind, id, body)
           const message = JSON.parse(body) as FromHost
           if (!('holds' in message)) return
-          link = this.follow({ pid, link: socket }, () => {})
+          link = this.follow({ pid: message.hostPid, link: socket }, () => {})
           for (const held of message.holds) each(link.back(held))
           done('back')
         })
@@ -446,7 +446,7 @@ function heldByALiveKoloft(folder: string, hostPid: number): boolean {
 
 async function endTheHostAndItsTerminals(folder: string, pid: number): Promise<void> {
   const running = await sharedProcessTable.fresh()
-  if (!running?.byPid.get(pid)?.command.includes(folder)) return
+  if (!running?.byPid.get(pid)?.command.endsWith(` ${folder}`)) return
   const itsGroups = (running.childrenOf.get(pid) ?? []).map((child) => -child)
   const kill = (pidOrGroup: number): void => {
     try {

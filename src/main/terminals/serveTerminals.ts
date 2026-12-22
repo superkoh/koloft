@@ -323,6 +323,7 @@ export function serveTerminals(
       listenTo(link)
       const holds = [...served.values()].filter((t) => t.outlivesKoloft && !t.ended)
       const message: FromHost = {
+        hostPid: process.pid,
         holds: holds.map((t) => ({
           id: t.id,
           pid: t.proc.pid,

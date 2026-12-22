@@ -60,7 +60,7 @@ export type FromHost =
   | { opened: { pid: number } }
   | { program: string }
   | { ended: TerminalEnd }
-  | { holds: HeldTerminal[] }
+  | { holds: HeldTerminal[]; hostPid: number }
   | { browserControlThrough: number }
 
 // ADR-0062

@@ -6,7 +6,7 @@ const LOG_END_READ_BYTES = 256 * 1024
 const PGREP_FOUND_NOTHING = 1
 
 function endOf(file: string): string {
-  const fd = fs.openSync(file, 'r')
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
   try {
     const { size } = fs.fstatSync(fd)
     const length = Math.min(size, LOG_END_READ_BYTES)
