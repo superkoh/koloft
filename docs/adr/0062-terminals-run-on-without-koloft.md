@@ -26,6 +26,9 @@ meaning or go, and each side skips what it does not know. Koloft never checks a 
 host against the files of its own bundle; that check is for a host it is about to start
 (ADR-0060). A host that does not answer within ten seconds is killed and its sessions are
 resumed as after a restart, once their old processes are gone.
+When the key cannot be read, a host that still runs is left alone, and the key is not replaced:
+its work goes on, and the next launch may read the key again. A tab whose launch line was not typed
+yet is not taken back, since only the Koloft that is gone knew the line.
 
 While terminals are being taken back, the window is sent no list of sessions. A list that lacks
 some of them can reach the window after the reply that names every tab, and the window reads a
@@ -33,7 +36,9 @@ session missing from the list as one that ended.
 
 With no Koloft there, a session whose agent finished its turn and left nothing running,
 and a shell that runs nothing, are stopped after 30 minutes of rest. One that waits for
-an approval or an answer, or has a command running, stays. How an agent's log
+an approval or an answer, or has a command running, stays. The host leaves a file named after a
+tab it stopped this way, so that a scheduled run that had finished is not told to carry on. As
+long as anything is kept and "Keep Mac awake" is on, the host holds off idle sleep. How an agent's log
 says "at rest" comes from the agent's own folder as two patterns, so the host names no agent.
 
 Folders and files in `/tmp` and userData that belong to a tab carry the pid of its host,
@@ -49,6 +54,8 @@ Keeping the local `ssh` of a tab on another machine: its agent runs in that mach
 goes on anyway, and a kept `ssh` would hold a connection nobody looks at, through sleep and
 a change of network, to save the reconnect that reopening does today. Codex on this Mac: its
 app-server is Koloft's own child, so its tab still ends with Koloft and is resumed.
+A guided connector setup: what it was setting up is known to its Koloft only, so its tab ends
+with Koloft. Git credentials while no Koloft is there: the host would have to hold secrets.
 **Cost taken**: macOS lists Koloft under "Allow in the Background", shows one notification of
 its own the first time, and ends the host when the owner turns that switch off (PLATFORM§96).
 macOS does not let Koloft read the switch, so quitting asks the same question either way; a

@@ -266,6 +266,7 @@ export class TerminalHost implements Terminals {
   private own: HostLink | undefined
   private readonly links = new Set<HostLink>()
   private relayPort: number | null = null
+  private keepsAwake = false
   private settling: { folder: string; stopsWhatRestsForMs: number } | undefined
   private key: string | undefined
 
@@ -320,6 +321,11 @@ export class TerminalHost implements Terminals {
     for (const link of this.links) link.tell(THE_HOST_ITSELF, { browserControlOn: relayPort })
   }
 
+  keepsTheMacAwake(on: boolean): void {
+    this.keepsAwake = on
+    for (const link of this.links) link.tell(THE_HOST_ITSELF, { keepsTheMacAwake: on })
+  }
+
   get anotherIsLeft(): boolean {
     return !!this.settling && this.leftIn(this.settling.folder).some(pidAlive)
   }
@@ -340,7 +346,7 @@ export class TerminalHost implements Terminals {
       this.leftIn(folder).map(async (pid) => {
         if (pidAlive(pid)) {
           if (!key || (await this.meet(folder, key, pid, each))) return
-          if (heldByALiveKoloft(folder, pid)) return
+          if (heldByAnotherLiveKoloft(folder, pid)) return
           if (!(await endTheHostAndItsTerminals(folder, pid))) return
         }
         removeItsFiles(folder, pid)
@@ -415,6 +421,7 @@ export class TerminalHost implements Terminals {
     )
     this.links.add(link)
     link.tell(THE_HOST_ITSELF, { browserControlOn: this.relayPort })
+    link.tell(THE_HOST_ITSELF, { keepsTheMacAwake: this.keepsAwake })
     return link
   }
 
@@ -460,9 +467,10 @@ export class TerminalHost implements Terminals {
   }
 }
 
-function heldByALiveKoloft(folder: string, hostPid: number): boolean {
+function heldByAnotherLiveKoloft(folder: string, hostPid: number): boolean {
   try {
-    return pidAlive(Number(fs.readFileSync(path.join(folder, holderFileOf(hostPid)), 'utf8')))
+    const holder = Number(fs.readFileSync(path.join(folder, holderFileOf(hostPid)), 'utf8'))
+    return holder !== process.pid && pidAlive(holder)
   } catch {
     return false
   }

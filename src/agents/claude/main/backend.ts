@@ -344,6 +344,11 @@ async function remoteExitOnDisk(
   return undefined
 }
 
+interface LaunchedIn {
+  cwd: string
+  worktree?: string
+}
+
 interface ClaudeTabFacts {
   shimRegistration?: string
   sessionId?: string
@@ -354,6 +359,7 @@ interface ClaudeTabFacts {
   ownPick?: OwnPick
   pickedSkipFlag: boolean
   launchedBypassing: boolean
+  launchedIn?: LaunchedIn
 }
 
 const EVENT_OF_A_STATUS_LINE = '^\\{"tabId":"[^"]*","event":'
@@ -391,6 +397,7 @@ export class ClaudeBackend implements SessionBackend {
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private launchedIn = new Map<string, LaunchedIn>()
   private startingIn = new Set<{ folder: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
@@ -651,6 +658,10 @@ export class ClaudeBackend implements SessionBackend {
     if (known.workspace) this.launchedInWorkspace.set(tabId, known.workspace)
     if (known.account) tracker.setPickedAccount(tabId, known.account.name, known.account.kind)
     tracker.setOwnPick(tabId, known.ownPick ?? {})
+    if (known.launchedIn) {
+      this.launchedIn.set(tabId, known.launchedIn)
+      this.d.store()?.launchStarted(tabId, known.launchedIn.cwd, known.launchedIn.worktree)
+    }
     const cwd = known.cwd ?? pty.get(tabId)!.cwd
     tracker.track(tabId, cwd)
     tracker.itRanWithoutKoloft(tabId)
@@ -682,7 +693,8 @@ export class ClaudeBackend implements SessionBackend {
       account: this.accountItPicked(tabId),
       ownPick: info?.ownPick,
       pickedSkipFlag: this.pickedSkipFlag.has(tabId),
-      launchedBypassing: this.launchedBypassing.has(tabId)
+      launchedBypassing: this.launchedBypassing.has(tabId),
+      launchedIn: this.launchedIn.get(tabId)
     }
   }
 
@@ -976,6 +988,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
@@ -1887,6 +1900,7 @@ export class ClaudeBackend implements SessionBackend {
       }
       this.d.machines.pokeNow(machine.tracking.host)
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
+      this.launchedIn.set(handle.id, { cwd: plan.cwd, worktree: spec.worktree })
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
     }
     const workspace =

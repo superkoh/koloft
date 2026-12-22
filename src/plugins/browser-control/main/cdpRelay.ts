@@ -22,7 +22,7 @@ export interface RelayDeps {
   anotherLiveKoloftOwns(tabId: string): boolean
   pagesThatReachEachOther(guestId: number): number[]
   relayListensOn(port: number | null): void
-  addressThatOutlivesKoloft(tabId: string): { port: number; path: string } | undefined
+  addressThatOutlivesKoloft(tabId: string): { port?: number; path: string }
 }
 
 // PLATFORM§9

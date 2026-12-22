@@ -325,8 +325,8 @@ function lineOf(run: Pick<LiveRun, RunFields>): Pick<HistoryLine, RunFields> {
 
 function lineForTheNextKoloft(run: LiveRun): HistoryLine {
   const line: HistoryLine = { ...lineOf(run), state: 'ended' }
+  if (run.state === 'launching') return { ...line, startingInTab: run.tabId }
   if (!run.sessionId) return line
-  if (run.state !== 'running' && run.state !== 'done' && run.state !== 'failed') return line
   return {
     ...line,
     liveState: run.state,
@@ -1004,6 +1004,18 @@ export class CronRunner {
       this.saveJobs()
       this.push()
       return
+    }
+  }
+
+  startingTabIsBack(tabId: string): void {
+    for (const job of this.jobs) {
+      const i = job.history.findIndex((h) => h.startingInTab === tabId)
+      if (i < 0) continue
+      const [line] = job.history.splice(i, 1)
+      const startedAt = this.d.now()
+      this.live.set(tabId, { ...lineOf(line), jobId: job.id, tabId, state: 'launching', startedAt })
+      this.armTimer(tabId, this.d.bindDeadlineMs, () => this.onDeadline(tabId))
+      return this.push()
     }
   }
 

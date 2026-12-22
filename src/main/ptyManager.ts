@@ -41,6 +41,7 @@ export interface PtyHandle {
   utilMachine?: string
   title?: string
   outlivesKoloft?: boolean
+  waitsToTypeItsLaunch?: boolean
   agentFacts?: unknown
 }
 
@@ -54,11 +55,13 @@ type NotedHandle = Pick<
   | 'ownerTabId'
   | 'startedAt'
   | 'title'
+  | 'waitsToTypeItsLaunch'
   | 'agentFacts'
 >
 
 function noteOf(h: Omit<PtyHandle, 'proc'>): string {
-  const { id, kind, cwd, util, resumeSessionId, ownerTabId, startedAt, title, agentFacts } = h
+  const { id, kind, cwd, util, resumeSessionId, ownerTabId, startedAt, title } = h
+  const { waitsToTypeItsLaunch, agentFacts } = h
   const noted: NotedHandle = {
     id,
     kind,
@@ -68,6 +71,7 @@ function noteOf(h: Omit<PtyHandle, 'proc'>): string {
     ownerTabId,
     startedAt,
     title,
+    waitsToTypeItsLaunch,
     agentFacts
   }
   return JSON.stringify({ ...noted, pass: passOf(id) })
@@ -213,6 +217,7 @@ export class PtyManager extends EventEmitter {
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private counter = 0
   private runPart = randomRunPart()
+  endsWithKoloft: (tabId: string) => boolean = () => false
 
   constructor(private readonly terminals: Terminals) {
     super()
@@ -323,11 +328,12 @@ export class PtyManager extends EventEmitter {
     const [file, ...fileArgs] = args.aboveItsTools ? aboveItsTools(program) : program
     const screen = args.util ? undefined : this.sessionScreen
     const followsThisMac = args.util === true && !args.utilMachine
-    const outlives =
+    const mayOutlive =
       args.outlivesKoloft?.(id) ??
       (followsThisMac && args.ownerTabId
         ? { restsWhen: 'it-runs-nothing' as const, agentFacts: undefined }
         : undefined)
+    const outlives = this.endsWithKoloft(id) ? undefined : mayOutlive
     const about: Omit<PtyHandle, 'proc'> = {
       id,
       kind: args.kind,
@@ -341,6 +347,7 @@ export class PtyManager extends EventEmitter {
       remoteHost: args.remoteHost,
       utilMachine: args.utilMachine,
       outlivesKoloft: !!outlives,
+      waitsToTypeItsLaunch: !!(args.setupCommand || args.launchCommand),
       agentFacts: outlives?.agentFacts
     }
     const proc = this.terminals.open({
@@ -380,7 +387,12 @@ export class PtyManager extends EventEmitter {
       for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
       throw err
     }
-    const lines = typeOnceTheShellReads((text) => proc.write(text), toType)
+    const lines = typeOnceTheShellReads((text) => {
+      proc.write(text)
+      if (!handle.waitsToTypeItsLaunch) return
+      handle.waitsToTypeItsLaunch = false
+      this.noteAgain(handle)
+    }, toType)
     this.linesToType.set(handle, lines)
 
     this.follow(handle, lines, args.banner)
@@ -391,8 +403,9 @@ export class PtyManager extends EventEmitter {
   }
 
   // ADR-0062
-  takeBack({ terminal, note, program }: TerminalBack): PtyHandle {
+  takeBack({ terminal, note, program }: TerminalBack): PtyHandle | undefined {
     const { pass, ...noted } = JSON.parse(note) as NotedHandle & { pass: string }
+    if (noted.waitsToTypeItsLaunch) return void terminal.hangUp()
     takeBackPass(noted.id, pass)
     const handle: PtyHandle = { ...noted, proc: terminal, alive: true, outlivesKoloft: true }
     this.ptys.set(handle.id, handle)

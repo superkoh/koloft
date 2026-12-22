@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import net from 'net'
 import path from 'path'
@@ -32,6 +33,8 @@ function serve(): void {
 
   let settled: Settling | undefined
   let koloftLeftAt = -Infinity
+  let keepsTheMacAwake = false
+  let awake: ChildProcess | undefined
   let koloft: net.Socket = new net.Socket({ fd: KOLOFTS_FD, readable: true, writable: true })
 
   const ownFile = (name: string): string => path.join(settled!.folder, name)
@@ -71,11 +74,16 @@ function serve(): void {
         noteHolder(settled.koloftPid)
       } else if ('adoptableWith' in message) waitForTheNextKoloft(message.adoptableWith.key)
       else if ('browserControlOn' in message) door.leadsTo(message.browserControlOn)
+      else if ('keepsTheMacAwake' in message) keepsTheMacAwake = message.keepsTheMacAwake
     },
     koloftLeft: () => {
       koloftLeftAt = Date.now()
       noteHolder(undefined)
       door.leadsTo(null)
+      if (keepsTheMacAwake) {
+        awake = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' })
+        awake.on('error', (error) => console.error(error))
+      }
     },
     stoppedAtRest: (tabId) => leaveWord(stoppedAtRestFileOf(tabId)),
     nothingLeft: end
@@ -89,6 +97,7 @@ function serve(): void {
       if (terminals.hasKoloft()) return void link.destroy()
       link.off('data', read)
       koloft = link
+      awake?.kill()
       noteHolder(message.takeBackBy.koloftPid)
       terminals.koloftIs(link)
     })

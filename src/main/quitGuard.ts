@@ -1,6 +1,6 @@
 export const QUIT_ANSWER_GRACE_MS = 5000
 
-export type QuitDecision = 'allow' | 'ask' | 'wait'
+export type QuitDecision = 'allow' | 'ask' | 'wait' | 'nobody-answered'
 
 let approved = false
 let askedAt: number | null = null
@@ -15,7 +15,7 @@ export function quitDecision(now: number): QuitDecision {
     askedAt = now
     return 'ask'
   }
-  return now - askedAt >= QUIT_ANSWER_GRACE_MS ? 'allow' : 'wait'
+  return now - askedAt >= QUIT_ANSWER_GRACE_MS ? 'nobody-answered' : 'wait'
 }
 
 export function approve(sessionsRunOnWithoutKoloft: boolean): void {

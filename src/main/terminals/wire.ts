@@ -56,6 +56,7 @@ export type ToHost =
   | { adoptableWith: { key: string } }
   | { takeBackBy: { koloftPid: number } }
   | { browserControlOn: number | null }
+  | { keepsTheMacAwake: boolean }
 
 export type FromHost =
   | { opened: { pid: number } }

@@ -1480,6 +1480,7 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done' | 'failed'
+  startingInTab?: string
   error?: string
   letTheNextRunGo?: true
   sessionsItStartedOpen?: number
