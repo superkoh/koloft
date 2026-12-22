@@ -3405,6 +3405,7 @@ describe('a remote Codex tab closed while its ssh link is down', () => {
   async function closeTab(index: number): Promise<void> {
     const upstream = transports[index].options.upstream!(
       () => {},
+      () => {},
       () => {}
     )
     transports[index].stop.mockImplementation(() => upstream.stop())

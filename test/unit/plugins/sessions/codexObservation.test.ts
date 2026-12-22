@@ -121,7 +121,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.server('turn/started', { turn: { id: 't3' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't3' })
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
-    f.observer.serverReplaced()
+    f.observer.serverReplaced(true)
     expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
       'the report'
     ])
@@ -136,7 +136,7 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-again', 'the report', true)
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-again'), turnId: 't1' })
-    f.observer.serverReplaced()
+    f.observer.serverReplaced(true)
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([
       expect.objectContaining({ text: 'the report', sentAgain: true })
     ])
@@ -149,9 +149,40 @@ describe('CodexObservation: messages Koloft queued', () => {
     f.observer.queuedMessage('koloft-cut', 'the report')
     f.server('turn/started', { turn: { id: 't1' } })
     f.server('item/started', { ...userMessage('koloft-cut'), turnId: 't1' })
-    f.observer.serverReplaced()
+    f.observer.serverReplaced(true)
     f.bind(B, 2)
     expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+})
+
+// CODEX§34
+describe('CodexObservation: an app-server replaced under a tab with no turn running', () => {
+  const taken = (f: ReturnType<typeof fixture>) => {
+    f.observer.queuedMessage('koloft-a', 'the report')
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server('item/started', {
+      item: { type: 'userMessage', id: 'u1', clientId: 'koloft-a', content: [] },
+      turnId: 't1'
+    })
+  }
+
+  it('does not have a message the new server is working on sent a second time', () => {
+    const f = fixture()
+    f.bind()
+    f.observer.serverReplaced(false)
+    taken(f)
+    expect(f.observer.takeQueuedCutOffByAReplacedServer()).toEqual([])
+  })
+
+  it('still has the message sent again that an earlier server was working on when it died', () => {
+    const f = fixture()
+    f.bind()
+    taken(f)
+    f.observer.serverReplaced(true)
+    f.observer.serverReplaced(false)
+    expect(f.observer.takeQueuedCutOffByAReplacedServer().map((cut) => cut.text)).toEqual([
+      'the report'
+    ])
   })
 })
 
@@ -185,7 +216,7 @@ describe('CodexObservation: a TUI that reconnects', () => {
     f.bind()
     f.server('turn/started', { turn: { id: 't1' } })
     expect(f.status()).toBe('working')
-    f.observer.serverReplaced()
+    f.observer.serverReplaced(true)
     expect(f.status()).toBe('waiting')
   })
 })

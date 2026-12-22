@@ -473,14 +473,14 @@ describe('Codex TUI transport', () => {
   })
 
   // CODEX§34
-  it('an app-server that dies after it served the TUI drops the TUI without an error notice, and the TUI that connects again gets a new app-server', async () => {
+  it('an app-server that dies after it served the TUI drops the TUI without an error notice, says a turn may have been cut off, and the TUI that connects again gets a new app-server', async () => {
     const errors: Error[] = []
-    let replaced = 0
+    const replaced: boolean[] = []
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      onServerReplaced: () => replaced++,
+      onServerReplaced: (itsTurnWasCutOff) => replaced.push(itsTurnWasCutOff),
       onError: (e) => errors.push(e)
     })
     cleanups.push(() => transport.stop())
@@ -497,7 +497,7 @@ describe('Codex TUI transport', () => {
       id: 3,
       result: { seen: ['initialize', 'initialized', 'thread/read'] }
     })
-    expect(replaced).toBe(1)
+    expect(replaced).toEqual([true])
     expect(errors).toEqual([])
   })
 
@@ -525,32 +525,42 @@ describe('Codex TUI transport', () => {
     expect(errors.map((e) => e.message)).toEqual([expect.stringContaining('app-server exited')])
   })
 
-  // CODEX§34
-  it('a remote screen that connects again gets a new line to the same app-server on the machine, and a remote app-server that dies ends the connection, since only the machine can start one', async () => {
+  const aRemoteAppServer = async () => {
+    const told: boolean[] = []
+    const errors: Error[] = []
+    const count = { lines: 0, upstreams: 0 }
     let failure!: (error: Error) => void
-    let lines = 0
-    let upstreams = 0
+    let serverReplaced!: (itsTurnWasCutOff: boolean) => void
     const transport = await createCodexTransport({
       binary,
       cwd: directory,
       onFrame: () => {},
-      upstream: (frame, failed) => {
+      onServerReplaced: (itsTurnWasCutOff) => told.push(itsTurnWasCutOff),
+      onError: (e) => errors.push(e),
+      upstream: (frame, failed, replaced) => {
         failure = failed
-        upstreams++
+        serverReplaced = replaced
+        count.upstreams++
         return {
           ready: Promise.resolve(),
           limit: DEFAULT_MAX_FRAME,
           write: (raw) => {
             const f = JSON.parse(raw.toString()) as CodexFrame
-            if (f.method === 'initialize')
+            if (f.id !== undefined)
               frame(readFrame(Buffer.from(JSON.stringify({ id: f.id, result: {} })))!)
           },
           stop: () => Promise.resolve(),
-          newScreen: () => lines++
+          newScreen: () => count.lines++
         }
       }
     })
     cleanups.push(() => transport.stop())
+    return { transport, told, errors, count, failure, serverReplaced }
+  }
+
+  // CODEX§34
+  it('a remote screen that connects again gets a new line to the same app-server on the machine, and a remote app-server that is gone for good ends the connection and says why', async () => {
+    const { transport, errors, count, failure } = await aRemoteAppServer()
     const socket = await connect(transport.url)
     await handshake(socket)
     const closed = once(socket, 'close')
@@ -558,11 +568,34 @@ describe('Codex TUI transport', () => {
     await closed
     const again = await connect(transport.url)
     await handshake(again)
-    expect({ lines, upstreams }).toEqual({ lines: 1, upstreams: 1 })
+    expect(count).toEqual({ lines: 1, upstreams: 1 })
     const dropped = once(again, 'close')
-    failure(new Error('Codex on the machine is no longer running'))
+    const goneForGood = new Error('Codex on the machine is no longer running')
+    failure(goneForGood)
     await dropped
+    expect(errors).toEqual([goneForGood])
     await expect(connect(transport.url)).rejects.toThrow()
+  })
+
+  // CODEX§34
+  it('a remote app-server replaced with no turn running leaves the screen connected, since a screen that is cut off never sends the prompt it was typed; one replaced in the middle of a turn has the screen connect again, since only that takes the lost turn off it', async () => {
+    const { transport, told, errors, count, serverReplaced } = await aRemoteAppServer()
+    const socket = await connect(transport.url)
+    await handshake(socket)
+
+    serverReplaced(false)
+    const reply = nextFrame(socket)
+    socket.send(JSON.stringify({ id: 2, method: 'thread/read', params: {} }))
+    expect(await reply).toEqual({ id: 2, result: {} })
+    expect(count.lines).toBe(0)
+
+    const dropped = once(socket, 'close')
+    serverReplaced(true)
+    await dropped
+    await handshake(await connect(transport.url))
+    expect(count).toEqual({ lines: 1, upstreams: 1 })
+    expect(told).toEqual([false, true])
+    expect(errors).toEqual([])
   })
 
   it('an app-server that dies before it ever answered the TUI ends the connection', async () => {
