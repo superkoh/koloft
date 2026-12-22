@@ -24,7 +24,9 @@ caller's to write, a check from the process table costs every request and, on an
 machine, one more ssh call, and a command that leaves its parent, as `nohup` does, would be
 refused); a pass or key stored on disk or in the Keychain, so a tab keeps it across restarts
 (the attach step hands out a new one instead, so nothing is stored); trusting the tmux name
-again once a pass fails (the request writes that name too).
+again once a pass fails (the request writes that name too); setting the pass by value on
+Codex's command line when the owner's Codex config keeps it from commands (every user's `ps`
+shows a command line; Koloft lets the variable's name through instead).
 **Cost taken**: a Workbench shell on another machine opens with one more ssh call, to take
 its pass over, and a session found on its machine by its tmux session is found through the
 processes it runs under, never `TMUX_PANE`, which the caller sets. The pass stops naming,
