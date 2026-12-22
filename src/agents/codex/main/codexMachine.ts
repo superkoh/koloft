@@ -175,10 +175,14 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
 fi`
 
 // CODEX§16 CODEX§17
-const LINK_THE_OWNERS_OWN_SKILLS = `for f in "$H/skills"/*; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+const LINK_THE_OWNERS_OWN_SKILLS = `also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
+for f in "$H/skills"/*; do
+  [ -L "$f" ] && { [ ! -e "$f" ] || also_in_agents "\${f##*/}"; } && rm -f "$f"
+done
 for f in "${OWNERS_CODEX_HOME}/skills"/*; do
-  t="$H/skills/\${f##*/}"
-  [ -d "$f" ] && [ "$t" != "$H/skills/${KOLOFT_SKILL}" ] && [ "$t" != "$H/skills/${KOLOFT_DOCS_SKILL}" ] && [ ! -e "$t" ] && ln -sn "$f" "$t" 2>/dev/null
+  n="\${f##*/}"
+  case "$n" in ${KOLOFT_SKILL} | ${KOLOFT_DOCS_SKILL}) continue ;; esac
+  [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
 done`
 
 // CODEX§16
