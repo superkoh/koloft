@@ -15,8 +15,10 @@ import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import {
   gitThatWaitsAfterItsNextWorktreeAdd,
   gitWhoseNextWorktreeAddIsStoppedMidCheckout,
-  restorePath
+  restorePath,
+  someoneElseMakesTheFolderJustBeforeGitCall
 } from './helpers/gitShim'
+import { filesIn } from './helpers/halfMadeWorktree'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
@@ -319,6 +321,60 @@ describe.each(SIDES)(
       expect(git('-C', treeOf('two'), 'branch', '--show-current')).toBe('worktree-two')
       expect(git('-C', treeOf('two'), 'rev-parse', 'HEAD')).toBe(latest)
     })
+  }
+)
+
+describe.each(SIDES)(
+  'a folder someone else makes, with a file in it, where a worktree is being made, $where',
+  (side) => {
+    afterEach(restorePath)
+
+    const treeOf = (name: string): string => path.join(repo, '.claude', 'worktrees', name)
+
+    it.each([
+      {
+        making: 'a new worktree',
+        begin: async (name: string) => () => worktrees.create(side.at(repo), name)
+      },
+      {
+        making: 'a missing worktree again',
+        begin: async (name: string) => {
+          const { id } = await worktrees.create(side.at(repo), name)
+          fs.rmSync(treeOf(name), { recursive: true })
+          return () => worktrees.rebuild(id)
+        }
+      }
+    ])(
+      'is never deleted and its file stays as it is at whichever moment of making $making it appears, and the making is refused unless it made that very folder a worktree',
+      async ({ begin }) => {
+        worktrees = side.make()
+        const theirFile = { name: 'theirs.txt', text: 'only copy' }
+        let refused = 0
+        for (let nth = 1, appeared = true; appeared; nth++) {
+          const tree = treeOf(`round-${nth}`)
+          const make = await begin(`round-${nth}`)
+          const itAppeared = someoneElseMakesTheFolderJustBeforeGitCall(
+            directory,
+            tree,
+            nth,
+            theirFile
+          )
+          const [ended] = await Promise.allSettled([make()])
+          restorePath()
+          appeared = itAppeared()
+          if (!appeared) {
+            expect(ended.status).toBe('fulfilled')
+          } else if (ended.status === 'fulfilled') {
+            expect(filesIn(tree)).toMatchObject({ [theirFile.name]: theirFile.text })
+            expect(git('-C', tree, 'rev-parse', '--show-toplevel')).toBe(tree)
+          } else {
+            expect(filesIn(tree)).toEqual({ [theirFile.name]: theirFile.text })
+            refused++
+          }
+        }
+        expect(refused).toBeGreaterThan(0)
+      }
+    )
   }
 )
 

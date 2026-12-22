@@ -161,8 +161,9 @@ if [ -d "$tree" ]; then
   exit 0
 fi
 git -C "$root" worktree remove "$tree" 2>/dev/null
-if git_said=$(git -C "$root" worktree add "$tree" "$@" 2>&1); then echo ${MADE}
-else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$git_said"; fi`
+if ! said=$(mkdir -p "$(dirname "$tree")" 2>&1 && mkdir "$tree" 2>&1); then printf '${FAILED}\\n%s' "$said"
+elif said=$(git -C "$root" worktree add "$tree" "$@" 2>&1); then echo ${MADE}
+else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$said"; fi`
 const CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 
 const THIS_MAC: ScriptRunner = {

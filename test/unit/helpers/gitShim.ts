@@ -101,6 +101,31 @@ exec "${realGit()}" "$@"
   return { added, finish: () => fs.writeFileSync(goOn, '') }
 }
 
+export function someoneElseMakesTheFolderJustBeforeGitCall(
+  tmp: string,
+  tree: string,
+  nth: number,
+  theirFile: { name: string; text: string }
+): () => boolean {
+  const calls = path.join(tmp, 'git-calls-so-far')
+  const made = path.join(tmp, 'someone-else-made-the-folder')
+  fs.rmSync(made, { force: true })
+  fs.writeFileSync(calls, '')
+  gitOnPath(
+    tmp,
+    `#!/bin/sh
+echo >> "${calls}"
+if [ $(($(wc -l < "${calls}"))) = ${nth} ] &&
+  mkdir -p "${path.dirname(tree)}" && mkdir "${tree}" 2>/dev/null; then
+  printf %s "${theirFile.text}" > "${path.join(tree, theirFile.name)}"
+  : > "${made}"
+fi
+exec "${realGit()}" "$@"
+`
+  )
+  return () => fs.existsSync(made)
+}
+
 export const recordArgv = (log: string): string =>
   `__ifs=$IFS; IFS=$'\\t'; __line="$*"; IFS=$__ifs\n` + `printf '%s\\n' "$__line" >> "${log}"\n`
 
