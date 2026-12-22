@@ -922,7 +922,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       fake.say(OWNER, '/koloft session new --name Tidy -- Sort out the to-dos.')
       const { tabId: tab } = await helperNamedTidy(page)
       const helperStatus = async (): Promise<string | undefined> =>
-        (await helperNamedTidy(page)).status
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tab)?.status
       await expect.poll(helperStatus, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe('waiting')
 
       fake.say(OWNER, `/koloft discord shot ${slow}`)

@@ -439,7 +439,7 @@ export const start: PluginStart<
       await relay.send(channelId, files, text)
     },
     shoot: shootPage,
-    cardsWaitFor: (channelId, sent) => relay?.cardsWaitFor(channelId, sent),
+    cardsWaitFor: (tabId, channelId, sent) => relay?.cardsWaitFor(tabId, channelId, sent),
     status: () => setupStatusText(discordLink?.status() ?? DISCORD_OFF, binding?.settings() ?? {}),
     tokenFromPage: (tabId) =>
       saveTokenFromPage(d.pages(tabId), d.relayAttached(tabId), saveDiscordToken),

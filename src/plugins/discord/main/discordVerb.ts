@@ -31,7 +31,7 @@ export interface DiscordVerbDeps {
   quiet(tabId: string): boolean
   send(channelId: string, files: DiscordFile[], text: string): Promise<void>
   shoot(url: string): Promise<PagePictures>
-  cardsWaitFor(channelId: string, sent: Promise<unknown>): void
+  cardsWaitFor(tabId: string, channelId: string, sent: Promise<unknown>): void
   status(): string
   tokenFromPage(tabId: string): Promise<string>
   reload(tabId: string): Promise<string>
@@ -107,7 +107,7 @@ async function shot(
     await d.send(channelId, pictures.files, text)
     return picturesSent(pictures, 'Discord')
   })
-  d.cardsWaitFor(channelId, sent)
+  d.cardsWaitFor(tabId, channelId, sent)
   return answered(await sent)
 }
 
