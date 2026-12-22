@@ -1,5 +1,5 @@
 import { isAccountKind, type AccountKind, type SessionInfo } from '@shared/types'
-import { nonEmptyString, record } from '@core/unknownValue'
+import { record } from '@core/unknownValue'
 import { KeptBySession } from './keptBySession'
 
 type Ran = Pick<SessionInfo, 'backendId' | 'sessionId'> & Partial<SessionInfo>
@@ -7,9 +7,9 @@ type Ran = Pick<SessionInfo, 'backendId' | 'sessionId'> & Partial<SessionInfo>
 export type RanOn = { name: string; kind?: AccountKind }
 
 function ranOn(raw: unknown): RanOn | undefined {
-  const { name, kind } = typeof raw === 'string' ? { name: raw, kind: undefined } : record(raw)
-  const known = nonEmptyString(name)
-  return known ? { name: known, ...(isAccountKind(kind) && { kind }) } : undefined
+  const { name, kind } = record(typeof raw === 'string' ? { name: raw } : raw)
+  if (typeof name !== 'string' || !name) return undefined
+  return isAccountKind(kind) ? { name, kind } : { name }
 }
 
 export class SessionAccounts extends KeptBySession<RanOn> {

@@ -6,7 +6,7 @@ import { EPS } from './usageProbe'
 
 export const SCORE_PER_LIVE_SESSION = 2 * EPS
 
-export type LaunchedSession = Pick<SessionInfo, 'tabId' | 'account' | 'status'> & Partial<RanOn>
+export type LaunchedSession = Pick<SessionInfo, 'tabId'> & Partial<SessionInfo & RanOn>
 
 export function liveSessionsPerAccount(
   sessions: LaunchedSession[],

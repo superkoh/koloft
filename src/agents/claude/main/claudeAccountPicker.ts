@@ -71,8 +71,6 @@ function fallbackBanner(a: AccountMeta): string {
   return `koloft: → ${fallbackTag(a)}`
 }
 
-export const onASignIn = ({ kind = 'oauth' }: { kind?: AccountKind }): boolean => kind === 'oauth'
-
 function fableFree(u: UsageSnapshot, nowSec: number): boolean {
   if (!u.hasOi) return false
   if (resetElapsed(u.roi, nowSec)) return true
@@ -213,7 +211,7 @@ export class AccountPicker {
     }
 
     const nowSec = Math.floor(this.deps.now() / 1000)
-    const load = liveSessionsPerAccount(this.deps.launchedSessions().filter(onASignIn), tabId)
+    const load = liveSessionsPerAccount(this.deps.launchedSessions(), tabId)
     const withSnap: { meta: AccountMeta; snap: UsageSnapshot }[] = []
     for (const a of subs) {
       const snap = this.snapshotFor(a)

@@ -1442,6 +1442,7 @@ export class SessionTracker extends EventEmitter<{
       .filter((t) => t.info.alive)
       .map(({ info }) => ({
         tabId: info.tabId,
+        sessionId: info.sessionId,
         account: info.pickedAccount ?? info.account,
         kind: info.pickedAccountKind,
         status: info.status

@@ -45,7 +45,6 @@ import { probeAccount, shouldSkipFable } from './claudeAccountProbe'
 import {
   AccountPicker,
   PROBE_TIMEOUT_MS,
-  onASignIn,
   type PickResponse,
   type UsageSnapshots
 } from './claudeAccountPicker'
@@ -170,6 +169,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     pushAccounts()
   }
 
+  const onASignIn = ({ sessionId, kind }: Partial<LaunchedSession>): boolean =>
+    (kind ?? sessionAccounts?.of('claude', sessionId)?.kind ?? 'oauth') === 'oauth'
   const picker = new AccountPicker(
     {
       listAccounts,
@@ -181,7 +182,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           skipFable: shouldSkipFable(a, Date.now())
         }),
       onProbeOutcome: foldProbeResult,
-      launchedSessions: () => tracker.launchedSessions(),
+      launchedSessions: () => tracker.launchedSessions().filter(onASignIn),
       recordPick: (tabId, account, kind) => tracker.setPickedAccount(tabId, account, kind),
       now: () => Date.now()
     },
@@ -197,8 +198,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
   }> {
     let res: PickResponse
     try {
-      const ranOn = sessionAccounts?.of('claude', resumeSessionId)
-      res = await picker.pick(tabId, ranOn && onASignIn(ranOn) ? ranOn.name : undefined)
+      const ranOn = sessionAccounts?.of('claude', resumeSessionId)?.name
+      res = await picker.pick(tabId, onASignIn({ sessionId: resumeSessionId }) ? ranOn : undefined)
     } catch {
       res = { account: null, reason: 'no-usable' }
     }
