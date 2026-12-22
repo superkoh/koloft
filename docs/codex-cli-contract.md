@@ -3759,6 +3759,36 @@ scrollback) does not reach a remote tab: its TUI runs on the Mac, in xterm.js.
 **Ending.** A SIGTERM to the ssh client of an idle `--stdio` app-server ended the remote
 process within 0.3 s. Mid-turn: not probed.
 
+**A tab's `--listen` server left working with no client: Koloft's stop ends it, and a
+second server cannot resume its thread meanwhile.** Measured 2026-12-17,
+`@openai/codex@0.178.0-linux-arm64` (from `npm pack`, the native binary run directly) in
+the e2e sshd image (Docker, arm64, `--network none`) as `kuser`, no account: a stand-in
+Responses server in the container as the model provider (made-up key,
+`danger-full-access`, `approval_policy = "never"`) whose first answer was an
+`exec_command` of `sleep 90; touch <file>` (`yield_time_ms` 1000) and every later one a
+`write_stdin` poll (empty `chars`, `yield_time_ms` 20000), so the turn kept working. The
+server ran as `codexTabScript` starts it (`setsid nohup codex app-server --listen
+"unix://~/.koloft/cx/<instance>/<tab>.sock"`, its pid in `<tab>.pid`); a Node client
+(`ws`) sent `initialize`, `thread/start`, `turn/start` and `terminate()`d at the
+command's `item/started`. One run of each case.
+- With no client, 25 s on, the server, the command's `bash` and its `sleep` all still
+  ran and model requests kept coming.
+- `stopCodexServerCmd` and `sweepCodexServersCmd`, rendered from this repo, each ended the
+  server and the command in about 225 ms (exit 0); the file was never written.
+- A second `--listen` server on the same `CODEX_HOME`, asked `thread/resume` of that
+  thread while the first still ran it, answered `-32600 "thread <id> already has an active
+  writer"` (its log: `thread-store conflict`); the first server's `thread/loaded/list`
+  held the thread, the second's was empty. Once the first was stopped with
+  `stopCodexServerCmd`, the same `thread/resume` on the second answered `idle`, its last
+  turn `completed`, since the stand-in answered at once.
+- Whether the stopped turn reads `completed` depends on how fast the model answers the
+  killed command. Measured 2026-12-21 on the same setup, 4 s after the client left, two
+  runs each, the turn read with `thread/read` on a new server: the stop's SIGTERM ended
+  the command (`exited with code 143`) and Codex asked the model once more. An answer after 0
+  or 500 ms ended the turn `completed` with that answer (the stop took 0.23 and 0.65 s);
+  one after 3 s came too late, the stop's SIGKILL ended the server at 1.25 s, and the turn
+  read `interrupted`, `completedAt: null`.
+
 **A `--stdio` app-server outlives a link that drops without a word.** Measured 2026-10-17,
 `@openai/codex@0.162.0` by npm on the Docker SSH lab's Debian 12 target, reached from the
 Mac's OpenSSH through the lab's jump host on one ControlMaster (`ControlPersist=yes`,
@@ -3951,6 +3981,29 @@ account); one run of each case unless a bullet says more.
     `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
     went out as `turn/steer` of it; refused the same way, the TUI sent the words as
     `turn/start`.
+
+**The machine owner's own `~/.codex` reaches a server on Koloft's home only through
+links.** Measured 2026-12-17, `@openai/codex@0.177.3` by npm in `node:22-bookworm-slim`
+(Docker, arm64) as a non-root user, `codex app-server --stdio` with `CODEX_HOME` =
+`~/.koloft/codex-home` and a JSON-RPC client sending `initialize` (`experimentalApi:
+true`), `config/read {cwd}`, `thread/start`, `turn/start` and `config/value/write`; a
+stand-in Responses provider that saved each request body. `~/.codex/AGENTS.md` held one
+codeword, `~/.codex/config.toml` a `developer_instructions` codeword and an
+`[mcp_servers.probe]` whose command touched a file; the server got `-c
+developer_instructions=` with a third codeword, as a tab's does (§17).
+
+| Koloft's home | in the model request | MCP server | `config/read` `developer_instructions` |
+|---|---|---|---|
+| its own `config.toml` (the provider only), no `AGENTS.md` | Koloft's word only | not started | Koloft's |
+| `AGENTS.md` and `config.toml` symbolic links to `~/.codex`'s | the `AGENTS.md` word and Koloft's; not the owner's `developer_instructions` | started | Koloft's |
+| the same links, `-c` holding the owner's text, a blank line, then Koloft's | all three | started | both, in that order |
+| the same links, no `-c developer_instructions` | the `AGENTS.md` word and the owner's | started | the owner's |
+
+`config/value/write` through the linked `config.toml` answered `filePath` = the link's
+path, wrote the key into `~/.codex/config.toml`, and left the link a link. So a remote
+tab's server, started with Koloft's `-c developer_instructions=`, gets the owner's text
+only when Koloft reads it first from a server without that flag (the side app-server)
+and puts it in front.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 

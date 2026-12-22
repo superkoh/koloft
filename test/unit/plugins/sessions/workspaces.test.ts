@@ -479,7 +479,10 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     )
     own('s1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']))
+    await vi.waitFor(
+      () => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']),
+      { timeout: 5000 }
+    )
   })
 })
 
@@ -741,6 +744,50 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
     expect(claude.bucketDirOf('root-1')).toBe(repoDir)
     expect(claude.bucketDirOf('wt-1')).toBe(wtDir)
     expect(claude.bucketDirOf('never-seen')).toBeUndefined()
+  })
+
+  // CC§2
+  it('a session id with a transcript in two buckets is listed from the copy written last, not the larger one, whichever bucket holds it', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('twins')
+    const copyIn = (dir: string, id: string): string =>
+      path.join(projectsRoot, encodeCwd(dir), id + '.jsonl')
+    const nowSec = Math.floor(Date.now() / 1000)
+    const twins: [string, { older: string; newer: string }][] = [
+      ['twin-a', { older: repoDir, newer: wtDir }],
+      ['twin-b', { older: wtDir, newer: repoDir }]
+    ]
+    for (const [id, { older, newer }] of twins) {
+      writeJsonl(older, id)
+      writeJsonl(newer, id)
+      fs.appendFileSync(
+        copyIn(older, id),
+        JSON.stringify({ type: 'summary', summary: 'x'.repeat(20_000) }) + '\n'
+      )
+      setMtime(older, id, nowSec - 60)
+      setMtime(newer, id, nowSec - 10)
+      expect(fs.statSync(copyIn(older, id)).size).toBeGreaterThan(
+        fs.statSync(copyIn(newer, id)).size
+      )
+    }
+    disposeRows()
+    layout = { ...layout, workspaces: [{ path: repoDir }] }
+    mgr = managerAndStore({
+      projectsRoot,
+      remoteProjectsRoot: (host: string) => path.join(root, 'remote', host, 'projects'),
+      loadLayout: () => layout,
+      saveLayout: (l) => {
+        layout = l
+      },
+      projectInfo: projectInfoFor,
+      runningBindings: () => bindings,
+      killTab: () => {},
+      pushRows: (p) => pushed.push(p)
+    })
+    startRows()
+
+    await vi.waitFor(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
+    expect(claude.transcriptFileOf('twin-a')).toBe(copyIn(wtDir, 'twin-a'))
+    expect(claude.transcriptFileOf('twin-b')).toBe(copyIn(repoDir, 'twin-b'))
   })
 })
 

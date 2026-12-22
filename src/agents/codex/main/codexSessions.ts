@@ -35,6 +35,7 @@ import {
 import {
   codexLaunchLine,
   codexTabScript,
+  CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
@@ -86,6 +87,7 @@ import {
   seedHandedOverOwnerWords
 } from '../../../main/hookFiles'
 import { SHELL_WROTE_FIELD } from '@agents/kit/main/hookScriptParts'
+import { couldNotStopThere } from '@agents/kit/main/stopFailedThere'
 import { shellWrittenFiles } from '../../../main/touchedFiles'
 import {
   acceptCodexHookTrust,
@@ -152,6 +154,7 @@ export function codexListedModels(reply: unknown): ListedModel[] {
 }
 
 const MACHINE_HISTORY_FRESH_MS = 15_000
+const A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS = 600_000
 
 const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
@@ -405,6 +408,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     { at: number; reading?: Promise<void>; error?: unknown }
   >()
   private machinesSwept = new Map<string, Promise<void>>()
+  private serversLeftWithNoTab = new Map<string, Map<string, string>>()
   private outputBeforeTheThread = new WeakMap<CodexRun, string | typeof MODEL_SWITCHED>()
   protected readonly cli = {
     product: 'Codex CLI',
@@ -668,16 +672,31 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return undefined
   }
 
-  sessionsRunningOnTheMachine(): string[] {
-    return []
+  // ADR-0039 CODEX§16
+  sessionsRunningOnTheMachine(workspace: string): string[] {
+    const left = this.serversLeftWithNoTab.get(parseRemoteKey(workspace)?.host ?? '')
+    return left ? this.rows(workspace).flatMap((r) => (left.has(r.id) ? [r.id] : [])) : []
   }
 
-  async endOnTheMachine(): Promise<boolean> {
-    return false
+  // ADR-0039 CODEX§16
+  async endOnTheMachine(host: string, key: string): Promise<boolean> {
+    const problem = await this.stopServerLeftWithNoTab(host, key)
+    if (problem) this.stillRunningOn(host, problem, this.findRow(key)?.title)
+    return !!problem
   }
 
-  goneFromTheMachine(): boolean {
-    return true
+  private async stopServerLeftWithNoTab(host: string, key: string): Promise<string | undefined> {
+    const tabId = this.serversLeftWithNoTab.get(host)?.get(key)
+    if (!tabId) return undefined
+    const r = await this.machine(host).run(stopCodexServerCmd(this.machineDeps().instance, tabId))
+    if (sshLinkBroke(r)) return problemOf(r)
+    this.serversLeftWithNoTab.get(host)?.delete(key)
+    this.deps.rereadRows()
+    return undefined
+  }
+
+  goneFromTheMachine(host: string, key: string): boolean {
+    return !this.serversLeftWithNoTab.get(host)?.has(key)
   }
 
   async deliver(): Promise<false> {
@@ -697,6 +716,30 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return this.withRpc(home, (rpc) => rpc.request('config/read', { cwd: os.homedir() }))
       .then((read) => record(record(read).config))
       .catch(() => ({}))
+  }
+
+  // CODEX§16 CODEX§28
+  private async machineConfigAt(
+    machine: string,
+    cwd: string
+  ): Promise<Record<string, unknown> | undefined> {
+    const there = this.machine(machine)
+    await there.ready()
+    await there
+      .sh(
+        CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
+        [(await this.availability()).version ?? ''],
+        {
+          timeoutMs: A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS
+        }
+      )
+      .catch(() => undefined)
+    const readConfig = (): Promise<unknown> =>
+      this.withMachineRpc(machine, (rpc) => rpc.request('config/read', { cwd }))
+    return readConfig()
+      .catch(readConfig)
+      .then((read) => record(record(read).config))
+      .catch(() => undefined)
   }
 
   private async configAt(home: string, cwd: string): Promise<Record<string, unknown> | undefined> {
@@ -1029,6 +1072,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { opts, cwd, resource, freshWorktree, workspace } = ctx
     const home = picked.home
     const machine = parseRemoteKey(cwd)?.host
+    // CODEX§16
+    if (machine && opts.resumeSessionId) {
+      const problem = await this.stopServerLeftWithNoTab(machine, opts.resumeSessionId)
+      if (problem)
+        throw new Error(
+          couldNotStopThere(machine, problem, this.findRow(opts.resumeSessionId)?.title)
+        )
+    }
     const trustedOnMachine: string[] = []
     const trust = (dir: string, env: NodeJS.ProcessEnv | undefined): void => {
       if (machine) trustedOnMachine.push(barePath(dir))
@@ -1055,9 +1106,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       role,
       ownerTextFor(ctx, conductor, assist)
     )
-    // CODEX§17
+    // CODEX§16 CODEX§17
     const config =
-      !machine && (endpoint || instructions.length) ? await this.configAt(home, cwd) : undefined
+      endpoint || instructions.length
+        ? machine
+          ? await this.machineConfigAt(machine, barePath(cwd))
+          : await this.configAt(home, cwd)
+        : undefined
     const browser = endpoint && config ? this.browserOverrides(config) : []
     this.assertStarting()
     let bound: CodexRun | undefined
@@ -1357,12 +1412,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       macCwd: os.homedir(),
       machineCwd: () => barePath(cwdNow()),
       stopServer: async () => {
-        if (this.shuttingDown && this.runs.get(tabId)?.observer.turnRunning()) return
-        const title = this.shownTitleOf(this.runs.get(tabId)?.info)
+        const run = this.runs.get(tabId)
+        if (this.shuttingDown && run?.observer.turnRunning()) return
+        const title = this.shownTitleOf(run?.info)
+        const key = run?.info?.sessionId ?? run?.resumeKey
         const r = await there.run(stopCodexServerCmd(instance, tabId))
-        const sessionStartedThere = !!this.runs.get(tabId)?.info
-        if (sshLinkBroke(r) && sessionStartedThere && !this.shuttingDown)
+        if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
+          const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()
+          this.serversLeftWithNoTab.set(machine, left.set(key, tabId))
+          this.deps.rereadRows()
+        }
       },
       maxFrameBytes: DEFAULT_MAX_FRAME,
       report: (error) => this.deps.error(String(error))

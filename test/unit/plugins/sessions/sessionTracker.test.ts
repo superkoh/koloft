@@ -338,7 +338,7 @@ describe('SessionTracker — file extraction from tool_use', () => {
         { type: 'user', message: { role: 'user', content: 'ask me, then write' }, cwd }
       ])
       tracker.bindSession(tab, file, SID, cwd)
-      await waitFor(tracker, (x) => x.tabId === tab)
+      await waitFor(tracker, (x) => x.tabId === tab && x.title === 'ask me, then write')
       const now = new Date().toISOString()
       fs.appendFileSync(
         file,
