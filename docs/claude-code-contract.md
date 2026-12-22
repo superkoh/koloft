@@ -1722,9 +1722,10 @@ key, a stand-in Messages API that logged each request's model, one run per case:
   - Run by the model through the `Skill` tool, the same skill writes the same
     `command_permissions` attachment but the turn stays on Opus, on both builds.
 
-Koloft dependent: a resume with no model named passes the alias of the family the last
-reply names, unless the user's settings say `opusplan` or name one version
-(`src/agents/claude/main/resumeModel.ts`).
+Koloft dependent: a resume with no model named passes the alias of the family of the last
+reply outside a turn whose `command_permissions` names a model (or of the `modelId` told
+just before that attachment, when it is newer), unless the user's settings say `opusplan`
+or name one version (`src/agents/claude/main/resumeModel.ts`).
 
 **A session's own thinking level lives only in the running process: a bare resume takes the
 user's setting for that exact model, else the default.** 2026-12-21, CC 2.1.354
@@ -8529,7 +8530,8 @@ precedence of a project's `settings.json` `model`.
 
 Koloft dependents: the claude shim on the Mac and the `bin/claude` wrapper on a
 remote machine turn the advisor off for each Fable launch and back on for each other one,
-tab or nested, and read a resumed session's model from its transcript
+tab or nested, and read a resumed session's model from its transcript, leaving out what
+follows a `command_permissions` that names a model until the next turn
 (`src/agents/claude/main/advisorOnFable.ts`).
 
 ## §30 Which of a folder's instruction files CC reads
