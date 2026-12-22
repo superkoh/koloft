@@ -7079,6 +7079,9 @@ Koloft dependents: `asksTheTerminal` in `src/main/flowControl.ts`.
   owner's `include_only` (the list repeated with ours added; `-c` replaces it) and
   `filters` (`-c 'shell_environment_policy.filters.KOLOFT_*="include"'`, merged into the
   owner's table).
+- **A name with a dot cannot go in `filters` by flag**: on 0.177.3 `-c
+  shell_environment_policy.filters.MY.VAR="include"` stopped the app-server at start
+  ("unknown variant `VAR`"), as the flag splits its key on every dot (§26).
 - `config/read` hands the policy back as `config.shell_environment_policy`, every field
   there, `null` when not set.
 - Measured 2026-11-21: codex-cli 0.169.0 (Homebrew cask, macOS 27.2), `codex exec -s

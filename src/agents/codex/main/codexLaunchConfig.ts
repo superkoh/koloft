@@ -100,26 +100,43 @@ const CODEX_CORE_VARIABLES = [
 ]
 const VARIABLES_KOLOFTS_COMMANDS_NEED = ['KOLOFT_*', ...BROWSER_TAB_ENV, 'ZDOTDIR', 'BASH_ENV']
 
+const matchesCodexPattern = (name: string, pattern: string): boolean =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replaceAll('*', '.*')
+      .replaceAll('?', '.')}$`,
+    'i'
+  ).test(name)
+
+const theFlagWouldSplit = (name: string): boolean => name.includes('.')
+
 // ADR-0052 CODEX§38
 export function commandsKeepKoloftsVariables(ownersPolicy: unknown): string[] {
   const { inherit, include_only, filters, set } = record(ownersPolicy)
-  const filterActions = Object.entries(record(filters))
-  const onlyThese = [
-    ...stringList(include_only),
-    ...filterActions.filter(([, action]) => action === 'include').map(([name]) => name)
-  ]
+  const filterActions = Object.values(record(filters))
+  const onlyThese = stringList(include_only)
+  const filtersKeepOnlySome = filterActions.includes('include')
   const startsFromAll = !inherit || inherit === 'all'
-  const dropsNothingOfOurs = startsFromAll && !onlyThese.length
-  const cannotBeWidenedAlone = !startsFromAll && onlyThese.length > 0
-  if (dropsNothingOfOurs || cannotBeWidenedAlone) return []
+  const dropsNothingOfOurs = startsFromAll && !onlyThese.length && !filtersKeepOnlySome
+  const theirFiltersWouldLetMoreIn = !startsFromAll && filtersKeepOnlySome
+  if (dropsNothingOfOurs || theirFiltersWouldLetMoreIn) return []
+  const startsFrom = [
+    ...(inherit === 'core' ? CODEX_CORE_VARIABLES : []),
+    ...Object.keys(record(set))
+  ]
   const keptByTheOwner = startsFromAll
     ? onlyThese
-    : [...(inherit === 'core' ? CODEX_CORE_VARIABLES : []), ...Object.keys(record(set))]
+    : startsFrom.filter(
+        (name) => !onlyThese.length || onlyThese.some((p) => matchesCodexPattern(name, p))
+      )
   const kept = [...keptByTheOwner, ...VARIABLES_KOLOFTS_COMMANDS_NEED]
   return [
     ...(startsFromAll ? [] : ['shell_environment_policy.inherit="all"']),
     ...(filterActions.length
-      ? kept.map((name) => `shell_environment_policy.filters.${name}="include"`)
+      ? kept
+          .filter((name) => !theFlagWouldSplit(name))
+          .map((name) => `shell_environment_policy.filters.${name}="include"`)
       : [`shell_environment_policy.include_only=${JSON.stringify(kept)}`])
   ]
 }
