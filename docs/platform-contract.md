@@ -1436,7 +1436,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   stdio, through `src/main/remote/browserRelay.ts` to a headless Chrome on the Mac: no
   address, an address, its port closed, a new port, the old port stopped with SIGSTOP and
   a new one, the address taken away. Seven `browser_navigate` calls, one run; the far end
-  that stopped answering was only tried with the near side closed.)
+  that stopped answering was only tried with the near side closed.) With the far end
+  stopped and nothing closed, as while the Mac sleeps, a call still ends by itself: a first
+  connection after 30 s, `browser_navigate` on an open one after 60 s, `browser_snapshot`
+  after 30 s, each as a `TimeoutError` that names no cause (measured 2026-12-22, same
+  version, on macOS, one run).
 - **playwright-mcp sends a notification between its replies**: 0.0.82 (Playwright
   1.64 alpha) writes `notifications/tools/list_changed`, a message with no `id`,
   after the `initialize` reply and before the first tool result (measured
