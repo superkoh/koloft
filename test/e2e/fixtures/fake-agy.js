@@ -1094,7 +1094,10 @@ const stamped = (body) => {
   const now = stepTime()
   return `Created At: ${now}\nCompleted At: ${now}\n${body}`
 }
-function markIdle(c, fullyIdle = true) {
+// AGY§13 AGY§16
+const onlyDaemonsRun = (conversationId) =>
+  tasksOf(conversationId).every(({ task }) => task.isDaemon)
+function markIdle(c, fullyIdle = onlyDaemonsRun(c.id)) {
   updateSummary(c.id, { status: IDLE, not_fully_idle: fullyIdle ? 0 : 1 })
   streamPush(c, { status: IDLE, executorLoopStatus: IDLE, ...(fullyIdle && { fullyIdle }) })
 }
@@ -1102,7 +1105,7 @@ function fireStop(c, fields) {
   return fireHook('Stop', c.id, {
     error: '',
     executionNum: c.executions++,
-    fullyIdle: true,
+    fullyIdle: onlyDaemonsRun(c.id),
     ...fields
   })
 }
@@ -1117,15 +1120,15 @@ function stopBlockedWith(outs) {
   return undefined
 }
 async function finishTurn(turn, reply, options = {}) {
+  const c = turn.conv
+  await modelCall(turn, { content: reply })
+  say(reply)
   const {
-    fullyIdle = true,
+    fullyIdle = onlyDaemonsRun(c.id),
     terminationReason = 'NO_TOOL_CALL',
     ending = 'done',
     agentState = 'idle'
   } = options
-  const c = turn.conv
-  await modelCall(turn, { content: reply })
-  say(reply)
   const blocked = stopBlockedWith(fireStop(c, { fullyIdle, terminationReason }))
   if (typeof blocked === 'string') {
     appendJsonl(sentinel('fake-agy-injected.jsonl'), {
@@ -2568,7 +2571,7 @@ const API_METHODS = {
           executableStatus: IDLE,
           executorLoopStatus: status,
           mainTrajectoryUpdate: { stepsUpdate: { indices: steps.map((_, i) => i), steps } },
-          fullyIdle: !(live && turnRunning)
+          ...(!(live && turnRunning) && onlyDaemonsRun(id) && { fullyIdle: true })
         }
       })
     )
