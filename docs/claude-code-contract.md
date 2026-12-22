@@ -7041,12 +7041,13 @@ below was one run.
     Allow example.com in the sandbox?` and `╰ ctrl+x y always · ctrl+x o this session ·
     ctrl+x d deny · <docs link>`, and Ctrl+X `d` turned them into `Blocked example.com`
     and started no turn. On both builds the prompt sends no `blocked` frame (`working`
-    then `done`), fires no `PermissionRequest`, and stays on screen after Esc, so
-    `ClaudeDialogWatch` sees no dialog and Koloft offers no answer for it, as before. A
-    `Notification` does come, about 6 s after `Stop` (the `sandbox.filesystem.ask` bullet
-    below). The tool result the model gets now ends `… If you need it, end with one
+    then `done`), fires no `PermissionRequest` and no `Notification`, and stays on screen
+    after Esc, so `ClaudeDialogWatch` sees no dialog and Koloft offers no answer for it,
+    as before. The tool result the model gets now ends `… If you need it, end with one
     line telling them to allow it on the sandbox prompt. A message after your turn
-    closes that, and a rerun asks again)`.
+    closes that, and a rerun asks again)`. Corrected 2026-12-22 on 2.1.353 and 2.1.355: a
+    `Notification` does come, about 6 s after `Stop` (the `sandbox.filesystem.ask` bullet
+    below); 2.1.352 was not run again.
   - Not probed: the prompt after auto mode blocks a command (the stand-in gives auto
     mode's check no verdict, so the block with a reason cannot be made), and
     linux-arm64 for these dialogs.
@@ -8510,6 +8511,8 @@ turns it on (the binary checks the disable switch first).
   it runs on as an attachment `{"type":"model","identity":{"modelId":"claude-…"}}`, at
   the start and after each switch; the advisor tool's own attachment carries
   `"model":"claude-fable-5-2"` too, so `modelId` is the key that names the session's model.
+  One exception, 2026-12-22: a tool call in a turn that runs on a skill's own `model` can
+  add a `modelId` naming the skill's model (§3).
 - **`-p --tools ''`** (an Assist one-shot) sends no tools at all, the advisor included,
   even with `--model fable`.
 - **The Bash tool hands the switch on**: 2026-11-21, CC 2.1.330 `-p`, on macOS and on
