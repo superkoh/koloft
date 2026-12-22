@@ -65,6 +65,7 @@ export interface TranscriptRecord {
   // CC§36
   thinkingDisplay?: string
   origin?: Origin
+  turnOrigin?: string
   message?: {
     id?: string
     model?: string

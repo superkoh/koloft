@@ -1,11 +1,16 @@
+import {
+  MAY_TELL_THE_MODEL,
+  OPENS_A_TURN_IN_PERL_AND_AWK,
+  SKILL_NAMES_THE_MODEL_IN_PERL_AND_AWK
+} from './transcriptModelPatterns'
 import { isAUtilTerminalGuard } from '../../../main/utilTerminalGuard'
 
 export const ADVISOR_SWITCH_ENV = 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL'
 export const KOLOFT_TURNED_THE_ADVISOR_OFF = 'KOLOFT_ADVISOR_OFF'
 
-// CC§3
-const NO_NEW_TURN = '"isMeta":true|"isCompactSummary":true|"type":"tool_result"|"type":"assistant"'
-const SKILL_NAMES_A_MODEL = '"type":"command_permissions".*"model":"'
+// CC§29
+const MODEL_TOLD = '"modelId":"[^"]*"'
+const MODEL_THAT_REPLIED = '"message":[{]"model":"claude-[^"]*"'
 
 // CC§29 PLATFORM§3
 export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
@@ -28,8 +33,14 @@ export const ADVISOR_OFF_ON_FABLE_FN = `advisor_off_on_fable() {
   acfg="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   if [ -z "$am" ] && [ -n "$ar" ]; then
     set -- "$acfg"/projects/*/"$ar".jsonl
-    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { if (/"type":"user"/ && !/${NO_NEW_TURN}/) { $skill = 0 } if (/${SKILL_NAMES_A_MODEL}/) { $skill = 1 } next if $skill; while (/("modelId":"[^"]*")/g) { $named = $1 } while (/("message":[{]"model":"claude-[^"]*")/g) { $replied = $1 } } print defined $named ? $named : $replied' "$@" 2>/dev/null)" ||
-      am="$(LC_ALL=C awk '/"type":"user"/ && !/${NO_NEW_TURN}/ { skill = 0 } /${SKILL_NAMES_A_MODEL}/ { skill = 1 } skill { next } match($0, /"modelId":"[^"]*"/) { named = substr($0, RSTART, RLENGTH) } match($0, /"message":[{]"model":"claude-[^"]*"/) { replied = substr($0, RSTART, RLENGTH) } END { print (named != "" ? named : replied) }' "$@" 2>/dev/null)"
+    am="$(PERL5OPT= PERL5LIB= perl -e 'while (<<>>) { if (${OPENS_A_TURN_IN_PERL_AND_AWK}) { $skill = 0 } if (${SKILL_NAMES_THE_MODEL_IN_PERL_AND_AWK}) { $skill = 1 } next if $skill; while (/(${MODEL_TOLD})/g) { $told = $1 } while (/(${MODEL_THAT_REPLIED})/g) { $replied = $1 } } print defined $told ? $told : $replied' "$@" 2>/dev/null)" ||
+      am="$(grep -hE '${MAY_TELL_THE_MODEL}' "$@" 2>/dev/null | LC_ALL=C awk '
+${OPENS_A_TURN_IN_PERL_AND_AWK} { skill = 0 }
+${SKILL_NAMES_THE_MODEL_IN_PERL_AND_AWK} { skill = 1 }
+skill { next }
+match($0, /${MODEL_TOLD}/) { told = substr($0, RSTART, RLENGTH) }
+match($0, /${MODEL_THAT_REPLIED}/) { replied = substr($0, RSTART, RLENGTH) }
+END { print (told != "" ? told : replied) }')"
   elif [ -z "$am" ] && [ "$resumed" = 0 ]; then
     am="$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$acfg/settings.json" 2>/dev/null | head -n 1)"
   fi

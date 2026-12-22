@@ -3,12 +3,18 @@ import { namedModel } from '@shared/cronModels'
 import { shortModelName } from '@shared/modelNames'
 import type { Machine } from '../../../main/host/machine'
 import { textOrNull } from '../../../main/mcpServers'
+import { parseRecord } from '../../../main/transcriptRecord'
 import {
   findTranscript,
   modelNamedIn,
   modelOutsideSkillTurns,
   PROJECTS_ROOT
 } from './sessionTracker'
+import {
+  MAY_TELL_THE_MODEL,
+  OPENS_A_TURN_IN_PERL_AND_AWK,
+  SKILL_NAMES_THE_MODEL_IN_PERL_AND_AWK
+} from './transcriptModelPatterns'
 
 // CC§3
 const SETTINGS_KEEP_ONE_VERSION_OR_OPUSPLAN = /"model"\s*:\s*"(opusplan|claude-)/
@@ -16,15 +22,15 @@ const SETTINGS_KEEP_ONE_VERSION_OR_OPUSPLAN = /"model"\s*:\s*"(opusplan|claude-)
 const THE_SETTINGS_DECIDE = 'the settings decide'
 
 // CC§3
-const RECORD_NAMING_THE_MODEL_ON_THE_MACHINE = String.raw`cd "$HOME/.claude" || exit 0
+const RECORD_NAMING_THE_MODEL_ON_THE_MACHINE = `cd "$HOME/.claude" || exit 0
 grep -Eq '"model"[[:space:]]*:[[:space:]]*"(opusplan|claude-)' settings.json 2>/dev/null && echo '${THE_SETTINGS_DECIDE}' && exit 0
-grep -hE '"type":"(assistant|user|command_permissions|model)"' projects/*/"$1".jsonl 2>/dev/null | LC_ALL=C awk '
-function has(text) { return index($0, text) > 0 }
-has("\"isSidechain\":true") || has("\"model\":\"<synthetic>\"") || has("\"type\":\"tool_result\"") { next }
-has("\"type\":\"assistant\"") { if (!skill) { own = $0; told = "" } next }
-has("\"type\":\"user\"") { if (!has("\"isMeta\":true") && !has("\"isCompactSummary\":true")) { skill = 0; told = "" } next }
-has("\"type\":\"command_permissions\"") { if (has("\"model\":\"")) { if (told != "") own = told; told = ""; skill = 1 } next }
-has("\"modelId\":\"") { if (!skill) told = $0 }
+grep -hE '${MAY_TELL_THE_MODEL}' projects/*/"$1".jsonl 2>/dev/null | LC_ALL=C awk '
+/"isSidechain":true|"model":"<synthetic>"/ { next }
+${OPENS_A_TURN_IN_PERL_AND_AWK} { skill = 0; told = "" }
+${SKILL_NAMES_THE_MODEL_IN_PERL_AND_AWK} { if (told != "") own = told; skill = 1 }
+skill { next }
+/"type":"assistant"/ { own = $0; told = "" }
+/"modelId":"/ { told = $0 }
 END { print own }'`
 
 const newestOfItsFamily = (model: string | undefined): string | undefined =>
@@ -43,7 +49,7 @@ async function lastModelOnMachine(
 ): Promise<string | undefined> {
   const { stdout } = await machine.sh(RECORD_NAMING_THE_MODEL_ON_THE_MACHINE, [sessionId])
   const said = stdout.toString('utf8')
-  return said.trim() === THE_SETTINGS_DECIDE ? THE_SETTINGS_DECIDE : modelNamedIn(said)
+  return said.trim() === THE_SETTINGS_DECIDE ? THE_SETTINGS_DECIDE : modelNamedIn(parseRecord(said))
 }
 
 export async function modelToResumeOn(

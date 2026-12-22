@@ -46,6 +46,7 @@ import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
 import { pickAfterCommand } from './claudeOwnPick'
+import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -527,21 +528,22 @@ const ranOnTheFamily = (family: string, model: string | undefined): boolean =>
 const modelToldToTheAgent = (obj: TranscriptRecord | null): string | undefined =>
   obj?.attachment?.type === 'model' ? obj.attachment.identity?.modelId : undefined
 
-export function modelNamedIn(line: string): string | undefined {
-  const obj = parseRecord(line)
-  return modelThatWrote(obj) ?? modelToldToTheAgent(obj)
-}
+export const modelNamedIn = (obj: TranscriptRecord | null): string | undefined =>
+  modelThatWrote(obj) ?? modelToldToTheAgent(obj)
 
-// CC§3
-const MAY_TELL_THE_MODEL = /"type":"(assistant|user|command_permissions|model)"/
+const MAY_TELL = new RegExp(MAY_TELL_THE_MODEL)
 const HOLDS_A_TOOL_RESULT = '"type":"tool_result"'
+const IS_A_REPLY = '"type":"assistant"'
 
 // CC§3
 const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
   obj.attachment?.type === 'command_permissions' && !!obj.attachment.model
 
+// CC§3 CC§13
 const opensATurn = (obj: TranscriptRecord): boolean =>
-  obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)
+  aMainThreadUserRecordThatIsNoToolResult(obj) &&
+  !compactionSummary(obj) &&
+  (!obj.isMeta || !!obj.turnOrigin)
 
 // CC§3
 export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
@@ -550,7 +552,8 @@ export function modelOutsideSkillTurns(file: string): Promise<string | undefined
     let beforeTheSkillInItsTurn = false
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i]!
-      if (!MAY_TELL_THE_MODEL.test(line) || line.includes(HOLDS_A_TOOL_RESULT)) continue
+      if (!MAY_TELL.test(line) || line.includes(HOLDS_A_TOOL_RESULT)) continue
+      if (model && line.includes(IS_A_REPLY)) continue
       const obj = parseRecord(line)
       if (!obj || obj.isSidechain === true) continue
       if (aSkillNamesTheModelOfItsTurn(obj)) {
@@ -560,8 +563,7 @@ export function modelOutsideSkillTurns(file: string): Promise<string | undefined
         if (model) return model
         beforeTheSkillInItsTurn = false
       } else {
-        model ??=
-          modelThatWrote(obj) ?? (beforeTheSkillInItsTurn ? modelToldToTheAgent(obj) : undefined)
+        model ??= beforeTheSkillInItsTurn ? modelNamedIn(obj) : modelThatWrote(obj)
       }
     }
     return wholeFile ? model : undefined
