@@ -1795,6 +1795,9 @@ levels read from each request's `output_config.effort`:
     and `/effort auto` did too, 0.33 to 0.35 s after the time on their transcript record;
     after `auto` it shows the default, so that run looks like a key press. A second
     `/effort auto`, which changed nothing, ran it not at all.
+  - `/effort medium` typed while a turn ran was not in the transcript at all, not after the
+    turn's end, the next prompt or `/exit` either (two plain turns and one skill's turn);
+    the status line had the level within a second. Haiku 5.5 has an `effort.level` too.
   - Another writer putting a `modelSettings` level for the running model in
     `settings.json`, twice, changed neither `effort.level` nor the level of the next
     request, with or without a key pressed before.
