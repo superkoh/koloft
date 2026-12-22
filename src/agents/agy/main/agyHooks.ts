@@ -165,6 +165,7 @@ const LONG_ROLE_BODY = '(([^"\\\\]|\\\\.){160,})'
 export const AGY_TITLE_SCRIPT = `#!/bin/sh
 : koloft agy title
 ${NAME_THE_TMUX_SESSION_FN}
+tmux_name_now() { tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null; }
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 id="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"conversation_id" *: *"\\([0-9a-f-][0-9a-f-]*\\)".*/\\1/p')"
@@ -178,12 +179,10 @@ if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
   printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
 fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
-  if [ -n "$id" ]; then
-    # ADR-0044 PLATFORM§35
-    name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-    [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
-  fi
-  tmux_name="$(cat "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" 2>/dev/null)"
+  # ADR-0044 PLATFORM§35
+  [ -n "$id" ] && name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux_name_now)"
+  tmux_name="$(tmux_name_now)"
+  [ -n "$log" ] && [ -n "$id" ] && [ "$tmux_name" = "k-$id" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
 fi
 if [ -n "$log" ]; then
   logged="$(printf '%s' "$input" | tr -d '\\n')"

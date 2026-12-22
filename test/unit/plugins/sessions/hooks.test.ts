@@ -240,15 +240,25 @@ describe('injected hook script', () => {
   describe("a tab's name file already holds the new tmux name when the session is renamed, so a close landing between the two still finds the session", () => {
     let home: string
     const nameFile = (tab: string): string => path.join(home, '.koloft', 'tabs', `${tab}.tmux`)
-    const tmuxStub = (renameExit: number, sessionNamedNow = 'k-sess-old'): string => {
+    const tmuxStub = (
+      renameExit: number,
+      sessionNamedNow = 'k-sess-old',
+      anotherRunRenamesItTo = ''
+    ): string => {
       const seen = path.join(stubBin, 'name-file-at-rename')
+      const sessionName = JSON.stringify(path.join(home, 'tmux-session-name'))
       fs.rmSync(seen, { force: true })
+      fs.writeFileSync(path.join(home, 'tmux-session-name'), sessionNamedNow)
       fs.writeFileSync(
         path.join(stubBin, 'tmux'),
         `#!/bin/sh
 case "$1" in
-  display-message) echo ${sessionNamedNow} ;;
-  rename-session) cat "$HOME/.koloft/tabs/"*.tmux > ${JSON.stringify(seen)}; exit ${renameExit} ;;
+  display-message) cat ${sessionName} ;;
+  rename-session)
+    cat "$HOME/.koloft/tabs/"*.tmux > ${JSON.stringify(seen)}
+    [ ${renameExit} = 0 ] || exit ${renameExit}
+    named='${anotherRunRenamesItTo}'
+    printf '%s' "\${named:-$4}" > ${sessionName} ;;
 esac
 `,
         { mode: 0o755 }
@@ -305,6 +315,7 @@ esac
       })
       expect(res.status).toBe(0)
     }
+    const logPointer = (): string => path.join(home, `k-${CONVERSATION}.agy-log`)
     const expectKoloftTold = (tab: string, tmux: string | undefined): void => {
       const [line, ...more] = fs
         .readFileSync(path.join(home, `${tab}.agy.jsonl`), 'utf8')
@@ -323,23 +334,33 @@ esac
       })
     }
 
-    it("Antigravity's title script, once the conversation has its id, and it tells Koloft the new name with all agy reported; on a local tab it renames nothing and tells no name", () => {
+    it("Antigravity's title script, once the conversation has its id, and it tells Koloft the new name with all agy reported and points a later attach at this tab's log; on a local tab it renames nothing and tells no name", () => {
       const seen = tmuxStub(0)
       runAgyTitle('tabN3')
       expect(fs.readFileSync(seen, 'utf8')).toBe(`k-${CONVERSATION}`)
       expect(fs.readFileSync(nameFile('tabN3'), 'utf8')).toBe(`k-${CONVERSATION}`)
       expectKoloftTold('tabN3', `k-${CONVERSATION}`)
+      expect(fs.readFileSync(logPointer(), 'utf8')).toBe('tabN3.agy.jsonl')
 
       runAgyTitle('tabN8', { KOLOFT_TMUX_FOLLOW: '' })
       expect(fs.existsSync(nameFile('tabN8'))).toBe(false)
       expectKoloftTold('tabN8', undefined)
     })
 
-    it("Antigravity's title script puts the name the session still has in the name file and tells it to Koloft when the rename fails, so a reconnect, a close and a message reach this tab's session, not the one that has the new name", () => {
+    it("Antigravity's title script tells Koloft the name tmux gives the session after the rename, not the one it asked for, when another run of it has renamed the session again by then", () => {
+      tmuxStub(0, 'k-sess-old', 'k-sess-later')
+      runAgyTitle('tabN9')
+      expectKoloftTold('tabN9', 'k-sess-later')
+      expect(fs.existsSync(logPointer())).toBe(false)
+    })
+
+    it("Antigravity's title script puts the name the session still has in the name file and tells it to Koloft when the rename fails, so a reconnect, a close and a message reach this tab's session, not the one that has the new name, whose log a later attach still finds", () => {
       tmuxStub(1)
+      fs.writeFileSync(logPointer(), 'the-other-tab.agy.jsonl')
       runAgyTitle('tabN5')
       expect(fs.readFileSync(nameFile('tabN5'), 'utf8')).toBe('k-sess-old')
       expectKoloftTold('tabN5', 'k-sess-old')
+      expect(fs.readFileSync(logPointer(), 'utf8')).toBe('the-other-tab.agy.jsonl')
 
       tmuxStub(1, '')
       runAgyTitle('tabN6')
