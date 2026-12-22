@@ -5517,3 +5517,18 @@ signals `-pgid` only while the check says the group is there.
   `DEBUG=electron-osx-sign*` logged `Signing...` for node-pty's `pty.node` and
   `spawn-helper` though the hook listed them in an array `ignore`, and no `Skipped...`
   line at all; their signed bytes then differed from the digests taken before.
+
+## §94 OrbStack: a published port already taken on the Mac fails without a word
+
+- **`docker run -p 127.0.0.1:<port>:22` exits 0 and `docker port` names the port, though
+  another Mac program listens on it.** The container runs, nothing on the Mac leads to it,
+  and a connection to the port reaches the other program (`ssh` said `Connection timed out
+  during banner exchange`). Only `~/.orbstack/log/vmgr.log` says so: `failed to add
+  forward … host: listen tcp4 127.0.0.1:<port>: bind: address already in use`.
+- **A port Docker picks itself (`-p 127.0.0.1::22`) has the same fault.** It is picked
+  inside OrbStack's Linux machine, from that machine's range (32768–60999), without a look
+  at the Mac, whose own programs are given ports from 49152 up. So the port has to be
+  picked on the Mac.
+- Measured 2026-12-22 on macOS 27.2 with OrbStack 2.2.5 (Docker 29.8.2): a Node server
+  held the port, then a container published it. The log had one such line at the moment of
+  each of the five `ssh lab never came up` failures of the 2026-12-21 and 2026-12-22 runs.
