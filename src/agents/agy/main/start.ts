@@ -68,11 +68,13 @@ export const start: StartAgent = (koloft) => {
     }
   }
 
+  const catalog = agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTargetOn)
+
   return {
     main: {
       id: 'agy',
       oneShotTarget,
-      catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTargetOn),
+      catalog,
       tools: agyTools,
       machinePackage: agyMachinePackage,
       heartbeat: agyConversationNamesHeartbeat,
@@ -115,6 +117,8 @@ export const start: StartAgent = (koloft) => {
         docsWritingOn: k.docsWritingOn,
         pickHome: pickAgyHome,
         apiKeyOf: agyApiKeyOf,
+        ownPickOf: (key) => koloft.ownPickOf('agy', key),
+        listedModels: catalog.listedModelsOf,
         builtInStatusLine: k.builtInStatusLine,
         skipPermissions: k.skipPermissions,
         assistOf: k.assistOf,

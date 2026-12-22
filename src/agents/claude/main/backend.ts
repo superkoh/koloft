@@ -12,7 +12,8 @@ import type {
   ResumePlan,
   SessionResumeRequest,
   SessionResumeResult,
-  SessionRow
+  SessionRow,
+  OwnPick
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import {
@@ -24,6 +25,7 @@ import {
   parseRemoteKey
 } from '@shared/remoteKey'
 import { hasUsableAccount } from '@shared/accountUsage'
+import { ownPickOf } from '@shared/sessionPicks'
 import type { Turn } from '@shared/turns'
 import { isValidWorktreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import type {
@@ -214,6 +216,7 @@ export interface ClaudeBackendDeps {
   liveRegistryOn(host: string): Promise<string>
   messages: Omit<MessageSocketDeps, 'tracker'> & Pick<ClaudeMessageDeps, 'noteKoloftSent'>
   workspaceInstructions?(workspace: string): Promise<string[]>
+  ownPickOf?(sessionId: string): OwnPick | undefined
   showsDialogsClosing(tabId: string): boolean
 }
 
@@ -1711,14 +1714,23 @@ export class ClaudeBackend implements SessionBackend {
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
+    const keptPick = spec.resumeSessionId ? this.d.ownPickOf?.(spec.resumeSessionId) : undefined
+    const effort = spec.effort ?? keptPick?.effort
     const launch: ClaudeLaunch = {
       ...spec,
+      effort,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
       workspaceParts: await this.d.workspaceInstructions?.(spec.root)
     }
     const plan = onMachine
-      ? await launchClaudeOnMachine(onMachine, this.d.launchOnMachine, this.d.userData(), launch)
-      : await launchClaudeHere(this.d.launchHere, launch)
+      ? await launchClaudeOnMachine(
+          onMachine,
+          this.d.launchOnMachine,
+          this.d.userData(),
+          launch,
+          keptPick?.model
+        )
+      : await launchClaudeHere(this.d.launchHere, launch, keptPick?.model)
     if (!plan.ok) return plan
     const machine = plan.machine
     const playwrightServers = machine ? [] : await this.d.playwrightMcp(plan.spawnCwd)
@@ -1746,6 +1758,8 @@ export class ClaudeBackend implements SessionBackend {
       extraEnv: plan.extraEnv,
       envSetForThisTab: plan.envSetForThisTab
     })
+    const ownPick = ownPickOf(spec.model ? undefined : keptPick?.model, effort)
+    if (ownPick) tracker.setOwnPick(handle.id, ownPick)
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)

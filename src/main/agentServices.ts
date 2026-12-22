@@ -8,7 +8,8 @@ import type {
   SignInCommand,
   SignInFolderKind,
   SignInProgress,
-  SignInStart
+  SignInStart,
+  OwnPick
 } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { AgentMain } from '@core/agent/agentsMain'
@@ -77,6 +78,7 @@ export interface KoloftForAgents {
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
   isGitCheckout(dir: string): Promise<boolean>
+  ownPickOf(backend: BackendId, sessionId: string): OwnPick | undefined
   oneShotsEnded(): boolean
   runtime: SessionRuntime
   pty: PtyManager

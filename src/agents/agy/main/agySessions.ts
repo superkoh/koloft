@@ -11,10 +11,14 @@ import {
   type BackgroundItem,
   type CreateTabOptions,
   type LaunchPermission,
-  type ModelOnAccounts
+  type ModelOnAccounts,
+  type OwnPick
 } from '@shared/types'
 import { turnErrorLine, type Turn } from '@shared/turns'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
+import { newestNamed, shortModelName } from '@shared/modelNames'
+import { ownPickOf, type ListedModel } from '@shared/sessionPicks'
+import { within } from '@core/within'
 import { portOffset } from '@shared/worktreeName'
 import { costUsdOf } from '@shared/pricing'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
@@ -201,6 +205,8 @@ export interface AgySessionDeps extends StoredSessionDeps {
     onAccounts?: ModelOnAccounts
   ): AgyHomePick | undefined
   apiKeyOf(account: string): Promise<string | undefined>
+  ownPickOf(key: string): OwnPick | undefined
+  listedModels(account: string): Promise<ListedModel[] | undefined>
   playwrightBin: string
   startToolShim: KoloftSessions['startToolShim']
   browserEndpoint(tabId: string): string
@@ -303,6 +309,8 @@ interface AgyRun extends StoredRun {
   log: LineTail
   logFromBeforeThisRunNotTakenUp?: boolean
   title?: AgyTitleState
+  runsOn?: OwnPick
+  ownPick?: OwnPick
   givenTitle?: string
   titleChase?: {
     id: string
@@ -499,6 +507,8 @@ const FOREIGN_DB_MAX_TRIES = 10
 const FOREIGN_DB_RETRY_MS = 100
 const FOREIGN_BUFFER_MAX = 200
 
+const A_RESUME_WAITS_FOR_THE_MODEL_LIST_MS = 5000
+
 // AGY§27
 function withoutTheTerminalName(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, TERM_PROGRAM: undefined }
@@ -515,6 +525,13 @@ function permissionFlags(permission: LaunchPermission): string[] {
 function firstLineToType(opts: CreateTabOptions, resumeId: string | undefined): string | undefined {
   return !resumeId && opts.firstPrompt?.startsWith('/') ? opts.firstPrompt : undefined
 }
+
+// AGY§21
+const agyModelIdOfLabel = (label: string): string =>
+  label
+    .replace(/ \([^)]*\)$/, '')
+    .toLowerCase()
+    .replaceAll(' ', '-')
 
 // AGY§1 AGY§21 AGY§26 AGY§31
 function agyArgs(
@@ -1034,7 +1051,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected prepare(opts: CreateTabOptions): AgyLaunch {
     // ADR-0030
-    const pick = this.deps.pickHome(opts.resumeSessionId, false, opts.model, opts.modelOnAccounts)
+    const model = opts.model ?? this.keptPickOf(opts)?.model
+    const pick = this.deps.pickHome(opts.resumeSessionId, false, model, opts.modelOnAccounts)
     if (!pick) throw new Error(this.deps.noAccountMessage('agy'))
     if (pick.notice) this.deps.error(pick.notice)
     return {
@@ -1052,8 +1070,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
 
   protected runDetails(
     run: AgyRun
-  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
-    return run.account ? { pickedAccount: run.account, pickedAccountKind: 'agy-home' } : {}
+  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind' | 'ownPick'> {
+    return {
+      ownPick: run.ownPick,
+      ...(run.account && { pickedAccount: run.account, pickedAccountKind: 'agy-home' as const })
+    }
   }
 
   // AGY§8 AGY§19
@@ -1084,9 +1105,51 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       .some((pid) => pid > 0 && !ours.has(pid))
   }
 
-  protected async startRun(ctx: StartContext, launch: AgyLaunch): Promise<AgyRun> {
+  private keptPickOf({ resumeSessionId, model }: CreateTabOptions): OwnPick | undefined {
+    return resumeSessionId && !model ? this.deps.ownPickOf(resumeSessionId) : undefined
+  }
+
+  // AGY§21
+  private async pickToResumeOn(
+    opts: CreateTabOptions,
+    account: string
+  ): Promise<OwnPick | undefined> {
+    const kept = this.keptPickOf(opts)
+    if (!kept?.model) return undefined
+    const listed = await within(
+      this.deps.listedModels(account),
+      A_RESUME_WAITS_FOR_THE_MODEL_LIST_MS,
+      'the model list'
+    ).catch(() => undefined)
+    const newest = newestNamed(this.id, shortModelName(this.id, kept.model), listed ?? [])
+    const effort = opts.effort ?? newest?.efforts.find((e) => e === kept.effort)
+    return newest && ownPickOf(newest.id, effort)
+  }
+
+  protected async startRun(asked: StartContext, launch: AgyLaunch): Promise<AgyRun> {
+    const kept = await this.pickToResumeOn(asked.opts, launch.pick.account)
+    const ctx = { ...asked, opts: { ...asked.opts, ...kept } }
     const remote = parseRemoteKey(ctx.cwd)
-    return remote ? this.startRemoteRun(ctx, launch, remote) : this.startLocalRun(ctx, launch)
+    const run = await (remote
+      ? this.startRemoteRun(ctx, launch, remote)
+      : this.startLocalRun(ctx, launch))
+    run.ownPick = ownPickOf(ctx.opts.model, ctx.opts.effort)
+    return run
+  }
+
+  // AGY§21
+  private followOwnPick(run: AgyRun, { model, effort }: AgyTitleState): void {
+    if (!model || !effort) return
+    const now = { model: agyModelIdOfLabel(model), effort }
+    const before = run.runsOn
+    run.runsOn = now
+    const nameOf = (pick: OwnPick): string => shortModelName(this.id, pick.model!)
+    if (before && (nameOf(before) !== nameOf(now) || before.effort !== effort)) run.ownPick = now
+    else if (run.ownPick && !run.ownPick.model) run.ownPick = { ...run.ownPick, model: now.model }
+    else return
+    if (!run.info) return
+    run.info.ownPick = run.ownPick
+    this.changedSoon()
   }
 
   private async startLocalRun(
@@ -2208,6 +2271,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const before = run.title
     const wasConfirming = before?.agentState === 'tool_use' && !!before.confirmationPending
     run.title = state
+    this.followOwnPick(run, state)
     // AGY§9
     const picked = !!run.leftForTheResumePicker
     run.leftForTheResumePicker = !!run.info && state.conversationId === NO_CONVERSATION_YET

@@ -38,8 +38,10 @@ async function lastModelOnMachine(
 
 export async function modelToResumeOn(
   sessionId: string,
-  machine?: Pick<Machine, 'sh'>
+  machine?: Pick<Machine, 'sh'>,
+  pickedSinceItsLastReply?: string
 ): Promise<string | undefined> {
-  const last = machine ? lastModelOnMachine(machine, sessionId) : lastModelHere(sessionId)
-  return newestOfItsFamily(await last.catch(() => undefined))
+  const answered = machine ? lastModelOnMachine(machine, sessionId) : lastModelHere(sessionId)
+  const last = await answered.catch(() => undefined)
+  return newestOfItsFamily(last && (pickedSinceItsLastReply ?? last))
 }

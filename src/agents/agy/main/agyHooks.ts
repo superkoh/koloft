@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { isCronEffort, type CronEffort } from '@shared/efforts'
 import { shq } from '@shared/shellQuote'
 import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
 import { nonEmptyString, record } from '@core/unknownValue'
@@ -282,6 +283,7 @@ export interface AgyTitleState {
   title?: string
   contextUsed?: number
   model?: string
+  effort?: CronEffort
   taskCount?: number
   subagents?: AgyTitleSubagent[]
 }
@@ -328,6 +330,7 @@ function titleState(r: Record<string, unknown>): AgyTitleState | undefined {
         : undefined,
     contextUsed: typeof context.used_percentage === 'number' ? context.used_percentage : undefined,
     model: typeof model.id === 'string' ? model.id : undefined,
+    effort: isCronEffort(model.effort) ? model.effort : undefined,
     taskCount: typeof r.task_count === 'number' ? r.task_count : undefined,
     ...(subagents !== undefined && { subagents })
   }

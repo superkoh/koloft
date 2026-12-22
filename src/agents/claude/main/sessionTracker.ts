@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { AccountKind, BackendId, SessionStatus, BackgroundItem } from '@shared/types'
+import type { AccountKind, BackendId, SessionStatus, BackgroundItem, OwnPick } from '@shared/types'
 import type { ClaudeSessionInfo as SessionInfo } from './claudeSessionInfo'
 import { agent } from '../agent'
 import type { ReportedTask, SessionEvent } from '@shared/sessionEvent'
@@ -42,6 +42,7 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
+import { pickAfterCommand } from './claudeOwnPick'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
 import { messageText, thinkingIsWrittenToTheOwner } from './messageText'
@@ -502,9 +503,10 @@ export async function transcriptTurns(file: string, n: number): Promise<TalkTurn
   return read ?? []
 }
 
-export function modelThatAnswered(line: string): string | undefined {
-  if (!line.includes('"assistant"')) return undefined
-  const obj = parseRecord(line)
+export const modelThatAnswered = (line: string): string | undefined =>
+  line.includes('"assistant"') ? modelThatWrote(parseRecord(line)) : undefined
+
+function modelThatWrote(obj: TranscriptRecord | null): string | undefined {
   const model = obj?.type === 'assistant' && obj.isSidechain !== true && obj.message?.model
   return typeof model === 'string' && model !== '<synthetic>' ? model : undefined
 }
@@ -645,6 +647,7 @@ export class SessionTracker extends EventEmitter<{
 }> {
   private tracked = new Map<string, Tracked>()
   private pendingPicked = new Map<string, { account: string; kind: AccountKind }>()
+  private ownPicks = new Map<string, OwnPick>()
   private emitTimer?: ReturnType<typeof setTimeout>
   private lastEmitMs = 0
 
@@ -703,6 +706,7 @@ export class SessionTracker extends EventEmitter<{
       updatedAt: Date.now()
     }
     if (remote) info.remote = { host: remote.host }
+    info.ownPick = this.ownPicks.get(tabId)
     const pendingPick = this.pendingPicked.get(tabId)
     if (pendingPick) {
       info.pickedAccount = pendingPick.account
@@ -760,7 +764,10 @@ export class SessionTracker extends EventEmitter<{
   }
 
   setAlive(tabId: string, alive: boolean): void {
-    if (!alive) this.pendingPicked.delete(tabId)
+    if (!alive) {
+      this.pendingPicked.delete(tabId)
+      this.ownPicks.delete(tabId)
+    }
     const t = this.tracked.get(tabId)
     if (t) {
       if (!alive) this.stopFollowing(t)
@@ -1387,6 +1394,24 @@ export class SessionTracker extends EventEmitter<{
       t.info.updatedAt = Date.now()
       this.updateSoon()
     }
+  }
+
+  setOwnPick(tabId: string, pick: OwnPick): void {
+    this.ownPicks.set(tabId, pick)
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    t.info.ownPick = pick
+    this.updateSoon()
+  }
+
+  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+    const before = t.info.ownPick
+    const now = printed
+      ? pickAfterCommand(printed, before)
+      : before?.model && modelThatWrote(obj)
+        ? { ...before, model: undefined }
+        : before
+    if (now && now !== before) this.setOwnPick(t.info.tabId, now)
   }
 
   movePick(from: string, to: string): void {
@@ -2135,8 +2160,9 @@ export class SessionTracker extends EventEmitter<{
       this.ingestToolDone(t, obj)
     }
     this.ingestTaskNotification(t, obj)
-    const output = t.caughtUp ? commandOutputOf(obj) : null
-    if (output) this.emit('command-output', { tabId: t.info.tabId, ...output })
+    const output = t.caughtUp || t.fresh ? commandOutputOf(obj) : null
+    if (t.caughtUp || t.fresh) this.followOwnPick(t, obj, output?.text)
+    if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content
       let raw: string | null = null
