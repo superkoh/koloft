@@ -2268,16 +2268,26 @@ describe('CodexSessions', () => {
       }
     ],
     [
-      'inherit = "core" and filters that only exclude',
-      { inherit: 'core', filters: { 'OWNER_*': 'exclude' }, set: { MINE: 'set by the owner' } }
+      'inherit = "core" and filters that only exclude, a core variable among them',
+      {
+        inherit: 'core',
+        filters: { 'OWNER_*': 'exclude', logname: 'exclude' },
+        set: { MINE: 'set by the owner', 'MY.VAR': 'set by the owner too' }
+      }
     ]
   ])(
-    "an owner whose Codex config limits its commands' variables with %s: a command in a Koloft tab sees what it would without Koloft, their private variable kept out and the one they set there, plus the tab's own variables, whether Koloft's tools and browser control are off or on; the tab's pass is in no flag",
+    "an owner whose Codex config limits its commands' variables with %s: a command in a Koloft tab sees what it would without Koloft, their private variable kept out and the one they set there, plus the tab's own variables, whether Koloft's tools and browser control are off or on, and on a remote machine whose own Codex config has that limit; the tab's pass is in no flag",
     async (_way, limits) => {
+      const ownersEnv = {
+        PATH: '/usr/bin',
+        HOME: directory,
+        LOGNAME: 'owner',
+        OWNER_PRIVATE: 'for no command'
+      }
       theOwnersCodexConfigLimits(limits)
       mocks.runtime.mockResolvedValue({
         binary: '/fixture/codex',
-        env: { PATH: '/usr/bin', HOME: directory, OWNER_PRIVATE: 'for no command' },
+        env: ownersEnv,
         version: MIN_CODEX_VERSION,
         verified: true
       })
@@ -2288,20 +2298,47 @@ describe('CodexSessions', () => {
       vi.mocked(deps.browserEndpoint).mockReturnValue('ws://127.0.0.1:4100/cdp/' + 'c'.repeat(32))
       await sessions.launch({ kind: 'codex', cwd: repo })
 
-      expect(transports).toHaveLength(2)
-      for (const { options } of transports) {
-        const appServerEnv = { ...options.env, ...options.sessionEnv }
+      const onThisMac = transports.map(({ options }) => ({
+        env: options.env!,
+        kolofts: {
+          ...options.sessionEnv,
+          ZDOTDIR: options.env!.ZDOTDIR,
+          BASH_ENV: options.env!.BASH_ENV
+        },
+        flags: options.configOverrides!
+      }))
+      const workspaceThere = keyedOn('box', repo)!
+      deps.machine = fakeMachine()
+      deps.remoteDirExists = async () => true
+      deps.projectInfo = (p) => ({ root: p, treeRoot: p })
+      await sessions.launch({ kind: 'codex', cwd: workspaceThere })
+      const tabScript = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+      const onTheMachine = {
+        env: ownersEnv,
+        kolofts: {
+          ...transports[2].options.sessionEnv,
+          KOLOFT_TAB_PASS: passOf('pty-reserved')
+        },
+        flags: [...tabScript.matchAll(/-c '(shell_environment_policy\.[^']*)'/g)].map((m) => m[1])
+      }
+      expect(tabScript).not.toContain(passOf('pty-reserved'))
+
+      expect(onThisMac).toHaveLength(2)
+      for (const { env, kolofts, flags } of [...onThisMac, onTheMachine]) {
+        const appServerEnv = { ...env, ...kolofts }
         const withoutKoloft = whatCodexCommandsSee(appServerEnv, limits)
         expect(withoutKoloft).toMatchObject({ MINE: 'set by the owner' })
         expect(withoutKoloft).not.toHaveProperty('OWNER_PRIVATE')
-        expect(whatCodexCommandsSee(appServerEnv, limits, options.configOverrides)).toEqual({
-          ...withoutKoloft,
-          ...options.sessionEnv,
-          ZDOTDIR: expect.stringContaining(directory),
-          BASH_ENV: expect.stringContaining(directory)
+        expect(Object.values(kolofts)).not.toContain(undefined)
+        expect(kolofts).toMatchObject({
+          KOLOFT_TAB_ID: 'pty-reserved',
+          KOLOFT_TAB_PASS: passOf('pty-reserved')
         })
-        expect(options.sessionEnv?.KOLOFT_TAB_PASS).toBe(passOf('pty-reserved'))
-        expect(JSON.stringify(options.configOverrides)).not.toContain(passOf('pty-reserved'))
+        expect(whatCodexCommandsSee(appServerEnv, limits, flags)).toEqual({
+          ...withoutKoloft,
+          ...kolofts
+        })
+        expect(flags.join('\n')).not.toContain(passOf('pty-reserved'))
       }
     }
   )
