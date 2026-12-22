@@ -267,7 +267,7 @@ export async function startSshLab(
     target: `kl-target-${id}`,
     oldGit: `kl-oldgit-${id}`,
     noNode: `kl-nonode-${id}`,
-    port: await portFreeOnTheMac(),
+    port: 0,
     config: path.join(dir, 'config'),
     key: path.join(dir, 'id_lab'),
     knownHosts: path.join(dir, 'known_hosts'),
@@ -313,6 +313,7 @@ export async function startSshLab(
     if (opts.noNode)
       run(lab.noNode, [], ensureImage('koloft-e2e-sshd-nonode', NO_NODE_IMAGE_SOURCES))
     // PLATFORM§94
+    lab.port = await portFreeOnTheMac()
     run(lab.bastion, ['-p', `127.0.0.1:${lab.port}:22`])
     const [bastionKey, targetKey] = await Promise.all([
       hostKeyOf(lab.bastion),
