@@ -2954,6 +2954,22 @@ start, 0.178.0 wrote none. On both builds a new chat's logo animates at 6–7 fr
 second (8–9 KB/s while idle); 0.177.4 stops it once the composer holds text, 0.178.0 does
 not.
 
+**A bare resume keeps an old model version, and `-m` alone on a resume drops the thread's
+thinking level.** 2026-12-21, codex-cli 0.177.3 darwin-arm64, a throwaway `CODEX_HOME`, a
+stand-in Responses server set as a custom provider, `app-server --listen unix://` and the
+TUI on `--remote` in a python pty, one run per case. A thread started `-m gpt-6.1-sol -c
+model_reasoning_effort="high"` ran `gpt-6.1-sol` / `high` on `resume <id>`; `-m gpt-6.2-sol
+resume <id>` ran `gpt-6.2-sol` / `low` (that model's default), `thread/list` then gave
+`reasoningEffort: null`, and the next bare resume stayed on it. `thread/list` and
+`thread/read` give the thread's `model`, `reasoningEffort` and `modelProvider`. With two
+homes sharing one `sessions/`, `thread/read` answers from the asked home's own record: a
+home that never ran the thread gave `model: null`, and one that ran it before the other
+home changed its model still gave the old model, which its bare resume then ran.
+`model/list` listed the bundled OpenAI models under the custom provider too. Koloft
+dependent: `newerModelToResumeOn` (`src/agents/codex/main/codexSessions.ts`) asks the home
+the session last ran on, passes the thinking level with the model, and leaves a thread of
+another provider alone.
+
 ## 15. One login per CODEX_HOME, and its rate limits
 
 **The browser login ends on a loopback address that takes the redirect from anywhere on
@@ -3981,6 +3997,29 @@ account); one run of each case unless a bullet says more.
     `thread/resume` the TUI still held the ended turn as running, so 15 s later Enter
     went out as `turn/steer` of it; refused the same way, the TUI sent the words as
     `turn/start`.
+
+**The machine owner's own `~/.codex` reaches a server on Koloft's home only through
+links.** Measured 2026-12-17, `@openai/codex@0.177.3` by npm in `node:22-bookworm-slim`
+(Docker, arm64) as a non-root user, `codex app-server --stdio` with `CODEX_HOME` =
+`~/.koloft/codex-home` and a JSON-RPC client sending `initialize` (`experimentalApi:
+true`), `config/read {cwd}`, `thread/start`, `turn/start` and `config/value/write`; a
+stand-in Responses provider that saved each request body. `~/.codex/AGENTS.md` held one
+codeword, `~/.codex/config.toml` a `developer_instructions` codeword and an
+`[mcp_servers.probe]` whose command touched a file; the server got `-c
+developer_instructions=` with a third codeword, as a tab's does (§17).
+
+| Koloft's home | in the model request | MCP server | `config/read` `developer_instructions` |
+|---|---|---|---|
+| its own `config.toml` (the provider only), no `AGENTS.md` | Koloft's word only | not started | Koloft's |
+| `AGENTS.md` and `config.toml` symbolic links to `~/.codex`'s | the `AGENTS.md` word and Koloft's; not the owner's `developer_instructions` | started | Koloft's |
+| the same links, `-c` holding the owner's text, a blank line, then Koloft's | all three | started | both, in that order |
+| the same links, no `-c developer_instructions` | the `AGENTS.md` word and the owner's | started | the owner's |
+
+`config/value/write` through the linked `config.toml` answered `filePath` = the link's
+path, wrote the key into `~/.codex/config.toml`, and left the link a link. So a remote
+tab's server, started with Koloft's `-c developer_instructions=`, gets the owner's text
+only when Koloft reads it first from a server without that flag (the side app-server)
+and puts it in front.
 
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 

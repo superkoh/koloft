@@ -276,6 +276,18 @@ method. A recheck adds its date, version and command to the bullet.
   (Tailscale.app): 199 files tagged by makehybrid, 0 by `create`.
 - **A launch in roughly the first half-minute after wake fails**: the network, the
   Keychain and file watches all need a moment to come back.
+- **macOS `grep -o` reads about 150 MB a second; `perl` reads the same file 8 times
+  faster.** Finding the last `"modelId":"…"` in a 20 MiB transcript took 133 ms with
+  `grep -h -o … | tail -n 1` (`LC_ALL=C` or `-F` first saved at most 40 ms), and 16 ms with
+  `perl -ne 'while (/…/g) { $m = $1 } END { print $m }'` (the same loop read through
+  `while (<<>>)`, which opens each name as given, took 15–30 ms); a `/.*(…)/` match in
+  place of the `while` took 48 ms, and `awk` with `index` 250 ms. `cat` alone took 8 ms.
+  `perl` exits 0 when a name it is given does not exist, and non-zero when it cannot
+  start (a `PERL5OPT` naming a missing module), so its status says whether it read. A resume
+  waited for this before `claude` started, so a 20 MiB session opened about 260 ms later
+  than an empty one when the transcript had no `modelId` and both greps ran. (2026-12-21,
+  macOS 27.2, `/usr/bin/grep` 2.6.0-FreeBSD, `/usr/bin/perl` 5.34.1, 5 runs each from a
+  scratch node script; the resume gap from a hidden e2e build in the test VM.)
 - **A unix socket path is capped at 104 bytes** (`sun_path`). `os.tmpdir()`
   (`/var/folders/…`) already uses most of that, and a path under the app's userData
   folder is too long.

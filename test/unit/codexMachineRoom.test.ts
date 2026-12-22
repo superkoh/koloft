@@ -7,6 +7,7 @@ import path from 'path'
 import { once } from 'events'
 import WebSocket, { WebSocketServer } from 'ws'
 import { app } from 'electron'
+import { shq } from '@shared/shellQuote'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -51,9 +52,11 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
+import { machineAppServerCmd, proxyCmd } from '../../src/agents/codex/main/codexMachine'
 import type { SshHost } from '../../src/main/host/sshHost'
 import {
   codexSessionsIn,
+  filesUnder,
   machineIn,
   makeWorld,
   recordingPty,
@@ -64,6 +67,9 @@ import {
 
 const WORKSPACE_ON_THE_MACHINE = '/home/me/api'
 const TAB = 'codex-on-a-full-machine'
+const INSTANCE = 'table-instance'
+const KOLOFTS_QUESTIONS = machineAppServerCmd(INSTANCE)
+const THE_TABS_LINE = proxyCmd(INSTANCE, TAB)
 const SSH_MASTER_FULL =
   'mux_client_request_session: session request failed: Session open refused by peer'
 const ANSWERS_AND_ENDS = 'exit 0'
@@ -72,24 +78,22 @@ const LINK_BREAKS_ON_ITS_OWN_WHILE_ITS_OUTPUT_STAYS_OPEN_A_MOMENT = '/bin/sleep 
 // PLATFORM§33
 const LINK_THAT_EXITS_AS_A_BROKEN_LINK_WHEN_STOPPED = [
   'echo koloft-answer-starts-here',
-  "trap 'exit 255' TERM",
   'while :; do /bin/sleep 0.05; done'
 ].join('; ')
 const LINK_THAT_SENDS_A_FRAME_CODEX_NEVER_SENDS_AND_STAYS_UP = [
   'echo koloft-answer-starts-here',
-  "trap 'exit 255' TERM",
   "echo '[]'",
   'while :; do /bin/sleep 0.05; done'
 ].join('; ')
 const linkThatStaysConnectingUntilItBreaks = (breakNow: string): string =>
   [
     'echo koloft-answer-starts-here',
-    "trap 'exit 255' TERM",
     `while [ ! -f ${JSON.stringify(breakNow)} ]; do /bin/sleep 0.05; done`,
     'exit 255'
   ].join('; ')
 
 interface SshLine {
+  isTheTabs: boolean
   onSpill: boolean
   closed: Promise<unknown>
 }
@@ -100,6 +104,7 @@ let tabsStarted: TabStarted[]
 let machines: Map<string, SshHost>
 let sshLines: SshLine[]
 let sshCalls: string
+let roomForTheConfigQuestion: string
 let cleanups: (() => void)[]
 const savedPath = process.env.PATH
 
@@ -110,7 +115,9 @@ const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
     path.join(bin, 'ssh'),
     [
       '#!/bin/sh',
+      "trap 'exit 255' TERM",
       `printf '%s\\n' "$*" >> ${JSON.stringify(sshCalls)}`,
+      `case "$*" in *${shq(KOLOFTS_QUESTIONS)}) [ ! -f ${JSON.stringify(roomForTheConfigQuestion)} ] || . ${JSON.stringify(roomForTheConfigQuestion)};; esac`,
       'case "$*" in',
       `  *%C-spill*) ${secondConnection};;`,
       `  *) echo "${SSH_MASTER_FULL}" >&2; echo "Permission denied (password)." >&2; exit 255;;`,
@@ -122,21 +129,23 @@ const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
   process.env.PATH = `${bin}:/usr/bin:/bin`
 }
 
-const connectionsUsed = (): string[] =>
+const connectionsUsed = (by = ''): string[] =>
   fs.existsSync(sshCalls)
     ? fs
         .readFileSync(sshCalls, 'utf8')
         .trim()
         .split('\n')
+        .filter((l) => l.endsWith(by))
         .map((l) => /ControlPath=\S+\/(%C\S*)/.exec(l)?.[1] ?? '')
     : []
 
 const nextBackgroundCommandUses = (machine: string): string =>
   /ControlPath=\S+\/(%C\S*)/.exec(machines.get(machine)!.sshArgs(true).join(' '))?.[1] ?? ''
 
-const theLineOnTheSecondConnection = async (): Promise<SshLine> => {
-  await vi.waitFor(() => expect(sshLines.some((l) => l.onSpill)).toBe(true), { timeout: 5000 })
-  return sshLines.find((l) => l.onSpill)!
+const theTabsLineOnTheSecondConnection = async (): Promise<SshLine> => {
+  const line = (): SshLine | undefined => sshLines.find((l) => l.isTheTabs && l.onSpill)
+  await vi.waitFor(() => expect(line()).toBeDefined(), { timeout: 5000 })
+  return line()!
 }
 
 const askUntilALineRidesTheSecondConnection = (machine: string): Promise<SshLine> => {
@@ -191,12 +200,32 @@ const linkTo = (sock: string): string => {
   return `echo koloft-answer-starts-here; exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`
 }
 
-const openTabAndSayHello = async (machine: string): Promise<WebSocket> => {
-  await sessions.launch({
+const appServerWhoseConfigIs = (config: Record<string, unknown>): string => {
+  const script = path.join(world.home, 'app-server.cjs')
+  fs.writeFileSync(
+    script,
+    [
+      "require('readline').createInterface({ input: process.stdin }).on('line', (line) => {",
+      '  const { id, method } = JSON.parse(line)',
+      `  const result = method === 'config/read' ? ${JSON.stringify({ config })} : {}`,
+      "  if (id !== undefined) process.stdout.write(JSON.stringify({ id, result }) + '\\n')",
+      '})',
+      ''
+    ].join('\n')
+  )
+  return `echo koloft-answer-starts-here; exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`
+}
+
+const openTab = (machine: string): Promise<unknown> =>
+  sessions.launch({
     kind: 'codex',
     cwd: `ssh://${machine}${WORKSPACE_ON_THE_MACHINE}`,
     tabId: TAB
   })
+
+const openTabAndSayHello = async (machine: string): Promise<WebSocket> => {
+  fs.writeFileSync(roomForTheConfigQuestion, appServerWhoseConfigIs({}))
+  await openTab(machine)
   const socket = /unix:\/\/(\S+rpc\.sock)/.exec(tabsStarted[0].argv!.join(' '))![1]
   const tui = new WebSocket(`ws+unix://${socket}:/`)
   tui.on('error', () => {})
@@ -208,6 +237,7 @@ const openTabAndSayHello = async (machine: string): Promise<WebSocket> => {
 beforeEach(() => {
   world = makeWorld()
   sshCalls = path.join(world.home, 'ssh-calls')
+  roomForTheConfigQuestion = path.join(world.home, 'room-for-the-config-question')
   machines = new Map()
   sshLines = []
   cleanups = []
@@ -223,6 +253,7 @@ beforeEach(() => {
         machine.noteRoomWhenItEnds = (ssh: ChildProcess) => {
           noteRoom(ssh)
           sshLines.push({
+            isTheTabs: ssh.spawnargs.at(-1) === THE_TABS_LINE,
             onSpill: ssh.spawnargs.some((a) => a.endsWith('/%C-spill')),
             closed: once(ssh, 'close')
           })
@@ -258,13 +289,31 @@ describe("when the shared connection to a machine has no room for Codex's own ss
   it("a remote Codex tab's line to its app-server, once refused, moves the machine to a connection of its own, which the tab's next try then uses", async () => {
     const machine = 'codex-tab-line-box'
     const tui = await openTabAndSayHello(machine)
-    await vi.waitFor(() => expect(connectionsUsed()).toEqual(['%C']))
+    await vi.waitFor(() => expect(connectionsUsed(THE_TABS_LINE)).toEqual(['%C']))
     await vi.waitFor(() => expect(nextBackgroundCommandUses(machine)).toBe('%C-spill'))
-    await vi.waitFor(() => expect(connectionsUsed()).toEqual(['%C', '%C-spill']), {
+    await vi.waitFor(() => expect(connectionsUsed(THE_TABS_LINE)).toEqual(['%C', '%C-spill']), {
       timeout: 5000
     })
     expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
     tui.terminate()
+  })
+
+  it("the line a remote Codex tab's start reads the machine owner's Codex config on, once refused, moves the machine to a connection of its own, which it reads that config on, so the tab still follows the owner's instructions", async () => {
+    sshWhoseSharedConnectionIsFull(
+      appServerWhoseConfigIs({ developer_instructions: 'OWNER-OTTER' })
+    )
+    const machine = 'codex-config-line-box'
+    await openTab(machine)
+    expect(connectionsUsed(KOLOFTS_QUESTIONS)[0]).toBe('%C')
+    expect(connectionsUsed(KOLOFTS_QUESTIONS).at(-1)).toBe('%C-spill')
+    expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
+    expect(filesUnder(world.userData)).toContain('OWNER-OTTER')
+  })
+
+  it("a remote Codex tab still starts when the machine never answers what the owner's Codex config is", async () => {
+    await openTab('codex-config-unanswered-box')
+    expect(connectionsUsed(KOLOFTS_QUESTIONS)).not.toEqual([])
+    expect(tabsStarted).toHaveLength(1)
   })
 
   describe('once the machine is on a connection of its own', () => {
@@ -282,7 +331,7 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       const machine = 'codex-tab-line-breaks-box'
       const tui = await openTabAndSayHello(machine)
       await (
-        await theLineOnTheSecondConnection()
+        await theTabsLineOnTheSecondConnection()
       ).closed
       expect(nextBackgroundCommandUses(machine)).toBe('%C')
       tui.terminate()
@@ -301,7 +350,8 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       sshWhoseSharedConnectionIsFull(LINK_THAT_EXITS_AS_A_BROKEN_LINK_WHEN_STOPPED)
       const machine = 'codex-tab-line-stopped-box'
       const tui = await openTabAndSayHello(machine)
-      const line = await theLineOnTheSecondConnection()
+      const line = await theTabsLineOnTheSecondConnection()
+      await vi.waitFor(() => expect(connectionsUsed(THE_TABS_LINE)).toContain('%C-spill'))
       await sessions.stopAll()
       await line.closed
       expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
@@ -314,7 +364,7 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       sshWhoseSharedConnectionIsFull(linkTo(appServer.sock))
       const machine = 'codex-tab-screen-left-box'
       const tui = await openTabAndSayHello(machine)
-      const line = await theLineOnTheSecondConnection()
+      const line = await theTabsLineOnTheSecondConnection()
       await vi.waitFor(() => expect(appServer.got).toHaveLength(1), { timeout: 5000 })
       tui.terminate()
       await line.closed
@@ -328,7 +378,7 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       const machine = 'codex-tab-screen-left-early-box'
       const said = vi.spyOn(console, 'error')
       const tui = await openTabAndSayHello(machine)
-      const line = await theLineOnTheSecondConnection()
+      const line = await theTabsLineOnTheSecondConnection()
       tui.terminate()
       await vi.waitFor(() =>
         expect(said.mock.calls.some(([text]) => /Codex screen left/.test(String(text)))).toBe(true)
