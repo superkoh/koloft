@@ -157,6 +157,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
   const streamEl = useRef<HTMLDivElement>(null)
   const seq = useRef(0)
+  const newestShown = useRef(0)
   const perFileRef = useRef(perFile)
   perFileRef.current = perFile
   const expandedRef = useRef(expanded)
@@ -239,19 +240,20 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
 
     const mine = ++seq.current
     const arg = baseArg(base)
-    let cancelled = false
+    const outOfDate = (): boolean => mine < newestShown.current
 
     void (async () => {
       let res: Awaited<ReturnType<typeof window.api.fs.gitDiff>>
       try {
         res = await window.api.fs.gitDiff(root, arg)
       } catch {
-        if (cancelled || mine !== seq.current) return
+        if (outOfDate() || mine !== seq.current) return
         failed.current = true
         setLoad((l) => ({ ...l, done: true, failed: true, pending: false, backfill: false }))
         return
       }
-      if (cancelled || mine !== seq.current) return
+      if (outOfDate()) return
+      newestShown.current = mine
       const { text, truncated, notRepo, toplevel } = res
       const paths = Object.keys(git)
       const secs = splitAggregateDiff(text)
@@ -270,7 +272,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         truncated,
         notRepo,
         files: secs.length,
-        pending: false,
+        pending: mine !== seq.current,
         backfill: wanted.length > 0
       })
 
@@ -289,7 +291,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
               .catch(() => [p, '', false] as const)
           )
         )
-        if (cancelled || mine !== seq.current) return
+        if (outOfDate()) return
         for (const [p, diff, cut] of got) {
           const [only] = splitAggregateDiff(diff)
           if (only) acc[p] = cut ? { ...only, truncated: true } : only
@@ -309,7 +311,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
               .catch(() => null)
           )
         )
-        if (cancelled || mine !== seq.current) return
+        if (outOfDate()) return
         setExpanded((prev) => {
           const next = { ...prev }
           for (const hit of got) if (hit && next[hit[0]] !== undefined) next[hit[0]] = hit[1]
@@ -323,11 +325,13 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         })
       }
     })()
-
-    return () => {
-      cancelled = true
-    }
   }, [active, root, base, refreshNonce, retryNonce, git, numstat])
+  useEffect(
+    () => () => {
+      newestShown.current = ++seq.current
+    },
+    [active, root, base, refreshNonce, retryNonce]
+  )
 
   const obs = useRef<IntersectionObserver | null>(null)
   const watched = useRef(new Map<string, HTMLElement>())

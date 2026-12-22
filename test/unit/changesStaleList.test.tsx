@@ -30,12 +30,13 @@ const readmeChanged: GitChanges = {
 
 let dirChanged: (root: string) => void = () => {}
 const gitChanges = vi.fn<() => Promise<GitChanges>>()
-const gitDiff = vi.fn(async () => ({
+const readmeDiff = async () => ({
   text: README_DIFF,
   truncated: false,
   notRepo: false,
   toplevel: ROOT
-}))
+})
+const gitDiff = vi.fn(readmeDiff)
 ;(window as unknown as { api: unknown }).api = {
   fs: {
     gitChanges,
@@ -76,7 +77,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup()
   gitChanges.mockReset()
-  gitDiff.mockClear()
+  gitDiff.mockReset().mockImplementation(readmeDiff)
 })
 
 const noop = (): void => {}
@@ -154,6 +155,34 @@ describe('Changes when the file watcher is late or busy', () => {
     await act(async () => answers[0](readmeChanged))
     expect(listed()).toEqual(['README.md'])
     expect(screen.queryByText('Reading the change set…')).toBeNull()
+  })
+
+  it('a file’s diff shows while changes keep coming faster than git reads the diff, and an older diff that comes last is dropped', async () => {
+    const withLines = (added: number): GitChanges => ({
+      ...readmeChanged,
+      numstat: { [README]: { added, removed: 0 } }
+    })
+    const answerWith = (line: string): Awaited<ReturnType<typeof gitDiff>> => ({
+      text: README_DIFF.replace('one more line', line),
+      truncated: false,
+      notRepo: false,
+      toplevel: ROOT
+    })
+    const diffs: ((r: Awaited<ReturnType<typeof gitDiff>>) => void)[] = []
+    gitDiff.mockImplementation(() => new Promise((resolve) => diffs.push(resolve)))
+    const hunks = (): string => document.querySelector('.cv-stream')?.textContent ?? ''
+    for (const added of [1, 2, 3]) {
+      gitChanges.mockResolvedValue(withLines(added))
+      if (added === 1) render(<Changes />)
+      else await act(async () => dirChanged(ROOT))
+      await waitFor(() => expect(diffs).toHaveLength(added))
+    }
+    await act(async () => diffs[1](answerWith('second answer')))
+    expect(hunks()).toContain('second answer')
+    await act(async () => diffs[0](answerWith('first answer')))
+    expect(hunks()).toContain('second answer')
+    await act(async () => diffs[2](answerWith('third answer')))
+    expect(hunks()).toContain('third answer')
   })
 
   it('an answer that arrives after a newer one is dropped', async () => {
