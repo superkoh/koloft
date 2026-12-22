@@ -13,12 +13,17 @@ vi.mock('electron', () => ({
 
 const { WebPages } = await import('../../../../src/plugins/workbench/main/webPages')
 
-function aPage(id: number, type: 'webview' | 'window'): WebContents & { close(): void } {
+function aPage(
+  id: number,
+  type: 'webview' | 'window',
+  url = 'about:blank'
+): WebContents & { close(): void } {
   const onDestroyed: (() => void)[] = []
   let destroyed = false
   const page = {
     id,
     getType: () => type,
+    getURL: () => url,
     isDestroyed: () => destroyed,
     once: (_event: string, fn: () => void) => void onDestroyed.push(fn),
     close: () => {
@@ -43,7 +48,11 @@ describe('which pages can read each other because one opened the other', () => {
 
   beforeEach(() => {
     pages.clear()
-    web = new WebPages({ activeTab: () => null, machineOfTab: () => undefined })
+    web = new WebPages({
+      activeTab: () => null,
+      machineOfTab: () => undefined,
+      popupSharesForwards: () => undefined
+    })
   })
 
   it('a page, the popup tabs it opened and the ones those opened are one family, whichever of them is asked; closing the first page leaves its popups one family, and a page nobody opened stands alone', () => {
@@ -70,5 +79,20 @@ describe('which pages can read each other because one opened the other', () => {
 
     const family = [OPENER, FIRST_POPUP, SECOND_POPUP]
     for (const id of family) expect(reachedFrom(id), `asked of ${id}`).toEqual(family)
+  })
+
+  it('a popup is remembered with the address of the page that opened it, also once that page is closed, and a popup of a report or of an empty popup with the address that one was opened from', () => {
+    const ADDRESS = 'http://localhost:3000/shop'
+    const opener = aPage(OPENER, 'webview', ADDRESS)
+    const report = aPage(FIRST_POPUP, 'window', 'blob:null/0b8a3c52-9d1f')
+    const empty = aPage(SECOND_POPUP, 'window')
+    web.popupOpenedAsTab(report, opener)
+    web.popupOpenedAsTab(empty, report)
+    web.popupOpenedAsTab(aPage(POPUP_OF_THE_FIRST_POPUP, 'window'), empty)
+    opener.close()
+    report.close()
+
+    for (const popup of [SECOND_POPUP, POPUP_OF_THE_FIRST_POPUP])
+      expect(web.addressItWasOpenedFrom(popup), `asked of ${popup}`).toBe(ADDRESS)
   })
 })
