@@ -189,7 +189,7 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
     })
   })
 
-  test('a page that a session’s agent opens from a link or window.open, also one opened empty and given its address after, lands in that session’s Workbench as one tab that talks to the page that opened it and that the agent can use, take a picture of and reload, not in the session on screen and not in a window', async ({
+  test('a page that a session’s agent opens from a link or window.open, also one opened empty and given its address after or a report the page made itself, lands in that session’s Workbench as one tab that talks to the page that opened it and that the agent can use, take a picture of and reload, not in the session on screen and not in a window', async ({
     app,
     page,
     env
@@ -217,7 +217,9 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
             '/opener',
             `<title>Opener</title><a id="blank" target="_blank" href="${blank}">blank</a>` +
               `<button id="win" onclick="window.popped = window.open('${win}')">win</button><p id="heard"></p>` +
-              '<button id="later">later</button><button id="sized">sized</button><script>' +
+              '<button id="later">later</button><button id="sized">sized</button><button id="made">made</button><script>' +
+              'document.getElementById("made").onclick = () => { window.open(URL.createObjectURL(' +
+              'new Blob(["<title>PopMade</title><h1>made by the page</h1>"], { type: "text/html" }))) };' +
               'addEventListener("message", (e) => { document.getElementById("heard").textContent = e.data });' +
               `document.getElementById("later").onclick = () => { const w = window.open(""); w.location = "${later}" };` +
               'document.getElementById("sized").onclick = () => {' +
@@ -247,6 +249,11 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           for (const opened of ['/pop-blank', '/pop-win', '/pop-later', '/pop-sized'])
             expect(server.count(opened), opened).toBe(1)
 
+          await opener.click('#made')
+          const made = (): Page | undefined => ctx.pages().find((p) => /^blob:/.test(p.url()))
+          await expect.poll(() => !!made(), { timeout: 30_000 }).toBe(true)
+          await expect(made()!.locator('h1')).toHaveText('made by the page')
+
           await expect(opener.locator('#heard')).toHaveText('PopWin is here')
           const winPage = ctx.pages().find((p) => p.url() === win)!
           const picture = path.join(env.home, 'popup.png')
@@ -269,9 +276,16 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           await expect
             .poll(() => tabTitles(page), { timeout: 30_000 })
             .toEqual(
-              expect.arrayContaining(['Opener', 'PopBlank', 'PopWin', 'PopLater', 'PopSized'])
+              expect.arrayContaining([
+                'Opener',
+                'PopBlank',
+                'PopWin',
+                'PopLater',
+                'PopSized',
+                'PopMade'
+              ])
             )
-          await expect(openTabs(page)).toHaveCount(5)
+          await expect(openTabs(page)).toHaveCount(6)
         } finally {
           await clientA.close()
         }

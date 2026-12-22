@@ -13,6 +13,10 @@ export interface WebPagesDeps {
   popupSharesForwards(popupId: number, openerId: number): void
 }
 
+function hasNoAddressOfItsOwn(url: string): boolean {
+  return ['', 'about:blank'].includes(url) || madeInsideAPage(url)
+}
+
 export class WebPages {
   private watchers: ((contents: WebContents) => void)[] = []
   private owners = new WeakMap<WebContents, string>()
@@ -20,6 +24,7 @@ export class WebPages {
   private overlay = new Set<number>()
   private gestures = new WeakMap<WebContents, number>()
   private openers = new WeakMap<WebContents, WebContents>()
+  private openedFrom = new Map<number, string>()
   private popups = new Set<WebContents>()
   private popupTabs = new Set<WebContents>()
 
@@ -54,8 +59,16 @@ export class WebPages {
     const popupId = popup.id
     this.openers.set(popup, opener)
     this.d.popupSharesForwards(popupId, opener.id)
+    const from = opener.getURL()
+    this.openedFrom.set(
+      popupId,
+      hasNoAddressOfItsOwn(from) ? (this.openedFrom.get(opener.id) ?? from) : from
+    )
     this.popups.add(popup)
-    popup.once('destroyed', () => this.popups.delete(popup))
+    popup.once('destroyed', () => {
+      this.popups.delete(popup)
+      this.openedFrom.delete(popupId)
+    })
     void this.reportedOwner(opener.id).then((owner) => {
       if (owner) this.recordOwner(popupId, owner)
     })
@@ -91,9 +104,12 @@ export class WebPages {
     return [...this.popupTabs].flatMap((popup) => {
       const opener = this.openers.get(popup)
       if (opener && !opener.isDestroyed()) return [popup.id, opener.id]
-      const url = popup.getURL()
-      return ['', 'about:blank'].includes(url) || madeInsideAPage(url) ? [popup.id] : []
+      return hasNoAddressOfItsOwn(popup.getURL()) ? [popup.id] : []
     })
+  }
+
+  addressItWasOpenedFrom(guestId: number): string | undefined {
+    return this.openedFrom.get(guestId)
   }
 
   ownerOf(page: WebContents): string | undefined {

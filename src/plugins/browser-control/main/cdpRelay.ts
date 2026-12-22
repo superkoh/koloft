@@ -18,6 +18,7 @@ export interface RelayDeps {
   stage(sessionId: string, targetId: string): Promise<void>
   setAttached(sessionId: string, targetIds: string[]): void
   cameThroughAForward(guestId: number, url: string): boolean
+  addressItWasOpenedFrom(guestId: number): string | undefined
   anotherLiveKoloftOwns(tabId: string): boolean
   pagesThatReachEachOther(guestId: number): number[]
 }
@@ -35,8 +36,7 @@ const INPUT_IS_DROPPED_THIS_LONG_INTO_AN_ACTION_MS =
 const INPUT_DROPPED_FOR_A_WORD =
   'the person at the Mac is typing a word with an input method, so this input was dropped before your action timed out and never reached the page; try the action again'
 
-const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:', 'blob:'])
-const MADE_BY_A_PAGE_WITH_NO_ADDRESS = 'null/'
+const SCHEMES_A_MACHINE_MAY_OPEN = new Set(['http:', 'https:', 'about:', 'data:'])
 const NO_MAC_FILES_FOR_A_MACHINE =
   'a session on another machine cannot reach files or servers of the Mac Koloft runs on'
 const NO_MAC_ADDRESS_FOR_A_MACHINE = `${NO_MAC_FILES_FOR_A_MACHINE}; only localhost, 127.0.0.1 and [::1] mean the machine`
@@ -61,13 +61,14 @@ function showsThisMac(url: string, guestId: number | null): boolean {
 async function opensThisMac(url: string, pageLoadForwardsLocalhost: boolean): Promise<boolean> {
   const u = urlOrNull(url)
   if (!u || !SCHEMES_A_MACHINE_MAY_OPEN.has(u.protocol)) return true
-  if (u.protocol === 'blob:')
-    return (
-      !u.pathname.startsWith(MADE_BY_A_PAGE_WITH_NO_ADDRESS) &&
-      (await opensThisMac(u.pathname, pageLoadForwardsLocalhost))
-    )
   if (pageLoadForwardsLocalhost && loopbackPortOf(url) !== null) return false
   return await reachesThisMacsServer(url)
+}
+
+async function madeOnThisMac(url: string, guestId: number): Promise<boolean> {
+  const maker = new URL(url).pathname
+  if (showsThisMac(maker, guestId)) return true
+  return !showsTheMachinesOwnLocalhost(maker, guestId) && (await reachesThisMacsServer(maker))
 }
 
 async function reachesThisMac(method: string, params: unknown): Promise<boolean> {
@@ -111,6 +112,7 @@ interface Client {
 }
 
 const BLANK = 'about:blank'
+const OPAQUE_ORIGIN = 'null'
 
 let deps: RelayDeps | null = null
 let server: WebSocketServer | null = null
@@ -162,7 +164,9 @@ function pagesReachedFrom(guestId: number): Electron.WebContents[] {
 function contentAddressOf(page: Electron.WebContents): string {
   const url = page.getURL()
   if (url && url !== BLANK && !madeInsideAPage(url)) return url
-  return page.isCrashed() ? '' : `${page.mainFrame.origin}/`
+  if (page.isCrashed()) return ''
+  const { origin } = page.mainFrame
+  return origin === OPAQUE_ORIGIN ? (deps?.addressItWasOpenedFrom(page.id) ?? '') : `${origin}/`
 }
 
 function shownWithinReachOf(guestId: number): { url: string; id: number }[] {
@@ -206,7 +210,6 @@ function fenceAllReachedFrom(guestId: number): void {
   for (const page of pagesReachedFrom(guestId)) fenceForGood(page.id)
 }
 
-const OPAQUE_ORIGIN = 'null'
 const originsOpenedForAMachine = new Set<string>()
 
 export function notePageOpenedForAMachine(url: string): void {
@@ -236,7 +239,7 @@ export async function openForMachine(
 
 export async function machineMayHavePopup(popup: number, url: string): Promise<boolean> {
   fenceForGood(popup)
-  return !(await opensThisMac(url, true))
+  return !(await (madeInsideAPage(url) ? madeOnThisMac(url, popup) : opensThisMac(url, true)))
 }
 
 export function sessionDrivingAPageReachedFrom(guestId: number): string | null {
