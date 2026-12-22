@@ -57,6 +57,26 @@ describe('the playwright-cli Koloft puts on a session’s PATH', () => {
     expect(fs.existsSync(path.join(home, 'Library', 'Caches', 'ms-playwright'))).toBe(false)
   }, 30_000)
 
+  it('with no Workbench address it says on stderr that this is not the Workbench browser, with an address it says nothing, and what the command prints on stdout is the same either way', () => {
+    const run = (address?: string): { stdout: string; stderr: string } =>
+      spawnSync(path.join(bin, 'playwright-cli'), ['--version'], {
+        encoding: 'utf8',
+        env: {
+          PATH: '/usr/bin:/bin',
+          HOME: scratch,
+          ...(address !== undefined && { PLAYWRIGHT_MCP_CDP_ENDPOINT: address })
+        },
+        timeout: 30_000
+      })
+    const driven = run('ws://127.0.0.1:4100/cdp/' + 'a'.repeat(32))
+    expect(driven.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/)
+    expect(driven.stderr).toBe('')
+    for (const undriven of [run(), run('')]) {
+      expect(undriven.stdout).toBe(driven.stdout)
+      expect(undriven.stderr).toMatch(/^koloft: .*not the Workbench browser.*\n$/)
+    }
+  }, 60_000)
+
   // ADR-0004
   it('removes an install whose app binary is gone and keeps one whose binary is still there', () => {
     const root = path.dirname(install)
