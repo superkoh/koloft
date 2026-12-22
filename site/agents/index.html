@@ -238,15 +238,15 @@
             closed, Koloft starts it again first. The report arrives marked
             <code class="nowrap">(From the session "…", id …:)</code>. When a session that
             <code class="nowrap">session new</code> started ends its first turn without reporting,
-            Koloft itself hands the starter the last thing it wrote in that turn, the same way. Its
-            later turns go back too, as long as the starter is still running. If it has already sent
-            its own <code class="nowrap">session send</code> report to the starter by then, Koloft
-            does not hand that turn's reply over as well. While the starter is running, such a turn
-            is the starter's to ask you about, so the started session's row gets no mark. Once you
-            type a message of your own into its tab after a turn has ended, its turns are its own
-            again until its starter writes to it or it reports to its starter; in that time a
-            finished turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a question
-            it asks does not count.
+            Koloft itself hands the starter the last thing that session wrote in that turn, the same
+            way. Its later turns go back too, as long as the starter is still running. If it has
+            already sent its own <code class="nowrap">session send</code> report to the starter by
+            then, Koloft does not hand that turn's reply over as well. While the starter is running,
+            such a turn is the starter's to ask you about, so the started session's row gets no
+            mark. Once you type a message of your own into its tab after a turn has ended, its turns
+            are its own again until its starter writes to it or it reports to its starter; in that
+            time a finished turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a
+            question it asks does not count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
