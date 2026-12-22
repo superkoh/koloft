@@ -15,8 +15,6 @@ import {
 import { verbsWaitingForOwner } from '../../src/main/agentShim'
 import { CONNECTOR_SETUP_VERB } from '@core/connector'
 
-vi.mock('node-pty', () => ({ spawn: vi.fn() }))
-
 const SAVED: ConnectorSecretSubmitResult = {
   ok: true,
   accountId: 'acc-1',

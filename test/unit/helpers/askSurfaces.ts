@@ -75,7 +75,7 @@ export class FakeTerminals extends EventEmitter {
     return kind ? { alive: true, kind } : undefined
   }
 
-  pidOf = (): number => process.pid
+  oncePidIsKnown = (_tabId: string, then: (pid: number) => void): void => then(process.pid)
   kill = (): void => {}
   wakeReady = (): void => {}
   clearResumeIntent = (): void => {}

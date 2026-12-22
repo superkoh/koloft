@@ -13,6 +13,10 @@ import {
   nativeDigestsIn,
   restoreNodeVariables
 } from '../../src/main/packagedLocks'
+// @ts-expect-error
+import { sealNativeDigests as untypedSeal } from '../../scripts/native-digests.cjs'
+
+const sealNativeDigests = untypedSeal as (app: string) => void
 
 const NODE_VARIABLES = ['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS'] as const
 const NODE_HAS_DEFAULT_CA_SETTER = typeof tls.setDefaultCACertificates === 'function'
@@ -84,11 +88,36 @@ function get(port: number): Promise<string> {
   })
 }
 
+const TERMINAL_HOST_FILES = [
+  'terminal-host/terminalHost.js',
+  'terminal-host/node_modules/node-pty/lib/index.js',
+  'terminal-host/node_modules/node-pty/build/Release/pty.node'
+]
+
+function anAppTheBuildSealed(name: string): { resources: string; notAsBuilt: () => string[] } {
+  const app = path.join(dir, name)
+  const resources = path.join(app, 'Contents', 'Resources')
+  for (const file of TERMINAL_HOST_FILES) {
+    fs.mkdirSync(path.dirname(path.join(resources, file)), { recursive: true })
+    fs.writeFileSync(path.join(resources, file), file)
+  }
+  const plist = path.join(app, 'Contents', 'Info.plist')
+  fs.writeFileSync(
+    plist,
+    '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n'
+  )
+  sealNativeDigests(app)
+  return {
+    resources,
+    notAsBuilt: () => changedNativeFiles(resources, nativeDigestsIn(fs.readFileSync(plist, 'utf8')))
+  }
+}
+
 describe('before anything else, the packaged app', () => {
-  it('reads the digest of each native file the build wrote into Info.plist, and finds a file that no longer matches it', () => {
-    fs.mkdirSync(path.join(dir, 'unpacked', 'a'), { recursive: true })
-    fs.writeFileSync(path.join(dir, 'unpacked', 'a', 'same.node'), 'same')
-    fs.writeFileSync(path.join(dir, 'unpacked', 'a', 'changed.node'), 'changed')
+  it('reads the digest of each file the build wrote into Info.plist, and finds a file that no longer matches it', () => {
+    fs.mkdirSync(path.join(dir, 'resources', 'a'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'resources', 'a', 'same.node'), 'same')
+    fs.writeFileSync(path.join(dir, 'resources', 'a', 'changed.node'), 'changed')
     const plist = `<plist version="1.0"><dict>
     <key>KoloftNativeDigests</key>
     <dict>
@@ -100,14 +129,47 @@ describe('before anything else, the packaged app', () => {
       <string>0967115f2813a3541eaef77de9d9d5773f1c0c04314b0bbfe4ff3b3b1c55b5d5</string>
     </dict>
   </dict></plist>`
-    expect(changedNativeFiles(path.join(dir, 'unpacked'), nativeDigestsIn(plist))).toEqual([
+    expect(changedNativeFiles(path.join(dir, 'resources'), nativeDigestsIn(plist))).toEqual([
       'a/changed.node',
       'a/missing.node'
     ])
     expect(
-      changedNativeFiles(path.join(dir, 'unpacked'), nativeDigestsIn('<plist/>'))
+      changedNativeFiles(path.join(dir, 'resources'), nativeDigestsIn('<plist/>'))
     ).toHaveLength(1)
   })
+
+  it.skipIf(process.platform !== 'darwin')(
+    "names a changed file of the terminal host, be it the host's own script, a script of node-pty or its native file, once the build has sealed them all",
+    () => {
+      const { resources, notAsBuilt } = anAppTheBuildSealed('Changed.app')
+      expect(notAsBuilt()).toEqual([])
+      for (const file of TERMINAL_HOST_FILES) {
+        fs.appendFileSync(path.join(resources, file), 'changed')
+        expect(notAsBuilt()).toEqual([file])
+        fs.writeFileSync(path.join(resources, file), file)
+      }
+    }
+  )
+
+  it.skipIf(process.platform !== 'darwin')(
+    'names a file or a link added to the terminal host folder after the build, one Node would load in place of node-pty too, and lets a file added anywhere else be',
+    () => {
+      const { resources, notAsBuilt } = anAppTheBuildSealed('Added.app')
+      fs.writeFileSync(path.join(resources, 'added.js'), '')
+      expect(notAsBuilt()).toEqual([])
+      for (const file of [
+        'terminal-host/node_modules/node-pty.js',
+        'terminal-host/node_modules/node-pty/lib/added.js'
+      ]) {
+        fs.writeFileSync(path.join(resources, file), '')
+        expect(notAsBuilt()).toEqual([file])
+        fs.rmSync(path.join(resources, file))
+      }
+      const link = 'terminal-host/node_modules/node-pty.js'
+      fs.symlinkSync(path.join(resources, 'added.js'), path.join(resources, link))
+      expect(notAsBuilt()).toEqual([link])
+    }
+  )
 
   it.skipIf(!NODE_HAS_DEFAULT_CA_SETTER)(
     'takes back the NODE_OPTIONS and NODE_EXTRA_CA_CERTS launchd gave it, the roots for its own https and both for every program it starts',

@@ -8,7 +8,8 @@ environment, sign-ins included.
 **Decision**: the build writes the SHA-256 of every file under `terminal-host` into
 `Info.plist` under `KoloftNativeDigests`. The packaged app starts at `out/main/boot.js`,
 which compares them before it loads `index.js` (which starts the host) and quits with a
-message when one differs or the digests are missing. Signing changes a Mach-O file's
+message when one differs, the digests are missing, or the folder holds a file with no
+digest (Node takes an added `node_modules/node-pty.js` before the `node-pty` folder). Signing changes a Mach-O file's
 bytes, so the custom signing step signs `pty.node` and `spawn-helper` first, writes the
 digests again, and then lets the usual signing sign the rest and leave them alone; an
 unsigned build writes them after packing. Of node-pty only what the host loads is

@@ -3,8 +3,6 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-vi.mock('node-pty', () => ({ spawn: vi.fn() }))
-
 import { agentGuide } from '../../src/shared/agentGuide'
 import {
   AGENT_TOOLS_OFF,

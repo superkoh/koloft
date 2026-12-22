@@ -6,6 +6,8 @@ import path from 'path'
 import tls from 'tls'
 
 const NATIVE_DIGESTS_KEY = 'KoloftNativeDigests'
+const FOLDER_WHERE_EVERY_FILE_HAS_A_DIGEST = 'terminal-host'
+const LEFT_BY_FINDER_IN_A_FOLDER_IT_SHOWED = '.DS_Store'
 const LAUNCHCTL_ANSWERS_WITHIN_MS = 2000
 // PLATFORM§92
 const SWITCHES_THAT_HAND_THE_APP_TO_ANOTHER_PROGRAM = [
@@ -33,13 +35,26 @@ export function nativeDigestsIn(infoPlist: string): Record<string, string> | und
   return Object.keys(digests).length ? digests : undefined
 }
 
+function filesIn(folder: string): string[] {
+  try {
+    return fs
+      .readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter(
+        (entry) => !entry.isDirectory() && entry.name !== LEFT_BY_FINDER_IN_A_FOLDER_IT_SHOWED
+      )
+      .map((entry) => path.join(entry.parentPath, entry.name))
+  } catch {
+    return []
+  }
+}
+
 // ADR-0060
 export function changedNativeFiles(
   resourcesDir: string,
   digests: Record<string, string> | undefined
 ): string[] {
   if (!digests) return ['(no digests in Info.plist)']
-  return Object.entries(digests)
+  const changed = Object.entries(digests)
     .filter(([file, digest]) => {
       try {
         const bytes = fs.readFileSync(path.join(resourcesDir, file))
@@ -49,6 +64,10 @@ export function changedNativeFiles(
       }
     })
     .map(([file]) => file)
+  const added = filesIn(path.join(resourcesDir, FOLDER_WHERE_EVERY_FILE_HAS_A_DIGEST))
+    .map((file) => path.relative(resourcesDir, file))
+    .filter((file) => !(file in digests))
+  return [...changed, ...added]
 }
 
 function fromLaunchd(name: string): string {
@@ -101,7 +120,7 @@ export function lockThePackagedApp(): boolean {
     nativeDigestsIn(fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8'))
   )
   if (!changed.length) return true
-  const message = `These files inside Koloft.app were changed after it was built:\n\n${changed.join('\n')}\n\nKoloft will not start. Install it again from koloft.ai.`
+  const message = `These files inside Koloft.app were changed or added after it was built:\n\n${changed.join('\n')}\n\nKoloft will not start. Install it again from koloft.ai.`
   console.error(message)
   if (process.env.KOLOFT_TEST_BACKGROUND !== '1')
     dialog.showErrorBox('Koloft cannot start', message)

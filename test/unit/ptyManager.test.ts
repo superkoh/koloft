@@ -1,35 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 
-const mocks = vi.hoisted(() => {
-  // PLATFORM§29
-  const state: {
-    processName: unknown
-    exit?: (e: { exitCode: number; signal?: number }) => void
-    data?: (d: string) => void
-  } = { processName: 'zsh' }
-  const proc = {
-    pid: 4242,
-    onData: (cb: (d: string) => void) => {
-      state.data = cb
-    },
-    onExit: (cb: (e: { exitCode: number; signal?: number }) => void) => {
-      state.exit = cb
-    },
-    write: (_data: string) => {},
-    resize: () => {},
-    kill: () => {},
-    get process(): string {
-      return state.processName as string
-    }
-  }
-  return { proc, state, spawn: vi.fn((..._args: unknown[]) => proc) }
-})
-vi.mock('node-pty', () => ({ spawn: mocks.spawn }))
-
 import { PtyManager, foregroundName, tabInstancePid } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
+import { FakeTerminals } from './helpers/fakeTerminals'
 
 const SHIM = { hookSettings: (): undefined => undefined }
 const SHIM_WITH_HOOKS = { hookSettings: (id: string) => `/koloft/hooks/${id}.json` }
@@ -65,12 +40,10 @@ const POLLUTANTS = {
 }
 
 let saved: Record<string, string | undefined>
+let terminals: FakeTerminals
 
 beforeEach(() => {
-  mocks.spawn.mockClear()
-  mocks.state.processName = 'zsh'
-  mocks.state.exit = undefined
-  mocks.state.data = undefined
+  terminals = new FakeTerminals()
   saved = {}
   for (const [k, v] of Object.entries(POLLUTANTS)) {
     saved[k] = process.env[k]
@@ -90,13 +63,12 @@ afterEach(() => {
 })
 
 function spawnedEnv(): Record<string, string> {
-  const opts = mocks.spawn.mock.calls[0][2] as { env: Record<string, string> }
-  return opts.env
+  return terminals.opened[0].asked.env
 }
 
 describe('PtyManager per-tab environment', () => {
   it("strips inherited env that would mislead a tab: a nested claude would skip its transcript, a parent Koloft's dirs would grow ghost rows in the parent, and a parent's ANT_ACCOUNT would mislabel every tab", () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir() })
     const env = spawnedEnv()
     for (const k of Object.keys(POLLUTANTS)) expect(env[k]).toBeUndefined()
@@ -105,10 +77,10 @@ describe('PtyManager per-tab environment', () => {
   })
 
   it("a Workbench shell's processes carry its session tab's id, so what they start counts as the session's after its tab id changes; a placeholder id such as a sleeping tab's asleep-1, which later runs hand out again, is never carried", () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const session = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     const envOf = (ownerTabId: string): Record<string, string> => {
-      mocks.spawn.mockClear()
+      terminals.opened.length = 0
       mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true, ownerTabId })
       return spawnedEnv()
     }
@@ -120,7 +92,7 @@ describe('PtyManager per-tab environment', () => {
     const outer = process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT
     process.env.CLAUDE_CODE_FORCE_SYNC_OUTPUT = 'inherited'
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       mgr.create({
         kind: 'claude',
         koloftShim: SHIM,
@@ -136,7 +108,7 @@ describe('PtyManager per-tab environment', () => {
       expect(spawnedEnv().CLAUDE_CODE_DECSTBM).toBe('1')
       expect(spawnedEnv().KOLOFT_AGY_LOG).toBe('/tab/agy.jsonl')
       expect(spawnedEnv().KOLOFT_NOTICE).toBe('/tab/pty-1.notice')
-      mocks.spawn.mockClear()
+      terminals.opened.length = 0
       mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().CLAUDE_CODE_FORCE_SYNC_OUTPUT).toBeUndefined()
       expect(spawnedEnv().KOLOFT_AGY_LOG).toBeUndefined()
@@ -147,7 +119,7 @@ describe('PtyManager per-tab environment', () => {
   })
 
   it('prepends the shim dir to PATH and injects the tab / reg / open / hook env', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.shimDir = '/koloft/shim'
     mgr.regDir = '/koloft/reg'
     mgr.openDir = '/koloft/opens'
@@ -165,8 +137,8 @@ describe('PtyManager per-tab environment', () => {
 
   it("hands the koloft request folder to every tab that runs Koloft's shim and to none that brings its own tools, and each skill plugin only to a launch that brings it", () => {
     const envFor = (args: Parameters<PtyManager['create']>[0]): Record<string, string> => {
-      mocks.spawn.mockClear()
-      const mgr = new PtyManager()
+      terminals.opened.length = 0
+      const mgr = new PtyManager(terminals)
       mgr.shimDir = '/koloft/shim'
       mgr.agentDir = '/koloft/agent'
       mgr.create(args)
@@ -202,7 +174,7 @@ describe('PtyManager per-tab environment', () => {
   })
 
   it('marks a global-terminal (utility) shell with KOLOFT_UTIL=1, the variable the shim hard block keys off', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
     const env = spawnedEnv()
     expect(env.KOLOFT_UTIL).toBe('1')
@@ -212,7 +184,7 @@ describe('PtyManager per-tab environment', () => {
   it('never leaks KOLOFT_UTIL into a session pty, even when Koloft itself inherited one', () => {
     process.env.KOLOFT_UTIL = '1'
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().KOLOFT_UTIL).toBeUndefined()
     } finally {
@@ -224,7 +196,7 @@ describe('PtyManager per-tab environment', () => {
     process.env.KOLOFT_AUX = '1'
     process.env.KOLOFT_AUX_TITLE = 'somebody else’s session'
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().KOLOFT_AUX).toBeUndefined()
       expect(spawnedEnv().KOLOFT_AUX_TITLE).toBeUndefined()
@@ -235,7 +207,7 @@ describe('PtyManager per-tab environment', () => {
   })
 
   it('withholds the session-bound env (registration, hook settings) from a utility shell so a claude -p there grows no ghost row, but keeps open interception and the rest', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.shimDir = '/koloft/shim'
     mgr.regDir = '/koloft/reg'
     mgr.openDir = '/koloft/opens'
@@ -264,7 +236,7 @@ describe('PtyManager per-tab environment', () => {
     process.env.PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS = '1'
     process.env.PLAYWRIGHT_MCP_OUTPUT_DIR = '/tmp/koloft-playwright/koloft-parent-tab'
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
       const env = spawnedEnv()
       expect(env.KOLOFT_CDP_DIR).toBeUndefined()
@@ -285,7 +257,7 @@ describe('PtyManager per-tab environment', () => {
 
   it('passes the browser endpoint and account a backend sets for its own tab to the process, over the inherited ones it removes', () => {
     const mine = 'ws://127.0.0.1:4100/cdp/' + 'b'.repeat(32)
-    new PtyManager().create({
+    new PtyManager(terminals).create({
       kind: 'agy',
       koloftShim: false,
       cwd: os.tmpdir(),
@@ -310,7 +282,7 @@ describe('PtyManager per-tab environment', () => {
   })
 
   it('forces a UTF-8 locale when none is inherited', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir() })
     expect(spawnedEnv().LANG).toBe('en_US.UTF-8')
   })
@@ -320,12 +292,12 @@ describe('PtyManager per-tab environment', () => {
     process.env.KOLOFT_KEYCHAIN_FILE = '/stale/keychain.json'
     try {
       delete process.env.KOLOFT_TEST_BACKGROUND
-      new PtyManager().create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+      new PtyManager(terminals).create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().KOLOFT_KEYCHAIN_FILE).toBeUndefined()
 
-      mocks.spawn.mockClear()
+      terminals.opened.length = 0
       process.env.KOLOFT_TEST_BACKGROUND = '1'
-      new PtyManager().create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+      new PtyManager(terminals).create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().KOLOFT_KEYCHAIN_FILE).toBe('/stale/keychain.json')
     } finally {
       delete process.env.KOLOFT_KEYCHAIN_FILE
@@ -337,9 +309,9 @@ describe('PtyManager per-tab environment', () => {
 
 describe('PtyManager handles after the pty exits', () => {
   it('keeps an exited pty findable through get() until reapDead() runs at teardown, so a late SessionStart hook for a tab that just died still finds its handle', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-    mocks.state.exit?.({ exitCode: 0 })
+    terminals.last.ends({ exitCode: 0 })
     expect(mgr.get(h.id)).toBe(h)
     expect(h.alive).toBe(false)
 
@@ -348,36 +320,31 @@ describe('PtyManager handles after the pty exits', () => {
   })
 
   it('says a pty ended by kill() was ended by Koloft, and one that exited on its own was not — the line between a closed tab and an unexpected exit', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const exits: { endedByKoloft: boolean }[] = []
     mgr.on('exit', (e) => exits.push(e))
     const killed = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     mgr.kill(killed.id)
-    mocks.state.exit?.({ exitCode: 0, signal: 1 })
+    terminals.last.ends({ exitCode: 0, signal: 1 })
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-    mocks.state.exit?.({ exitCode: 1 })
+    terminals.last.ends({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
   })
 
   describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {
     const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
     const tooLongToType = `echo ${'x'.repeat(2000)}`
-    let kill: MockInstance
-    beforeEach(() => {
-      kill = vi.spyOn(mocks.proc, 'kill')
-    })
     afterEach(() => {
       vi.restoreAllMocks()
     })
     const refusedLeavesNothing = (mgr: PtyManager, start: () => unknown): void => {
       expect(start).toThrow(full)
-      expect(mocks.spawn).toHaveBeenCalledTimes(1)
-      expect(kill).toHaveBeenCalledTimes(1)
+      expect(terminals.opened.map((terminal) => terminal.timesHungUp)).toEqual([1])
       expect(mgr.list()).toEqual([])
     }
 
     it('the launch line itself writes the tab files and that write fails', () => {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       refusedLeavesNothing(mgr, () =>
         mgr.create({
           kind: 'claude',
@@ -391,7 +358,7 @@ describe('PtyManager handles after the pty exits', () => {
     })
 
     it('a line too long to type is written to a file and that write fails after an earlier one worked', async () => {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       const write = fs.writeFileSync
       const written: string[] = []
       vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
@@ -418,7 +385,7 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
   it('checks again only when woken for that tab, answers false at its deadline, and false as soon as the pty exits', async () => {
     vi.useFakeTimers()
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
       let ready = false
       let checks = 0
@@ -442,7 +409,7 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
       await expect(mgr.whenReady(h.id, isReady, 0)).resolves.toBe(false)
 
       const exiting = mgr.whenReady(h.id, isReady, 60_000)
-      mocks.state.exit?.({ exitCode: 0 })
+      terminals.last.ends({ exitCode: 0 })
       await expect(exiting).resolves.toBe(false)
     } finally {
       vi.useRealTimers()
@@ -452,7 +419,7 @@ describe('PtyManager.whenReady: waiting until a tab can be typed into', () => {
 
 describe('PtyManager.timesKoloftReached: how often Koloft typed or sent something into a tab', () => {
   it('counts what goes through type and every message Koloft marks, and not a bare write, the way the owner’s keys come in', async () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     const before = mgr.timesKoloftReached(h.id)
     mgr.write(h.id, 'hello')
@@ -467,32 +434,22 @@ describe('PtyManager.timesKoloftReached: how often Koloft typed or sent somethin
 
 describe('PtyManager.paste: a ✎ comment reaches the tool with the hunk pasted and the note typed', () => {
   it('writes the pasted part as one bracketed paste that starts with two line feeds, so it never runs on from what the input box already holds, and nothing else when there is nothing to type after it', async () => {
-    const write = vi.spyOn(mocks.proc, 'write')
-    try {
-      const mgr = new PtyManager()
-      const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-      write.mockClear()
-      await mgr.paste(h.id, 'a.md\n```diff\n+b\n```\n')
-      expect(write.mock.calls.map(([d]) => d)).toEqual([
-        '\x1b[200~\n\na.md\n```diff\n+b\n```\n\x1b[201~'
-      ])
-    } finally {
-      write.mockRestore()
-    }
+    const mgr = new PtyManager(terminals)
+    const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    await mgr.paste(h.id, 'a.md\n```diff\n+b\n```\n')
+    expect(terminals.last.written).toEqual(['\x1b[200~\n\na.md\n```diff\n+b\n```\n\x1b[201~'])
   })
 
   it('types the note after the paste ends, in writes short enough that claude takes them as typing, without splitting a character or losing one', async () => {
     vi.useFakeTimers()
-    const write = vi.spyOn(mocks.proc, 'write')
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       const h = mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-      write.mockClear()
       const note = 'keep the old name 🙂 because\n'.repeat(12) + 'reply with one word'
       const done = mgr.paste(h.id, 'hunk\n\n', note)
       await vi.runAllTimersAsync()
       await done
-      const [pasted, ...typed] = write.mock.calls.map(([d]) => d)
+      const [pasted, ...typed] = terminals.last.written
       expect(pasted).toBe('\x1b[200~\n\nhunk\n\n\x1b[201~')
       expect(typed.length).toBeGreaterThan(1)
       expect(typed.join('')).toBe(note)
@@ -502,14 +459,13 @@ describe('PtyManager.paste: a ✎ comment reaches the tool with the hunk pasted 
         expect(Buffer.from(piece).toString()).toBe(piece)
       }
     } finally {
-      write.mockRestore()
       vi.useRealTimers()
     }
   })
 })
 
 it("puts a tab's account line above the program's first output, once, the way the Claude shim prints its own before claude starts", () => {
-  const mgr = new PtyManager()
+  const mgr = new PtyManager(terminals)
   const seen: string[] = []
   mgr.on('data', (d: { data: string }) => seen.push(d.data))
   mgr.create({
@@ -519,14 +475,14 @@ it("puts a tab's account line above the program's first output, once, the way th
     banner: 'koloft: → ann · 5h 10%'
   })
   expect(seen).toEqual([])
-  mocks.state.data!('\x1b[6n')
-  mocks.state.data!('prompt')
+  terminals.last.says('\x1b[6n')
+  terminals.last.says('prompt')
   expect(seen).toEqual(['koloft: → ann · 5h 10%\r\n\x1b[6n', 'prompt'])
 })
 
 // CC§12
 it("tells which tab got input, so a remote tab's sync wakes, but not for a mouse move or a focus change", () => {
-  const mgr = new PtyManager()
+  const mgr = new PtyManager(terminals)
   const typed: string[] = []
   mgr.on('typed', (tabId: string) => typed.push(tabId))
   const tab = mgr.create({ kind: 'codex', ...CODEX_TAB_ENV, cwd: os.tmpdir() })
@@ -543,20 +499,13 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   const LAUNCH = 'exec claude --resume abc'
   const ZSH_PROMPT = '\x1b[0m\x1b[27m\x1b[24m\x1b[Jme@mac ~ % \x1b[K\x1b[?2004h'
 
-  let write: MockInstance<typeof mocks.proc.write>
-  beforeEach(() => {
-    vi.useFakeTimers()
-    write = vi.spyOn(mocks.proc, 'write')
-  })
-  afterEach(() => {
-    write.mockRestore()
-    vi.useRealTimers()
-  })
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
 
   const BOTH = [SETUP + '\r' + LAUNCH + '\r']
-  const typed = (): string[] => write.mock.calls.map(([d]) => d)
+  const typed = (): string[] => terminals.last.written.slice()
   const launch = (launchCommand = LAUNCH, kind: 'claude' | 'shell' = 'claude') => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const tab = mgr.create({
       kind,
       koloftShim: SHIM,
@@ -571,34 +520,34 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   const SHELL_TAKES_A_LINE = '\x1b[?2004l\r\r\n'
   const BRACKETED_PASTE_ON = '\x1b[?2004h'
   const shellTakesBothLinesAndTheAgentStarts = (): void => {
-    mocks.state.data?.(SHELL_TAKES_A_LINE)
-    mocks.state.data?.(ZSH_PROMPT)
-    mocks.state.data?.(SHELL_TAKES_A_LINE)
-    mocks.state.data?.(BRACKETED_PASTE_ON)
+    terminals.last.says(SHELL_TAKES_A_LINE)
+    terminals.last.says(ZSH_PROMPT)
+    terminals.last.says(SHELL_TAKES_A_LINE)
+    terminals.last.says(BRACKETED_PASTE_ON)
   }
 
   it('types nothing while the rc files still run, then both lines in order the moment the line editor turns on bracketed paste, and nothing again', () => {
     launch()
-    mocks.state.data?.('Last login: Fri Oct  9 on ttys004\r\nrc output\r\n')
+    terminals.last.says('Last login: Fri Oct  9 on ttys004\r\nrc output\r\n')
     expect(typed()).toEqual([])
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     expect(typed()).toEqual(BOTH)
-    mocks.state.data?.('\x1b[?2004h')
+    terminals.last.says('\x1b[?2004h')
     vi.runAllTimers()
     expect(typed()).toEqual(BOTH)
   })
 
   it('still sees the signal when the pty splits it across two chunks', () => {
     launch()
-    mocks.state.data?.(ZSH_PROMPT.slice(0, -4))
+    terminals.last.says(ZSH_PROMPT.slice(0, -4))
     expect(typed()).toEqual([])
-    mocks.state.data?.(ZSH_PROMPT.slice(-4))
+    terminals.last.says(ZSH_PROMPT.slice(-4))
     expect(typed()).toEqual(BOTH)
   })
 
   it("takes macOS bash 3.2's meta-key switch as the same signal, since its readline has no bracketed paste", () => {
     launch()
-    mocks.state.data?.('\x1b[?1034hMac:~ me$ ')
+    terminals.last.says('\x1b[?1034hMac:~ me$ ')
     expect(typed()).toEqual(BOTH)
   })
 
@@ -608,19 +557,19 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     expect(typed()).toEqual([])
     vi.advanceTimersByTime(1)
     expect(typed()).toEqual(BOTH)
-    mocks.state.data?.('\x1b[?2004h')
+    terminals.last.says('\x1b[?2004h')
     expect(typed()).toEqual(BOTH)
   })
 
   it('types a command too long for one line of a busy tty as a file the shell sources, and removes the file when the pty exits', async () => {
     const remoteLine = 'h=$(ssh -n host true); ' + 'x'.repeat(1100)
     launch(remoteLine)
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     const [line] = typed()
     const file = /^[^\r]*\r\. '([^']+)'\r$/.exec(line)?.[1] ?? ''
     expect(line.startsWith(SETUP + '\r')).toBe(true)
     expect(fs.readFileSync(file, 'utf8')).toBe(remoteLine + '\n')
-    mocks.state.exit?.({ exitCode: 0 })
+    terminals.last.ends({ exitCode: 0 })
     vi.useRealTimers()
     await vi.waitFor(() => expect(fs.existsSync(file)).toBe(false))
   })
@@ -631,14 +580,14 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('\x1b[I')
     type('ello\r')
     expect(typed()).toEqual([])
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     type('!')
     expect(typed()).toEqual(BOTH)
-    mocks.state.data?.(SHELL_TAKES_A_LINE)
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(SHELL_TAKES_A_LINE)
+    terminals.last.says(ZSH_PROMPT)
     expect(typed()).toEqual(BOTH)
-    mocks.state.data?.(SHELL_TAKES_A_LINE)
-    mocks.state.data?.(BRACKETED_PASTE_ON)
+    terminals.last.says(SHELL_TAKES_A_LINE)
+    terminals.last.says(BRACKETED_PASTE_ON)
     expect(typed()).toEqual([...BOTH, 'hello'])
     await vi.advanceTimersByTimeAsync(300)
     expect(typed()).toEqual([...BOTH, 'hello', '\r'])
@@ -651,7 +600,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   it('keeps what a person types while the held keys go out behind them, so it never lands between a held line and its Enter', async () => {
     const type = launch()
     type('hello\r')
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     type(' world')
     expect(typed()).toEqual([...BOTH, 'hello'])
@@ -662,7 +611,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   it('stops giving the held keys at a Ctrl+C, so a line the person cancelled is never sent', async () => {
     const type = launch()
     type('a\rb\r')
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     expect(typed()).toEqual([...BOTH, 'a'])
     type('\x03')
@@ -676,7 +625,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('one\x1b\rtwo')
     type(paste)
     type('\r')
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     await vi.advanceTimersByTimeAsync(600)
     expect(typed()).toEqual([...BOTH, 'one\x1b\rtwo', paste, '\r'])
@@ -685,16 +634,16 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   it("takes the agent's first bracketed-paste switch as its signal behind macOS bash 3.2, whose readline never switches it", () => {
     const type = launch()
     type('hi')
-    mocks.state.data?.('\x1b[?1034hMac:~ me$ ')
+    terminals.last.says('\x1b[?1034hMac:~ me$ ')
     expect(typed()).toEqual(BOTH)
-    mocks.state.data?.(BRACKETED_PASTE_ON)
+    terminals.last.says(BRACKETED_PASTE_ON)
     expect(typed()).toEqual([...BOTH, 'hi'])
   })
 
   it('gives the agent the held keys as soon as its session binds, for an agent that never turns bracketed paste on', () => {
     const type = launch()
     type('hi')
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     type('!')
     expect(typed()).toEqual(BOTH)
     type.sessionBinds()
@@ -719,7 +668,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('\x1b]11;rgb:0000/0000/0000\x1b\\')
     type('x')
     expect(typed()).toEqual(['\x1b[12;1R', '\x1b[?1;2c', '\x1b]11;rgb:0000/0000/0000\x1b\\'])
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     expect(typed().slice(-2)).toEqual([BOTH[0], 'x'])
   })
@@ -730,7 +679,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     type('\x03')
     type('hi')
     expect(typed()).toEqual(['\x03'])
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     shellTakesBothLinesAndTheAgentStarts()
     expect(typed()).toEqual(['\x03', BOTH[0], 'hi'])
   })
@@ -739,7 +688,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
     const type = launch(LAUNCH, 'shell')
     type('ls\r')
     expect(typed()).toEqual([])
-    mocks.state.data?.(ZSH_PROMPT)
+    terminals.last.says(ZSH_PROMPT)
     expect(typed()).toEqual(BOTH)
     shellTakesBothLinesAndTheAgentStarts()
     await vi.advanceTimersByTimeAsync(300)
@@ -747,7 +696,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
   })
 
   it('types nothing into a pty Koloft did not start a shell in, and holds none of its keys', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const tab = mgr.create({
       kind: 'codex',
       koloftShim: false,
@@ -755,7 +704,7 @@ describe('PtyManager types the PATH line and the launch line once the login shel
       executable: '/bin/codex'
     })
     mgr.write(tab.id, 'h')
-    mocks.state.data?.('\x1b[?2004h')
+    terminals.last.says('\x1b[?2004h')
     vi.runAllTimers()
     expect(typed()).toEqual(['h'])
   })
@@ -763,12 +712,12 @@ describe('PtyManager types the PATH line and the launch line once the login shel
 
 describe('PtyManager opens a session tab at the size the session screen was last fitted to', () => {
   const sizeOfSpawn = (call: number): { cols: number; rows: number } => {
-    const { cols, rows } = mocks.spawn.mock.calls[call][2] as { cols: number; rows: number }
+    const { cols, rows } = terminals.opened[call].asked
     return { cols, rows }
   }
 
   it("every agent's tab and a plain terminal tab start at the last fitted session screen, a Workbench terminal still at 80 by 24, and all of them at 80 by 24 before any fit", () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     expect(sizeOfSpawn(0)).toEqual({ cols: 80, rows: 24 })
 
@@ -776,10 +725,10 @@ describe('PtyManager opens a session tab at the size the session screen was last
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
     expect(sizeOfSpawn(1)).toEqual({ cols: 80, rows: 24 })
 
-    mocks.spawn.mockClear()
+    terminals.opened.length = 0
     for (const kind of ['claude', 'codex', 'agy', 'shell'] as const)
       mgr.create({ kind, koloftShim: SHIM, cwd: os.tmpdir() })
-    expect(mocks.spawn.mock.calls.map((_, call) => sizeOfSpawn(call))).toEqual(
+    expect(terminals.opened.map((_, call) => sizeOfSpawn(call))).toEqual(
       Array(4).fill({ cols: 140, rows: 49 })
     )
   })
@@ -787,7 +736,11 @@ describe('PtyManager opens a session tab at the size the session screen was last
 
 describe('tabInstancePid', () => {
   it('answers process.pid for an id PtyManager.create() minted and null for a malformed id, so a registration from another live Koloft is left alone', () => {
-    const h = new PtyManager().create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
+    const h = new PtyManager(terminals).create({
+      kind: 'claude',
+      koloftShim: SHIM,
+      cwd: os.tmpdir()
+    })
     expect(tabInstancePid(h.id)).toBe(process.pid)
     expect(tabInstancePid(`pty-${(98765).toString(36)}-3`)).toBe(98765)
     expect(tabInstancePid('tab-1')).toBeNull()
@@ -798,8 +751,8 @@ describe('tabInstancePid', () => {
 
 describe('PtyManager.nextId', () => {
   it('two Koloft runs that get the same pid mint different tab ids, so an id saved before a restart never names a tab of a later run', () => {
-    const earlierRun = new PtyManager()
-    const laterRun = new PtyManager()
+    const earlierRun = new PtyManager(terminals)
+    const laterRun = new PtyManager(terminals)
     const earlierIds = [earlierRun.nextId(), earlierRun.nextId()]
     const laterIds = [laterRun.nextId(), laterRun.nextId()]
     expect(laterIds.filter((id) => earlierIds.includes(id))).toEqual([])
@@ -808,7 +761,7 @@ describe('PtyManager.nextId', () => {
 
 describe("BB-E27: a scheduled run's first prompt and session name reach only the tab that asked for them", () => {
   function envOf(call: number): Record<string, string> {
-    return (mocks.spawn.mock.calls[call][2] as { env: Record<string, string> }).env
+    return terminals.opened[call].asked.env
   }
 
   it('never lets an inherited first prompt, session name or port offset reach an ordinary tab', () => {
@@ -816,7 +769,7 @@ describe("BB-E27: a scheduled run's first prompt and session name reach only the
     process.env.KOLOFT_SESSION_NAME = 'x'
     process.env.KOLOFT_PORT_OFFSET = '7'
     try {
-      const mgr = new PtyManager()
+      const mgr = new PtyManager(terminals)
       mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
       expect(spawnedEnv().KOLOFT_FIRST_PROMPT).toBeUndefined()
       expect(spawnedEnv().KOLOFT_SESSION_NAME).toBeUndefined()
@@ -829,7 +782,7 @@ describe("BB-E27: a scheduled run's first prompt and session name reach only the
   })
 
   it('gives the asking tab its own keys and the next tab none of them', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.create({
       kind: 'claude',
       koloftShim: SHIM,
@@ -850,7 +803,7 @@ describe("BB-E27: a scheduled run's first prompt and session name reach only the
   })
 
   it('ignores any other key someone puts in that object, so a PATH there cannot undo the shim line', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.shimDir = '/koloft/shim'
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     mgr.create({
@@ -869,7 +822,7 @@ describe("BB-E27: a scheduled run's first prompt and session name reach only the
   })
 
   it('leaves PATH exactly as the tab would have had it', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.shimDir = '/koloft/shim'
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     mgr.create({
@@ -889,61 +842,38 @@ describe('PtyManager utility-shell process title', () => {
     return seen
   }
 
-  beforeEach(() => vi.useFakeTimers())
-  afterEach(() => vi.useRealTimers())
-
-  it('reports a utility shell’s foreground process as it changes', () => {
-    const mgr = new PtyManager()
+  it('reports a utility shell’s foreground process as it changes, each name once', () => {
+    const mgr = new PtyManager(terminals)
     const seen = titles(mgr)
     const h = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    mocks.state.processName = 'node'
-    vi.advanceTimersByTime(2000)
-    expect(seen).toEqual([{ id: h.id, name: 'node' }])
-  })
-
-  it('reports each name once — an idle shell is silent', () => {
-    const mgr = new PtyManager()
-    const seen = titles(mgr)
-    mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    vi.advanceTimersByTime(2000)
-    vi.advanceTimersByTime(2000)
-    expect(seen.map((t) => t.name)).toEqual(['zsh'])
+    for (const name of ['zsh', 'node', 'node']) terminals.last.nowRuns(name)
+    expect(seen).toEqual([
+      { id: h.id, name: 'zsh' },
+      { id: h.id, name: 'node' }
+    ])
   })
 
   it('reports the command name, never the spawn-file path node-pty falls back to', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const seen = titles(mgr)
-    mocks.state.processName = '/bin/zsh'
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    vi.advanceTimersByTime(2000)
+    terminals.last.nowRuns('/bin/zsh')
     expect(seen.map((t) => t.name)).toEqual(['zsh'])
   })
 
-  it('never polls a pty that is not a utility shell', () => {
-    const mgr = new PtyManager()
-    const seen = titles(mgr)
-    mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
-    mocks.state.processName = 'node'
-    vi.advanceTimersByTime(10_000)
-    expect(seen).toEqual([])
-  })
-
-  // PLATFORM§29
-  it('survives a foreground-process read that answers undefined instead of crashing main from the poll timer', () => {
-    const mgr = new PtyManager()
-    const seen = titles(mgr)
-    mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    vi.advanceTimersByTime(2000)
-    mocks.state.processName = undefined
-    expect(() => vi.advanceTimersByTime(2000)).not.toThrow()
-    expect(seen.map((t) => t.name)).toEqual(['zsh'])
-    mocks.state.processName = 'node'
-    vi.advanceTimersByTime(2000)
-    expect(seen.map((t) => t.name)).toEqual(['zsh', 'node'])
+  it('has the running program looked up for a utility shell on this Mac, and never for a session tab or a shell on another machine', () => {
+    const mgr = new PtyManager(terminals)
+    const looksUpTheProgramOf = (args: Partial<Parameters<PtyManager['create']>[0]>): boolean => {
+      mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), ...args })
+      return terminals.last.asked.namesItsProgram
+    }
+    expect(looksUpTheProgramOf({ util: true })).toBe(true)
+    expect(looksUpTheProgramOf({ kind: 'claude' })).toBe(false)
+    expect(looksUpTheProgramOf({ util: true, utilMachine: 'box' })).toBe(false)
   })
 
   it('names a utility shell on another machine only from what the machine says, never from the ssh this Mac runs it through', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const seen = titles(mgr)
     const cwds: { id: string; cwd: string }[] = []
     mgr.on('cwd', (c: { id: string; cwd: string }) => cwds.push(c))
@@ -954,10 +884,7 @@ describe('PtyManager utility-shell process title', () => {
       util: true,
       utilMachine: 'box'
     })
-    mocks.state.processName = 'ssh'
-    mocks.state.data?.(`\x1b]7;file://${os.hostname()}/Users/me\x07`)
-    vi.advanceTimersByTime(10_000)
-    expect(seen).toEqual([])
+    terminals.last.says(`\x1b]7;file://${os.hostname()}/Users/me\x07`)
     expect(cwds).toEqual([])
     mgr.shellOnMachineSaid('box', h.id, 'bash', '/home/u/proj')
     mgr.shellOnMachineSaid('box', h.id, 'bash', '/home/u/proj')
@@ -965,17 +892,6 @@ describe('PtyManager utility-shell process title', () => {
     mgr.shellOnMachineSaid('box', h.id, '/usr/bin/vim', '/home/u/a dir')
     expect(seen.map((t) => t.name)).toEqual(['bash', 'vim'])
     expect(cwds.map((c) => c.cwd)).toEqual(['ssh://box/home/u/proj', 'ssh://box/home/u/a dir'])
-  })
-
-  it('stops polling once the shell exits', () => {
-    const mgr = new PtyManager()
-    const seen = titles(mgr)
-    mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: os.tmpdir(), util: true })
-    vi.advanceTimersByTime(2000)
-    mocks.state.exit?.({ exitCode: 0 })
-    mocks.state.processName = 'node'
-    vi.advanceTimersByTime(10_000)
-    expect(seen.map((t) => t.name)).toEqual(['zsh'])
   })
 })
 
@@ -988,51 +904,51 @@ describe('PtyManager utility-shell cwd tracking (D13)', () => {
   const report = (dir: string): string => `\x1b]7;file://${os.hostname()}${dir}\x07`
 
   it('reports a utility shell’s directory when its OSC 7 says it moved', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     const h = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
-    mocks.state.data?.(`$ cd /var/log\r\n${report('/var/log')}`)
+    terminals.last.says(`$ cd /var/log\r\n${report('/var/log')}`)
     expect(seen).toEqual([{ id: h.id, cwd: '/var/log' }])
     expect(mgr.get(h.id)?.cwd).toBe('/var/log')
   })
 
   it('stays silent while the shell keeps reporting the directory it is already in', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     const h = mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
-    mocks.state.data?.(report('/tmp'))
-    mocks.state.data?.(report('/tmp'))
+    terminals.last.says(report('/tmp'))
+    terminals.last.says(report('/tmp'))
     expect(seen).toEqual([])
-    mocks.state.data?.(report('/tmp/sub'))
+    terminals.last.says(report('/tmp/sub'))
     expect(seen).toEqual([{ id: h.id, cwd: '/tmp/sub' }])
   })
 
   it('reassembles a report torn across two pty chunks', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
     const whole = report('/tmp/torn')
-    mocks.state.data?.(whole.slice(0, 12))
+    terminals.last.says(whole.slice(0, 12))
     expect(seen).toEqual([])
-    mocks.state.data?.(whole.slice(12))
+    terminals.last.says(whole.slice(12))
     expect(seen.map((c) => c.cwd)).toEqual(['/tmp/torn'])
   })
 
   it('never tracks a pty that is not a utility shell', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const seen = cwds(mgr)
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: '/tmp' })
-    mocks.state.data?.(report('/var/log'))
+    terminals.last.says(report('/var/log'))
     expect(seen).toEqual([])
   })
 
   it('still forwards the raw data it parsed', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     const chunks: string[] = []
     mgr.on('data', (d: { data: string }) => chunks.push(d.data))
     mgr.create({ kind: 'shell', koloftShim: SHIM, cwd: '/tmp', util: true })
     const chunk = `ls\r\n${report('/tmp/x')}`
-    mocks.state.data?.(chunk)
+    terminals.last.says(chunk)
     expect(chunks).toEqual([chunk])
   })
 })
@@ -1055,11 +971,11 @@ describe("foregroundName: node-pty's report is untrusted input whatever its typi
 })
 
 it('starts a program asked to sit above its tools through taskpolicy -a, its own arguments after it, and any other program directly', () => {
-  const mgr = new PtyManager()
+  const mgr = new PtyManager(terminals)
   const tab = { kind: 'agy', koloftShim: false, cwd: '/repo', executable: '/bin/agy' } as const
   mgr.create({ ...tab, argv: ['resume', 'abc'], aboveItsTools: true })
   mgr.create({ ...tab, argv: ['resume', 'abc'] })
-  expect(mocks.spawn.mock.calls.map(([file, args]) => [file, args])).toEqual([
+  expect(terminals.opened.map(({ asked }) => [asked.file, asked.args])).toEqual([
     ['/usr/sbin/taskpolicy', ['-a', '/bin/agy', 'resume', 'abc']],
     ['/bin/agy', ['resume', 'abc']]
   ])
@@ -1067,7 +983,7 @@ it('starts a program asked to sit above its tools through taskpolicy -a, its own
 
 describe('Codex native terminal isolation', () => {
   it('spawns the native binary with argv and gives it no Claude Workbench or account injection', () => {
-    const mgr = new PtyManager()
+    const mgr = new PtyManager(terminals)
     mgr.shimDir = '/koloft/shim'
     mgr.regDir = '/koloft/register'
     mgr.openDir = '/koloft/open'
@@ -1083,16 +999,12 @@ describe('Codex native terminal isolation', () => {
         executable: '/bin/codex',
         argv: ['--remote', 'unix:///private/session.sock']
       })
-      const [binary, args, options] = mocks.spawn.mock.calls[0] as [
-        string,
-        string[],
-        { env: Record<string, string> }
-      ]
-      expect(binary).toBe('/bin/codex')
+      const { file, args, env } = terminals.last.asked
+      expect(file).toBe('/bin/codex')
       expect(args).toEqual(['--remote', 'unix:///private/session.sock'])
-      expect(Object.keys(options.env).filter((k) => k.startsWith('KOLOFT_'))).toEqual([])
-      expect(options.env.CODEX_HOME).toBe('/chosen/codex/config')
-      expect(options.env.PATH?.split(':')).not.toContain(mgr.shimDir)
+      expect(Object.keys(env).filter((k) => k.startsWith('KOLOFT_'))).toEqual([])
+      expect(env.CODEX_HOME).toBe('/chosen/codex/config')
+      expect(env.PATH?.split(':')).not.toContain(mgr.shimDir)
     } finally {
       if (originalHome === undefined) delete process.env.CODEX_HOME
       else process.env.CODEX_HOME = originalHome

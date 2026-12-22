@@ -62,7 +62,7 @@ export let home: string
 export let repo: string
 export let gemini: string
 export let sessions: AgySessions
-export let pty: EventEmitter & { write: ReturnType<typeof vi.fn>; type: ReturnType<typeof vi.fn> }
+export let pty: EventEmitter & Record<'write' | 'type' | 'oncePidIsKnown', ReturnType<typeof vi.fn>>
 export let runtime: SessionRuntime
 export let created: {
   id: string
@@ -356,7 +356,7 @@ export function useAgySessions(): void {
           return { id: args.id, startedAt: Date.now() }
         }
       ),
-      pidOf: vi.fn(() => process.pid),
+      oncePidIsKnown: vi.fn((_id: string, then: (pid: number) => void) => then(process.pid)),
       write: vi.fn(),
       type: vi.fn(async () => undefined),
       wakeReady: vi.fn(),

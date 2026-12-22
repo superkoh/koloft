@@ -74,7 +74,7 @@ export function terminals(prefix: string) {
       return { id, startedAt: Date.now() }
     },
     get: () => undefined,
-    pidOf: () => process.pid,
+    oncePidIsKnown: (_tabId: string, then: (pid: number) => void) => then(process.pid),
     write: () => {},
     type: async () => true,
     wakeReady: () => {},

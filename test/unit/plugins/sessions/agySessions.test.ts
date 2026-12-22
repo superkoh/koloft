@@ -1390,6 +1390,21 @@ describe('answering what agy asks (AGY§14 AGY§16 AGY§19)', () => {
     expect(await sessions.deliver(id, 'again')).toBe(false)
   })
 
+  it("opens the tab before it knows its agy's process id, and reaches that agy's API once it does", async () => {
+    let pidIsKnown = (_pid: number): void => {}
+    pty.oncePidIsKnown.mockImplementationOnce((_id: string, then: (pid: number) => void) => {
+      pidIsKnown = then
+    })
+    fake.apiAnswers = true
+    fake.trajectory = waitingStep({})
+    const { id } = await launch()
+    pidIsKnown(process.pid)
+    title(id, { conversation_id: A, model: { id: 'gemini-3.1-pro-low' } })
+    say(id, state('idle'))
+    expect(await sessions.deliver(id, 'hi')).toBe(true)
+    expect(sent('SendUserCascadeMessage')).toMatchObject([{ items: [{ text: 'hi' }] }])
+  })
+
   it("a message agy's API does not take leaves one line in Koloft's log naming the tab and what the API answered, never the message or the tab's API token, and a message it takes leaves none", async () => {
     const linesAbout = koloftLogLinesAbout()
     fake.trajectory = waitingStep({})

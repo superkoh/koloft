@@ -199,6 +199,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
       },
       get: () => undefined,
       pidOf: () => undefined,
+      oncePidIsKnown: () => {},
       kill: () => {},
       on: () => {},
       write: () => {},
