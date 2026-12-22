@@ -1,3 +1,4 @@
+import path from 'path'
 import type { Browser, ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
@@ -21,6 +22,7 @@ import {
   openBrowser,
   openTabs,
   openViaAgent,
+  pictureCentre,
   tabTitles,
   windowStates
 } from './helpers/browser'
@@ -187,7 +189,7 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
     })
   })
 
-  test('a page that a session’s agent opens from a link or window.open, also one opened empty and given its address after, lands in that session’s Workbench as one tab the agent can use, not in the session on screen and not in a window', async ({
+  test('a page that a session’s agent opens from a link or window.open, also one opened empty and given its address after, lands in that session’s Workbench as one tab that talks to the page that opened it and that the agent can use, take a picture of and reload, not in the session on screen and not in a window', async ({
     app,
     page,
     env
@@ -201,7 +203,11 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           const ctx = clientA.contexts()[0]
           const opener = await ctx.newPage()
           const blank = server.page('/pop-blank', '<title>PopBlank</title>b')
-          const win = server.page('/pop-win', '<title>PopWin</title>w')
+          const win = server.page(
+            '/pop-win',
+            '<title>PopWin</title><body style="background:rgb(200,10,10)"><script>' +
+              'opener.postMessage("PopWin is here", "*")</script>'
+          )
           const later = server.page(
             '/pop-later',
             `<title>PopLater</title><button onclick="this.textContent = 'pressed'">press</button>`
@@ -210,8 +216,9 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
           const openerUrl = server.page(
             '/opener',
             `<title>Opener</title><a id="blank" target="_blank" href="${blank}">blank</a>` +
-              `<button id="win" onclick="window.open('${win}')">win</button>` +
+              `<button id="win" onclick="window.popped = window.open('${win}')">win</button><p id="heard"></p>` +
               '<button id="later">later</button><button id="sized">sized</button><script>' +
+              'addEventListener("message", (e) => { document.getElementById("heard").textContent = e.data });' +
               `document.getElementById("later").onclick = () => { const w = window.open(""); w.location = "${later}" };` +
               'document.getElementById("sized").onclick = () => {' +
               'const w = window.open("", "_blank", "width=400,height=300"); w.document.write("Loading");' +
@@ -237,7 +244,22 @@ test.describe('CDP client lifecycle: the user always wins, and a connected clien
             .locator('button')
           await operated.click()
           await expect(operated).toHaveText('pressed')
-          for (const opened of ['/pop-later', '/pop-sized']) expect(server.count(opened)).toBe(1)
+          for (const opened of ['/pop-blank', '/pop-win', '/pop-later', '/pop-sized'])
+            expect(server.count(opened), opened).toBe(1)
+
+          await expect(opener.locator('#heard')).toHaveText('PopWin is here')
+          const winPage = ctx.pages().find((p) => p.url() === win)!
+          const picture = path.join(env.home, 'popup.png')
+          await winPage.screenshot({ path: picture })
+          const [red, green, blue] = await pictureCentre(app, picture)
+          expect(red).toBeGreaterThan(150)
+          expect(Math.max(green, blue)).toBeLessThan(80)
+          await winPage.reload()
+          expect(server.count('/pop-win')).toBe(2)
+          expect(await winPage.title()).toBe('PopWin')
+          expect(
+            await opener.evaluate(() => (window as unknown as { popped: Window }).popped.closed)
+          ).toBe(false)
           expect((await windowStates(app)).length).toBe(windowsBefore)
           await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
           await openBrowser(page)

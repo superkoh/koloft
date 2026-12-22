@@ -27,6 +27,7 @@ import { BrowserActions } from './BrowserActions'
 import { BrowserAddressBar } from './BrowserAddressBar'
 import { PICK_MSG_PAGE_NOT_SHOWN, useElementPick } from './useElementPick'
 import type { GuestElement } from './BrowserGuest'
+import { guestElements, guestId, tabsWithAPopupOpen } from '../guestElements'
 import { stopEndsMount } from './browserMount'
 import {
   BOX_FIRST_FOCUSABLE,
@@ -69,6 +70,7 @@ import {
   cycleTab,
   dialogHasLiveOwner,
   emptyTabSet,
+  forgetPopup,
   mayDropForMemory,
   moveTab,
   navigateTab,
@@ -97,7 +99,6 @@ import {
   WebGuestHost,
   WebPageState,
   guestHistory,
-  guestId,
   guestUrl,
   type GuestEvents,
   type TabRuntime
@@ -157,7 +158,7 @@ export interface WorkbenchPaneProps {
   tabForSession: (sessionId: string) => string | undefined
   cdpOps: BrowserCdpOp[]
   onCdpDone: (opId: string) => void
-  onCdpCreate: (sessionId: string, url: string) => Promise<string | null>
+  onCdpCreate: (sessionId: string, url: string, popup?: number) => Promise<string | null>
 }
 
 function pagesWaitIn(tabIds: string[]): void {
@@ -275,7 +276,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const commentTo = useCommentTarget(session, onReturnFocus)
 
   const addressRef = useRef<HTMLInputElement>(null)
-  const els = useRef(new Map<string, GuestElement>())
+  const els = useRef(guestElements)
   const bodies = useRef(new Map<string, HTMLElement>())
   // PLATFORM§9
   const mountOrder = useRef<string[]>([])
@@ -371,7 +372,9 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       next.push(id)
       const limit = globalLiveGuestLimit()
       while (next.length > limit) {
-        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x))
+        const openers = tabsWithAPopupOpen()
+        const tied = (x: string): boolean => openers.has(x) || !!els.current.get(x)?.openerGuestId
+        const victim = next.find((x) => x !== id && !pinnedRef.current.has(x) && !tied(x))
         if (!victim) break
         next.splice(next.indexOf(victim), 1)
       }
@@ -666,7 +669,11 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       onUpdate(
         ownerTab,
         (prev) => {
-          box.r = openTab(prev, { ...opts, isDirty: (id) => isTabDirty(ownerTab, id) })
+          box.r = openTab(prev, {
+            ...opts,
+            isDirty: (id) => isTabDirty(ownerTab, id),
+            popupOpeners: tabsWithAPopupOpen()
+          })
           return box.r.set
         },
         () => {
@@ -1355,12 +1362,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       saveHistory(remember(loadHistory(), url, '', ws))
     }
     return {
-      element: (_owner, tabId, el) => {
+      element: (owner, tabId, el) => {
         if (el) {
           els.current.set(tabId, el)
           return
         }
         els.current.delete(tabId)
+        if (webIndexRef.current.get(tabId)?.tab.popup !== undefined)
+          latest.current.onUpdate(owner, (prev) => forgetPopup(prev, tabId))
         countedUrl.current.delete(tabId)
         setAudio((prev) => {
           if (!(tabId in prev)) return prev
@@ -1649,13 +1658,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           const onScreen = visible && owner === ownerTab && tab.id === set.activeId && !sessionCold
           return (
             <WebGuestHost
-              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}`}
+              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}:${tab.popup ?? ''}`}
               owner={owner}
               tabId={tab.id}
               url={runtime[tab.id]?.pendingUrl || tab.url || ''}
               /* PLATFORM§9 */
               visible={onScreen || staged.has(tab.id)}
               staged={staged.has(tab.id) && !onScreen}
+              popup={tab.popup}
               events={guestEvents}
             />
           )

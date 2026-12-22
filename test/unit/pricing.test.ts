@@ -61,7 +61,8 @@ describe('resolvePricing — exact then longest-prefix match', () => {
     ['gemini-4-argon-medium', { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2 }],
     ['gemini-4-argon-d', { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2 }],
     ['gemini-4-neon-xhigh', { inPerM: 3, outPerM: 15, cacheReadPerM: 0.15 }],
-    ['gemini-4-hydrogen-tiered-high', { inPerM: 1.5, outPerM: 7.5, cacheReadPerM: 0.075 }]
+    ['gemini-4-hydrogen-tiered-high', { inPerM: 1.5, outPerM: 7.5, cacheReadPerM: 0.075 }],
+    ['gemini-helium-xhigh', { inPerM: 1.5, outPerM: 7.5, cacheReadPerM: 0.075 }]
   ])(
     'prices the Gemini id %s, effort, preview or recorded-name suffix and all, at its base model, with no cache-write charge and a 1M window',
     (id, expected) => {
@@ -74,9 +75,22 @@ describe('resolvePricing — exact then longest-prefix match', () => {
     }
   )
 
+  // AGY§21
+  it.each([
+    ['claude-opus-5-5-high', { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2 }],
+    ['claude-sonnet-5-5-low', { inPerM: 2, outPerM: 10, cacheReadPerM: 0.1 }]
+  ])(
+    'prices %s, a Claude model as Antigravity records it with its effort, at the official price of that model',
+    (id, expected) => {
+      expect(resolvePricing(id)).toMatchObject({ ...expected, windowTokens: 1_000_000 })
+    }
+  )
+
   it('leaves a Gemini model with no price row of its own unpriced, never borrowing a sibling', () => {
     expect(resolvePricing('gemini-3.9-flash-low')).toBeUndefined()
     expect(resolvePricing('gemini-3.1-pro-ultra')).toBeUndefined()
+    expect(resolvePricing('gemini-pro-orchestrator')).toBeUndefined()
+    expect(resolvePricing('gemini-pro-orchestrator-neon')).toBeUndefined()
   })
 
   it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(

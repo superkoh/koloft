@@ -17,6 +17,7 @@ import {
   pickIntoSession,
   picturePath,
   startPick,
+  tabByTitle,
   typeAfterThePick,
   typeInAddressBar
 } from './helpers/browser'
@@ -2031,7 +2032,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // PLATFORM§33
-  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, not through a popup opened empty either, and switching browser control off takes the address away", async ({
+  test("E-RW-41: Koloft's playwright-cli, run by Claude Code on the machine, drives that tab's Workbench browser through the address Koloft writes there but never opens a file or a local server of the Mac, not through a popup opened empty either, nor sees a popup the owner's page of the Mac opened and wrote into, and switching browser control off takes the address away", async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -2091,6 +2092,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await run(
         `playwright-cli eval "() => { for (const to of ['${onTheMac}', 'file://${macFile}']) window.open('').location = to }"`
       )
+      expect(lastStep(await unwrapped('playwright-cli eval "() => location.href"'))).toContain(url)
       const poppedTitle = `popped-${Date.now().toString(36)}`
       const popped = server
         .page('/popped', `<title>${poppedTitle}</title>`)
@@ -2098,13 +2100,38 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await run(
         `playwright-cli eval "() => { window.open('', '_blank', 'width=400,height=300').location = '${popped}' }"`
       )
-      await expect(page.locator(BROWSER.drivenTab)).toHaveCount(2, { timeout: 30_000 })
-      await run('playwright-cli tab-select 1')
+      await expect(tabByTitle(page, poppedTitle)).toHaveCount(1, { timeout: 30_000 })
+      const tabList = async (): Promise<string> =>
+        lastStep(await unwrapped('playwright-cli tab-list'))
+      const poppedAt = (await tabList())
+        .split(`[${poppedTitle}]`)[0]
+        .match(/\d+(?=:)/g)
+        ?.at(-1)
+      await run(`playwright-cli tab-select ${poppedAt}`)
       expect(lastStep(await unwrapped('playwright-cli eval "() => document.title"'))).toContain(
         `"${poppedTitle}"`
       )
       expect(server.count('/popped')).toBe(1)
-      await expect(page.locator(BROWSER.tabOpen)).toHaveCount(2)
+
+      const drivenBefore = await page.locator(BROWSER.drivenTab).count()
+      const ownersPage = server
+        .page(
+          '/owners-page',
+          '<title>owners-page-on-the-mac</title><button id="write">write</button><script>' +
+            'document.getElementById("write").onclick = () => { const w = window.open("");' +
+            'w.document.write("<title>written-by-the-mac</title>w"); w.document.close() }</script>'
+        )
+        .replace('127.0.0.1', NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST)
+      await newWebTab(page)
+      await typeInAddressBar(page, ownersPage)
+      await (await guestByUrl(app, '/owners-page')).click('#write')
+      await expect(tabByTitle(page, 'written-by-the-mac')).toHaveCount(1, { timeout: 30_000 })
+      const listed = await tabList()
+      expect(listed).toContain(poppedTitle)
+      expect(listed).not.toContain('by-the-mac')
+      expect(listed).not.toContain('on-the-mac')
+      await expect(page.locator(BROWSER.drivenTab)).toHaveCount(drivenBefore)
+
       await run('playwright-cli tab-select 0')
       expect(lastStep(await unwrapped(`playwright-cli tab-new file://${macFile}`))).toContain(
         refused

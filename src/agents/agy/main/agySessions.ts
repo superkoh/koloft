@@ -527,11 +527,13 @@ function firstLineToType(opts: CreateTabOptions, resumeId: string | undefined): 
 }
 
 // AGY§21
-const agyModelIdOfLabel = (label: string): string =>
-  label
+function agyModelIdOfLabel(label: string): string {
+  const id = label
     .replace(/ \([^)]*\)$/, '')
     .toLowerCase()
     .replaceAll(' ', '-')
+  return id.startsWith(agyManifest.brandWordStartingItsModelIds) ? id : id.replaceAll('.', '-')
+}
 
 const tokenCounts = (t: TokenTotals): TokenCounts => ({
   inTok: t.input,

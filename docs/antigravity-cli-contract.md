@@ -2330,6 +2330,30 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   1,048,576 tokens. 3.8 and 3.6 Flash
   read 0.75 / 0.075 / 3.75 through 2026-12-31 and 1.50 / 0.15 / 7.50 from 2027-01-01;
   3.7 Flash and the `gemini-pro-orchestrator` ids have no row there.
+- **Gemini Helium has no version in its id, and what the listed models cost** (2026-12-21,
+  agy 1.6.1 on macOS, the copied-token route of the 2026-11-12 entry, one `agy models`
+  run and no model call: exit 0 in 2.4 s, `Fetching available models...` on stderr). 23
+  rows: `gemini-4-neon-{high,xhigh,medium,low}`, `gemini-4-carbon-{medium,high,low}`,
+  `gemini-helium-{high,xhigh,medium,low}`, `gemini-4-hydrogen-{high,xhigh,medium,low}`,
+  `gemini-pro-orchestrator-neon` ("Orchestrator (Neon)"), `gemini-pro-orchestrator`
+  ("Orchestrator (Carbon)"), `claude-opus-5-5-{low,medium,high}`,
+  `claude-sonnet-5-5-{low,medium,high}`. Every Gemini label now has no version (`Gemini
+  Neon (High)`, `Gemini Helium (High)`); Claude's keep theirs (`Claude Opus 5.5 (High)`).
+  Google's price page (aistudio.google.com/docs/pricing, read that day, Standard paid
+  tier, USD per 1M tokens, input / cached input / output): `gemini-helium` 1.50 / 0.075 /
+  7.50, no prompt-size tiers and no end date; Carbon, Neon and Hydrogen as on 2026-12-09;
+  Argon has no row any more, and neither do the `gemini-pro-orchestrator` ids. Helium's
+  own page (aistudio.google.com/docs/models/gemini-helium) names one id, `gemini-helium`,
+  and a context window of 1,048,576 tokens. A box at the top of the price page says that
+  from 2027-01-12 cache writes on all Gemini 4 models cost 1.25 times the input price; no
+  agy record Koloft reads holds a cache-write count (§8). Anthropic's price page
+  (platform.claude.com/docs/en/about-claude/pricing, read the same day, input / cache read
+  / output, no long-context price): Opus 5.5 4 / 0.20 / 20, Sonnet 5.5 2 / 0.10 / 10. agy
+  records a Claude call under its id with the effort (`claude-opus-5-5-high`, the
+  2026-12-09 entry), so that is priced with the effort cut off too. Inferred, not checked,
+  as no Helium or Sonnet session was run: that a Helium call is recorded as
+  `gemini-helium`, alone or with an ending the other Gemini models have had (an effort,
+  `-tiered`, `-d`), and a Sonnet one as `claude-sonnet-5-5-<effort>`.
 
 ## §22 Errors and retries
 

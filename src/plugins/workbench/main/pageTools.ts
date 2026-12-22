@@ -1,11 +1,11 @@
 import crypto from 'crypto'
-import { app, clipboard, session, webContents, type WebContents } from 'electron'
+import { clipboard, session, webContents, type WebContents } from 'electron'
 import { BROWSER_PARTITION } from '@shared/types'
 import { guestShortcut } from '@shared/shortcutDispatch'
 import { CH } from '@shared/ipcChannels'
 import { pickElement, pickText, stopPick } from './elementPick'
 import { mutedWhileHidden } from './mutedWhileHidden'
-import { isWorkbenchPage, type WebPages } from './webPages'
+import type { WebPages } from './webPages'
 import { CHANNELS } from '../shared/ipc'
 
 const DEFAULT_BROWSER_GUEST_LIMIT = 12
@@ -31,7 +31,9 @@ export class PageTools {
   }
 
   windowHidden(): void {
-    this.mutedWhileHidden.hide(webContents.getAllWebContents().filter(isWorkbenchPage))
+    this.mutedWhileHidden.hide(
+      webContents.getAllWebContents().filter((page) => this.d.pages.isTabPage(page))
+    )
   }
 
   windowShown(): void {
@@ -44,9 +46,7 @@ export class PageTools {
   }
 
   watchMuteWhileHidden(): void {
-    this.d.pages.onEveryWebPage((contents) => {
-      if (isWorkbenchPage(contents)) this.mutedWhileHidden.opened(contents)
-    })
+    this.d.pages.onEveryTabPage((contents) => this.mutedWhileHidden.opened(contents))
   }
 
   // PLATFORM§12
@@ -68,8 +68,7 @@ export class PageTools {
   }
 
   watchFullscreen(): void {
-    app.on('web-contents-created', (_e, contents) => {
-      if (!isWorkbenchPage(contents)) return
+    this.d.pages.onEveryTabPage((contents) => {
       const guestId = contents.id
       let pageFullscreen = false
       const left = (): void => {
@@ -99,8 +98,7 @@ export class PageTools {
   }
 
   watchAudio(): void {
-    app.on('web-contents-created', (_e, contents) => {
-      if (!isWorkbenchPage(contents)) return
+    this.d.pages.onEveryTabPage((contents) => {
       contents.on('audio-state-changed', (event) => {
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
         this.d.push(CHANNELS.audioState, {
@@ -126,8 +124,7 @@ export class PageTools {
       contents: WebContents
     ): boolean => cmd === 'find' && contents.getURL().toLowerCase().endsWith('.pdf')
     // PLATFORM§7
-    app.on('web-contents-created', (_e, contents) => {
-      if (!isWorkbenchPage(contents)) return
+    this.d.pages.onEveryTabPage((contents) => {
       contents.on('input-event', this.d.handsOn)
       contents.on('before-input-event', (event, input) => {
         if (input.type !== 'keyDown') return
@@ -159,7 +156,7 @@ export class PageTools {
   devtools(id: unknown): void {
     if (typeof id !== 'number') return
     const guest = webContents.fromId(id)
-    if (!guest || !isWorkbenchPage(guest)) return
+    if (!guest || !this.d.pages.isTabPage(guest)) return
     if (guest.session !== session.fromPartition(BROWSER_PARTITION)) return
     if (guest.isDevToolsOpened()) guest.closeDevTools()
     else guest.openDevTools({ mode: 'detach', activate: !this.d.underTest })
@@ -168,7 +165,7 @@ export class PageTools {
   async pick(id: unknown, tabId: unknown): Promise<string | null> {
     if (typeof id !== 'number' || typeof tabId !== 'string') return null
     const guest = webContents.fromId(id)
-    if (!guest || !isWorkbenchPage(guest)) return null
+    if (!guest || !this.d.pages.isTabPage(guest)) return null
     if (guest.session !== session.fromPartition(BROWSER_PARTITION)) return null
     const picked = await pickElement(guest)
     if (!picked) return null

@@ -11,8 +11,6 @@ export interface WebPagesDeps {
   machineOfTab(tabId: string): string | undefined
 }
 
-export const isWorkbenchPage = (wc: WebContents): boolean => wc.getType() === 'webview'
-
 export class WebPages {
   private watchers: ((contents: WebContents) => void)[] = []
   private owners = new WeakMap<WebContents, string>()
@@ -20,12 +18,14 @@ export class WebPages {
   private overlay = new Set<number>()
   private gestures = new WeakMap<WebContents, number>()
   private openers = new WeakMap<WebContents, WebContents>()
+  private popups = new Set<WebContents>()
+  private popupTabs = new Set<WebContents>()
 
   constructor(private d: WebPagesDeps) {}
 
   start(): void {
     app.on('web-contents-created', (_e, contents) => {
-      if (!isWorkbenchPage(contents)) return
+      if (!this.isTabPage(contents)) return
       for (const w of this.watchers) w(contents)
     })
   }
@@ -38,14 +38,58 @@ export class WebPages {
     this.watchers.push(watch)
   }
 
+  onEveryTabPage(watch: (contents: WebContents) => void): void {
+    this.onEveryWebPage((contents) => {
+      if (this.isTabPage(contents)) watch(contents)
+    })
+  }
+
+  isTabPage(page: WebContents): boolean {
+    return page.getType() === 'webview' || this.popupTabs.has(page)
+  }
+
   popupOpened(popup: WebContents, opener: WebContents): void {
+    const popupId = popup.id
     this.openers.set(popup, opener)
+    this.popups.add(popup)
+    popup.once('destroyed', () => this.popups.delete(popup))
+    void this.reportedOwner(opener.id).then((owner) => {
+      if (owner) this.recordOwner(popupId, owner)
+    })
     for (const w of this.watchers) w(popup)
   }
 
+  popupOpenedAsTab(popup: WebContents, opener: WebContents): void {
+    this.popupTabs.add(popup)
+    popup.once('destroyed', () => this.popupTabs.delete(popup))
+    this.popupOpened(popup, opener)
+  }
+
   tabPageBehind(page: WebContents): WebContents {
-    const opener = this.openers.get(page)
+    const opener = this.popupTabs.has(page) ? undefined : this.openers.get(page)
     return opener ? this.tabPageBehind(opener) : page
+  }
+
+  private firstOpener(page: WebContents): WebContents {
+    const opener = this.openers.get(page)
+    return opener ? this.firstOpener(opener) : page
+  }
+
+  // PLATFORM§8
+  pagesThatReachEachOther(guestId: number): number[] {
+    const page = webContents.fromId(guestId)
+    if (!page) return [guestId]
+    const first = this.firstOpener(page)
+    const popups = [...this.popups].filter((popup) => this.firstOpener(popup) === first)
+    return [...new Set([page, first, ...popups])].filter((p) => !p.isDestroyed()).map((p) => p.id)
+  }
+
+  pagesTiedToAPopupTab(): number[] {
+    return [...this.popupTabs].flatMap((popup) => {
+      const opener = this.openers.get(popup)
+      if (opener && !opener.isDestroyed()) return [popup.id, opener.id]
+      return ['', 'about:blank'].includes(popup.getURL()) ? [popup.id] : []
+    })
   }
 
   ownerOf(page: WebContents): string | undefined {
