@@ -1542,6 +1542,29 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(endedTurns()[1].endedAfterTheNextBegan).toBe(false)
     })
 
+    // CC§14
+    it('a question asked at once by a turn a slash command opened stands in one turn with its answer and the reply, not in the turn before, which ended on a tool call and is still waiting for its last words, even when the owner answers after that wait is over', async () => {
+      const sid = '3e3e3e3e-3e3e-43e3-83e3-3e3e3e3e3e3e'
+      const tracker = await remoteTurnTab(sid)
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(human('check the build', 0), said(bash, 0))
+      await waitFor(tracker, (x) => x.tabId === 'tabRT' && x.status === 'working')
+      tracker.receive('tabRT', { type: 'stop' })
+      await new Promise((r) => setTimeout(r, THE_OWNER_TYPES_A_MOMENT_LATER_MS))
+
+      const [asksIt, isAnswered] = asksAndIsAnswered
+      tracker.receive('tabRT', { type: 'prompt' })
+      append(A_BUILT_IN_COMMAND, asksIt)
+      await new Promise((r) => setTimeout(r, LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+      append(isAnswered, said(text('Red it is.'), 0))
+
+      await expect
+        .poll(() => linesOf(tracker.turnsInOrderOf(sid, 1) ?? []), {
+          timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4
+        })
+        .toEqual([[askedAndPicked, ['assistant', 'Red it is.']]])
+    })
+
     const A_FAILED_STOP_ENDS_ITS_TURN_WITHIN_MS = TURN_TEXT_WAIT_SHORTENED_MS * 3
 
     // CC§2 CC§8
