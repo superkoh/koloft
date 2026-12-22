@@ -1732,9 +1732,10 @@ key, a stand-in Messages API that logged each request's model, one run per case:
   - Run by the model through the `Skill` tool, the same skill writes the same
     `command_permissions` attachment but the turn stays on Opus, on both builds.
 
-Koloft dependent: a resume with no model named passes the alias of the family the last
-reply names, unless the user's settings say `opusplan` or name one version
-(`src/agents/claude/main/resumeModel.ts`).
+Koloft dependent: a resume with no model named passes the alias of the family of the last
+reply outside a turn whose `command_permissions` names a model (or of the `modelId` told
+just before that attachment, when it is newer), unless the user's settings say `opusplan`
+or name one version (`src/agents/claude/main/resumeModel.ts`).
 
 **A session's own thinking level lives only in the running process: a bare resume takes the
 user's setting for that exact model, else the default.** 2026-12-21, CC 2.1.354
@@ -3208,6 +3209,16 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   prices every token at the short-prompt rate (Codex's long-context tier, CODEX§13, is
   applied per request; this one is not). Both bare ids were in transcripts on the dev Mac on 2026-10-11
   (17 and 5 records).
+  **Opus 5.6 (`claude-opus-5-6`) $4/$20, 1M, cache read $0.20, and Sonnet 5.6
+  (`claude-sonnet-5-6`) $2/$10, 1M, cache read $0.10** — the default `opus` and `sonnet`
+  on most plans since CC 2.1.354. Input, output and window: the 2.1.354 changelog ("Added
+  Claude Opus 5.6 (`claude-opus-5-6`) … 1M context, $4/$20 per Mtok"; "Added Claude Sonnet
+  5.6 (`claude-sonnet-5-6`) … 1M context, $2/$10 per Mtok"). Anthropic's pricing page gives
+  the same input and output, the cache reads (0.05× input on both, as on the 5.5 models),
+  the usual 1.25× and 2× cache writes ($5 and $8; $2.50 and $4) and no long-prompt tier;
+  the claude-api skill's catalog (cached 2026-12-10) agrees on the cache reads. All read
+  2026-12-22. The bare Opus id was in transcripts on the dev Mac that day; the Sonnet one
+  was not yet.
 
 Evidence: probe edge shapes curl-verified 2026-08-17; latency measured 2026-08-19–20;
 classifier fallback seen 2026-08-20. Koloft dependents:
@@ -6628,6 +6639,28 @@ below was one run.
   per build). The 2.1.337 changelog's "Fixed some menus, dialogs and surveys ignoring keys
   pressed just after they open" did not change these two dialogs; a plan dialog and a
   review page were not tried this early.
+- **Esc is not dropped that early; a digit is, when the dialog comes within about a second
+  of the prompt.** That a key typed just before is the cause, not the fast answer, is
+  inferred, not checked. 2026-12-22, CC 2.1.337 and 2.1.355, darwin-arm64, the same kind of setup
+  (a python pty 120×40 drawn through `pyte`, scratch `HOME` and `CLAUDE_CONFIG_DIR`,
+  `--permission-mode default`, no hook, a stand-in Messages API), a one-pick
+  `AskUserQuestion` asked right after a prompt was typed (`go`, CR 0.6 s later):
+  - With the API answering at once the `blocked` frame came 0.52–0.59 s before the rows drew.
+    Esc written at the `blocked` frame, 50 or 300 ms after it, at first paint, and 50, 100 or
+    300 ms after it closed the question every time (19 of 19 on 2.1.355, 11 of 11 on
+    2.1.337; not every moment was tried on 2.1.337): the transcript got `interrupted by
+    user`, the next frame was `idle`, and before first paint the rows never drew. `2` at the
+    `blocked` frame, at first paint or 50 ms after it did nothing (8 of 8 on 2.1.355, 6 of 6
+    on 2.1.337); 200 ms after first paint it answered (2 of 2, 2.1.355).
+  - With the API answering 0.7 s after the prompt (2.1.355), `blocked` and the rows came
+    together; `2` written then did nothing (3 of 3) and Esc closed it (3 of 3).
+  - With the API answering 1.5 s after the prompt, `blocked` and the rows came together and
+    both keys worked from the first moment on: on 2.1.355 at 0, 50, 100, 200, 400 and 700 ms
+    (18 of 18 each), on 2.1.337 at 0 and 50 ms (2 of 2 each; Esc also at 300 ms).
+
+  So the Esc Koloft presses to close a question for a message
+  (`closeItsQuestionsForAMessage`) needs no wait. Bash and plan dialogs were not tried with an
+  early Esc.
 - **`AskUserQuestion` takes a description for each option.** 2026-11-24, CC 2.1.331, macOS,
   read from the tool's definition as the model of a live interactive session is given it (a
   Koloft worktree session): each entry of a question's `options` is `{label, description,
@@ -8539,7 +8572,8 @@ precedence of a project's `settings.json` `model`.
 
 Koloft dependents: the claude shim on the Mac and the `bin/claude` wrapper on a
 remote machine turn the advisor off for each Fable launch and back on for each other one,
-tab or nested, and read a resumed session's model from its transcript
+tab or nested, and read a resumed session's model from its transcript, leaving out what
+follows a `command_permissions` that names a model until the next turn
 (`src/agents/claude/main/advisorOnFable.ts`).
 
 ## §30 Which of a folder's instruction files CC reads
