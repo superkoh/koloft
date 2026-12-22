@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
@@ -27,6 +27,8 @@ afterAll(() => {
 
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { CreateTabOptions } from '@shared/types'
+import { machineHookSettings } from '../../src/agents/claude/main/backend'
+import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { machineClaudeArgs } from '../../src/agents/claude/main/claudeLaunch'
 import type { LaunchedSession } from '../../src/main/accountPicker'
 import { AccountPicker } from '../../src/agents/claude/main/claudeAccountPicker'
@@ -36,11 +38,14 @@ import { mirrorProjectsRoot } from '../../src/agents/claude/main/claudeMirror'
 import type { BytesResult } from '../../src/main/remote/ssh'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { SessionOwnPicks } from '../../src/main/sessionOwnPicks'
+import { markAttached } from '../../src/main/tabIds'
+import { remoteWrapperScript, setupStatusline, statusLineSetting } from '../../src/main/statusline'
 import { meta, NOW_MS, NOW_S, usage } from './helpers/accounts'
 import {
   claudeBackendIn,
   MACHINE,
   MACHINE_FOLDER,
+  MACHINE_PACKAGE,
   makeWorld,
   ON_THE_MACHINE,
   recordingPty,
@@ -423,9 +428,9 @@ describe.each([
       return (READS_CLAUDES_OWN_FILES.test(script) ? inItsShell : overSsh.run)(cmd, opts)
     }
   }
-  const lineThatStarted = (started: TabStarted[]): string =>
+  const lineThatStarted = (started: TabStarted[], tab = TAB): string =>
     machine
-      ? fs.readFileSync(path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`), 'utf8')
+      ? fs.readFileSync(path.join(tabPackageDir(world.userData, tab), `${tab}.sh`), 'utf8')
       : started.at(-1)!.typedLine!
   const withClaudesSettings = async (
     settings: object,
@@ -612,6 +617,9 @@ describe.each([
     const LAST_LINE_READ = 'the last line written so far'
     const printed = (words: string): object =>
       prompt(`<local-command-stdout>${words}</local-command-stdout>`)
+    const EFFORT_MEDIUM = printed(
+      'Set effort level to medium (saved as your default for new sessions): Balanced'
+    )
     const EFFORT_HIGH = printed(
       'Set effort level to high (saved as your default for new sessions): Comprehensive'
     )
@@ -628,6 +636,104 @@ describe.each([
     )
     const OPUS_ANSWERED = [prompt('hello'), reply('claude-opus-5-6')]
 
+    const BETWEEN_TWO_THINGS_A_PERSON_DOES_S = 60
+    const FROM_A_COMMAND_TO_ITS_STATUS_LINE_S = 0.35
+    const LONG_ENOUGH_AGO_FOR_ALL_OF_IT_S = 3600
+    let clockS: number
+    beforeEach(() => (clockS = Date.now() / 1000 - LONG_ENOUGH_AGO_FOR_ALL_OF_IT_S))
+
+    interface StatusLineRun {
+      shows: string
+      model: string
+      afterS: number
+    }
+    const statusLineShows = (shows: string, more: Partial<StatusLineRun> = {}): StatusLineRun => ({
+      shows,
+      model: 'claude-opus-5-6',
+      afterS: BETWEEN_TWO_THINGS_A_PERSON_DOES_S,
+      ...more
+    })
+    const afterACommandShows = (shows: string): StatusLineRun =>
+      statusLineShows(shows, { afterS: FROM_A_COMMAND_TO_ITS_STATUS_LINE_S })
+    const readLate = (record: object, typedAgoS: number): object => ({ ...record, typedAgoS })
+    const isStatusLineRun = (moment: object): moment is StatusLineRun => 'shows' in moment
+    const recordNow = (moment: object): object => {
+      const { typedAgoS, ...record } = moment as { typedAgoS?: number }
+      if (typedAgoS === undefined) clockS += BETWEEN_TWO_THINGS_A_PERSON_DOES_S
+      return { timestamp: new Date((clockS - (typedAgoS ?? 0)) * 1000).toISOString(), ...record }
+    }
+
+    const commandOf = (settings: { statusLine?: unknown }): string =>
+      (settings.statusLine as { command: string }).command
+    const statusLineCommands = new Map<string, string>()
+    const settingsOnThisMac = (tabId: string): string => {
+      const paths = {
+        hookScript: path.join(world.home, 'hook.sh'),
+        settingsDir: world.userData,
+        regDir: world.regDir
+      }
+      const file = writeTabHookSettings(paths, tabId, statusLineSetting(setupStatusline()))
+      statusLineCommands.set(tabId, commandOf(JSON.parse(fs.readFileSync(file, 'utf8'))))
+      return file
+    }
+    const settingsOnTheMachine = (
+      tabId: string,
+      machineDir: string,
+      allowKoloft: boolean
+    ): Record<string, unknown> => {
+      const wrapper = path.join(world.home, '.koloft', MACHINE_PACKAGE, 'statusline', 'run.sh')
+      fs.mkdirSync(path.dirname(wrapper), { recursive: true })
+      fs.writeFileSync(wrapper, remoteWrapperScript(), { mode: 0o755 })
+      const settings = machineHookSettings(tabId, machineDir, true, allowKoloft)
+      statusLineCommands.set(tabId, commandOf(settings))
+      return settings
+    }
+
+    const hookFolderClaudeWritesIn = (): string =>
+      machine ? path.join(world.home, '.koloft', 'hook-sessions') : world.regDir
+    const logLineAfterAllThatWasShown = (tabId: string, sessionId: string): void => {
+      const name = `${tabId}.status.jsonl`
+      const log = path.join(hookFolderClaudeWritesIn(), name)
+      const line = { tabId, event: 'prompt', sessionId, tmux: machine ? `k-${sessionId}` : '' }
+      fs.appendFileSync(log, `${JSON.stringify(line)}\n`)
+      if (!machine) return
+      const mirror = mirrorHookDir(world.userData, MACHINE)
+      fs.mkdirSync(mirror, { recursive: true })
+      fs.copyFileSync(log, path.join(mirror, name))
+    }
+    const claudeRunsItsStatusLine = (
+      tabId: string,
+      sessionId: string,
+      run: StatusLineRun
+    ): void => {
+      clockS += run.afterS
+      const bin = path.join(world.home, 'bin')
+      fs.mkdirSync(bin, { recursive: true })
+      fs.mkdirSync(hookFolderClaudeWritesIn(), { recursive: true })
+      const fake = (name: string, body: string): void =>
+        fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+      fake('date', `[ "$1" = +%s ] && exec echo ${Math.floor(clockS)}; exec /bin/date "$@"`)
+      fake('tmux', `echo 'k-${sessionId}'`)
+      const drawn = spawnSync('/bin/sh', ['-c', statusLineCommands.get(tabId)!], {
+        input: `${JSON.stringify({
+          session_id: sessionId,
+          cwd: world.repo,
+          model: { id: run.model, display_name: run.model },
+          effort: { level: run.shows }
+        })}\n`,
+        env: {
+          HOME: world.home,
+          PATH: `${bin}:/usr/bin:/bin`,
+          ...(machine && {
+            KOLOFT_TMUX_FOLLOW: '1',
+            TMUX: '/tmp/tmux-0/koloft,1,0',
+            TMUX_PANE: '%0'
+          })
+        }
+      })
+      expect(drawn.status).toBe(0)
+    }
+
     const projectsTheTrackerReads = (): string =>
       machine ? mirrorProjectsRoot(world.userData, MACHINE) : path.join(claudeFolder(), 'projects')
     const written = (sessionId: string, records: object[]): void => {
@@ -638,9 +744,11 @@ describe.each([
 
     type Conversation = { sessionId: string; source: string; records: object[] }
     const koloftStarted = (
-      stillRunning: ReadonlySet<string> = new Set()
+      stillRunning: ReadonlySet<string> = new Set(),
+      tab = TAB
     ): {
       open: (launch: Partial<CreateTabOptions>, conversations?: Conversation[]) => Promise<string[]>
+      catchesUp: () => Promise<void>
       tabEnds: () => void
       quit: () => Promise<void>
     } => {
@@ -649,13 +757,31 @@ describe.each([
       tracker.on('update', (all) =>
         picks.note(all.map((s) => ({ ...s, backendId: 'claude' as const })))
       )
-      const { started, pty } = recordingPty(TAB)
+      const { started, pty } = recordingPty(tab)
       const cwd = machine ? ON_THE_MACHINE : world.repo
-      const backend = claudeBackendIn(world, pty, {
-        machine: { run: claudesFilesReadThere(), alive: () => stillRunning },
+      let quitted = false
+      let promptsHeard = 0
+      const livePty = {
+        ...(pty as object),
+        get: (id: string) =>
+          id === tab && started.length && !quitted ? { alive: true } : undefined
+      }
+      const backend = claudeBackendIn(world, livePty, {
+        machine: {
+          run: claudesFilesReadThere(),
+          alive: () => stillRunning,
+          hookSettings: settingsOnTheMachine
+        },
         realTracker: tracker,
-        keptPickOf: (sessionId) => picks.of('claude', sessionId)
+        keptPickOf: (sessionId) => picks.of('claude', sessionId),
+        ...(!machine && { hookSettings: settingsOnThisMac }),
+        remoteTargets: () => (machine ? [{ host: MACHINE, paths: [] }] : []),
+        events: (_tabId, event) => void (event.type === 'prompt' && promptsHeard++)
       })
+      if (machine) backend.watchRemoteHookMirrors()
+      else backend.watchLocalHooks(world.regDir)
+      const hearsOfAPrompt = (heardBefore: number): Promise<void> =>
+        vi.waitFor(() => expect(promptsHeard).toBeGreaterThan(heardBefore), { timeout: 5000 })
       const everythingNoted = async (): Promise<void> => {
         tracker.updateSoon()
         await new Promise((r) => tracker.once('update', r))
@@ -663,25 +789,54 @@ describe.each([
       return {
         open: async (launch, conversations = []) => {
           const anEarlierSessionHadThisTab = tracker.list().length > 0
-          const made = await backend.create({ kind: 'claude', cwd, tabId: TAB, ...launch })
+          const made = await backend.create({ kind: 'claude', cwd, tabId: tab, ...launch })
           expect(made).toMatchObject({ ok: true })
           if (anEarlierSessionHadThisTab) await everythingNoted()
-          if (!machine) tracker.track(TAB, cwd)
+          if (!machine) tracker.track(tab, cwd)
           for (const { sessionId, source, records } of conversations) {
             const transcript = transcriptIn(projectsTheTrackerReads(), sessionId)
-            tracker.bindSession(TAB, transcript, sessionId, world.repo, '', source)
-            const title = `${LAST_LINE_READ} (${randomUUID()})`
-            written(sessionId, [...records, { type: 'custom-title', customTitle: title }])
-            await vi.waitFor(() => expect(tracker.list()[0].title).toBe(title), { timeout: 5000 })
+            tracker.bindSession(tab, transcript, sessionId, world.repo, '', source)
+            const readUpTo = async (told: object[]): Promise<void> => {
+              const title = `${LAST_LINE_READ} (${randomUUID()})`
+              written(sessionId, [...told, { type: 'custom-title', customTitle: title }])
+              await vi.waitFor(() => expect(tracker.list()[0].title).toBe(title), { timeout: 5000 })
+            }
+            let toldNotReadYet: object[] = []
+            let shownNotHeardYet = false
+            const hearsAllShown = async (): Promise<void> => {
+              if (!shownNotHeardYet) return
+              shownNotHeardYet = false
+              const heardBefore = promptsHeard
+              logLineAfterAllThatWasShown(tab, sessionId)
+              await hearsOfAPrompt(heardBefore)
+            }
+            for (const moment of records) {
+              if (isStatusLineRun(moment)) {
+                if (toldNotReadYet.length) await readUpTo(toldNotReadYet)
+                toldNotReadYet = []
+                claudeRunsItsStatusLine(tab, sessionId, moment)
+                shownNotHeardYet = true
+              } else {
+                await hearsAllShown()
+                toldNotReadYet.push(recordNow(moment))
+              }
+            }
+            await hearsAllShown()
+            await readUpTo(toldNotReadYet)
           }
           await everythingNoted()
-          return [...lineThatStarted(started).matchAll(/--(model|effort)'? '?([\w.-]+)/g)].map(
+          return [...lineThatStarted(started, tab).matchAll(/--(model|effort)'? '?([\w.-]+)/g)].map(
             ([, flag, value]) => `${flag} ${value}`
           )
         },
-        tabEnds: () => tracker.setAlive(TAB, false),
+        catchesUp: async () => {
+          await hearsOfAPrompt(0)
+          await everythingNoted()
+        },
+        tabEnds: () => tracker.setAlive(tab, false),
         quit: async () => {
-          tracker.untrack(TAB)
+          tracker.untrack(tab)
+          quitted = true
           picks.flushSync()
           await BackgroundFile.whenAllWritten()
         }
@@ -738,17 +893,99 @@ describe.each([
         named: ['model opus']
       },
       {
-        was: 'opened with nothing named and never changed names no level',
-        records: OPUS_ANSWERED,
+        was: 'opened with nothing named and never changed names no level, though its status line shows the default',
+        records: [statusLineShows('medium'), ...OPUS_ANSWERED, statusLineShows('medium')],
         named: ['model opus']
+      },
+      {
+        was: 'opened with nothing named and moved to high with the keys names high, with nothing said since',
+        records: [...OPUS_ANSWERED, statusLineShows('medium'), statusLineShows('high')],
+        named: ['model opus', 'effort high']
+      },
+      {
+        was: 'opened at high and moved with the keys up to xhigh and down to low names low',
+        launch: { effort: 'high' },
+        records: [
+          ...OPUS_ANSWERED,
+          ...['high', 'xhigh', 'low'].map((level) => statusLineShows(level))
+        ],
+        named: ['model opus', 'effort low']
+      },
+      {
+        was: 'set to high with /effort and then moved to xhigh with the keys names xhigh',
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('medium'),
+          EFFORT_HIGH,
+          afterACommandShows('high'),
+          statusLineShows('xhigh')
+        ],
+        named: ['model opus', 'effort xhigh']
+      },
+      {
+        was: 'set to medium with /effort and then moved to high with the keys names high, though Koloft reads the /effort only after both',
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('low'),
+          afterACommandShows('medium'),
+          statusLineShows('high'),
+          readLate(EFFORT_MEDIUM, BETWEEN_TWO_THINGS_A_PERSON_DOES_S)
+        ],
+        named: ['model opus', 'effort high']
+      },
+      {
+        was: 'moved to high with the keys and then set to auto names no level, though its status line then shows the default',
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('medium'),
+          statusLineShows('high'),
+          EFFORT_AUTO,
+          afterACommandShows('medium')
+        ],
+        named: ['model opus']
+      },
+      {
+        was: 'opened at high and set to auto names no level, though Koloft reads of that only after its status line showed the default',
+        launch: { effort: 'high' },
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('high'),
+          afterACommandShows('medium'),
+          readLate(EFFORT_AUTO, FROM_A_COMMAND_TO_ITS_STATUS_LINE_S)
+        ],
+        named: ['model opus']
+      },
+      {
+        was: 'set to auto and later moved to low with the keys names low',
+        launch: { effort: 'high' },
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('high'),
+          EFFORT_AUTO,
+          afterACommandShows('medium'),
+          statusLineShows('low')
+        ],
+        named: ['model opus', 'effort low']
+      },
+      {
+        was: 'moved with /model to Sonnet, whose default level is another one, names Sonnet and no level',
+        records: [
+          ...OPUS_ANSWERED,
+          statusLineShows('medium'),
+          MODEL_SONNET,
+          statusLineShows('high', { model: 'claude-sonnet-5-6', afterS: 0.1 })
+        ],
+        named: ['model sonnet']
       },
       {
         was: 'opened at medium whose last turn ran a skill that raised the level for itself names medium',
         launch: { effort: 'medium' },
         records: [
           ...OPUS_ANSWERED,
+          statusLineShows('medium'),
           prompt('/deep-review'),
-          { ...reply('claude-opus-5-6'), effort: 'xhigh', perTurnEffort: 'xhigh' }
+          { ...reply('claude-opus-5-6'), effort: 'xhigh', perTurnEffort: 'xhigh' },
+          statusLineShows('medium')
         ],
         named: ['model opus', 'effort medium']
       },
@@ -887,6 +1124,82 @@ describe.each([
         'model opus',
         'effort high'
       ])
+    })
+
+    it.runIf(!machine)(
+      'one started in a tab an earlier one was moved with the keys in names no level, when only its status line shows another one',
+      async () => {
+        const [earlier, later] = [randomUUID(), randomUUID()]
+        await oneRunOfKoloft({}, [
+          {
+            sessionId: earlier,
+            source: 'startup',
+            records: [...OPUS_ANSWERED, statusLineShows('medium'), statusLineShows('high')]
+          }
+        ])
+        await oneRunOfKoloft({}, [
+          {
+            sessionId: later,
+            source: 'startup',
+            records: [...OPUS_ANSWERED, statusLineShows('medium')]
+          }
+        ])
+        expect(await oneRunOfKoloft({ resumeSessionId: later })).toEqual(['model opus'])
+      }
+    )
+
+    describe.runIf(machine)('that ran on there while Koloft was closed', () => {
+      const TAB_THAT_TOOK_IT_BACK = 'pty-t2'
+      afterEach(() => markAttached(TAB_THAT_TOOK_IT_BACK, false))
+
+      it.each<{
+        was: string
+        beforeTheQuit: object[]
+        whileClosed: object[]
+        named: string[]
+      }>([
+        {
+          was: 'and was moved to high with the keys then names high',
+          beforeTheQuit: [statusLineShows('medium')],
+          whileClosed: [statusLineShows('high')],
+          named: ['model opus', 'effort high']
+        },
+        {
+          was: 'and was set to auto before that names no level, though its status line showed the default right after',
+          beforeTheQuit: [
+            statusLineShows('medium'),
+            statusLineShows('high'),
+            EFFORT_AUTO,
+            afterACommandShows('medium')
+          ],
+          whileClosed: [],
+          named: ['model opus']
+        },
+        {
+          was: 'and was moved to high with the keys and then set to auto names no level',
+          beforeTheQuit: [statusLineShows('medium')],
+          whileClosed: [statusLineShows('high'), EFFORT_AUTO, afterACommandShows('medium')],
+          named: ['model opus']
+        }
+      ])('$was', async ({ beforeTheQuit, whileClosed, named }) => {
+        const resumeSessionId = randomUUID()
+        await oneRunOfKoloft({}, [
+          {
+            sessionId: resumeSessionId,
+            source: 'startup',
+            records: [...OPUS_ANSWERED, ...beforeTheQuit]
+          }
+        ])
+        for (const moment of whileClosed)
+          if (isStatusLineRun(moment)) claudeRunsItsStatusLine(TAB, resumeSessionId, moment)
+          else written(resumeSessionId, [recordNow(moment)])
+        logLineAfterAllThatWasShown(TAB, resumeSessionId)
+        const koloft = koloftStarted(new Set([resumeSessionId]), TAB_THAT_TOOK_IT_BACK)
+        await koloft.open({ resumeSessionId })
+        await koloft.catchesUp()
+        await koloft.quit()
+        expect(await oneRunOfKoloft({ resumeSessionId })).toEqual(named)
+      })
     })
 
     it.runIf(machine)(

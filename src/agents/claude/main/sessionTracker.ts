@@ -15,6 +15,7 @@ import {
   type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
@@ -45,7 +46,12 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
-import { levelSetByTheOwner, pickAfterCommand, setsLevelToAuto } from './claudeOwnPick'
+import {
+  levelNamedBy,
+  pickAfterCommand,
+  whoMovedTheLevel,
+  type LevelCommand
+} from './claudeOwnPick'
 import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
@@ -657,7 +663,8 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
-  levelSetToAutoMs?: number
+  levelCommand?: LevelCommand
+  levelReportedAtS?: number
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
@@ -1454,22 +1461,42 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
   }
 
-  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+  private followOwnPick(
+    t: Tracked,
+    obj: TranscriptRecord,
+    printed: string | undefined,
+    live: boolean
+  ): void {
     const before = t.info.ownPick
-    if (printed && setsLevelToAuto(printed)) t.levelSetToAutoMs = recordTime(obj)
+    const level = printed && levelNamedBy(printed)
+    if (level) t.levelCommand = { ...level, atMs: recordTime(obj) }
+    const reported =
+      level && t.levelReportedAtS !== undefined
+        ? whoMovedTheLevel(t.levelReportedAtS, t.levelCommand)
+        : undefined
+    if (!live) {
+      if (level && reported === 'the-command')
+        this.setOwnPick(t.info.tabId, { ...before, ...level })
+      return
+    }
     const now = printed
       ? pickAfterCommand(printed, before)
       : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
         ? { ...before, model: undefined }
         : before
-    if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+    if (now && now !== before)
+      this.setOwnPick(t.info.tabId, reported === 'keys' ? { ...now, effort: before?.effort } : now)
   }
 
   // CC§3
-  noteLevelChanged(tabId: string, report: { level?: unknown; at?: unknown }): void {
+  noteLevelChanged(tabId: string, { level, at }: { level?: unknown; at?: unknown }): void {
     const t = this.tracked.get(tabId)
-    const effort = t && levelSetByTheOwner(report, t.levelSetToAutoMs)
-    if (effort) this.setOwnPick(tabId, { ...t.info.ownPick, effort })
+    if (!t || !isCronEffort(level) || typeof at !== 'number') return
+    t.levelReportedAtS = at
+    const by = whoMovedTheLevel(at, t.levelCommand)
+    if (by === 'keys-before-it') return
+    const effort = by === 'keys' ? level : t.levelCommand?.effort
+    this.setOwnPick(tabId, { ...t.info.ownPick, effort })
   }
 
   movePick(from: string, to: string): void {
@@ -2237,8 +2264,8 @@ export class SessionTracker extends EventEmitter<{
     }
     this.ingestTaskNotification(t, obj)
     const live = t.caughtUp || t.fresh || recTs >= t.bindMs
-    const output = live ? commandOutputOf(obj) : null
-    if (live) this.followOwnPick(t, obj, output?.text)
+    const output = commandOutputOf(obj)
+    this.followOwnPick(t, obj, output?.text, live)
     if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content
