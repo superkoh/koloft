@@ -187,11 +187,18 @@ export async function launch(
   return sessions.launch({ kind: 'agy', cwd: repo, ...extra })
 }
 
+// AGY§21
+export const FLASH_HIGH_AS_AGY_REPORTS_IT = {
+  id: 'Gemini 3.8 Flash (High)',
+  display_name: 'Gemini 3.8 Flash (High)',
+  effort: 'high'
+}
+
 export async function boundTab(): Promise<string> {
   const { id } = await launch()
   title(id, {
     conversation_id: A,
-    model: { id: 'gemini-3.1-pro-low' },
+    model: FLASH_HIGH_AS_AGY_REPORTS_IT,
     context_window: { used_percentage: 12 }
   })
   say(id, state('idle'))

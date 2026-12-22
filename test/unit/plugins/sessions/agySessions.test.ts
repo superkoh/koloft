@@ -98,6 +98,7 @@ import {
   hooksTaken,
   launch,
   boundTab,
+  FLASH_HIGH_AS_AGY_REPORTS_IT,
   writesBeforeTheResume,
   storedMember,
   server,
@@ -1923,7 +1924,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
         { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
       ])
       mirrored(id, [
-        { conversation_id: A, agent_state: 'working', model: { id: 'gemini-3.1-pro-low' } },
+        { conversation_id: A, agent_state: 'working', model: FLASH_HIGH_AS_AGY_REPORTS_IT },
         { event: 'PreInvocation', input: { conversationId: A } },
         { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
       ])

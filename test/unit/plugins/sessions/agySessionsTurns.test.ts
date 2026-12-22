@@ -77,6 +77,7 @@ import {
   hooksTaken,
   launch,
   boundTab,
+  FLASH_HIGH_AS_AGY_REPORTS_IT,
   MADE_AT_STEP,
   writesBeforeTheResume,
   storedMember,
@@ -501,9 +502,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       cacheReadTok: 500,
       cacheWriteTok: 0,
       ctxPct: 0.12,
-      model: 'gemini-3.1-pro-low'
+      model: FLASH_HIGH_AS_AGY_REPORTS_IT.id
     })
-    expect(usage.costUsd).toBeCloseTo((1000 * 2 + 200 * 12 + 500 * 0.2) / 1e6, 10)
+    expect(usage.costUsd).toBeCloseTo((1000 * 0.75 + 200 * 3.75 + 500 * 0.075) / 1e6, 10)
     const costFile = tabEnv(id).KOLOFT_AGY_COST!
     await vi.waitFor(() => expect(fs.readFileSync(costFile, 'utf8')).toBe(String(usage.costUsd)))
   })
