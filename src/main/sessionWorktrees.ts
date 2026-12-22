@@ -43,12 +43,31 @@ for rel do
 done' sh "$root" "$tree"`
 
 const RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES = 10
-const DROP_A_HALF_MADE_WORKTREE_SH = `i=0
-while [ -d "$1" ] && [ ! -e "$1/.git" ]; do
+// PLATFORM§30
+const DROP_A_HALF_MADE_WORKTREE_SH = `is_no_worktree() {
+  [ -e "$1/.git" ] || return 0
+  [ -f "$1/.git" ] || return 1
+  gitdir=$(sed -n 's/^gitdir: //p' "$1/.git")
+  [ -n "$gitdir" ] && (cd "$1" && [ ! -e "$gitdir" ])
+}
+i=0
+while [ -d "$1" ] && is_no_worktree "$1"; do
   [ $i -ge ${RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES} ] && exit 1
   i=$((i + 1)); rm -rf "$1" 2>/dev/null || sleep 1
 done`
 const GIT_FOUND_THE_PATH_TAKEN = /already exists/
+
+// PLATFORM§30
+function isNoWorktree(tree: string): boolean {
+  let dotGit: string
+  try {
+    dotGit = fs.readFileSync(path.join(tree, '.git'), 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+  const gitdir = /^gitdir: (.+)$/m.exec(dotGit)?.[1]
+  return !!gitdir && !fs.existsSync(path.resolve(tree, gitdir))
+}
 
 export async function dropAHalfMadeWorktree(
   worktreePath: string,
@@ -58,7 +77,7 @@ export async function dropAHalfMadeWorktree(
   if (GIT_FOUND_THE_PATH_TAKEN.test(gitSaid)) return
   const tree = barePath(worktreePath)
   if (machine) await machine.runScript(DROP_A_HALF_MADE_WORKTREE_SH, [tree])
-  else if (!fs.existsSync(path.join(tree, '.git')))
+  else if (isNoWorktree(tree))
     await fs.promises
       .rm(tree, {
         recursive: true,
