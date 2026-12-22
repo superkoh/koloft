@@ -28,6 +28,7 @@ export interface WorkbenchTab {
   cwd?: string
   openedByAgent?: true
   agentOpenedAt?: number
+  popup?: number
 }
 
 export interface WorkbenchTabSet {
@@ -83,6 +84,7 @@ export function restoreTabSet(tabs: PersistedTab[]): WorkbenchTabSet {
 export function persistTabs(set: WorkbenchTabSet): PersistedTab[] {
   const out: PersistedTab[] = []
   for (const t of set.tabs) {
+    if (t.popup !== undefined && t.url === 'about:blank') continue
     if (t.kind === 'web') out.push({ kind: 'web', title: t.title, url: t.url ?? '' })
     else if (t.kind === 'file') {
       out.push({ kind: 'file', title: t.title, path: t.path ?? '', view: t.view })
@@ -178,11 +180,16 @@ export function openTab(
     isDirty?: (tabId: string) => boolean
     openedByAgent?: boolean
     agentOpenedAt?: number
+    popup?: number
   }
 ): OpenTabResult {
   const hasTarget = opts.kind === 'web' ? !!opts.url : opts.kind === 'file' ? !!opts.path : false
   const hit =
-    hasTarget && opts.source !== 'cdp' ? set.tabs.find((t) => sameTarget(t, opts)) : undefined
+    opts.popup !== undefined
+      ? set.tabs.find((t) => t.popup === opts.popup)
+      : hasTarget && opts.source !== 'cdp'
+        ? set.tabs.find((t) => sameTarget(t, opts))
+        : undefined
   if (hit) {
     if (opts.source === 'user') {
       const repointed =
@@ -261,7 +268,8 @@ export function openTab(
     scrollTop: opts.scrollTop,
     cwd: opts.cwd,
     openedByAgent: opts.openedByAgent ? true : undefined,
-    agentOpenedAt: opts.agentOpenedAt
+    agentOpenedAt: opts.agentOpenedAt,
+    popup: opts.popup
   }
   return {
     set: {
@@ -312,6 +320,14 @@ export function navigateTab(set: WorkbenchTabSet, id: string, url: string): Work
 
 export function retitleTab(set: WorkbenchTabSet, id: string, title: string): WorkbenchTabSet {
   return { ...set, tabs: set.tabs.map((t) => (t.id === id ? { ...t, title } : t)) }
+}
+
+export function forgetPopup(set: WorkbenchTabSet, id: string): WorkbenchTabSet {
+  return { ...set, tabs: set.tabs.map((t) => (t.id === id ? { ...t, popup: undefined } : t)) }
+}
+
+export function popupsIn(states: Record<string, WorkbenchTabSet>): Set<number> {
+  return new Set(Object.values(states).flatMap((s) => s.tabs.flatMap((t) => t.popup ?? [])))
 }
 
 export function setTabView(set: WorkbenchTabSet, id: string, view: ArtifactView): WorkbenchTabSet {

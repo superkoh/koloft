@@ -952,6 +952,30 @@ export interface BrowserOpenRequest {
   url: string
   source: 'agent' | 'user'
   osFallback?: string
+  popup?: number
+}
+
+export type PopupShown = 'in-its-tab' | 'under-something' | 'off-screen'
+
+export interface PopupBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PopupState {
+  url: string
+  loading: boolean
+  canBack: boolean
+  canForward: boolean
+}
+
+export interface PopupEvent {
+  guestId: number
+  type: string
+  detail: object
+  state: PopupState
 }
 
 export const BROWSER_PARTITION = 'persist:koloft-browser'
@@ -1097,6 +1121,7 @@ export interface BrowserCdpOp {
   sessionId: string
   targetId?: string
   url?: string
+  popup?: number
 }
 
 export interface BrowserCdpOpResult {

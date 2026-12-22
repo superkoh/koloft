@@ -81,7 +81,7 @@ export function useCdpOps({
   setLive: Dispatch<SetStateAction<string[]>>
   cdpOps: BrowserCdpOp[]
   tabForSession: (sessionId: string) => string | undefined
-  onCdpCreate: (sessionId: string, url: string) => Promise<string | null>
+  onCdpCreate: (sessionId: string, url: string, popup?: number) => Promise<string | null>
   onCdpDone: (opId: string) => void
   closeIn: (owner: string, id: string) => void
 }): CdpMounts {
@@ -189,7 +189,7 @@ export function useCdpOps({
         )
       } else if (op.kind === 'create') {
         const url = op.url || 'about:blank'
-        void onCdpCreate(op.sessionId, url).then((tabId) => {
+        void onCdpCreate(op.sessionId, url, op.popup).then((tabId) => {
           if (!tabId) {
             finish({ ok: false, error: 'the tab limit is full of pages an agent is driving' })
             return

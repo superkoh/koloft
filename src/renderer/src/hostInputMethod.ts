@@ -15,7 +15,7 @@ function handTheInputMethodBack(): void {
   handBackFrame = 0
   const field = document.activeElement
   if (!(field instanceof HTMLElement)) return
-  if (field.tagName === 'WEBVIEW') {
+  if (field.matches('webview, .bguest')) {
     window.api.browser.takeInputMethodBackInPage(guestId(field as GuestElement))
     return
   }

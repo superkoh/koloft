@@ -63,6 +63,7 @@ import {
   KIND_TAB_CAP,
   openTab,
   persistTabs,
+  popupsIn,
   restoreTabSet,
   retitleTab,
   tabLabel,
@@ -282,6 +283,7 @@ interface AppState {
       fromShim?: boolean
       sourceTabId?: string
       sourcePath?: string
+      popup?: number
     }
   ) => void
   setWorkbenchFull: (on: boolean) => void
@@ -290,7 +292,7 @@ interface AppState {
   closeOverlay: () => void
   setOverlayDialog: (d: BrowserJsDialog | BrowserAuthChallenge | null) => void
   setCdpAttached: (sessionId: string, targetIds: string[]) => void
-  openCdpTab: (tabId: string, url: string) => Promise<string | null>
+  openCdpTab: (tabId: string, url: string, popup?: number) => Promise<string | null>
   followAgentBrowser: (tabId: string) => void
   setLastWsPath: (p: string) => void
   selectWorkspace: (path: string) => void
@@ -1402,7 +1404,7 @@ export const useStore = create<AppState>((set, get) => ({
   setOverlayDialog: (overlayDialog) => set({ overlayDialog }),
   setCdpAttached: (sessionId, targetIds) =>
     set((s) => ({ cdpAttached: { ...s.cdpAttached, [sessionId]: targetIds } })),
-  openCdpTab: async (tabId, url) => {
+  openCdpTab: async (tabId, url, popup) => {
     await get().ensureWorkbench(tabId)
     const s = get()
     const sid = boundSessionId(s, tabId)
@@ -1411,6 +1413,7 @@ export const useStore = create<AppState>((set, get) => ({
       url,
       source: 'cdp',
       openedByAgent: true,
+      popup,
       pinned: new Set((sid && s.cdpAttached[sid]) || [])
     })
     if (r.refused) return null
@@ -1741,6 +1744,13 @@ useStore.subscribe((state, prev) => {
     useStore.setState((s) => ({
       openFiles: { ...s.openFiles, [tabId]: { ...waiting, unseen: undefined } }
     }))
+})
+
+useStore.subscribe((state, prev) => {
+  if (state.workbench === prev.workbench) return
+  const open = popupsIn(state.workbench)
+  for (const popup of popupsIn(prev.workbench))
+    if (!open.has(popup)) void window.api.browser.callPopup(popup, 'close')
 })
 
 useStore.subscribe((state) => {

@@ -19,6 +19,7 @@ export interface RelayDeps {
   setAttached(sessionId: string, targetIds: string[]): void
   cameThroughAForward(guestId: number, url: string): boolean
   anotherLiveKoloftOwns(tabId: string): boolean
+  pagesThatReachEachOther(guestId: number): number[]
 }
 
 // PLATFORM§9
@@ -143,8 +144,16 @@ const snapshots = new Map<string, RelayTarget[]>()
 const machineTabs = new Set<string>()
 const machineDrivenGuests = new Set<number>()
 
+function pagesReachedFrom(guestId: number): Electron.WebContents[] {
+  const reached = deps?.pagesThatReachEachOther(guestId) ?? []
+  return reached.flatMap((id) => webContents.fromId(id) ?? [])
+}
+
 function visibleTo(client: Client, list: RelayTarget[]): RelayTarget[] {
-  return asTargets(client.onMachine ? list.filter((t) => !showsThisMac(t.url, t.guestId)) : list)
+  const reachesTheMac = (t: RelayTarget): boolean =>
+    showsThisMac(t.url, t.guestId) ||
+    (t.guestId !== null && pagesReachedFrom(t.guestId).some((p) => showsThisMac(p.getURL(), p.id)))
+  return asTargets(client.onMachine ? list.filter((t) => !reachesTheMac(t)) : list)
 }
 
 export function guestDrivenFromAnotherMachine(guestId: number): boolean {
@@ -152,9 +161,12 @@ export function guestDrivenFromAnotherMachine(guestId: number): boolean {
 }
 
 function fenceForGood(guestId: number): void {
-  if (machineDrivenGuests.has(guestId)) return
-  machineDrivenGuests.add(guestId)
-  webContents.fromId(guestId)?.once('destroyed', () => machineDrivenGuests.delete(guestId))
+  for (const page of pagesReachedFrom(guestId)) {
+    const { id } = page
+    if (machineDrivenGuests.has(id)) continue
+    machineDrivenGuests.add(id)
+    page.once('destroyed', () => machineDrivenGuests.delete(id))
+  }
 }
 
 const OPAQUE_ORIGIN = 'null'
@@ -185,6 +197,19 @@ export async function openForMachine(
       .loadURL(url)
       .catch(() => {})
   return t
+}
+
+export async function machineMayHavePopup(popup: number, url: string): Promise<boolean> {
+  fenceForGood(popup)
+  return !(await opensThisMac(url, true))
+}
+
+export function sessionDrivingAPageReachedFrom(guestId: number): string | null {
+  for (const page of pagesReachedFrom(guestId)) {
+    const driver = sessionDrivingGuest(page.id)
+    if (driver) return driver
+  }
+  return null
 }
 
 export function cdpEnvDir(): string {
@@ -327,10 +352,15 @@ function backendFor(client: Client): RelayBackend {
       if (client.attached.has(targetId)) return
       const wc = guestOf(guestId)
       if (client.onMachine) fenceForGood(guestId)
-      const showsTheMac = async (): Promise<boolean> =>
-        showsThisMac(wc.getURL(), guestId) ||
-        (!showsTheMachinesOwnLocalhost(wc.getURL(), guestId) &&
-          (await reachesThisMacsServer(wc.getURL())))
+      const showsTheMac = async (): Promise<boolean> => {
+        for (const page of pagesReachedFrom(guestId)) {
+          const url = page.getURL()
+          if (showsThisMac(url, page.id)) return true
+          if (!showsTheMachinesOwnLocalhost(url, page.id) && (await reachesThisMacsServer(url)))
+            return true
+        }
+        return false
+      }
       await fence(showsTheMac)
       let release: () => void
       try {

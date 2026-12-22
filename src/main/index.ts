@@ -2613,6 +2613,7 @@ function rendererTeardown(shellsWaitForTheReload = false): void {
     ptyMgr.kill(id)
   terminalOutput.clear()
   pageRouting.overlayListenerLost()
+  popupTabs.closeAll()
   if (uiActiveTabId !== null) activeTabBeforeReload = uiActiveTabId
   uiActiveTabId = null
   dirtyTabIds.clear()
@@ -4008,7 +4009,8 @@ const browserControlOps: PluginStartDeps['browser-control']['cdpOps'] = {
   cameThroughAForward: (guestId, url) => {
     const port = loopbackPortOf(url)
     return port !== null && pageForwards.carries(guestId, port)
-  }
+  },
+  pagesThatReachEachOther: (guestId) => webPages.pagesThatReachEachOther(guestId)
 }
 
 function drivenFromAnotherMachine(pageId: number): boolean {
@@ -4023,7 +4025,8 @@ const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   allowFullscreen: allowPageFullscreenWithoutTheWindow,
   driverOf: (guestId) => sessionDrivingGuest(guestId),
   drivenFromAnotherMachine,
-  openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
+  openAsDrivingAgentsTab: (guestId, url, popup) =>
+    cdpOps.openAsDrivingAgentsTab(guestId, url, popup),
   handsOn: handsOnKoloft,
   mainWindow: () => mainWindow,
   showMainWindow,
@@ -5958,6 +5961,7 @@ const {
   pageDialogs,
   pageRouting,
   pageTools,
+  popupTabs,
   pagesInUse,
   pushOpenRequest,
   pushToPages,

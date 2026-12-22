@@ -1,5 +1,6 @@
 import { createElement, useEffect, useRef, type JSX } from 'react'
 import { BROWSER_PARTITION } from '@shared/types'
+import { standInForPopup } from '../popupPage'
 
 export type GuestElement = HTMLElement & {
   loadURL(url: string): Promise<void>
@@ -44,12 +45,14 @@ export interface BrowserGuestProps {
   onCrash(): void
   onClose(): void
   staged?: boolean
+  popup?: number
 }
 
 export function BrowserGuest({
   url,
   visible,
   staged,
+  popup,
   onElement,
   onAttached,
   onLoading,
@@ -65,10 +68,13 @@ export function BrowserGuest({
   const target = useRef(url)
   target.current = url
   const loadOwedAtDomReady = useRef(false)
+  const showPopup = useRef<(onScreen: boolean) => void>(() => {})
 
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    const standIn = popup === undefined ? null : standInForPopup(el, popup)
+    if (standIn) showPopup.current = standIn.show
     onElement(el)
 
     // PLATFORM§8
@@ -82,7 +88,7 @@ export function BrowserGuest({
       }
     }
     const onAttach = (): void => {
-      setTimeout(load, 0)
+      if (!standIn) setTimeout(load, 0)
       cb.current.onAttached()
     }
     const onDomReady = (): void => {
@@ -97,7 +103,7 @@ export function BrowserGuest({
       if (url === BOOTSTRAP_SRC && target.current && target.current !== BOOTSTRAP_SRC) return
       cb.current.onNavigate(url)
     }
-    let bootEntryMayBeInHistory = true
+    let bootEntryMayBeInHistory = !standIn
     const dropBootEntry = (firstPage: string): void => {
       if (!bootEntryMayBeInHistory || !firstPage || firstPage === BOOTSTRAP_SRC) return
       // PLATFORM§8
@@ -145,7 +151,9 @@ export function BrowserGuest({
     el.addEventListener('render-process-gone', onGone)
     el.addEventListener('crashed', onGone)
     el.addEventListener('close', onCloseEv)
+    standIn?.listen()
     return () => {
+      standIn?.stop()
       el.removeEventListener('did-attach', onAttach)
       el.removeEventListener('dom-ready', onDomReady)
       el.removeEventListener('did-start-loading', onStart)
@@ -161,15 +169,21 @@ export function BrowserGuest({
     }
   }, [])
 
+  const onScreen = visible && !staged
+  useEffect(() => showPopup.current(onScreen), [onScreen])
+
+  const className = 'bguest' + (staged ? ' staged' : '')
+  const style = { visibility: visible ? undefined : 'hidden' } as const
+  if (popup !== undefined) return createElement('div', { ref, className, style, tabIndex: -1 })
   return createElement('webview', {
     ref,
-    className: 'bguest' + (staged ? ' staged' : ''),
+    className,
     src: BOOTSTRAP_SRC,
     partition: BROWSER_PARTITION,
     allowpopups: true,
     webpreferences: 'sandbox=yes',
     plugins: true,
     allowfullscreen: true,
-    style: { visibility: visible ? undefined : 'hidden' }
+    style
   })
 }

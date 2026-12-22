@@ -69,6 +69,7 @@ import {
   cycleTab,
   dialogHasLiveOwner,
   emptyTabSet,
+  forgetPopup,
   mayDropForMemory,
   moveTab,
   navigateTab,
@@ -157,7 +158,7 @@ export interface WorkbenchPaneProps {
   tabForSession: (sessionId: string) => string | undefined
   cdpOps: BrowserCdpOp[]
   onCdpDone: (opId: string) => void
-  onCdpCreate: (sessionId: string, url: string) => Promise<string | null>
+  onCdpCreate: (sessionId: string, url: string, popup?: number) => Promise<string | null>
 }
 
 function pagesWaitIn(tabIds: string[]): void {
@@ -1355,12 +1356,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       saveHistory(remember(loadHistory(), url, '', ws))
     }
     return {
-      element: (_owner, tabId, el) => {
+      element: (owner, tabId, el) => {
         if (el) {
           els.current.set(tabId, el)
           return
         }
         els.current.delete(tabId)
+        if (webIndexRef.current.get(tabId)?.tab.popup !== undefined)
+          latest.current.onUpdate(owner, (prev) => forgetPopup(prev, tabId))
         countedUrl.current.delete(tabId)
         setAudio((prev) => {
           if (!(tabId in prev)) return prev
@@ -1649,13 +1652,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           const onScreen = visible && owner === ownerTab && tab.id === set.activeId && !sessionCold
           return (
             <WebGuestHost
-              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}`}
+              key={`${tab.id}:${runtime[tab.id]?.mountToken ?? 0}:${tab.popup ?? ''}`}
               owner={owner}
               tabId={tab.id}
               url={runtime[tab.id]?.pendingUrl || tab.url || ''}
               /* PLATFORM§9 */
               visible={onScreen || staged.has(tab.id)}
               staged={staged.has(tab.id) && !onScreen}
+              popup={tab.popup}
               events={guestEvents}
             />
           )

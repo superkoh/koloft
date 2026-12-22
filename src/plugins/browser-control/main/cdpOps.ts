@@ -1,17 +1,20 @@
 import crypto from 'crypto'
+import { webContents } from 'electron'
 import type { BrowserCdpAttached, BrowserCdpOp, BrowserCdpOpResult } from '@shared/types'
 import { CDP_OP_BUDGET_MS } from '@shared/cdpBudget'
 import { CHANNELS } from '../shared/ipc'
 import {
   guestDrivenFromAnotherMachine,
+  machineMayHavePopup,
   openForMachine,
+  sessionDrivingAPageReachedFrom,
   sessionDrivingGuest,
   type RelayDeps
 } from './cdpRelay'
 
 export interface CdpOpsDeps extends Pick<
   RelayDeps,
-  'sessionForTab' | 'anotherLiveKoloftOwns' | 'cameThroughAForward'
+  'sessionForTab' | 'anotherLiveKoloftOwns' | 'cameThroughAForward' | 'pagesThatReachEachOther'
 > {
   push(channel: string, ...args: unknown[]): boolean
 }
@@ -47,14 +50,15 @@ export class CdpOps {
         const payload: BrowserCdpAttached = { sessionId, targetIds }
         d.push(CHANNELS.cdpAttached, payload)
       },
-      cameThroughAForward: d.cameThroughAForward
+      cameThroughAForward: d.cameThroughAForward,
+      pagesThatReachEachOther: d.pagesThatReachEachOther
     }
   }
 
   op(
     kind: BrowserCdpOp['kind'],
     sessionId: string,
-    extra: { targetId?: string; url?: string } = {}
+    extra: Pick<BrowserCdpOp, 'targetId' | 'url' | 'popup'> = {}
   ): Promise<BrowserCdpOpResult> {
     const opId = crypto.randomUUID()
     return new Promise<BrowserCdpOpResult>((resolve) => {
@@ -86,9 +90,27 @@ export class CdpOps {
     pending(r)
   }
 
-  openAsDrivingAgentsTab(guestId: number, url: string): boolean {
-    const driver = sessionDrivingGuest(guestId)
-    if (guestDrivenFromAnotherMachine(guestId)) {
+  private async showPopup(
+    popup: number,
+    url: string,
+    driver: string,
+    allowed: Promise<boolean> | true
+  ): Promise<void> {
+    const shown = (await allowed) && (await this.op('create', driver, { url, popup })).ok
+    if (!shown) webContents.fromId(popup)?.close()
+  }
+
+  openAsDrivingAgentsTab(guestId: number, url: string, popup?: number): boolean {
+    const onMachine = guestDrivenFromAnotherMachine(guestId)
+    const driver = onMachine
+      ? sessionDrivingAPageReachedFrom(guestId)
+      : sessionDrivingGuest(guestId)
+    if (popup !== undefined) {
+      const allowed = onMachine ? machineMayHavePopup(popup, url) : true
+      if (driver) void this.showPopup(popup, url, driver, allowed)
+      return !!driver
+    }
+    if (onMachine) {
       if (driver) void openForMachine(driver, url, this.relay.create).catch(() => {})
       return true
     }

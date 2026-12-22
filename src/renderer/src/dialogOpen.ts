@@ -17,7 +17,7 @@ const keysAreInATerminal = (at: Element): boolean =>
   !at.closest('.modal-backdrop.in-session') && !!at.closest('.term-wrap')
 
 const A_FIELD_THE_OWNER_TYPES_IN =
-  'textarea, select, webview, input:not([type=checkbox], [type=radio], [type=button], [type=range], [type=submit], [type=reset], [type=image], [type=file], [type=color], [type=hidden])'
+  'textarea, select, webview, .bguest, input:not([type=checkbox], [type=radio], [type=button], [type=range], [type=submit], [type=reset], [type=image], [type=file], [type=color], [type=hidden])'
 
 function fieldTheOwnerTypesInOutsideTheTerminals(): HTMLElement | null {
   const at = document.activeElement

@@ -97,6 +97,7 @@ export const WebGuestHost = memo(function WebGuestHost({
   url,
   visible,
   staged,
+  popup,
   events
 }: {
   owner: string
@@ -104,6 +105,7 @@ export const WebGuestHost = memo(function WebGuestHost({
   url: string
   visible: boolean
   staged: boolean
+  popup: number | undefined
   events: GuestEvents
 }): JSX.Element {
   const on = useMemo(
@@ -119,7 +121,7 @@ export const WebGuestHost = memo(function WebGuestHost({
     }),
     [owner, tabId, events]
   )
-  return <BrowserGuest url={url} visible={visible} staged={staged} {...on} />
+  return <BrowserGuest url={url} visible={visible} staged={staged} popup={popup} {...on} />
 })
 
 export function WebPageState({
