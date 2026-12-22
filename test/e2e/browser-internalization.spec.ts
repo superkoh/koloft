@@ -118,7 +118,7 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
     }
   })
 
-  test('BB-M24: a `window.open` with no size is routed into a new Browser tab, never a window', async ({
+  test('BB-M24: a `window.open` with no size is routed into a new Browser tab, never a window, also when the page opens it empty and gives it the address after', async ({
     app,
     page,
     env
@@ -132,8 +132,19 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
       await browserSession(page)
 
       const openCallsBefore = readOpenCalls(env)
-      await typeInAddressBar(page, server.url(`/popup?target=${encodeURIComponent(idp.loginUrl)}`))
-      const opener = await guestByUrl(app, '/popup')
+      const landing = server.page('/landing', '<!doctype html><title>landing</title>')
+      await typeInAddressBar(
+        page,
+        server.page(
+          '/opens-both-ways',
+          '<!doctype html><title>opens both ways</title>' +
+            '<button id="open-popup">at once</button><button id="open-empty">empty first</button><script>' +
+            `document.getElementById("open-popup").onclick = () => window.open(${JSON.stringify(idp.loginUrl)}, "_blank");` +
+            `document.getElementById("open-empty").onclick = () => { const w = window.open(); w.location = ${JSON.stringify(landing)} }` +
+            '</script>'
+        )
+      )
+      const opener = await guestByUrl(app, '/opens-both-ways')
       await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
       const windowsBefore = (await windowStates(app)).length
 
@@ -145,6 +156,11 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
       expect(idp.count('/login')).toBe(1)
       expect(idp.count('/callback')).toBe(1)
       expect(idp.requestsFor('/callback')[0].search).toContain(idp.code)
+
+      await opener.click('#open-empty')
+      await guestByUrl(app, landing, { timeout: 40_000 })
+      await expect(openTabs(page)).toHaveCount(3)
+      expect(server.count('/landing')).toBe(1)
 
       expect((await windowStates(app)).length).toBe(windowsBefore)
       expect(readOpenCalls(env)).toEqual(openCallsBefore)
@@ -236,6 +252,62 @@ test.describe('never forced to leave the app: login, downloads, certificates, up
       await expect.poll(popupInWebSession).toBeNull()
     } finally {
       await idp.close()
+      await server.close()
+    }
+  })
+
+  // PLATFORM§8
+  test('a popup the owner’s click opens empty, with a size, is the same Koloft window with an address bar as a sign-in popup, whether the page then gives it an address or writes into it: it talks to the page that opened it, and its confirm() shows in Koloft’s own box and gets the answer', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const server = await startEchoServer()
+    try {
+      const asksThenTellsItsOpener = (way: string): string =>
+        `<!doctype html><title>${way}</title><script>` +
+        `window.opener.postMessage("${way} answered " + confirm("${way} asks"), "*")</script>`
+      const target = server.page('/given-later', asksThenTellsItsOpener('address'))
+      const written = JSON.stringify(asksThenTellsItsOpener('written')).replace(/<\//g, '<\\/')
+      const opener = server.page(
+        '/opens-empty',
+        '<!doctype html><title>opens empty</title><p id="result">nothing yet</p>' +
+          '<button id="address">address</button><button id="written">written</button><script>' +
+          'addEventListener("message", (e) => { document.getElementById("result").textContent = e.data });' +
+          'const openEmpty = (name) => window.open("", name, "width=400,height=300");' +
+          `document.getElementById("address").onclick = () => { openEmpty("one").location = ${JSON.stringify(target)} };` +
+          `document.getElementById("written").onclick = () => { const w = openEmpty("two"); w.document.write(${written}); w.document.close() }` +
+          '</script>'
+      )
+      gitInit(env.workspaces.a)
+      await startSessionIn(page, 'ws-a')
+      await browserSession(page)
+      await typeInAddressBar(page, opener)
+      const guest = await guestByUrl(app, '/opens-empty')
+      const windowsBefore = (await windowStates(app)).length
+      const addressesShown = (): Promise<string[]> =>
+        Promise.all(
+          app
+            .windows()
+            .filter((w) => w.url().endsWith('/sign-in-bar.html'))
+            .map((w) => w.getByRole('textbox', { name: 'Address' }).inputValue())
+        )
+
+      for (const [windowsAlreadyOpen, way] of ['address', 'written'].entries()) {
+        const clicked = guest.click(`#${way}`)
+        const box = page.locator(BROWSER.modal)
+        await expect(box).toBeVisible({ timeout: 30_000 })
+        await expect(box).toContainText(`${way} asks`)
+        await box.locator('.btn-primary').click()
+        await clicked
+        await expect(guest.locator('#result')).toHaveText(`${way} answered true`)
+        expect((await windowStates(app)).length).toBe(windowsBefore + windowsAlreadyOpen + 1)
+        await expect.poll(addressesShown).toHaveLength(windowsAlreadyOpen + 1)
+        await expect(openTabs(page)).toHaveCount(1)
+      }
+      await expect.poll(addressesShown).toContain(target)
+    } finally {
       await server.close()
     }
   })
