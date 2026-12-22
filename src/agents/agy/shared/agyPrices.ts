@@ -43,10 +43,19 @@ const AGY_PRICING: Record<string, ModelPricing> = {
 }
 
 // AGY§21
+const FLASH_PRICE_RISE_DAY = '2027-01-01'
+const PRICING_SINCE_THE_FLASH_PRICE_RISE: Record<string, ModelPricing> = {
+  'gemini-3.8-flash': gemini(1.5, 0.15, 7.5),
+  'gemini-3.6-flash': gemini(1.5, 0.15, 7.5)
+}
+
+// AGY§21
 const VARIANT = /-(?:preview|low|medium|high|xhigh|max|tiered|d)$/
 
-export function agyPriceOf(model: string): ModelPricing | undefined {
+export function agyPriceOf(model: string, day = ''): ModelPricing | undefined {
   let base = model
   while (VARIANT.test(base)) base = base.replace(VARIANT, '')
+  if (day >= FLASH_PRICE_RISE_DAY && Object.hasOwn(PRICING_SINCE_THE_FLASH_PRICE_RISE, base))
+    return PRICING_SINCE_THE_FLASH_PRICE_RISE[base]
   return Object.hasOwn(AGY_PRICING, base) ? AGY_PRICING[base] : undefined
 }
