@@ -15,6 +15,7 @@ import {
   type TurnInOrder
 } from '@shared/turns'
 import { encodeCwd } from '@shared/cwdKey'
+import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
@@ -45,7 +46,7 @@ import { REMOTE_CLAUDE_PROJECTS } from './claudeMirror'
 import type { RemoteTab } from '../../../main/host/host'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import { claudeWroteIt, commandOutputOf } from './claudeCommandOutput'
-import { pickAfterCommand } from './claudeOwnPick'
+import { levelNamedBy, levelSetLast, modelAfterCommand, type LevelSet } from './claudeOwnPick'
 import { MAY_TELL_THE_MODEL } from './transcriptModelPatterns'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import { withoutHandover } from './handoverCut'
@@ -657,6 +658,8 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  levelsShown: LevelSet[]
+  levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
   turns: TurnLog
   replyDone: boolean
@@ -795,6 +798,7 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
       replyDone: false,
@@ -1459,14 +1463,33 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
   }
 
-  private followOwnPick(t: Tracked, obj: TranscriptRecord, printed: string | undefined): void {
+  private followOwnPick(
+    t: Tracked,
+    obj: TranscriptRecord,
+    printed: string | undefined,
+    live: boolean
+  ): void {
     const before = t.info.ownPick
-    const now = printed
-      ? pickAfterCommand(printed, before)
-      : before?.model && ranOnTheFamily(before.model, modelThatWrote(obj))
-        ? { ...before, model: undefined }
-        : before
+    let now = before
+    if (live && printed) now = modelAfterCommand(printed, before)
+    else if (live && before?.model && ranOnTheFamily(before.model, modelThatWrote(obj)))
+      now = { ...before, model: undefined }
+    const typed = printed && levelNamedBy(printed)
+    if (typed) {
+      t.levelTyped = { ...typed, atMs: recordTime(obj) }
+      if (live || t.levelsShown.length)
+        now = { ...now, effort: levelSetLast(t.levelsShown, t.levelTyped)?.effort }
+    }
     if (now && now !== before) this.setOwnPick(t.info.tabId, now)
+  }
+
+  // CC§3
+  noteLevelChanged(tabId: string, { level, at }: { level?: unknown; at?: unknown }): void {
+    const t = this.tracked.get(tabId)
+    if (!t || !isCronEffort(level) || typeof at !== 'number') return
+    t.levelsShown.push({ effort: level, atMs: at * 1000 })
+    const effort = levelSetLast(t.levelsShown, t.levelTyped)?.effort
+    this.setOwnPick(tabId, { ...t.info.ownPick, effort })
   }
 
   movePick(from: string, to: string): void {
@@ -1746,7 +1769,12 @@ export class SessionTracker extends EventEmitter<{
 
   private bind(t: Tracked, file: string, fresh = false): void {
     this.watchTranscript(t, file)
-    t.info.sessionId = path.basename(file, '.jsonl')
+    const sessionId = path.basename(file, '.jsonl')
+    if (t.info.sessionId && t.info.sessionId !== sessionId) {
+      t.levelsShown = []
+      t.levelTyped = undefined
+    }
+    t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined
     t.info.relocated = undefined
@@ -2234,8 +2262,8 @@ export class SessionTracker extends EventEmitter<{
     }
     this.ingestTaskNotification(t, obj)
     const live = t.caughtUp || t.fresh || recTs >= t.bindMs
-    const output = live ? commandOutputOf(obj) : null
-    if (live) this.followOwnPick(t, obj, output?.text)
+    const output = commandOutputOf(obj)
+    this.followOwnPick(t, obj, output?.text, live)
     if (output && t.caughtUp) this.emit('command-output', { tabId: t.info.tabId, ...output })
     if (obj.type === 'user' && !obj.isMeta && !compactionSummary(obj)) {
       const c = obj.message?.content

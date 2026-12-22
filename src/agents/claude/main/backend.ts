@@ -99,7 +99,12 @@ import {
   TO_SESSION_FIELD
 } from './claudeHooks'
 import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
-import { quotedPrompt, STATUS_LOG_SUFFIX, statusLogOf } from '../../../main/hookFiles'
+import {
+  LEVEL_CHANGED_EVENT,
+  quotedPrompt,
+  STATUS_LOG_SUFFIX,
+  statusLogOf
+} from '../../../main/hookFiles'
 import type { RestsWhen } from '../../../main/terminals/wire'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
@@ -157,9 +162,8 @@ import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
 import {
   copyWorktreeIncludes,
-  dropAHalfMadeWorktree,
   isAHalfMadeWorktree,
-  refillAHalfMadeWorktree,
+  makeOrRefillWorktree,
   type ScriptRunner
 } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
@@ -292,29 +296,18 @@ export async function rebuildWorktree(
     branch: string
     baseRef: string
   },
-  host: Host,
   machine: ScriptRunner | undefined
 ): Promise<boolean> {
   const root = worktreeHomeRoot(spec.worktreePath)
   if (!root) return false
-  const at = host.keyed(root)
-  const branchLives =
-    (await host.gitOut(at, ['rev-parse', '--verify', 'refs/heads/' + spec.branch])) !== null
-  const checkedOutAt = branchLives ? [spec.branch] : ['-b', spec.branch, spec.baseRef]
-  if (await isAHalfMadeWorktree(spec.worktreePath, machine)) {
-    if (!(await refillAHalfMadeWorktree(root, spec.worktreePath, checkedOutAt, machine)))
-      return false
-  } else {
-    // PLATFORM§30
-    await host.gitRun(at, ['worktree', 'remove', spec.worktreePath])
-    const added = await host.gitRun(at, ['worktree', 'add', spec.worktreePath, ...checkedOutAt])
-    if (added.code !== 0) {
-      await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
-      return false
-    }
-  }
-  await copyWorktreeIncludes(root, spec.worktreePath, machine)
-  return true
+  const outcome = await makeOrRefillWorktree(
+    root,
+    spec.worktreePath,
+    { branch: spec.branch, base: spec.baseRef, rebuild: true },
+    machine
+  ).catch(() => null)
+  if (outcome === 'made') await copyWorktreeIncludes(root, spec.worktreePath, machine)
+  return outcome !== null
 }
 
 interface RemoteExitDrop {
@@ -1346,6 +1339,8 @@ export class ClaudeBackend implements SessionBackend {
       ask?: unknown
       trigger?: string
       wrote?: unknown
+      level?: unknown
+      at?: unknown
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
@@ -1367,6 +1362,7 @@ export class ClaudeBackend implements SessionBackend {
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
         return this.d.tracker.noteShellWrites(obj.tabId, obj.wrote)
+      if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
@@ -1678,14 +1674,11 @@ export class ClaudeBackend implements SessionBackend {
       branch: string
       baseRef: string
     }): Promise<boolean> => {
-      const tree = host.keyed(spec.worktreePath)
       return (
         GIT_REF_RE.test(spec.branch) &&
         GIT_REF_RE.test(spec.baseRef) &&
-        holdingTheFolder(
-          worktreesBeingPrepared,
-          preparedKeyOf(tree),
-          async () => (await treeThere(tree)) || rebuildWorktree(spec, host, machine)
+        holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
+          rebuildWorktree(spec, machine)
         )
       )
     }

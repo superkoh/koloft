@@ -12,7 +12,13 @@ import {
   type WorktreesOfEveryAgent
 } from '../../src/agents/kit/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
-import { gitWhoseNextWorktreeAddIsStoppedMidCheckout, restorePath } from './helpers/gitShim'
+import {
+  gitThatWaitsAfterItsNextWorktreeAdd,
+  gitWhoseNextWorktreeAddIsStoppedMidCheckout,
+  restorePath,
+  someoneElseMakesTheFolderJustBeforeGitCall
+} from './helpers/gitShim'
+import { filesIn } from './helpers/halfMadeWorktree'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
@@ -318,10 +324,67 @@ describe.each(SIDES)(
   }
 )
 
+describe.each(SIDES)(
+  'a folder someone else makes, with a file in it, where a worktree is being made, $where',
+  (side) => {
+    afterEach(restorePath)
+
+    const treeOf = (name: string): string => path.join(repo, '.claude', 'worktrees', name)
+
+    it.each([
+      {
+        making: 'a new worktree',
+        begin: async (name: string) => () => worktrees.create(side.at(repo), name)
+      },
+      {
+        making: 'a missing worktree again',
+        begin: async (name: string) => {
+          const { id } = await worktrees.create(side.at(repo), name)
+          fs.rmSync(treeOf(name), { recursive: true })
+          return () => worktrees.rebuild(id)
+        }
+      }
+    ])(
+      'is never deleted and its file stays as it is at whichever moment of making $making it appears, and the making is refused unless it made that very folder a worktree',
+      async ({ begin }) => {
+        worktrees = side.make()
+        const theirFile = { name: 'theirs.txt', text: 'only copy' }
+        let refused = 0
+        for (let nth = 1, appeared = true; appeared; nth++) {
+          const tree = treeOf(`round-${nth}`)
+          const make = await begin(`round-${nth}`)
+          const itAppeared = someoneElseMakesTheFolderJustBeforeGitCall(
+            directory,
+            tree,
+            nth,
+            theirFile
+          )
+          const [ended] = await Promise.allSettled([make()])
+          restorePath()
+          appeared = itAppeared()
+          if (!appeared) {
+            expect(ended.status).toBe('fulfilled')
+          } else if (ended.status === 'fulfilled') {
+            expect(filesIn(tree)).toMatchObject({ [theirFile.name]: theirFile.text })
+            expect(git('-C', tree, 'rev-parse', '--show-toplevel')).toBe(tree)
+          } else {
+            expect(filesIn(tree)).toEqual({ [theirFile.name]: theirFile.text })
+            refused++
+          }
+        }
+        expect(refused).toBeGreaterThan(0)
+      }
+    )
+  }
+)
+
 const LONG_ENOUGH_TO_ADOPT_A_FOLDER_MS = 1000
+const GIT_ADDS_A_WORKTREE_WITHIN_MS = 15_000
 
 describe('while one agent is still making a worktree folder over ssh, after its git worktree add', () => {
-  async function caughtAfterAdd(addThenFails = false) {
+  afterEach(restorePath)
+
+  async function caughtAfterAdd(thenEndsWith?: { code: number; saying: string }) {
     const otherStore = new SessionStore(path.join(directory, 'other-sessions.json'), storeKey)
     const everyAgent: WorktreesOfEveryAgent = { recorded: () => true, preparing: new Map() }
     const at = formatRemoteKey(MACHINE, repo)
@@ -335,27 +398,12 @@ describe('while one agent is still making a worktree folder over ssh, after its 
       theirs.worktreePath
     )
     fs.rmSync(barePath(theirs.worktreePath), { recursive: true })
-    let added!: () => void
-    const addedNow = new Promise<void>((resolve) => (added = resolve))
-    let finish!: () => void
-    const finished = new Promise<void>((resolve) => (finish = resolve))
-    const slowIo: TreeIo = {
-      ...machineIo,
-      git: async (dir, args) => {
-        const out = await machineIo.git(dir, args)
-        if (args[0] === 'worktree' && args[1] === 'add') {
-          added()
-          await finished
-          if (addThenFails) throw new Error('Copying the included files failed')
-        }
-        return out
-      }
-    }
+    const { added, finish } = gitThatWaitsAfterItsNextWorktreeAdd(directory, thenEndsWith)
     const order: string[] = []
-    const building = new SessionWorktrees(otherStore, everyAgent, () => slowIo)
+    const building = new SessionWorktrees(otherStore, everyAgent, () => machineIo)
       .rebuild(theirs.id)
       .finally(() => order.push('built'))
-    await addedNow
+    await vi.waitFor(() => expect(fs.existsSync(added)).toBe(true), GIT_ADDS_A_WORKTREE_WITHIN_MS)
     const mine = new SessionWorktrees(store, everyAgent, () => machineIo)
     return { at, ours, mine, building, order, finish }
   }
@@ -371,11 +419,14 @@ describe('while one agent is still making a worktree folder over ssh, after its 
   })
 
   it('when that making fails, the agent waiting on it fails too and does not take the half-made folder', async () => {
-    const { ours, mine, building, finish } = await caughtAfterAdd(true)
+    const { ours, mine, building, finish } = await caughtAfterAdd({
+      code: 1,
+      saying: 'The post-checkout hook failed'
+    })
     const waiting = mine.rebuild(ours.id)
     finish()
-    await expect(building).rejects.toThrow('Copying the included files failed')
-    await expect(waiting).rejects.toThrow('Copying the included files failed')
+    await expect(building).rejects.toThrow('The post-checkout hook failed')
+    await expect(waiting).rejects.toThrow('The post-checkout hook failed')
   })
 
   it('another agent making a new worktree of that name is told the making is in progress', async () => {

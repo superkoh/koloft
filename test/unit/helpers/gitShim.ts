@@ -23,6 +23,20 @@ export function restorePath(): void {
   process.env.PATH = ORIGINAL_PATH
 }
 
+export const gitThatDoesNotSpeakEnglish = (tmp: string): void =>
+  gitOnPath(
+    tmp,
+    `#!/bin/sh
+case " $* " in *" worktree "*) ;; *) exec "${realGit()}" "$@" ;; esac
+said=$(mktemp)
+"${realGit()}" "$@" 2>"$said"
+code=$?
+sed 's/^fatal: .*/致命错误:git 说的不是英语/' "$said" >&2
+rm -f "$said"
+exit $code
+`
+  )
+
 const WRITES_OF_A_STOPPED_CHECKOUT = 40
 
 // PLATFORM§30
@@ -61,6 +75,55 @@ exec "$real" "$@"
 `
   )
   return stopped
+}
+
+export function gitThatWaitsAfterItsNextWorktreeAdd(
+  tmp: string,
+  thenEndsWith: { code: number; saying: string } = { code: 0, saying: '' }
+): { added: string; finish: () => void } {
+  const added = path.join(tmp, 'worktree-was-added')
+  const goOn = path.join(tmp, 'worktree-add-may-end')
+  gitOnPath(
+    tmp,
+    `#!/bin/sh
+case " $* " in *" worktree add "*)
+  if [ ! -e "${added}" ]; then
+    "${realGit()}" "$@" || exit $?
+    : > "${added}"
+    while [ -e "${added}" ] && [ ! -e "${goOn}" ]; do sleep 0.02; done
+    echo "${thenEndsWith.saying}" >&2
+    exit ${thenEndsWith.code}
+  fi ;;
+esac
+exec "${realGit()}" "$@"
+`
+  )
+  return { added, finish: () => fs.writeFileSync(goOn, '') }
+}
+
+export function someoneElseMakesTheFolderJustBeforeGitCall(
+  tmp: string,
+  tree: string,
+  nth: number,
+  theirFile: { name: string; text: string }
+): () => boolean {
+  const calls = path.join(tmp, 'git-calls-so-far')
+  const made = path.join(tmp, 'someone-else-made-the-folder')
+  fs.rmSync(made, { force: true })
+  fs.writeFileSync(calls, '')
+  gitOnPath(
+    tmp,
+    `#!/bin/sh
+echo >> "${calls}"
+if [ $(($(wc -l < "${calls}"))) = ${nth} ] &&
+  mkdir -p "${path.dirname(tree)}" && mkdir "${tree}" 2>/dev/null; then
+  printf %s "${theirFile.text}" > "${path.join(tree, theirFile.name)}"
+  : > "${made}"
+fi
+exec "${realGit()}" "$@"
+`
+  )
+  return () => fs.existsSync(made)
 }
 
 export const recordArgv = (log: string): string =>
