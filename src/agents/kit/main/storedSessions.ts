@@ -1142,10 +1142,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.inFolder(resource?.worktreePath ?? cwd, async (place) => {
       await this.worktrees.whenSettled(resource?.worktreePath ?? cwd)
       if (
-        await rebuildsTheWorktree(
+        (await rebuildsTheWorktree(
           req.mode,
           async () => !resource || this.dirThere(resource.worktreePath)
-        )
+        )) ||
+        ((!req.mode || req.mode === 'direct') &&
+          (await (resource
+            ? this.worktrees.halfMade(resource.worktreePath)
+            : this.worktrees.halfMadeWithNoRecord(cwd))))
       ) {
         resource = await (
           resource ? this.worktrees.rebuild(resource.id) : this.worktrees.recover(cwd)

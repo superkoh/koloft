@@ -15,6 +15,7 @@ import {
 import {
   centerTerm,
   chooseBackend,
+  closeActiveTab,
   ENDED_ROW_NOTE,
   gitCommitAll,
   gitInit,
@@ -222,6 +223,32 @@ async function lockAndDeleteTheWorktreeThenResumeInMain(
     await escapeShows()
   }
   await escape.getByRole('button', { name: 'Resume in main without isolation' }).click()
+}
+
+const LOCAL_CLAUDE: TabKind = { backend: 'claude', remote: false, install: () => {} }
+
+async function closeAndLeaveItsWorktreeHalfMade(
+  app: ElectronApplication,
+  page: Page,
+  row: Locator,
+  wtDir: string,
+  dotGitFile: 'gone' | 'leading nowhere'
+): Promise<void> {
+  const inTree = (name: string): string => path.join(wtDir, name)
+  fs.writeFileSync(inTree('edited.txt'), 'as committed\n')
+  fs.writeFileSync(inTree('missing.txt'), 'committed on the branch\n')
+  gitCommitAll(wtDir)
+  fs.writeFileSync(inTree('edited.txt'), 'edited since\n')
+  fs.writeFileSync(inTree('new.txt'), 'written since\n')
+  await closeActiveTab(app, page)
+  await expect(row).toHaveClass(/\bcold\b/, { timeout: 90_000 })
+  fs.rmSync(gitSays(wtDir, 'rev-parse', '--absolute-git-dir'), { recursive: true })
+  if (dotGitFile === 'gone') fs.rmSync(inTree('.git'))
+  fs.rmSync(inTree('missing.txt'))
+}
+
+function gitSays(dir: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trimEnd()
 }
 
 async function liveSessionInTheRows(
@@ -839,6 +866,51 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           })
         }
     })
+  })
+
+  test.describe('a cold row whose worktree folder an interrupted rebuild left half made', () => {
+    test.afterEach(({ env }) => killFakeRemote(env))
+    for (const [i, kind] of [LOCAL_CLAUDE, ...EVERY_TAB_KIND_BUT_LOCAL_CLAUDE].entries()) {
+      const dotGitFile = i % 2 ? 'leading nowhere' : 'gone'
+      test(`a click on a ${kindName(kind)} row whose worktree folder is half made, its .git file ${dotGitFile}, resumes the same session with that folder a real worktree on its branch again: the work left in it is kept, the missing file is back`, async ({
+        env
+      }) => {
+        test.setTimeout(300_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const repo = gitRepoIgnoringNotes(kind.remote ? remoteDir(env) : env.workspaces.a)
+        const { app, page } = kind.remote ? await launchWithRemote(env) : await launch(env)
+        try {
+          const { row, sessionId, wtDir } = await startWorktreeTabWithATranscript(
+            page,
+            env,
+            kind,
+            repo,
+            'half-made'
+          )
+          await closeAndLeaveItsWorktreeHalfMade(app, page, row, wtDir, dotGitFile)
+
+          await row.click()
+
+          await expect
+            .poll(async () => (await liveSessionInTheRows(page, row))?.sessionId, {
+              timeout: 90_000
+            })
+            .toBe(sessionId)
+          await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, { timeout: 60_000 })
+          expect(gitSays(wtDir, 'rev-parse', '--show-toplevel')).toBe(fs.realpathSync(wtDir))
+          expect(gitSays(wtDir, 'branch', '--show-current')).toBe('worktree-half-made')
+          expect(fs.readFileSync(path.join(wtDir, 'missing.txt'), 'utf8')).toBe(
+            'committed on the branch\n'
+          )
+          expect(fs.readFileSync(path.join(wtDir, 'edited.txt'), 'utf8')).toBe('edited since\n')
+          expect(fs.readFileSync(path.join(wtDir, 'new.txt'), 'utf8')).toBe('written since\n')
+          expect(fs.readdirSync(path.dirname(wtDir))).toEqual(['half-made'])
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+    }
   })
 
   test.describe('fault tolerance', () => {

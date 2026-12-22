@@ -156,6 +156,8 @@ import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../ma
 import {
   copyWorktreeIncludes,
   dropAHalfMadeWorktree,
+  isAHalfMadeWorktree,
+  refillAHalfMadeWorktree,
   type ScriptRunner
 } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
@@ -296,15 +298,18 @@ export async function rebuildWorktree(
   const at = host.keyed(root)
   const branchLives =
     (await host.gitOut(at, ['rev-parse', '--verify', 'refs/heads/' + spec.branch])) !== null
-  // PLATFORM§30
-  await host.gitRun(at, ['worktree', 'remove', spec.worktreePath])
-  const args = branchLives
-    ? ['worktree', 'add', spec.worktreePath, spec.branch]
-    : ['worktree', 'add', '-b', spec.branch, spec.worktreePath, spec.baseRef]
-  const added = await host.gitRun(at, args)
-  if (added.code !== 0) {
-    await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
-    return false
+  const checkedOutAt = branchLives ? [spec.branch] : ['-b', spec.branch, spec.baseRef]
+  if (await isAHalfMadeWorktree(spec.worktreePath, machine)) {
+    if (!(await refillAHalfMadeWorktree(root, spec.worktreePath, checkedOutAt, machine)))
+      return false
+  } else {
+    // PLATFORM§30
+    await host.gitRun(at, ['worktree', 'remove', spec.worktreePath])
+    const added = await host.gitRun(at, ['worktree', 'add', spec.worktreePath, ...checkedOutAt])
+    if (added.code !== 0) {
+      await dropAHalfMadeWorktree(spec.worktreePath, added.stderr, machine)
+      return false
+    }
   }
   await copyWorktreeIncludes(root, spec.worktreePath, machine)
   return true
@@ -1586,25 +1591,37 @@ export class ClaudeBackend implements SessionBackend {
       worktreesBeingPrepared,
       preparedKeyOf(host.keyed(bound?.worktreePath ?? cwd))
     )
-    if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || host.dirExists(cwd))) {
+    const machine = this.d.hosts.machineOf(home ?? asked)
+    const treeThere = async (tree: string): Promise<boolean> =>
+      (await host.dirExists(tree)) && !(await isAHalfMadeWorktree(tree, machine))
+    const folderThere = (dir: string): Promise<boolean> =>
+      worktreeHomeRoot(barePath(dir)) ? treeThere(dir) : host.dirExists(dir)
+    const rebuilt = async (spec: {
+      worktreePath: string
+      branch: string
+      baseRef: string
+    }): Promise<boolean> => {
+      const tree = host.keyed(spec.worktreePath)
+      return (
+        GIT_REF_RE.test(spec.branch) &&
+        GIT_REF_RE.test(spec.baseRef) &&
+        holdingTheFolder(
+          worktreesBeingPrepared,
+          preparedKeyOf(tree),
+          async () => (await treeThere(tree)) || rebuildWorktree(spec, host, machine)
+        )
+      )
+    }
+    if (mode === 'direct' && bound && (await isAHalfMadeWorktree(bound.worktreePath, machine))) {
+      const { worktreePath, worktreeBranch, originalHeadCommit } = bound
+      if (!(await rebuilt({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })))
+        return { ok: false, code: 'rebuild-failed' }
+    } else if (await rebuildsTheWorktree(req.mode, async () => !rebuildable || folderThere(cwd))) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
       if (plan.action === 'rebuild') {
-        const tree = host.keyed(plan.worktreePath)
-        if (
-          !GIT_REF_RE.test(plan.branch) ||
-          !GIT_REF_RE.test(plan.baseRef) ||
-          !(await holdingTheFolder(
-            worktreesBeingPrepared,
-            preparedKeyOf(tree),
-            async () =>
-              (await host.dirExists(tree)) ||
-              rebuildWorktree(plan, host, this.d.hosts.machineOf(home ?? asked))
-          ))
-        ) {
-          return { ok: false, code: 'rebuild-failed' }
-        }
+        if (!(await rebuilt(plan))) return { ok: false, code: 'rebuild-failed' }
       } else if (req.mode === 'rebuild') {
         if (plan.action !== 'direct') return { ok: false, code: 'rebuild-failed' }
         cwd = host.keyed(plan.cwd)
@@ -1685,6 +1702,7 @@ export class ClaudeBackend implements SessionBackend {
       row,
       {
         dirExists: (p) => host.dirExists(host.keyed(p)),
+        halfMade: (tree) => isAHalfMadeWorktree(tree, this.d.hosts.machineOf(host.keyed(tree))),
         occupantOf: (dir) => this.d.resumeProbes.occupantOf(host.keyed(dir)),
         recorded: (dir) => !!this.d.resumeProbes.recorded?.(host.keyed(dir)),
         ...gitProbes(hostGit(host))

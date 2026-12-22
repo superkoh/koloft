@@ -1343,6 +1343,22 @@ synthetic `"No response requested."` reply of a resume.
   resumes in the current directory without isolation and clears the binding; **belongs
   to another repo** → refused; poisoned → refused. **There is no auto-rebuild path**
   (CC 2.1.227 binary evidence).
+- **Resume with a binding whose worktree folder is there but is no git worktree** → CC says
+  so in a few lines on the screen and works on in the folder it was started in, with no
+  isolation: the main checkout when started there. With no `.git` in the folder it prints
+  "Did not re-enter your worktree … git resolves its working tree to <repo> … This
+  session's worktree binding has been cleared"; with a `.git` file whose target is gone,
+  "Could not verify your worktree … The worktree binding is kept and a later --resume will
+  retry it". Started inside the folder: with no `.git` it moves up to
+  `.claude/worktrees`; with the dead `.git` file it asks whether to trust the folder.
+  (Measured on 2.1.354, macOS, 2026-12-21, a scratch `HOME` and repo, a stand-in Messages
+  API, one run each.)
+- **A worktree a `WorktreeCreate` hook made is recorded with `"hookBased":true` and no
+  `worktreeBranch` or `originalHeadCommit`** in its `worktree-state` line, so Koloft reads
+  no binding from it (`readWorktreeState`). In a folder that is no git repo the session
+  runs in it. In a git repo, a hook folder with no `.git` of its own is refused at `-w`
+  ("Refusing to use … as an isolation worktree") and no session starts. (Measured on
+  2.1.354, macOS, 2026-12-21, one run each.)
 - **Re-entering never loses work** (CC 2.1.285, 2026-09-30; through 2.1.333 one case
   does: a worktree whose base commit only its own branch holds, next bullet; the
   conditions below were read before that case was found). The one `reset --hard` on

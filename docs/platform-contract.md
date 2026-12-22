@@ -2218,6 +2218,19 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   exits 128 ("not a git repository"), `git worktree list` does not show it, and
   `git worktree add` on it exits 128, "already exists". (Measured, git 2.54.0, macOS APFS,
   2026-12-21, on throwaway repos.)
+- **`git checkout-index -a` without `-f` never touches a file that is there**, so it puts
+  back only the missing ones; it then exits 1, with `-q` in silence, so whether all are
+  back is read from `git ls-files --deleted`. It stops with 128 at the first path whose
+  folder is a file ("cannot create directory"). With `--git-dir`, `--work-tree` and a
+  `GIT_INDEX_FILE` of its own, read with `read-tree -m <commit>`, it fills any folder and
+  registers nothing; a sparse checkout stays sparse. Stopping the `sh` that runs it leaves
+  git filling on; a second one started then fails on files the first is just making
+  ("File exists") and passes when run again. (Measured, git 2.54.0, macOS, 2026-12-21, on
+  throwaway repos.)
+- **A worktree made elsewhere with `git worktree add --no-checkout` becomes the worktree of
+  another folder** once its `.git` file is moved there and
+  `<repo>/.git/worktrees/<name>/gitdir` names the new place; `git worktree list` then shows
+  that folder. No `post-checkout` hook runs. (Measured, git 2.54.0, macOS, 2026-12-21.)
 - **`git worktree remove` (no `--force`) removes a tree whose only extra files are
   ignored** (`node_modules/`, `out/`), and refuses one with uncommitted or untracked
   files. **It refuses a locked tree** ("cannot remove a locked working tree"), and a

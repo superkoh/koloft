@@ -323,7 +323,7 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes } from './sessionWorktrees'
+import { copyWorktreeIncludes, isAHalfMadeWorktree } from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
@@ -1751,6 +1751,7 @@ function machineProbes(cwd: string): ResumeProbes {
       host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
         throw new MachineOutOfReach(errorText(error))
       }),
+    halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
     ...gitProbes(hostGitOut)
@@ -5047,6 +5048,7 @@ function cronBindDeadlineMs(): number {
 
 const resumeProbes: ResumeProbes = {
   dirExists: dirExistsSync,
+  halfMade: isAHalfMadeWorktree,
   occupantOf: (dir) => sessionBackends.occupantOf(dir),
   recorded: (dir) => sessionBackends.worktreeRecords.recorded(dir),
   ...gitProbes(localGitOut)

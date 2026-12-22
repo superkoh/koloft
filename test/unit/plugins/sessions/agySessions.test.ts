@@ -4,7 +4,12 @@ import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { pathToFileURL } from 'url'
-import { AGY_ANSWER_KEYS } from '../../../../src/agents/agy/main/backend'
+import { AGY_ANSWER_KEYS, agyBackend } from '../../../../src/agents/agy/main/backend'
+import { dirExistsSync, gitProbes } from '../../../../src/main/resumePlan'
+import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
+import { localGitOut } from '../../../../src/main/host/localHost'
+import { seedRepo } from '../../helpers/gitShim'
+import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
 import { storedAgentAsks } from '../../../../src/agents/kit/main/keyAnswers'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
 import { type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
@@ -408,6 +413,36 @@ describe('AgySessions launch', () => {
     }
     const [trusted, ...after] = await trustedThere()
     expect(after).toContain(trusted)
+  })
+
+  it('a session whose worktree folder an interrupted rebuild left half made starts again there on a click only once that folder is whole, with the work left in it kept', async () => {
+    seedRepo(repo)
+    commitIncludeRules(repo)
+    const { id, worktreePath } = await sessions.worktrees.create(repo, 'half')
+    const key = agySessionKey(A)
+    storedMember(A)
+    sessions.store.updateMember(key, { cwd: worktreePath, worktreeResourceId: id })
+    const half = leaveHalfMade(repo, worktreePath, HALF_MADE_SHAPES[1])
+    const probes = {
+      dirExists: dirExistsSync,
+      halfMade: (tree: string) => isAHalfMadeWorktree(tree),
+      occupantOf: () => null,
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+
+    expect(await backend.resumePlan(key)).toMatchObject({ action: 'rebuild' })
+    expect(created).toEqual([])
+    expect(
+      await backend.resume({ sessionId: key, cwd: worktreePath, mode: 'rebuild' })
+    ).toMatchObject({ ok: true, cwd: worktreePath })
+    expect(created.map((c) => c.argv)).toEqual([expect.arrayContaining([`--conversation=${A}`])])
+    half.expectFinishedInPlace({ branch: 'worktree-half' })
   })
 
   it('a launch in a new worktree on a remote machine whose terminal fails to start says why it failed, even when taking the worktree back fails because the machine is out of reach', async () => {
