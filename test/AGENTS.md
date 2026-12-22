@@ -164,7 +164,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
     `/compact` (PreCompact, a compact SessionStart, then the "Compacted" line Claude
     writes), `/compact-while-idle` (Claude compacting a finished session on its own:
     the `idle_prompt` Notification, then an `auto` PreCompact and a compact
-    SessionStart, with no prompt and no Stop around them), `/context` (the two records Claude writes for it), `/resume <id>`, `/exit` (also
+    SessionStart, with no prompt and no Stop around them), `/context` (the two records Claude writes for it),
+    `/effort <level>` (only the record of what the real one prints, CC§3: its own argv and
+    the `settings.json` the real one writes stay as they were), `/resume <id>`, `/exit` (also
     `exit` and `/quit`; in a `-w` worktree with uncommitted files it first asks keep or
     remove, and a typed `2` removes; a removal prints what CC prints, CC§4),
     `/enter-worktree <name>`, `/exit-worktree`, `/bg-work`, `/bg-reported`,
@@ -254,7 +256,9 @@ earns a test, red-first, black-box boundaries) is deliberately not written down 
   without it agy reads as not installed. It asks agy's trust question unless the owner's
   `~/.gemini` settings trust the folder (`trustInAgy`), logs every launch to
   `<home>/fake-agy-calls.jsonl` (the account probe's `-p /usage` and `--version` too),
-  and serves agy's local API. On the fake remote machine `installRemoteAgy`
+  and serves agy's local API. `/model <id>` typed with an id picks it at once, where the
+  real one takes keys in its list: the title script's next input has the new model, with no
+  message sent (AGY§21). On the fake remote machine `installRemoteAgy`
   (helpers/remote.ts) puts it at `.local/bin/agy` and trusts the remote folder. The real
   agy needs no account on the Docker lab machine: fixtures/fake-gemini.js
   (`startFakeGeminiOnTarget`, helpers/docker.ts) answers it there in place of Google.
