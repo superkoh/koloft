@@ -692,11 +692,17 @@ describe('pickCodexHome (starting a Codex session)', () => {
   }
 
   it.each([
-    ['a new session', undefined],
-    ['a session resumed after it ran on that account', RAN_ON_BLOCKED]
+    ['a new session', undefined, undefined, 'next'],
+    ['a session resumed after it ran on that account', RAN_ON_BLOCKED, undefined, 'next'],
+    [
+      'a session whose model only that account and the fullest one list',
+      undefined,
+      { blocked: 'gpt-6.1-sol', fuller: 'gpt-6.1-sol' },
+      'fuller'
+    ]
   ])(
-    'when a file is in the way of one account’s own folder, %s starts on the next best account, in that account’s own folder, and on the first one again once the file is moved away',
-    (_, resumed) => {
+    'when a file is in the way of one account’s own folder, %s starts on the next best account it can run on, in that account’s own folder, and on the first one again once the file is moved away',
+    (_, resumed, onAccounts, nextBest) => {
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       onTestFinished(() => logged.mockRestore())
       const blocker = fileInTheWayOf('blocked')
@@ -707,25 +713,34 @@ describe('pickCodexHome (starting a Codex session)', () => {
       )
       const configIn = (home: string): string => fs.readlinkSync(path.join(home, 'config.toml'))
 
-      const passedOver = pickCodexHome(resumed)!
-      expect(passedOver).toMatchObject({ account: 'next', home: codexHomeOf(dir, 'next') })
+      const passedOver = pickCodexHome(resumed, onAccounts)!
+      expect(passedOver).toMatchObject({ account: nextBest, home: codexHomeOf(dir, nextBest) })
       expect(configIn(passedOver.home)).toBe(path.join(dir, 'config.toml'))
 
       fs.rmSync(blocker)
-      const back = pickCodexHome(resumed)!
+      const back = pickCodexHome(resumed, onAccounts)!
       expect(back).toMatchObject({ account: 'blocked', home: blocker })
       expect(configIn(back.home)).toBe(path.join(dir, 'config.toml'))
     }
   )
 
-  it('when a file is in the way of every account’s own folder, starting a session is refused in words that name an account and the file in its way', () => {
-    fileInTheWayOf('one')
-    fileInTheWayOf('other')
-    const { pickCodexHome } = launcher(readJustNow('one'), readJustNow('other'))
-    expect(() => pickCodexHome()).toThrow(
-      /"(one|other)": a file is in the way at .*\/codex-homes\/\1\. Move it/
-    )
-  })
+  it.each([
+    ['a file is in the way of its own folder too', ['blocked', 'other'], 0.4, undefined],
+    ['it is used up', ['blocked'], 1, undefined],
+    ['it does not list the model asked for', ['blocked'], 0.4, { blocked: 'gpt-6.1-sol' }]
+  ])(
+    'when a file is in the way of one account’s own folder and the only other account cannot take the session (%s), starting it is refused in words that name an account and the file in its way',
+    (_, blocked, usedOfTheOther, onAccounts) => {
+      blocked.forEach(fileInTheWayOf)
+      const { pickCodexHome } = launcher(
+        readJustNow('blocked', usedThisWeek(0.1)),
+        readJustNow('other', usedThisWeek(usedOfTheOther))
+      )
+      expect(() => pickCodexHome(undefined, onAccounts)).toThrow(
+        /"(blocked|other)": a file is in the way at .*\/codex-homes\/\1\. Move it/
+      )
+    }
+  )
 
   it('starts a session whose model only some accounts list on one of those, the one with the most room among them, even when it has no room left', () => {
     const { pickCodexHome } = launcher(

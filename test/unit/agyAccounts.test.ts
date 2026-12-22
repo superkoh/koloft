@@ -818,39 +818,58 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
   ]
 
   it.each([
-    ['a new session', undefined],
-    ['a session resumed after it ran on that account', RAN_ON_BLOCKED]
+    ['a new session', undefined, undefined, 'next'],
+    ['a session resumed after it ran on that account', RAN_ON_BLOCKED, undefined, 'next'],
+    [
+      'a session whose model only that account and the fullest one list',
+      undefined,
+      { blocked: 'gemini-4-neon', fuller: 'gemini-4-neon' },
+      'fuller'
+    ]
   ])(
-    'when a file is in the way of one account’s own folder, %s starts on the next best account, in that account’s own folder, and on the first one again once the file is moved away',
-    async (_, resumed) => {
+    'when a file is in the way of one account’s own folder, %s starts on the next best account it can run on, in that account’s own folder, on the first one again once the file is moved away, and again on the next best once a file takes the place of the folder set up by then',
+    async (_, resumed, onAccounts, nextBest) => {
       hushTheLog()
       const blocker = fileInTheWayOf('blocked')
       const { pickAgyHome } = launcher(...blockedNextAndFuller())
       const conversationsIn = (home: string): string =>
         fs.readlinkSync(path.join(home, SHARED_FOLDERS[0]))
 
-      const passedOver = pickAgyHome(resumed)!
-      expect(passedOver).toMatchObject({ account: 'next', home: agyHomeOf(userData(), 'next') })
+      const startIt = () => pickAgyHome(resumed, false, 'gemini-4-neon', onAccounts)!
+
+      const passedOver = startIt()
+      expect(passedOver).toMatchObject({ account: nextBest, home: agyHomeOf(userData(), nextBest) })
       expect(conversationsIn(passedOver.home)).toBe(path.join(owners, SHARED_FOLDERS[0]))
 
       fs.rmSync(blocker)
-      const back = pickAgyHome(resumed)!
+      const back = startIt()
       expect(back).toMatchObject({ account: 'blocked', home: blocker })
       expect(conversationsIn(back.home)).toBe(path.join(owners, SHARED_FOLDERS[0]))
+
+      fs.rmSync(blocker, { recursive: true })
+      fileInTheWayOf('blocked')
+      expect(startIt().account).toBe(nextBest)
       await roundEnds()
     }
   )
 
-  it('when a file is in the way of every account’s own folder, starting a session is refused in words that name an account and the file in its way', async () => {
-    hushTheLog()
-    fileInTheWayOf('one')
-    fileInTheWayOf('other')
-    const { pickAgyHome } = launcher(agyAccount('one'), agyAccount('other'))
-    expect(() => pickAgyHome()).toThrow(
-      /"(one|other)": a file is in the way at .*\/agy-homes\/\1\. Move it/
-    )
-    await roundEnds()
-  })
+  it.each([
+    ['a file is in the way of its own folder too', ['blocked', 'other'], 0.4, undefined],
+    ['it is used up', ['blocked'], 1, undefined],
+    ['it does not list the model asked for', ['blocked'], 0.4, { blocked: 'gemini-4-neon' }]
+  ])(
+    'when a file is in the way of one account’s own folder and the only other account cannot take the session (%s), starting it is refused in words that name an account and the file in its way',
+    (_, blocked, usedOfTheOther, onAccounts) => {
+      blocked.forEach(fileInTheWayOf)
+      const { pickAgyHome } = launcher(
+        agyAccount('blocked', usedThisWeek(0.1)),
+        agyAccount('other', usedThisWeek(usedOfTheOther))
+      )
+      expect(() => pickAgyHome(undefined, false, 'gemini-4-neon', onAccounts)).toThrow(
+        /"(blocked|other)": a file is in the way at .*\/agy-homes\/\1\. Move it/
+      )
+    }
+  )
 
   it('a short run Koloft makes in the background passes over an account whose own folder a file is in the way of, and is signed in as the next best one', async () => {
     hushTheLog()
