@@ -298,6 +298,41 @@ exit 0
     ])
   })
 
+  describe('run by a Codex server an earlier tab started, outside tmux', () => {
+    const startedWith = (): Record<string, string> => {
+      const tabFile = path.join(base, 'the-server.tab')
+      fs.writeFileSync(tabFile, 'KOLOFT_TAB_ID=now-tab\nKOLOFT_TAB_PASS=now-pass\n', {
+        mode: 0o600
+      })
+      return { KOLOFT_TAB_ID: 'first-tab', KOLOFT_TAB_PASS: 'first-pass', KOLOFT_TAB_FILE: tabFile }
+    }
+
+    // ADR-0039 ADR-0052
+    it('sends the tab id and pass the tab file names now, not those the server started with', async () => {
+      const r = await runOnTheMachine('', { ...startedWith(), TMUX: '' })
+      expect(r.stdout).toBe('hi\n')
+      expect(r.raws).toEqual([
+        expect.objectContaining({ tabId: 'now-tab', pass: 'now-pass', tmux: '' })
+      ])
+    })
+
+    it('sends those it started with while that file cannot be read', async () => {
+      const r = await runOnTheMachine('', {
+        ...startedWith(),
+        KOLOFT_TAB_FILE: path.join(base, 'no-such.tab'),
+        TMUX: ''
+      })
+      expect(r.raws).toEqual([expect.objectContaining({ tabId: 'first-tab', pass: 'first-pass' })])
+    })
+
+    it('never reads that file inside tmux', async () => {
+      const r = await runOnTheMachine('', startedWith())
+      expect(r.raws).toEqual([
+        expect.objectContaining({ tabId: 'first-tab', pass: 'first-pass', tmux: 'k-mine' })
+      ])
+    })
+  })
+
   it('finds its tmux session by the processes it runs under, so a TMUX_PANE naming another tab’s pane does not hand it that tab’s pass', async () => {
     const r = await runOnTheMachine('', { KOLOFT_TAB_PASS: 'mine', TMUX_PANE: '%3' })
     expect(r.raws).toEqual([expect.objectContaining({ tabId: TAB, pass: 'mine', tmux: 'k-mine' })])

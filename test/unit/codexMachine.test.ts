@@ -28,6 +28,8 @@ import {
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
 
+const KEEPER_REST_MS = 30 * 60_000
+
 const FAKE_CODEX = path.join(__dirname, '..', 'e2e', 'fixtures', 'fake-codex.js')
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
 const A_WRITE_LANDS_IN_THE_STOPPED_LINE_MS = 200
@@ -104,6 +106,8 @@ describe('the tab script of a Codex session on a machine', () => {
   const tabScript = (agentTools: boolean, loginPath = ''): string =>
     codexTabScript({
       tabId: 'T',
+      serverKey: 'T',
+      keeperRestMs: KEEPER_REST_MS,
       instance: 'i',
       machineName: 'm-1',
       version: '1.0.0',
@@ -364,6 +368,8 @@ function start(
     starter === 'a tab'
       ? codexTabScript({
           tabId: tab,
+          serverKey: tab,
+          keeperRestMs: KEEPER_REST_MS,
           instance: 'i',
           machineName: 'm-1',
           version: '1.0.0',

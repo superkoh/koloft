@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'child_process'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 import { once } from 'events'
 import WebSocket from 'ws'
-import type { CodexFrame } from '../../src/agents/codex/main/codexTransport'
+import type { CodexFrame, KeptServer } from '../../src/agents/codex/main/codexTransport'
 import { remoteAnswerCommand } from '../../src/main/remote/install'
 import { sharedProcessTable } from '../../src/main/processTable'
 
@@ -871,4 +872,102 @@ describe('Codex TUI transport', () => {
     await transport.stop()
     await expect(fs.stat(transport.url.slice('unix://'.length))).rejects.toThrow()
   })
+})
+
+// ADR-0062 CODEX§47
+describe('the Codex server of a tab that outlives Koloft', () => {
+  const FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE = path.join(
+    __dirname,
+    '..',
+    'e2e',
+    'fixtures',
+    'fake-codex.js'
+  )
+  const A_SERVER_STARTS_WITHIN_MS = 10_000
+
+  const keptTransport = (outlivesKoloft: true | KeptServer) =>
+    createCodexTransport({
+      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      cwd: directory,
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+      outlivesKoloft,
+      onFrame: () => {}
+    })
+
+  const argsOf = (pid: number): string =>
+    execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' })
+
+  async function reaches(url: string, headers: Record<string, string>): Promise<boolean> {
+    const socket = new WebSocket(url, { headers })
+    cleanups.push(async () => socket.terminate())
+    return once(socket, 'open').then(
+      () => true,
+      () => false
+    )
+  }
+
+  it(
+    'starts as a server of its own on a port only its token opens, which the screen reaches through Koloft; the token is in no process list, and the server stops with the tab',
+    async () => {
+      const transport = await keptTransport(true)
+      cleanups.push(() => transport.stop())
+      const kept = transport.kept()!
+      expect(processAlive(kept.server.pid)).toBe(true)
+      expect(Number(await fs.readFile(path.join(kept.relayDir, 'server.pid'), 'utf8'))).toBe(
+        kept.server.pid
+      )
+      const where = `ws://127.0.0.1:${kept.server.port}`
+      expect(await reaches(where, {})).toBe(false)
+      expect(await reaches(where, { authorization: 'Bearer nope' })).toBe(false)
+      expect(await reaches(where, { authorization: `Bearer ${kept.server.token}` })).toBe(true)
+      expect(argsOf(kept.server.pid)).not.toContain(kept.server.token)
+
+      const screen = await connect(transport.url)
+      await handshake(screen)
+      const started = nextFrame(screen)
+      screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
+      expect(await started).toMatchObject({ id: 2, result: { thread: { cwd: directory } } })
+
+      await transport.stop()
+      await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  it(
+    'is taken back by the next Koloft, whose screen joins the same server and finds its thread there, and no second server starts',
+    async () => {
+      const first = await keptTransport(true)
+      cleanups.push(() => first.stop())
+      const kept = first.kept()!
+      const screen = await connect(first.url)
+      await handshake(screen)
+      const started = nextFrame(screen)
+      screen.send(JSON.stringify({ id: 2, method: 'thread/start', params: { cwd: directory } }))
+      const threadId = ((await started) as { result: { thread: { id: string } } }).result.thread.id
+      screen.terminate()
+
+      const next = await keptTransport(JSON.parse(JSON.stringify(kept)))
+      cleanups.push(() => next.stop())
+      expect(next.url).toBe(first.url)
+      const again = await connect(next.url)
+      await handshake(again)
+      const resumed = nextFrame(again)
+      again.send(
+        JSON.stringify({ id: 2, method: 'thread/resume', params: { threadId, excludeTurns: true } })
+      )
+      expect(await resumed).toMatchObject({ id: 2, result: { thread: { id: threadId } } })
+      expect(next.kept()?.server.pid).toBe(kept.server.pid)
+      const servers = (
+        await fs.readFile(path.join(directory, 'fake-codex-server-calls.jsonl'), 'utf8')
+      )
+        .split('\n')
+        .filter(Boolean)
+      expect(servers).toHaveLength(1)
+
+      await next.stop()
+      await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
 })

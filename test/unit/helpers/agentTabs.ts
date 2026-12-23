@@ -503,6 +503,7 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
     browserEndpoint: () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),

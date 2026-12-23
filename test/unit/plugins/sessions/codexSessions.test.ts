@@ -26,6 +26,7 @@ import type {
 import {
   HAS_CODEX_HOME_CMD,
   realDirAndConfigCmd,
+  serverOfThreadCmd,
   stopCodexServerCmd,
   type MachineLogin
 } from '../../../../src/agents/codex/main/codexMachine'
@@ -111,6 +112,7 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
   const real = actual.CodexRpc
   return {
     DEFAULT_MAX_FRAME: actual.DEFAULT_MAX_FRAME,
+    SERVER_PID_FILE: actual.SERVER_PID_FILE,
     createCodexTransport: mocks.create,
     CodexRpc: class {
       private home?: string
@@ -158,6 +160,9 @@ function deferred<T>() {
   })
   return { promise, resolve, reject }
 }
+
+const tuiArgv = ({ argv = [] }: { argv?: string[] }): string[] =>
+  argv.slice(argv.indexOf('--remote'))
 
 function bind(index = 0, id = A, cwd = repo, requestId = 1, method = 'thread/start') {
   const receive = transports[index].options.onFrame
@@ -275,7 +280,7 @@ beforeEach(() => {
     const stop = vi.fn(async () => {})
     const request = vi.fn(async () => ({}))
     transports.push({ options, stop, request })
-    return { url: 'unix:///test/rpc.sock', stop, request }
+    return { url: 'unix:///test/rpc.sock', relayDir: '/test', kept: () => undefined, stop, request }
   })
   mocks.request.mockImplementation(historyOrTrustedHooks)
   mocks.close.mockResolvedValue(undefined)
@@ -309,6 +314,7 @@ beforeEach(() => {
     homeOf: vi.fn(() => undefined),
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
     builtInStatusLine: vi.fn(() => true),
     browserEndpoint: vi.fn(() => ''),
     openShimRoot: path.join(directory, 'codex-open'),
@@ -3141,7 +3147,7 @@ describe('CodexSessions', () => {
       conductor: true,
       permission: 'bypass'
     })
-    const [startArgv, resumeArgv] = vi.mocked(deps.pty.create).mock.calls.map(([c]) => c.argv!)
+    const [startArgv, resumeArgv] = vi.mocked(deps.pty.create).mock.calls.map(([c]) => tuiArgv(c))
     expect(startArgv[startArgv.indexOf('-s') + 1]).toBe('danger-full-access')
     expect(startArgv[startArgv.indexOf('-a') + 1]).toBe('never')
     expect(resumeArgv).not.toContain('-s')
@@ -3152,7 +3158,7 @@ describe('CodexSessions', () => {
     expect(sessions.launchedBypassingChecks(again.id)).toBe(true)
 
     await sessions.launch({ kind: 'codex', cwd: repo, conductor: true })
-    const asking = vi.mocked(deps.pty.create).mock.calls.at(-1)![0].argv!
+    const asking = tuiArgv(vi.mocked(deps.pty.create).mock.calls.at(-1)![0])
     expect(asking).not.toContain('-s')
     expect(asking).not.toContain('-a')
   })
@@ -3204,7 +3210,7 @@ describe('CodexSessions', () => {
     await launchWithBuiltInStatusLine(false, true)
 
     const [off, on] = transports.map((t) => t.options.configOverrides!)
-    const [offArgv, onArgv] = vi.mocked(deps.pty.create).mock.calls.map(([c]) => c.argv!)
+    const [offArgv, onArgv] = vi.mocked(deps.pty.create).mock.calls.map(([c]) => tuiArgv(c))
     expect(statusLine(off)).toEqual([])
     expect(statusLine(offArgv)).toEqual([])
     expect(statusLine(on)).toHaveLength(1)
@@ -3297,7 +3303,7 @@ describe('CodexSessions', () => {
     await sessions.stop(bypassed.id)
     const again = await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
     expect(sessions.launchedBypassingChecks(again.id)).toBe(true)
-    expect(vi.mocked(deps.pty.create).mock.calls[2][0].argv).not.toContain('-a')
+    expect(tuiArgv(vi.mocked(deps.pty.create).mock.calls[2][0])).not.toContain('-a')
     expect(transports[2].options.configOverrides).toEqual(
       expect.arrayContaining(['approval_policy="never"', 'sandbox_mode="danger-full-access"'])
     )
@@ -3411,7 +3417,12 @@ describe('CodexSessions', () => {
   })
 
   it('stops an already-created transport if shutdown happens before PTY creation', async () => {
-    const gate = deferred<{ url: string; stop: () => Promise<void> }>()
+    const gate = deferred<{
+      url: string
+      relayDir: string
+      kept: () => undefined
+      stop: () => Promise<void>
+    }>()
     const stop = vi.fn(async () => {})
     const created = deferred<void>()
     mocks.create.mockImplementationOnce(() => {
@@ -3422,7 +3433,7 @@ describe('CodexSessions', () => {
     await created.promise
     const rejected = expect(launch).rejects.toThrow('shutting down')
     const shutdown = sessions.stopAll()
-    gate.resolve({ url: 'unix:///test/rpc.sock', stop })
+    gate.resolve({ url: 'unix:///test/rpc.sock', relayDir: '/test', kept: () => undefined, stop })
     await rejected
     await shutdown
     expect(stop).toHaveBeenCalledOnce()
@@ -3663,5 +3674,261 @@ describe('a remote Codex tab closed while its ssh link is down', () => {
     expect(serversStopped).toEqual([launched.id])
     expect(sessions.sessionsRunningOnTheMachine(remoteRepo)).toEqual([])
     expect(sessions.goneFromTheMachine(MACHINE, key)).toBe(true)
+  })
+})
+
+// ADR-0062 CODEX§47
+describe('a Codex tab on this Mac that runs on without Koloft', () => {
+  const KEPT = {
+    relayDir: '/kept/relay',
+    server: { pid: 4242, started: 'Mon Dec 21 10:00:00 2026', port: 4321, token: 'tok', owned: [] }
+  }
+  const MENU = ["Couldn't reconnect to the app server", '› 1. Try again', '  2. Exit']
+
+  beforeEach(() => {
+    mocks.create.mockImplementation(async (options: CodexTransportOptions) => {
+      const stop = vi.fn(async () => {})
+      const request = vi.fn(async () => ({}))
+      transports.push({ options, stop, request })
+      return {
+        url: 'unix:///kept/relay/rpc.sock',
+        relayDir: KEPT.relayDir,
+        kept: () => KEPT,
+        stop,
+        request
+      }
+    })
+    Object.assign(deps.pty, { listenFor: vi.fn(), noteAgentFacts: vi.fn() })
+  })
+
+  it('starts its server to outlive Koloft, behind a screen that ends that server once the screen ends, in a terminal that rests by what it hears', async () => {
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    expect(transports[0].options.outlivesKoloft).toBe(true)
+    const [opened] = vi.mocked(deps.pty.create).mock.calls[0]
+    expect(opened.executable).toBe('/bin/sh')
+    expect(opened.argv?.slice(2, 4)).toEqual(['sh', path.join(KEPT.relayDir, 'server.pid')])
+    expect(opened.argv).toEqual(expect.arrayContaining(['--remote', 'unix:///kept/relay/rpc.sock']))
+    expect(opened.outlivesKoloft?.(opened.id!)).toMatchObject({ restsWhen: 'by-what-it-hears' })
+    bind()
+    expect(sessions.list()[0].runsOnWithoutKoloft).toBeUndefined()
+  })
+
+  it('once a turn of its own thread starts, has its terminal listen to that thread on the server it runs on, with the server’s token; a turn of another thread asks for nothing', async () => {
+    const launched = await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    const receive = transports[0].options.onFrame
+    receive('server', { method: 'turn/started', params: { threadId: B, turn: { id: 't0' } } })
+    expect(deps.pty.listenFor).not.toHaveBeenCalled()
+    receive('server', { method: 'turn/started', params: { threadId: A, turn: { id: 't1' } } })
+    expect(deps.pty.listenFor).toHaveBeenCalledWith(
+      launched.id,
+      expect.objectContaining({
+        url: 'ws://127.0.0.1:4321',
+        headers: { authorization: 'Bearer tok' }
+      })
+    )
+  })
+
+  it('notes for the next Koloft what it needs to take the tab back, and the next Koloft rejoins that same server, pressing the key that brings back a screen that gave up looking for it', async () => {
+    const launched = await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    sessions.noteFactsForTheNextKoloft()
+    const [[tabId, facts]] = vi.mocked(deps.pty.noteAgentFacts).mock.calls
+    expect(tabId).toBe(launched.id)
+    expect(facts).toMatchObject({ kept: KEPT, cwd: repo })
+
+    let screen = MENU
+    const next = new CodexSessions(path.join(directory, 'next.json'), {
+      ...deps,
+      screenLines: async () => screen,
+      pty: {
+        ...deps.pty,
+        get: vi.fn(() => ({ id: tabId, proc: { hangUp: vi.fn() } })),
+        write: vi.fn(() => {
+          screen = ['› ']
+        })
+      } as unknown as CodexSessionDeps['pty']
+    })
+    try {
+      await next.takeBack({
+        tabId,
+        facts: JSON.parse(JSON.stringify(facts)),
+        logBytesWhenKoloftLeft: 0
+      })
+      expect(transports.at(-1)!.options.outlivesKoloft).toEqual(KEPT)
+      expect(next.hasTab(tabId)).toBe(true)
+      await vi.waitFor(() => expect(next['deps'].pty.write).toHaveBeenCalledWith(tabId, '\r'), {
+        timeout: 5000
+      })
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      expect(next['deps'].pty.write).toHaveBeenCalledTimes(1)
+    } finally {
+      await next.stopAll(false)
+    }
+  })
+
+  it('the next Koloft, once the screen is back on its thread, shows in the row the background commands that thread still runs, as stoppable ones', async () => {
+    await sessions.launch({ kind: 'codex', cwd: repo })
+    bind()
+    sessions.noteFactsForTheNextKoloft()
+    const [[tabId, facts]] = vi.mocked(deps.pty.noteAgentFacts).mock.calls
+    const events = vi.fn()
+    const next = new CodexSessions(path.join(directory, 'next.json'), {
+      ...deps,
+      events,
+      screenLines: async () => undefined,
+      pty: {
+        ...deps.pty,
+        get: vi.fn(() => ({ id: tabId, proc: { hangUp: vi.fn() } }))
+      } as unknown as CodexSessionDeps['pty']
+    })
+    try {
+      await next.takeBack({
+        tabId,
+        facts: JSON.parse(JSON.stringify(facts)),
+        logBytesWhenKoloftLeft: 0
+      })
+      const taken = transports.at(-1)!
+      taken.request.mockImplementation(async (method: string) =>
+        method === 'thread/backgroundTerminals/list'
+          ? {
+              data: [
+                {
+                  itemId: 'call_1',
+                  processId: '71962',
+                  command: 'npm run dev',
+                  cwd: repo,
+                  osPid: null,
+                  cpuPercent: null,
+                  rssKb: null
+                }
+              ],
+              nextCursor: null
+            }
+          : {}
+      )
+      bind(transports.length - 1, A, repo, 1, 'thread/resume')
+      await vi.waitFor(() =>
+        expect(events).toHaveBeenCalledWith(tabId, {
+          type: 'background-changed',
+          items: [
+            expect.objectContaining({ kind: 'command', label: 'npm run dev', stoppable: true })
+          ]
+        })
+      )
+    } finally {
+      await next.stopAll(false)
+    }
+  })
+
+  it('the next Koloft hangs up a tab nothing was noted for, as it cannot reach its server', async () => {
+    const hangUp = vi.fn()
+    const next = new CodexSessions(path.join(directory, 'next.json'), {
+      ...deps,
+      screenLines: async () => undefined,
+      pty: {
+        ...deps.pty,
+        get: vi.fn(() => ({ id: 'pty-left', proc: { hangUp } }))
+      } as unknown as CodexSessionDeps['pty']
+    })
+    await next.takeBack({ tabId: 'pty-left', facts: undefined, logBytesWhenKoloftLeft: 0 })
+    expect(hangUp).toHaveBeenCalledOnce()
+    expect(next.hasTab('pty-left')).toBe(false)
+  })
+})
+
+// ADR-0039 CODEX§47
+describe('a Codex tab on another machine, whose server runs on there without Koloft', () => {
+  const MACHINE = 'box'
+  const key = codexSessionKey(A, MACHINE)
+  let ran: string[]
+  let remoteRepo: string
+  let stillRunningAs: string
+
+  beforeEach(async () => {
+    vi.mocked(sessions.availability).mockRestore()
+    await sessions.availability()
+    ran = []
+    stillRunningAs = ''
+    remoteRepo = keyedOn(MACHINE, repo)!
+    deps.remoteDirExists = async () => true
+    deps.pinnedWorkspaces = () => [remoteRepo]
+    deps.projectInfo = (p) => ({ root: p === remoteRepo ? remoteRepo : repo, treeRoot: p })
+    deps.machine = fakeMachine({
+      tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
+      run: (cmd) => {
+        ran.push(cmd)
+        if (cmd === serverOfThreadCmd('test', A)) return { code: 0, stdout: stillRunningAs }
+        return { code: 0 }
+      }
+    })
+    vi.mocked(deps.pty.create).mockImplementation(
+      (options) => ({ id: options.id! }) as ReturnType<CodexSessionDeps['pty']['create']>
+    )
+    Object.assign(deps.pty, { get: (id: string) => ({ id, alive: true }) })
+    sessions.store.upsertMember({
+      id: A,
+      key,
+      workspacePath: remoteRepo,
+      cwd: remoteRepo,
+      title: 'A session',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    await sessions.refreshHistory()
+  })
+
+  const wireStops = (): void => {
+    for (const t of transports) {
+      const upstream = t.options.upstream!(
+        () => {},
+        () => {}
+      )
+      t.stop.mockImplementation(() => upstream.stop())
+    }
+  }
+
+  const stopsOf = (serverKey: string): number =>
+    ran.filter((cmd) => cmd === stopCodexServerCmd('test', serverKey)).length
+
+  it('counts as work that goes on without Koloft, and is left running by a quit that keeps sessions, but stopped by “Stop all & quit”', async () => {
+    const kept = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    bind(0, A, repo, 1, 'thread/resume')
+    expect(sessions.list().find((s) => s.tabId === kept.id)?.runsOnWithoutKoloft).toBe(true)
+    wireStops()
+    await sessions.stopAll(false)
+    expect(stopsOf(kept.id)).toBe(0)
+
+    const again = new CodexSessions(path.join(directory, 'again.json'), deps)
+    await again.availability()
+    sessions = again
+    const stopped = await again.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    wireStops()
+    await again.stopAll()
+    expect(stopsOf(stopped.id)).toBe(1)
+  })
+
+  it('resumed while its server still runs there beside a live keeper, joins that server, and closing the tab then stops it', async () => {
+    stillRunningAs = 'pty-from-the-last-koloft\n'
+    const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    expect(ran).toContain(serverOfThreadCmd('test', A))
+    const script = fs
+      .readdirSync(path.join(directory, 'tabs', launched.id))
+      .map((name) => fs.readFileSync(path.join(directory, 'tabs', launched.id, name), 'utf8'))
+      .join('\n')
+    expect(script).toContain('/cx/test/pty-from-the-last-koloft"')
+    bind(0, A, repo, 1, 'thread/resume')
+    wireStops()
+    await sessions.stop(launched.id)
+    expect(stopsOf('pty-from-the-last-koloft')).toBe(1)
+    expect(stopsOf(launched.id)).toBe(0)
+  })
+
+  it('resumed with no server left there, starts its own under the new tab', async () => {
+    const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    bind(0, A, repo, 1, 'thread/resume')
+    wireStops()
+    await sessions.stop(launched.id)
+    expect(stopsOf(launched.id)).toBe(1)
   })
 })

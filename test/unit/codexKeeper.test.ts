@@ -1,0 +1,302 @@
+import { spawn, spawnSync, type ChildProcess } from 'child_process'
+import fs from 'fs'
+import net from 'net'
+import path from 'path'
+import { describe, expect, it, onTestFinished, type ExpectStatic, type TestContext } from 'vitest'
+import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
+import { serverOfThreadCmd, sweepCodexServersCmd } from '../../src/agents/codex/main/codexMachine'
+import { processAlive } from '../e2e/helpers/processAlive'
+
+const KEEPER_LOOKS_EVERY_MS = 10_000
+const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
+const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 8000
+const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const INSTANCE = 'test-instance'
+const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
+const SHORT_ENOUGH_FOR_A_SOCKET = '/tmp'
+
+interface Lab {
+  expect: ExpectStatic
+  folder(): string
+  run(file: string, args: string[]): ChildProcess
+}
+
+function aLab(finished: (cleanUp: () => void) => void, expect: ExpectStatic): Lab {
+  const started: ChildProcess[] = []
+  const folders: string[] = []
+  finished(() => {
+    for (const child of started)
+      try {
+        process.kill(child.pid!, 'SIGKILL')
+      } catch {}
+    for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true })
+  })
+  return {
+    expect,
+    folder: () => {
+      const folder = fs.mkdtempSync(path.join(SHORT_ENOUGH_FOR_A_SOCKET, 'koloft-k-'))
+      folders.push(folder)
+      return folder
+    },
+    run: (file, args) => {
+      const child = spawn(file, args, { stdio: 'ignore' })
+      started.push(child)
+      return child
+    }
+  }
+}
+
+const readNumber = (file: string): number => Number(fs.readFileSync(file, 'utf8'))
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+interface Thread {
+  status: object
+  background?: object[]
+}
+
+interface Machine {
+  lab: Lab
+  S: string
+  server: number
+  itsCommand: number
+  keeper: ChildProcess
+  says(loaded: Record<string, Thread>): void
+  heard(): { method?: string; params?: object }[]
+}
+
+async function aServerAndItsKeeper(
+  lab: Lab,
+  loaded: Record<string, Thread>,
+  restMs: number
+): Promise<Machine> {
+  const folder = lab.folder()
+  const S = path.join(folder, 'k')
+  const says = (now: Record<string, Thread>): void =>
+    fs.writeFileSync(S + '.state.json', JSON.stringify({ loaded: Object.keys(now), threads: now }))
+  says(loaded)
+  lab.run(process.execPath, [FAKE_SERVER, 'app-server', S])
+  const { expect } = lab
+  await expect.poll(() => fs.existsSync(S + '.pid')).toBe(true)
+  const keeperFile = path.join(folder, KEEPER_FILE)
+  fs.writeFileSync(keeperFile, KEEPER_JS)
+  const keeper = lab.run(process.execPath, [keeperFile, S, String(restMs)])
+  await expect.poll(() => fs.existsSync(S + '.keeper')).toBe(true)
+  return {
+    lab,
+    S,
+    server: readNumber(S + '.pid'),
+    itsCommand: readNumber(S + '.command'),
+    keeper,
+    says,
+    heard: () =>
+      fs.existsSync(S + '.heard.jsonl')
+        ? fs
+            .readFileSync(S + '.heard.jsonl', 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+        : []
+  }
+}
+
+const IDLE = { status: { type: 'idle' } }
+const BUSY_IN_THE_BACKGROUND = {
+  status: { type: 'idle' },
+  background: [{ processId: '7', command: 'npm run dev' }]
+}
+const ASKS = { status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
+
+const keeperEnded = (keeper: ChildProcess): boolean =>
+  keeper.exitCode !== null || keeper.signalCode !== null
+
+async function isStopped(machine: Machine): Promise<void> {
+  const { expect } = machine.lab
+  await expect
+    .poll(() => [machine.server, machine.itsCommand].map(processAlive), {
+      timeout: ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+    })
+    .toEqual([false, false])
+  await expect
+    .poll(() => machine.keeper.exitCode, { timeout: A_CROWDED_MAC_GETS_THERE_WITHIN_MS })
+    .toBe(0)
+  expect(
+    ['sock', 'pid', 'log', 'thread', 'keeper'].filter((end) => fs.existsSync(`${machine.S}.${end}`))
+  ).toEqual([])
+}
+
+const stillThere = (machine: Machine): boolean[] => [
+  processAlive(machine.server),
+  processAlive(machine.itsCommand),
+  !keeperEnded(machine.keeper)
+]
+
+const labOf = ({ onTestFinished: finished, expect }: TestContext): Lab => aLab(finished, expect)
+
+// ADR-0039 CODEX§47
+describe('the keeper beside a Codex server on another machine, while no Koloft is there', () => {
+  it.concurrent(
+    'stops a server whose every thread rests, with every program it started, and clears its files',
+    async (context) => {
+      const { expect } = context
+      const machine = await aServerAndItsKeeper(labOf(context), { one: IDLE, other: IDLE }, 0)
+      expect(readNumber(machine.S + '.keeper')).toBe(machine.keeper.pid)
+      await isStopped(machine)
+    },
+    TWO_LOOKS_AND_MORE_MS
+  )
+
+  it.concurrent(
+    'keeps a server one of whose threads runs a background command or waits for an approval, writes which threads it holds, and takes each thread as a client that keeps it; stops the server once they all rest',
+    async (context) => {
+      const { expect } = context
+      const machine = await aServerAndItsKeeper(
+        labOf(context),
+        { resting: IDLE, builds: BUSY_IN_THE_BACKGROUND, asks: ASKS },
+        0
+      )
+      await expect
+        .poll(() => fs.existsSync(machine.S + '.thread'), {
+          timeout: ONE_LOOK_AND_ITS_ANSWERS_MS
+        })
+        .toBe(true)
+      await pause(5000)
+      expect(fs.readFileSync(machine.S + '.thread', 'utf8')).toBe('resting\nbuilds\nasks\n')
+      expect(stillThere(machine)).toEqual([true, true, true])
+      expect(
+        machine
+          .heard()
+          .filter(({ method }) => method === 'thread/resume')
+          .map(({ params }) => params)
+      ).toEqual(
+        expect.arrayContaining(
+          ['resting', 'builds', 'asks'].map((threadId) => ({ threadId, excludeTurns: true }))
+        )
+      )
+
+      machine.says({ resting: IDLE, builds: IDLE, asks: ASKS })
+      await pause(ONE_LOOK_AND_ITS_ANSWERS_MS)
+      expect(stillThere(machine)).toEqual([true, true, true])
+      machine.says({ resting: IDLE, builds: IDLE, asks: IDLE })
+      await isStopped(machine)
+    },
+    TWO_LOOKS_AND_MORE_MS + ONE_LOOK_AND_ITS_ANSWERS_MS
+  )
+
+  it.concurrent(
+    'keeps a resting server while a Koloft reaches it through the proxy, and stops it once that Koloft is gone',
+    async (context) => {
+      const { expect } = context
+      const lab = labOf(context)
+      const machine = await aServerAndItsKeeper(lab, { resting: IDLE }, 0)
+      const koloftsProxy = lab.run('/bin/sh', [
+        '-c',
+        'sleep 600; :',
+        'codex',
+        'app-server',
+        'proxy',
+        '--sock',
+        machine.S + '.sock'
+      ])
+      await pause(ONE_LOOK_AND_ITS_ANSWERS_MS + 2000)
+      expect(stillThere(machine)).toEqual([true, true, true])
+
+      process.kill(koloftsProxy.pid!, 'SIGKILL')
+      await isStopped(machine)
+    },
+    TWO_LOOKS_AND_MORE_MS
+  )
+
+  it.concurrent(
+    'ends by itself once its server is gone',
+    async (context) => {
+      const { expect } = context
+      const machine = await aServerAndItsKeeper(
+        labOf(context),
+        { works: { status: { type: 'active' } } },
+        0
+      )
+      process.kill(machine.server, 'SIGKILL')
+      await expect
+        .poll(() => keeperEnded(machine.keeper), {
+          timeout: ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+        })
+        .toBe(true)
+    },
+    TWO_LOOKS_AND_MORE_MS
+  )
+})
+
+describe('what the first connect of a new Koloft run does with the Codex servers it finds on a machine', () => {
+  const aMachineHome = (lab: Lab): { home: string; D: string } => {
+    const home = lab.folder()
+    const D = path.join(home, '.koloft', 'cx', INSTANCE)
+    fs.mkdirSync(D, { recursive: true })
+    return { home, D }
+  }
+
+  const onTheMachine = (home: string, cmd: string): string =>
+    spawnSync('/bin/sh', ['-c', cmd], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home }
+    }).stdout
+
+  const aGonePid = (): number => spawnSync('/usr/bin/true').pid
+
+  // ADR-0039
+  it('ends only the servers with no live keeper beside them: one whose keeper file is missing, names a dead program or one that is no keeper', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const programNamed = (...words: string[]): number =>
+      lab.run('/bin/sh', ['-c', 'sleep 600; :', ...words]).pid!
+    const { home, D } = aMachineHome(lab)
+    const servers = {
+      kept: programNamed('codex', 'app-server'),
+      noKeeperFile: programNamed('codex', 'app-server'),
+      deadKeeper: programNamed('codex', 'app-server'),
+      notAKeeper: programNamed('codex', 'app-server')
+    }
+    for (const [key, pid] of Object.entries(servers))
+      fs.writeFileSync(`${D}/${key}.pid`, String(pid))
+    fs.writeFileSync(`${D}/kept.keeper`, String(programNamed('node', KEEPER_FILE)))
+    fs.writeFileSync(`${D}/deadKeeper.keeper`, String(aGonePid()))
+    fs.writeFileSync(`${D}/notAKeeper.keeper`, String(programNamed('something', 'else')))
+
+    onTheMachine(home, sweepCodexServersCmd(INSTANCE))
+    await expect
+      .poll(() =>
+        Object.fromEntries(Object.entries(servers).map(([key, pid]) => [key, processAlive(pid)]))
+      )
+      .toEqual({ kept: true, noKeeperFile: false, deadKeeper: false, notAKeeper: false })
+  })
+
+  // ADR-0039 CODEX§47
+  it('a resume finds the server that still holds its thread only while that server listens and its keeper lives', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const keeper = (): number =>
+      lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
+    const { home, D } = aMachineHome(lab)
+    const sockets = await Promise.all(
+      ['held', 'keeperGone'].map(
+        (key) =>
+          new Promise<net.Server>((listening) => {
+            const server = net.createServer()
+            server.listen(`${D}/${key}.sock`, () => listening(server))
+          })
+      )
+    )
+    try {
+      fs.writeFileSync(`${D}/held.thread`, 'another-thread\nthe-thread\n')
+      fs.writeFileSync(`${D}/held.keeper`, String(keeper()))
+      fs.writeFileSync(`${D}/keeperGone.thread`, 'its-thread\n')
+      fs.writeFileSync(`${D}/keeperGone.keeper`, String(aGonePid()))
+      fs.writeFileSync(`${D}/noSocket.thread`, 'lonely-thread\n')
+      fs.writeFileSync(`${D}/noSocket.keeper`, String(keeper()))
+      const answer = (thread: string): string =>
+        onTheMachine(home, serverOfThreadCmd(INSTANCE, thread)).trim().split('\n').at(-1) ?? ''
+      expect(answer('the-thread')).toBe('held')
+      for (const thread of ['the-', 'its-thread', 'lonely-thread', 'no-such-thread'])
+        expect(answer(thread)).not.toMatch(/held|keeperGone|noSocket/)
+    } finally {
+      for (const socket of sockets) socket.close()
+    }
+  })
+})

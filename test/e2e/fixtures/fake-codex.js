@@ -286,16 +286,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     return hooks.length ? stdout : undefined
   }
   const threadsWorkingHere = new Set()
-  const serve = (write) => {
-    let initialized = false
+  const backgroundTerminals = new Map()
+  const serve = (write, { initializedByEachConnection = false } = {}) => {
+    let initialized = initializedByEachConnection
     let active
     let activeTurn
     let pendingApproval
     const spawnedChildren = new Map()
-    const backgroundTerminals = new Map()
+    const loadedHere = new Set()
+    const live = new Map()
     const emit = (frame) => {
       append('fake-codex-wire.jsonl', { direction: 'server', frame })
-      write(JSON.stringify(frame))
+      write(JSON.stringify(frame), frame)
     }
     const result = (id, value) => emit({ id, result: value })
     const error = (id, message) => emit({ id, error: { code: -32000, message } })
@@ -470,6 +472,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       const turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
       activeTurn = turn
       threadsWorkingHere.add(thread.id)
+      live.set(thread.id, thread)
       started?.(turn)
       status(thread, { type: 'active', activeFlags: [] })
       event('turn/started', { threadId: thread.id, turn })
@@ -580,7 +583,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         }
         const ended = (status, exitCode) =>
           event('item/completed', { threadId, turnId, item: { ...item, status, exitCode } })
-        backgroundTerminals.set(item.processId, { child, threadId, ended })
+        backgroundTerminals.set(item.processId, { child, threadId, item, ended })
         event('item/started', { threadId, turnId, item })
         child.stdout.on('data', (d) =>
           event('item/commandExecution/outputDelta', {
@@ -916,12 +919,16 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
-        const previous = p.threadId ? load(p.threadId) : undefined
+        const previous = p.threadId
+          ? (threadsWorkingHere.has(p.threadId) && live.get(p.threadId)) || load(p.threadId)
+          : undefined
         if (method !== 'thread/start' && !previous) {
           error(id, 'Thread not found')
           return
         }
         active = method === 'thread/resume' ? previous : newThread(p.cwd || process.cwd(), previous)
+        live.set(active.id, active)
+        loadedHere.add(active.id)
         // CODEX§34
         if (method === 'thread/resume' && !threadsWorkingHere.has(active.id))
           active.status = { type: 'idle' }
@@ -1018,10 +1025,27 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         if (terminated) running.ended('failed', -1)
         return
       }
+      // CODEX§4 CODEX§47
+      if (method === 'thread/backgroundTerminals/list') {
+        const data = [...backgroundTerminals.values()]
+          .filter((running) => running.threadId === p.threadId)
+          .map(({ item }) => ({
+            itemId: item.id,
+            processId: item.processId,
+            command: item.command,
+            cwd: item.cwd,
+            osPid: null,
+            cpuPercent: null,
+            rssKb: null
+          }))
+        result(id, { data, nextCursor: null })
+        return
+      }
       if (method === 'turn/interrupt') {
         result(id, {})
         pendingApproval = undefined
-        if (active && activeTurn) interrupt(active, activeTurn)
+        const interrupted = live.get(p.threadId) ?? active
+        if (interrupted && activeTurn) interrupt(interrupted, activeTurn)
         return
       }
       if (method === 'config/read') {
@@ -1149,7 +1173,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       if (method === 'thread/loaded/list') {
-        result(id, { data: active ? [active.id] : [] })
+        result(id, { data: [...loadedHere] })
         return
       }
       // CODEX§16
@@ -1172,31 +1196,177 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
   if (listen) {
     const http = require('http')
     const { WebSocketServer } = require('ws')
-    const requested = listen.replace(/^unix:\/\//, '')
-    // CODEX§16
-    if (fs.statSync(path.dirname(requested)).mode & 0o022) {
-      console.error(
-        'Error: socket parent must be owned by the user or root and prevent other users from replacing socket entries'
-      )
-      process.exit(1)
+    const overTcp = listen.startsWith('ws://')
+    const connections = new Set()
+    const askedBy = new Map()
+    const turnOwners = new Map()
+    const unanswered = new Map()
+    let subscriptions = 0
+    const idKey = (id) => JSON.stringify(id)
+    const give = (connection, line) => {
+      if (connection.ws.readyState === 1) connection.ws.send(line)
     }
-    const short = `/tmp/fcx-${crypto.createHash('sha1').update(requested).digest('hex').slice(0, 12)}.sock`
-    fs.rmSync(short, { force: true })
-    const server = http.createServer((_req, res) => res.writeHead(404).end())
-    const wss = new WebSocketServer({ server })
-    wss.on('connection', (ws) => {
+    const say = (connection, frame) => {
+      append('fake-codex-wire.jsonl', { direction: 'server', frame })
+      give(connection, JSON.stringify(frame))
+    }
+    // CODEX§47
+    const ownerOf = (threadId) => {
+      const owner = turnOwners.get(threadId)
+      if (connections.has(owner)) return owner
+      let latest
+      for (const c of connections)
+        if (
+          c.threads.has(threadId) &&
+          (!latest || c.threads.get(threadId) > latest.threads.get(threadId))
+        )
+          latest = c
+      if (latest) turnOwners.set(threadId, latest)
+      return latest
+    }
+    const EVERY_CONNECTION_HEARS = ['thread/started', 'thread/status/changed']
+    const receive = serve(
+      (line, frame) => {
+        if (frame.method === undefined) {
+          const waiting = askedBy.get(idKey(frame.id))
+          const asker = waiting?.shift()
+          if (!waiting?.length) askedBy.delete(idKey(frame.id))
+          if (!asker) return
+          give(asker, line)
+          const opening = asker.opening.get(idKey(frame.id))
+          const threadId = frame.result?.thread?.id
+          asker.opening.delete(idKey(frame.id))
+          if (!opening || !threadId) return
+          asker.threads.set(threadId, ++subscriptions)
+          if (opening !== 'thread/resume') return
+          if (!connections.has(turnOwners.get(threadId))) turnOwners.set(threadId, asker)
+          for (const request of unanswered.values())
+            if (request.frame.params?.threadId === threadId) give(asker, request.line)
+          return
+        }
+        const threadId = frame.params?.threadId
+        if (frame.id !== undefined) {
+          unanswered.set(idKey(frame.id), { line, frame })
+          const owner = ownerOf(threadId)
+          if (owner) give(owner, line)
+          return
+        }
+        if (frame.method === 'turn/completed')
+          for (const [key, request] of unanswered)
+            if (request.frame.params?.threadId === threadId) unanswered.delete(key)
+        const subscribers = [...connections].filter((c) => c.threads.has(threadId))
+        const hearers =
+          EVERY_CONNECTION_HEARS.includes(frame.method) || !subscribers.length
+            ? [...connections]
+            : subscribers
+        for (const c of hearers) if (c.initialized && !c.optOut.has(frame.method)) give(c, line)
+      },
+      { initializedByEachConnection: true }
+    )
+    const heard = (connection, line) => {
+      let frame
+      try {
+        frame = JSON.parse(line)
+      } catch {
+        return
+      }
+      const { id, method, params: p = {} } = frame
+      // CODEX§34
+      if (method === 'initialize') {
+        append('fake-codex-wire.jsonl', { direction: 'client', frame })
+        if (connection.greeted) {
+          say(connection, { error: { code: -32600, message: 'Already initialized' }, id })
+          return
+        }
+        connection.greeted = true
+        connection.optOut = new Set(p.capabilities?.optOutNotificationMethods ?? [])
+        say(connection, {
+          id,
+          result: { userAgent: `fake-codex/${VERSION_AT_KOLOFTS_MINIMUM}`, platformFamily: 'unix' }
+        })
+        return
+      }
+      if (method === 'initialized') {
+        append('fake-codex-wire.jsonl', { direction: 'client', frame })
+        connection.initialized = true
+        return
+      }
+      if (!connection.initialized) {
+        append('fake-codex-wire.jsonl', { direction: 'client', frame })
+        if (id !== undefined)
+          say(connection, { id, error: { code: -32000, message: 'Not initialized' } })
+        return
+      }
+      if (id !== undefined && method) {
+        const waiting = askedBy.get(idKey(id)) ?? []
+        waiting.push(connection)
+        askedBy.set(idKey(id), waiting)
+        if (['thread/start', 'thread/resume', 'thread/fork'].includes(method))
+          connection.opening.set(idKey(id), method)
+        if (
+          ['turn/start', 'thread/queue/add', 'thread/compact/start'].includes(method) &&
+          p.threadId
+        )
+          turnOwners.set(p.threadId, connection)
+      } else if (id !== undefined) unanswered.delete(idKey(id))
+      if (method === 'thread/unsubscribe') connection.threads.delete(p.threadId)
+      receive(line)
+    }
+    const meets = (ws) => {
+      const connection = {
+        ws,
+        greeted: false,
+        initialized: false,
+        optOut: new Set(),
+        threads: new Map(),
+        opening: new Map()
+      }
+      connections.add(connection)
+      ws.on('message', (data) => heard(connection, String(data)))
+      ws.on('close', () => connections.delete(connection))
+    }
+    if (overTcp) {
+      const tokenHash = argValue('--ws-token-sha256')
+      const holdsTheToken = ({ req }) => {
+        const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+        return !!token && crypto.createHash('sha256').update(token).digest('hex') === tokenHash
+      }
+      const server = http.createServer((req, res) =>
+        res.writeHead(['/readyz', '/healthz'].includes(req.url) ? 200 : 404).end()
+      )
+      const wss = new WebSocketServer({ server, ...(tokenHash && { verifyClient: holdsTheToken }) })
+      wss.on('connection', meets)
+      // CODEX§47
+      const endWithItsCommands = () => {
+        for (const { child } of backgroundTerminals.values()) child.kill('SIGTERM')
+        process.exit(0)
+      }
+      process.on('SIGTERM', endWithItsCommands)
+      process.on('SIGHUP', endWithItsCommands)
+      server.listen(0, '127.0.0.1', () =>
+        console.error(`listening on: ws://127.0.0.1:${server.address().port}`)
+      )
+    } else {
+      const requested = listen.replace(/^unix:\/\//, '')
       // CODEX§16
-      const receive = serve((line) => {
-        for (const client of wss.clients) if (client.readyState === 1) client.send(line)
+      if (fs.statSync(path.dirname(requested)).mode & 0o022) {
+        console.error(
+          'Error: socket parent must be owned by the user or root and prevent other users from replacing socket entries'
+        )
+        process.exit(1)
+      }
+      const short = `/tmp/fcx-${crypto.createHash('sha1').update(requested).digest('hex').slice(0, 12)}.sock`
+      fs.rmSync(short, { force: true })
+      const server = http.createServer((_req, res) => res.writeHead(404).end())
+      const wss = new WebSocketServer({ server })
+      wss.on('connection', meets)
+      process.on('SIGTERM', () => {})
+      process.on('SIGHUP', () => {})
+      server.listen(short, () => {
+        fs.rmSync(requested, { force: true })
+        fs.symlinkSync(short, requested)
       })
-      ws.on('message', (data) => receive(String(data)))
-    })
-    process.on('SIGTERM', () => {})
-    process.on('SIGHUP', () => {})
-    server.listen(short, () => {
-      fs.rmSync(requested, { force: true })
-      fs.symlinkSync(short, requested)
-    })
+    }
   } else {
     const receive = serve((line) => process.stdout.write(line + '\n'))
     readline.createInterface({ input: process.stdin }).on('line', receive)
@@ -1426,7 +1596,22 @@ async function startTui() {
   }
   // CODEX§34
   const reconnects = () => !leaving && !!thread && flag('fake-codex-reconnects')
+  const reconnect = () => {
+    ws = connectTo()
+    attach(ws, async () => {
+      try {
+        await initialize()
+        thread = (await send('thread/resume', { threadId: thread.id, excludeTurns: true })).thread
+        append('fake-codex-reconnects.jsonl', { pid: process.pid, sessionId: thread.id })
+        process.stdout.write('Codex fixture reconnected ' + thread.id + '\r\n> ')
+      } catch (error) {
+        process.stdout.write(error.message + '\r\n')
+        ws.terminate()
+      }
+    })
+  }
   const attach = (socket, opened) => {
+    let reached = false
     socket.on('message', onMessage)
     socket.on('error', (error) => {
       if (reconnects()) return
@@ -1437,25 +1622,30 @@ async function startTui() {
       if (!reconnects()) process.exit(0)
       for (const waiting of pending.values()) waiting.reject(new Error('Reconnecting to server…'))
       pending.clear()
+      approval = undefined
+      laterApprovals.length = 0
+      toolApproval = undefined
+      question = undefined
+      // CODEX§47
+      if (!reached && flag('fake-codex-gives-up-reconnecting')) {
+        const withCtrlR = read('fake-codex-gives-up-reconnecting') === 'ctrl-r'
+        retriesOn = withCtrlR ? '\x12' : '\r'
+        process.stdout.write(
+          withCtrlR
+            ? '\r\nAutomatic reconnect failed. Check the server and press Ctrl+R to retry.\r\n⌃r reconnect · ⌃c quit\r\n'
+            : "\r\nCouldn't reconnect to the app server\r\n› 1. Try again\r\n  2. Exit\r\n\r\n  enter select · esc back\r\n"
+        )
+        return
+      }
       process.stdout.write('\r\nReconnecting to server…\r\n')
-      setTimeout(() => {
-        ws = connectTo()
-        attach(ws, async () => {
-          try {
-            await initialize()
-            thread = (await send('thread/resume', { threadId: thread.id, excludeTurns: true }))
-              .thread
-            append('fake-codex-reconnects.jsonl', { pid: process.pid, sessionId: thread.id })
-            process.stdout.write('Codex fixture reconnected ' + thread.id + '\r\n> ')
-          } catch (error) {
-            process.stdout.write(error.message + '\r\n')
-            ws.terminate()
-          }
-        })
-      }, 200)
+      setTimeout(reconnect, 200)
     })
-    socket.on('open', opened)
+    socket.on('open', () => {
+      reached = true
+      opened()
+    })
   }
+  let retriesOn
   // CODEX§14
   const askAboutTheRetiringModel = () =>
     new Promise((resolve) => {
@@ -1501,6 +1691,13 @@ async function startTui() {
         }
       }
       const typeIn = (part) => {
+        // CODEX§47
+        if (retriesOn) {
+          if (!part.includes(retriesOn)) return
+          retriesOn = undefined
+          process.stdout.write('\r\nReconnecting to server…\r\n')
+          return reconnect()
+        }
         if (part === '\u001b') return pressEsc()
         for (const ch of part) {
           // CODEX§26
