@@ -471,6 +471,54 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   })
 
   // ADR-0062 CODEX§47
+  it('stop once at rest though their screen keeps rewriting only the window title, whatever tells them at rest; one whose screen writes anything else, a title among it too, still speaks and is kept', async () => {
+    const { url, close } = await aCodexServerOf({
+      itsServerLost: { status: IDLE, background: [] }
+    })
+    try {
+      const first = koloftStarts({ stopsWhatRestsForMs: RESTS_FOR_MS })
+      const restsByItsLog = (name: string): RestsWhen => {
+        const log = path.join(folder, `${name}.log`)
+        fs.writeFileSync(log, 'state: at rest\n')
+        return { log, saysItsState: '^state', isAtRest: '^state: at rest' }
+      }
+      const writesEvery50Ms = (what: string): [string, string[]] =>
+        bash(`while :; do printf '${what}'; sleep 0.05; done`)
+      const kept = (tabId: string, what: string): Heard =>
+        opensKept(first, ...writesEvery50Ms(what), 'a note', {}, restsByItsLog(tabId), tabId)
+      const codexTab = opensKept(
+        first,
+        ...writesEvery50Ms('\\033]0;\\342\\240\\247 run it | ws-a\\033\\\\'),
+        'a note',
+        {},
+        'by-what-it-hears',
+        'itsServerLost'
+      )
+      codexTab.terminal.listenFor(listeningToItsThread(url, TOKEN, 'itsServerLost'))
+      const stopped = {
+        titleOnly: kept('titleOnly', '\\033]0;\\342\\240\\247 run it | ws-a\\007'),
+        codexTab
+      }
+      const speaking = {
+        writesText: kept('writesText', 'still here\\n'),
+        aTitleAmongText: kept('aTitleAmongText', '\\033]2;run it\\007still here\\n')
+      }
+      const alive = (which: Record<string, Heard>): Record<string, boolean> =>
+        Object.fromEntries(
+          Object.entries(which).map(([name, { terminal }]) => [name, processAlive(terminal.pid!)])
+        )
+
+      await eventually(() => codexTab.text).toContain('run it')
+      await koloftGoes(first, ...Object.values({ ...stopped, ...speaking }))
+      await eventually(() => alive(stopped)).toEqual({ titleOnly: false, codexTab: false })
+      await pause(SEVERAL_TIMES_THAT_REST_MS)
+      expect(alive(speaking)).toEqual({ writesText: true, aTitleAmongText: true })
+    } finally {
+      close()
+    }
+  })
+
+  // ADR-0062 CODEX§47
   it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, a thread that never had a turn too, and one on a Codex whose server does not know how to keep a thread for it, told to the next Koloft; one whose thread works, waits for an approval or runs a command, its first turn too, in a new tab or after /clear, one that hears nothing, whose server refuses it, or whose server never answers that it keeps the thread, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread, from its first turn on', async () => {
     const threads: Record<string, CodexThread> = {
       idle: { status: IDLE, background: [] },
