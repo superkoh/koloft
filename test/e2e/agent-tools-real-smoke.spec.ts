@@ -1050,6 +1050,55 @@ async function sendToCodexTab(page: Page, tabId: string, text: string): Promise<
 }
 
 // CODEX§11
+test.describe('a REAL Codex tab with default permissions: an opt-in case; it spends real money', () => {
+  test('a real Codex tab in a trusted folder with default permissions waits for the person when a command needs approval: its row shows it waits, and the command writes its file only after the person says yes', async ({
+    env
+  }) => {
+    test.skip(!HAVE_REAL_CODEX, NEEDS_REAL_CODEX)
+    test.setTimeout(A_REAL_MODEL_TURN_MS + 180_000)
+    useRealCodex(env, [env.workspaces.a])
+    fs.appendFileSync(
+      path.join(env.home, '.codex', 'config.toml'),
+      NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
+    )
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: false,
+      koloftPicks: { codex: { effort: 'low' } }
+    })
+    const target = path.join(env.workspaces.b, 'approved-by-the-person.txt')
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    try {
+      await waitBooted(page)
+      await newSessionInWith(page, 'ws-a', 'Codex')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 90_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      await ask(
+        page,
+        row,
+        `Run exactly this one shell command, once: touch ${target} . It writes outside your workspace, so ask for it to run outside the sandbox (sandbox_permissions require_escalated) in that same first call. Then reply with only the word ok.`
+      )
+      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_REAL_MODEL_TURN_MS })
+      await expect
+        .poll(() => terminalText(page, tabId), { timeout: 15_000 })
+        .toContain('Yes, proceed')
+      expect(fs.existsSync(target)).toBe(false)
+
+      await page.keyboard.press('y')
+      await expect.poll(() => fs.existsSync(target), { timeout: 30_000 }).toBe(true)
+      await expect(row).not.toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+    } catch (e) {
+      await keepWhatTheAgentSawAndDid(page, env)
+      throw e
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+})
+
+// CODEX§11
 test.describe('a REAL Codex session resumed after its tab closed: an opt-in case; it spends real money', () => {
   test('a real Codex session started with skip permission prompts on runs with approvals and the sandbox off, and resumed after its tab closed still writes a file outside its workspace with no question', async ({
     env
