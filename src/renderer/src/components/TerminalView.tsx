@@ -118,6 +118,7 @@ function LiveTerminal({
   const fitRef = useRef<FitAddon | null>(null)
   const webglRef = useRef<WebglAddon | null>(null)
   const repaintedRef = useRef(false)
+  const onScreenRef = useRef(false)
   const syncFrameWaitRef = useRef<{
     deadline: ReturnType<typeof setTimeout>
     closed: IDisposable
@@ -162,8 +163,7 @@ function LiveTerminal({
   const forceRepaint = useCallback((): void => {
     const term = termRef.current
     if (!term || repaintedRef.current) return
-    const laidOut = !!ref.current?.clientWidth
-    repaintedRef.current = laidOut
+    repaintedRef.current = onScreenRef.current
     if (!isSyncWindowOpen(term)) {
       repaint()
       return
@@ -267,6 +267,7 @@ function LiveTerminal({
     const unregisterScreen = registerScreen(id, term)
     term.attachCustomWheelEventHandler(() => !wheelWouldTypeArrowKeysForAnEndedProgram(id, term))
     repaintedRef.current = false
+    onScreenRef.current = false
 
     // PLATFORM§20
     let dprCleanup: (() => void) | undefined
@@ -485,6 +486,7 @@ function LiveTerminal({
     const vis = new IntersectionObserver(
       (entries) => {
         const visible = entries[entries.length - 1].isIntersecting
+        onScreenRef.current = visible
         window.api.terminal.onScreen(id, visible)
         if (entries.some((e) => !e.isIntersecting)) {
           wasHidden = true

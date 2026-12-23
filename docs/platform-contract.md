@@ -1852,8 +1852,10 @@ inferred, not checked.
   4.6 GB when none did (one 8192-px page), 5.0 GB when only an atlas with a page over
   4096 px was thrown away (what an 8192-px page took had not come back 3 s after it went),
   1.8 GB when the limit was a page over 2048 px. With the atlas kept, a press still held
-  no frame longer than 51 ms, against 98-233 ms with it thrown away. One run each, same
-  day, same VM.
+  no frame longer than 51 ms, against 98-233 ms with it thrown away. Two session tabs on
+  one atlas, the same steps: a resize lets go of nothing, as the other tab still owns it,
+  and clearing it on every press does not hold it down either, since a clear keeps every
+  page: 5.6 GB with the clears, 4.7 GB without. One run each, same day, same VM.
 
 - **With no clear on a Workbench press and the lone atlas kept, a shown window kept its
   glyphs.** With one and with two session tabs, 70 `screencapture` grabs each of the

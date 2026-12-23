@@ -592,6 +592,47 @@ test.describe('the WebGL terminal users run (the suite otherwise draws with the 
     }
   })
 
+  test('a Workbench shell that loses its glyph textures and its drawing buffer while the Workbench is closed, after its session was switched away from and back to, shows its whole text when the Workbench opens', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const { app, page } = await launchWithWebGL(env)
+    try {
+      const closedWorkbench = page.locator(`${WORKBENCH.column}.off`)
+      setNextSessionTitle(env, 'S1')
+      await startSessionIn(page, 'ws-a')
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(closedWorkbench).toHaveCount(1)
+      setNextSessionTitle(env, 'S2')
+      await startSessionIn(page, 'ws-a')
+      const beforeTheShell = await termIds(page)
+      await openSessionTerminal(app, page)
+      const shell = (await termIds(page)).find((id) => !beforeTheShell.includes(id))!
+      const shellTab = page.locator(`.wb-term[data-pty="${shell}"]`)
+      await countCharactersDrawnIntoAnyAtlas(page)
+      const text = await fillWithChinese(page, shell, CJK_FIRST_OF_THE_SHELL)
+
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(closedWorkbench).toHaveCount(1)
+      await switchToRow(page, rowTitled(page, 'S1'))
+      await expect(shellTab).toHaveCSS('display', 'none')
+      await expect(closedWorkbench).toHaveCount(1)
+      await switchToRow(page, rowTitled(page, 'S2'))
+      await expect(shellTab).not.toHaveCSS('display', 'none')
+      await expect(closedWorkbench).toHaveCount(1)
+      await page.waitForTimeout(LATE_REDRAW_SETTLE_MS)
+      await wipeGlyphTexturesTheWayTheGpuLosesThem(page, shell)
+      await loseTheDrawingBufferUntilTheCanvasIsResizedOnScreen(page, shell)
+
+      await clickAppMenuItem(app, page, 'toggle-browser')
+      await expect(closedWorkbench).toHaveCount(0)
+      await page.waitForTimeout(LATE_REDRAW_SETTLE_MS)
+      await expectSameCharactersOnScreen(page, text, 'Workbench opened again')
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
   test('opening a Workbench shell, filling it with new glyphs and closing it leaves the session terminal painted as before', async ({
     env
   }) => {
