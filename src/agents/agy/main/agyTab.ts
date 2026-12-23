@@ -1,7 +1,7 @@
 import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
 import { agent } from '../agent'
-import { AGY_APP_DIR, TOP_LEVEL_ROWS } from './agyStore'
+import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS } from './agyStore'
 import {
   AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   AGY_KEY_ENV,
@@ -56,7 +56,6 @@ export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
 
 export const AGY_HOOK_FILE = 'agy-hook.sh'
 export const AGY_TITLE_FILE = 'agy-title.sh'
-export const AGY_LIST_FILE = 'agy-list.mjs'
 export const AGY_STATUSLINE_FILE = `${STATUS_LINE_DIR}agy.sh`
 
 const REMOTE_GEMINI = `$HOME/${AGY_REMOTE_GEMINI}`
@@ -299,12 +298,11 @@ exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e
 }
 
 // AGY§8
-export function listAgyCmd(machineName: string): string {
-  const script = `${REMOTE_HOME}/$1/${AGY_LIST_FILE}`
+export function listAgyCmd(): string {
   return remoteAnswerCommand(
-    `[ -x "${REMOTE_NODE}" ] && [ -f "${script}" ] || { echo "Koloft's files are not on this machine yet." >&2; exit 1; }
-exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite "${script}" "${REMOTE_GEMINI}/${AGY_APP_DIR}" "$2"`,
-    [machineName, TOP_LEVEL_ROWS]
+    `[ -x "${REMOTE_NODE}" ] || { echo "Koloft's Node is not on this machine yet." >&2; exit 1; }
+exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e ${shq(AGY_LIST_JS)} "${REMOTE_GEMINI}/${AGY_APP_DIR}" "$1"`,
+    [TOP_LEVEL_ROWS]
   )
 }
 
