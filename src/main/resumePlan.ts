@@ -53,9 +53,13 @@ export function dirExistsSync(p: string): boolean {
 }
 
 export function gitProbes(git: GitOut): Pick<ResumeProbes, 'branchExists' | 'headAt'> {
+  const failed = (_said: string, noAnswer?: boolean): void => {
+    if (noAnswer) throw new MachineOutOfReach()
+  }
   return {
-    branchExists: (repoDir, branch) => branchExists(git, repoDir, branch),
-    headAt: async (repoDir) => (await git(repoDir, ['rev-parse', 'HEAD']))?.trim() || null
+    branchExists: (repoDir, branch) => branchExists(git, repoDir, branch, failed),
+    headAt: async (repoDir) =>
+      (await git(repoDir, ['rev-parse', 'HEAD'], undefined, failed))?.trim() || null
   }
 }
 

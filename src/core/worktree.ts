@@ -4,11 +4,17 @@ export type GitOut = (
   dir: string,
   args: string[],
   timeoutMs?: number,
-  onFailure?: (stderr: string) => void
+  onFailure?: (stderr: string, noAnswer?: boolean) => void
 ) => Promise<string | null>
 
-export async function branchExists(git: GitOut, repoDir: string, branch: string): Promise<boolean> {
-  return (await git(repoDir, ['rev-parse', '--verify', 'refs/heads/' + branch])) !== null
+export async function branchExists(
+  git: GitOut,
+  repoDir: string,
+  branch: string,
+  onFailure?: Parameters<GitOut>[3]
+): Promise<boolean> {
+  const args = ['rev-parse', '--verify', 'refs/heads/' + branch]
+  return (await git(repoDir, args, undefined, onFailure)) !== null
 }
 
 export interface WorktreeNameProbes {
