@@ -5148,14 +5148,19 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   - Codex's own instructions there say "For user-facing questions, you can use the
     `functions.send_message_to_user_async` or `functions.request_user_input_async` tool", so
     a session told nothing is told the wrong one.
-  - Two earlier wordings that said only "Never use request_user_input_async in its place"
-    reached the client in 24 of 24 runs on `gpt-6.3-astra` (3 at effort `high`) and 3 of 3 on `gpt-6.1-sol`, but in
-    5 of 6 on `gpt-6-luna` (one butler run called the `_async` one). The words that start from
-    what the list shows ("If your tool list has only request_user_input_async …") did in 8 of
-    8 butler runs on `gpt-6-luna`.
+  - **An answer given after 50 s reaches the model too.** `exec` had come back by then with
+    the cell still running; the model called `wait` on it, in 4 of 4 runs of the final words
+    (2 butler, 2 of the first case, counted in the table) and in 4 of 4 of an earlier wording
+    that did not name `wait`. Every other run was answered after 1.5 s, but where said.
+  - Two earlier wordings that said "Never use request_user_input_async in its place" and
+    named the longer name only "if not" in the list reached the client in 24 of 24 runs on
+    `gpt-6.3-astra` (3 at effort `high`) and 3 of 3 on `gpt-6.1-sol`, but in 5 of 6 on
+    `gpt-6-luna` (one butler run called the `_async` one). Words that start from what the
+    list shows ("If your tool list has only request_user_input_async …") did in 8 of 8
+    butler runs on `gpt-6-luna`, and the final ones in 4 of 4, each answered after 50 s.
   - Older builds, `gpt-6.1-sol`, one run each of the butler and the first case: 0.161.0 and
-    0.175.0 with the new words and 0.161.0 with the old ones all called `request_user_input`
-    as a tool of its own.
+    0.175.0 with the final words and 0.161.0 with the old ones all called
+    `request_user_input` as a tool of its own.
   - The Linux build of 0.180.0 (arm64, a container, a stand-in Responses server) gives
     `gpt-6.3-astra` the same list, `request_user_input_async` and no `request_user_input`,
     with the line "message_user: Ask the user questions."; `gpt-5` gets

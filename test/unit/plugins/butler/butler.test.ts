@@ -31,6 +31,11 @@ import type { SavedSettings } from '../../../../src/core/settings'
 import { DEFAULT_SETTINGS } from '../../../../src/shared/settingsOps'
 
 const DEADLINE_MS = 1000
+const HOW_TO_ASK_TOLD_TO_EACH_AGENT = [
+  ['codex', 'codex:local:old-thread', [`${FROM_KOLOFT}${HOW_TO_ASK_NEWS.text('codex')}`]],
+  ['claude', 'old-claude', []],
+  ['agy', 'agy:local:old-conv', []]
+] as const
 const CLAUDE_KEY = 's1'
 const CODEX_KEY = 'codex:local:019a-thread'
 const REMOVED_AGENTS_KEY = 'muse:local:00000000-0000-4000-8000-000000000001'
@@ -60,6 +65,7 @@ let choice: AssistBackendChoice
 let release: () => void
 let promptShown: Set<string>
 let elsewhere: boolean
+let stillRunning: string | undefined
 let resumeGives: string | null | undefined
 let testRun = 0
 let todoOn: boolean
@@ -95,7 +101,7 @@ function make(): Butler {
     saveSession: (s) => void (session = s),
     backend: async () => choice,
     tabAlive: (tabId) => !killed.includes(tabId),
-    liveTabFor: () => undefined,
+    liveTabFor: () => stillRunning,
     runningElsewhere: async () => elsewhere,
     transcriptExists: async (_backend, key) => transcripts.has(key),
     start: async (l) => {
@@ -185,6 +191,7 @@ beforeEach(() => {
   release = () => {}
   promptShown = new Set()
   elsewhere = false
+  stillRunning = undefined
   resumeGives = undefined
 })
 
@@ -403,11 +410,7 @@ describe('the butler', () => {
   )
 
   // CODEX§17 CODEX§20
-  it.each([
-    ['codex', 'codex:local:old-thread', [`${FROM_KOLOFT}${HOW_TO_ASK_NEWS.text('codex')}`]],
-    ['claude', 'old-claude', []],
-    ['agy', 'agy:local:old-conv', []]
-  ] as const)(
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
     'a %s conversation from before the butler was told how to ask the owner is told it when resumed only on Codex, and once; one started since is told nothing',
     async (backend, oldKey, told) => {
       news = [HOW_TO_ASK_NEWS]
@@ -437,6 +440,42 @@ describe('the butler', () => {
       await everyNoticeSettled()
       expect(resumed).toEqual([oldKey, oldKey, newKey])
       expect(notices).toEqual(told)
+    }
+  )
+
+  // CODEX§17 CODEX§20
+  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
+    'a %s conversation the owner begins with /new or /clear in a process that outlived an update of Koloft, and so holds the old instructions, is told how to ask the owner only on Codex, and once; one begun so in a process this Koloft started is told nothing',
+    async (backend, oldKey, told) => {
+      news = [HOW_TO_ASK_NEWS]
+      session = { sessionIds: [oldKey], lastSessionKey: oldKey }
+      choice = { backend }
+      stillRunning = 'tab-from-before-the-update'
+      const c = make()
+      expect(await c.open()).toEqual({ ok: true, tabId: stillRunning })
+      c.onBound(stillRunning, oldKey)
+      await everyNoticeSettled()
+      expect(notices).toEqual(told)
+
+      const begunInTheOldProcess = `${oldKey}-2`
+      c.onBound(stillRunning, begunInTheOldProcess)
+      await everyNoticeSettled()
+      expect(notices).toEqual([...told, ...told])
+      c.onBound(stillRunning, begunInTheOldProcess)
+      await everyNoticeSettled()
+      expect(notices).toEqual([...told, ...told])
+
+      c.onPtyExit(stillRunning)
+      stillRunning = undefined
+      transcripts.add(begunInTheOldProcess)
+      const back = await c.open()
+      if (!back.ok) throw new Error(back.error)
+      expect(resumed).toEqual([begunInTheOldProcess])
+      c.onBound(back.tabId, begunInTheOldProcess)
+      c.onBound(back.tabId, `${oldKey}-3`)
+      await everyNoticeSettled()
+      expect(session.lastSessionKey).toBe(`${oldKey}-3`)
+      expect(notices).toEqual([...told, ...told])
     }
   )
 

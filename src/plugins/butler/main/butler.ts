@@ -444,6 +444,7 @@ export class Butler {
     }
     this.forgetTab(tabId)
     const agent = identityOf(key)!.backendId
+    const beganWithTheseInstructions = this.launchedWith !== undefined
     this.changeSession((s) => {
       const pluginsSeen =
         s.pluginsSeen?.key === key
@@ -458,7 +459,7 @@ export class Butler {
             pluginsSeen,
             ...knowing(
               s,
-              this.d.news.filter(({ on }) => on(agent)),
+              this.d.news.filter(({ on }) => beganWithTheseInstructions && on(agent)),
               key
             )
           }

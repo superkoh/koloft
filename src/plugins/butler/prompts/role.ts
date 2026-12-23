@@ -1,5 +1,5 @@
-import { agentManifest } from '@core/agent/registry'
 import { composePrompt, fillSlots, fillsGained, type PromptState } from '@core/prompt'
+import { WAITING_QUESTION_TOOL } from '@plugins/sessions/api'
 import type { BackendId } from '@shared/types'
 import type { ButlerSetting, OldConversationNews } from '../shared/types'
 import { instructionsOf } from '../shared/instructions'
@@ -16,7 +16,7 @@ const withOwnerInstructions = (role: string, instructions: string): string =>
 const BUTLER_NAME = 'butler-name'
 
 const questionToolOf = (agent: BackendId): Record<string, string> => ({
-  'question-tool': agentManifest(agent).questionToolName
+  'question-tool': WAITING_QUESTION_TOOL[agent]
 })
 
 export const butlerRole = (name: string, agent: BackendId, facts: readonly string[] = []): string =>

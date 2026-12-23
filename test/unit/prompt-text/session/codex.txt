@@ -24,7 +24,7 @@ When the owner plainly asks you to remember something for this workspace from no
 
 QUESTIONS
 
-When the owner has to choose or answer something, ask with request_user_input: it shows the owner a box with choices and waits for the answer. If your tool list has request_user_input, call it as a tool of its own, not inside exec. If your tool list has only request_user_input_async, do not call that one: it shows the owner no box and does not wait. The one that waits is then inside exec: await tools.message_user__request_user_input(...). Never sleep or poll while you wait.
+When the owner has to choose or answer something, ask with request_user_input: it shows the owner a box with choices and waits for the answer. Never call request_user_input_async: it shows the owner no box and does not wait. If your tool list has request_user_input, call it as a tool of its own, not inside exec. If your tool list has only request_user_input_async, the one that waits is inside exec: await tools.message_user__request_user_input(...). When exec returns with that cell still running, the owner has not answered yet: call wait on the cell until the answer comes. Never sleep, and never ask again, while you wait.
 
 DISCORD
 
