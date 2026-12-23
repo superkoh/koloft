@@ -201,12 +201,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     setCurrent(null)
     setLoad(IDLE_LOAD)
   }, [])
-  const rootShown = useRef(root)
-  useEffect(() => {
-    if (rootShown.current === root) return
-    rootShown.current = root
-    resetStream()
-  }, [root, resetStream])
+  useEffect(() => () => resetStream(), [root, resetStream])
   useEffect(() => {
     if (baseUnresolved(base)) resetStream()
   }, [base, resetStream])
@@ -290,7 +285,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       const listNotYetAskedForThem = unlisted.some((p) => !askedToList.current.has(p))
       askedToList.current = new Set(unlisted)
       if (listNotYetAskedForThem) onReread()
-      const read: LoadState = {
+      setLoad({
         done: true,
         failed: false,
         truncated,
@@ -299,19 +294,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         pending: mine !== seq.current,
         backfill: wanted.length > 0,
         fromLastTime: false
-      }
-      setLoad(read)
+      })
 
       const acc: Record<string, DiffSection> = {}
       for (const p of wanted) {
         const keep = perFileRef.current[p]
         if (keep) acc[p] = keep
-      }
-      lastRead.current = {
-        root,
-        agg: map,
-        perFile: acc,
-        load: { ...read, pending: true, fromLastTime: true }
       }
       for (let i = 0; i < wanted.length; i += FETCH_CHUNK) {
         const slice = wanted.slice(i, i + FETCH_CHUNK)
@@ -327,6 +315,7 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         for (const [p, diff, cut] of got) {
           const [only] = splitAggregateDiff(diff)
           if (only) acc[p] = cut ? { ...only, truncated: true } : only
+          else delete acc[p]
         }
         setPerFile((prev) => mergeSections(prev, { ...acc }))
       }
@@ -357,7 +346,11 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         })
       }
     })()
-  }, [active, root, base, refreshNonce, retryNonce, git, numstat, lastRead])
+  }, [active, root, base, refreshNonce, retryNonce, git, numstat])
+  useEffect(() => {
+    if (!load.done || load.pending || load.failed) return
+    lastRead.current = { root, agg, perFile, load: { ...load, pending: true, fromLastTime: true } }
+  }, [agg, perFile, load, lastRead])
   useEffect(
     () => () => {
       newestShown.current = ++seq.current
@@ -524,6 +517,9 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
   }, [anchor, groups, load.done, load.fromLastTime])
+  const stayWhereThePersonGoes = (): void => {
+    if (anchor && load.fromLastTime) anchored.current = anchor.nonce
+  }
 
   const toggleExpand = useCallback(
     (path: string): void => {
@@ -676,7 +672,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
           ))}
         </div>
       </div>
-      <div className="cv-stream" ref={streamEl}>
+      <div
+        className="cv-stream"
+        ref={streamEl}
+        onWheel={stayWhereThePersonGoes}
+        onPointerDown={stayWhereThePersonGoes}
+      >
         {banner}
         {shown.length === 0
           ? !gitFailed && (

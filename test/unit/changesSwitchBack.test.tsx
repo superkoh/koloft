@@ -291,6 +291,40 @@ describe('switching the Files tab from Browse back to Changes', () => {
     expect(blocksLoading()).toBe(2)
   })
 
+  it.each([
+    ['fails', () => Promise.reject(new Error('git failed'))],
+    ['comes back empty', async () => ({ text: '', truncated: false })]
+  ])(
+    'shows a new file whose diff %s this time as one never read, and its old diff stays gone at the next switch back',
+    async (_how, noDiff) => {
+      const freshBlock = (): string =>
+        document.querySelector(`.cv-blk[data-abs="${FRESH}"]`)?.textContent ?? ''
+      const guideIsShownWithoutFresh = (): Promise<void> =>
+        waitFor(() => {
+          expect(onScreen()).toEqual({ guide: ['guide before'], fresh: [] })
+          expect(blocksLoading()).toBe(0)
+        })
+      gitAnswers('guide before', '')
+      gitFileDiff.mockImplementation(noDiff)
+      render(<FilesTab root={REPO} />)
+      await guideIsShownWithoutFresh()
+      const neverRead = freshBlock()
+      cleanup()
+
+      await openChanges()
+      showBrowse()
+      gitFileDiff.mockImplementation(noDiff)
+      showChanges()
+      await guideIsShownWithoutFresh()
+      expect(freshBlock()).toBe(neverRead)
+
+      showBrowse()
+      gitHasNotAnsweredYet()
+      showChanges()
+      expect(onScreen()).toEqual({ guide: ['guide before'], fresh: [] })
+    }
+  )
+
   describe('to go to one file, below another whose diff was on screen', () => {
     const wholeDiff = (...freshLines: string[]): WholeDiff => ({
       ...guideDiff('guide'),
@@ -327,5 +361,26 @@ describe('switching the Files tab from Browse back to Changes', () => {
       expect(topOfTheGuide()).toBe(1)
       expect(scrolledTo()).toBe(1)
     })
+
+    it.each([
+      ['turns the wheel', (over: Element) => fireEvent.wheel(over)],
+      ['presses the mouse', (over: Element) => fireEvent.pointerDown(over)]
+    ])(
+      'stays where the person went, once git answers, when the person %s over the diffs before that',
+      async (_what, takeOver) => {
+        await leaveChangesForBrowse()
+        let answer: (d: WholeDiff) => void = noop
+        gitDiff.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+        fireEvent.click(screen.getByRole('button', { name: 'Back to source' }))
+        expect(scrolledTo()).toBe(topOfTheGuide())
+
+        const whereThePersonGoes = 2
+        takeOver(document.querySelector('.cv-stream .idiff-row')!)
+        document.querySelector('.cv-stream')!.scrollTop = whereThePersonGoes
+        answer(wholeDiff('one', 'two', 'three'))
+        await waitFor(() => expect(addedLines(FRESH)).toEqual(['one', 'two', 'three']))
+        expect(scrolledTo()).toBe(whereThePersonGoes)
+      }
+    )
   })
 })
