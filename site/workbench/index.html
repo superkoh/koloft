@@ -290,9 +290,10 @@
           <code>localhost</code> page loads the machine's page too.
         </p>
         <p>
-          Any other popup that shows a web page opens as a new web tab. It and the page that opened
-          it can usually still talk to each other, so that page can write a report into it or get an
-          answer back. A mail link goes to your Mac.
+          Any other popup that shows a web page opens as a new web tab, and so does a report or PDF
+          the page made itself (that tab does not come back after Koloft restarts). The new tab and
+          the page that opened it can usually still talk to each other, so that page can write a
+          report into it or get an answer back. A mail link goes to your Mac.
         </p>
         <p>
           Typing in the address bar suggests this project's pages first, the ones you visit most on
@@ -383,6 +384,12 @@
           <li>
             In a <a href="../remote/">remote folder</a> the shell runs on the other machine, and
             those commands use that machine's own login.
+          </li>
+          <li>
+            In a folder on your Mac, a command you left running in this shell goes on when Koloft
+            restarts for an update or crashes, and when you quit Koloft with
+            <code>Keep running &amp; quit</code> (see
+            <a href="../sessions/#quit-koloft">quitting Koloft</a>).
           </li>
           <li>
             In any Koloft terminal, this shell or an agent's own tab, <kbd>⌘←</kbd> jumps to the
