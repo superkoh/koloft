@@ -523,6 +523,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   private queuedBytes = 0
   private connecting = false
   private tuiJoined = false
+  private everOpened = false
   private startedAgain = false
   private signedIn = false
   private stopping?: Promise<void>
@@ -768,6 +769,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     ws.on('open', () => {
       opened = true
       this.ws = ws
+      this.everOpened = true
       this.startedAgain = false
       this.connecting = false
       this.retryMs = RECONNECT_FIRST_MS
@@ -793,7 +795,7 @@ export class MachineCodexUpstream implements CodexUpstream {
       if (this.stopping) return
       const machineAnswered = code !== null && code !== SSH_LINK_BROKE_EXIT
       // ADR-0039
-      if (!opened && machineAnswered && this.tuiJoined && !this.startedAgain) {
+      if (!opened && machineAnswered && this.everOpened && !this.startedAgain) {
         this.startedAgain = true
         void this.o.startServerAgain().then(
           (started) => {

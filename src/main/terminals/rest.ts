@@ -32,7 +32,7 @@ export async function isAtRest(
   listener: Listener | undefined
 ): Promise<boolean> {
   if (when === 'it-runs-nothing') return runsNothing(pid)
-  if (when === 'by-what-it-hears') return !!listener?.atRest()
+  if (when === 'by-what-it-hears') return listener ? listener.atRest() : true
   try {
     const saysItsState = new RegExp(when.saysItsState)
     const last = endOf(when.log)
