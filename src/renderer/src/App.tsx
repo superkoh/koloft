@@ -140,7 +140,7 @@ import { NOTES_TAB, notesOwner } from '@shared/cwdKey'
 import { saveTab } from './editRegistry'
 import { commandTarget } from '@shared/shortcutDispatch'
 import { TerminalView } from './components/TerminalView'
-import { repairAllWebgl, scheduleWebglRepair } from './webglRepair'
+import { repairAllWebgl } from './webglRepair'
 import { WorkspaceSidebar } from './components/WorkspaceSidebar'
 import { NotesIsland } from './components/NotesIsland'
 import { someAccountCanRunAssist } from './assistInputs'
@@ -1463,10 +1463,6 @@ export default function App(): JSX.Element {
     if (panelShown) setPanelMounted(true)
   }, [panelShown])
 
-  // PLATFORM§20 PLATFORM§23
-  useEffect(() => {
-    scheduleWebglRepair()
-  }, [panelShown, panelFull])
   const [vDragging, setVDragging] = useState(false)
   const [sbDragging, setSbDragging] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)

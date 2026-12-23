@@ -1619,6 +1619,11 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   picture (ink difference 0–0.8%) both with Koloft's forced repaint on re-show and atlas
   repair in place and with both switched off (one run each, 2026-10-12, Electron 43.7.3).
   These repairs answer GPU memory losses that a virtual GPU has not been seen to cause.
+  A tart VM's shown window (macOS 27.2, "Apple Paravirtual device", Electron 43.9.1,
+  2026-12-23) did not cause them either: with every redraw of a terminal switched off, its
+  picture still came back after the Workbench went full width and back. `screencapture`
+  there does see such damage once it is made by hand: emptied glyph textures gave a black
+  terminal, and an atlas cleared without a redraw left only the glyphs drawn since.
 - **These losses did not happen in the hidden e2e window.** With Koloft's forced
   repaint on re-show switched off, a WebGL session terminal switched away and back, or
   hidden behind a full-width Workbench and back, drew the same picture as before (one
@@ -1772,7 +1777,11 @@ inferred, not checked.
   recorded: closing a Workbench tab scrambled the Claude TUI). The dispose itself
   changes no page of an atlas that still has an owner (next bullet). A WebGL terminal taken out of the layout entirely,
   with no xterm mounting or disposing (seen: the Claude TUI behind a full-width
-  Workbench), came back blank until the atlas was cleared and repainted (§20).
+  Workbench), came back blank until the atlas was cleared and repainted (§20). The
+  repaint needs no clear: `handleResize` sets the canvas size again, which makes a new
+  drawing buffer, and `setAtlas` inside it marks every atlas page for upload again. Glyph
+  textures emptied by hand came back whole after one Workbench open, close or full width
+  and back with no atlas clear (2026-12-23, addon 0.20.0-beta.298).
 - **A renderer disposed while another terminal still owns its atlas leaves that atlas
   untouched.** `WebglRenderer`'s dispose ends in `removeTerminalFromCache`, which only
   takes the terminal off the atlas entry's `ownedBy` list; the atlas is disposed only
@@ -1811,6 +1820,34 @@ inferred, not checked.
   (what addons before `pageLayoutVersion` did) or the glyph textures were wiped.
   Measured 2026-11-09, Electron 43, addon 0.20.0-beta.298, which makes every renderer
   sharing an atlas rebuild its model on a clear, merge or eviction.
+- **Every resize of a terminal that has its atlas to itself throws the atlas away.** The
+  addon's link layer asks for an atlas with a fixed `deviceMaxTextureSize` of 2048 and the
+  renderer with the GPU's own, so on each `handleResize` the terminal leaves its atlas for
+  a 2048 one and comes back; an atlas whose last owner leaves is disposed, and every glyph
+  on screen is drawn again. With two session tabs the session atlas survives, a lone
+  Workbench shell's does not. The link layer draws only underlines, never from that atlas
+  (`BaseRenderLayer.ts`, `LinkRenderLayer.ts`, `CharAtlasCache.ts`; upstream #6291, open,
+  the same in 0.20.0-beta.333).
+- **What the Workbench opening, closing, going full width and back cost in glyph drawing.**
+  Time inside `renderRows` per press, 1,440 distinct coloured CJK glyphs in one session
+  terminal and as many in a Workbench shell, 5 presses each:
+
+  | | close | open | full width | back |
+  | --- | --- | --- | --- | --- |
+  | one session tab, atlas cleared on each press | 95-174 ms | 124-242 ms | 55-162 ms | 187-234 ms |
+  | no clear | 46-74 ms | 80-95 ms | 46-81 ms | 82-92 ms |
+  | no clear, link layer asks for no atlas | 1-2 ms | 2 ms | 2 ms | 2-3 ms |
+  | two session tabs, atlas cleared on each press | 42-77 ms | 103-133 ms | 71-112 ms | 151-187 ms |
+  | no clear, link layer asks for no atlas | 1 ms | 1-2 ms | 1-2 ms | 2 ms |
+
+  In the last row of each group no glyph was drawn again (a first press that shows new
+  text draws that text once, and is left out). With one and with two session tabs, 137 `screencapture`
+  grabs each, over 12 opens and closes, 12 full widths, 12 presses undone within 40 ms, 5
+  window hides and 2 minimizes, some with 19k new glyph keys in between, matched the same
+  screen redrawn from an empty atlas. One grab, 0.45 s after such a burst, still showed the
+  screen before it; that happens with the clears in place too (5 of 28 at 0.3 s, none of
+  28 at 0.9 s). Measured 2026-12-23, a shown 1920×1080 window at devicePixelRatio 2 in a
+  tart VM, macOS 27.2, Electron 43.9.1, addon 0.20.0-beta.298.
 
 ## §24 DOM, CSS and form controls in Chromium
 

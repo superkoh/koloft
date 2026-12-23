@@ -14,6 +14,7 @@ import { enrollWebgl, hideWebgl, releaseWebgl, showWebgl } from '../webglPool'
 import {
   disposeThenReturnGpuMemory,
   forgetWebglThatLeftItsAtlasAsItWas,
+  keepAtlasWhenTheLinkLayerResizes,
   registerWebglRepair,
   unregisterWebglRepair
 } from '../webglRepair'
@@ -281,6 +282,7 @@ function LiveTerminal({
             releaseWebgl(id)
           })
           t.loadAddon(webgl)
+          keepAtlasWhenTheLinkLayerResizes(webgl)
           webglRef.current = webgl
           registerWebglRepair(id, webgl, () => {
             const t2 = termRef.current
