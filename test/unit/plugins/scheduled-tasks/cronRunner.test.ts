@@ -3374,6 +3374,20 @@ describe('CronRunner — a job that runs once', () => {
       }
     })
 
+    it('a run that could not start keeps the job on the list even once the owner opened a session of their own in its folder and closed it, also after Koloft starts again', async () => {
+      const h = await dueRunStarted()
+      await h.fireTimers(at(10, 7))
+      const [failed] = h.jobs[0].history
+      expect(failed).toMatchObject({ state: 'failed', worktree: expect.any(String) })
+      h.runner.onPtyExit('tab-owner', {
+        treeRoot: `/ws/a/.claude/worktrees/${failed.worktree}`,
+        sessionId: 's-owner'
+      })
+      expect(h.jobs[0].history).toMatchObject([{ state: 'failed', sessionId: 's-owner' }])
+      expect(listed(h)).toBe(true)
+      expect(isListed(loadedAgain(h))).toBe(true)
+    })
+
     it('Run now before its time leaves the job on the list, and it still runs at its time', async () => {
       const h = makeHarness([makeJob(once('10:05'))])
       h.runner.start()

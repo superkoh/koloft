@@ -717,6 +717,23 @@ describe('CodexSessions', () => {
     await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow('timed out')
   })
 
+  it('opening a session of this Mac by its id before Koloft has read the session list reads it and finds the session; only one the list does not have can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
+    mocks.request.mockImplementation(async (_method, params) => ({
+      data: params.archived ? [] : [{ id: A, cwd: repo }]
+    }))
+    const backend = storedBackend(
+      sessions,
+      ON_DISK,
+      { runningElsewhere: async () => false } as never,
+      () => false
+    )
+    expect(await backend.resumePlan(codexSessionKey(A))).toEqual({ action: 'direct', cwd: repo })
+    expect(await backend.resumePlan(codexSessionKey(B))).toEqual({
+      action: 'unavailable',
+      reason: 'not-found'
+    })
+  })
+
   it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
     let linkUp = false
     deps.machine = fakeMachine({
