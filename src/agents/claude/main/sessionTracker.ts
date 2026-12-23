@@ -2213,7 +2213,13 @@ export class SessionTracker extends EventEmitter<{
       } else {
         if (!t.caughtUp) endTheTurnItsRecordsEnded(t.turns, t.historyTurnEnded)
         const before = t.turns.open()
-        t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true)
+        const stoppedBeforeThePrompt = t.promptSinceLastStop ? t.endingTurn?.turn : undefined
+        t.turns.add(
+          piece.line,
+          piece.midTurn,
+          obj.isApiErrorMessage !== true,
+          stoppedBeforeThePrompt
+        )
         if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
           const stop = this.takeStopBeforeItsLines(t, before)
