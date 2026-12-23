@@ -2659,8 +2659,9 @@ let terminalsBack: Promise<void> | undefined
 
 // PLATFORM§96
 const LOGIN_ITEMS_PAGE = 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'
-const COULD_NOT_REACH_THEM =
-  'Koloft could not reach the sessions you left running. Quit and open Koloft again.'
+const COULD_NOT_REACH_THEM: Notice = {
+  text: 'Koloft could not reach the sessions you left running. Quit and open Koloft again.'
+}
 const MACOS_STOPPED_THEM: Notice = {
   text: 'macOS stopped what you left running: Koloft is off in Login Items',
   opens: { at: 'login-items' }
@@ -2670,7 +2671,7 @@ function takeBackTerminals(): Promise<void> {
   return (terminalsBack ??= (async () => {
     if (terminalHost.anotherIsLeft) {
       await terminalsMayOutliveKoloft()
-      if (!terminalHost.keepsTerminals) sendToRenderer(CH.toast.show, COULD_NOT_REACH_THEM)
+      if (!terminalHost.keepsTerminals) sendToRenderer(CH.toast.notice, COULD_NOT_REACH_THEM)
     }
     const agentsBack: Promise<void>[] = []
     const { byMacos, atRest } = await terminalHost.takeBack((back) =>

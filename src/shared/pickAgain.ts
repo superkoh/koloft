@@ -18,10 +18,10 @@ export interface LaunchNotice {
 
 export interface Notice {
   text: string
-  opens: SettingToOpen | { at: 'login-items' }
+  opens?: SettingToOpen | { at: 'login-items' }
 }
 
-export function openerLabel({ at }: Notice['opens']): string {
+export function openerLabel({ at }: NonNullable<Notice['opens']>): string {
   if (at === 'login-items') return 'Open System Settings'
   return at === 'accounts' ? 'Open account settings' : 'Pick again'
 }

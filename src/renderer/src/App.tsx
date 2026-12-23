@@ -302,6 +302,7 @@ export default function App(): JSX.Element {
   const toast = useStore((s) => s.toast)
   const toastReveal = useStore((s) => s.toastReveal)
   const notice = useStore((s) => s.notice)
+  const noticeOpens = notice?.opens
   const defaultsOf = useStore((s) => s.sessionDefaultsOf)
   const overlay = useStore((s) => s.overlay)
   const showOverlay = useStore((s) => s.showOverlay)
@@ -2163,12 +2164,14 @@ export default function App(): JSX.Element {
                 <span className="toast-msg" title={notice.text}>
                   {notice.text}
                 </span>
-                <button
-                  className="mini"
-                  onClick={() => useStore.getState().openModelSetting(notice.opens)}
-                >
-                  {openerLabel(notice.opens)}
-                </button>
+                {noticeOpens && (
+                  <button
+                    className="mini"
+                    onClick={() => useStore.getState().openModelSetting(noticeOpens)}
+                  >
+                    {openerLabel(noticeOpens)}
+                  </button>
+                )}
                 <span
                   className="modal-close"
                   role="button"

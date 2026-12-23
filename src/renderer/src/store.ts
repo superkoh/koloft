@@ -260,7 +260,7 @@ interface AppState {
   dismissToast: () => void
   showNotice: (notice: Notice) => void
   dismissNotice: () => void
-  openModelSetting: (opens: Notice['opens']) => void
+  openModelSetting: (opens: NonNullable<Notice['opens']>) => void
   pickedAgain: () => void
   setSessionDefaultsOf: (of: AppState['sessionDefaultsOf']) => void
   setResumeDialog: (d: ResumeDialogState | null) => void
