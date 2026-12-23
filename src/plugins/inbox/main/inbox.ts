@@ -10,7 +10,6 @@ import {
   visibleActions,
   type InboxAction,
   type InboxAnswers,
-  type InboxBlock,
   type InboxCard,
   type InboxCardBody,
   type InboxCardInput,
@@ -59,14 +58,19 @@ function autoSessionOf(card: InboxCard): string | undefined {
   return auto && auto.to.type === 'session' ? auto.to.session : undefined
 }
 
-function blocksItTakes(card: InboxCardBody, actionId: string): InboxBlock[] | undefined {
+function whatAPressMeans(card: InboxCardBody, actionId: string): unknown {
   const action = card.actions.find((a) => a.id === actionId)
-  return action && card.blocks.filter((b) => 'id' in b && action.takes?.includes(b.id))
+  return (
+    action && {
+      label: action.label,
+      run: action.run,
+      answers: card.blocks.filter((b) => 'id' in b && action.takes?.includes(b.id))
+    }
+  )
 }
 
-function answersStillFit(before: InboxCardBody, after: InboxCardBody, actionId: string): boolean {
-  const taken = blocksItTakes(after, actionId)
-  return !!taken && isDeepStrictEqual(taken, blocksItTakes(before, actionId))
+function pressStillFits(before: InboxCardBody, after: InboxCardBody, actionId: string): boolean {
+  return isDeepStrictEqual(whatAPressMeans(before, actionId), whatAPressMeans(after, actionId))
 }
 
 function cutStatus(text: string): string {
@@ -96,11 +100,10 @@ export class Inbox implements InboxService {
     for (const source of sources) this.trimSettledForSource(source)
     for (const c of saved.cards) {
       if (c.press) {
-        c.lastPress = c.press
         c.press = null
         c.note = {
           text: 'Koloft restarted while starting the session — check your sidebar or try again',
-          retry: true
+          retry: !!c.lastPress
         }
       }
       delete c.askingWhere
@@ -241,8 +244,9 @@ export class Inbox implements InboxService {
       const warnings: string[] = []
       const body = checkCardBody(input, warnings)
       const becameHigh = existing.level !== 'high' && body.level === 'high'
-      if (existing.lastPress && !answersStillFit(existing, body, existing.lastPress.action)) {
+      if (existing.lastPress && !pressStillFits(existing, body, existing.lastPress.action)) {
         existing.lastPress = null
+        existing.note = null
         delete existing.askingWhere
       }
       Object.assign(existing, body)
@@ -505,7 +509,7 @@ export class Inbox implements InboxService {
     if (!outcome.ok) {
       card.note = {
         text: outcome.why || 'Koloft could not start a session',
-        retry: outcome.retryHelps !== false
+        retry: outcome.retryHelps !== false && card.lastPress === press
       }
       this.host.changed()
       return
