@@ -6,6 +6,13 @@ export function oncePassed(job: CronJob, now: Date): boolean {
   return job.schedule.kind === 'once' && onceAt(job.schedule).getTime() <= now.getTime()
 }
 
+export function hasLeftTheList(job: CronJob, live: LiveRun[]): boolean {
+  const s = job.schedule
+  if (s.kind !== 'once') return false
+  const due = onceAt(s).getTime()
+  return [...liveRunsOf(live, job.id), ...job.history].some((r) => r.sessionId && r.dueAt >= due)
+}
+
 export function afterDueAt(job: CronJob, s: Parameters<typeof stepMs>[0]): number {
   return (job.waitFrom ?? job.createdAt) + stepMs(s)
 }

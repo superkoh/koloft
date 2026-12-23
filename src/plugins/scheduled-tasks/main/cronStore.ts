@@ -21,7 +21,7 @@ export const AGENT_NO_LONGER_SUPPORTED_NOTE =
   'The saved agent is no longer supported; this job was paused. Pick another agent to run it again.'
 
 const HISTORY_STATES = new Set<string>(Object.keys(HIST_WORDS))
-const MAX_HISTORY = 20
+export const MAX_HISTORY = 100
 
 function isObj(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x)
