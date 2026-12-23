@@ -500,12 +500,14 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     cancelsSeen: number
   ): Promise<void> {
     const result = await probeAccount('oauth', token, { timeoutMs: ACCOUNT_PROBE_TIMEOUT_MS })
-    if (cancelledSince(name, cancelsSeen)) {
+    const closedAsCancelled = (): boolean => {
+      if (!cancelledSince(name, cancelsSeen)) return false
       try {
         ptyMgr.kill(tabId)
       } catch {}
-      return
+      return true
     }
+    if (closedAsCancelled()) return
     const failedWithItsTerminalKept = (tail: string): void => {
       const kept = ptyMgr.get(tabId)
       sendLoginProgress(
@@ -518,10 +520,12 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
         'The captured token was rejected — usually that means the capture was incomplete. ' +
           'Use “Paste token” instead, or “Show terminal” to see the raw output.'
       )
-    if (!(await keychainWrite('oauth', name, token)))
+    if (!(await keychainWrite('oauth', name, token))) {
+      if (closedAsCancelled()) return
       return failedWithItsTerminalKept(
         'Koloft could not save the token to your Keychain. Unlock the Keychain, then sign in again.'
       )
+    }
     const prev = findAccount(name, 'oauth')
     upsertAccountMeta({
       name,
