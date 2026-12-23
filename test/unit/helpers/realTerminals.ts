@@ -30,6 +30,7 @@ export function serveTerminalsNobodyDraws(koloft: Duplex, hooks: Partial<HostHoo
   serveTerminals(koloft, () => nothingIsDrawn, {
     told: () => {},
     koloftLeft: () => {},
+    stoppedAtRest: () => {},
     nothingLeft: () => {},
     ...hooks
   })

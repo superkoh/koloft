@@ -13,8 +13,7 @@ beforeEach(() => {
     app: {
       approveQuit: (sessionsRunOn: boolean) =>
         told.push(sessionsRunOn ? 'keep running & quit' : 'stop all & quit'),
-      declineQuit: () => told.push('do not quit'),
-      openBackgroundSwitches: () => told.push('open the switches')
+      declineQuit: () => told.push('do not quit')
     }
   }
 })
@@ -23,7 +22,7 @@ afterEach(() => {
   useStore.getState().setQuitAsked(null)
 })
 
-function asked(about: Partial<QuitQuestion> = {}): string {
+function asked(about: Partial<QuitQuestion> = {}, beforeQuitting?: () => void): string {
   render(<QuitDialog />)
   act(() =>
     useStore.getState().setQuitAsked({
@@ -35,8 +34,8 @@ function asked(about: Partial<QuitQuestion> = {}): string {
       terminals: ['npm test'],
       stopEitherWay: [],
       remoteSessionsOpen: false,
-      canKeepRunning: true,
-      ...about
+      ...about,
+      beforeQuitting
     })
   )
   return document.querySelector('.modal')!.textContent!
@@ -73,13 +72,18 @@ describe('the “Quit Koloft?” question', () => {
     expect(told).toEqual(['do not quit', 'stop all & quit'])
   })
 
-  // PLATFORM§96
-  it('with Koloft switched off under “Allow in the Background” never offers to keep anything running, but the page of System Settings that switches it on, without quitting', () => {
-    asked({ canKeepRunning: false })
-    expect(buttons()).toEqual(['Cancel', 'Open System Settings', 'Stop all & quit'])
-    expect(document.activeElement?.textContent).toBe('Cancel')
-    fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }))
-    expect(told).toEqual(['do not quit', 'open the switches'])
+  it('throws away what the owner chose to discard only once told to quit, before Koloft goes; Cancel leaves it', () => {
+    for (const [button, heard] of [
+      ['Cancel', ['do not quit']],
+      ['Stop all & quit', ['discard', 'stop all & quit']],
+      ['Keep running & quit', ['discard', 'keep running & quit']]
+    ] as const) {
+      told = []
+      asked({}, () => told.push('discard'))
+      fireEvent.click(screen.getByRole('button', { name: button }))
+      expect(told).toEqual(heard)
+      cleanup()
+    }
   })
 
   it('says which agent’s sessions stop either way, and that sessions on other machines are not stopped, only when there are any', () => {

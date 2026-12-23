@@ -1,9 +1,7 @@
 import { spawn } from 'child_process'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { commandsRunIn, quitQuestion, type TabAtQuit } from '../../src/main/quitQuestion'
 import type { BackgroundItem } from '../../src/shared/types'
-
-const mayKeep = (): boolean => true
 
 const tab = (title: string, about: Partial<TabAtQuit> = {}): TabAtQuit => ({
   title,
@@ -34,8 +32,7 @@ describe('what ⌘Q asks about before it ends what runs on this Mac', () => {
           tab('long finished', { status: 'idle' }),
           tab('waits for its next wake-up', { background: inTheBackground('waiting') })
         ],
-        ['npm test'],
-        mayKeep
+        ['npm test']
       )
     ).toEqual({
       sessions: [
@@ -46,8 +43,7 @@ describe('what ⌘Q asks about before it ends what runs on this Mac', () => {
       ],
       terminals: ['npm test'],
       stopEitherWay: [],
-      remoteSessionsOpen: false,
-      canKeepRunning: true
+      remoteSessionsOpen: false
     })
   })
 
@@ -55,10 +51,10 @@ describe('what ⌘Q asks about before it ends what runs on this Mac', () => {
     const codexWorks = tab('codex', { agent: 'Codex', status: 'working', outlivesKoloft: false })
     const onAMachine = tab('far', { status: 'working', onAMachine: true, outlivesKoloft: false })
     for (const tabs of [[], [tab('finished')], [codexWorks], [onAMachine]])
-      expect(quitQuestion(tabs, [], mayKeep)).toBeUndefined()
+      expect(quitQuestion(tabs, [])).toBeUndefined()
   })
 
-  it('says beside the others which agent stops either way, once, that sessions elsewhere go on, and whether macOS lets Koloft keep any', () => {
+  it('says beside the others which agent stops either way, once, and that sessions elsewhere go on', () => {
     const codexWorks = tab('codex', { agent: 'Codex', status: 'working', outlivesKoloft: false })
     expect(
       quitQuestion(
@@ -69,19 +65,23 @@ describe('what ⌘Q asks about before it ends what runs on this Mac', () => {
           tab('codex at rest', { agent: 'Resting', outlivesKoloft: false }),
           tab('far', { onAMachine: true, outlivesKoloft: false })
         ],
-        [],
-        () => false
+        []
       )
     ).toMatchObject({
       sessions: [{ title: 'works', work: 'working' }],
       stopEitherWay: ['Codex'],
-      remoteSessionsOpen: true,
-      canKeepRunning: false
+      remoteSessionsOpen: true
     })
   })
 })
 
 describe('the commands running in Workbench terminals', () => {
+  it('are none, and fail nothing, when the running programs cannot be read', () => {
+    vi.stubEnv('PATH', '/nowhere')
+    onTestFinished(() => void vi.unstubAllEnvs())
+    expect(commandsRunIn([process.ppid])).toEqual([])
+  })
+
   it('are the ones a shell has started, by their command line; a shell at its prompt has none', async () => {
     const busy = spawn('/bin/sh', ['-c', 'sleep 61; true'], { stdio: 'ignore' })
     const atItsPrompt = spawn('/bin/cat', [], { stdio: ['pipe', 'ignore', 'ignore'] })

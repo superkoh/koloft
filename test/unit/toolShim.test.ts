@@ -250,8 +250,10 @@ describe('the tool folder of a tab that ran on without Koloft', () => {
 
   it('belongs to the terminal host that keeps the tab, not to the Koloft that made it, so the next Koloft does not clear it as left over', () => {
     const host = process.ppid
-    followTerminalHosts({ own: () => host, all: () => [host] })
-    onTestFinished(() => followTerminalHosts({ own: () => undefined, all: () => [] }))
+    followTerminalHosts({ own: () => host, all: () => [host], holderFile: () => undefined })
+    onTestFinished(() =>
+      followTerminalHosts({ own: () => undefined, all: () => [], holderFile: () => undefined })
+    )
     expect(path.basename(leftByTheKoloftBefore().shimDir)).toMatch(new RegExp(`^${host}-`))
   })
 })

@@ -3,7 +3,17 @@ import crypto from 'crypto'
 import fs from 'fs'
 import net from 'net'
 import path from 'path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi
+} from 'vitest'
 import { Terminal as Xterm } from '@xterm/headless'
 import type { TerminalBack, TerminalHost } from '../../src/main/terminals/terminalHost'
 import type { RestsWhen, TerminalToOpen } from '../../src/main/terminals/wire'
@@ -13,8 +23,10 @@ import {
   hostAsFirstShipped,
   holderFileAsFirstShipped,
   koloftAsFirstShipped,
+  macosStoppedItAsFirstShipped,
   MESSAGE,
   socketAsFirstShipped,
+  stoppedAtRestAsFirstShipped,
   TEXT,
   type FirstShipped,
   type Frame
@@ -33,6 +45,7 @@ const RESTS_FOR_MS = 400
 const SEVERAL_TIMES_THAT_REST_MS = 2000
 const AN_ANSWER_WOULD_HAVE_COME_MS = 500
 const ABOUT_TEN_SECONDS_MS = 13_000
+const LONGER_AFTER_KOLOFT_THAN_MACOS_TAKES_MS = 6000
 const LONGER_THAN_ANY_ONE_TEST_MS = 40_000
 const LINES_ACROSS_THE_GAP = 400
 const MORE_THAN_THE_HOST_KEEPS_FOR_A_BUSY_KOLOFT = 3_000_000
@@ -85,9 +98,10 @@ function opensKept(
   args: string[],
   note = 'a note',
   asked: Partial<TerminalToOpen> = {},
-  restsWhen: RestsWhen = 'it-runs-nothing'
+  restsWhen: RestsWhen = 'it-runs-nothing',
+  tabId = 'a-tab'
 ): Heard {
-  return openAndHear(koloft, file, args, { ...asked, outlivesKoloft: { restsWhen, note } })
+  return openAndHear(koloft, file, args, { ...asked, outlivesKoloft: { tabId, restsWhen, note } })
 }
 
 const bash = (script: string): [string, string[]] => ['/bin/bash', ['-c', script]]
@@ -123,6 +137,14 @@ async function takesBack(koloft: TerminalHost): Promise<Back[]> {
     back.push(heard)
   })
   return back
+}
+
+const saysMacosStoppedThem = async (koloft: TerminalHost): Promise<boolean> =>
+  (await koloft.takeBack(() => {})).byMacos
+
+async function isToldToEnd(host: number): Promise<void> {
+  process.kill(host, 'SIGTERM')
+  await eventually(() => processAlive(host)).toBe(false)
 }
 
 async function linesDrawnBy(said: string, { cols, rows }: { cols: number; rows: number }) {
@@ -199,7 +221,8 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     await eventually(() => back.said).toContain('without: answered')
   })
 
-  it('are there for the next Koloft after a crash too, one killed outright', async () => {
+  // ADR-0062
+  it('are left alone by a second Koloft while the first still runs, and are there for the next one after a crash too, one killed outright', async () => {
     const koloft = spawn(
       process.execPath,
       [programs.koloftStandIn, process.execPath, programs.hostProgram, folder, key],
@@ -211,6 +234,9 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     const opened = JSON.parse(said) as Record<string, number>
     pids.push(...Object.values(opened))
     await eventually(() => fs.existsSync(socketAsFirstShipped(folder, opened.host))).toBe(true)
+    await eventually(() => fs.existsSync(holderFileAsFirstShipped(folder, opened.host))).toBe(true)
+    expect(await takesBack(koloftStarts())).toEqual([])
+    expect([opened.host, opened.kept].map(processAlive)).toEqual([true, true])
     koloft.kill('SIGKILL')
     await eventually(() => processAlive(koloft.pid!)).toBe(false)
 
@@ -218,17 +244,6 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     expect(back).toMatchObject([{ pid: opened.kept, note: 'a tab of the Koloft before' }])
     await eventually(() => back[0].said).toContain('typed before')
     await eventually(() => processAlive(opened.ordinary)).toBe(false)
-  })
-
-  // ADR-0062
-  it('are left alone by a second Koloft while the first still runs, whatever the file that names its Koloft says', async () => {
-    const first = koloftStarts()
-    const kept = opensKept(first, '/bin/cat', [])
-    const host = await hostWaitsForTheNext(first, kept)
-    expect(await takesBack(koloftStarts())).toEqual([])
-    expect([host, kept.terminal.pid!].map(processAlive)).toEqual([true, true])
-    kept.terminal.write('still the first one’s\r')
-    await eventually(() => kept.text).toContain('still the first one’s')
   })
 
   // ADR-0062
@@ -255,22 +270,32 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   })
 
   it(
-    'end within about ten seconds, their host and its files too, when that host hangs, so their sessions can be resumed',
+    'end within about ten seconds, their host and its files too, when that host hangs, an agent that takes a moment to end once its shell went included, so their sessions can be resumed, even if a file left from before names the pid this Koloft got as the one that holds them',
     async () => {
       const first = koloftStarts()
       const kept = opensKept(first, '/bin/cat', [])
+      const itsPid = path.join(folder, 'agent-pid')
+      const shell = opensKept(first, '/bin/bash', ['--norc', '--noprofile', '-i'])
+      const agent = `echo $$ > '${itsPid}'; trap 'sleep 1; exit' HUP; while :; do sleep 0.1; done`
+      fs.writeFileSync(path.join(folder, 'agent'), agent)
+      shell.terminal.write(`/bin/sh '${path.join(folder, 'agent')}'\r`)
+      await eventually(() => fs.existsSync(itsPid)).toBe(true)
+      const agentPid = Number(fs.readFileSync(itsPid, 'utf8'))
       const host = await koloftGoes(first, kept)
       process.kill(host, 'SIGSTOP')
+      fs.writeFileSync(holderFileAsFirstShipped(folder, host), String(process.pid))
       const from = Date.now()
       expect(await takesBack(koloftStarts())).toEqual([])
       expect(Date.now() - from).toBeLessThan(ABOUT_TEN_SECONDS_MS)
-      expect([host, kept.terminal.pid!].map(processAlive)).toEqual([false, false])
+      expect([host, kept.terminal.pid!, agentPid].map(processAlive)).toEqual([false, false, false])
       expect(fs.readdirSync(folder)).not.toContain(`${host}.sock`)
+      expect(await saysMacosStoppedThem(koloftStarts())).toBe(false)
     },
     LONGER_THAN_ANY_ONE_TEST_MS
   )
 
-  it('stop after the given time at rest: a shell that runs nothing and an agent whose log says so; one that runs a command, waits, still speaks or has no log to read, or a pipe in its place, is kept, nothing stops while Koloft is there, and a host with nothing left goes with its files', async () => {
+  // ADR-0062
+  it('stop after the given time at rest, which the next Koloft is told of once, tab by tab: a shell that runs nothing and an agent whose log says so; one that runs a command, waits, still speaks or has no log to read, or a pipe in its place, is kept, nothing stops while Koloft is there, and a host with nothing left goes with its files', async () => {
     const first = koloftStarts({ stopsWhatRestsForMs: RESTS_FOR_MS })
     const pipe = path.join(folder, 'a-pipe.log')
     execFileSync('mkfifo', [pipe])
@@ -279,29 +304,40 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       if (lines.length) fs.writeFileSync(log, lines.join('\n') + '\n')
       return { log, saysItsState: '^state', isAtRest: '^state: at rest' }
     }
-    const keptBy = (restsWhen: RestsWhen, ...command: [string, string[]]): Heard =>
-      opensKept(first, ...command, 'a note', {}, restsWhen)
+    const keptBy = (tabId: string, restsWhen: RestsWhen, ...command: [string, string[]]): Heard =>
+      opensKept(first, ...command, 'a note', {}, restsWhen, tabId)
     const cat: [string, string[]] = ['/bin/cat', []]
     const agentWhoseLogIsNowAPipe = keptBy(
+      'agentWhoseLogIsNowAPipe',
       { log: pipe, saysItsState: '^state', isAtRest: '^state: at rest' },
       ...cat
     )
     const stopped = {
-      shell: keptBy('it-runs-nothing', '/bin/bash', ['--norc', '--noprofile', '-i']),
+      shell: keptBy('shell', 'it-runs-nothing', '/bin/bash', ['--norc', '--noprofile', '-i']),
       finishedAgent: keptBy(
+        'finishedAgent',
         agent('done', 'state: works', 'state: at rest', 'says nothing of it'),
         ...cat
       )
     }
     const kept = {
       agentWhoseLogIsNowAPipe,
-      shellRunningACommand: keptBy('it-runs-nothing', ...bash('sleep 600; true')),
-      waitingAgent: keptBy(agent('waits', 'state: at rest', 'state: waits for an answer'), ...cat),
+      shellRunningACommand: keptBy(
+        'shellRunningACommand',
+        'it-runs-nothing',
+        ...bash('sleep 600; true')
+      ),
+      waitingAgent: keptBy(
+        'waitingAgent',
+        agent('waits', 'state: at rest', 'state: waits for an answer'),
+        ...cat
+      ),
       speakingAgent: keptBy(
+        'speakingAgent',
         agent('speaks', 'state: at rest'),
         ...bash('while :; do echo still here; sleep 0.05; done')
       ),
-      agentWithNoLog: keptBy(agent('none'), ...cat)
+      agentWithNoLog: keptBy('agentWithNoLog', agent('none'), ...cat)
     }
     const alive = (which: Record<string, Heard>): Record<string, boolean> =>
       Object.fromEntries(
@@ -324,6 +360,92 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     killWhatIsLeftOf(pidsOf(...Object.values(kept)))
     await eventually(() => processAlive(host)).toBe(false)
     expect(fs.readdirSync(folder).filter((name) => name.startsWith(String(host)))).toEqual([])
+
+    const atRest = ['finishedAgent', 'shell', 'waitingAgent']
+    expect(
+      atRest.map((tabId) => fs.existsSync(stoppedAtRestAsFirstShipped(folder, tabId)))
+    ).toEqual([true, true, true])
+    const { byMacos, atRest: told } = await koloftStarts().takeBack(() => {})
+    expect({ byMacos, told: told.sort() }).toEqual({ byMacos: false, told: atRest })
+    expect(await koloftStarts().takeBack(() => {})).toEqual({ byMacos: false, atRest: [] })
+  })
+
+  // ADR-0062
+  it('have a new host from the next one opened when theirs dies while Koloft is open: it names that Koloft as the one it is held by, and hands what it holds to the next Koloft, who clears what the dead one left', async () => {
+    const first = koloftStarts()
+    const lost = opensKept(first, '/bin/cat', [])
+    const dead = await hostWaitsForTheNext(first, lost)
+    process.kill(dead, 'SIGKILL')
+    await eventually(() => lost.end).toBeDefined()
+
+    const host = first.start()!
+    expect(host).not.toBe(dead)
+    expect(first.holderFile()).toBe(holderFileAsFirstShipped(folder, host))
+    const kept = opensKept(first, '/bin/cat', [])
+    expect(await hostWaitsForTheNext(first, kept)).toBe(host)
+    expect(fs.readFileSync(first.holderFile()!, 'utf8')).toBe(String(process.pid))
+
+    await koloftGoes(first, kept)
+    expect(await takesBack(koloftStarts())).toMatchObject([{ pid: kept.terminal.pid }])
+    expect(fs.readdirSync(folder).filter((name) => name.startsWith(String(dead)))).toEqual([])
+  })
+
+  // ADR-0062
+  it('leave Koloft another host to ask for only while it lives: what a dead one left is cleared unasked', async () => {
+    const dead = await hostAsFirstShipped(folder, A_PID_NO_PROCESS_GETS, key)
+    firstShipped.push(dead)
+    const koloft = koloftStarts()
+    expect(koloft.anotherIsLeft).toBe(false)
+    expect(await takesBack(koloft)).toEqual([])
+    expect(dead.heard).toEqual([])
+    expect(fs.readdirSync(folder)).toEqual([])
+
+    const kept = opensKept(koloft, '/bin/cat', [])
+    const host = await koloftGoes(koloft, kept)
+    expect(koloftStarts().anotherIsLeft).toBe(true)
+
+    const cannotReadTheKey = aHostOf(programs, folder)
+    cannotReadTheKey.settleIn(folder, NOTHING_RESTS_THAT_LONG_MS)
+    expect(await takesBack(cannotReadTheKey)).toEqual([])
+    expect([host, kept.terminal.pid!].map(processAlive)).toEqual([true, true])
+    expect(await takesBack(koloftStarts())).toMatchObject([{ pid: kept.terminal.pid }])
+  })
+
+  // ADR-0062
+  it('keep the Mac from sleeping by itself from when Koloft leaves until the next one is there or all of them ended, if “Keep Mac awake” was on, and never when it was off or all were stopped', async () => {
+    const keepsAwake = (host: number): boolean =>
+      execFileSync('/bin/ps', ['-axo', 'command'], { encoding: 'utf8' })
+        .split('\n')
+        .includes(`caffeinate -i -w ${host}`)
+    const goesWithItSwitched = async (
+      ...switched: boolean[]
+    ): Promise<{ host: number; kept: Heard }> => {
+      const koloft = koloftStarts()
+      koloft.keepsTheMacAwake(switched[0])
+      const kept = opensKept(koloft, '/bin/cat', [])
+      for (const on of switched.slice(1)) koloft.keepsTheMacAwake(on)
+      const host = await hostWaitsForTheNext(koloft, kept)
+      expect(keepsAwake(host)).toBe(false)
+      return { host: await koloftGoes(koloft, kept), kept }
+    }
+
+    const taken = await goesWithItSwitched(true)
+    await eventually(() => keepsAwake(taken.host)).toBe(true)
+    const next = koloftStarts()
+    next.keepsTheMacAwake(true)
+    expect(await takesBack(next)).toHaveLength(1)
+    await eventually(() => keepsAwake(taken.host)).toBe(false)
+    next.endAllAndWait()
+    await eventually(() => keepsAwake(taken.host)).toBe(false)
+
+    const ended = await goesWithItSwitched(false, true)
+    await eventually(() => keepsAwake(ended.host)).toBe(true)
+    process.kill(ended.kept.terminal.pid!, 'SIGKILL')
+    await eventually(() => keepsAwake(ended.host)).toBe(false)
+
+    const switchedOff = await goesWithItSwitched(true, false)
+    await pause(AN_ANSWER_WOULD_HAVE_COME_MS)
+    expect(keepsAwake(switchedOff.host)).toBe(false)
   })
 
   // ADR-0008
@@ -366,6 +488,54 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       for (const server of servers) server.close()
     }
   })
+})
+
+// PLATFORM§96
+describe('what macOS stopped because Koloft may not run in the background', () => {
+  it('is told to the next Koloft, once: its host was told to end within seconds of Koloft leaving', async () => {
+    const first = koloftStarts()
+    const kept = opensKept(first, '/bin/cat', [])
+    await isToldToEnd(await koloftGoes(first, kept))
+    expect(processAlive(kept.terminal.pid!)).toBe(false)
+    expect(fs.existsSync(macosStoppedItAsFirstShipped(folder))).toBe(true)
+
+    expect(await saysMacosStoppedThem(koloftStarts())).toBe(true)
+    expect(await saysMacosStoppedThem(koloftStarts())).toBe(false)
+  })
+
+  const NOT_BY_THE_SWITCH: Record<string, (koloft: TerminalHost, kept: Heard) => Promise<void>> = {
+    'was taken back by the next Koloft, and stopped while that one was open': async (
+      koloft,
+      kept
+    ) => {
+      const host = await koloftGoes(koloft, kept)
+      const next = koloftStarts()
+      expect(await saysMacosStoppedThem(next)).toBe(false)
+      await isToldToEnd(host)
+      next.leaveRunning()
+    },
+    'ended with “Stop all & quit”': async (koloft, kept) => {
+      await hostWaitsForTheNext(koloft, kept)
+      koloft.endAllAndWait()
+    },
+    'was stopped long after Koloft had left, as by a shutdown': async (koloft, kept) => {
+      const host = await koloftGoes(koloft, kept)
+      await pause(LONGER_AFTER_KOLOFT_THAN_MACOS_TAKES_MS)
+      await isToldToEnd(host)
+    },
+    'was stopped while its Koloft was still open': async (koloft, kept) => {
+      await isToldToEnd(await hostWaitsForTheNext(koloft, kept))
+      koloft.leaveRunning()
+    }
+  }
+  for (const [what, happens] of Object.entries(NOT_BY_THE_SWITCH))
+    it(`is never said of what ${what}`, async () => {
+      const first = koloftStarts()
+      const kept = opensKept(first, '/bin/cat', [])
+      await happens(first, kept)
+      expect(processAlive(kept.terminal.pid!)).toBe(false)
+      expect(await saysMacosStoppedThem(koloftStarts())).toBe(false)
+    })
 })
 
 describe('who gets something from a terminal host, and who is told something by Koloft', () => {
@@ -422,6 +592,21 @@ describe('who gets something from a terminal host, and who is told something by 
     expect(falseHost.heard).toEqual([])
     expect(processAlive(bystander.pid!)).toBe(true)
   })
+
+  // ADR-0062
+  it('a host that cannot be met keeps its files while the running programs cannot be read, as it may still hold terminals', async () => {
+    const bystander = spawn('/bin/sleep', ['600'], { stdio: 'ignore' })
+    pids.push(bystander.pid!)
+    firstShipped.push(await hostAsFirstShipped(folder, bystander.pid!, aNewKey()))
+    const itsSocket = socketAsFirstShipped(folder, bystander.pid!)
+    vi.stubEnv('PATH', '/nowhere')
+    onTestFinished(() => void vi.unstubAllEnvs())
+    expect(await takesBack(koloftStarts())).toEqual([])
+    expect(fs.existsSync(itsSocket)).toBe(true)
+    vi.unstubAllEnvs()
+    expect(await takesBack(koloftStarts())).toEqual([])
+    expect(fs.existsSync(itsSocket)).toBe(false)
+  })
 })
 
 describe('what the first shipped version says and hears stays understood for good', () => {
@@ -429,10 +614,10 @@ describe('what the first shipped version says and hears stays understood for goo
 
   // ADR-0062
   it('a host of that version: Koloft takes its terminals back and works them, and passes over what it does not know', async () => {
-    const host = await hostAsFirstShipped(folder, A_PID_NO_PROCESS_GETS, key)
-    firstShipped.push(host)
     const hostsOwnPid = spawn('/bin/sleep', ['600'], { stdio: 'ignore' })
     pids.push(hostsOwnPid.pid!)
+    const host = await hostAsFirstShipped(folder, hostsOwnPid.pid!, key)
+    firstShipped.push(host)
     const koloft = koloftStarts()
     koloft.browserControlOn(4321)
     const taking = takesBack(koloft)
@@ -496,6 +681,7 @@ describe('what the first shipped version says and hears stays understood for goo
     other.terminal.noteIs('another note')
     other.terminal.hangUp()
     koloft.browserControlOn(null)
+    koloft.keepsTheMacAwake(true)
     await eventually(() => host.heard).toEqual([
       [TEXT, 9, 'typed é'],
       [MESSAGE, 9, { size: { cols: 120, rows: 40 } }],
@@ -503,7 +689,8 @@ describe('what the first shipped version says and hears stays understood for goo
       [MESSAGE, 9, { flows: true }],
       [MESSAGE, 9, { note: 'another note' }],
       [MESSAGE, 9, { hangUp: true }],
-      [MESSAGE, 0, { browserControlOn: null }]
+      [MESSAGE, 0, { browserControlOn: null }],
+      [MESSAGE, 0, { keepsTheMacAwake: true }]
     ])
     koloft.endAllAndWait()
     await eventually(() => hostsOwnPid.signalCode).toBe('SIGTERM')

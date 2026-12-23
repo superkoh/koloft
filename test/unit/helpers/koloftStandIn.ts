@@ -20,7 +20,11 @@ async function openTerminals(): Promise<void> {
     'exec yes'
   ].map((script): Heard => openAndHear(host, '/bin/sh', ['-c', script]))
   const kept = openAndHear(host, '/bin/cat', [], {
-    outlivesKoloft: { restsWhen: 'it-runs-nothing', note: 'a tab of the Koloft before' }
+    outlivesKoloft: {
+      tabId: 'a-tab',
+      restsWhen: 'it-runs-nothing',
+      note: 'a tab of the Koloft before'
+    }
   })
   kept.terminal.write('typed before\r')
   while (![ordinary, ignoresTheHangUp, heldBackMidOutput, kept].every((heard) => heard.text))

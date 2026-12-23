@@ -37,10 +37,10 @@ describe('B-26: quitDecision: before-quit cannot wait for an answer, so a quit i
     expect(quitDecision(1200)).toBe('allow')
   })
 
-  it('allows a quit that was never approved once the grace window has run out', () => {
+  it('lets a quit through once the grace window has run out, as one nobody answered, not as an approved one', () => {
     expect(quitDecision(1000)).toBe('ask')
     expect(quitDecision(1000 + QUIT_ANSWER_GRACE_MS - 1)).toBe('wait')
-    expect(quitDecision(1000 + QUIT_ANSWER_GRACE_MS)).toBe('allow')
+    expect(quitDecision(1000 + QUIT_ANSWER_GRACE_MS)).toBe('nobody-answered')
   })
 
   it('starts asking from scratch after a reset, deadline and all: once the dialog is up the silence deadline stops running against the user', () => {

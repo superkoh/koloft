@@ -340,15 +340,15 @@ describe('the key Koloft shares with its terminal hosts', () => {
   // ADR-0062
   it('is made once, random, and kept sealed under a mark of its own; one planted in the old keychain is never used, and anything else sealed in its place is replaced', async () => {
     store.legacy.set(`${HOSTS}|key`, `terminal-host-key:${PLANTED}`)
-    const key = await keyOfTheTerminalHosts()
+    const key = await keyOfTheTerminalHosts(false)
     expect(key).toMatch(/^[0-9a-f]{64}$/)
     expect(key).not.toBe(PLANTED)
-    expect(await keyOfTheTerminalHosts()).toBe(key)
+    expect(await keyOfTheTerminalHosts(false)).toBe(key)
     expect(await sealedRead(HOSTS, 'key')).toEqual({ found: `terminal-host-key:${key}` })
 
     for (const inItsPlace of [PLANTED, 'sk-ant-oat01-moved-from-elsewhere']) {
       await sealedWrite(HOSTS, 'key', inItsPlace)
-      const fresh = await keyOfTheTerminalHosts()
+      const fresh = await keyOfTheTerminalHosts(false)
       expect(fresh).toMatch(/^[0-9a-f]{64}$/)
       expect([key, inItsPlace]).not.toContain(fresh)
       expect(await sealedRead(HOSTS, 'key')).toEqual({ found: `terminal-host-key:${fresh}` })
@@ -365,6 +365,20 @@ describe('the key Koloft shares with its terminal hosts', () => {
 
   it('is not there when the Keychain refuses to seal one, so no host is ever told a key that was not kept', async () => {
     store.lock.encrypt = true
-    expect(await keyOfTheTerminalHosts()).toBeNull()
+    expect(await keyOfTheTerminalHosts(false)).toBeNull()
+  })
+
+  // ADR-0062
+  it('is not replaced while the Keychain cannot open it and a host that knows it is left, so the next Koloft that can still finds the sessions that host keeps; with no host left a new one is made at once', async () => {
+    const key = await keyOfTheTerminalHosts(false)
+    store.lock.decrypt = true
+    expect(await keyOfTheTerminalHosts(true)).toBeNull()
+    store.lock.decrypt = false
+    expect(await keyOfTheTerminalHosts(true)).toBe(key)
+
+    store.lock.decrypt = true
+    const fresh = await keyOfTheTerminalHosts(false)
+    expect(fresh).toMatch(/^[0-9a-f]{64}$/)
+    expect(fresh).not.toBe(key)
   })
 })

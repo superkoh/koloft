@@ -22,7 +22,7 @@ function ops(
     sessionForTab: () => null,
     anotherLiveKoloftOwns: () => false,
     relayListensOn: () => {},
-    addressThatOutlivesKoloft: () => undefined,
+    addressThatOutlivesKoloft: () => ({ path: '' }),
     cameThroughAForward: () => false,
     addressItWasOpenedFrom: () => undefined,
     pagesThatReachEachOther: (guestId) => [guestId]

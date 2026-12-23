@@ -3,7 +3,6 @@ import os from 'os'
 import path from 'path'
 import { oneNodeFile } from '../../../scripts/oneNodeFile'
 import { startTerminalHost, TerminalHost } from '../../../src/main/terminals/terminalHost'
-import { processAlive } from '../../e2e/helpers/processAlive'
 
 const REPO = path.resolve(__dirname, '..', '..', '..')
 
@@ -53,5 +52,8 @@ export const aHostOf = (
   )
 
 export function killWhatIsLeftOf(pids: number[]): void {
-  for (const pid of pids) if (processAlive(pid)) process.kill(pid, 'SIGKILL')
+  for (const pid of pids)
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {}
 }

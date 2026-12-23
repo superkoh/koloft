@@ -1,8 +1,15 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { expect, launchApp, test } from './helpers/app'
-import { cdpEndpointOf, connectCdp, guestByUrl, openTabs, openViaAgent } from './helpers/browser'
+import { expect, launchApp, osOutlets, pendingAttention, test } from './helpers/app'
+import {
+  cdpEndpointOf,
+  connectCdp,
+  guestByUrl,
+  openTabs,
+  openViaAgent,
+  readExternalOpens
+} from './helpers/browser'
 import { codexCalls, startCodex } from './helpers/codex'
 import {
   agySessionCalls,
@@ -17,8 +24,10 @@ import {
 import { startEchoServer } from './helpers/fixtureServer'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
+  gitInit,
   oneStillRunning,
   openSessionTerminal,
+  openWorktreeSession,
   panelShellPid,
   panelTerm,
   processAlive,
@@ -42,7 +51,9 @@ const WORK_SHOWS_ITSELF_WITHIN_MS = 30_000
 const RESUMED_WITHIN_MS = 60_000
 const AT_REST_LONG_ENOUGH_MS = 4000
 const SEVERAL_TIMES_THAT_REST_MS = 12_000
+const A_SECOND_COPY_WOULD_HAVE_STARTED_MS = 12_000
 const TWO_MINUTES_OF_STEPS_MS = 400_000
+const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 
 const row = (page: Page, tabId: string): Locator =>
   page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
@@ -159,7 +170,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await startCodex(page, env)
       const codex = await activeTab(page)
       await openSessionTerminal(app, page)
-      await runIn(page, panelTerm(page), `while sleep 1; do echo tock >> '${tocks}'; done`)
+      await runIn(page, panelTerm(page), `sh -c "while sleep 1; do echo tock >> '${tocks}'; done"`)
       await type(page, codex, '/busy\r')
       const asks = await claudeTitled(page, env, 'ws-b', 'Asks')
       await type(page, asks.tab, '/bash make build\r')
@@ -330,7 +341,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
   })
 
   // ADR-0062
-  test('what rests long enough without Koloft is stopped, a finished session and an empty terminal, and the session is resumed when Koloft opens; one that waits for an approval or an answer, or still runs something, and a terminal that runs a command, are kept', async ({
+  test('what rests long enough without Koloft is stopped, a finished session and an empty terminal, and the session is resumed when Koloft opens; one that waits for an approval or an answer, whose ask is as old as it was and not told of again, or still runs something, and a terminal that runs a command, are kept', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -361,6 +372,14 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         timeout: WORK_SHOWS_ITSELF_WITHIN_MS
       })
       const kept = [asks, wantsAnAnswer, builds]
+      const askedAt = async (): Promise<Record<string, number>> =>
+        Object.fromEntries(
+          (await pendingAttention(page))
+            .filter(({ kind }) => kind === 'approval')
+            .map(({ tabId, at }) => [tabId, at])
+        )
+      const askedFirst = await askedAt()
+      expect(Object.keys(askedFirst).sort()).toEqual([asks.tab, wantsAnAnswer.tab].sort())
       const shells = (await openNow(page)).shells
       const launches = readCalls(env).length
 
@@ -386,10 +405,19 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       const ids = back.tabs.map((t) => t.id)
       expect(ids).toEqual(expect.arrayContaining(kept.map(({ tab }) => tab)))
       expect([agy, finished.tab].some((id) => ids.includes(id))).toBe(false)
-      const resumed = back.tabs.find((t) => t.sessionId === finished.sessionId)
-      expect(back.shells).toMatchObject([{ id: shells[1].id, ownerTabId: resumed?.id }])
+      await expect
+        .poll(async () => {
+          const now = await openNow(page)
+          const resumed = now.tabs.find((t) => t.sessionId === finished.sessionId)
+          return now.shells.map((s) => [s.id, !!resumed && s.ownerTabId === resumed.id])
+        })
+        .toEqual([[shells[1].id, true]])
       await shows(page, asks.tab, 'st-approval')
       await shows(page, wantsAnAnswer.tab, 'st-approval')
+      expect(await askedAt()).toEqual(askedFirst)
+      expect(
+        (await osOutlets(app)).notifications.filter(({ title }) => /Asks|Wants/.test(title))
+      ).toEqual([])
       await expect(oneStillRunning(row(page, builds.tab))).toBeVisible()
       await switchToRow(page, row(page, wantsAnAnswer.tab))
       await type(page, wantsAnAnswer.tab, '1')
@@ -399,8 +427,41 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     }
   })
 
+  // PLATFORM§96
+  test('when macOS stops what was left running, the next launch resumes the session and says so in a notice, whose button opens the Login Items page and closes it; the launch after that says nothing', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    let { app, page, pid } = await opens(env)
+    const notice = (): Locator => page.locator('.toast.notice')
+    try {
+      const works = await claudeTitled(page, env, 'ws-a', 'Works')
+      await type(page, works.tab, '/busy\r')
+      await shows(page, works.tab, 'st-working')
+      await keepsRunningAndQuits({ app, page, pid })
+      process.kill(terminalHost(env), 'SIGTERM')
+      await expect.poll(() => processAlive(works.pid), { timeout: 30_000 }).toBe(false)
+
+      ;({ app, page, pid } = await opens(env))
+      await expect(notice()).toContainText('macOS stopped what you left running')
+      expect(resumedId((await waitForCalls(env, 2))[1])).toBe(works.sessionId)
+      await notice().getByRole('button', { name: 'Open System Settings' }).click()
+      await expect(notice()).toHaveCount(0)
+      await expect
+        .poll(() => readExternalOpens(env))
+        .toEqual([expect.stringContaining('LoginItems-Settings')])
+
+      await app.close()
+      ;({ app, page, pid } = await opens(env))
+      await waitForCalls(env, 3)
+      await expect(notice()).toHaveCount(0)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
   // ADR-0062
-  test('a terminal host that hangs is ended when Koloft opens, and its session is resumed', async ({
+  test('when Koloft cannot read the key to what it left running, it says so in a notice that stays, and starts no second copy of a session that still runs; opened again with the key back, it has that session in the same tab', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -410,10 +471,191 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await type(page, works.tab, '/busy\r')
       await shows(page, works.tab, 'st-working')
       await keepsRunningAndQuits({ app, page, pid })
+      const withTheKey = fs.readFileSync(env.keychainFile, 'utf8')
+      const { [KEY_OF_THE_TERMINAL_HOSTS]: itsKey, ...others } = JSON.parse(withTheKey)
+      expect(itsKey).toBeDefined()
+      fs.writeFileSync(env.keychainFile, JSON.stringify(others))
+      fs.chmodSync(env.keychainFile, 0o400)
+
+      ;({ app, page, pid } = await opens(env))
+      await new Promise((resolve) => setTimeout(resolve, A_SECOND_COPY_WOULD_HAVE_STARTED_MS))
+      await expect(page.locator('.toast.notice')).toContainText(
+        'could not reach the sessions you left running'
+      )
+      expect(readCalls(env)).toHaveLength(1)
+      expect(processAlive(works.pid)).toBe(true)
+      await quitsLikeCmdQ(app)
+      await ends(pid)
+      fs.chmodSync(env.keychainFile, 0o600)
+      fs.writeFileSync(env.keychainFile, withTheKey)
+
+      ;({ app, page, pid } = await opens(env))
+      await shows(page, works.tab, 'st-working')
+      expect(readCalls(env)).toHaveLength(1)
+      expect(processAlive(works.pid)).toBe(true)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  // ADR-0062
+  test('a Workbench terminal that ran on is back under its session: one that sleeps, which shows it once woken, and one Koloft could not reopen as its worktree is gone, once the owner opens it', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    env.launchEnv.KOLOFT_IDLE_MS = '1000'
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = '3000'
+    env.launchEnv.KOLOFT_STOPS_WHAT_RESTS_MS = String(AT_REST_LONG_ENOUGH_MS)
+    gitInit(env.workspaces.a)
+    let { app, page, pid } = await opens(env)
+    const itsTerminalRuns = async (command: string): Promise<{ id: string; pid: number }> => {
+      await openSessionTerminal(app, page)
+      const pid = await panelShellPid(page, 'shell')
+      await runIn(page, panelTerm(page), command)
+      return { id: (await openNow(page)).shells.at(-1)!.id, pid }
+    }
+    const aTerminalOpenedUnderItWhileItSleeps = async (
+      ownerTabId: string
+    ): Promise<{ id: string; pid: number }> => {
+      const itsPid = path.join(env.home, 'its-pid')
+      const made = await page.evaluate(
+        ([owner, cwd]) =>
+          window.api.terminal.create({ kind: 'shell', cwd, util: true, ownerTabId: owner }),
+        [ownerTabId, env.workspaces.b]
+      )
+      if (!made.ok) throw new Error(made.code)
+      await type(page, made.id, `echo $$ > '${itsPid}'; sleep 654\r`)
+      await expect.poll(() => linesIn(itsPid), { timeout: WORK_SHOWS_ITSELF_WITHIN_MS }).toBe(1)
+      return { id: made.id, pid: Number(fs.readFileSync(itsPid, 'utf8')) }
+    }
+    const rowOf = (title: string): Locator => page.locator('.ws .ws-tab', { hasText: title })
+    const showsItsTerminalOnceOpened = async (title: string, id: string): Promise<void> => {
+      await switchToRow(page, rowOf(title))
+      await expect(page.locator(`.wb-panel .wb-term[data-pty="${id}"]`)).toHaveCount(1, {
+        timeout: RESUMED_WITHIN_MS
+      })
+      const tab = await activeTab(page)
+      const { shells } = await openNow(page)
+      expect(shells.find((shell) => shell.id === id)?.ownerTabId).toBe(tab)
+    }
+    try {
+      const sleeps = await claudeTitled(page, env, 'ws-b', 'Sleeps')
+      setNextSessionTitle(env, 'Lost its folder')
+      const dlg = await openWorktreeSession(page, 'ws-a')
+      await dlg.getByRole('textbox').fill('gone')
+      await page.keyboard.press('Enter')
+      const [, lost] = await waitForCalls(env, 2)
+      await expect(rowOf('Lost its folder')).toHaveClass(/st-waiting|st-idle/, {
+        timeout: WORK_SHOWS_ITSELF_WITHIN_MS
+      })
+      const underLost = await itsTerminalRuns('sleep 655')
+      await expect.poll(() => processAlive(sleeps.pid), { timeout: 40_000 }).toBe(false)
+      const underSleeps = await aTerminalOpenedUnderItWhileItSleeps(sleeps.tab)
+      const itsShells = [underSleeps, underLost].map((shell) => shell.pid)
+
+      await keepsRunningAndQuits({ app, page, pid })
+      await expect
+        .poll(() => processAlive(lost.pid), { timeout: WORK_SHOWS_ITSELF_WITHIN_MS })
+        .toBe(false)
+      fs.rmSync(path.join(env.workspaces.a, '.claude', 'worktrees', 'gone'), { recursive: true })
+
+      ;({ app, page, pid } = await opens(env, async () => {
+        const app = await launchApp(env)
+        const page = await app.firstWindow()
+        await expect(
+          page.locator('.toast-msg', { hasText: /“Lost its folder” needs you/ })
+        ).toBeVisible({ timeout: RESUMED_WITHIN_MS })
+        return { app, page }
+      }))
+      expect(itsShells.map(processAlive)).toEqual([true, true])
+      expect(readCalls(env)).toHaveLength(2)
+
+      await showsItsTerminalOnceOpened('Sleeps', underSleeps.id)
+      await showsItsTerminalOnceOpened('Lost its folder', underLost.id)
+      const again = readCalls(env).slice(2).map(resumedId)
+      expect(again).toEqual([sleeps.sessionId, lost.sessionId])
+      expect(itsShells.map(processAlive)).toEqual([true, true])
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  // ADR-0062
+  test('when the terminal host dies while Koloft is open, a session started after that still has its koloft and open commands, and both go on through a quit and the next launch, as does one nobody has said a word in, which keeps its row', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    let { app, page, pid } = await opens(env)
+    const itsCommandsWork = async (tab: string, shows: string): Promise<void> => {
+      expect(await koloftInSession(page, tab, 'session list')).toBe('0')
+      fs.writeFileSync(path.join(env.workspaces.b, shows), '<p>shown</p>')
+      await openViaAgent(page, path.join(env.workspaces.b, shows))
+      await expect(openTabs(page).filter({ hasText: shows })).toHaveCount(1)
+    }
+    try {
+      const lost = await claudeTitled(page, env, 'ws-a', 'Lost')
+      const host = terminalHost(env)
+      process.kill(host, 'SIGKILL')
+      await expect.poll(() => processAlive(lost.pid)).toBe(false)
+
+      const next = await claudeTitled(page, env, 'ws-b', 'Next')
+      await itsCommandsWork(next.tab, 'first.html')
+      await openSessionTerminal(app, page)
+      await runIn(page, panelTerm(page), 'sleep 654')
+      fs.writeFileSync(path.join(env.home, 'fake-claude-lazy'), '')
+      await startSessionIn(page, 'ws-b')
+      const [, , silent] = await waitForCalls(env, 3)
+      await expect.poll(() => activeTab(page)).not.toBe(next.tab)
+      const silentTab = await activeTab(page)
+      await expect
+        .poll(() => terminalText(page, silentTab), { timeout: WORK_SHOWS_ITSELF_WITHIN_MS })
+        .toContain('bound, no')
+      await keepsRunningAndQuits({ app, page, pid })
+      ;({ app, page, pid } = await opens(env))
+      await expect
+        .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
+          timeout: RESUMED_WITHIN_MS
+        })
+        .toEqual(expect.arrayContaining([next.tab, silentTab]))
+      expect([next.pid, silent.pid].map(processAlive)).toEqual([true, true])
+      await expect(row(page, silentTab)).toHaveCount(1)
+      await switchToRow(page, row(page, next.tab))
+      await itsCommandsWork(next.tab, 'second.html')
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  // ADR-0062
+  test('a terminal host that hangs is ended when Koloft opens, and its session is resumed; until then a scheduled task starts no run', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    let { app, page, pid } = await opens(env)
+    try {
+      const works = await claudeTitled(page, env, 'ws-a', 'Works')
+      await type(page, works.tab, '/busy\r')
+      await shows(page, works.tab, 'st-working')
+      const saved = await page.evaluate(
+        (workspacePath) =>
+          window.api.cron.save({
+            workspacePath,
+            name: 'Nightly',
+            task: 'hi',
+            schedule: { kind: 'daily', at: '03:00' },
+            permission: 'same',
+            enabled: false
+          }),
+        env.workspaces.b
+      )
+      if (!saved.ok) throw new Error(saved.errors.join())
+      await keepsRunningAndQuits({ app, page, pid })
       const host = terminalHost(env)
       process.kill(host, 'SIGSTOP')
 
       ;({ app, page, pid } = await opens(env))
+      const startsARun = await page.evaluate((id) => window.api.cron.runNow(id), saved.job.id)
+      expect(startsARun).toEqual({ ok: false, reason: 'not-ready' })
       const [, again] = await waitForCalls(env, 2)
       expect(resumedId(again)).toBe(works.sessionId)
       expect([host, works.pid].map(processAlive)).toEqual([false, false])

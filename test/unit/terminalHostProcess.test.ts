@@ -1,8 +1,9 @@
 import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Worker } from 'worker_threads'
+import { Terminal as Xterm } from '@xterm/headless'
 import { Screens } from '../../src/main/terminals/screens'
 import type { TerminalHost } from '../../src/main/terminals/terminalHost'
 import { processAlive } from '../e2e/helpers/processAlive'
@@ -207,33 +208,86 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
 })
 
 describe('the screens the host keeps of its terminals', () => {
+  const SIZE = { cols: 80, rows: 24 }
+  let worker: Worker
+  let screens: Screens
+  let unitsDrawn: Map<number, number>
+
+  beforeEach(() => {
+    worker = new Worker(programs.hostProgram)
+    unitsDrawn = new Map()
+    screens = new Screens(worker, {
+      drawn: (id, units) => unitsDrawn.set(id, (unitsDrawn.get(id) ?? 0) + units),
+      answer: () => {}
+    })
+  })
+  afterEach(() => worker.terminate())
+
+  const screenOf = (id: number): Promise<string> =>
+    new Promise((seen) => screens.whenDrawn(id, seen))
+
   // PLATFORM§95
-  it('hold every word once, in order, and say each was drawn once, when text, a new size and a wish to see the screen come in one go', async () => {
-    const worker = new Worker(programs.hostProgram)
-    try {
-      let unitsDrawn = 0
-      const screens = new Screens(worker, {
-        drawn: (_id, units) => (unitsDrawn += units),
-        answer: () => {}
-      })
-      const words = Array.from({ length: 40 }, (_, i) => `word${i}`)
-      const seen: string[] = []
-      screens.tell(1, { open: { cols: 80, rows: 24 } })
-      words.forEach((word, i) => {
-        screens.tell(1, { text: `${word}\r\n` })
-        if (i % 10 === 5) {
-          screens.tell(1, { size: { cols: 100 + i, rows: 30 } })
-          screens.whenDrawn(1, (screen) => seen.push(screen))
-        }
-      })
-      screens.whenDrawn(1, (screen) => seen.push(screen))
-      const wordsIn = (screen: string): string[] => screen.match(/word\d+/g) ?? []
-      await eventually(() => seen.map(wordsIn)).toEqual(
-        [6, 16, 26, 36, 40].map((drawn) => words.slice(0, drawn))
-      )
-      expect(unitsDrawn).toBe(words.join('\r\n').length + 2)
-    } finally {
-      await worker.terminate()
+  it('are the same, at each wish to see one, when text, new sizes and those wishes come in one go as when each is drawn before the next, and say every word was drawn, once', async () => {
+    const [IN_ONE_GO, ONE_BY_ONE] = [1, 2]
+    const says = Array.from({ length: 40 }, (_, i) => `word${i}\x1b[999Cat the right edge\r\n`)
+    const drawnBy = async (id: number, drawnBeforeTheNext: () => unknown): Promise<string[]> => {
+      const seen: Promise<string>[] = []
+      screens.tell(id, { open: SIZE })
+      for (const [i, text] of says.entries()) {
+        screens.tell(id, { text })
+        await drawnBeforeTheNext()
+        if (i % 10 !== 5) continue
+        screens.tell(id, { size: { cols: 100 + i, rows: 30 } })
+        seen.push(screenOf(id))
+        await drawnBeforeTheNext()
+      }
+      return Promise.all([...seen, screenOf(id)])
     }
+    const inOneGo = drawnBy(IN_ONE_GO, () => {})
+    const oneByOne = await drawnBy(ONE_BY_ONE, () => screenOf(ONE_BY_ONE))
+    expect(await inOneGo).toEqual(oneByOne)
+    expect(oneByOne.at(-1)!.match(/word\d+/g)).toEqual(says.map((_, i) => `word${i}`))
+    const units = says.join('').length
+    expect([...unitsDrawn]).toEqual(
+      expect.arrayContaining([
+        [IN_ONE_GO, units],
+        [ONE_BY_ONE, units]
+      ])
+    )
+  })
+
+  it('hold no terminal up once the thread that draws them died: all it said, before and after, counts as drawn, and who waits for its screen gets an empty one', async () => {
+    const chunk = 'x'.repeat(2000)
+    screens.tell(1, { open: SIZE })
+    for (let i = 0; i < 50; i++) screens.tell(1, { text: chunk })
+    const waited = screenOf(1)
+    await worker.terminate()
+    screens.tell(1, { text: chunk })
+    expect(unitsDrawn.get(1)).toBe(51 * chunk.length)
+    expect([await waited, await screenOf(1)]).toEqual(['', ''])
+  })
+
+  // PLATFORM§95
+  it('come back with the cursor where it was, and only the part that scrolled scrolling on, when a program like vim, less or tmux had set one', async () => {
+    const setsWhatScrolls =
+      Array.from({ length: 24 }, (_, i) => `\x1b[${i + 1};1Hrow ${i + 1}`).join('') +
+      '\x1b[5;20r\x1b[12;8H'
+    screens.tell(1, { open: SIZE })
+    screens.tell(1, { text: setsWhatScrolls })
+    const drawnAfter = async (said: string) => {
+      const term = new Xterm({ ...SIZE, allowProposedApi: true })
+      const write = (text: string): Promise<void> => new Promise((drawn) => term.write(text, drawn))
+      const { active } = term.buffer
+      await write(said)
+      const cursor = [active.cursorX, active.cursorY]
+      await write(Array.from({ length: 12 }, (_, i) => `more ${i}\r\n`).join(''))
+      return {
+        cursor,
+        rows: Array.from({ length: 24 }, (_, y) => active.getLine(y)!.translateToString(true))
+      }
+    }
+    const asItWas = await drawnAfter(setsWhatScrolls)
+    expect(asItWas.cursor).toEqual([7, 11])
+    expect(await drawnAfter(await screenOf(1))).toEqual(asItWas)
   })
 })

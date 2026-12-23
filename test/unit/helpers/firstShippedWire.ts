@@ -26,6 +26,11 @@ export const socketAsFirstShipped = (folder: string, hostPid: number): string =>
 export const holderFileAsFirstShipped = (folder: string, hostPid: number): string =>
   path.join(folder, `${hostPid}.koloft`)
 
+export const macosStoppedItAsFirstShipped = (folder: string): string =>
+  path.join(folder, 'stopped-by-macos')
+export const stoppedAtRestAsFirstShipped = (folder: string, tabId: string): string =>
+  path.join(folder, `${tabId}.rested`)
+
 export function bytesOf([kind, terminal, body]: Frame): Buffer {
   const text = Buffer.from(kind === TEXT ? (body as string) : JSON.stringify(body), 'utf8')
   const header = Buffer.alloc(9)

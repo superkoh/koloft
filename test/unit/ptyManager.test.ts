@@ -1135,7 +1135,31 @@ describe('a tab that runs on without Koloft', () => {
     expect(next.get(shell.id)).toMatchObject({ cwd: '/private/tmp', ownerTabId: 'pty-reopened-1' })
   })
 
-  it('is a session whose agent asks for it, or a Workbench shell on this Mac; a plain terminal, a session that does not ask and a shell on another machine end with Koloft', () => {
+  // ADR-0062
+  it('is not taken back while its shell still waits for the line that starts its agent, as an empty shell would stand in for the session, and is once that was typed', () => {
+    const manager = new PtyManager(terminals)
+    manager.create({
+      kind: 'claude',
+      cwd: '/',
+      koloftShim: SHIM,
+      launchCommand: () => 'claude',
+      outlivesKoloft: () => ({ restsWhen, agentFacts: undefined })
+    })
+    const itsTerminal = terminals.last
+    const next = new PtyManager(new FakeTerminals())
+    const tooEarly = asTheHostHandsItBack(whatTheHostWasLastTold(itsTerminal))
+    expect(next.takeBack(tooEarly)).toBeUndefined()
+    expect(next.list()).toEqual([])
+    expect(tooEarly.terminal.timesHungUp).toBe(1)
+
+    itsTerminal.said('\x1b[?2004h')
+    expect(itsTerminal.written.join('')).toContain('claude')
+    const started = asTheHostHandsItBack(whatTheHostWasLastTold(itsTerminal))
+    expect(next.takeBack(started)).toMatchObject({ kind: 'claude', alive: true })
+    expect(started.terminal.timesHungUp).toBe(0)
+  })
+
+  it('is a session whose agent asks for it, or a Workbench shell on this Mac; a plain terminal, a session that does not ask, one Koloft wants to end with it and a shell on another machine end with Koloft', () => {
     const manager = new PtyManager(terminals)
     const opened = (args: Partial<Parameters<PtyManager['create']>[0]>): unknown => {
       manager.create({ kind: 'claude', cwd: '/', koloftShim: false, ...args })
@@ -1147,6 +1171,9 @@ describe('a tab that runs on without Koloft', () => {
     expect(opened({ kind: 'shell', util: true, ownerTabId: 'pty-1' })).toBe('it-runs-nothing')
     expect(opened({})).toBeUndefined()
     expect(opened({ kind: 'shell' })).toBeUndefined()
+    manager.endsWithKoloft = (id) => id === 'pty-of-a-setup'
+    const outlivesKoloft = () => ({ restsWhen, agentFacts: undefined })
+    expect(opened({ id: 'pty-of-a-setup', outlivesKoloft })).toBeUndefined()
     expect(
       opened({ kind: 'shell', util: true, ownerTabId: 'pty-1', utilMachine: 'devbox' })
     ).toBeUndefined()

@@ -265,10 +265,12 @@ describe('the file each tab reads its relay address from', () => {
 
 describe('the address of a tab that may run on without Koloft', () => {
   // ADR-0008 ADR-0062
-  it('is the one its terminal host keeps, in place of the relay’s own port, and the relay answers at its path; a tab on another machine keeps the relay’s own', async () => {
+  it('is the one its terminal host keeps, in place of the relay’s own port, which stands in only until the host has named its own, and the relay answers at its path; a tab on another machine keeps the relay’s own', async () => {
     expect(deps.relayListensOn).toHaveBeenLastCalledWith(expect.any(Number))
     const [relayPort] = vi.mocked(deps.relayListensOn).mock.lastCall!
     const lastingPath = 'ab'.repeat(16)
+    deps.addressThatOutlivesKoloft = () => ({ path: lastingPath })
+    expect(relay.relayEndpoint(TAB)).toBe(`ws://127.0.0.1:${relayPort}/cdp/${lastingPath}`)
     deps.addressThatOutlivesKoloft = () => ({ port: 4321, path: lastingPath })
     expect(relay.relayEndpoint(TAB)).toBe(`ws://127.0.0.1:4321/cdp/${lastingPath}`)
 
