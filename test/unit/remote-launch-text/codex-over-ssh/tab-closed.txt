@@ -46,6 +46,7 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+  k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *codex-keeper.js*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }
 stop_one "$1"

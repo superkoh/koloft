@@ -4,7 +4,12 @@ import net from 'net'
 import path from 'path'
 import { describe, expect, it, onTestFinished, type ExpectStatic, type TestContext } from 'vitest'
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
-import { serverOfThreadCmd, sweepCodexServersCmd } from '../../src/agents/codex/main/codexMachine'
+import {
+  serverOfThreadCmd,
+  stopCodexServerCmd,
+  sweepCodexServersCmd
+} from '../../src/agents/codex/main/codexMachine'
+import { ANSWER_STARTS } from '../../src/main/remote/ssh'
 import { processAlive } from '../e2e/helpers/processAlive'
 
 const KEEPER_LOOKS_EVERY_MS = 10_000
@@ -18,7 +23,7 @@ const SHORT_ENOUGH_FOR_A_SOCKET = '/tmp'
 interface Lab {
   expect: ExpectStatic
   folder(): string
-  run(file: string, args: string[]): ChildProcess
+  run(file: string, args: string[], env?: NodeJS.ProcessEnv): ChildProcess
 }
 
 function aLab(finished: (cleanUp: () => void) => void, expect: ExpectStatic): Lab {
@@ -38,8 +43,8 @@ function aLab(finished: (cleanUp: () => void) => void, expect: ExpectStatic): La
       folders.push(folder)
       return folder
     },
-    run: (file, args) => {
-      const child = spawn(file, args, { stdio: 'ignore' })
+    run: (file, args, env) => {
+      const child = spawn(file, args, { stdio: 'ignore', env })
       started.push(child)
       return child
     }
@@ -119,10 +124,11 @@ async function isStopped(machine: Machine): Promise<void> {
   await expect
     .poll(() => machine.keeper.exitCode, { timeout: A_CROWDED_MAC_GETS_THERE_WITHIN_MS })
     .toBe(0)
-  expect(
-    ['sock', 'pid', 'log', 'thread', 'keeper'].filter((end) => fs.existsSync(`${machine.S}.${end}`))
-  ).toEqual([])
+  expect(filesOfTheServer(machine.S)).toEqual([])
 }
+
+const filesOfTheServer = (S: string): string[] =>
+  fs.readdirSync(path.dirname(S)).filter((name) => name.startsWith(path.basename(S) + '.'))
 
 const stillThere = (machine: Machine): boolean[] => [
   processAlive(machine.server),
@@ -135,10 +141,11 @@ const labOf = ({ onTestFinished: finished, expect }: TestContext): Lab => aLab(f
 // ADR-0039 CODEX§47
 describe('the keeper beside a Codex server on another machine, while no Koloft is there', () => {
   it.concurrent(
-    'stops a server whose every thread rests, with every program it started, and clears its files',
+    'stops a server whose every thread rests, with every program it started, and clears every file of that server, the ones its tab wrote too',
     async (context) => {
       const { expect } = context
       const machine = await aServerAndItsKeeper(labOf(context), { one: IDLE, other: IDLE }, 0)
+      fs.writeFileSync(machine.S + '.said', 'what its tab wrote\n')
       expect(readNumber(machine.S + '.keeper')).toBe(machine.keeper.pid)
       await isStopped(machine)
     },
@@ -268,12 +275,53 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       .toEqual({ kept: true, noKeeperFile: false, deadKeeper: false, notAKeeper: false })
   })
 
-  // ADR-0039 CODEX§47
-  it('a resume finds the server that still holds its thread only while that server listens and its keeper lives', async () => {
+  // ADR-0039
+  it('Koloft stopping a server there, on “Stop all & quit” or closing its tab, ends its keeper at once and clears every file of that server', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home, D } = aMachineHome(lab)
+    const server = lab.run('/bin/sh', ['-c', 'sleep 600; :', 'codex', 'app-server']).pid!
+    const keeper = lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
+    const other = lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
+    fs.writeFileSync(`${D}/k.pid`, String(server))
+    fs.writeFileSync(`${D}/k.keeper`, String(keeper))
+    for (const end of ['sock', 'thread', 'log', 'said']) fs.writeFileSync(`${D}/k.${end}`, '')
+    fs.writeFileSync(`${D}/other.pid`, String(aGonePid()))
+    fs.writeFileSync(`${D}/other.keeper`, String(other))
+
+    onTheMachine(home, stopCodexServerCmd(INSTANCE, 'k'))
+    await expect
+      .poll(() => [server, keeper, other].map(processAlive), {
+        timeout: A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+      })
+      .toEqual([false, false, true])
+    expect(filesOfTheServer(`${D}/k`)).toEqual([])
+    expect(fs.readdirSync(D).sort()).toEqual(['other.keeper', 'other.pid'])
+  })
+
+  const A_SERVER_THAT_ONLY_WAITS = ['-e', 'setTimeout(() => {}, 600000)', 'codex', 'app-server']
+
+  const answerOf = (home: string, thread: string): string[] => {
+    const [key, ...env] = (
+      onTheMachine(home, serverOfThreadCmd(INSTANCE, thread)).split(`${ANSWER_STARTS}\n`)[1] ?? ''
+    )
+      .split('\n')
+      .filter(Boolean)
+    return key ? [key, ...env.sort()] : []
+  }
+
+  // ADR-0039 CODEX§47 PLATFORM§100
+  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, only while that server listens and its keeper lives', async () => {
     const lab = aLab(onTestFinished, expect)
     const keeper = (): number =>
       lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
     const { home, D } = aMachineHome(lab)
+    const heldServer = lab.run(process.execPath, A_SERVER_THAT_ONLY_WAITS, {
+      ...process.env,
+      KOLOFT_TAB_ID: 'pty-earlier',
+      KOLOFT_TAB_PASS: 'the-servers-own-pass',
+      SOMETHING_ELSE: 'not-for-koloft'
+    }).pid!
+    fs.writeFileSync(`${D}/held.pid`, String(heldServer))
     const sockets = await Promise.all(
       ['held', 'keeperGone'].map(
         (key) =>
@@ -290,11 +338,11 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       fs.writeFileSync(`${D}/keeperGone.keeper`, String(aGonePid()))
       fs.writeFileSync(`${D}/noSocket.thread`, 'lonely-thread\n')
       fs.writeFileSync(`${D}/noSocket.keeper`, String(keeper()))
-      const answer = (thread: string): string =>
-        onTheMachine(home, serverOfThreadCmd(INSTANCE, thread)).trim().split('\n').at(-1) ?? ''
-      expect(answer('the-thread')).toBe('held')
+      await expect
+        .poll(() => answerOf(home, 'the-thread'))
+        .toEqual(['held', 'KOLOFT_TAB_ID=pty-earlier', 'KOLOFT_TAB_PASS=the-servers-own-pass'])
       for (const thread of ['the-', 'its-thread', 'lonely-thread', 'no-such-thread'])
-        expect(answer(thread)).not.toMatch(/held|keeperGone|noSocket/)
+        expect(answerOf(home, thread)).toEqual([])
     } finally {
       for (const socket of sockets) socket.close()
     }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn, spawnSync } from 'child_process'
+import net from 'net'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
@@ -969,5 +970,117 @@ describe('the Codex server of a tab that outlives Koloft', () => {
       await expect.poll(() => processAlive(kept.server.pid)).toBe(false)
     },
     A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
+  const A_START_TIME_OF_ANOTHER_PROCESS = 'Mon Jan  1 00:00:00 2001'
+
+  async function aPortThatCountsWhoComes(): Promise<{ port: number; came: () => number }> {
+    let came = 0
+    const listener = net.createServer((socket) => {
+      came++
+      socket.destroy()
+    })
+    await new Promise<void>((listening) => listener.listen(0, '127.0.0.1', listening))
+    cleanups.push(() => new Promise<void>((closed) => listener.close(() => closed())))
+    return { port: (listener.address() as net.AddressInfo).port, came: () => came }
+  }
+
+  function aProcessWithAChildInItsGroup(): { pid: number; group: () => number[] } {
+    const leader = spawn(
+      process.execPath,
+      [
+        '-e',
+        "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore' }); setTimeout(() => {}, 600000)"
+      ],
+      { detached: true, stdio: 'ignore' }
+    )
+    const pid = leader.pid!
+    cleanups.push(async () => {
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {}
+    })
+    const group = (): number[] =>
+      execFileSync('ps', ['-axo', 'pid=,pgid='], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => line.trim().split(/\s+/).map(Number))
+        .filter(([, pgid]) => pgid === pid)
+        .map(([member]) => member)
+    return { pid, group }
+  }
+
+  const STOPPING_A_RUN_GIVES_UP_WITHIN_MS = 15_000
+
+  async function takenBackFrom(server: KeptServer['server']): Promise<string[]> {
+    const errors: Error[] = []
+    const relayDir = await fs.mkdtemp(path.join(directory, 'relay-'))
+    const made = await createCodexTransport({
+      binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+      cwd: directory,
+      env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+      outlivesKoloft: { relayDir, server },
+      onFrame: () => {},
+      onError: (error) => void errors.push(error)
+    }).catch((error: Error) => {
+      errors.push(error)
+      return undefined
+    })
+    if (made) cleanups.push(() => made.stop().catch(() => {}))
+    await expect.poll(() => errors.length).toBeGreaterThan(0)
+    await expect
+      .poll(
+        () =>
+          fs.stat(relayDir).then(
+            () => true,
+            () => false
+          ),
+        { timeout: STOPPING_A_RUN_GIVES_UP_WITHIN_MS }
+      )
+      .toBe(false)
+    return errors.map((error) => error.message)
+  }
+
+  it(
+    'after a restart, a remembered server whose pid is now another process, started at another time, counts as gone: Koloft neither reaches its port nor signals that process or its group',
+    async () => {
+      const someoneElse = aProcessWithAChildInItsGroup()
+      await expect.poll(() => someoneElse.group()).toHaveLength(2)
+      const port = await aPortThatCountsWhoComes()
+      const errors = await takenBackFrom({
+        pid: someoneElse.pid,
+        started: A_START_TIME_OF_ANOTHER_PROCESS,
+        port: port.port,
+        token: 'tok',
+        owned: [[someoneElse.pid, A_START_TIME_OF_ANOTHER_PROCESS]]
+      })
+      await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
+      expect(someoneElse.group()).toHaveLength(2)
+      expect(port.came()).toBe(0)
+      expect(errors).toEqual(['Codex app-server exited'])
+    },
+    A_SERVER_STARTS_WITHIN_MS +
+      STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
+      TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS
+  )
+
+  it(
+    'after a restart, a remembered server whose pid is gone counts as gone, and Koloft does not reach its port',
+    async () => {
+      const port = await aPortThatCountsWhoComes()
+      const gone = spawnSync('/usr/bin/true').pid
+      const errors = await takenBackFrom({
+        pid: gone,
+        started: A_START_TIME_OF_ANOTHER_PROCESS,
+        port: port.port,
+        token: 'tok',
+        owned: []
+      })
+      await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
+      expect(port.came()).toBe(0)
+      expect(errors).toEqual(['Codex app-server exited'])
+    },
+    A_SERVER_STARTS_WITHIN_MS +
+      STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
+      TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS
   )
 })

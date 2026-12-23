@@ -54,7 +54,7 @@ import { barePath, keyedOn } from '@shared/remoteKey'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { PLACEHOLDER_TITLES, UNREACHABLE_NOTICE } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
-import { passOf } from '../../../../src/main/tabPass'
+import { holdsPass, passOf, tabSpeakingAs } from '../../../../src/main/tabPass'
 import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
 import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/codexCommandEnv'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
@@ -3908,10 +3908,13 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     expect(stopsOf(stopped.id)).toBe(1)
   })
 
-  it('resumed while its server still runs there beside a live keeper, joins that server, and closing the tab then stops it', async () => {
-    stillRunningAs = 'pty-from-the-last-koloft\n'
+  it('resumed while its server still runs there beside a live keeper, joins that server, is known by the tab id and pass that server started with, and closing the tab then stops it', async () => {
+    stillRunningAs =
+      'pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=the-servers-own-pass\n'
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     expect(ran).toContain(serverOfThreadCmd('test', A))
+    expect(tabSpeakingAs('pty-from-the-last-koloft')).toBe(launched.id)
+    expect(holdsPass('pty-from-the-last-koloft', 'the-servers-own-pass')).toBe(true)
     const script = fs
       .readdirSync(path.join(directory, 'tabs', launched.id))
       .map((name) => fs.readFileSync(path.join(directory, 'tabs', launched.id, name), 'utf8'))
@@ -3922,6 +3925,23 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     await sessions.stop(launched.id)
     expect(stopsOf('pty-from-the-last-koloft')).toBe(1)
     expect(stopsOf(launched.id)).toBe(0)
+  })
+
+  it('refuses a resume whose server the machine names with a name that is not a safe one, before it writes anything for that name', async () => {
+    stillRunningAs = '../../elsewhere\n'
+    await expect(
+      sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    ).rejects.toThrow()
+    const tabs = path.join(directory, 'tabs')
+    const written = fs.existsSync(tabs)
+      ? fs
+          .readdirSync(tabs, { recursive: true, withFileTypes: true })
+          .filter((f) => f.isFile())
+          .map((f) => fs.readFileSync(path.join(f.parentPath, f.name), 'utf8'))
+          .join('\n')
+      : ''
+    expect(written).not.toContain('elsewhere')
+    expect(ran.filter((cmd) => cmd.includes('elsewhere'))).toEqual([])
   })
 
   it('resumed with no server left there, starts its own under the new tab', async () => {

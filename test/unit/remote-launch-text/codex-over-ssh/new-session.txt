@@ -60,14 +60,12 @@ rm -f "$H/rules/koloft-browser.rules"
 mkdir -p "$H/skills"; { diff -r "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft-docs.new-$$" && cp -R "$M/docs-plugin/skills/koloft-docs" "$H/skills/koloft-docs.new-$$" && rm -rf "$H/skills/koloft-docs" && mv "$H/skills/koloft-docs.new-$$" "$H/skills/koloft-docs"; }; }; { diff -r "$M/agent-plugin/skills/koloft" "$H/skills/koloft" >/dev/null 2>&1 || { rm -rf "$H/skills/koloft.new-$$" && cp -R "$M/agent-plugin/skills/koloft" "$H/skills/koloft.new-$$" && rm -rf "$H/skills/koloft" && mv "$H/skills/koloft.new-$$" "$H/skills/koloft"; }; }
 cd '/home/me/proj' || exit 3
 S="$HOME/.koloft/cx/table-instance/pty-t1"
-this_tab() { (umask 077; printf 'KOLOFT_TAB_ID=%s\nKOLOFT_TAB_PASS=%s\n' pty-t1 "$KOLOFT_TAB_PASS" > "$S.tab"); }
-[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && { this_tab; exit 0; }
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
 rm -f "$S".* "$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"
-this_tab
 PATH="$PATH":'/opt/login-shell/bin:/home/linuxbrew/.linuxbrew/bin'
 (
   KOLOFT_TAB_ID='pty-t1'; export KOLOFT_TAB_ID
-  CODEX_HOME="$H"; PATH="$M/browser-bin/:$M/bin/:$PATH"; KOLOFT_TAB_FILE="$S.tab"; export CODEX_HOME PATH KOLOFT_TAB_FILE
+  CODEX_HOME="$H"; PATH="$M/browser-bin/:$M/bin/:$PATH"; export CODEX_HOME PATH
   KOLOFT_CODEX_REPLY_LANGUAGE="$M/codex-reply-language.sh"; KOLOFT_CODEX_SAID="$S.said"; KOLOFT_NOTICE="$HOME/.koloft/hook-sessions/pty-t1.notice"
   KOLOFT_SHELL_WROTE="$HOME/.koloft/hook-sessions/pty-t1.shell-wrote.jsonl"; KOLOFT_CODEX_DISCORD_SAID="$HOME/.koloft/hook-sessions/pty-t1.discord-said"
   export KOLOFT_CODEX_REPLY_LANGUAGE KOLOFT_CODEX_SAID KOLOFT_NOTICE KOLOFT_SHELL_WROTE KOLOFT_CODEX_DISCORD_SAID
@@ -346,6 +344,7 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+  k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *codex-keeper.js*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }
 for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *codex-keeper.js*) true ;; *) false ;; esac || stop_one "$k"; done

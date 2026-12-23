@@ -15,7 +15,7 @@ import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/m
 import { MachineRequests, type MachineRequestDeps } from '../../src/main/remote/machineRequests'
 import { NOT_ITS_PASS, replyJson } from '../../src/main/agentRequests'
 import { answered, refused } from '../../src/core/command'
-import { markStartedBeforeTabPasses, passOf } from '../../src/main/tabPass'
+import { dropPass, letSpeakFor, markStartedBeforeTabPasses, passOf } from '../../src/main/tabPass'
 import { mirrorHookDir } from '../../src/main/remote/paths'
 import type { RequestCallerState } from '../../src/main/host/machine'
 
@@ -25,7 +25,10 @@ const MACHINE_TABS = {
   'pty-c': { host: 'otherbox', tmuxName: 'k-sc' }
 } as Record<string, { host: string; tmuxName: string }>
 
-const CODEX_TABS = { 'pty-cx': 'devbox', 'pty-cy': 'otherbox' } as Record<string, string>
+const CODEX_TABS = { 'pty-cx': 'devbox', 'pty-cy': 'otherbox', 'pty-cz': 'devbox' } as Record<
+  string,
+  string
+>
 
 const AGY_TABS = {
   'pty-g': { host: 'devbox', tmuxName: 'k-sg', alive: true },
@@ -271,6 +274,32 @@ describe('koloft requests from a session on a remote machine', () => {
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
 
     expect(m.sent).toEqual([['devbox', 'g2', replyJson(answered('for pty-g'))]])
+  })
+
+  // ADR-0039 ADR-0052
+  it('a Codex tab that joined a server an earlier tab started there answers for the koloft commands that server runs, which carry the earlier tab’s id and pass: a wrong pass for that id is refused, the joining never takes the place of a tab this Koloft knows, and once the joined tab closes such a request is left unanswered', async () => {
+    const m = machineBackend()
+    letSpeakFor('pty-cz-earlier', 'the-servers-own-pass', 'pty-cz')
+    const knownPass = passOf('pty-b')
+    letSpeakFor('pty-b', 'a-servers-pass', 'pty-cz')
+    m.drop('req-j1.json', request('pty-cz-earlier', '', 'the-servers-own-pass'))
+    m.drop('req-j2.json', request('pty-cz-earlier', '', 'not-the-servers-pass'))
+    m.drop('req-j3.json', request('pty-b', '', 'a-servers-pass'))
+    m.drop('req-j4.json', request('pty-b', '', knownPass))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: 5000 })
+    expect(Object.fromEntries(m.sent.map(([, id, reply]) => [id, reply]))).toEqual({
+      j1: replyJson(answered('for pty-cz')),
+      j2: replyJson(refused(NOT_ITS_PASS)),
+      j3: replyJson(refused(NOT_ITS_PASS)),
+      j4: replyJson(answered('for pty-b'))
+    })
+
+    dropPass('pty-cz')
+    m.drop('req-j5.json', request('pty-cz-earlier', '', 'the-servers-own-pass'))
+    m.drop('req-j6.json', request('pty-cx', ''))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(5), { timeout: 5000 })
+    await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
+    expect(m.sent.slice(4)).toEqual([['devbox', 'j6', replyJson(answered('for pty-cx'))]])
   })
 
   it('a request with no pass from an Antigravity session that was already running before Koloft gave tabs a pass, naming a tab that is gone, is answered for the Antigravity tab that runs its tmux session on that machine, and refused once that tab no longer counts as started before passes', async () => {
