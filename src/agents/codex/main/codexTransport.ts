@@ -441,7 +441,9 @@ class ListeningCodexServer implements CodexUpstream {
     private failure: (error: Error) => void,
     adopt?: ListeningServerFacts
   ) {
-    this.ready = adopt ? this.adopt(adopt) : this.spawn()
+    this.ready = (adopt ? this.adopt(adopt) : this.spawn()).then(() => {
+      if (this.queue.length && !this.ws) this.connect()
+    })
     void this.ready.catch(() => {})
   }
 
@@ -468,7 +470,10 @@ class ListeningCodexServer implements CodexUpstream {
       },
       !anotherProcess
     )
-    if (anotherProcess || (table && !row)) return this.gone()
+    if (anotherProcess || (table && !row)) {
+      this.gone()
+      throw new CodexServerExited('Codex app-server exited while Koloft was away')
+    }
     this.tree.watch()
   }
 

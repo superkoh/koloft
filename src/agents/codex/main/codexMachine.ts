@@ -290,12 +290,12 @@ ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.serverKey}"
 [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
-rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
+rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${loginPathToo}
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
-  ${CODEX_SHELL_WROTE_ENV}="${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"; ${CODEX_SENT_WORDS_ENV}="${remoteSentWordsFile(s.tabId)}"
+  ${CODEX_SHELL_WROTE_ENV}="${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"; ${CODEX_SENT_WORDS_ENV}="${remoteSentWordsFile(s.tabId)}"
   export ${CODEX_REPLY_LANGUAGE_ENV} ${CODEX_SAID_ENV} ${NOTICE_ENV} ${CODEX_SHELL_WROTE_ENV} ${CODEX_SENT_WORDS_ENV}
   ${OWNING_TAB_ENV}=${s.tabId}; export ${OWNING_TAB_ENV}
   command -v setsid >/dev/null 2>&1 && exec setsid nohup ${serve}
@@ -310,7 +310,9 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
-command -v node >/dev/null 2>&1 && (setsid nohup node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs} </dev/null >/dev/null 2>&1 &)
+keeper() { node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs}; }
+command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs}; }
+command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)
 i=0
 while command -v node >/dev/null 2>&1 && [ ! -s "$S.keeper" ] && [ "$i" -lt ${TRIES_UNTIL_THE_KEEPER_LEFT_THE_LOGIN} ]; do i=$((i + 1)); sleep 0.1; done
 exit 0
@@ -326,6 +328,15 @@ export interface CodexLaunchLineSpec {
 }
 
 // PLATFORM§33
+// ADR-0039 ADR-0052
+export function startTheTabServerAgainCmd(tabId: string): string {
+  assertSafeNames(tabId)
+  return remoteShCommand(
+    `IFS= read -r p; ${TAB_PASS_ENV}="$p"; export ${TAB_PASS_ENV}; exec sh "$HOME/.koloft/tabs/$1.sh" start`,
+    [tabId]
+  )
+}
+
 export function codexLaunchLine(s: CodexLaunchLineSpec): string {
   const start = `ssh -tt ${s.sshOptions.join(' ')} ${shq(s.host)} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" start"`
   return (
@@ -365,6 +376,19 @@ stop_one() {
   k="$1"; ${KEPT_BY_ITS_KEEPER} && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }`
+
+// ADR-0039
+export function noteThreadBesideTheServerCmd(
+  instance: string,
+  serverKey: string,
+  threadId: string
+): string {
+  assertSafeNames(instance, serverKey)
+  return remoteShCommand(
+    `f="${serversDir(instance)}/$1.thread"; [ -S "${serversDir(instance)}/$1.sock" ] || exit 0; grep -qxF "$2" "$f" 2>/dev/null || printf '%s\\n' "$2" >> "$f"`,
+    [serverKey, threadId]
+  )
+}
 
 export function stopCodexServerCmd(instance: string, tabId: string): string {
   assertSafeNames(instance, tabId)
@@ -435,6 +459,7 @@ export interface MachineUpstreamOptions {
   macCwd: string
   machineCwd(): string
   stopServer(): Promise<void>
+  startServerAgain(): Promise<boolean>
   maxFrameBytes: number
   report(error: Error): void
 }
@@ -498,6 +523,7 @@ export class MachineCodexUpstream implements CodexUpstream {
   private queuedBytes = 0
   private connecting = false
   private tuiJoined = false
+  private startedAgain = false
   private signedIn = false
   private stopping?: Promise<void>
   private threadId?: string
@@ -742,6 +768,7 @@ export class MachineCodexUpstream implements CodexUpstream {
     ws.on('open', () => {
       opened = true
       this.ws = ws
+      this.startedAgain = false
       this.connecting = false
       this.retryMs = RECONNECT_FIRST_MS
       const join = this.tuiJoined ? this.rejoin() : Promise.resolve().then(() => this.release())
@@ -765,6 +792,19 @@ export class MachineCodexUpstream implements CodexUpstream {
       this.own.clear()
       if (this.stopping) return
       const machineAnswered = code !== null && code !== SSH_LINK_BROKE_EXIT
+      // ADR-0039
+      if (!opened && machineAnswered && this.tuiJoined && !this.startedAgain) {
+        this.startedAgain = true
+        void this.o.startServerAgain().then(
+          (started) => {
+            if (this.stopping) return
+            if (started) this.connect()
+            else this.failure(new Error('Codex on the machine is no longer running'))
+          },
+          (error) => this.failure(asError(error))
+        )
+        return
+      }
       if (!opened && machineAnswered) {
         const said = stderr.trim().split('\n').at(-1)
         this.failure(

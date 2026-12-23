@@ -38,6 +38,10 @@ export function tabSpeakingAs(tabId: string): string {
   return joinedBy.get(tabId) ?? tabId
 }
 
+export function earlierTabIdsSpeakingFor(tabId: string): string[] {
+  return [...joinedBy].filter(([, joined]) => joined === tabId).map(([earlier]) => earlier)
+}
+
 // ADR-0008 ADR-0062
 export function browserControlPathOf(tabId: string): string {
   return crypto

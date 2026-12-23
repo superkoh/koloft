@@ -3984,11 +3984,16 @@ const macIsShuttingDown = (): boolean =>
   Date.now() - macBeganToShutDownAt < A_SHUTDOWN_NOT_DONE_BY_THEN_WAS_CALLED_OFF_MS
 
 function quitQuestionNow(): QuitQuestion | undefined {
-  if (macIsShuttingDown() || quitsForAnUpdate() || !terminalHost.keepsTerminals) return undefined
+  if (macIsShuttingDown() || quitsForAnUpdate()) return undefined
+  const kept = terminalHost.keepsTerminals
   const tabs = allSessions().filter(
-    (s) => s.alive && !sleepers.has(s.tabId) && !connectorSetupHost?.isSetupTab(s.tabId)
+    (s) =>
+      s.alive &&
+      (kept || s.remote) &&
+      !sleepers.has(s.tabId) &&
+      !connectorSetupHost?.isSetupTab(s.tabId)
   )
-  const shells = ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft)
+  const shells = kept ? ptyMgr.list().filter((h) => h.util && h.alive && h.outlivesKoloft) : []
   return quitQuestion(
     tabs.map((s) => ({
       title: s.title,
@@ -4039,7 +4044,7 @@ app.on('before-quit', (e) => {
     () => app.quit(),
     (backend, error) =>
       console.error(`[koloft] ${BACKEND_LABEL[backend]} did not stop cleanly:`, error),
-    !terminalsRunOn
+    !(sessionsRunOnAfterThisQuit() && !macIsShuttingDown())
   )
   if (waitsForAnAgent) {
     e.preventDefault()

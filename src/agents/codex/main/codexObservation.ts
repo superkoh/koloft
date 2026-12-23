@@ -406,6 +406,20 @@ export class CodexObservation {
   // CODEX§47
   commandsStillRunning(threadId: string, entries: unknown[]): void {
     let changed = false
+    const listed = new Set(
+      entries.map((entry) => `command:${threadId}:${String(record(entry).itemId)}`)
+    )
+    for (const [key, activity] of this.activities)
+      if (
+        activity.kind === 'command' &&
+        activity.owner === threadId &&
+        activity.visible &&
+        activity.state === 'unknown' &&
+        !listed.has(key)
+      ) {
+        this.activities.delete(key)
+        changed = true
+      }
     for (const entry of entries.map(record)) {
       const key = `command:${threadId}:${String(entry.itemId)}`
       if (typeof entry.itemId !== 'string' || this.activities.has(key)) continue
@@ -580,6 +594,9 @@ export class CodexObservation {
       }
       // CODEX§34
       const reopened = thread.id === this.threadId
+      const endedWhileTheScreenWasAway =
+        reopened && record(thread.status).type !== 'active' && this.liveTurns.size > 0
+      if (endedWhileTheScreenWasAway) this.liveTurns.clear()
       if (!reopened) {
         if (this.threadId && this.liveTurns.size) this.leftRunning?.turns.over(this.threadId)
         this.unanswered = false
@@ -611,9 +628,16 @@ export class CodexObservation {
       else {
         this.seedFilesFromHistory(record(result.thread))
         this.turns = codexTurns(record(result.thread).turns)
+        const turns = record(result.thread).turns
+        const running = (Array.isArray(turns) ? turns.map(record) : []).find(
+          (t) => t.status === 'inProgress' && typeof t.id === 'string'
+        )
+        if (running && record(thread.status).type === 'active')
+          this.liveTurns.add(String(running.id))
       }
       this.status(thread.status)
-      if (!reopened) void this.tellTheTurnThatEndedUnwatched(thread.id)
+      if (!reopened || endedWhileTheScreenWasAway)
+        void this.tellTheTurnThatEndedUnwatched(thread.id)
       return
     }
     this.observeActivity(method, p)
