@@ -244,6 +244,7 @@ export const KILLS_BEFORE_IT_COULD_TIDY_UP = [
   },
   {
     killed: 'before the .worktreeinclude files were in it',
+    onlyOnAnotherMachine: true,
     kill: (tmp: string): string =>
       killedInsteadOfTheNextRunOf(
         tmp,

@@ -28,6 +28,7 @@ import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
 import { preparedKeyOf, removingTheWorktree } from '../../src/main/worktreesBeingPrepared'
 import { dirExistsSync, gitProbes } from '../../src/main/resumePlan'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
+import { LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 import { UNREACHABLE_NOTICE, type BackendId } from '../../src/shared/types'
 import {
@@ -36,7 +37,7 @@ import {
   MACHINE,
   machineHost,
   machineIo,
-  shOnMachine
+  machineThatAnswers
 } from './helpers/anotherMachine'
 import {
   gitOnPath,
@@ -81,7 +82,7 @@ const SIDES = [
     at: (p: string) => formatRemoteKey(MACHINE, p),
     workspaceOf: (repo: string) => formatRemoteKey(MACHINE, repo),
     host: () => machineHost,
-    machine: { runScript: shOnMachine }
+    machine: machineThatAnswers
   }
 ]
 
@@ -185,9 +186,12 @@ function sharedFolder(
       of: () => host,
       machineOf: () =>
         side.machine && {
+          ...side.machine,
           name: MACHINE,
-          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
-          ...side.machine
+          sh: async (script: string, args: string[]) =>
+            script === LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH
+              ? { code: 0, stdout: Buffer.from(''), stderr: '' }
+              : side.machine.sh(script, args)
         }
     },
     machines: { connected: () => true, alive: () => new Set() },
@@ -702,7 +706,9 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
   )
 
   it.each(
-    KILLS_BEFORE_IT_COULD_TIDY_UP.map((moment, i) => ({
+    KILLS_BEFORE_IT_COULD_TIDY_UP.filter(
+      (moment) => side.machine || !moment.onlyOnAnotherMachine
+    ).map((moment, i) => ({
       ...moment,
       ...oneOf(BOUND_RESUMES, i),
       shape: oneOf(HALF_MADE_SHAPES, i)

@@ -3,15 +3,38 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { barePath, formatRemoteKey, isRemoteKey } from '@shared/remoteKey'
 import type { TreeIo } from '../../../src/main/sessionWorktrees'
+import type { BytesResult } from '../../../src/main/remote/ssh'
 import { localGitOut, localGitRun } from '../../../src/main/host/localHost'
 
 export const MACHINE = 'lab'
-
-export function shOnMachine(script: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile('sh', ['-c', script, 'sh', ...args], (error, stdout) => resolve(error ? null : stdout))
-  )
+export const WANTS_A_SIGN_IN = {
+  code: 255,
+  stderr: 'dev@lab: Permission denied (publickey,password).'
 }
+
+type AsksAMachine = NonNullable<TreeIo['machine']>
+
+function shOnMachine(script: string, args: string[]): Promise<BytesResult> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      'sh',
+      ['-c', script, 'sh', ...args],
+      { encoding: 'buffer' },
+      (_error, stdout, stderr) =>
+        resolve({ code: child.exitCode, stdout, stderr: stderr.toString() })
+    )
+  })
+}
+
+const asking = (sh: typeof shOnMachine): AsksAMachine => ({
+  sh,
+  runScript: async (script, args) => {
+    const r = await sh(script, args)
+    return r.code === 0 ? r.stdout.toString() : null
+  }
+})
+
+export const machineThatAnswers = asking(shOnMachine)
 
 export const machineIo: TreeIo = {
   git: async (dir, args) =>
@@ -19,7 +42,7 @@ export const machineIo: TreeIo = {
   exists: async (p) => fs.existsSync(barePath(p)),
   real: (p) => p,
   keyed: (listed) => formatRemoteKey(MACHINE, listed),
-  machine: { runScript: shOnMachine }
+  machine: machineThatAnswers
 }
 
 export const machineHost = {
@@ -28,6 +51,15 @@ export const machineHost = {
   dirExistsOrThrow: async (p: string) => fs.existsSync(barePath(p)),
   gitOut: (dir: string, args: string[]) => localGitOut(barePath(dir), args),
   gitRun: (dir: string, args: string[]) => localGitRun(barePath(dir), args)
+}
+
+export const machineIoThatWantsASignIn: TreeIo = {
+  ...machineIo,
+  git: async () => {
+    throw new Error(WANTS_A_SIGN_IN.stderr)
+  },
+  exists: async () => false,
+  machine: asking(async () => ({ ...WANTS_A_SIGN_IN, stdout: Buffer.from('') }))
 }
 
 const LINK_IS_UP = { from: Infinity, long: 0 }
@@ -46,13 +78,14 @@ export function anotherMachineWhoseLinkBreaks() {
   const linkBroke = (): never => {
     throw new Error(DID_NOT_CONNECT.stderr)
   }
-  const runScript: typeof shOnMachine = async (script, args) =>
-    connects() ? shOnMachine(script, args) : null
+  const machine = asking(async (script, args) =>
+    connects() ? shOnMachine(script, args) : { ...DID_NOT_CONNECT, stdout: Buffer.from('') }
+  )
   const io: TreeIo = {
     ...machineIo,
     git: async (dir, args) => (connects() ? machineIo.git(dir, args) : linkBroke()),
     exists: async (p) => connects() && !foldersLookGone && machineIo.exists(p),
-    machine: { runScript }
+    machine
   }
   const host: typeof machineHost = {
     ...machineHost,
@@ -64,7 +97,7 @@ export function anotherMachineWhoseLinkBreaks() {
   return {
     io,
     host,
-    machine: { runScript },
+    machine,
     lookAsIfFoldersWereGone: () => void (foldersLookGone = true),
     async inEveryStretchOfCallsThatFails(
       whileItIsBroken: () => Promise<unknown>,

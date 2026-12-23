@@ -44,7 +44,7 @@ import {
   MachineOutOfReach,
   type ResumeProbes
 } from '../../../../src/main/resumePlan'
-import { isAHalfMadeWorktree } from '../../../../src/main/sessionWorktrees'
+import { isAHalfMadeWorktree, type TreeIo } from '../../../../src/main/sessionWorktrees'
 import { localGitOut } from '../../../../src/main/host/localHost'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
 import { MIN_CODEX_VERSION } from '../../../../src/agents/codex/shared/codexMinimum'
@@ -68,7 +68,10 @@ import {
 import {
   anotherMachineWhoseLinkBreaks,
   EVERY_STRETCH_TAKES_UP_TO_MS,
-  MACHINE as LAB
+  MACHINE as LAB,
+  machineIo,
+  machineIoThatWantsASignIn,
+  WANTS_A_SIGN_IN
 } from '../../helpers/anotherMachine'
 import { STORED_SESSIONS_UNWIRED } from '../../helpers/storedSessionsUnwired'
 import { docsWritingOn } from '../../../../src/plugins/docs-writing/api'
@@ -2114,35 +2117,48 @@ describe('CodexSessions', () => {
     }
   )
 
+  async function aSavedSessionInAWorktreeOnAnotherMachine(
+    io: () => TreeIo,
+    dirExists: (dir: string) => Promise<boolean>,
+    run: StandInSetup['run']
+  ): Promise<{ key: string; worktreePath: string }> {
+    seedRepo(repo)
+    commitIncludeRules(repo)
+    deps.machine = fakeMachine({
+      tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
+      run
+    })
+    deps.remoteTreeIo = io
+    deps.remoteDirExists = dirExists
+    sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)
+    const workspace = keyedOn(LAB, repo)!
+    const { id, worktreePath } = await sessions.worktrees.create(workspace, 'half')
+    const key = codexSessionKey(A, LAB)
+    sessions.store.upsertMember({
+      id: A,
+      key,
+      workspacePath: workspace,
+      cwd: worktreePath,
+      title: 'Saved',
+      createdAt: 1,
+      updatedAt: 1,
+      worktreeResourceId: id
+    })
+    return { key, worktreePath }
+  }
+
   it.each([
     { how: 'a click', shape: NO_GIT_FILE_BUT_STILL_LISTED },
     { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[0] }
   ] as const)(
     'a session on another machine whose worktree folder is half made, $shape, never starts in it by $how before it is whole, whichever call to that machine fails to connect, or whichever two in a row: the owner is told the machine did not answer, and the next resume starts it in the folder made whole (the shared stored-sessions resume, so Antigravity too)',
     async ({ how, shape }) => {
-      seedRepo(repo)
-      commitIncludeRules(repo)
       const { io, host, machine, inEveryStretchOfCallsThatFails } = anotherMachineWhoseLinkBreaks()
-      deps.machine = fakeMachine({
-        tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
-        run: (command) => ({ code: command === HAS_CODEX_HOME_CMD ? 1 : 0 })
-      })
-      deps.remoteTreeIo = () => io
-      deps.remoteDirExists = host.dirExistsOrThrow
-      sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)
-      const workspace = keyedOn(LAB, repo)!
-      const { id, worktreePath } = await sessions.worktrees.create(workspace, 'half')
-      const key = codexSessionKey(A, LAB)
-      sessions.store.upsertMember({
-        id: A,
-        key,
-        workspacePath: workspace,
-        cwd: worktreePath,
-        title: 'Saved',
-        createdAt: 1,
-        updatedAt: 1,
-        worktreeResourceId: id
-      })
+      const { key, worktreePath } = await aSavedSessionInAWorktreeOnAnotherMachine(
+        () => io,
+        host.dirExistsOrThrow,
+        (command) => ({ code: command === HAS_CODEX_HOME_CMD ? 1 : 0 })
+      )
       const tree = barePath(worktreePath)
       const half = leaveHalfMade(repo, tree, shape)
       const probesThere: ResumeProbes = {
@@ -2194,6 +2210,21 @@ describe('CodexSessions', () => {
     },
     EVERY_STRETCH_TAKES_UP_TO_MS
   )
+
+  it('a restart of a session in a worktree on a machine that wants a password, so that every call Koloft makes there on its own is refused, still opens its tab, where the owner signs in (the shared stored-sessions resume, so Antigravity too)', async () => {
+    let io = machineIo
+    const { key, worktreePath } = await aSavedSessionInAWorktreeOnAnotherMachine(
+      () => io,
+      async () => true,
+      () => (io === machineIo ? { code: 0 } : WANTS_A_SIGN_IN)
+    )
+    vi.mocked(deps.pty.create).mockClear()
+    io = machineIoThatWantsASignIn
+    await expect(sessions.resume({ sessionId: key, cwd: worktreePath })).resolves.toMatchObject({
+      cwd: worktreePath
+    })
+    expect(deps.pty.create).toHaveBeenCalledOnce()
+  })
 
   it('a restarting session reads as running from the old run stopping until the new one starts, and cold again, with the sidebar told, when the new one fails', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })

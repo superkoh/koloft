@@ -6,21 +6,21 @@ import { barePath } from '@shared/remoteKey'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { gitIgnoredAmong } from './gitIgnored'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
+import type { Machine } from './host/machine'
 import { realpathSafe } from './projectInfo'
+import { needsSignIn, sshLinkBroke } from './remote/ssh'
 import { dirExistsSync, MachineOutOfReach } from './resumePlan'
 
 const execFileAsync = promisify(execFile)
 
-export interface ScriptRunner {
-  runScript(script: string, args: string[], timeoutMs?: number): Promise<string | null>
-}
+export type ScriptRunner = Pick<Machine, 'runScript'>
 
 export interface TreeIo {
   git(cwd: string, args: string[]): Promise<string>
   exists(p: string): Promise<boolean>
   real(p: string): string
   keyed(listed: string): string
-  machine: ScriptRunner | undefined
+  machine: Pick<Machine, 'sh' | 'runScript'> | undefined
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -45,7 +45,8 @@ git -C "$root" ls-files -z --others --ignored --exclude-from="$root/.worktreeinc
   xargs -0 sh -c 'root=$1 tree=$2; shift 2
 for rel do
   [ -f "$root/$rel" ] && [ ! -L "$root/$rel" ] && [ ! -e "$tree/$rel" ] || continue
-  mkdir -p "$(dirname "$tree/$rel")" && cp "$root/$rel" "$tree/$rel" || exit 1
+  to=$tree/$rel
+  { [ -d "\${to%/*}" ] || mkdir -p "\${to%/*}"; } && cp "$root/$rel" "$to" || exit 1
 done' sh "$root" "$tree"`
 
 const RM_TRIES_WHILE_A_STOPPED_CHECKOUT_STILL_WRITES = 10
@@ -56,9 +57,8 @@ const IS_NO_WORKTREE_SH = `is_no_worktree() {
   gitdir=$(sed -n 's/^gitdir: //p' "$1/.git")
   [ -n "$gitdir" ] && (cd "$1" && [ ! -e "$gitdir" ])
 }`
-const HALF_MADE = 'half-made'
 const IS_A_HALF_MADE_WORKTREE_SH = `${IS_NO_WORKTREE_SH}
-if [ -d "$1" ] && is_no_worktree "$1"; then echo ${HALF_MADE}; else echo no; fi`
+[ -d "$1" ] && is_no_worktree "$1"`
 
 // PLATFORM§30
 function isNoWorktree(tree: string): boolean {
@@ -74,13 +74,13 @@ function isNoWorktree(tree: string): boolean {
 
 export async function isAHalfMadeWorktree(
   worktreePath: string,
-  machine?: ScriptRunner
+  machine?: Pick<Machine, 'sh'>
 ): Promise<boolean> {
   const tree = barePath(worktreePath)
   if (!machine) return dirExistsSync(tree) && isNoWorktree(tree)
-  const answer = await machine.runScript(IS_A_HALF_MADE_WORKTREE_SH, [tree])
-  if (answer === null) throw new MachineOutOfReach()
-  return answer.trim() === HALF_MADE
+  const r = await machine.sh(IS_A_HALF_MADE_WORKTREE_SH, [tree])
+  if (sshLinkBroke(r) && !needsSignIn(r)) throw new MachineOutOfReach()
+  return r.code === 0
 }
 
 // PLATFORM§30
@@ -148,6 +148,7 @@ register_the_worktree_again() (
 ${REGISTER_THE_WORKTREE_AGAIN_SH}
 )
 copy_the_includes() (
+[ -n "$copies_includes" ] || exit 0
 ${COPY_INCLUDES_SH}
 )
 drop_what_the_stopped_add_left() {
@@ -157,7 +158,7 @@ drop_what_the_stopped_add_left() {
     i=$((i + 1)); rm -rf "$tree" 2>/dev/null || sleep 1
   done
 }
-root=$1 tree=$2 branch=$3 base=$4 rebuild=$5
+root=$1 tree=$2 branch=$3 base=$4 rebuild=$5 copies_includes=$6
 if [ -z "$branch" ]; then set -- --detach "$base"
 elif [ -n "$rebuild" ] && git -C "$root" show-ref --verify --quiet "refs/heads/$branch"; then set -- "$branch"
 else set -- -b "$branch" "$base"; fi
@@ -191,11 +192,18 @@ export async function makeOrRefillWorktree(
   root: string,
   worktreePath: string,
   on: { branch: string | null; base: string; rebuild: boolean },
-  machine: ScriptRunner = THIS_MAC
+  machine?: ScriptRunner
 ): Promise<typeof MADE | typeof THERE> {
-  const answer = await machine.runScript(
+  const answer = await (machine ?? THIS_MAC).runScript(
     MAKE_OR_REFILL_THE_WORKTREE_SH,
-    [barePath(root), barePath(worktreePath), on.branch ?? '', on.base, on.rebuild ? '1' : ''],
+    [
+      barePath(root),
+      barePath(worktreePath),
+      on.branch ?? '',
+      on.base,
+      on.rebuild ? '1' : '',
+      machine ? '1' : ''
+    ],
     CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS
   )
   if (answer === null) throw new Error('No answer came back while the worktree was being made')
@@ -203,6 +211,7 @@ export async function makeOrRefillWorktree(
   const why = rest.join('\n').trim()
   if (outcome !== MADE && outcome !== THERE) throw new Error(why)
   if (why) console.error(INCLUDES_NOT_COPIED, worktreePath, why)
+  if (outcome === MADE && !machine) await copyWorktreeIncludes(root, worktreePath)
   return outcome
 }
 
