@@ -332,7 +332,7 @@ export interface CodexLaunchLineSpec {
 export function startTheTabServerAgainCmd(tabId: string): string {
   assertSafeNames(tabId)
   return remoteShCommand(
-    `IFS= read -r p; ${TAB_PASS_ENV}="$p"; export ${TAB_PASS_ENV}; exec sh "$HOME/.koloft/tabs/$1.sh" start`,
+    `IFS= read -r p; ${TAB_PASS_ENV}="$p"; export ${TAB_PASS_ENV}; exec sh "$HOME/.koloft/tabs/$1.sh" start </dev/null >/dev/null 2>&1`,
     [tabId]
   )
 }

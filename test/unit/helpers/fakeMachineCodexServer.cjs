@@ -18,6 +18,17 @@ wss.on('connection', (ws) => {
     if (frame.id === undefined) return
     const { loaded, threads } = state()
     const thread = threads[frame.params?.threadId] ?? {}
+    // CODEX§47
+    if (frame.method === 'thread/resume' && thread.rollout === false)
+      return ws.send(
+        JSON.stringify({
+          id: frame.id,
+          error: {
+            code: -32600,
+            message: `no rollout found for thread id ${frame.params?.threadId}`
+          }
+        })
+      )
     const answers = {
       'thread/loaded/list': { data: loaded },
       'thread/resume': { thread: { id: frame.params?.threadId } },

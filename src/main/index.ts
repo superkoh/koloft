@@ -2734,7 +2734,8 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   if (!sessionId) return undefined
   return (
     allSessions().find((s) => s.alive && s.sessionId === sessionId)?.tabId ??
-    ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id
+    ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id ??
+    sessionBackends.aliveTabFor(sessionId)
   )
 }
 

@@ -150,6 +150,74 @@ async function isToldToEnd(host: number): Promise<void> {
   await eventually(() => processAlive(host)).toBe(false)
 }
 
+const TOKEN = 'the-token-of-this-server'
+const IDLE = { type: 'idle' }
+const ASKS = { type: 'active', activeFlags: ['waitingOnApproval'] }
+const NPM_RUN_DEV = [{ processId: '7', command: 'npm run dev' }]
+const PRINTS_EVERY_MS = 20
+
+interface CodexThread {
+  status: object
+  background: object[]
+  rollout?: boolean
+  answersResume?: boolean
+}
+
+async function aCodexServerOf(threads: Record<string, CodexThread>) {
+  const heard: { authorization?: string; frame: { method?: string; params?: object } }[] = []
+  const keptBy = new Set<string>()
+  const server = http.createServer()
+  const wss = new WebSocketServer({
+    server,
+    verifyClient: ({ req }: { req: http.IncomingMessage }) =>
+      req.headers.authorization === `Bearer ${TOKEN}`
+  })
+  wss.on('connection', (ws, req) => {
+    ws.on('message', (data) => {
+      const frame = JSON.parse(String(data)) as {
+        id?: string
+        method?: string
+        params?: { threadId?: string }
+      }
+      heard.push({ authorization: req.headers.authorization, frame })
+      const thread = threads[frame.params?.threadId ?? '']
+      if (frame.id === undefined) return
+      if (frame.method === 'thread/resume' && thread.answersResume === false) return
+      // CODEX§47
+      if (frame.method === 'thread/resume' && thread.rollout === false) {
+        ws.send(
+          JSON.stringify({
+            id: frame.id,
+            error: {
+              code: -32600,
+              message: `no rollout found for thread id ${frame.params?.threadId}`
+            }
+          })
+        )
+        return
+      }
+      if (frame.method === 'thread/resume') keptBy.add(frame.params?.threadId ?? '')
+      const answer =
+        frame.method === 'thread/read'
+          ? { thread: { id: frame.params?.threadId, status: thread.status } }
+          : frame.method === 'thread/backgroundTerminals/list'
+            ? { data: thread.background, nextCursor: null }
+            : {}
+      ws.send(JSON.stringify({ id: frame.id, result: answer }))
+    })
+  })
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
+  return {
+    url: `ws://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
+    heard,
+    keptBy,
+    close: () => {
+      wss.close()
+      server.close()
+    }
+  }
+}
+
 async function linesDrawnBy(said: string, { cols, rows }: { cols: number; rows: number }) {
   const screen = new Xterm({ cols, rows, scrollback: 1000, allowProposedApi: true })
   await new Promise<void>((drawn) => screen.write(said, drawn))
@@ -374,12 +442,8 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   })
 
   // ADR-0062 CODEX§47
-  it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, a thread that never had a turn too, told to the next Koloft; one whose thread works, waits for an approval or runs a command, its first turn too, in a new tab or after /clear, one that hears nothing, or whose server refuses it, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread, from its first turn on', async () => {
-    const TOKEN = 'the-token-of-this-server'
-    const IDLE = { type: 'idle' }
-    const ASKS = { type: 'active', activeFlags: ['waitingOnApproval'] }
-    const NPM_RUN_DEV = [{ processId: '7', command: 'npm run dev' }]
-    const threads: Record<string, { status: object; background: object[]; rollout?: boolean }> = {
+  it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, a thread that never had a turn too, told to the next Koloft; one whose thread works, waits for an approval or runs a command, its first turn too, in a new tab or after /clear, one that hears nothing, whose server refuses it, or whose server never answers that it keeps the thread, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread, from its first turn on', async () => {
+    const threads: Record<string, CodexThread> = {
       idle: { status: IDLE, background: [] },
       works: { status: { type: 'active', activeFlags: [] }, background: [] },
       asks: { status: ASKS, background: [] },
@@ -389,53 +453,12 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       firstTurnBuilds: { status: IDLE, background: [], rollout: false },
       firstTurnAsks: { status: IDLE, background: [], rollout: false },
       beforeClear: { status: IDLE, background: [] },
-      afterClear: { status: IDLE, background: [], rollout: false }
+      afterClear: { status: IDLE, background: [], rollout: false },
+      keepingItUnanswered: { status: IDLE, background: [], answersResume: false }
     }
     const theFirstTurnStarts = (thread: string, now: { status: object; background: object[] }) =>
       Object.assign(threads[thread], now, { rollout: true })
-    const heard: { authorization?: string; frame: { method?: string; params?: object } }[] = []
-    const keptBy = new Set<string>()
-    const server = http.createServer()
-    const wss = new WebSocketServer({
-      server,
-      verifyClient: ({ req }: { req: http.IncomingMessage }) =>
-        req.headers.authorization === `Bearer ${TOKEN}`
-    })
-    wss.on('connection', (ws, req) => {
-      ws.on('message', (data) => {
-        const frame = JSON.parse(String(data)) as {
-          id?: string
-          method?: string
-          params?: { threadId?: string }
-        }
-        heard.push({ authorization: req.headers.authorization, frame })
-        const thread = threads[frame.params?.threadId ?? '']
-        if (frame.id === undefined) return
-        // CODEX§47
-        if (frame.method === 'thread/resume' && thread.rollout === false) {
-          ws.send(
-            JSON.stringify({
-              id: frame.id,
-              error: {
-                code: -32600,
-                message: `no rollout found for thread id ${frame.params?.threadId}`
-              }
-            })
-          )
-          return
-        }
-        if (frame.method === 'thread/resume') keptBy.add(frame.params?.threadId ?? '')
-        const answer =
-          frame.method === 'thread/read'
-            ? { thread: { id: frame.params?.threadId, status: thread.status } }
-            : frame.method === 'thread/backgroundTerminals/list'
-              ? { data: thread.background, nextCursor: null }
-              : {}
-        ws.send(JSON.stringify({ id: frame.id, result: answer }))
-      })
-    })
-    await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
-    const url = `ws://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    const { url, heard, keptBy, close } = await aCodexServerOf(threads)
     try {
       const first = koloftStarts({ stopsWhatRestsForMs: RESTS_FOR_MS })
       const codexTab = (tabId: string, token?: string, thread = tabId): Heard => {
@@ -456,7 +479,8 @@ describe('terminals of the terminal host while no Koloft is there', () => {
         hearsNothing: codexTab('hearsNothing'),
         firstTurnBuilds: codexTab('firstTurnBuilds', TOKEN),
         firstTurnAsks: codexTab('firstTurnAsks', TOKEN),
-        cleared
+        cleared,
+        keepingItUnanswered: codexTab('keepingItUnanswered', TOKEN)
       }
       const alive = (which: Record<string, Heard>): Record<string, boolean> =>
         Object.fromEntries(
@@ -506,8 +530,49 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       const { atRest } = await koloftStarts().takeBack(() => {})
       expect(atRest.sort()).toEqual(['idle', 'neverHadATurn', 'works'])
     } finally {
-      wss.close()
-      server.close()
+      close()
+    }
+  })
+
+  // ADR-0062 CODEX§47
+  it('keep the Codex server holding the thread of a tab whose screen prints all along, so no look reads it: once its first turn starts with Koloft gone, the server is asked to keep the thread unprompted; the tab is kept while its command runs after its screen fell quiet, and stops once the command ended', async () => {
+    const threads: Record<string, CodexThread> = {
+      printing: { status: IDLE, background: [], rollout: false }
+    }
+    const { url, keptBy, close } = await aCodexServerOf(threads)
+    const quiet = path.join(folder, 'the-screen-falls-quiet')
+    try {
+      const first = koloftStarts({ stopsWhatRestsForMs: RESTS_FOR_MS })
+      const printing = opensKept(
+        first,
+        process.execPath,
+        [
+          '-e',
+          `const t = setInterval(() => require('fs').existsSync(${JSON.stringify(quiet)}) ? clearInterval(t) : console.log('Reconnecting'), ${PRINTS_EVERY_MS}); setInterval(() => {}, 1 << 30)`
+        ],
+        'a note',
+        {},
+        'by-what-it-hears',
+        'printing'
+      )
+      printing.terminal.listenFor(listeningToItsThread(url, TOKEN, 'printing'))
+      await eventually(() => printing.text).toContain('Reconnecting')
+      await koloftGoes(first, printing)
+
+      Object.assign(threads.printing, { background: NPM_RUN_DEV, rollout: true })
+      await eventually(() => keptBy.has('printing')).toBe(true)
+      expect(processAlive(printing.terminal.pid!)).toBe(true)
+
+      fs.writeFileSync(quiet, '')
+      await pause(SEVERAL_TIMES_THAT_REST_MS)
+      expect(processAlive(printing.terminal.pid!)).toBe(true)
+
+      threads.printing.background = []
+      await eventually(() => processAlive(printing.terminal.pid!)).toBe(false)
+      const { atRest } = await koloftStarts().takeBack(() => {})
+      expect(atRest).toEqual(['printing'])
+    } finally {
+      close()
     }
   })
 

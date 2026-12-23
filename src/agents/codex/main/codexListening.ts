@@ -64,6 +64,10 @@ export function listeningToItsThread(url: string, token: string, threadId: strin
     ],
     rests: [
       {
+        heard: String.raw`"id":"${KEEPS_ITS_THREAD}"`,
+        isAtRest: String.raw`^\{"id":"${KEEPS_ITS_THREAD}","result"|"message":"no rollout found`
+      },
+      {
         heard: String.raw`^\{"id":"${READS_ITS_STATE}","result"`,
         isAtRest: String.raw`"status":\{"type":"(?:idle|systemError|notLoaded)"`
       },

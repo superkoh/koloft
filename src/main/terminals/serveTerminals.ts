@@ -262,7 +262,8 @@ export function serveTerminals(
       return
     }
     if ('listen' in message) {
-      if (!t.outlivesKoloft || isDeepStrictEqual(t.listening, message.listen)) return
+      if (!t.outlivesKoloft) return
+      if (isDeepStrictEqual(t.listening, message.listen)) return t.listener?.askNow()
       t.listener?.stop()
       t.listening = message.listen
       t.listener = keepListening(message.listen)

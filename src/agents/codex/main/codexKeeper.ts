@@ -4,6 +4,8 @@ const LOOK_MS = 10_000
 const ANSWERS_WITHIN_MS = 2000
 const RECONNECT_MS = 5000
 const STOP_GRACE_MS = 1200
+const SUBSCRIBES_EVERY_MS = 2000
+const SUBSCRIBING = 'k-s-sub-'
 
 // ADR-0039 CODEX§47
 export const KEEPER_JS = `const net = require('net')
@@ -52,7 +54,12 @@ function send(frame) {
 function heard(text) {
   try {
     const frame = JSON.parse(text)
-    if (typeof frame.id === 'string' && frame.id.startsWith('k-')) said.set(frame.id, frame)
+    if (frame.id === 'k-s-loaded') {
+      for (const thread of Array.isArray(frame.result?.data) ? frame.result.data : [])
+        if (!subscribed.has(thread)) send({ id: '${SUBSCRIBING}' + thread, method: 'thread/resume', params: { threadId: thread, excludeTurns: true } })
+    } else if (typeof frame.id === 'string' && frame.id.startsWith('${SUBSCRIBING}')) {
+      if (!(frame.error && frame.error.code === -32600)) subscribed.add(frame.id.slice(${SUBSCRIBING.length}))
+    } else if (typeof frame.id === 'string' && frame.id.startsWith('k-')) said.set(frame.id, frame)
   } catch {}
 }
 
@@ -153,25 +160,23 @@ async function look() {
   if (!Array.isArray(loaded)) return false
   fs.writeFileSync(S + '.thread', loaded.join('\\n') + '\\n')
   for (const thread of loaded) {
-    if (!subscribed.has(thread)) send({ id: 'k-' + r + '-sub-' + thread, method: 'thread/resume', params: { threadId: thread, excludeTurns: true } })
     send({ id: 'k-' + r + '-read-' + thread, method: 'thread/read', params: { threadId: thread } })
     send({ id: 'k-' + r + '-bg-' + thread, method: 'thread/backgroundTerminals/list', params: { threadId: thread } })
   }
   await wait(${ANSWERS_WITHIN_MS})
   let rests = true
   for (const thread of loaded) {
-    const sub = said.get('k-' + r + '-sub-' + thread)
-    if (sub && !(sub.error && sub.error.code === -32600)) subscribed.add(thread)
     const status = said.get('k-' + r + '-read-' + thread)?.result?.thread?.status?.type
     const bg = said.get('k-' + r + '-bg-' + thread)?.result?.data
     if (!['idle', 'systemError', 'notLoaded'].includes(status) || !Array.isArray(bg) || bg.length) rests = false
-    for (const end of ['sub', 'read', 'bg']) said.delete('k-' + r + '-' + end + '-' + thread)
+    for (const end of ['read', 'bg']) said.delete('k-' + r + '-' + end + '-' + thread)
   }
   return rests
 }
 
 async function main() {
   connect()
+  setInterval(() => send({ id: 'k-s-loaded', method: 'thread/loaded/list', params: {} }), ${SUBSCRIBES_EVERY_MS})
   for (;;) {
     await wait(${LOOK_MS})
     if (!alive(server)) process.exit(0)

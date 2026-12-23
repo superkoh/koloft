@@ -2,6 +2,7 @@ import type { Listening } from './wire'
 
 const RECONNECT_FIRST_MS = 1000
 const RECONNECT_LONGEST_MS = 30_000
+const ASKS_EVERY_MS = 2000
 // PLATFORM§97
 const NodesWebSocket = WebSocket as unknown as new (
   url: string,
@@ -10,6 +11,7 @@ const NodesWebSocket = WebSocket as unknown as new (
 
 export interface Listener {
   atRest(): boolean
+  askNow(): void
   stop(): void
 }
 
@@ -24,8 +26,14 @@ export function keepListening(l: Listening): Listener {
   let socket: WebSocket | undefined
   let retryMs = RECONNECT_FIRST_MS
   let retry: ReturnType<typeof setTimeout> | undefined
+  let asking: ReturnType<typeof setInterval> | undefined
   const forget = (): void => {
     for (const rule of rules) rule.rests = undefined
+  }
+
+  const askNow = (): void => {
+    const ws = socket
+    if (ws?.readyState === WebSocket.OPEN) for (const text of l.asks) ws.send(text)
   }
 
   const connect = (): void => {
@@ -36,6 +44,8 @@ export function keepListening(l: Listening): Listener {
     ws.onopen = () => {
       retryMs = RECONNECT_FIRST_MS
       for (const text of l.says) ws.send(text)
+      clearInterval(asking)
+      asking = setInterval(askNow, ASKS_EVERY_MS)
     }
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') return
@@ -45,6 +55,7 @@ export function keepListening(l: Listening): Listener {
     ws.onerror = () => {}
     ws.onclose = () => {
       if (socket !== ws || stopped) return
+      clearInterval(asking)
       forget()
       retry = setTimeout(connect, retryMs)
       retryMs = Math.min(retryMs * 2, RECONNECT_LONGEST_MS)
@@ -53,14 +64,12 @@ export function keepListening(l: Listening): Listener {
   connect()
 
   return {
-    atRest: () => {
-      const ws = socket
-      if (ws?.readyState === WebSocket.OPEN) for (const text of l.asks) ws.send(text)
-      return rules.every((rule) => rule.rests === true)
-    },
+    atRest: () => rules.every((rule) => rule.rests === true),
+    askNow,
     stop: () => {
       stopped = true
       clearTimeout(retry)
+      clearInterval(asking)
       socket?.close()
     }
   }

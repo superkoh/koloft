@@ -17,6 +17,8 @@ import { processAlive } from '../e2e/helpers/processAlive'
 const KEEPER_LOOKS_EVERY_MS = 10_000
 const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 8000
+const SOONER_THAN_ITS_FIRST_LOOK_MS = KEEPER_LOOKS_EVERY_MS - 1500
+const SEVERAL_SUBSCRIBING_ROUNDS_MS = 6000
 const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
@@ -59,6 +61,7 @@ const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 interface Thread {
   status: object
   background?: object[]
+  rollout?: boolean
 }
 
 interface Machine {
@@ -189,6 +192,42 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
       await isStopped(machine)
     },
     TWO_LOOKS_AND_MORE_MS + ONE_LOOK_AND_ITS_ANSWERS_MS
+  )
+
+  it.concurrent(
+    'takes each thread its server holds as a client that keeps it within seconds, before its first look, asks again and again for one whose first turn has not started until that turn starts, and never again for one it keeps',
+    async (context) => {
+      const { expect } = context
+      const fresh = { ...BUSY_IN_THE_BACKGROUND, rollout: false }
+      const machine = await aServerAndItsKeeper(
+        labOf(context),
+        { held: BUSY_IN_THE_BACKGROUND, fresh },
+        0
+      )
+      const resumesOf = (threadId: string): number =>
+        machine
+          .heard()
+          .filter(
+            ({ method, params }) =>
+              method === 'thread/resume' &&
+              (params as { threadId?: string } | undefined)?.threadId === threadId
+          ).length
+      await expect
+        .poll(() => [resumesOf('held') >= 1, resumesOf('fresh') >= 2], {
+          timeout: SOONER_THAN_ITS_FIRST_LOOK_MS
+        })
+        .toEqual([true, true])
+
+      const askedBefore = resumesOf('fresh')
+      machine.says({ held: BUSY_IN_THE_BACKGROUND, fresh: { ...fresh, rollout: true } })
+      await pause(SEVERAL_SUBSCRIBING_ROUNDS_MS)
+      const keptAt = resumesOf('fresh')
+      expect(keptAt).toBeGreaterThan(askedBefore)
+      await pause(SEVERAL_SUBSCRIBING_ROUNDS_MS)
+      expect([resumesOf('held'), resumesOf('fresh')]).toEqual([1, keptAt])
+      expect(stillThere(machine)).toEqual([true, true, true])
+    },
+    TWO_LOOKS_AND_MORE_MS
   )
 
   it.concurrent(
