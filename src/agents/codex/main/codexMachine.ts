@@ -141,6 +141,8 @@ function browserRulesLine(on: boolean): string {
 }
 
 const SERVER_START_TRIES = 150
+// PLATFORM§99
+const TRIES_UNTIL_THE_KEEPER_LEFT_THE_LOGIN = 30
 
 // CODEX§16
 const NO_LOGIN_SHELL = 'allow_login_shell=false'
@@ -311,6 +313,8 @@ while [ ! -e "$S.sock" ]; do
   sleep 0.1
 done
 command -v node >/dev/null 2>&1 && (setsid nohup node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs} </dev/null >/dev/null 2>&1 &)
+i=0
+while command -v node >/dev/null 2>&1 && [ ! -s "$S.keeper" ] && [ "$i" -lt ${TRIES_UNTIL_THE_KEEPER_LEFT_THE_LOGIN} ]; do i=$((i + 1)); sleep 0.1; done
 exit 0
 `
 }

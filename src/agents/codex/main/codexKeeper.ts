@@ -98,6 +98,7 @@ function connect() {
     if (socket === c) socket = undefined
     subscribed.clear()
     if (alive(server)) setTimeout(connect, ${RECONNECT_MS})
+    else process.exit(0)
   })
 }
 

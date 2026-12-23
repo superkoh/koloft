@@ -5628,3 +5628,15 @@ signals `-pgid` only while the check says the group is there.
 - **`kill -0` counts a zombie as alive**: the part in brackets saw the program end only once
   the pty's parent had reaped it (node-pty reaps at once).
 - Measured 2026-12-23 on macOS 27.2 (`/bin/sh`), a Python pty in place of node-pty.
+
+## §99 A program a script over ssh starts in the background just before it exits
+
+- **`(setsid nohup node keeper.js … </dev/null >/dev/null 2>&1 &)` as the line before
+  `exit 0` of a script Koloft runs on a machine over ssh never ran**: the file the program
+  writes as its first act never appeared, and nothing it printed reached a file it was told
+  to print to. The same line followed by a loop that waits, 0.1 s at a time, for that
+  file before `exit 0` left it running for good, in a session of its own. The app-server
+  started the same way a moment earlier lived, since the script then waited for its socket.
+- Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
+  22.23), the script sent by Koloft's Codex tab launch.
+
