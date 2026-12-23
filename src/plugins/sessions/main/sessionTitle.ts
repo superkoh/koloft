@@ -15,22 +15,25 @@ const LANGUAGE_THE_LETTERS_TELL: [RegExp, string][] = [
   [/\p{Script=Han}/u, 'Chinese']
 ]
 const QUOTED_NAME = /[\u3040-\ud7ff]+(?: +[\u3040-\ud7ff]+)*/g
-const OPENS_WITH_SUCH_LETTERS = /^[^A-Za-z\u3040-\ud7ff]*[\u3040-\ud7ff]/
-const WORD_WITH_A_DIGIT = /[!-~]*[0-9][!-~]*/g
+const OPENS_OR_ENDS_IN_SUCH_LETTERS =
+  /^[ ,.:;!?()*#>-]*[\u3040-\ud7ff]|[\u3040-\ud7ff][ ,.:;!?()*#>-]*$/
+const WORD_WITH_A_DIGIT = /[!#-&(-~]*[0-9][!#-&(-~]*/g
 const LATIN_WORD = /[A-Za-z]{2,}/g
 const LATIN_WORDS_AROUND_A_QUOTED_NAME = 3
 
 function onlyQuotesNames(line: string): boolean {
-  const said = line.replace(WORD_WITH_A_DIGIT, ' ')
+  const said = line.replace(WORD_WITH_A_DIGIT, ' ').replace(FULL_WIDTH_SENTENCE_MARK, ',')
   const names = said.match(QUOTED_NAME)?.length ?? 0
   const latin = said.match(LATIN_WORD)?.length ?? 0
-  return !OPENS_WITH_SUCH_LETTERS.test(said) && latin >= names * LATIN_WORDS_AROUND_A_QUOTED_NAME
+  return (
+    !OPENS_OR_ENDS_IN_SUCH_LETTERS.test(said) && latin >= names * LATIN_WORDS_AROUND_A_QUOTED_NAME
+  )
 }
 
 // ADR-0031
 function languageLine(ownerWords: string | undefined): string {
   if (!ownerWords) return 'Write it in the language of the task. '
-  const words = ownerWords.replace(FULL_WIDTH_SENTENCE_MARK, ' , ').replace(CODE_AND_PATHS, ' ')
+  const words = ownerWords.replace(CODE_AND_PATHS, ' ')
   const quotesNames = words.split('\n').every(onlyQuotesNames)
   const language = quotesNames
     ? undefined

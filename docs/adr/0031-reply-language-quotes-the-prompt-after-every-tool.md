@@ -179,17 +179,17 @@ tabs keep the plain words: Antigravity's tools have a `toolSummary` (AGY§13), b
 whether it drifts, is not probed; whether a Codex command has a title at all is not probed.
 Words that only quote a Chinese, Japanese or Korean name do not name that language: an owner
 writing English about the session «会话保活» would otherwise get Chinese notes and a child
-titled in Chinese. A line, outside code and paths, is written in that language when it opens
-with such a character («报错 Cannot read properties of undefined») or holds fewer than three
-Latin words for each run of them; when no line is, the reminder and the title prompt quote the
-words, as they do for English. Line by line, not the whole: a scheduled task's prompt opens with
-an English line, and a Chinese order may carry a pasted English one. Runs, not characters: one
-quoted title is up to 16 characters, more than most English sentences have words; runs with only
-spaces between them count once, for Korean. Latin words holding a digit are not counted, and a
-full-width sentence mark ends a path, because Chinese often goes on right behind one
-(«读 /a/b.md，照它做完»). Replayed 2026-12-23 over 1,588 prompts one mostly Chinese-writing owner
-sent, cut at 300 bytes, Koloft's own handover notes and the «[Discord]» opening aside: none
-changed. The price: English that opens with the quoted name is still taken for Chinese.
+titled in Chinese. A line, outside code and paths, is written in that language when it opens or
+ends in such a character outside quote marks («报错 Cannot read properties of undefined»,
+«npm run build failed 怎么办») or holds fewer than three Latin words for each run of them; when
+no line is, the reminder and the title prompt quote the words, as they do for English. Line by
+line, not the whole: a scheduled task's prompt opens with an English line, and a Chinese order may
+carry a pasted English one. Runs, not characters: one quoted title is up to 16 characters, more
+than most English sentences have words; runs with only spaces between them count once, for
+Korean. Latin words holding a digit are not counted. Replayed 2026-12-23 over 1,588 prompts one
+mostly Chinese-writing owner sent, cut at 300 bytes, Koloft's own handover notes and the
+«[Discord]» opening aside: none changed. The price: English that opens or ends with the bare name
+is still taken for Chinese.
 The title prompt puts «…» in place of each such name: with a 13-character one left in, Haiku
 (`claude -p`, 2026-12-23) wrote the title in Chinese 2 / 4, and 0 / 8 with «…» there.
 Claude's last note is still judged by any such character: Chinese notes are dense with English names.

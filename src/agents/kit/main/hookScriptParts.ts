@@ -48,8 +48,7 @@ export const languageFns = (reads: WhatTheUserReads): string => `whole_chars() {
     -e 's/\\\\u[0-9a-fA-F]{0,3}$//' -e 's/(^|[^\\\\])((\\\\\\\\)*)\\\\$/\\1\\2/'
 }
 words_of() {
-  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\\\t/ /g' -e $'s/\\\\\\\\[nr]/\\t/g' \\
-    -e $'s/\\xe3\\x80[\\x81\\x82]|\\xef\\xbc[\\x81\\x8c\\x9a\\x9b\\x9f]/ , /g' -e 's/\`[^\`]*\`/ /g' -e $'s#[^ \\t]*/[^ \\t]*# #g'
+  printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\\\t/ /g' -e $'s/\\\\\\\\[nr]/\\t/g' -e 's/\`[^\`]*\`/ /g' -e $'s#[^ \\t]*/[^ \\t]*# #g'
 }
 letters_in() {
   words_of "$1" | LC_ALL=C sed -n -E \\
@@ -58,8 +57,9 @@ letters_in() {
     -e $'/[\\xe5-\\xe9]|\\xe4[\\xb8-\\xbf]/{s/.*/Chinese/p;q;}'
 }
 only_quotes_a_name() {
-  words_of "$1" | LC_ALL=C sed -E -e 's/[!-~]*[0-9][!-~]*/ /g' -e $'s/\\xe3[\\x81-\\xbf][\\x80-\\xbf]|[\\xe4-\\xed][\\x80-\\xbf]{2}/0/g' |
-    LC_ALL=C awk 'BEGIN { RS = "\\t" } { opens = /^[^0A-Za-z]*0/; names = gsub(/0+( +0+)*/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (opens || words < names * ${LATIN_WORDS_AROUND_A_QUOTED_NAME}) written = 1 } END { exit written }'
+  words_of "$1" | LC_ALL=C sed -E -e 's/[!#-&(-~]*[0-9][!#-&(-~]*/ /g' \\
+    -e $'s/\\xe3\\x80[\\x81\\x82]|\\xef\\xbc[\\x81\\x8c\\x9a\\x9b\\x9f]/,/g' -e $'s/\\xe3[\\x81-\\xbf][\\x80-\\xbf]|[\\xe4-\\xed][\\x80-\\xbf]{2}/0/g' |
+    LC_ALL=C awk 'BEGIN { RS = "\\t" } { bare = /^[ ,.:;!?()*#>-]*0/ || /0[ ,.:;!?()*#>-]*$/; names = gsub(/0+( +0+)*/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (bare || words < names * ${LATIN_WORDS_AROUND_A_QUOTED_NAME}) written = 1 } END { exit written }'
 }
 language_in() {
   only_quotes_a_name "$1" || letters_in "$1"

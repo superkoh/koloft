@@ -61,6 +61,10 @@ describe('the title behind koloft session new', () => {
     ['继续', 'Chinese'],
     ['报错 Cannot read properties of undefined', 'Chinese'],
     ['修复 Settings Accounts page layout bug', 'Chinese'],
+    ['npm run build failed 怎么办？', 'Chinese'],
+    ['Claude Code session title 还是英文', 'Chinese'],
+    ['sidebar width bug fix してください', 'Japanese'],
+    ['Settings Accounts page 레이아웃 버그 를 수정해 줘', 'Korean'],
     ['把 PR 的 review comment 都修掉，然后 merge 到 main', 'Chinese'],
     ['settings の layout が崩れているので fix して PR を作って', 'Japanese'],
     ['sidebar width 버그를 fix 하고 PR 을 open 해줘', 'Korean'],
@@ -82,6 +86,7 @@ describe('the title behind koloft session new', () => {
     'Lance tous les tests',
     'Open ~/文档/plan.md and rename `设置` to Settings',
     'Open ~/文档/报告（最终版）.md',
+    'Open ~/文档/计划：第二版.md',
     'リファクタリング',
     '把src/main/index.ts里的报错修掉'
   ])(
@@ -96,6 +101,9 @@ describe('the title behind koloft session new', () => {
 
   it.each([
     ['What does 会话保活 mean?', 'What does … mean?'],
+    ['please close the session «会话保活»', 'please close the session «…»'],
+    ['"会话保活" is still open, why is that?', '"…" is still open, why is that?'],
+    ['please close the session "修复 #3892"', 'please close the session "… #3892"'],
     [
       'why does the session «升级 Koloft 后会话断开» still have a Chinese name?',
       'why does the session «… Koloft …» still have a Chinese name?'
