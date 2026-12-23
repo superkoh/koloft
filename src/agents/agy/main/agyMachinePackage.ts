@@ -31,6 +31,7 @@ export const agyMachinePackage: AgentMachinePackage = {
   // AGY§3 AGY§8
   ensureOnTheMachine: {
     word: agent.command,
+    command: agent.command,
     functions: ENSURE_AGY_MINIMUM_FN,
     install: `  # AGY§3
   have ${agent.command} || official_install ${agent.command} ${AGY_INSTALLER_URL}

@@ -91,7 +91,7 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
 fi
 ${INSTALL_GH}
 [ "$(codex --version 2>/dev/null)" = "codex-cli $want" ] && exit 0
-${installNode('Codex', 'Codex cannot be installed on this machine')}
+${installNode('Codex', 'Codex cannot be installed on this machine', [], 'needed')}
 have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
 say "installing Codex $want on this machine (once per Codex version)"
 npm install -g --prefix "${CODEX_CLI_DIR}" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }

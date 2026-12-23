@@ -25,6 +25,7 @@ export const claudeMachinePackage: AgentMachinePackage = {
   }),
   ensureOnTheMachine: {
     word: undefined,
+    command: agent.command,
     functions: ENSURE_CLAUDE_MINIMUM_FN,
     install: `  have ${agent.command} || official_install ${agent.command} ${CLAUDE_INSTALLER_URL}
   ensure_claude_minimum ${agent.command} || exit 4`,
