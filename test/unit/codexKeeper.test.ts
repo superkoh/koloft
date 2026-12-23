@@ -5,7 +5,9 @@ import path from 'path'
 import { describe, expect, it, onTestFinished, type ExpectStatic, type TestContext } from 'vitest'
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import {
+  noteThreadBesideTheServerCmd,
   serverOfThreadCmd,
+  startTheTabServerAgainCmd,
   stopCodexServerCmd,
   sweepCodexServersCmd
 } from '../../src/agents/codex/main/codexMachine'
@@ -299,6 +301,45 @@ describe('what the first connect of a new Koloft run does with the Codex servers
   })
 
   const A_SERVER_THAT_ONLY_WAITS = ['-e', 'setTimeout(() => {}, 600000)', 'codex', 'app-server']
+
+  // ADR-0039
+  it('Koloft notes a thread it binds beside the server that runs it once, and only while that server listens', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home, D } = aMachineHome(lab)
+    const socket = await new Promise<net.Server>((listening) => {
+      const server = net.createServer()
+      server.listen(`${D}/k.sock`, () => listening(server))
+    })
+    try {
+      fs.writeFileSync(`${D}/k.thread`, 'earlier-thread\n')
+      onTheMachine(home, noteThreadBesideTheServerCmd(INSTANCE, 'k', 'its-thread'))
+      onTheMachine(home, noteThreadBesideTheServerCmd(INSTANCE, 'k', 'its-thread'))
+      onTheMachine(home, noteThreadBesideTheServerCmd(INSTANCE, 'gone', 'its-thread'))
+      expect(fs.readFileSync(`${D}/k.thread`, 'utf8')).toBe('earlier-thread\nits-thread\n')
+      expect(fs.readdirSync(D).sort()).toEqual(['k.sock', 'k.thread'])
+    } finally {
+      socket.close()
+    }
+  })
+
+  // ADR-0039 ADR-0052
+  it('starting a tab’s server again runs that tab’s script to start, with the pass read from stdin in its environment', () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home } = aMachineHome(lab)
+    const tabs = path.join(home, '.koloft', 'tabs')
+    fs.mkdirSync(tabs, { recursive: true })
+    fs.writeFileSync(
+      path.join(tabs, 'pty-t.sh'),
+      'printf "%s|%s\\n" "$1" "$KOLOFT_TAB_PASS" > "$HOME/ran"\n'
+    )
+    const r = spawnSync('/bin/sh', ['-c', startTheTabServerAgainCmd('pty-t')], {
+      encoding: 'utf8',
+      input: 'the-tab-pass\n',
+      env: { ...process.env, HOME: home, KOLOFT_TAB_PASS: '' }
+    })
+    expect(r.status).toBe(0)
+    expect(fs.readFileSync(path.join(home, 'ran'), 'utf8')).toBe('start|the-tab-pass\n')
+  })
 
   const answerOf = (home: string, thread: string): string[] => {
     const [key, ...env] = (

@@ -23,8 +23,12 @@ import {
 } from '../../src/agents/codex/main/codexConfigTables.mjs'
 import {
   CODEX_REPLY_LANGUAGE_SCRIPT,
-  CODEX_SENT_WORDS_ENV
+  CODEX_SENT_WORDS_ENV,
+  CODEX_SHELL_WROTE_ENV,
+  SHELL_WROTE_SUFFIX
 } from '../../src/agents/codex/main/codexHooks'
+import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
+import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
 
@@ -316,7 +320,7 @@ const FOLDER_AN_OLDER_KOLOFT_TRUSTED = '/srv/trusted-by-an-older-koloft'
 const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no'
 const AN_OLDER_KOLOFTS_CONFIG = `model = "m"\n\n${projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED)}\ntrust_level = "trusted"\n`
 const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP =
-  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec sleep 30\n'
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\n: > "${3#unix://}"\nexec sleep 30\n'
 
 interface Machine {
   home: string
@@ -362,13 +366,14 @@ function start(
   m: Machine,
   starter: Starter,
   tab = 'T',
-  trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] }
+  trust: { folders: string[]; hooks: { key: string; hash: string }[] } = { folders: [], hooks: [] },
+  { serverKey = tab, pathBefore = '' }: { serverKey?: string; pathBefore?: string } = {}
 ): Promise<number | null> {
   const script =
     starter === 'a tab'
       ? codexTabScript({
           tabId: tab,
-          serverKey: tab,
+          serverKey,
           keeperRestMs: KEEPER_REST_MS,
           instance: 'i',
           machineName: 'm-1',
@@ -387,13 +392,14 @@ function start(
   const file = path.join(m.home, `start-${tab}.sh`)
   fs.writeFileSync(file, script)
   const child = spawn('/bin/sh', [file], {
-    env: { PATH: '/usr/bin:/bin', HOME: m.home },
+    env: { PATH: `${pathBefore}/usr/bin:/bin`, HOME: m.home },
     stdio: 'ignore'
   })
   return new Promise((resolve) =>
     child.on('exit', (code) => {
-      const pidFile = path.join(m.home, '.koloft', 'cx', 'i', `${tab}.pid`)
-      if (starter === 'a tab' && fs.existsSync(pidFile)) {
+      for (const end of ['pid', 'keeper']) {
+        const pidFile = path.join(m.home, '.koloft', 'cx', 'i', `${serverKey}.${end}`)
+        if (starter !== 'a tab' || !fs.existsSync(pidFile)) continue
         const pid = Number(fs.readFileSync(pidFile, 'utf8'))
         stops.push(() => {
           try {
@@ -567,6 +573,51 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
   })
 })
 
+// ADR-0039 CODEX§47
+describe('the Codex server a tab starts on a machine, which runs on there without Koloft', () => {
+  const NODE_DIR = `${path.dirname(process.execPath)}:`
+  const A_SETSID_THAT_SAYS_IT_RAN = '#!/bin/sh\necho "$*" >> "$HOME/setsid-ran"\nexec "$@"\n'
+
+  const withTheKeeper = (m: Machine): void =>
+    fs.writeFileSync(path.join(m.home, '.koloft', 'm-1', KEEPER_FILE), KEEPER_JS)
+
+  const keeperOf = (m: Machine, key: string): number => {
+    const file = path.join(m.home, '.koloft', 'cx', 'i', `${key}.keeper`)
+    return fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0
+  }
+
+  it('starts its keeper beside the server on a machine with no setsid, as a Mac has none', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+    expect(keeperOf(m, 'T')).toBeGreaterThan(0)
+  })
+
+  it('starts its keeper beside the server through setsid where the machine has it', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    const bin = path.join(m.home, 'with-setsid')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'setsid'), A_SETSID_THAT_SAYS_IT_RAN, { mode: 0o755 })
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: `${bin}:${NODE_DIR}` })).toBe(0)
+    expect(keeperOf(m, 'T')).toBeGreaterThan(0)
+    expect(read(m.home, 'setsid-ran')).toContain(KEEPER_FILE)
+  })
+
+  it('has the server write what its shell wrote into the file named by the server key, the one Koloft watches, when a tab starts a server under an earlier tab’s key', async () => {
+    const m = aMachine()
+    expect(await start(m, 'a tab', 'pty-new', undefined, { serverKey: 'pty-earlier' })).toBe(0)
+    const env = read(m.home, '.koloft', 'cx', 'i', 'pty-earlier.sock.env')
+    const wrote = env
+      .split('\n')
+      .find((line) => line.startsWith(`${CODEX_SHELL_WROTE_ENV}=`))
+      ?.slice(CODEX_SHELL_WROTE_ENV.length + 1)
+    expect(wrote).toBe(
+      `${REMOTE_HOOK_DIR.replace('$HOME', m.home)}/pty-earlier${SHELL_WROTE_SUFFIX}`
+    )
+  })
+})
+
 describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and its app-server on a machine', () => {
   // ADR-0039 CODEX§16
   it("signs the server in with the Mac account's token once the TUI says initialized, holds the TUI's frames until that login completes, answers a token refresh itself, and runs the TUI's command in the machine's folder", async () => {
@@ -595,6 +646,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         stopServer: async () => {},
+        startServerAgain: async () => false,
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
@@ -673,6 +725,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         stopServer: async () => {},
+        startServerAgain: async () => false,
         maxFrameBytes: DEFAULT_MAX_FRAME,
         report: () => {}
       },
@@ -714,6 +767,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         macCwd: '/Users/someone',
         machineCwd: () => '/home/someone/proj',
         stopServer: async () => {},
+        startServerAgain: async () => false,
         maxFrameBytes: 1 << 20,
         report: () => {}
       },
@@ -820,5 +874,130 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     drop.answerResumeThenType({ error: { code: -32603, message: 'internal error' } })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
+  }, 15_000)
+
+  async function listenAt(sock: string): Promise<{ got: Frame[]; gone(): void }> {
+    const got: Frame[] = []
+    const server = http.createServer()
+    const wss = new WebSocketServer({ server })
+    wss.on('connection', (ws) =>
+      ws.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as Frame
+        got.push(frame)
+        if (frame.id !== undefined && frame.method)
+          ws.send(JSON.stringify({ id: frame.id, result: {} }))
+      })
+    )
+    await new Promise<void>((resolve) => server.listen(sock, resolve))
+    const gone = (): void => {
+      for (const client of wss.clients) client.terminate()
+      wss.close()
+      server.close()
+      fs.rmSync(sock, { force: true })
+    }
+    stops.push(gone)
+    return { got, gone }
+  }
+
+  async function aTabWhoseServerTheKeeperStopped(
+    startServerAgain: (sock: string) => Promise<boolean>,
+    screenJoined = false
+  ): Promise<{
+    startedAgain: () => number
+    errors: Error[]
+    sock: string
+    write(frame: Frame): void
+  }> {
+    const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
+    const home = tempFolderGoneAfterTheTest('kcm-home-')
+    const first = await listenAt(sock)
+    const errors: Error[] = []
+    let startedAgain = 0
+    const upstream = new MachineCodexUpstream(
+      {
+        connect: () =>
+          spawn(process.execPath, [FAKE_CODEX, 'app-server', 'proxy', '--sock', sock], {
+            stdio: 'pipe',
+            env: { ...envOutsideATab(), HOME: home, CODEX_HOME: home }
+          }),
+        login: { params: async () => undefined, refreshed: async () => ({}) },
+        macCwd: '/Users/someone',
+        machineCwd: () => '/home/someone/proj',
+        stopServer: async () => {},
+        startServerAgain: () => {
+          startedAgain++
+          return startServerAgain(sock)
+        },
+        maxFrameBytes: 1 << 20,
+        report: () => {}
+      },
+      () => {},
+      (error) => errors.push(error)
+    )
+    stops.push(() => upstream.stop())
+    const handshake = screenJoined ? ['initialize', 'initialized'] : ['initialize']
+    upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
+    if (screenJoined) upstream.write(JSON.stringify({ method: 'initialized' }))
+    await vi.waitFor(() => expect(first.got.map((f) => f.method)).toEqual(handshake))
+    first.gone()
+    return {
+      startedAgain: () => startedAgain,
+      errors,
+      sock,
+      write: (frame) => upstream.write(JSON.stringify(frame))
+    }
+  }
+
+  const A_RECONNECT_AND_ITS_START_MS = 8000
+
+  // ADR-0039
+  it.each([
+    ['had joined it', true],
+    ['had not joined it yet, and says initialize again as it reconnects', false]
+  ])(
+    'a tab whose line to its server was open once, and whose server on the machine is gone when it reconnects, as when its keeper stopped it while the Mac slept, starts that server again, and the same screen, which %s, goes on talking to it',
+    async (_screen, joined) => {
+      let again: { got: Frame[] } | undefined
+      const tab = await aTabWhoseServerTheKeeperStopped(async (sock) => {
+        again = await listenAt(sock)
+        return true
+      }, joined)
+      await vi.waitFor(() => expect(tab.startedAgain()).toBe(1), {
+        timeout: A_RECONNECT_AND_ITS_START_MS
+      })
+      if (!joined) tab.write({ id: 2, method: 'initialize', params: {} })
+      tab.write(TYPED_AFTER_THE_NEW_LINE)
+      await vi.waitFor(
+        () =>
+          expect(again?.got).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ method: 'initialize' }),
+              TYPED_AFTER_THE_NEW_LINE
+            ])
+          ),
+        { timeout: A_RECONNECT_AND_ITS_START_MS }
+      )
+      expect(tab.startedAgain()).toBe(1)
+      expect(tab.errors).toEqual([])
+    },
+    15_000
+  )
+
+  it('fails the tab with “Codex on the machine is no longer running” when starting its server again fails', async () => {
+    const tab = await aTabWhoseServerTheKeeperStopped(async () => false)
+    await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors[0].message).toBe('Codex on the machine is no longer running')
+    expect(tab.startedAgain()).toBe(1)
+  }, 15_000)
+
+  it('starts the server again once per lost connection: when it still cannot be reached, the tab fails', async () => {
+    const tab = await aTabWhoseServerTheKeeperStopped(async () => true)
+    await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
+    expect(tab.errors[0].message).toMatch(/^Codex on the machine is no longer running/)
+    expect(tab.startedAgain()).toBe(1)
   }, 15_000)
 })

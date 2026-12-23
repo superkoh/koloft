@@ -82,7 +82,9 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
-command -v node >/dev/null 2>&1 && (setsid nohup node "$M/codex-keeper.js" "$S" 1800000 </dev/null >/dev/null 2>&1 &)
+keeper() { node "$M/codex-keeper.js" "$S" 1800000; }
+command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/codex-keeper.js" "$S" 1800000; }
+command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)
 i=0
 while command -v node >/dev/null 2>&1 && [ ! -s "$S.keeper" ] && [ "$i" -lt 30 ]; do i=$((i + 1)); sleep 0.1; done
 exit 0

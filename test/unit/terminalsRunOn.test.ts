@@ -374,19 +374,27 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   })
 
   // ADR-0062 CODEX§47
-  it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, told to the next Koloft; one whose thread works, waits for an approval or runs a command, one that hears nothing, or whose server refuses it, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread', async () => {
+  it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, a thread that never had a turn too, told to the next Koloft; one whose thread works, waits for an approval or runs a command, its first turn too, in a new tab or after /clear, one that hears nothing, or whose server refuses it, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread, from its first turn on', async () => {
     const TOKEN = 'the-token-of-this-server'
-    const threads: Record<string, { status: object; background: object[] }> = {
-      idle: { status: { type: 'idle' }, background: [] },
+    const IDLE = { type: 'idle' }
+    const ASKS = { type: 'active', activeFlags: ['waitingOnApproval'] }
+    const NPM_RUN_DEV = [{ processId: '7', command: 'npm run dev' }]
+    const threads: Record<string, { status: object; background: object[]; rollout?: boolean }> = {
+      idle: { status: IDLE, background: [] },
       works: { status: { type: 'active', activeFlags: [] }, background: [] },
-      asks: { status: { type: 'active', activeFlags: ['waitingOnApproval'] }, background: [] },
-      builds: {
-        status: { type: 'idle' },
-        background: [{ processId: '7', command: 'npm run dev' }]
-      },
-      refused: { status: { type: 'idle' }, background: [] }
+      asks: { status: ASKS, background: [] },
+      builds: { status: IDLE, background: NPM_RUN_DEV },
+      refused: { status: IDLE, background: [] },
+      neverHadATurn: { status: IDLE, background: [], rollout: false },
+      firstTurnBuilds: { status: IDLE, background: [], rollout: false },
+      firstTurnAsks: { status: IDLE, background: [], rollout: false },
+      beforeClear: { status: IDLE, background: [] },
+      afterClear: { status: IDLE, background: [], rollout: false }
     }
+    const theFirstTurnStarts = (thread: string, now: { status: object; background: object[] }) =>
+      Object.assign(threads[thread], now, { rollout: true })
     const heard: { authorization?: string; frame: { method?: string; params?: object } }[] = []
+    const keptBy = new Set<string>()
     const server = http.createServer()
     const wss = new WebSocketServer({
       server,
@@ -403,6 +411,20 @@ describe('terminals of the terminal host while no Koloft is there', () => {
         heard.push({ authorization: req.headers.authorization, frame })
         const thread = threads[frame.params?.threadId ?? '']
         if (frame.id === undefined) return
+        // CODEX§47
+        if (frame.method === 'thread/resume' && thread.rollout === false) {
+          ws.send(
+            JSON.stringify({
+              id: frame.id,
+              error: {
+                code: -32600,
+                message: `no rollout found for thread id ${frame.params?.threadId}`
+              }
+            })
+          )
+          return
+        }
+        if (frame.method === 'thread/resume') keptBy.add(frame.params?.threadId ?? '')
         const answer =
           frame.method === 'thread/read'
             ? { thread: { id: frame.params?.threadId, status: thread.status } }
@@ -416,18 +438,25 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     const url = `ws://127.0.0.1:${(server.address() as net.AddressInfo).port}`
     try {
       const first = koloftStarts({ stopsWhatRestsForMs: RESTS_FOR_MS })
-      const codexTab = (tabId: string, token?: string): Heard => {
+      const codexTab = (tabId: string, token?: string, thread = tabId): Heard => {
         const tab = opensKept(first, '/bin/cat', [], 'a note', {}, 'by-what-it-hears', tabId)
-        if (token) tab.terminal.listenFor(listeningToItsThread(url, token, tabId))
+        if (token) tab.terminal.listenFor(listeningToItsThread(url, token, thread))
         return tab
       }
-      const stopped = { idle: codexTab('idle', TOKEN) }
+      const stopped = {
+        idle: codexTab('idle', TOKEN),
+        neverHadATurn: codexTab('neverHadATurn', TOKEN)
+      }
+      const cleared = codexTab('cleared', TOKEN, 'beforeClear')
       const kept = {
         works: codexTab('works', TOKEN),
         asks: codexTab('asks', TOKEN),
         builds: codexTab('builds', TOKEN),
         refused: codexTab('refused', 'another token'),
-        hearsNothing: codexTab('hearsNothing')
+        hearsNothing: codexTab('hearsNothing'),
+        firstTurnBuilds: codexTab('firstTurnBuilds', TOKEN),
+        firstTurnAsks: codexTab('firstTurnAsks', TOKEN),
+        cleared
       }
       const alive = (which: Record<string, Heard>): Record<string, boolean> =>
         Object.fromEntries(
@@ -437,6 +466,10 @@ describe('terminals of the terminal host while no Koloft is there', () => {
         Object.fromEntries(Object.keys(which).map((name) => [name, is]))
 
       await hostWaitsForTheNext(first, ...Object.values({ ...stopped, ...kept }))
+      cleared.terminal.listenFor(listeningToItsThread(url, TOKEN, 'afterClear'))
+      theFirstTurnStarts('firstTurnBuilds', { status: IDLE, background: NPM_RUN_DEV })
+      theFirstTurnStarts('firstTurnAsks', { status: ASKS, background: [] })
+      theFirstTurnStarts('afterClear', { status: IDLE, background: NPM_RUN_DEV })
       await pause(SEVERAL_TIMES_THAT_REST_MS)
       expect(alive({ ...stopped, ...kept })).toEqual(every({ ...stopped, ...kept }, true))
 
@@ -444,10 +477,13 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       await eventually(() => alive(stopped)).toEqual(every(stopped, false))
       await pause(SEVERAL_TIMES_THAT_REST_MS)
       expect(alive(kept)).toEqual(every(kept, true))
+      await eventually(() =>
+        ['firstTurnBuilds', 'firstTurnAsks', 'afterClear'].filter((t) => keptBy.has(t))
+      ).toEqual(['firstTurnBuilds', 'firstTurnAsks', 'afterClear'])
 
       threads.works.status = { type: 'idle' }
       await eventually(() => alive(kept).works).toBe(false)
-      expect(alive(kept)).toMatchObject({ asks: true, builds: true, refused: true })
+      expect(alive(kept)).toEqual({ ...every(kept, true), works: false })
 
       expect(new Set(heard.map(({ authorization }) => authorization))).toEqual(
         new Set([`Bearer ${TOKEN}`])
@@ -468,7 +504,7 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       expect(toThread('refused')).toEqual([])
 
       const { atRest } = await koloftStarts().takeBack(() => {})
-      expect(atRest.sort()).toEqual(['idle', 'works'])
+      expect(atRest.sort()).toEqual(['idle', 'neverHadATurn', 'works'])
     } finally {
       wss.close()
       server.close()

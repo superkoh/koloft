@@ -9,7 +9,7 @@ export interface MachineSaid {
 }
 
 export interface StandInSetup {
-  run?: (cmd: string) => MachineSaid | Promise<MachineSaid>
+  run?: (cmd: string, opts?: { input?: Buffer }) => MachineSaid | Promise<MachineSaid>
   sh?: (script: string, args: string[]) => MachineSaid | Promise<MachineSaid>
   sshArgs?: (background: boolean) => string[]
   packageName?: string
@@ -27,8 +27,8 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
   const notSetUp = (what: string) => (): never => {
     throw new Error(`the stand-in for ${name} was not set up for ${what}`)
   }
-  const run = async (cmd: string): Promise<BytesResult> =>
-    bytes((await s.run?.(cmd)) ?? { code: 0 })
+  const run = async (cmd: string, opts?: { input?: Buffer }): Promise<BytesResult> =>
+    bytes((await s.run?.(cmd, opts)) ?? { code: 0 })
   return {
     name,
     bare: notSetUp('bare'),

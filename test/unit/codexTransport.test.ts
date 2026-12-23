@@ -972,6 +972,45 @@ describe('the Codex server of a tab that outlives Koloft', () => {
     A_SERVER_STARTS_WITHIN_MS * 2
   )
 
+  // CODEX§34
+  it(
+    'a server that dies after the screen joined it drops the screen, and the screen that connects again reaches the server started in its place with its first message',
+    async () => {
+      const errors: Error[] = []
+      let replaced = 0
+      const transport = await createCodexTransport({
+        binary: FAKE_CODEX_THAT_STARTS_AS_THE_REAL_ONE,
+        cwd: directory,
+        env: { HOME: directory, CODEX_HOME: path.join(directory, '.codex') },
+        outlivesKoloft: true,
+        onFrame: () => {},
+        onServerReplaced: () => replaced++,
+        onError: (e) => errors.push(e)
+      })
+      cleanups.push(() => transport.stop())
+      const crashed = transport.kept()!.server.pid
+      const screen = await connect(transport.url)
+      await handshake(screen)
+      const dropped = once(screen, 'close')
+      process.kill(crashed, 'SIGKILL')
+      await dropped
+      const again = await connect(transport.url)
+      const answered = nextFrame(again)
+      again.send(
+        JSON.stringify({
+          id: 1,
+          method: 'initialize',
+          params: { clientInfo: { name: 'test', version: '1' } }
+        })
+      )
+      expect(await answered).toMatchObject({ id: 1, result: expect.anything() })
+      expect(transport.kept()!.server.pid).not.toBe(crashed)
+      expect(replaced).toBe(1)
+      expect(errors).toEqual([])
+    },
+    A_SERVER_STARTS_WITHIN_MS * 2
+  )
+
   const A_START_TIME_OF_ANOTHER_PROCESS = 'Mon Jan  1 00:00:00 2001'
 
   async function aPortThatCountsWhoComes(): Promise<{ port: number; came: () => number }> {
@@ -1041,7 +1080,7 @@ describe('the Codex server of a tab that outlives Koloft', () => {
   }
 
   it(
-    'after a restart, a remembered server whose pid is now another process, started at another time, counts as gone: Koloft neither reaches its port nor signals that process or its group',
+    'after a restart, a remembered server whose pid is now another process, started at another time, counts as gone: taking it back fails, and Koloft neither reaches its port nor signals that process or its group',
     async () => {
       const someoneElse = aProcessWithAChildInItsGroup()
       await expect.poll(() => someoneElse.group()).toHaveLength(2)
@@ -1056,7 +1095,7 @@ describe('the Codex server of a tab that outlives Koloft', () => {
       await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
       expect(someoneElse.group()).toHaveLength(2)
       expect(port.came()).toBe(0)
-      expect(errors).toEqual(['Codex app-server exited'])
+      expect(errors).toContain('Codex app-server exited while Koloft was away')
     },
     A_SERVER_STARTS_WITHIN_MS +
       STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
@@ -1064,7 +1103,7 @@ describe('the Codex server of a tab that outlives Koloft', () => {
   )
 
   it(
-    'after a restart, a remembered server whose pid is gone counts as gone, and Koloft does not reach its port',
+    'after a restart, a remembered server whose pid is gone counts as gone: taking it back fails, and Koloft does not reach its port',
     async () => {
       const port = await aPortThatCountsWhoComes()
       const gone = spawnSync('/usr/bin/true').pid
@@ -1077,7 +1116,7 @@ describe('the Codex server of a tab that outlives Koloft', () => {
       })
       await new Promise((settled) => setTimeout(settled, TWO_PROCESS_SAMPLES_AND_THEIR_READS_MS))
       expect(port.came()).toBe(0)
-      expect(errors).toEqual(['Codex app-server exited'])
+      expect(errors).toContain('Codex app-server exited while Koloft was away')
     },
     A_SERVER_STARTS_WITHIN_MS +
       STOPPING_A_RUN_GIVES_UP_WITHIN_MS +
