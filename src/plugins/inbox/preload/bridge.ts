@@ -8,6 +8,8 @@ export interface InboxBridge {
     onChanged(cb: (snapshot: InboxSnapshot) => void): () => void
     onFocus(cb: (cardId: string) => void): () => void
     press(cardId: string, actionId: string, answers: InboxAnswers): void
+    startIn(cardId: string, workspace: string, ticked: boolean): void
+    cancelWhere(cardId: string): void
     retry(cardId: string): void
     dismiss(cardId: string): void
     clearNotes(): void
@@ -20,6 +22,8 @@ export const bridge = (ipc: PreloadIpc): InboxBridge => ({
     onChanged: (cb) => ipc.listen(CHANNELS.changed, cb),
     onFocus: (cb) => ipc.listen(CHANNELS.focus, cb),
     press: (cardId, actionId, answers) => ipc.send(CHANNELS.press, cardId, actionId, answers),
+    startIn: (cardId, workspace, ticked) => ipc.send(CHANNELS.startIn, cardId, workspace, ticked),
+    cancelWhere: (cardId) => ipc.send(CHANNELS.cancelWhere, cardId),
     retry: (cardId) => ipc.send(CHANNELS.retry, cardId),
     dismiss: (cardId) => ipc.send(CHANNELS.dismiss, cardId),
     clearNotes: () => ipc.send(CHANNELS.clearNotes)
