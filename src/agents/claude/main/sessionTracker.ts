@@ -645,6 +645,7 @@ interface Tracked {
   lastBgActivityTs: number
   lastMainActivityTs: number
   bindMs: number
+  historyBeforeMs: number
   resetMs: number
   reported: ReportedTask[]
   reportedAt: number
@@ -787,6 +788,7 @@ export class SessionTracker extends EventEmitter<{
       lastBgActivityTs: 0,
       lastMainActivityTs: 0,
       bindMs: Date.now(),
+      historyBeforeMs: Date.now(),
       resetMs: Date.now(),
       reported: [],
       reportedAt: 0,
@@ -1774,6 +1776,8 @@ export class SessionTracker extends EventEmitter<{
       t.levelsShown = []
       t.levelTyped = undefined
     }
+    const firstSinceItsLaunch = !t.info.sessionId
+    if (!firstSinceItsLaunch) t.historyBeforeMs = Date.now()
     t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined
@@ -2325,7 +2329,7 @@ export class SessionTracker extends EventEmitter<{
           if (shellWrites && !(result && record && neverRan(b.name, result, record))) t.liveWrites++
           if (result?.is_error === true || !fp) return
           const ranAt = Date.parse((record ?? obj).timestamp ?? '')
-          const ranNow = t.caughtUp || t.fresh || ranAt >= t.bindMs
+          const ranNow = t.caughtUp || t.fresh || ranAt >= t.historyBeforeMs
           if (t.touched.noteToolCall(b.name, b.input, fp, at, !ranNow) && ranNow) t.liveWrites++
         }
         if (typeof b.id !== 'string') noteIt()
