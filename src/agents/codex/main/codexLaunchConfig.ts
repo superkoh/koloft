@@ -181,6 +181,11 @@ export function permissionConfig(p: Permissions | undefined): string[] {
     : []
 }
 
+// CODEX§11
+export function thePersonApprovesUnlessTheOwnerPicked(ownersReviewer: unknown): string[] {
+  return ownersReviewer ? [] : ['approvals_reviewer="user"']
+}
+
 // CODEX§14
 export function launchChoiceArgs(opts: CreateTabOptions): string[] {
   return [
