@@ -148,8 +148,9 @@ const CTRL_R = '\x12'
 
 // CODEX§47
 export function screenKeyThatReconnects(lines: string[] | undefined): string | undefined {
-  const screen = lines?.join('\n') ?? ''
-  if (TRY_AGAIN_ROW.test(screen)) return ENTER
-  if (RETRY_WITH_CTRL_R.test(screen)) return CTRL_R
+  for (const line of [...(lines ?? [])].reverse()) {
+    if (RETRY_WITH_CTRL_R.test(line)) return CTRL_R
+    if (TRY_AGAIN_ROW.test(line)) return ENTER
+  }
   return undefined
 }
