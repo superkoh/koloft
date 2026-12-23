@@ -1,14 +1,14 @@
 import { useEffect, type JSX } from 'react'
 import { IconClose } from '../icons'
 
-const LATE_ENTER_MS = 500
+const LATE_PRESS_MS = 500
 
-function swallowEnterMeantForThisQuestion(): void {
-  const swallow = (e: KeyboardEvent): void => {
-    if (e.key === 'Enter') e.stopImmediatePropagation()
+function swallowPressesMeantForThisQuestion(): void {
+  const swallow = (e: Event): void => e.stopImmediatePropagation()
+  for (const press of ['keydown', 'click']) {
+    window.addEventListener(press, swallow, true)
+    setTimeout(() => window.removeEventListener(press, swallow, true), LATE_PRESS_MS)
   }
-  window.addEventListener('keydown', swallow, true)
-  setTimeout(() => window.removeEventListener('keydown', swallow, true), LATE_ENTER_MS)
 }
 
 export function PullConfirm({
@@ -24,7 +24,7 @@ export function PullConfirm({
 }): JSX.Element {
   useEffect(() => {
     if (pullStillApplies) return
-    swallowEnterMeantForThisQuestion()
+    swallowPressesMeantForThisQuestion()
     onCancel()
   }, [pullStillApplies, onCancel])
 
