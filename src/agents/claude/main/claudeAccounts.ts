@@ -506,23 +506,22 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       } catch {}
       return
     }
-    if (!result.ok && result.error === 'expired') {
+    const failedWithItsTerminalKept = (tail: string): void => {
       const kept = ptyMgr.get(tabId)
       sendLoginProgress(
-        {
-          phase: 'failed',
-          name,
-          tail:
-            'The captured token was rejected — usually that means the capture was incomplete. ' +
-            'Use “Paste token” instead, or “Show terminal” to see the raw output.',
-          ...(kept?.alive && { tabId, cwd: kept.cwd })
-        },
+        { phase: 'failed', name, tail, ...(kept?.alive && { tabId, cwd: kept.cwd }) },
         again
       )
-      return
     }
-    const stored = await keychainWrite('oauth', name, token)
-    if (!stored) return
+    if (!result.ok && result.error === 'expired')
+      return failedWithItsTerminalKept(
+        'The captured token was rejected — usually that means the capture was incomplete. ' +
+          'Use “Paste token” instead, or “Show terminal” to see the raw output.'
+      )
+    if (!(await keychainWrite('oauth', name, token)))
+      return failedWithItsTerminalKept(
+        'Koloft could not save the token to your Keychain. Unlock the Keychain, then sign in again.'
+      )
     const prev = findAccount(name, 'oauth')
     upsertAccountMeta({
       name,
