@@ -443,14 +443,22 @@ export default function App(): JSX.Element {
   )
 
   const startNow = useCallback(
-    (host: HostId, backend: SessionBackend, options: () => Promise<SessionLaunchOptions>): void => {
+    (
+      host: HostId,
+      backend: SessionBackend,
+      options: () => Promise<SessionLaunchOptions>,
+      onFailed?: () => void
+    ): void => {
       if (newSessionLocked.current) return
       newSessionLocked.current = true
       void options()
         .then((opts) => startSession(opts, backend))
-        .catch((e) => showToast(launchErrorMessage(e)))
         .finally(() => {
           newSessionLocked.current = false
+        })
+        .catch((e) => {
+          showToast(launchErrorMessage(e))
+          onFailed?.()
         })
     },
     [showToast, startSession]
@@ -1289,11 +1297,17 @@ export default function App(): JSX.Element {
       path: route.path,
       worktree: route.worktree
     }
+    const askWithThePromptKept = (): void => requestNew('main', ws.workspace.path, pending, backend)
     if (pullable(ws)) {
-      requestNew('main', ws.workspace.path, pending, backend)
+      askWithThePromptKept()
       return
     }
-    startNow(hostOf(ws.workspace.path), backend, () => pendingOptions(ws.workspace, pending))
+    startNow(
+      hostOf(ws.workspace.path),
+      backend,
+      () => pendingOptions(ws.workspace, pending),
+      askWithThePromptKept
+    )
   }
 
   const pickWorkspaceForTyped = (typed: TypedStart, chosen?: SessionBackend): void => {

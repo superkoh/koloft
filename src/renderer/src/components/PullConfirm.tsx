@@ -1,6 +1,21 @@
 import { useEffect, type JSX } from 'react'
 import { IconClose } from '../icons'
 
+const ENTER_MEANT_FOR_THE_CLOSED_QUESTION_MS = 500
+
+function swallowEnterMeantForTheClosedQuestion(): void {
+  const swallow = (e: globalThis.KeyboardEvent): void => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  window.addEventListener('keydown', swallow, true)
+  window.setTimeout(
+    () => window.removeEventListener('keydown', swallow, true),
+    ENTER_MEANT_FOR_THE_CLOSED_QUESTION_MS
+  )
+}
+
 export function PullConfirm({
   count,
   pullStillApplies,
@@ -13,7 +28,9 @@ export function PullConfirm({
   onConfirm: () => void
 }): JSX.Element {
   useEffect(() => {
-    if (!pullStillApplies) onCancel()
+    if (pullStillApplies) return
+    swallowEnterMeantForTheClosedQuestion()
+    onCancel()
   }, [pullStillApplies, onCancel])
 
   return (
