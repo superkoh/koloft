@@ -1124,6 +1124,10 @@ Unless a bullet below says more, it is inferred, not checked.
   an answer stamped under 1 s after the Stop's whole second may still be its turn's. A
   prompt so stamped is taken as the next turn's, since a line typed while text streamed
   starts its own turn after the Stop with no hook of its own (above).
+  Its record is stamped when it starts, not when Enter was pressed: typed 4 s before the
+  Stop, it read 12-13 ms after the Stop's own clock (same day, the TUI in a python pty,
+  the stand-in API holding a reply for 6 s, 2 runs on 2.1.357 and 1 on 2.1.351; 2.1.293
+  not run).
   Koloft dependents: `at` on the status log's lines (`HOOK_SCRIPT` in
   `src/agents/claude/main/claudeHooks.ts`) and `answeredBeforeItsLastStop` in
   `src/agents/claude/main/sessionTracker.ts`.
