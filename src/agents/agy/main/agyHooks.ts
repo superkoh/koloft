@@ -86,9 +86,11 @@ const INJECT_STEPS_CLOSE = ']}'
 const STEP_THIS_HOOK_INJECTED = 'injected by a PreInvocation hook:'
 
 // AGY§12 AGY§17
-const START_STEP_ONCE_COMPACTED_FN = `start_step_once_compacted() {
+const START_STEP_FNS = `a_compaction_dropped_what_this_hook_said() {
+  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e ${shq(STEP_THIS_HOOK_INJECTED)} "$tp" 2>/dev/null | awk ${shq(`/"type":"SYSTEM_MESSAGE"/ && index($0, "${STEP_THIS_HOOK_INJECTED}") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }`)}
+}
+start_step() {
   [ -f "$${AGY_START_ENV}" ] || return 0
-  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e ${shq(STEP_THIS_HOOK_INJECTED)} "$tp" 2>/dev/null | awk ${shq(`/"type":"SYSTEM_MESSAGE"/ && index($0, "${STEP_THIS_HOOK_INJECTED}") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }`)} || return 0
   st="$(cat "$${AGY_START_ENV}")"
   st="\${st#${shq(INJECT_STEPS_OPEN)}}"
   printf '%s' "\${st%${shq(INJECT_STEPS_CLOSE)}}"
@@ -115,7 +117,7 @@ ${LANGUAGE_FNS}
 ${LAST_REPLY_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
-${START_STEP_ONCE_COMPACTED_FN}
+${START_STEP_FNS}
 ${STANDING_INSTRUCTIONS_FNS}
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
@@ -151,9 +153,12 @@ case "$event" in
       [ -f "$notice" ] && take_notice >> "$turn"
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
-    steps="$(start_step_once_compacted)"
-    conversation="$(printf '%s' "$input" | tr -d '\\n' | ${hookField('conversationId')} | tr -cd 'A-Za-z0-9-')"
-    [ -n "$steps" ] && rebuilt_from_its_launch "$conversation"
+    conversation_in conversationId "$input"
+    steps=""
+    if a_compaction_dropped_what_this_hook_said; then
+      steps="$(start_step)"
+      rebuilt_from_its_launch "$conversation"
+    fi
     changed="$(changed_standing_instructions "$conversation")"
     # AGY§12
     [ -n "$changed" ] && steps="\${steps:+$steps,}{\\"systemMessage\\":{\\"systemMessage\\":\\"$changed\\"}}"

@@ -190,7 +190,7 @@ exited
 
 === file pty-t1.standing ===
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces two parts of them: the part that starts with \"You are running inside Koloft\" and the parts that start with \"Written by the owner\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\nThere are none now.\n\n
+Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with \"You are running inside Koloft\", \"Written by the owner\" or \"Connectors assigned to this workspace\". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.\n\nThere are none now.\n\n
 
 === run over ssh, in this order ===
 sh -c 'echo koloft-answer-starts-here; eval "$(printf %s "$0" | base64 -d)"' <base64 of the script below>

@@ -1231,13 +1231,14 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
+    const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      !conductor && koloftPrompt,
       role,
       ownerTextFor(ctx, conductor, assist)
     ).join('\n\n')
     const standing = standingFor({
-      koloftPrompt: !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      koloftPrompt,
       ownerText: opts.ownerText,
       conductor,
       workspaceParts: ctx.workspaceParts,
@@ -1521,11 +1522,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       config.ownersHooks,
       koloftHookEntry(runMachineScript(m, AGY_HOOK_FILE))
     )
-    const instructions = promptParts(
-      agentTools && this.deps.koloftPrompt(this.id, ctx.opts.quietTurnEnds),
-      opts.role,
-      ownerTextFor(ctx, false)
-    ).join('\n\n')
+    const koloftPrompt = agentTools && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
+    const instructions = promptParts(koloftPrompt, opts.role, ownerTextFor(ctx, false)).join('\n\n')
     const ownerTitle = titleCommandIn(config.ownersSettings)
     const signIn = apiKey ? undefined : readText(agyTokenFile(pick.home))
     const plan = await launchAgy(machine, {
@@ -1555,7 +1553,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       }),
       portOffset: resource ? portOffset(resource.worktreeName) : undefined,
       standing: standingFor({
-        koloftPrompt: agentTools && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+        koloftPrompt,
         ownerText: opts.ownerText,
         conductor: false,
         workspaceParts: ctx.workspaceParts,

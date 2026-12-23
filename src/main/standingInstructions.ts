@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { writeWholeBeforeVisible } from './jsonDrops'
 import { noticeLine } from './hookFiles'
-import { ownerTextOver, promptParts, takesTheOwnersInstructions } from './launchPrompt'
+import { promptParts } from './launchPrompt'
 
 export const LAUNCHED_WITH_SUFFIX = '.launched'
 export const STANDING_SUFFIX = '.standing'
@@ -17,11 +17,13 @@ export interface StandingInstructions {
 
 // CC§23 CODEX§17 AGY§17
 export const THE_STANDING_INSTRUCTIONS_CHANGED =
-  'Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces two parts of them: the part that starts with "You are running inside Koloft" and the parts that start with "Written by the owner". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.'
+  'Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with "You are running inside Koloft", "Written by the owner" or "Connectors assigned to this workspace". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.'
 const NONE_ARE_LEFT = 'There are none now.'
 
-export const standingText = (koloftPrompt: string | false, ownerText?: string): string =>
-  promptParts(koloftPrompt, ownerText).join('\n\n')
+export const standingText = (
+  koloftPrompt: string | false,
+  workspaceParts: readonly string[] = []
+): string => promptParts(koloftPrompt, ...workspaceParts).join('\n\n')
 
 export function standingFor(launch: {
   koloftPrompt: string | false
@@ -31,11 +33,8 @@ export function standingFor(launch: {
   resumes: string | undefined
 }): StandingInstructions | undefined {
   const { koloftPrompt, ownerText, conductor, workspaceParts, resumes } = launch
-  if (!takesTheOwnersInstructions(ownerText, conductor)) return undefined
-  return {
-    text: standingText(koloftPrompt, ownerTextOver(ownerText, conductor, workspaceParts)),
-    resumes
-  }
+  if (ownerText !== undefined || conductor) return undefined
+  return { text: standingText(koloftPrompt, workspaceParts), resumes }
 }
 
 const versionOf = (text: string): string => crypto.createHash('sha256').update(text).digest('hex')

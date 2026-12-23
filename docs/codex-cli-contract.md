@@ -6546,10 +6546,11 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   though its old `developer_instructions` are still there.** 2026-12-22, codex-cli
   0.177.3, `gpt-6.3-astra`, two turns under the owner's rules A, then the hook text with
   the whole of rules B, then three turns. Told nothing, 0 of 2 followed B. With the
-  final words it followed B on all three turns, 8 of 8 runs.
+  final words it followed B on all three turns, 14 of 14 runs, and 4 of 4 with a
+  14,000-character text cut as above.
   A text that said only "this replaces your instructions" made the model drop the task its
   old instructions gave it, to send its result to another session (2 of 4 kept it); a
-  text that names the two parts it replaces and says that task still holds kept it, 6 of 6.
+  text that names the parts it replaces and says that task still holds kept it, 6 of 6.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).

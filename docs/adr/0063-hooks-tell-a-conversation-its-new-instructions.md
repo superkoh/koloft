@@ -13,7 +13,9 @@ a tool, compare `.standing` with the version noted for that conversation in
 `standing-told/<conversation id>`, beside the hook folder of the machine the agent runs on, and
 hand the model the new text only when they differ. A compaction sets the note back to
 `.launched`. A conversation with no note was told `.launched`, unless it is the one the tab
-opened again: nobody knows what that one was told, so it is told once.
+opened again, or one opened with `/resume` inside a Claude Code tab: nobody knows what that one
+was told, so it is told once. The whole text goes last in what a hook hands over: past the
+length one hook may hand over, the end is what Claude Code cuts, and the short reminders must stay.
 A note not touched for 90 days goes, which costs one more telling.
 **Rejected**: Koloft keeping the notes and leaving a message for the hooks to take: it cannot see a
 delivery on another machine, so a tab closed before its first prompt would lose the change or

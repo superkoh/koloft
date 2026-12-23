@@ -33,6 +33,7 @@ import { ownerWrites } from './helpers/instructions'
 import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
   gitInit,
+  gitWorktreeAdd,
   hookContextsIn,
   oneStillRunning,
   openSessionTerminal,
@@ -54,7 +55,10 @@ import {
 } from './helpers/p1'
 import { launchWithRemote } from './helpers/remote'
 import { koloftInSession, startRemoteTab } from './helpers/remoteTab'
-import { THE_STANDING_INSTRUCTIONS_CHANGED } from '../../src/main/standingInstructions'
+import {
+  STANDING_SUFFIX,
+  THE_STANDING_INSTRUCTIONS_CHANGED
+} from '../../src/main/standingInstructions'
 
 const LONGER_THAN_ANY_ONE_TEST_MS = '1000000'
 const KOLOFT_ENDS_WITHIN_MS = 30_000
@@ -280,7 +284,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
   })
 
   // ADR-0063
-  test('instructions the owner saves while sessions are open reach each of them at its next turn once Koloft is back after a crash, once: Claude Code and Antigravity, which ran on, and Codex, which is resumed', async ({
+  test('instructions the owner saves while sessions are open reach each of them at its next turn once Koloft is back after a crash, once: Claude Code, started in a worktree that was already there, and Antigravity, which both ran on, and Codex, which is resumed', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -290,11 +294,20 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     codexTrustsWorkspaceA(env)
     const WRITTEN = 'Answer in Chinese from now on.\n用 "$HOME" 和 \\ 也行。'
     const PROMPT = 'go on'
+    gitInit(env.workspaces.b)
+    const worktree = gitWorktreeAdd(env.workspaces.b, 'oldwt')
     let { app, page, pid } = await opens(env)
     try {
       const agy = await startAgyInWsAAndEndItsFirstTurn(page)
       await startCodex(page, env)
-      const claude = await claudeTitled(page, env, 'ws-b', 'Ran on')
+      setNextSessionTitle(env, 'Ran on')
+      const dlg = await openWorktreeSession(page, 'ws-b')
+      await dlg.locator('.wt-list .cb-row', { hasText: 'oldwt' }).click()
+      await expect(dlg).toHaveCount(0)
+      await waitStartupTurnOver(page, 'ws-b', 'Ran on')
+      const [call] = readCalls(env)
+      expect(fs.realpathSync(call.cwd)).toBe(worktree)
+      const claude = { tab: await activeTab(page), pid: call.pid, sessionId: call.sessionId }
       for (const ws of ['ws-a', 'ws-b']) await ownerWrites(page, ws, WRITTEN)
       await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
       const agyPid = agySessionCalls(env).at(-1)!.pid
@@ -312,8 +325,19 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
         .toEqual(expect.arrayContaining([agy, claude.tab]))
       expect([claude.pid, agyPid].map(processAlive)).toEqual([true, true])
       const codex = (await openNow(page)).tabs.find((t) => t.kind === 'codex')!.id
+      for (const tab of [agy, claude.tab])
+        await expect
+          .poll(
+            () =>
+              fs.readFileSync(
+                path.join(env.userData, 'hook-sessions', tab + STANDING_SUFFIX),
+                'utf8'
+              ),
+            { timeout: RESUMED_WITHIN_MS }
+          )
+          .toContain(WRITTEN.split('\n')[0])
 
-      const transcript = transcriptFile(env.home, env.workspaces.b, claude.sessionId)
+      const transcript = transcriptFile(env.home, call.cwd, claude.sessionId)
       const codexPrompts = (): CodexHookOutput[] =>
         fakeCodexLog<CodexHookOutput>(env, CODEX_HOOK_OUTPUT_LOG).filter(
           (r) => r.event === 'UserPromptSubmit'

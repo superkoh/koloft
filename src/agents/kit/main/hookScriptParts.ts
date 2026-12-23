@@ -85,34 +85,46 @@ export const TAKE_NOTICE_FN = `take_notice() {
 export const hookField = (name: string): string =>
   `sed -n 's/.*"${name}"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p'`
 
-export const CONVERSATION_OF_THIS_HOOK = `${hookField('session_id')} | head -n 1 | tr -cd 'A-Za-z0-9-'`
-
 const NOT_OPENED_FOR_90_DAYS = '-mtime +90'
 
 // ADR-0063
-export const STANDING_INSTRUCTIONS_FNS = `note_told() {
+export const STANDING_INSTRUCTIONS_FNS = `conversation_in() {
+  conversation=""
+  case "$2" in *"\\"$1\\""*) conversation="\${2#*\\"$1\\"*\\"}"; conversation="\${conversation%%\\"*}" ;; esac
+  case "$conversation" in *[!A-Za-z0-9-]*) conversation="" ;; esac
+}
+note_told() {
   told="\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}"
   if [ ! -f "$told/$1" ]; then
     mkdir -p "$told" 2>/dev/null
     find "$told" -type f ${NOT_OPENED_FOR_90_DAYS} -exec rm -f {} + 2>/dev/null
+  else
+    IFS= read -r noted < "$told/$1"
+    [ "$noted" = "$2" ] && { printf '%s\\n' "$2" 1<> "$told/$1"; return; }
   fi
-  printf '%s\\n' "$2" > "$told/$1"
+  printf '%s\\n' "$2" > "$told/$1.$$" && mv -f "$told/$1.$$" "$told/$1"
 }
-rebuilt_from_its_launch() {
-  [ -n "$1" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ] || return 0
+rebuilt_from_its_launch() (
+  [ -n "$1" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ] || exit 0
   IFS= read -r launched < "$tab_files${LAUNCHED_WITH_SUFFIX}"
   note_told "$1" "$launched"
-}
+)
+may_have_begun_under_older_instructions() (
+  [ -n "$1" ] && [ -f "$tab_files${LAUNCHED_WITH_SUFFIX}" ] || exit 0
+  [ -f "\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}/$1" ] || note_told "$1" ""
+)
 changed_standing_instructions() {
   [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files${STANDING_SUFFIX}" ] || return 0
-  { IFS= read -r version; IFS= read -r changed; } < "$tab_files${STANDING_SUFFIX}"
   was=""
   if ! { IFS= read -r was < "\${tab_files%/*/*}/${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}/$1"; } 2>/dev/null; then
     { IFS= read -r was; IFS= read -r resumed; } < "$tab_files${LAUNCHED_WITH_SUFFIX}"
     [ "$resumed" = "$1" ] && was=""
   fi
+  {
+    IFS= read -r version
+    [ "$was" = "$version" ] || { IFS= read -r changed; printf '%s' "$changed"; }
+  } < "$tab_files${STANDING_SUFFIX}"
   note_told "$1" "$version"
-  [ "$was" = "$version" ] || printf '%s' "$changed"
 }`
 
 // CC§21 CODEX§27 AGY§12
@@ -138,8 +150,11 @@ last_note() {
 }
 remind_reply_language() {
   quote="$(cat "$said" 2>/dev/null)"
-  context="$(changed_standing_instructions "$conversation")$(take_notice)$2"
+  context="$(take_notice)$2"
   [ -n "$quote" ] && context="$context$(reply_language_words "$quote" last_note)"
+  # CC§17
+  changed="$(changed_standing_instructions "$conversation")"
+  [ -n "$changed" ] && context="\${context:+$context\\\\n\\\\n}$changed"
   [ -n "$context" ] || return 0
   printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\\n' "$1" "$context"
 }`
@@ -160,7 +175,7 @@ export const NAME_THE_TMUX_SESSION_FN = `name_tmux_session() {
 // CC§15 CODEX§27
 export const REMIND_AFTER_A_TOOL = `fields="$(grep -o -E '"(transcript_path|session_id|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
   input="$(printf '%s\\n' "$fields" | grep -F '"transcript_path"' | head -n 1)"
-  conversation="$(printf '%s\\n' "$fields" | ${CONVERSATION_OF_THIS_HOOK})"
+  conversation_in session_id "$fields"
   case "$fields" in *'"agent_id"'*) notice=""; tab_files="" ;; esac
   remind_reply_language PostToolUse`
 

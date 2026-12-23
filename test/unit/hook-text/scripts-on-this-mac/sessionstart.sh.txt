@@ -46,19 +46,31 @@ take_notice() {
   cat "$notice.$$"
   rm -f "$notice.$$"
 }
+conversation_in() {
+  conversation=""
+  case "$2" in *"\"$1\""*) conversation="${2#*\"$1\"*\"}"; conversation="${conversation%%\"*}" ;; esac
+  case "$conversation" in *[!A-Za-z0-9-]*) conversation="" ;; esac
+}
 note_told() {
   told="${tab_files%/*/*}/standing-told"
   if [ ! -f "$told/$1" ]; then
     mkdir -p "$told" 2>/dev/null
     find "$told" -type f -mtime +90 -exec rm -f {} + 2>/dev/null
+  else
+    IFS= read -r noted < "$told/$1"
+    [ "$noted" = "$2" ] && { printf '%s\n' "$2" 1<> "$told/$1"; return; }
   fi
-  printf '%s\n' "$2" > "$told/$1"
+  printf '%s\n' "$2" > "$told/$1.$$" && mv -f "$told/$1.$$" "$told/$1"
 }
-rebuilt_from_its_launch() {
-  [ -n "$1" ] && [ -f "$tab_files.launched" ] || return 0
+rebuilt_from_its_launch() (
+  [ -n "$1" ] && [ -f "$tab_files.launched" ] || exit 0
   IFS= read -r launched < "$tab_files.launched"
   note_told "$1" "$launched"
-}
+)
+may_have_begun_under_older_instructions() (
+  [ -n "$1" ] && [ -f "$tab_files.launched" ] || exit 0
+  [ -f "${tab_files%/*/*}/standing-told/$1" ] || note_told "$1" ""
+)
 changed_standing_instructions() {
   [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files.standing" ] || return 0
   { IFS= read -r version; IFS= read -r changed; } < "$tab_files.standing"
@@ -87,15 +99,18 @@ last_note() {
 }
 remind_reply_language() {
   quote="$(cat "$said" 2>/dev/null)"
-  context="$(changed_standing_instructions "$conversation")$(take_notice)$2"
+  context="$(take_notice)$2"
   [ -n "$quote" ] && context="$context$(reply_language_words "$quote" last_note)"
+  # CC§17
+  changed="$(changed_standing_instructions "$conversation")"
+  [ -n "$changed" ] && context="${context:+$context\\n\\n}$changed"
   [ -n "$context" ] || return 0
   printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" "$context"
 }
 if [ "$event" = "tool" ]; then
   fields="$(grep -o -E '"(transcript_path|session_id|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
   input="$(printf '%s\n' "$fields" | grep -F '"transcript_path"' | head -n 1)"
-  conversation="$(printf '%s\n' "$fields" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr -cd 'A-Za-z0-9-')"
+  conversation_in session_id "$fields"
   case "$fields" in *'"agent_id"'*) notice=""; tab_files="" ;; esac
   remind_reply_language PostToolUse
   exit 0
@@ -229,6 +244,7 @@ case "$event" in
       # CC§23
       rebuilt_from_its_launch "$sid"
     fi
+    [ "$event" = "start" ] && [ "$src" = "resume" ] && may_have_begun_under_older_instructions "$sid"
     # CC§13
     if [ "$event" = "start" ] && [ -f "$reg/$tab.conductor" ]; then cat "$reg/$tab.conductor"; fi
     ;;

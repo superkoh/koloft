@@ -1220,13 +1220,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const tabId = opts.tabId ?? this.deps.pty.nextId()
     const endpoint = machine ? '' : this.deps.browserEndpoint(tabId)
     const agent = this.deps.agent.enabled() ? this.deps.agent : undefined
+    const koloftPrompt = !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds)
     const instructions = promptParts(
-      !!agent && !conductor && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      !conductor && koloftPrompt,
       role,
       ownerTextFor(ctx, conductor, assist)
     )
     const standing = standingFor({
-      koloftPrompt: !!agent && this.deps.koloftPrompt(this.id, opts.quietTurnEnds),
+      koloftPrompt,
       ownerText: opts.ownerText,
       conductor,
       workspaceParts: ctx.workspaceParts,

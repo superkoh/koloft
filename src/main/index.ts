@@ -2712,7 +2712,9 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
     await sessionBackends
       .get(backend)
       .takeBack({ tabId: id, facts: agentFacts, logBytesWhenKoloftLeft })
-    await renewWhatItsHooksTellIt(id, backend)
+    void renewWhatItsHooksTellIt(id, backend).catch((error) =>
+      console.error('[koloft] a session that ran on was not given its new instructions:', error)
+    )
   } catch (error) {
     console.error(
       '[koloft] what Koloft knew of a session that ran on did not all come back:',
@@ -2723,15 +2725,12 @@ async function takeBackTerminal(back: TerminalBack): Promise<void> {
 
 // ADR-0063
 async function renewWhatItsHooksTellIt(tabId: string, backend: BackendId): Promise<void> {
+  await workspaceMgr?.firstScan
   const workspace = sessionBackends.workspaceOfTab(tabId)
   if (!workspace || !hookRegDir) return
   const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
-  const ownerText = (await instructionsOf(workspace)).join('\n\n')
-  renewStandingFile(
-    hookRegDir,
-    tabId,
-    standingText(agentToolsOn() && koloftPrompt(backend, quiet), ownerText)
-  )
+  const koloftsPart = agentToolsOn() && koloftPrompt(backend, quiet)
+  renewStandingFile(hookRegDir, tabId, standingText(koloftsPart, await instructionsOf(workspace)))
 }
 
 const opensLater = new Set<string>()

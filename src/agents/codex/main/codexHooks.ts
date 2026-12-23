@@ -3,7 +3,6 @@ import path from 'path'
 import { shq } from '@shared/shellQuote'
 import type { KoloftHook } from './codexLaunchConfig'
 import {
-  CONVERSATION_OF_THIS_HOOK,
   CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII,
   LANGUAGE_FNS,
   type ArmBodies,
@@ -91,7 +90,7 @@ if [ "$1" = "stop" ]; then
 fi
 ${QUOTE_PROMPT_FN}
 ${QUOTE_THE_OWNER_OR_FLAG_A_FORGERY}
-conversation="$(printf '%s' "$input" | ${CONVERSATION_OF_THIS_HOOK})"
+conversation_in session_id "$input"
 remind_reply_language UserPromptSubmit "$flag"
 exit 0
 `

@@ -8322,9 +8322,12 @@ with no claude.ai connector, and `claudeProjectKey` in `src/agents/claude/main/c
   rules A (a signature, a form of address, an opening word), then a resume with the old
   system prompt and a hook text that says the instructions changed followed by the whole
   of rules B (each rule changed, or one dropped), then three turns. Told nothing,
-  0 of 2 followed B. With the final words it followed B on all three turns, 14 of 14 runs; an
+  0 of 2 followed B. With the final words it followed B on all three turns, 14 of 14 runs,
+  and 4 of 4 with a text past the 10,000 units of §17, which CC saved to a file. An
   earlier wording that also said whatever else it was given still holds let one dropped
-  rule through on the first turn of 1 of 8. In the interactive TUI too, on this Mac and on
+  rule through on the first turn of 1 of 8. One that did not name the connectors part
+  among what it replaces left a removed connector in use in 2 of 3; the final words name
+  it, 4 of 4 (among the 14). In the interactive TUI too, on this Mac and on
   Linux arm64 in Docker over SSH, each driven by Koloft once: the text reached the running
   process at its next prompt, with no relaunch, and after `/compact` it followed the new
   rules still.
