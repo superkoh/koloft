@@ -354,7 +354,7 @@ export function CronJobsDialog({
   const jobActs = (job: CronJob, at: string, runNow: JSX.Element): JSX.Element =>
     confirmAt === at ? (
       <div className="job-acts asking">
-        <span className="field-hint">{`Delete "${job.name}" and its history? Its runs stay in the sidebar.`}</span>
+        <span className="field-hint">Delete this job and its history? Its sessions are kept.</span>
         <button
           className="mini danger"
           onClick={() => {
