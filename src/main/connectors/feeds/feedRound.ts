@@ -23,9 +23,10 @@ const CATCH_UP_ASKS = 60
 const LOOKS_AGAIN_FROM_BEFORE_THE_ROUND_MS = 2 * 60_000
 const LOOK_WITHIN_MS = 60_000
 const DESCRIBE_WITHIN_MS = 20_000
-const ROUNDS_BEFORE_A_FAILING_THING_IS_LEFT_OUT = 3
+const FAILED_ROUNDS_BEFORE_A_THING_IS_LEFT_OUT = 3
+const A_THING_NOT_READ_IS_LEFT_OUT_AFTER_MS = DAY_MS
+const READING_STOPS_WHEN_NOTHING_WAS_READ_FOR_MS = 60_000
 const NO_ANSWERS_BEFORE_ASKING_STOPS = 2
-const BLOCKS_KOLOFT_ADDS = 2
 
 export interface FeedInboxHandle extends ConnectorInboxHandle {
   post(input: InboxCardInput): { status: 'created' | 'updated' | 'settled' }
@@ -60,6 +61,14 @@ function openCardsNow(handle: FeedInboxHandle): OpenCards {
     count: keys.length,
     keyByStart: new Map(keys.map((key) => [key.slice(0, key.lastIndexOf(':') + 1), key]))
   }
+}
+
+function keepWhatButtonsTake(blocks: InboxBlock[], room: number): InboxBlock[] {
+  let tooMany = blocks.length - room
+  return blocks
+    .toReversed()
+    .filter((block) => 'id' in block || tooMany-- <= 0)
+    .toReversed()
 }
 
 type HowItWasDecided = Pick<FeedThing, 'level' | 'because' | 'notJudged'>
@@ -102,6 +111,7 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
   }
   const since = book.since
   const catchUp = book.catchUp
+  const leftOutNow: string[] = []
   let open = openCardsNow(handle)
   const openKeyOf = (itemId: string): string | undefined =>
     open.keyByStart.get(feedCardKeyStart(token, itemId))
@@ -179,6 +189,7 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
     key: string,
     decided: HowItWasDecided
   ): 'posted' | 'settled' | 'refused' => {
+    const added = whyItCameIn(item, decided)
     try {
       const { status } = handle.post({
         ...made.card,
@@ -187,8 +198,8 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
         key,
         level: decided.level ?? item.level,
         blocks: [
-          ...whyItCameIn(item, decided),
-          ...(made.card.blocks ?? []).slice(0, INBOX_LIMIT.blocks - BLOCKS_KOLOFT_ADDS)
+          ...added,
+          ...keepWhatButtonsTake(made.card.blocks ?? [], INBOX_LIMIT.blocks - added.length)
         ]
       })
       return status === 'settled' ? 'settled' : 'posted'
@@ -200,32 +211,27 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
 
   const remember = (item: FeedItem, thing: Omit<FeedThing, 'mark' | 'anyMark' | 'at'>): void => {
     book.things[item.id] = {
+      countedIn: book.things[item.id]?.countedIn,
       ...thing,
       mark: item.othersMark,
       anyMark: item.anyMark,
       at: item.at
     }
+    delete book.notRead[item.id]
   }
 
-  const countTheFailures = (): void => {
-    const theServiceIsDown = !readAny && notRead.length > 1
-    if (theServiceIsDown) {
-      everythingPlaced = false
-      return
-    }
-    const roundsFailed: Record<string, number> = {}
+  const giveUpOrTryAgain = (): void => {
     for (const { item, openKey } of notRead) {
-      const failed = (book.roundsFailed[item.id] ?? 0) + 1
-      if (failed < ROUNDS_BEFORE_A_FAILING_THING_IS_LEFT_OUT) {
-        roundsFailed[item.id] = failed
+      const failing = (book.notRead[item.id] ??= { firstAt: startedAt, whileOthersWereRead: 0 })
+      if (readAny) failing.whileOthersWereRead++
+      if (
+        failing.whileOthersWereRead < FAILED_ROUNDS_BEFORE_A_THING_IS_LEFT_OUT &&
+        startedAt - failing.firstAt < A_THING_NOT_READ_IS_LEFT_OUT_AFTER_MS
+      )
         everythingPlaced = false
-      } else if (openKey) {
-        remember(item, { ...book.things[item.id], key: openKey, outcome: 'card' })
-      } else {
-        remember(item, { outcome: 'left-out' })
-      }
+      else if (openKey) remember(item, { ...book.things[item.id], key: openKey, outcome: 'card' })
+      else remember(item, { outcome: 'left-out' })
     }
-    book.roundsFailed = roundsFailed
   }
 
   const updateOpenCard = async (item: FeedItem, key: string): Promise<void> => {
@@ -264,8 +270,10 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
     }
     const catchingUp = catchUpOf(item)
     if (catchingUp && (catchingUp.posted >= CATCH_UP_CARDS || (r.wish && askedEnough(item)))) {
-      book.leftOut!.count++
-      return remember(item, { outcome: 'left-out' })
+      const { key: countedIn } = book.leftOut!
+      if (book.things[item.id]?.countedIn !== countedIn) book.leftOut!.count++
+      leftOutNow.push(item.id)
+      return remember(item, { outcome: 'left-out', countedIn })
     }
     const made = await describe(item)
     if (!made) return void notRead.push({ item })
@@ -291,7 +299,16 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
   round.settled.forEach(settle)
   open = openCardsNow(handle)
   r.save()
+  const readingSince = Date.now()
   for (const item of round.items.toSorted((a, b) => b.at - a.at)) {
+    if (
+      notRead.length &&
+      !readAny &&
+      Date.now() - readingSince >= READING_STOPS_WHEN_NOTHING_WAS_READ_FOR_MS
+    ) {
+      everythingPlaced = false
+      break
+    }
     const openBefore = open
     const openKey = openKeyOf(item.id)
     await (openKey ? updateOpenCard(item, openKey) : bringIn(item))
@@ -300,28 +317,39 @@ export async function runFeedRound(r: FeedRoundInput): Promise<void> {
     open = openCardsNow(handle)
     r.save()
   }
-  countTheFailures()
-  if (catchUp && !postLeftOut(r, isFull())) everythingPlaced = false
+  giveUpOrTryAgain()
+  if (catchUp && !postLeftOut(r, isFull(), leftOutNow, startedAt)) everythingPlaced = false
 
   if (everythingPlaced) {
     book.since = startedAt - LOOKS_AGAIN_FROM_BEFORE_THE_ROUND_MS
     delete book.catchUp
+    book.notRead = {}
   }
   r.save()
   handle.markSynced()
 }
 
 function postLeftOut(
-  { book, handle, context, serviceName }: FeedRoundInput,
-  full: boolean
+  { book, handle, context, serviceName, token }: FeedRoundInput,
+  full: boolean,
+  leftOutNow: string[],
+  roundStartedAt: number
 ): boolean {
   const { key, count } = book.leftOut!
   if (!count) return true
-  if (full && !handle.list().some((c) => c.key === key)) return false
+  const there = handle.list().find((c) => c.key === key)
+  if (there?.state === 'closed') {
+    if (!leftOutNow.length) return true
+    book.leftOut = { key: leftOutCardKey(token, roundStartedAt), count: leftOutNow.length }
+    for (const id of leftOutNow) book.things[id].countedIn = book.leftOut.key
+  }
+  if (full && there?.state !== 'needs-you') return false
+  const left = book.leftOut!
   handle.post({
-    key,
+    key: left.key,
     level: 'low',
-    title: count === 1 ? '1 older thing was left out' : `${count} older things were left out`,
+    title:
+      left.count === 1 ? '1 older thing was left out' : `${left.count} older things were left out`,
     where: { account: context.account.label },
     blocks: [
       {

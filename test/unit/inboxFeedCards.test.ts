@@ -10,7 +10,9 @@ import {
   pass,
   saysNotCheckedAgainstTheWords,
   titlesOf,
-  wordsOn
+  wordsOn,
+  type Mac,
+  type Mailbox
 } from './helpers/inboxFeeds'
 
 const FULL = 200
@@ -265,14 +267,20 @@ describe('T16: one thing that cannot be read', () => {
     expect(koloft.openTitles()).toEqual(titlesOf(['older']))
   })
 
-  it('is given up after three rounds while others can be read, and comes in when somebody moves it again', async () => {
-    const { mac, koloft, mail } = await koloftWithOneAccount()
-    mail.arrives('broken', { unreadable: true })
-    for (let round = 1; round <= 6; round++) {
-      mail.arrives(`fine-${round}`)
+  const lookWhileOthersCanBeRead = async (mail: Mailbox, rounds: number): Promise<void> => {
+    for (let round = 0; round < rounds; round++) {
+      mail.arrives(`fine-${mail.things.size}`)
       await nextLook()
     }
-    expect(mac.outside.described.filter((id) => id === 'broken')).toHaveLength(3)
+  }
+  const timesAskedFor = (mac: Mac, id: string): number =>
+    mac.outside.described.filter((d) => d === id).length
+
+  it('is given up after three rounds in which others could be read, and comes in when somebody moves it again', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('broken', { unreadable: true })
+    await lookWhileOthersCanBeRead(mail, 6)
+    expect(timesAskedFor(mac, 'broken')).toBe(3)
     expect(koloft.needsYou()).toHaveLength(6)
 
     mail.othersMove('broken', { unreadable: false })
@@ -280,29 +288,82 @@ describe('T16: one thing that cannot be read', () => {
     expect(koloft.openAbout('broken')).toHaveLength(1)
   })
 
-  it('keeps the card it already had when the news on it cannot be read', async () => {
+  it('keeps the card it already had when the news on it is given up', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arrives('offer')
     await nextLook()
     mail.othersMove('offer', { unreadable: true })
-    for (let round = 0; round < 6; round++) await nextLook()
-    expect(koloft.openTitles()).toEqual(titlesOf(['offer']))
-    expect(mac.outside.described).toHaveLength(4)
+    await lookWhileOthersCanBeRead(mail, 6)
+    expect(timesAskedFor(mac, 'offer')).toBe(1 + 3)
+    expect(koloft.openAbout('offer')).toHaveLength(1)
   })
 
-  it('when nothing at all can be read, nothing is given up, however many rounds it takes', async () => {
+  it('rounds in which nothing could be read do not count toward the three', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
-    mac.outside.onDescribe = () => {
-      throw new Error('the service lists its news but does not hand them out')
-    }
-    const ids = mail.arriveMany(4)
-    for (let round = 0; round < 10; round++) await nextLook()
-    expect(koloft.needsYou()).toEqual([])
+    mail.arrives('broken', { unreadable: true })
+    for (let round = 0; round < 5; round++) await nextLook()
+    await lookWhileOthersCanBeRead(mail, 2)
+    expect(timesAskedFor(mac, 'broken')).toBe(7)
 
-    mac.outside.works()
+    mail.get('broken').unreadable = false
     await nextLook()
-    expect(koloft.openTitles().sort()).toEqual(titlesOf(ids))
+    expect(koloft.openAbout('broken')).toHaveLength(1)
   })
+
+  it.each([1, 4])(
+    'when the service can hand out nothing for two hours, %i new things still get their cards after it',
+    async (count) => {
+      const { mac, koloft, mail } = await koloftWithOneAccount()
+      mac.outside.onDescribe = () => {
+        throw new Error('the service lists its news but does not hand them out')
+      }
+      const ids = mail.arriveMany(count)
+      await pass(2 * HOUR)
+      expect(koloft.needsYou()).toEqual([])
+
+      mac.outside.works()
+      await nextLook()
+      expect(koloft.openTitles().sort()).toEqual(titlesOf(ids))
+    }
+  )
+
+  it('two things that can never be read, with no other news, are asked for during a day and then no more', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    for (const id of ['gone-1', 'gone-2']) mail.arrives(id, { unreadable: true })
+    await pass(23 * HOUR)
+    const afterMostOfADay = mac.outside.described.length
+    await pass(30 * MINUTE)
+    expect(mac.outside.described.length).toBeGreaterThan(afterMostOfADay)
+
+    await pass(HOUR)
+    const afterADay = mac.outside.described.length
+    const looks = mac.outside.looks.length
+    await pass(2 * HOUR)
+    expect(mac.outside.looks.length).toBeGreaterThan(looks)
+    expect(mac.outside.described).toHaveLength(afterADay)
+    expect(koloft.needsYou()).toEqual([])
+  })
+
+  it.each<[string, (mail: Mailbox) => Promise<void>]>([
+    ['twice while others could be read', (mail) => lookWhileOthersCanBeRead(mail, 2)],
+    ['for most of a day', () => pass(20 * HOUR)]
+  ])(
+    'that failed %s, was read, and fails as long again is not given up: the count starts from zero',
+    async (_, failsForAWhile) => {
+      const { koloft, mail } = await koloftWithOneAccount()
+      mail.arrives('shaky', { unreadable: true })
+      await failsForAWhile(mail)
+      mail.get('shaky').unreadable = false
+      await nextLook()
+      expect(koloft.openAbout('shaky')).toHaveLength(1)
+
+      mail.othersMove('shaky', { unreadable: true, text: 'They wrote again' })
+      await failsForAWhile(mail)
+      mail.get('shaky').unreadable = false
+      await nextLook()
+      expect(wordsOn(koloft.card('shaky'))).toContain('They wrote again')
+    }
+  )
 
   it('a card the Inbox cannot take does not hold up the others either', async () => {
     const { koloft, mail } = await koloftWithOneAccount()
@@ -332,5 +393,36 @@ it.each([4, 7])(
     expect(saysNotCheckedAgainstTheWords(koloft.card('unanswered'))).toBe(true)
     expect(wordsOn(koloft.card('unanswered'))).toContain(mail.get('unanswered').why)
     expect(wordsOn(koloft.card('answered'))).toContain('bills')
+  }
+)
+
+it.each([
+  ['answered', keep('bills')],
+  ['did not answer', null]
+])(
+  'a service hands more blocks than fit and its button takes the last one, an input: both are on the card when the AI %s',
+  async (_, answer) => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ wish: 'only bills' })
+    mac.ai.answer = () => answer
+    mail.arrives('long', {
+      blocks: [
+        ...Array.from({ length: 6 }, () => ({ type: 'text' as const, text: 'more' })),
+        { type: 'input', id: 'your-answer' }
+      ],
+      actions: [
+        {
+          id: 'reply',
+          label: 'Reply',
+          takes: ['your-answer'],
+          run: { type: 'new-session', task: 'Send this: {answers}' }
+        }
+      ]
+    })
+    await nextLook()
+
+    const card = koloft.card('long')
+    expect(card.blocks).toContainEqual(expect.objectContaining({ id: 'your-answer' }))
+    expect(card.actions).toMatchObject([{ id: 'reply', takes: ['your-answer'] }])
+    expect(saysNotCheckedAgainstTheWords(card)).toBe(answer === null)
   }
 )

@@ -4,6 +4,7 @@ import type { InboxLevel } from '@shared/inbox'
 const THINGS_KEPT_PER_ACCOUNT = 2_000
 
 export interface FeedThing {
+  countedIn?: string
   mark: string
   anyMark: string
   key?: string
@@ -27,7 +28,7 @@ export interface FeedBook {
   catchUp?: FeedCatchUp
   leftOut?: { key: string; count: number }
   things: Record<string, FeedThing>
-  roundsFailed: Record<string, number>
+  notRead: Record<string, { firstAt: number; whileOthersWereRead: number }>
 }
 
 type LedgerFile = Record<string, FeedBook>
@@ -89,7 +90,7 @@ const emptyBook = (): FeedBook => ({
   lookedAt: null,
   since: null,
   things: {},
-  roundsFailed: {}
+  notRead: {}
 })
 
 export function markHandled(things: FeedBook['things'], openKeys: ReadonlySet<string>): void {

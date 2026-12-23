@@ -4,6 +4,7 @@ import {
   MINUTE,
   SECOND,
   UNTIL_THE_FIRST_LOOK,
+  UNTIL_THE_NEXT_LOOK,
   WORK,
   heldBack,
   koloftWithOneAccount,
@@ -108,6 +109,27 @@ describe('several accounts', () => {
       await pass(5 * MINUTE)
       for (const who of others) expect(koloft.openAbout(`${news}-${who}`)).toHaveLength(1)
     }
+  })
+
+  it('a service that lists news but hangs on each: the others still get their looks, and nothing is lost', async () => {
+    const mac = newMac()
+    const koloft = mac.openKoloft()
+    const hanging = ['a@acme.test', 'b@acme.test']
+    for (const who of [...hanging, WORK]) koloft.letIn(koloft.connect(who))
+    await pass(UNTIL_THE_FIRST_LOOK)
+
+    mac.outside.onDescribe = (id) => (id.startsWith('stuck') ? new Promise(() => {}) : undefined)
+    for (const who of hanging) mac.outside.box(who).arriveMany(20, `stuck-${who}`)
+    await pass(5 * MINUTE)
+    mac.outside.box(WORK).arrives('quick')
+    const TWO_ROUNDS_OF_ABOUT_A_MINUTE = 2 * MINUTE + 2 * ONE_TICK
+    await pass(TWO_ROUNDS_OF_ABOUT_A_MINUTE)
+    expect(koloft.openTitles()).toEqual(titlesOf(['quick']))
+
+    await pass(HOUR)
+    mac.outside.works()
+    await pass(2 * UNTIL_THE_NEXT_LOOK)
+    expect(koloft.needsYou()).toHaveLength(2 * 20 + 1)
   })
 
   it('one account never has two looks running, even when one takes longer than its pace', async () => {

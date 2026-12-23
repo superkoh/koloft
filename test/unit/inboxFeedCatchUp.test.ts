@@ -149,13 +149,16 @@ describe('T8: the first look at an account with 30 things from the last week', (
 })
 
 describe('after more than a day without a look', () => {
-  const awayFor = async (all: OneAccount, ms: number): Promise<Koloft> => {
+  const awayFor = async (all: OneAccount, ms: number, news = 25): Promise<Koloft> => {
     all.koloft.quit()
     await pass(ms)
-    all.mail.arriveMany(25, 'while-away')
+    all.mail.arriveMany(news, 'while-away')
     const again = all.mac.openKoloft()
     await pass(UNTIL_THE_FIRST_LOOK)
     return again
+  }
+  const dismissLeftOut = (koloft: Koloft | null): void => {
+    for (const { id } of koloft?.leftOut() ?? []) koloft?.inbox.dismiss(id)
   }
 
   it('at most 20 come in again and the rest is counted; after less than a day all come in', async () => {
@@ -204,6 +207,149 @@ describe('after more than a day without a look', () => {
     await nextLook()
     await nextLook()
     expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b15\b/) }])
+  })
+
+  it.each([
+    ['leaves 5 more out: a card tells about those 5', 25, [expect.stringMatching(/\b5\b/)]],
+    ['leaves nothing more out: no such card comes back', 15, []]
+  ])(
+    'the owner dismisses the last such card while the catch-up runs, and it %s',
+    async (_, news, titles) => {
+      const all = await beforeTheFirstLook()
+      await letInAndLook(all)
+      all.mac.outside.onDescribe = (id) => {
+        if (id === 'while-away-10') dismissLeftOut(all.mac.lockHeldBy)
+      }
+      const again = await awayFor(all, DAY + HOUR, news)
+      await nextLook()
+      expect(again.done().filter((c) => /left out/.test(c.title))).toHaveLength(1)
+      expect(again.leftOut().map((c) => c.title)).toEqual(titles)
+    }
+  )
+
+  const cannotBeReadYet = (all: OneAccount, broken: string): void => {
+    all.mac.outside.onDescribe = (id) => {
+      if (id === broken) throw new Error('it cannot be read yet')
+    }
+  }
+
+  it('the owner dismisses it between two looks of one catch-up: the next one tells about the one thing left out since', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    cannotBeReadYet(all, 'while-away-3')
+    const again = await awayFor(all, DAY + HOUR)
+    dismissLeftOut(again)
+
+    await nextLook()
+    expect(again.openAbout('while-away-3')).toEqual([])
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/^1\b/) }])
+  })
+
+  it('the owner dismisses it between two looks of one catch-up that leaves nothing more out: it does not come back', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    all.mail.othersMove('mail-1')
+    cannotBeReadYet(all, 'mail-1')
+    const again = await awayFor(all, DAY + HOUR)
+    expect(again.leftOut()).toHaveLength(1)
+    dismissLeftOut(again)
+
+    const triesBefore = all.mac.outside.described.filter((id) => id === 'mail-1').length
+    await nextLook()
+    all.mac.outside.works()
+    await nextLook()
+    expect(all.mac.outside.described.filter((id) => id === 'mail-1').length).toBe(triesBefore + 2)
+    expect(again.leftOut()).toEqual([])
+  })
+})
+
+describe('a thing left out by one catch-up gets news and is left out again by a later one', () => {
+  const COUNTED_BEFORE = 'mail-25'
+
+  const leftOutAgain = async (
+    all: OneAccount,
+    whileItRuns: (koloft: Koloft) => void = () => {}
+  ): Promise<Koloft> => {
+    all.koloft.quit()
+    await pass(DAY)
+    all.mail.othersMove(COUNTED_BEFORE)
+    await pass(HOUR)
+    all.mail.arriveMany(25, 'while-away')
+    const again = all.mac.openKoloft()
+    all.mac.outside.onDescribe = (id) => {
+      if (id === 'while-away-10') whileItRuns(again)
+    }
+    await pass(UNTIL_THE_FIRST_LOOK)
+    await nextLook()
+    expect(again.openAbout(COUNTED_BEFORE)).toEqual([])
+    return again
+  }
+  const dismissLeftOut = (koloft: Koloft): void => koloft.inbox.dismiss(koloft.leftOut()[0].id)
+
+  it('while the card still waits: only the 5 things not counted before are added to its 10', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    const again = await leftOutAgain(all)
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b15\b/) }])
+  })
+
+  it('also when it had come in and was dismissed in between', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    all.mail.othersMove(COUNTED_BEFORE)
+    await nextLook()
+    all.koloft.dismiss(COUNTED_BEFORE)
+    const again = await leftOutAgain(all)
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b15\b/) }])
+  })
+
+  it('after the owner dismissed the card: the new one counts that thing and the 5 others', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    dismissLeftOut(all.koloft)
+    const again = await leftOutAgain(all)
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/^6\b/) }])
+  })
+
+  it('and the owner dismisses the card while the later one runs: the new one counts that thing and the 5 others', async () => {
+    const all = await beforeTheFirstLook()
+    await letInAndLook(all)
+    const again = await leftOutAgain(all, dismissLeftOut)
+    expect(again.leftOut()).toMatchObject([{ title: expect.stringMatching(/^6\b/) }])
+  })
+})
+
+describe('an account turned off and on again starts a new catch-up', () => {
+  const offAndOn = async ({ koloft, work }: OneAccount): Promise<void> => {
+    koloft.keepOut(work)
+    koloft.bridge.setInbox(work, { on: true })
+    await pass(0)
+  }
+
+  it('of 30 waiting cards the newest 20 come back, and 10 are counted as left out', async () => {
+    const all = await koloftWithOneAccount()
+    const ids = all.mail.arriveMany(30)
+    await nextLook()
+    expect(thingsIn(all.koloft)).toHaveLength(30)
+
+    await offAndOn(all)
+    await nextLook()
+    expect(thingsIn(all.koloft).sort()).toEqual(titlesOf(ids.slice(0, 20)).sort())
+    expect(all.koloft.leftOut()).toMatchObject([{ title: expect.stringMatching(/\b10\b/) }])
+  })
+
+  it('the AI is asked at most 60 times, and what it was not asked about is counted as left out', async () => {
+    const all = await koloftWithOneAccount({ wish: 'No ads' })
+    all.mac.ai.answer = () => refuse('No ads')
+    all.mail.arriveMany(100)
+    await nextLook()
+    const askedBefore = all.mac.ai.asked.length
+    expect(askedBefore).toBe(100)
+
+    await offAndOn(all)
+    await nextLook()
+    expect(all.mac.ai.asked).toHaveLength(askedBefore + 60)
+    expect(all.koloft.needsYou()).toMatchObject([{ title: expect.stringMatching(/\b40\b/) }])
   })
 })
 

@@ -65,12 +65,17 @@ describe('T5: when the AI is asked', () => {
   it('new words count from the next news on: what is in stays, what was refused stays out', async () => {
     const { mac, koloft, work, mail } = await koloftWithOneAccount({ wish: WISH })
     mac.ai.answer = (id) => (id === 'ad' ? refuse('No ads') : keep())
+    const SO_LATE_THAT_THE_LOOK_AFTER_STILL_LISTS_IT = 4 * MINUTE + 30 * SECOND
+    await pass(SO_LATE_THAT_THE_LOOK_AFTER_STILL_LISTS_IT)
     mail.arrives('ad')
     mail.arrives('question')
-    await nextLook()
+    await pass(MINUTE)
+    expect(koloft.openTitles()).toEqual(titlesOf(['question']))
 
     koloft.bridge.setInbox(work, { wish: 'Only bills' })
-    mac.ai.answer = () => refuse('Only bills')
+    mac.ai.answer = (id) => (id === 'ad' ? keep('Only bills') : refuse('Only bills'))
+    await nextLook()
+    mail.theOwnerMoves('ad')
     await nextLook()
     expect(koloft.openTitles()).toEqual(titlesOf(['question']))
     expect(mac.ai.asked).toHaveLength(2)
