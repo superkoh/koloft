@@ -31,6 +31,7 @@ import {
   serverOfThreadCmd,
   startTheTabServerAgainCmd,
   stopCodexServerCmd,
+  stopCodexServerNobodyKeepsCmd,
   type MachineLogin,
   type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
@@ -4188,13 +4189,16 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   const stopsOf = (serverKey: string): number =>
     ran.filter((cmd) => cmd === stopCodexServerCmd('test', serverKey)).length
 
-  it('counts as work that goes on without Koloft, and is left running by a quit that keeps sessions, but stopped by “Stop all & quit”', async () => {
+  it('counts as work that goes on without Koloft, and is left running by a quit that keeps sessions, which still asks the machine to stop it if no keeper is there to, but stopped by “Stop all & quit”', async () => {
     const kept = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     bind(0, A, repo, 1, 'thread/resume')
     expect(sessions.list().find((s) => s.tabId === kept.id)?.runsOnWithoutKoloft).toBe(true)
     wireStops()
     await sessions.stopAll(A_QUIT_THAT_KEEPS_THEM)
     expect(stopsOf(kept.id)).toBe(0)
+    expect(
+      ran.filter((cmd) => cmd === stopCodexServerNobodyKeepsCmd('test', kept.id))
+    ).toHaveLength(1)
 
     const again = new CodexSessions(path.join(directory, 'again.json'), deps)
     await again.availability()

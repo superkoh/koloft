@@ -12,6 +12,7 @@ import {
   ENSURE_CODEX_SH,
   MachineCodexUpstream,
   codexTabScript,
+  stopCodexServerNobodyKeepsCmd,
   type ServerStartedAgain,
   machineAppServerCmd,
   ownerWordsLines,
@@ -33,6 +34,7 @@ import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import { DEFAULT_MAX_FRAME } from '../../src/agents/codex/main/codexTransport'
+import { processAlive } from '../e2e/helpers/processAlive'
 
 const KEEPER_REST_MS = 30 * 60_000
 
@@ -334,6 +336,8 @@ const FOLDER_THE_OWNER_ANSWERED_NO = '/srv/owner-said-no'
 const AN_OLDER_KOLOFTS_CONFIG = `model = "m"\n\n${projectHeader(FOLDER_AN_OLDER_KOLOFT_TRUSTED)}\ntrust_level = "trusted"\n`
 const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP =
   '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nenv > "${3#unix://}.env"\n: > "${3#unix://}"\nexec sleep 30\n'
+const A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER =
+  '#!/bin/sh\n[ "$2" = --listen ] || exit 0\n: > "${3#unix://}"\nexec /bin/sh -c "sleep 600; :" codex "$@"\n'
 const A_CODEX_WHOSE_TAB_SERVER_LISTENS =
   '#!/bin/sh\n[ "$2" = --listen ] || exit 0\nexec node -e "require(\'net\').createServer().listen(process.argv[1])" "${3#unix://}"\n'
 
@@ -591,6 +595,7 @@ describe('the trust a Codex tab on a machine writes, when the machine owner has 
 // ADR-0039 CODEX§47
 describe('the Codex server a tab starts on a machine, which runs on there without Koloft', () => {
   const NODE_DIR = `${path.dirname(process.execPath)}:`
+  const A_SIGNAL_HAS_ENDED_ITS_PROCESS_MS = 1000
   const A_SETSID_THAT_SAYS_IT_RAN = '#!/bin/sh\necho "$*" >> "$HOME/setsid-ran"\nexec "$@"\n'
 
   const withTheKeeper = (m: Machine): void =>
@@ -608,6 +613,18 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
     expect(keeperOf(m, 'T')).toBeGreaterThan(0)
   })
 
+  // PLATFORM§102
+  it('starts a keeper that a hangup, as the login that started it ends, does not end, on a machine with no setsid', async () => {
+    const m = aMachine()
+    withTheKeeper(m)
+    expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+    const keeper = keeperOf(m, 'T')
+    expect(processAlive(keeper)).toBe(true)
+    process.kill(keeper, 'SIGHUP')
+    await new Promise((resolve) => setTimeout(resolve, A_SIGNAL_HAS_ENDED_ITS_PROCESS_MS))
+    expect(processAlive(keeper)).toBe(true)
+  })
+
   it('starts its keeper beside the server through setsid where the machine has it', async () => {
     const m = aMachine()
     withTheKeeper(m)
@@ -618,6 +635,36 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
     expect(keeperOf(m, 'T')).toBeGreaterThan(0)
     expect(read(m.home, 'setsid-ran')).toContain(KEEPER_FILE)
   })
+
+  // ADR-0039
+  it.each([
+    ['no keeper runs beside it', false, false],
+    ['its keeper runs beside it', true, true]
+  ])(
+    'is stopped by a quit that keeps sessions when %s, and left running otherwise',
+    async (_, keeperRuns, leftRunning) => {
+      const m = aMachine()
+      fs.writeFileSync(
+        path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+        A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER,
+        { mode: 0o755 }
+      )
+      if (keeperRuns) withTheKeeper(m)
+      expect(await start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })).toBe(0)
+      const servers = path.join(m.home, '.koloft', 'cx', 'i')
+      const server = Number(read(servers, 'T.pid'))
+      expect(processAlive(server)).toBe(true)
+      expect(keeperOf(m, 'T') > 0).toBe(keeperRuns)
+
+      const quit = spawnSync('/bin/sh', ['-c', stopCodexServerNobodyKeepsCmd('i', 'T')], {
+        env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home },
+        encoding: 'utf8'
+      })
+      expect(quit.status).toBe(0)
+      expect(processAlive(server)).toBe(leftRunning)
+      expect(fs.existsSync(path.join(servers, 'T.pid'))).toBe(leftRunning)
+    }
+  )
 
   // ADR-0039
   it('run again while its server still listens, as a rejoin that failed runs it, leaves that server as it was and ends at once, before it would see to Codex being installed there', async () => {
