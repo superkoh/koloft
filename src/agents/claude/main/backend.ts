@@ -403,6 +403,7 @@ export class ClaudeBackend implements SessionBackend {
   private startingIn = new Set<{ folder: string; tabId?: string }>()
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
+  private commandsNotTakenYet = new Map<string, string>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
 
@@ -496,6 +497,19 @@ export class ClaudeBackend implements SessionBackend {
 
   send(tabId: string, m: MessageToSend): Promise<SendOutcome> {
     return this.messagesNow().send(tabId, m)
+  }
+
+  // CC§17
+  commandWasUnknown(tabId: string, command: string): void {
+    const task = this.commandsNotTakenYet.get(tabId)
+    if (task?.split(/\s/, 1)[0] !== command) return
+    this.commandsNotTakenYet.delete(tabId)
+    void this.send(tabId, {
+      text: task,
+      senderPermission: this.permissionClass(tabId),
+      koloftWroteTheOpening: false,
+      handedOverAs: `first-task-${tabId}`
+    }).catch((error: unknown) => this.d.error(errorText(error)))
   }
 
   mightNotTakeAMessageNow(
@@ -993,6 +1007,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.commandsNotTakenYet.delete(tabId)
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1384,6 +1399,7 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
+    if (event?.type === 'prompt') this.commandsNotTakenYet.delete(obj.tabId)
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
   }
@@ -1623,7 +1639,7 @@ export class ClaudeBackend implements SessionBackend {
     const root = hostOf(asked) === 'ssh' ? asked : (this.homeOf(opts.resumeSessionId) ?? asked)
     if (opts.worktree) await this.refuseANameAnotherAgentHolds(root, opts.worktree)
     else if (!opts.resumeSessionId) await this.refuseAWorktreeFolderThatIsGone(root)
-    return this.createTab({
+    const made = await this.createTab({
       tabId: opts.tabId,
       root,
       resumeSessionId: opts.resumeSessionId,
@@ -1643,6 +1659,9 @@ export class ClaudeBackend implements SessionBackend {
       quietTurnEnds: opts.quietTurnEnds,
       trustFolder: opts.trustFolder || (!!opts.worktree && !opts.scheduled && !opts.resumeSessionId)
     })
+    if (made.ok && opts.firstPrompt && opts.besideFirstPrompt)
+      this.commandsNotTakenYet.set(made.id, opts.firstPrompt)
+    return made
   }
 
   async resume(req: SessionResumeRequest): Promise<SessionResumeResult> {

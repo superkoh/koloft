@@ -7602,7 +7602,11 @@ unset), its prompt both typed and given as the launch argument.
   - Handover, blank line, `/<skill> …`: as text, no body, plus a system line telling the model
     to call the Skill tool if it is asked to; a `disable-model-invocation` skill gets that line too.
   - A first word that is a path (`/etc/hostname …`, `/tmp/no/such.txt …`) went as plain text.
-    `/nosuch do X` sent no request: `Unknown command: /nosuch`.
+    `/nosuch do X` as a first prompt started no turn: no request, no `UserPromptSubmit`, and
+    two `system`/`informational` records, `Unknown command: /nosuch` (`/foo is broken` gave
+    `Unknown command: /foo. Did you mean /loop?`) and `Args from unknown skill: do X`. The same
+    words then written to its messaging socket (§13) began a turn as plain text, and that
+    prompt's hook gave the handover beside them.
   - That text too is cut past 10,000 characters: 10,000 went whole, 10,001 became the
     `<persisted-output>` note of §13.
   - Whether a model then sends its result back was not run on the real CLI. Copied by hand into

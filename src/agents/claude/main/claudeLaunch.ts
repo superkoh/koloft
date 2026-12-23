@@ -10,7 +10,8 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
-import { BESIDE_FIRST_PROMPT_SUFFIX, noticeLine } from '../../../main/hookFiles'
+import { BESIDE_FIRST_PROMPT_SUFFIX } from './claudeHooks'
+import { noticeLine } from '../../../main/hookFiles'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
 import {
   ACCOUNT_ENV_HELD_IN_MEMORY,

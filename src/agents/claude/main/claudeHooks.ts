@@ -22,8 +22,8 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
-  BESIDE_FIRST_PROMPT_SUFFIX,
   levelShownFile,
+  noticeLine,
   NOTICE_SUFFIX,
   READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
@@ -51,6 +51,7 @@ const ARMS: ArmBodies = {
     `\n          if [ -n "$sent" ]; then save_quote; else ${flag}; fi ;;`
 }
 
+export const BESIDE_FIRST_PROMPT_SUFFIX = '.beside-first'
 const HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS = 10_000
 const CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS = 1_500
 // CC§17
@@ -440,6 +441,10 @@ function conductorMarker(regDir: string, tabId: string): string {
 export function writeConductorMarker(regDir: string, tabId: string, role: string): void {
   const output = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: role } }
   fs.writeFileSync(conductorMarker(regDir, tabId), JSON.stringify(output))
+}
+
+export function leaveBesideFirstPrompt(regDir: string, tabId: string, text: string): void {
+  fs.writeFileSync(path.join(regDir, `${tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`), noticeLine(text))
 }
 
 export function removeConductorMarker(regDir: string, tabId: string): void {

@@ -18,6 +18,13 @@ function printed(content: unknown): CommandOutput | null {
   return text ? { kind: 'printed', text } : null
 }
 
+// CC§2 CC§17
+const UNKNOWN_COMMAND = /^Unknown command: (\/\S+?)(\. Did you mean .*)?$/
+
+export function commandItDoesNotKnow(output: CommandOutput): string | undefined {
+  return output.kind === 'notice' ? UNKNOWN_COMMAND.exec(output.text)?.[1] : undefined
+}
+
 // CC§2
 export function claudeWroteIt(record: { origin?: unknown }): boolean {
   return record.origin === undefined

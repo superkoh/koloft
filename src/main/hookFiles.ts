@@ -7,7 +7,6 @@ import { OWNER_WORDS_QUOTED_CHARS } from '@core/ownerWords'
 export const NOTICE_ENV = 'KOLOFT_NOTICE'
 export const NOTICE_SUFFIX = '.notice'
 export const NOTICE_THIS_TURN = '.turn'
-export const BESIDE_FIRST_PROMPT_SUFFIX = '.beside-first'
 
 // ADR-0028
 export const SENT_WORDS_SUFFIX = '.discord-said'
@@ -102,10 +101,6 @@ export function sentWordsLine(text: string): string {
 
 export function noticeLine(text: string): string {
   return JSON.stringify(`${text}\n\n`).slice(1, -1)
-}
-
-export function seedBesideFirstPrompt(regDir: string, tabId: string, text: string): void {
-  fs.writeFileSync(path.join(regDir, `${tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`), noticeLine(text))
 }
 
 export type NoticeKept = 'fresh' | 'merged'
