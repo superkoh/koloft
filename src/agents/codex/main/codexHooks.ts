@@ -49,7 +49,9 @@ const codexReplyLanguageHook = (event: string): string =>
 export const CODEX_REPLY_LANGUAGE_HOOKS = [
   { event: 'UserPromptSubmit', command: codexReplyLanguageHook('prompt') },
   { event: 'PostToolUse', command: codexReplyLanguageHook('tool') },
-  { event: 'Stop', command: codexReplyLanguageHook('stop') }
+  { event: 'Stop', command: codexReplyLanguageHook('stop') },
+  // CODEX§17 CODEX§27
+  { event: 'SessionStart', matcher: 'compact', command: codexReplyLanguageHook('compacted') }
 ]
 
 export const CODEX_SHELL_WROTE_ENV = 'KOLOFT_SHELL_WROTE'
@@ -86,6 +88,12 @@ fi
 input="$(cat | tr -d '\\n')"
 if [ "$1" = "stop" ]; then
   keep_going_for_the_notice
+  exit 0
+fi
+if [ "$1" = "compacted" ]; then
+  conversation_in session_id "$input"
+  rebuilt_from_its_launch "$conversation"
+  tell_the_model SessionStart "$(changed_standing_instructions "$conversation")"
   exit 0
 fi
 ${QUOTE_PROMPT_FN}

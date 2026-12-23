@@ -40,6 +40,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },
@@ -58,6 +60,7 @@ import { koloftPrompt, workspaceInstructionsPart } from '../../src/plugins/sessi
 import { everyWorkspacePart } from '../../src/plugins/sessions/main/everyWorkspaceInstructions'
 import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import { sessionStartOutput, writeAgyScripts } from '../../src/agents/agy/main/agyHooks'
+import { CODEX_REPLY_LANGUAGE_HOOKS } from '../../src/agents/codex/main/codexHooks'
 import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import { noticeFile, noticeLine } from '../../src/main/hookFiles'
 import { tabPackageDir } from '../../src/main/remote/paths'
@@ -142,8 +145,8 @@ interface HooksOfOneAgent {
   subagentWorks(tab: string, itsParent: string): string
   aToolHook?(tab: string, conversation: string): HookRun
   answers?(conversation: string): void
-  begins?(tab: string, conversation: string, source: string): void
-  compacts?(tab: string, conversation: string): void
+  begins?(tab: string, conversation: string, source: string): string
+  compacts(tab: string, conversation: string): string
 }
 
 const stoppedAsItWritesAFile = (hook: HookRun): HookRun => ({
@@ -194,8 +197,8 @@ function claudeHooks(regDir: string): HooksOfOneAgent {
     additionalContext(runHook({ argv: [hookScript, regDir, tab, event], input, env: {} }))
   const callsATool = (tab: string, session_id: string, by = {}): string =>
     fire(tab, 'tool', { session_id, ...by, hook_event_name: 'PostToolUse', tool_name: 'Read' })
-  const begins = (tab: string, session_id: string, source: string): void =>
-    void fire(tab, 'start', { session_id, hook_event_name: 'SessionStart', source })
+  const begins = (tab: string, session_id: string, source: string): string =>
+    fire(tab, 'start', { session_id, hook_event_name: 'SessionStart', source })
   return {
     turn: (tab, session_id, prompt = 'go on') =>
       fire(tab, 'prompt', { session_id, hook_event_name: 'UserPromptSubmit', prompt }),
@@ -228,7 +231,23 @@ function codexHooks(regDir: string): HooksOfOneAgent {
     path.join(world.home, `rollout-${conversation}.jsonl`)
   const callsATool = (tab: string, session_id: string, by = {}): string =>
     fire(tab, 'tool', { session_id, ...by, hook_event_name: 'PostToolUse', tool_name: 'Bash' })
+  const begins = (tab: string, session_id: string, source: string): string =>
+    joined(
+      ...CODEX_REPLY_LANGUAGE_HOOKS.filter(
+        ({ event, matcher }) =>
+          event === 'SessionStart' && (!matcher || new RegExp(`^(${matcher})$`).test(source))
+      ).map(({ command }) =>
+        fire(tab, command.split(' ').at(-1)!, {
+          session_id,
+          transcript_path: rolloutOf(session_id),
+          hook_event_name: 'SessionStart',
+          source
+        })
+      )
+    )
   return {
+    begins,
+    compacts: (tab, session_id) => begins(tab, session_id, 'compact'),
     turn: (tab, session_id, prompt = 'go on') =>
       fire(tab, 'prompt', {
         session_id,
@@ -332,7 +351,10 @@ function agyHooks(regDir: string): HooksOfOneAgent {
     callsATool: (tab, conversation) => all(agy.callsTheModelAgain(tab, conversation)),
     subagentWorks: (tab) => all(agy.turn(tab, CHILD)),
     answers: agy.answers,
-    compacts: (_tab, conversation) => agy.compacts(conversation)
+    compacts: (_tab, conversation) => {
+      agy.compacts(conversation)
+      return ''
+    }
   }
 }
 
@@ -474,7 +496,7 @@ describe.each(HOOKS.filter(([agent]) => agent !== 'Antigravity'))(
 it('a conversation opened by /resume inside an open Claude Code tab is told the text once at its next prompt when Koloft kept no note about it, and nothing when it has one and nothing changed; one begun there by /clear, and a brand new one, are told nothing', () => {
   const hooks = claudeHooks(world.regDir)
   const begins = (tab: string, conversation: string, source: string): void =>
-    hooks.begins!(tab, conversation, source)
+    void hooks.begins!(tab, conversation, source)
   const told = (tab: string, conversation: string): boolean =>
     hooks.turn(tab, conversation).includes(TOLD_THE_NEW_TEXT)
   writeStandingFiles(world.regDir, 'elsewhere', { text: NEW })
@@ -555,7 +577,7 @@ it('an Antigravity session started with no instructions at all, told new ones wh
 })
 
 // ADR-0062 ADR-0063
-describe.each(HOOKS.filter(([agent]) => agent !== 'Codex'))(
+describe.each(HOOKS)(
   'a %s process that ran on without Koloft, started with the text of that time',
   (_agent, hooksOf) => {
     it('taken back after the text changed, its conversation is told the new text once, and once more after each compaction, which brings the old text back; so is one begun there by /clear; taken back with nothing changed, neither is told anything', () => {
@@ -565,17 +587,16 @@ describe.each(HOOKS.filter(([agent]) => agent !== 'Codex'))(
         hooks.turn(TAB, conversation).split(TOLD_THE_NEW_TEXT).length - 1
       expect(hears(C)).toBe(0)
 
+      const compactsAndGoesOn = (): string => joined(hooks.compacts(TAB, C), hooks.turn(TAB, C))
       renewStandingFile(world.regDir, TAB, OLD)
       expect(hooks.turn(TAB, C)).not.toContain(THE_STANDING_INSTRUCTIONS_CHANGED)
-      hooks.compacts!(TAB, C)
-      expect(hooks.turn(TAB, C)).not.toContain(THE_STANDING_INSTRUCTIONS_CHANGED)
+      expect(compactsAndGoesOn()).not.toContain(THE_STANDING_INSTRUCTIONS_CHANGED)
 
       renewStandingFile(world.regDir, TAB, NEW)
       expect([hears(C), hears(C)]).toEqual([1, 0])
       for (const _compaction of [1, 2]) {
-        hooks.compacts!(TAB, C)
-        const next = hooks.turn(TAB, C)
-        expect(next).toContain(TOLD_THE_NEW_TEXT)
+        const next = compactsAndGoesOn()
+        expect(next.split(TOLD_THE_NEW_TEXT)).toHaveLength(2)
         expect(next.lastIndexOf(NEW)).toBeGreaterThan(next.lastIndexOf(OLD))
         expect(hears(C)).toBe(0)
       }
@@ -583,6 +604,25 @@ describe.each(HOOKS.filter(([agent]) => agent !== 'Codex'))(
     })
   }
 )
+
+// CODEX§17 CODEX§27 ADR-0063
+it('a Codex conversation that was told the newer text and compacts in the middle of a turn is handed it again as the compaction ends, before the model goes on, and the tool after that brings nothing more; one that began or was opened again there is handed nothing as it starts; and once its server was started with the newest text, a compaction hands it nothing', () => {
+  const hooks = codexHooks(world.regDir)
+  writeStandingFiles(world.regDir, TAB, { text: OLD })
+  hooks.turn(TAB, C)
+  const whatAnyToolBrings = hooks.callsATool(TAB, C)
+  renewStandingFile(world.regDir, TAB, NEW)
+  expect(hooks.turn(TAB, C)).toContain(TOLD_THE_NEW_TEXT)
+
+  expect(hooks.compacts(TAB, C)).toBe(TOLD_THE_NEW_TEXT)
+  expect(hooks.callsATool(TAB, C)).toBe(whatAnyToolBrings)
+  expect(hooks.begins!(TAB, D, 'startup')).toBe('')
+  expect(hooks.begins!(TAB, C, 'resume')).toBe('')
+
+  writeStandingFiles(world.regDir, 'started-again', { text: NEW, resumes: C })
+  expect(hooks.compacts('started-again', C)).toBe('')
+  expect(hooks.turn('started-again', C)).not.toContain(THE_STANDING_INSTRUCTIONS_CHANGED)
+})
 
 interface Launched {
   files: string

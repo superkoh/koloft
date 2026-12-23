@@ -148,6 +148,10 @@ last_note() {
     LC_ALL=C sed -n -E 's/.*"role":"assistant","content":\[\{"type":"(output_)?text","text":"(([^"\\]|\\.)*)".*/\2/p' |
     head -c 150 | whole_chars
 }
+tell_the_model() {
+  [ -n "$2" ] || return 0
+  printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" "$2"
+}
 remind_reply_language() {
   quote="$(cat "$said" 2>/dev/null)"
   context="$(take_notice)$2"
@@ -155,8 +159,7 @@ remind_reply_language() {
   # CC§17
   changed="$(changed_standing_instructions "$conversation")"
   [ -n "$changed" ] && context="${context:+$context\\n\\n}$changed"
-  [ -n "$context" ] || return 0
-  printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" "$context"
+  tell_the_model "$1" "$context"
 }
 if [ "$1" = "tool" ]; then
   fields="$(grep -o -E '"(transcript_path|session_id|agent_id)"[[:space:]]*:[[:space:]]*"[^"]*"')"
@@ -169,6 +172,12 @@ fi
 input="$(cat | tr -d '\n')"
 if [ "$1" = "stop" ]; then
   keep_going_for_the_notice
+  exit 0
+fi
+if [ "$1" = "compacted" ]; then
+  conversation_in session_id "$input"
+  rebuilt_from_its_launch "$conversation"
+  tell_the_model SessionStart "$(changed_standing_instructions "$conversation")"
   exit 0
 fi
 prompt_body() {

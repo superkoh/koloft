@@ -6560,6 +6560,16 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   tool calls ran `PreToolUse`/`PostToolUse` with the parent's `session_id` plus
   `agent_id`/`agent_type`; no `SessionStart`, `UserPromptSubmit` or `Stop` ran for the
   child.
+- **After every compaction `SessionStart` runs with `"source":"compact"` before the next
+  model request**, and what it hands over is in that request. 2026-12-23, codex-cli 0.177.3,
+  `codex app-server --stdio` in a throwaway `CODEX_HOME`, a local stand-in Responses server
+  that logged each request, one run each of three compactions: `thread/compact/start` (the
+  hook ran as the next turn began, before `UserPromptSubmit`), an automatic one as a turn
+  began (`PreCompact`, `PostCompact`, `SessionStart`, `UserPromptSubmit`, the request) and an
+  automatic one after a tool in the middle of a turn (`PostToolUse`, `PreCompact`,
+  `PostCompact`, `SessionStart`, the request). What hooks had handed over before the
+  compaction was in no request after it; `developer_instructions` were. With
+  `matcher="compact"` the hook did not run for a new thread (`"source":"startup"`).
 - **`hookSpecificOutput.additionalContext` reaches the model** from `SessionStart`,
   `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `SubagentStart`: "Always end your
   reply with the word X" made the reply end with X each time. It is saved in the rollout

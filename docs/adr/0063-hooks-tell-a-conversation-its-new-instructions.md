@@ -3,11 +3,13 @@
 **Constraint**: a conversation opened again keeps the instructions it began with: Claude
 Code and Codex rebuild the old ones from what they saved, and Antigravity's stand in the
 conversation itself (CC§23, CODEX§17, AGY§17). No launch option replaces them, only a compaction does.
-A session that ran on without Koloft (ADR-0062), or in another machine's tmux, has no new launch at all,
+A session that ran on without Koloft (ADR-0062), in another machine's tmux, or on a Codex server kept there
+(ADR-0039), has no new launch at all,
 and its compaction even brings back what its process was started with.
 **Decision**: Koloft leaves two files under the tab the agent was started under:
 `.launched`, the version its process was started with and the conversation it opened again,
-and `.standing`, the version that stands now with the words that say so. The version is a
+and `.standing`, the version that stands now with the words that say so. Who joins an agent that still runs renews only `.standing`, under the tab
+that started it: `.launched` stays what the agent really has. The version is a
 hash of Koloft's prompt and the owner's instructions. The agent's own hooks, at a prompt or after
 a tool, compare `.standing` with the version noted for that conversation in
 `standing-told/<conversation id>`, beside the hook folder of the machine the agent runs on, and

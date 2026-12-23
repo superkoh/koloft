@@ -166,6 +166,10 @@ last_note() {
     LC_ALL=C sed -n -E 's/.*${ASSISTANT_TEXT_RECORD}${JSON_STRING_BODY}".*/\\2/p' |
     head -c ${QUOTED_NOTE_BYTES} | whole_chars
 }
+tell_the_model() {
+  [ -n "$2" ] || return 0
+  printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\\n' "$1" "$2"
+}
 remind_reply_language() {
   quote="$(cat "$said" 2>/dev/null)"
   context="$(take_notice)$2"
@@ -173,8 +177,7 @@ remind_reply_language() {
   # CC§17
   changed="$(changed_standing_instructions "$conversation")"
   [ -n "$changed" ] && context="\${context:+$context\\\\n\\\\n}$changed"
-  [ -n "$context" ] || return 0
-  printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\\n' "$1" "$context"
+  tell_the_model "$1" "$context"
 }`
 
 // PLATFORM§36

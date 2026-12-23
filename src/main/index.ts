@@ -2731,9 +2731,7 @@ async function renewWhatItsHooksTellIt(tabId: string, backend: BackendId): Promi
   await workspaceMgr?.firstScan
   const workspace = sessionBackends.workspaceOfTab(tabId)
   if (!workspace || !hookRegDir) return
-  const [sessionId] =
-    [...sessionBackends.get(backend).runningBindings()].find(([, tab]) => tab === tabId) ?? []
-  const quiet = sessionBackends.isToldToEndQuietly(sessionId)
+  const quiet = sessionBackends.isToldToEndQuietly(sessionOfTab(tabId)?.sessionId)
   const koloftsPart = agentToolsOn() && koloftPrompt(backend, quiet)
   renewStandingFile(hookRegDir, tabId, standingText(koloftsPart, await instructionsOf(workspace)))
 }
