@@ -10,7 +10,13 @@ import {
   openViaAgent,
   readExternalOpens
 } from './helpers/browser'
-import { codexCalls, fakeCodexLog, startCodex, type CodexWireLine } from './helpers/codex'
+import {
+  codexAnswers,
+  codexCalls,
+  fakeCodexLog,
+  startCodex,
+  type CodexWireLine
+} from './helpers/codex'
 import {
   agySessionCalls,
   codexTrustsWorkspaceA,
@@ -541,7 +547,9 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await switchToRow(page, row(page, asks.tab))
       await type(page, asks.tab, 'y')
       await expect
-        .poll(() => terminalText(page, asks.tab), { timeout: WORK_SHOWS_ITSELF_WITHIN_MS })
+        .poll(() => codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
+          timeout: WORK_SHOWS_ITSELF_WITHIN_MS
+        })
         .toContain('Codex fixture answered: please approve')
       await shows(page, asks.tab, 'st-waiting')
 
