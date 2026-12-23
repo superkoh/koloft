@@ -7,39 +7,30 @@ import {
   type ConnectorDefinition,
   type InboxFeed
 } from '@core/connector'
-import type { InboxAction, InboxCard, InboxPlace, PickedPlace } from '@shared/inbox'
 import type { ConnectorAccountStore } from '../connectorAccountStore'
 import type { ConnectorRegistry } from '../connectorRegistry'
 import type { ConnectorSecretStore } from '../connectorSecretStore'
 import type { FeedJudge } from './feedJudge'
-import { FeedLedger, type FeedBook } from './feedLedger'
-import { feedPlaces, type FeedStartResult, type SidebarWorkspace } from './feedPlaces'
+import { FeedLedger } from './feedLedger'
+import { feedPlaces, type FeedPlaces, type SidebarWorkspace } from './feedPlaces'
 import {
   CATCH_UP_REACHES_BACK_MS,
   FeedRoundStopped,
-  matchWithTheInbox,
+  openKeysOf,
   runFeedRound,
   type FeedInboxHandle
 } from './feedRound'
 
 export const FEED_TICK_MS = 15_000
 export const FEED_FIRST_LOOK_AFTER_MS = 5_000
-export const FEED_LOCK_TRIED_EVERY_MS = 60_000
-export const ACCOUNTS_LOOKED_AT_ONCE = 2
-export const SLOWEST_LOOK_EVERY_MS = 60 * 60_000
+const FEED_LOCK_TRIED_EVERY_MS = 60_000
+const ACCOUNTS_LOOKED_AT_ONCE = 2
+const SLOWEST_LOOK_EVERY_MS = 60 * 60_000
+const OFFLINE_TRIED_EVERY_MS = 60_000
 const MINUTE_MS = 60_000
 
 export interface FeedInboxService {
-  register(def: {
-    id: string
-    name: string
-    placesFor(card: Readonly<InboxCard>, action: Readonly<InboxAction>): Promise<InboxPlace[]>
-    beforeStart(
-      card: Readonly<InboxCard>,
-      action: Readonly<InboxAction>,
-      picked?: Readonly<PickedPlace>
-    ): Promise<FeedStartResult>
-  }): FeedInboxHandle
+  register(def: { id: string; name: string } & FeedPlaces): FeedInboxHandle
 }
 
 export interface FeedRunnerDeps {
@@ -56,10 +47,8 @@ export interface FeedRunnerDeps {
   checkOne(accountId: string, opts: { force: true }): Promise<void>
   setBinding(workspace: string, connectorId: string, accountId: string): boolean
   sidebar(): SidebarWorkspace[]
-  now?: () => number
   tickMs?: number
   firstLookAfterMs?: number
-  lockTriedEveryMs?: number
   minuteMs?: number
 }
 
@@ -74,21 +63,20 @@ interface AccountTiming {
   slowUntil?: number
   slowEveryMs?: number
   running?: AbortController
+  wasOffline?: boolean
 }
 
-export const feedSourceId = (connectorId: string): string => `feed:${connectorId}`
+const feedSourceId = (connectorId: string): string => `feed:${connectorId}`
 
 export class FeedRunner {
   private readonly services = new Map<string, FeedService>()
   private readonly timings = new Map<string, AccountTiming>()
-  private readonly now: () => number
   private ledger: FeedLedger | null = null
   private lockTriedAt: number | undefined
   private firstLook: ReturnType<typeof setTimeout> | undefined
   private ticking: ReturnType<typeof setInterval> | undefined
 
   constructor(private readonly deps: FeedRunnerDeps) {
-    this.now = deps.now ?? Date.now
     for (const def of deps.registry.list()) {
       if (!def.inboxFeed) continue
       const places = feedPlaces({
@@ -133,7 +121,8 @@ export class FeedRunner {
     if (this.ledger) {
       for (const token of this.ledger.tokens()) {
         const service = this.services.get(connectorOfFeedToken(token))
-        if (service && !wanted.has(token)) forgetWhatIsOpen(this.ledger.book(token), service.handle)
+        if (service && !wanted.has(token))
+          this.ledger.forgetAllButHandled(token, new Set(openKeysOf(service.handle)))
       }
       this.ledger.save()
     }
@@ -172,9 +161,9 @@ export class FeedRunner {
 
   private haveLock(): boolean {
     if (this.ledger) return true
-    const now = this.now()
-    const everyMs = this.deps.lockTriedEveryMs ?? FEED_LOCK_TRIED_EVERY_MS
-    if (this.lockTriedAt !== undefined && now - this.lockTriedAt < everyMs) return false
+    const now = Date.now()
+    if (this.lockTriedAt !== undefined && now - this.lockTriedAt < FEED_LOCK_TRIED_EVERY_MS)
+      return false
     this.lockTriedAt = now
     if (!this.deps.takeLock()) return false
     this.ledger = new FeedLedger(this.deps.ledgerFile)
@@ -187,15 +176,8 @@ export class FeedRunner {
     for (const token of ledger.tokens()) {
       const service = this.services.get(connectorOfFeedToken(token))
       if (!service) continue
-      const book = ledger.book(token)
-      const inInbox = new Set(service.handle.list().map((c) => c.key))
-      const lost = Object.entries(book.things).filter(
-        ([, thing]) => thing.outcome === 'card' && !inInbox.has(thing.key!)
-      )
-      if (!lost.length) continue
-      for (const [id] of lost) delete book.things[id]
-      if (book.since !== null)
-        book.since = Math.min(book.since, this.now() - CATCH_UP_REACHES_BACK_MS)
+      const keysInInbox = new Set(service.handle.list().map((c) => c.key))
+      ledger.lookAgainForLostCards(token, keysInInbox, Date.now() - CATCH_UP_REACHES_BACK_MS)
     }
   }
 
@@ -204,25 +186,38 @@ export class FeedRunner {
   }
 
   private isDue(account: ConnectorAccountMeta, timing: AccountTiming): boolean {
-    const now = this.now()
-    return (
-      now >= (timing.slowUntil ?? 0) &&
-      (timing.startedAt === undefined ||
-        now >= timing.startedAt + this.everyMs(account.connectorId))
-    )
+    const now = Date.now()
+    if (now < (timing.slowUntil ?? 0)) return false
+    const everyMs = this.everyMs(account.connectorId)
+    const afterMs = timing.wasOffline ? Math.min(everyMs, OFFLINE_TRIED_EVERY_MS) : everyMs
+    return timing.startedAt === undefined || now >= timing.startedAt + afterMs
+  }
+
+  private timingOf(accountId: string): AccountTiming {
+    const timing = this.timings.get(accountId) ?? {}
+    this.timings.set(accountId, timing)
+    return timing
   }
 
   private tick(): void {
     if (!this.haveLock()) return
-    for (const service of this.services.values())
-      for (const account of this.deps.accounts.listAccounts(service.def.id)) {
-        const looking = [...this.timings.values()].filter((t) => t.running).length
-        if (looking >= ACCOUNTS_LOOKED_AT_ONCE) return
-        const timing = this.timings.get(account.id) ?? {}
-        this.timings.set(account.id, timing)
-        if (timing.running || !this.mayLook(account) || !this.isDue(account, timing)) continue
-        void this.look(service, account.id, timing)
-      }
+    const looking = [...this.timings.values()].filter((t) => t.running).length
+    const longestAgoFirst = [...this.services.values()]
+      .flatMap((service) =>
+        this.deps.accounts
+          .listAccounts(service.def.id)
+          .map((account) => ({ service, account, timing: this.timingOf(account.id) }))
+      )
+      .filter(
+        ({ account, timing }) =>
+          !timing.running && this.mayLook(account) && this.isDue(account, timing)
+      )
+      .sort((a, b) => (a.timing.startedAt ?? 0) - (b.timing.startedAt ?? 0))
+    for (const { service, account, timing } of longestAgoFirst.slice(
+      0,
+      ACCOUNTS_LOOKED_AT_ONCE - looking
+    ))
+      void this.look(service, account.id, timing)
   }
 
   private async look(
@@ -232,7 +227,7 @@ export class FeedRunner {
   ): Promise<void> {
     const running = new AbortController()
     timing.running = running
-    timing.startedAt = this.now()
+    timing.startedAt = Date.now()
     try {
       await this.oneRound(service, accountId, running.signal)
       delete timing.slowUntil
@@ -242,13 +237,14 @@ export class FeedRunner {
       else if (error instanceof FeedSlowDown) {
         const everyMs = timing.slowEveryMs ?? this.everyMs(service.def.id)
         timing.slowEveryMs = Math.min(SLOWEST_LOOK_EVERY_MS, everyMs * 2)
-        timing.slowUntil = this.now() + (error.retryAfterMs ?? timing.slowEveryMs)
+        timing.slowUntil = Date.now() + (error.retryAfterMs ?? timing.slowEveryMs)
       } else {
         console.error('[koloft] could not look at', service.def.name, error)
         await this.deps.checkOne(accountId, { force: true })
       }
     } finally {
       delete timing.running
+      timing.wasOffline = this.deps.accounts.getAccount(accountId)?.offline
       if (this.ledger) this.tick()
     }
   }
@@ -272,7 +268,6 @@ export class FeedRunner {
       const now = accounts.getAccount(accountId)
       return (
         !signal.aborted &&
-        this.ledger === ledger &&
         !!now &&
         this.mayLook(now) &&
         now.authEpoch === account.authEpoch &&
@@ -281,6 +276,7 @@ export class FeedRunner {
     }
     const secret = def.requiresSecret === false ? null : await secrets.getSecret(def.id, accountId)
     if (!stillWanted()) throw new FeedRoundStopped()
+    if (def.requiresSecret !== false && secret === null) throw new Error('no saved sign-in')
     await runFeedRound({
       feed,
       serviceName: def.name,
@@ -291,18 +287,7 @@ export class FeedRunner {
       book: ledger.book(token),
       save: () => ledger.save(),
       judge: this.deps.judge,
-      now: this.now,
       stillWanted
     })
   }
-}
-
-function forgetWhatIsOpen(book: FeedBook, handle: FeedInboxHandle): void {
-  matchWithTheInbox(book, handle)
-  for (const [id, thing] of Object.entries(book.things))
-    if (thing.outcome === 'card' || thing.outcome === 'left-out') delete book.things[id]
-  book.lookedAt = null
-  book.since = null
-  book.roundsFailed = {}
-  delete book.catchUp
 }

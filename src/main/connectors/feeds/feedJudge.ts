@@ -3,7 +3,7 @@ import type { InboxFeedAssistJobId } from '@core/assistJobs'
 import type { Assist } from '@core/assistModels'
 import { INBOX_LEVELS, type InboxLevel } from '@shared/inbox'
 
-export const JUDGE_READS_AT_MOST_CHARS = 4_000
+const JUDGE_READS_AT_MOST_CHARS = 4_000
 
 export interface FeedVerdict {
   keep: boolean
@@ -49,23 +49,22 @@ ${wrapUntrustedOutput(made.forJudge.slice(0, JUDGE_READS_AT_MOST_CHARS))}`
 const sameWords = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase()
 
 function verdictIn(answer: string, wish: string): FeedVerdict | 'points-at-no-words' | null {
-  let said: Record<string, unknown>
+  let parsed: Record<string, unknown> | null
   try {
-    said = JSON.parse(answer) as Record<string, unknown>
+    parsed = JSON.parse(answer) as Record<string, unknown> | null
   } catch {
     return null
   }
-  if (typeof said?.keep !== 'boolean') return null
-  if (said.level !== undefined && !INBOX_LEVELS.includes(said.level as InboxLevel)) return null
-  if (said.because !== undefined && typeof said.because !== 'string') return null
-  const because = said.because?.trim()
+  const keep = parsed?.keep
+  const level = parsed?.level ?? undefined
+  const said = parsed?.because ?? undefined
+  if (typeof keep !== 'boolean') return null
+  if (level !== undefined && !INBOX_LEVELS.includes(level as InboxLevel)) return null
+  if (said !== undefined && typeof said !== 'string') return null
+  const because = said?.trim()
   const theirWords = !!because && sameWords(wish).includes(sameWords(because))
-  if (!theirWords) return said.keep && !said.level ? { keep: true } : 'points-at-no-words'
-  return {
-    keep: said.keep,
-    ...(said.level !== undefined && { level: said.level as InboxLevel }),
-    because
-  }
+  if (!theirWords) return keep && !level ? { keep } : 'points-at-no-words'
+  return { keep, ...(level !== undefined && { level: level as InboxLevel }), because }
 }
 
 export const feedJudge =

@@ -130,6 +130,7 @@ import {
   type ConnectorSetupMode
 } from '@core/connector'
 import { releaseLock, takeLock } from '@core/instanceLock'
+import { workspacePlace } from '@shared/workspaceName'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
 import {
   FEED_FIRST_LOOK_AFTER_MS,
@@ -3561,9 +3562,9 @@ app.whenReady().then(() => {
     setBinding: (workspace, connectorId, accountId) =>
       feedInbox.setBinding(workspace, connectorId, accountId),
     sidebar: () =>
-      projectRows().map(({ workspace: { path: at, remote } }) => ({
-        path: at,
-        name: remote ? `${remote.host}:${path.basename(remote.path)}` : path.basename(at)
+      projectRows().map(({ workspace }) => ({
+        path: workspace.path,
+        name: workspacePlace(workspace)
       })),
     tickMs: cronTestMs('KOLOFT_CONNECTOR_FEED_TICK_MS', FEED_TICK_MS),
     firstLookAfterMs: cronTestMs('KOLOFT_CONNECTOR_FEED_FIRST_LOOK_MS', FEED_FIRST_LOOK_AFTER_MS),

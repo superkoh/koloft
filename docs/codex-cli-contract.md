@@ -7496,6 +7496,10 @@ and can answer with a tool call; one run per cell.
 - **A name Codex does not know stops the run**: `--disable no_such_feature` ("Unknown
   feature flag") and `-c no_such_key=…` ("unknown configuration field") each end `exec`
   with exit 1, so a rename gives no answer, never an answer from a model with tools.
+- **Other versions, the same arguments:** 0.169.0 and 0.178.0 offered `gpt-6.1-sol` only
+  `exec` and `wait` and a direct model nothing, and both answered. 0.161.0 (Koloft's oldest)
+  stops with exit 1 ("data did not match any variant … in `features.multi_agent_v2`"), so
+  there such a job gets no answer from Codex.
 
 Not observed: the real service, and macOS (the same code, inferred).
 

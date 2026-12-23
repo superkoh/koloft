@@ -1,7 +1,7 @@
 import { PrivateRecordFile } from '@core/privateFile'
 import type { InboxLevel } from '@shared/inbox'
 
-export const THINGS_KEPT_PER_ACCOUNT = 2_000
+const THINGS_KEPT_PER_ACCOUNT = 2_000
 
 export interface FeedThing {
   mark: string
@@ -18,7 +18,6 @@ export interface FeedThing {
 export interface FeedCatchUp {
   startedAt: number
   posted: number
-  leftOut: number
   asked: number
 }
 
@@ -26,6 +25,7 @@ export interface FeedBook {
   lookedAt: number | null
   since: number | null
   catchUp?: FeedCatchUp
+  leftOut?: { key: string; count: number }
   things: Record<string, FeedThing>
   roundsFailed: Record<string, number>
 }
@@ -48,12 +48,31 @@ export class FeedLedger {
   }
 
   book(token: string): FeedBook {
-    return (this.accounts()[token] ??= {
-      lookedAt: null,
-      since: null,
-      things: {},
-      roundsFailed: {}
-    })
+    return (this.accounts()[token] ??= emptyBook())
+  }
+
+  forgetAllButHandled(token: string, openKeys: ReadonlySet<string>): void {
+    const { things } = this.book(token)
+    markHandled(things, openKeys)
+    this.accounts()[token] = {
+      ...emptyBook(),
+      things: Object.fromEntries(
+        Object.entries(things).filter(([, thing]) => thing.outcome === 'handled')
+      )
+    }
+  }
+
+  lookAgainForLostCards(token: string, keysInInbox: ReadonlySet<string>, since: number): void {
+    const book = this.book(token)
+    const lost = Object.entries(book.things).filter(
+      ([, thing]) => thing.outcome === 'card' && !keysInInbox.has(thing.key!)
+    )
+    if (!lost.length) return
+    for (const [id, { at }] of lost) {
+      delete book.things[id]
+      if (book.catchUp && at <= book.catchUp.startedAt) book.catchUp.posted--
+    }
+    if (book.since !== null) book.since = Math.min(book.since, since)
   }
 
   thingOfCard(token: string, key: string): FeedThing | undefined {
@@ -64,6 +83,18 @@ export class FeedLedger {
     for (const book of Object.values(this.accounts())) dropTheOldest(book)
     this.file.save()
   }
+}
+
+const emptyBook = (): FeedBook => ({
+  lookedAt: null,
+  since: null,
+  things: {},
+  roundsFailed: {}
+})
+
+export function markHandled(things: FeedBook['things'], openKeys: ReadonlySet<string>): void {
+  for (const thing of Object.values(things))
+    if (thing.key) thing.outcome = openKeys.has(thing.key) ? 'card' : 'handled'
 }
 
 function dropTheOldest(book: FeedBook): void {
