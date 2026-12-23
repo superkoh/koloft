@@ -22,7 +22,9 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  levelShownFile,
   NOTICE_SUFFIX,
+  READ_ITS_TMUX_SESSION_INTO_TM,
   SENT_IDS_SUFFIX,
   STATUS_LOG_SUFFIX,
   statusLogOf
@@ -75,10 +77,7 @@ if [ "$event" = "tool" ]; then
 fi
 input="$(cat | tr -d '\\n')"
 mkdir -p "$reg" 2>/dev/null
-tm=""
-if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
-  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
-fi
+${READ_ITS_TMUX_SESSION_INTO_TM}
 session_id() {
   printf '%s' "$input" |
     grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' |
@@ -415,7 +414,11 @@ export function hookSettings(
       PostToolUseFailure: [shellAfter]
     }
   }
-  if (statusLine) settings.statusLine = statusLine
+  if (statusLine)
+    settings.statusLine = {
+      ...statusLine,
+      command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
+    }
   return settings
 }
 
@@ -455,6 +458,7 @@ export function writeTabHookSettings(
 ): string {
   fs.rmSync(statusLogOf(paths.regDir, tabId), { force: true })
   fs.rmSync(path.join(paths.regDir, `${tabId}.json`), { force: true })
+  fs.rmSync(levelShownFile(paths.regDir, tabId), { force: true })
   const settings = hookSettings(paths.hookScript, paths.regDir, tabId, { statusLine })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {

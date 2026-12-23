@@ -35,6 +35,7 @@ export function stubBackend(
     resume: async () => ({ ok: true as const, id: 'tab', cwd: '/repo' }),
     forgetAvailability: () => {},
     resumePlan: async () => ({ action: 'unavailable' as const, reason: 'not-found' as const }),
+    takeBack: async () => {},
     hasTab: () => false,
     workspaceOfTab: () => undefined,
     aliveTabFor: () => undefined,

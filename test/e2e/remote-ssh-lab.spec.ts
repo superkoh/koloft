@@ -50,6 +50,7 @@ import {
   guestByUrl,
   guestContents,
   newWebTab,
+  tabByTitle,
   typeInAddressBar
 } from './helpers/browser'
 import {
@@ -444,6 +445,10 @@ const MACHINES_THAT_ASK_TO_SIGN_IN: {
   { alias: 'kt-pw', user: 'puser', asks: 'password:', answer: LAB_PASSWORD },
   { alias: 'kt-newhost', user: 'kuser', asks: 'continue connecting', answer: 'yes' }
 ]
+
+function lastStepOf(agentShellText: string): string {
+  return agentShellText.replace(/\n/g, '').split('sh exit=').at(-2) ?? ''
+}
 
 async function answerInTheTab(page: Page, prompt: string, answer: string): Promise<void> {
   await expect(centerTerm(page)).toContainText(prompt, { timeout: 60_000 })
@@ -1282,7 +1287,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     }
   })
 
-  // ADR-0048 ADR-0062 PLATFORM§17 PLATFORM§33 CC§24
+  // ADR-0048 ADR-0064 PLATFORM§17 PLATFORM§33 CC§24
   test('E-SSH-64: a REAL claude on a machine behind the jump host, whose owner set up a Playwright MCP server in ~/.claude.json there (a stand-in model, no real account), opens pages with it in that session’s Workbench without asking, in the same session again after ssh dropped and gave the browser a new port and secret, and after Koloft was closed and opened; while another account holds the port it never dials it, and with browser control switched off the call fails and says why; the owner’s entry stays as it was, and nothing Koloft started for it outlives the session (opt-in, spends nothing)', async ({
     env
   }) => {
@@ -1391,7 +1396,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // PLATFORM§33
-  test('E-SSH-40: a localhost page the agent opens in a session on a machine behind the jump host, while a session on this Mac is the one selected, or drives with playwright-cli there, is the machine’s, through a forward on that ssh connection that keeps the port while the Mac has it free, takes another while a Mac server holds it, and goes when its web tab closes', async ({
+  test('E-SSH-40: a localhost page the agent opens in a session on a machine behind the jump host, while a session on this Mac is the one selected, or drives with playwright-cli there, is the machine’s, through a forward on that ssh connection that keeps the port while the Mac has it free, takes another while a Mac server holds it, and goes when its web tab closes; a report that page makes and pops up, and an empty popup it writes into, are the machine’s too: the agent sees and reads them and goes on driving the page that opened them', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true })
@@ -1399,7 +1404,13 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     const macServer = await serveOnTheMac(heldOnMac, 'from the Mac')
     try {
       await withLab(env, async ({ app, page, lab }) => {
-        servePageOnTarget(lab, free, '<title>first</title><body>first page on the machine</body>')
+        servePageOnTarget(
+          lab,
+          free,
+          '<title>first</title><body>first page on the machine' +
+            `<button id="make" onclick="window.open(window.URL.createObjectURL(new Blob(['<title>made there</title>total of the machine'], { type: 'text/html' })))"></button>` +
+            `<button id="write" onclick="const w = window.open(''); w.document.write('<title>written there</title>'); w.document.close()"></button></body>`
+        )
         servePageOnTarget(
           lab,
           heldOnMac,
@@ -1441,6 +1452,28 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(
           (await run(`playwright-cli open http://localhost:${free}/`)).replace(/\n/g, '')
         ).toContain('Page Title: first')
+        await run(
+          `playwright-cli click '#make' > /dev/null && playwright-cli click '#write' > /dev/null`
+        )
+        for (const popup of ['made there', 'written there'])
+          await expect(tabByTitle(page, popup)).toHaveCount(1, { timeout: 30_000 })
+        const pagesAfterBothPopups = lastStepOf(
+          await run(`playwright-cli tab-list && playwright-cli eval '() => document.title'`)
+        )
+        expect(pagesAfterBothPopups).toContain('[written there]')
+        expect(pagesAfterBothPopups).toContain('[made there]')
+        expect(pagesAfterBothPopups).toContain('"first"')
+        const madeThereAt = pagesAfterBothPopups
+          .split('[made there]')[0]
+          .match(/\d+(?=:)/g)
+          ?.at(-1)
+        expect(
+          lastStepOf(
+            await run(
+              `playwright-cli tab-select ${madeThereAt} > /dev/null && playwright-cli eval '() => document.body.innerText'`
+            )
+          )
+        ).toContain('"total of the machine"')
         await run('playwright-cli close')
 
         await runIn(page, centerTerm(page), `/open http://localhost:${heldOnMac}/`)

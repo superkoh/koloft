@@ -74,6 +74,7 @@ function cleanHistory(raw: unknown): HistoryLine[] {
     }
     if (typeof item.note === 'string') line.note = item.note
     if (typeof item.sessionId === 'string' && item.sessionId) line.sessionId = item.sessionId
+    if (typeof item.startingInTab === 'string') line.startingInTab = item.startingInTab
     if (item.removed === true) line.removed = true
     if (typeof item.kept === 'string' && item.kept) line.kept = item.kept
     if (item.liveState === 'running' || item.liveState === 'done' || item.liveState === 'failed') {

@@ -27,7 +27,7 @@ their own keeps it, and a tool's own `approval_mode` still wins over the server'
 rule from Koloft. A Claude tab on a machine reached over ssh gets the same rule in the
 settings file Koloft sends with the tab, for each Playwright entry its folder reaches on
 that machine, read there as the tab starts and never written (how it reaches the browser:
-ADR-0062). A remote Codex or Antigravity tab's MCP entries are not touched.
+ADR-0064). A remote Codex or Antigravity tab's MCP entries are not touched.
 **Rejected**: approving only the tools that read a page — the model still stops on its
 first click. Approving every tool but `browser_run_code_unsafe` — the owner chose one
 setting for the whole server over a list of tool names. Keeping Codex's questions — the reason this was asked for.

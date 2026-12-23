@@ -404,7 +404,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
     expect(r.stderr).toContain('playwright-cli.js snapshot')
   })
 
-  // ADR-0062
+  // ADR-0064
   it('run by a Claude Code that was handed an address for its Playwright MCP, never goes to that one: it uses the address in its tab’s file, and none when there is no file', () => {
     const mcpAddressOfItsClaude = 'ws://127.0.0.1:40009/?key'
     const withFile = machine({
@@ -510,7 +510,7 @@ mkdir -p "$p/lib/node_modules/@playwright/cli" && : > "$p/lib/node_modules/@play
   })
 })
 
-// PLATFORM§17 PLATFORM§33 ADR-0062
+// PLATFORM§17 PLATFORM§33 ADR-0064
 describe('the address a remote Claude Code hands its Playwright MCP, which stays the same while the tab’s own changes', () => {
   const A_DROPPED_LINE_IS_SEEN_WITHIN = { timeout: 10_000, interval: 50 }
   const THE_RELAY_LOOKED_AT_THE_FILE_AGAIN_MS = 2500

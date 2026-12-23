@@ -1,4 +1,4 @@
-# 0062 A remote tab's Playwright MCP reaches the Workbench browser through a relay on the machine
+# 0064 A remote tab's Playwright MCP reaches the Workbench browser through a relay on the machine
 
 **Constraint**: the owner's Playwright MCP server reads `PLAYWRIGHT_MCP_CDP_ENDPOINT` once,
 when Claude Code starts it, and keeps that address for its whole life (PLATFORM§17). On a

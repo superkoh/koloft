@@ -25,7 +25,10 @@ import { resolvePricing } from '@core/agent/prices'
 import { resolveCliRuntime, type CliRuntime, type CliSpec } from '../../../main/cliRuntime'
 import { AGY_UPDATE_TIMEOUT_MS, MIN_AGY_VERSION, TESTED_AGY_LINE } from './agyMinimum'
 import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
-import type { KoloftSessions } from '../../../main/agentServices'
+import type { KoloftSessions, ToolShim } from '../../../main/agentServices'
+import type { OpenShim } from '../../../main/openShimScript'
+import type { RestsWhen } from '../../../main/terminals/wire'
+import type { TabTakenBack } from '@core/agent/sessionBackends'
 import { COULD_NOT_REACH_KOLOFT } from '@core/command'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { BACKGROUND_LABEL_CHARS, scheduleLabel } from '@core/scheduleLabel'
@@ -66,6 +69,7 @@ import {
   readAgyTurnsInOrder,
   saidInTranscript,
   TranscriptFollower,
+  type TokensOfAModelOnADay,
   type TokenTotals
 } from './agyStore'
 import {
@@ -303,6 +307,9 @@ interface AgyRun extends StoredRun {
   brain?: string
   terminal?: AgyTerminal
   api?: AgyApi
+  apiToken?: string
+  shim?: OpenShim
+  agentTools?: boolean
   dir?: string
   remote?: { host: string; tmuxName: string; costFile: string; costWrite?: Promise<unknown> }
   shown?: string
@@ -545,14 +552,14 @@ const tokenCounts = (t: TokenTotals): TokenCounts => ({
 })
 
 // AGY§21
-function costOfEachCallOnItsModel(
-  tokensByModel: ReadonlyMap<string, TokenTotals>,
+function costOfEachCallOnItsModelAndDay(
+  tokensByModelAndDay: TokensOfAModelOnADay[],
   label: string
 ): number | undefined {
-  if (!tokensByModel.size) return undefined
+  if (!tokensByModelAndDay.length) return undefined
   let usd = 0
-  for (const [model, tokens] of tokensByModel) {
-    const pricing = resolvePricing(model || agyModelIdOfLabel(label))
+  for (const { model, day, ...tokens } of tokensByModelAndDay) {
+    const pricing = resolvePricing(model || agyModelIdOfLabel(label), day)
     if (!pricing) return undefined
     usd += costUsdOf(pricing, tokenCounts(tokens))
   }
@@ -665,6 +672,36 @@ const REPLAY_LOG_MAX_BYTES = 16 * 1024 * 1024
 const SHORT_ROLE_MAX_CHARS = 80
 
 const READS_NOTHING_UNTIL_TAKEN_UP = Number.POSITIVE_INFINITY
+const LOG_NAME = 'agy.jsonl'
+
+// ADR-0062 AGY§11
+const restsWhen = (log: string): RestsWhen => ({
+  log,
+  saysItsState: '^\\{"event":"PreInvocation"|^(?!\\{"event":).*"agent_state"',
+  isAtRest:
+    '^(?!\\{"event":)(?!.*"task_count" *: *[1-9])(?!.*"status" *: *"running").*"agent_state" *: *"idle"'
+})
+
+type AgyTabFacts = Pick<
+  AgyRun,
+  | 'cwd'
+  | 'workspace'
+  | 'permission'
+  | 'bypassing'
+  | 'launchName'
+  | 'givenTitle'
+  | 'firstLine'
+  | 'account'
+  | 'ownPick'
+  | 'runsOn'
+  | 'brain'
+> & {
+  apiToken: string
+  shim: OpenShim
+  agentTools: boolean
+  resourceId?: string
+  conversationId?: string
+}
 
 interface LogFromBeforeThisRun {
   size: number
@@ -1233,23 +1270,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     })
     mergeAgyHooks(pick.home, gemini, koloftHookEntry(runWithSh(scripts.hook)))
     let bound: AgyRun | undefined
-    const tools = this.deps.startToolShim(
-      {
-        openShimRoot: this.deps.openShimRoot,
-        playwrightBin: this.deps.playwrightBin,
-        gitBin: this.deps.gitBin,
-        ghWrapper: this.deps.gitAccounts.ghWrapper
-      },
-      {
-        backend: 'agy',
-        cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
-        userZdotdir: undefined,
-        open: (target) => this.deps.events(tabId, { type: 'open', target }),
-        agent: agent && ((dir, name, raw) => agent.answer(bound?.tabId, dir, name, raw))
-      }
-    )
+    const tools = this.toolShimOf(tabId, !!agent, () => bound?.tabId)
     const dir = tools.shim.shimDir
-    const log = path.join(dir, 'agy.jsonl')
+    const log = path.join(dir, LOG_NAME)
     const startFile = path.join(dir, 'agy-session-start.json')
     try {
       fs.writeFileSync(log, '')
@@ -1293,6 +1316,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           ...browserControlEnv(tabId, endpoint)
         },
         resumeSessionId: opts.resumeSessionId,
+        outlivesKoloft: () => ({ restsWhen: restsWhen(log), agentFacts: undefined }),
         extraEnv: resource ? { KOLOFT_PORT_OFFSET: String(portOffset(resource.worktreeName)) } : {}
       })
       const run: AgyRun = {
@@ -1312,6 +1336,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         brain: agyBrain(pick.home),
         terminal: handle.proc,
         api: new AgyApi(handle.proc, token),
+        apiToken: token,
+        shim: tools.shim,
+        agentTools: !!agent,
         dir,
         log: new LineTail(log, (line) => bound && this.onLogLine(bound, line)),
         touched: new Map(),
@@ -1328,6 +1355,103 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.parsers.delete(tabId)
       tools.release()
       throw error
+    }
+  }
+
+  private toolShimOf(
+    tabId: string,
+    agentTools: boolean,
+    boundTab: () => string | undefined,
+    takesBack?: OpenShim
+  ): ToolShim {
+    const { agent } = this.deps
+    return this.deps.startToolShim(
+      {
+        openShimRoot: this.deps.openShimRoot,
+        playwrightBin: this.deps.playwrightBin,
+        gitBin: this.deps.gitBin,
+        ghWrapper: this.deps.gitAccounts.ghWrapper
+      },
+      {
+        backend: 'agy',
+        cannotWriteTheRequest: COULD_NOT_REACH_KOLOFT,
+        userZdotdir: undefined,
+        open: (target) => this.deps.events(tabId, { type: 'open', target }),
+        agent: agentTools
+          ? (dir, name, raw): void => void agent.answer(boundTab(), dir, name, raw)
+          : undefined,
+        takesBack
+      }
+    )
+  }
+
+  // ADR-0062
+  takeBack({ tabId, facts, logBytesWhenKoloftLeft }: TabTakenBack): void {
+    const known = facts as AgyTabFacts
+    const { apiToken, shim, agentTools, resourceId, conversationId, ...same } = known
+    const handle = this.deps.pty.get(tabId)!
+    const tools = this.toolShimOf(tabId, agentTools, () => tabId, shim)
+    this.parsers.set(tabId, new ProgramStatusParser())
+    const log = path.join(shim.shimDir, LOG_NAME)
+    const run: AgyRun = {
+      ...same,
+      tabId,
+      resource: resourceId ? this.store.getResource(resourceId) : undefined,
+      explicitStop: false,
+      resumeKey: conversationId && agySessionKey(conversationId),
+      terminal: handle.proc,
+      api: new AgyApi(handle.proc, apiToken),
+      apiToken,
+      shim,
+      agentTools,
+      dir: shim.shimDir,
+      log: new LineTail(
+        log,
+        (line) => this.onLogLine(run, line),
+        conversationId ? READS_NOTHING_UNTIL_TAKEN_UP : 0
+      ),
+      touched: new Map(),
+      liveWrites: 0,
+      releaseTools: () => {
+        tools.release()
+        this.parsers.delete(tabId)
+      }
+    }
+    this.runs.set(tabId, run)
+    this.startTicking()
+    if (!conversationId) return
+    this.bindTo(run, conversationId)
+    this.takeUpTheLog(run, logBytesWhenKoloftLeft)
+    run.shown = undefined
+    run.lastTitleState = undefined
+  }
+
+  noteFactsForTheNextKoloft(): void {
+    for (const run of this.runs.values())
+      if (run.apiToken && run.shim)
+        this.deps.pty.noteAgentFacts(run.tabId, this.factsOf(run, run.apiToken, run.shim))
+  }
+
+  private factsOf(run: AgyRun, apiToken: string, shim: OpenShim): AgyTabFacts {
+    const { cwd, workspace, permission, bypassing, launchName, givenTitle } = run
+    const { firstLine, account, ownPick, runsOn, brain, agentTools } = run
+    return {
+      cwd,
+      workspace,
+      permission,
+      bypassing,
+      launchName,
+      givenTitle,
+      firstLine,
+      account,
+      ownPick,
+      runsOn,
+      brain,
+      apiToken,
+      shim,
+      agentTools: !!agentTools,
+      resourceId: run.resource?.id,
+      conversationId: run.info?.nativeSessionId
     }
   }
 
@@ -1944,6 +2068,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       ? 0
       : this.deps.remote.sizeInTheMirrorBeforeThisRun(file)
     this.logsTakenUpThisRun.add(file)
+    this.takeUpTheLog(run, beforeThisRun)
+  }
+
+  private takeUpTheLog(run: AgyRun, beforeThisRun: number): void {
+    const { file } = run.log
     const log = logTail(file, beforeThisRun)
     run.log = new LineTail(file, (line) => this.onLogLine(run, line), log.size)
     this.showLastState(run, log)
@@ -3304,7 +3433,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     const model = run.title?.model
     const used = run.title?.contextUsed
-    const costUsd = costOfEachCallOnItsModel(read.tokensByModel, model ?? '')
+    const costUsd = costOfEachCallOnItsModelAndDay(read.tokensByModelAndDay, model ?? '')
     this.keepCost(run, costUsd)
     this.deps.events(run.tabId, {
       type: 'usage',

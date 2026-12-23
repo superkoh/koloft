@@ -14,7 +14,7 @@ const LOOKS_FOR_A_NEW_ADDRESS_EVERY_MS = 1000
 
 const inTabsDir = (file: string): string => file.slice(REMOTE_TABS_DIR.length)
 
-// PLATFORM§17 PLATFORM§33 ADR-0062
+// PLATFORM§17 PLATFORM§33 ADR-0064
 export const BROWSER_RELAY_JS = `const http = require('http')
 const net = require('net')
 const fs = require('fs')

@@ -117,7 +117,7 @@ describe('a session tab’s listening ports', () => {
     }
   })
 
-  // ADR-0062
+  // ADR-0064
   it('leaves out the port of the program Koloft runs beside a remote Claude Code for its Playwright MCP, and still lists the session’s own server', async () => {
     const tab = `pty-t${randomUUID().slice(0, 8)}-1`
     const own = await serve(tab)
