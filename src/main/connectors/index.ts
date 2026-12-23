@@ -29,6 +29,14 @@ export {
   type ConnectorInboxHandle,
   type ConnectorInboxService
 } from './connectorInbox'
+export {
+  FEED_FIRST_LOOK_AFTER_MS,
+  FEED_TICK_MS,
+  FeedRunner,
+  feedJudge,
+  type FeedInboxService,
+  type FeedRunnerDeps
+} from './feeds'
 export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
 export {
   LONGEST_OAUTH_CALLBACK_WAIT_MS,

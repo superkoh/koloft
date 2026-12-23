@@ -7466,3 +7466,38 @@ probed: Linux (a remote tab), and other models.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
 (11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
+
+## 47. A one-shot with every tool turned off
+
+2026-12-22, codex-cli 0.177.3 (linux-arm64 npm package), Docker with no network, a
+throwaway `CODEX_HOME`, a stand-in Responses server that writes down each request's tools
+and can answer with a tool call; one run per cell.
+
+- **Assist's plain argv (§43) leaves the model its tools.** `gpt-6-luna` with a made-up API
+  key was offered `exec`, `wait`, `request_user_input_async`, `list_agent_models`,
+  `clock.sleep` and `collaboration` (`spawn_agent`, …). `-s read-only` limits what a command
+  may write, not which tools there are.
+- **What turns them off:** `--disable` for `shell_tool`, `code_mode_host`, `view_image`,
+  `image_generation`, `apps`, `plugins`, `goals` and `sleep_tool`, and `-c` for
+  `web_search="disabled"`, `agents.enabled=false`,
+  `features.multi_agent_v2.disable_native_tools=true` and
+  `tools.experimental_request_user_input.enabled=false`. They work after the final `-` too.
+  - A model that calls tools directly was offered none (`tools: []`).
+  - A model that has only code mode (`gpt-6-luna`, `gpt-6.1-sol`, `gpt-5.6-luna`) still
+    lists `exec` and `wait`, but a call of `exec` answers "code-mode host is disabled".
+  - Calls the stand-in forced: `exec_command` and `spawn_agent` answered "unsupported call",
+    `apply_patch` "patch rejected: writing is blocked by read-only sandbox". No file was
+    written.
+- **The answer still comes back** as the last `agent_message`. A code-mode-only model adds one
+  `error` item before it ("Code Mode is unavailable because code-mode host is disabled…"),
+  exit 0.
+- **The ChatGPT login route is the same:** a forged login against the stand-in over TLS,
+  `gpt-6.1-sol`: with the arguments only `exec` and `wait`, without them the full list above.
+- **A name Codex does not know stops the run**: `--disable no_such_feature` ("Unknown
+  feature flag") and `-c no_such_key=…` ("unknown configuration field") each end `exec`
+  with exit 1, so a rename gives no answer, never an answer from a model with tools.
+
+Not observed: the real service, and macOS (the same code, inferred).
+
+Koloft dependents: `CODEX_WITH_NO_TOOLS` in `src/agents/codex/main/codexCatalog.ts`, which
+`koloftAssist` adds for a job that asks for no tools.

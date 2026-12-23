@@ -26,6 +26,26 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   '-'
 ]
 
+// CODEX§47
+const CODEX_WITH_NO_TOOLS = [
+  ...[
+    'shell_tool',
+    'code_mode_host',
+    'view_image',
+    'image_generation',
+    'apps',
+    'plugins',
+    'goals',
+    'sleep_tool'
+  ].flatMap((feature) => ['--disable', feature]),
+  ...[
+    'web_search="disabled"',
+    'agents.enabled=false',
+    'features.multi_agent_v2.disable_native_tools=true',
+    'tools.experimental_request_user_input.enabled=false'
+  ].flatMap((setting) => ['-c', setting])
+]
+
 // CODEX§43
 const lastAgentMessage = (stdout: string): string | null =>
   parsedLines(stdout).findLast(
@@ -47,7 +67,8 @@ export const codexOneShot: AgentOneShot = {
   stdoutSaysItsModelIsAtCapacity: new RegExp(
     `^\\{"type":"error","message":"[^\\n]*${WORDS_OF_A_MODEL_AT_CAPACITY}`,
     'm'
-  )
+  ),
+  argsThatTurnEveryToolOff: CODEX_WITH_NO_TOOLS
 }
 
 const CODEX_TABLE = /^[ \t]*\[[ \t]*(?:"[^"\n]*"|[^\]\s"])+[ \t]*\]/gm
