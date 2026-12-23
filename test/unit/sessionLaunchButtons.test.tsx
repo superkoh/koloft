@@ -261,7 +261,9 @@ const machineWsIn = (rows: WorkspaceRows[]): WorkspaceRows =>
 const launchLock = { current: false }
 const nothing = (): void => {}
 
-const placesThatPull: [string, (rows: WorkspaceRows[], started: () => void) => JSX.Element][] = [
+type PlaceThatPulls = [string, (rows: WorkspaceRows[], started: () => void) => JSX.Element]
+
+const dialogsThatPull: PlaceThatPulls[] = [
   [
     'C10 New Session picker',
     (rows, started) => (
@@ -285,7 +287,11 @@ const placesThatPull: [string, (rows: WorkspaceRows[], started: () => void) => J
         onStart={async () => started()}
       />
     )
-  ],
+  ]
+]
+
+const placesThatPull: PlaceThatPulls[] = [
+  ...dialogsThatPull,
   [
     'the git panel of a workspace row',
     (rows) => (
@@ -308,26 +314,53 @@ const enabledPullButtons = (): HTMLButtonElement[] =>
     .queryAllByRole<HTMLButtonElement>('button', { name: /^Pull/ })
     .filter((button) => !button.disabled)
 
-describe.each(placesThatPull)('the “Pull into main?” question asked from %s', (_name, place) => {
-  const askWhileASessionIsBusy = async (): Promise<{
-    started: () => void
-    show: (rows: WorkspaceRows[]) => void
-  }> => {
-    useStore.setState((s) => ({
-      settings: { ...s.settings, gitAutoFetch: false },
-      sessions: [
-        { tabId: 'pty-busy', alive: true, treeRoot: MACHINE_WS, status: 'working' } as SessionInfo
-      ]
-    }))
-    const started = vi.fn()
-    const { rerender } = render(place([onMachine(true)], started))
-    const name = screen.queryByRole('textbox')
-    if (name) fireEvent.change(name, { target: { value: 'feat' } })
-    await waitFor(() => expect(enabledPullButtons()).toHaveLength(1))
-    fireEvent.click(enabledPullButtons()[0])
-    screen.getByText('Pull into main?')
-    return { started, show: (rows) => rerender(place(rows, started)) }
+const askWhileASessionIsBusy = async (
+  place: PlaceThatPulls[1]
+): Promise<{ started: () => void; show: (rows: WorkspaceRows[]) => void }> => {
+  useStore.setState((s) => ({
+    settings: { ...s.settings, gitAutoFetch: false },
+    sessions: [
+      { tabId: 'pty-busy', alive: true, treeRoot: MACHINE_WS, status: 'working' } as SessionInfo
+    ]
+  }))
+  const started = vi.fn()
+  const { rerender } = render(place([onMachine(true)], started))
+  const name = screen.queryByRole('textbox')
+  if (name) fireEvent.change(name, { target: { value: 'feat' } })
+  await waitFor(() => expect(enabledPullButtons()).toHaveLength(1))
+  fireEvent.click(enabledPullButtons()[0])
+  screen.getByText('Pull into main?')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  return { started, show: (rows) => rerender(place(rows, started)) }
+}
+
+const letNoTimerReachTheNextTest = (): void => {
+  vi.runOnlyPendingTimers()
+  vi.useRealTimers()
+}
+
+describe.each(dialogsThatPull)(
+  'Enter in %s after its pull question closed by itself',
+  (_name, dialog) => {
+    afterEach(letNoTimerReachTheNextTest)
+
+    it('starts nothing when it was still meant for Pull anyway, and starts the session as usual a second later', async () => {
+      const { started, show } = await askWhileASessionIsBusy(dialog)
+      const pressEnter = (): boolean =>
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' })
+      show([onMachine(false)])
+      pressEnter()
+      expect(started).not.toHaveBeenCalled()
+
+      act(() => vi.advanceTimersByTime(1000))
+      pressEnter()
+      expect(started).toHaveBeenCalledOnce()
+    })
   }
+)
+
+describe.each(placesThatPull)('the “Pull into main?” question asked from %s', (_name, place) => {
+  afterEach(letNoTimerReachTheNextTest)
 
   it.each([
     ['its machine disconnects', onMachine(false)],
@@ -336,7 +369,7 @@ describe.each(placesThatPull)('the “Pull into main?” question asked from %s'
   ])(
     'closes by itself when %s, pulls and starts nothing, and what asked no longer offers a pull',
     async (_why, now) => {
-      const { started, show } = await askWhileASessionIsBusy()
+      const { started, show } = await askWhileASessionIsBusy(place)
       show([now])
       expect(screen.queryByText('Pull into main?')).toBeNull()
       expect(screen.queryAllByRole('button').length).toBeGreaterThan(0)
@@ -347,7 +380,7 @@ describe.each(placesThatPull)('the “Pull into main?” question asked from %s'
   )
 
   it('stays open while the pull still applies, and Pull anyway pulls that workspace as it is now, not the one that took its place in the list', async () => {
-    const { show } = await askWhileASessionIsBusy()
+    const { show } = await askWhileASessionIsBusy(place)
     const upToDate: WorkspaceRows = {
       ...behind,
       workspace: { ...behind.workspace, freshness: { ...behind.workspace.freshness!, behind: 0 } }

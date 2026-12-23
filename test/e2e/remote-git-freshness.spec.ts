@@ -22,8 +22,12 @@ import {
   openGitPanel,
   openPicker,
   openWorktreeSession,
+  pickerDialog,
+  readAllCalls,
+  sendShortcut,
   snap,
-  waitBooted
+  waitBooted,
+  waitForAllCalls
 } from './helpers/p1'
 import type { E2EEnv } from './helpers/env'
 
@@ -134,10 +138,10 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
     }
   })
 
-  test('E-RW-37: a machine that connects late gets its badge on connect, and while it is away Fetch now and Pull are off and the New Session picker (C10) offers Start, not Pull & Start', async ({
+  test('E-RW-37: a machine that connects late gets its badge on connect, and while it is away Fetch now and Pull are off and the New Session picker (C10) offers Start, not Pull & Start, also for a prompt typed in ⌘P for that workspace, which waits there until Start is pressed and is then sent', async ({
     env
   }) => {
-    test.setTimeout(300_000)
+    test.setTimeout(400_000)
     installFakeRemote(env)
     machineCheckoutBehindOrigin(env, 2)
     seedRemoteWorkspace(env)
@@ -183,6 +187,24 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
       await expect(pop.locator('.tbu-act.pull')).toBeDisabled()
       await expect(pop.locator('.tbu-act', { hasText: 'Fetch now' })).toBeDisabled()
       await snap(page, 'E-RW-37-away')
+      await page.keyboard.press('Escape')
+      await expect(pop).toHaveCount(0)
+
+      await sendShortcut(app, 'shortcut:command-palette')
+      const askBox = page.getByRole('textbox', { name: 'Ask or jump' })
+      await expect(askBox).toBeFocused()
+      await askBox.fill(`@${REMOTE_HOST}:${REMOTE_WS_NAME} read the logs`)
+      await page.keyboard.press('Enter')
+      const gate = pickerDialog(page)
+      await expect(gate.locator('.wsp-name')).toHaveText([REMOTE_WS_NAME], { timeout: 30_000 })
+      await expect(dialogPrimary(gate)).toHaveText(/^Start/)
+      expect(readAllCalls(env)).toEqual([])
+      await snap(page, 'E-RW-37-prompt-waits')
+
+      healConnection(env)
+      await dialogPrimary(gate).click()
+      const [call] = await waitForAllCalls(env, 1, 90_000)
+      expect(call.argv[call.argv.indexOf('--') + 1]).toBe('read the logs')
     } finally {
       await quitAndClose(app)
     }
