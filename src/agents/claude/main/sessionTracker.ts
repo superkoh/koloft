@@ -684,6 +684,7 @@ interface Tracked {
   lastWorktreeStateInBatch?: string
   landTimer?: ReturnType<typeof setTimeout>
   remote?: RemoteTab
+  ranWithoutKoloft?: true
   subagentTimer?: ReturnType<typeof setInterval>
 }
 
@@ -814,6 +815,11 @@ export class SessionTracker extends EventEmitter<{
     this.updateSoon()
     // ADR-0025
     if (!remote) this.resolveWorktree(t)
+  }
+
+  itRanWithoutKoloft(tabId: string): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.ranWithoutKoloft = true
   }
 
   setAlive(tabId: string, alive: boolean): void {
@@ -1994,7 +2000,7 @@ export class SessionTracker extends EventEmitter<{
       if (history && history.at < t.bindMs && !(t.remote && t.fresh)) {
         t.turns.end(history)
         t.historyTurnAwaitsItsStop = t.promptedSinceBind
-        if (t.remote && history !== t.historyTurnEnded) {
+        if ((t.remote || t.ranWithoutKoloft) && history !== t.historyTurnEnded) {
           t.openAtTheCatchUpAndEndedAsHistory = history
           t.linesMayGoOnWithTheTurnOpenAtTheCatchUp = true
         }

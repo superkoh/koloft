@@ -231,7 +231,10 @@ export const start: StartAgent = (koloft) => {
           tracker.on('turn-ended', ({ tabId, ...ended }) =>
             k.stored.events(tabId, { type: 'turn-ended', ...ended })
           )
-          tracker.on('update', () => k.stored.changed())
+          tracker.on('update', () => {
+            k.stored.changed()
+            built.noteFactsForTheNextKoloft()
+          })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))

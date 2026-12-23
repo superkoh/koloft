@@ -2,7 +2,9 @@ import fs from 'fs'
 import net from 'net'
 import os from 'os'
 import path from 'path'
-import { serveTerminals } from '../../../src/main/terminals/serveTerminals'
+import type { Duplex } from 'stream'
+import type { Screens } from '../../../src/main/terminals/screens'
+import { serveTerminals, type HostHooks } from '../../../src/main/terminals/serveTerminals'
 import {
   TerminalHost,
   type RunningHost,
@@ -17,13 +19,25 @@ function aHostInThisProcess(): RunningHost {
   const server = net.createServer((koloft) => {
     server.close()
     fs.rmSync(dir, { recursive: true, force: true })
-    serveTerminals(koloft, () => {})
+    serveTerminalsNobodyDraws(koloft)
   })
   server.listen(address)
   return { pid: undefined, link: net.connect(address) }
 }
 
-export const terminalsOfThisProcess = (): TerminalHost => new TerminalHost(aHostInThisProcess)
+export function serveTerminalsNobodyDraws(koloft: Duplex, hooks: Partial<HostHooks> = {}): void {
+  const nothingIsDrawn = { tell: () => {}, whenDrawn: () => {} } as unknown as Screens
+  serveTerminals(koloft, () => nothingIsDrawn, {
+    told: () => {},
+    koloftLeft: () => {},
+    stoppedAtRest: () => {},
+    nothingLeft: () => {},
+    ...hooks
+  })
+}
+
+export const terminalsOfThisProcess = (): TerminalHost =>
+  new TerminalHost(aHostInThisProcess, () => {})
 
 export async function whileNobodyCatchesErrors(run: () => Promise<void>): Promise<string[]> {
   const caughtByTheTestRunner = process.listeners('uncaughtException')

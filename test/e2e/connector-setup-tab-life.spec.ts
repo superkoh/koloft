@@ -12,6 +12,7 @@ import {
   startSessionIn,
   switchToRow,
   termIds,
+  terminalText,
   waitBooted,
   wsRows
 } from './helpers/p1'
@@ -242,6 +243,71 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       expect(resumedId(setupLaunches(env)[1])).toBeUndefined()
       await expect(setupBanner(page)).toBeVisible()
       expect(await koloftIn(page, fresh, 'connector-setup status')).toContain('koloft exit=0')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0062
+  test('a setup tab at work is stopped by a quit that keeps the others running, which does not name it, and by a crash that leaves them running, and does not come back', async ({
+    env
+  }) => {
+    useTestConnector(env)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), '1000000')
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const own = wsRows(page, 'ws-a').first()
+      await expect(own).toHaveClass(/\bst-waiting\b/, { timeout: SETUP_STEP_MS })
+      await typeInTab(page, (await own.getAttribute('data-tab-id'))!, '/busy')
+      await expect(own).toHaveClass(/\bst-working\b/, { timeout: SETUP_STEP_MS })
+      const setupTab = await connectAccountFromSettings(page)
+      await typeInTab(page, setupTab, '/busy')
+      await expect
+        .poll(() => terminalText(page, setupTab), { timeout: SETUP_STEP_MS })
+        .toContain('busy 1')
+
+      const koloft = app.process().pid!
+      await app.evaluate(({ app: electronApp }) => void setImmediate(() => electronApp.quit()))
+      const question = page.locator('.modal', { hasText: 'Quit Koloft?' })
+      await expect(question).toContainText('1 session still has work in hand')
+      await question.getByRole('button', { name: 'Keep running & quit' }).click()
+      await expect.poll(() => processAlive(koloft), { timeout: SETUP_STEP_MS }).toBe(false)
+      await expect.poll(() => processAlive(setupLaunches(env)[0].pid)).toBe(false)
+      expect(processAlive(launchesElsewhere(env)[0].pid)).toBe(true)
+
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-working\b/, {
+        timeout: SETUP_STEP_MS
+      })
+      expect(await setupTabIds(page)).toEqual([])
+      expect(await page.evaluate(async () => (await window.api.tabs.list()).tabs.length)).toBe(1)
+      expect(setupLaunches(env)).toHaveLength(1)
+
+      const another = await connectAccountFromSettings(page)
+      await typeInTab(page, another, '/busy')
+      await expect
+        .poll(() => terminalText(page, another), { timeout: SETUP_STEP_MS })
+        .toContain('busy 1')
+      const crashes = app.process().pid!
+      process.kill(crashes, 'SIGKILL')
+      await expect.poll(() => processAlive(crashes), { timeout: SETUP_STEP_MS }).toBe(false)
+      await expect
+        .poll(() => processAlive(setupLaunches(env)[1].pid), { timeout: SETUP_STEP_MS })
+        .toBe(false)
+      expect(processAlive(launchesElsewhere(env)[0].pid)).toBe(true)
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-working\b/, {
+        timeout: SETUP_STEP_MS
+      })
+      expect(await setupTabIds(page)).toEqual([])
+      expect(setupLaunches(env)).toHaveLength(2)
     } finally {
       await quitAndClose(app)
     }
