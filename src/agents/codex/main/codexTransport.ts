@@ -222,7 +222,7 @@ class OwnedTree {
     const termed = new Set<number>()
     for (let round = 0; round <= LAST_STOP_ROUND; round++) {
       let termedNow = false
-      if ((!this.exited() || groupLastSeen) && pidAlive(-root)) {
+      if (this.takesItsGroup && (!this.exited() || groupLastSeen) && pidAlive(-root)) {
         signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
         termedNow ||= round === 0
       }
@@ -232,7 +232,9 @@ class OwnedTree {
         termed.add(pid)
       }
       const ended = (): boolean =>
-        this.exited() && !pidAlive(-root) && !outsideTheGroup.some(pidAlive)
+        this.exited() &&
+        (!this.takesItsGroup || !pidAlive(-root)) &&
+        !outsideTheGroup.some(pidAlive)
       const deadline = Date.now() + (termedNow ? SIGTERM_GRACE_MS : SIGKILL_GRACE_MS)
       while (!ended() && Date.now() < deadline) await sleep(40)
       if (allInTheGroup) {
