@@ -258,27 +258,37 @@
           <li id="quit-koloft">
             When Koloft restarts for an update, or crashes, the Claude Code and Antigravity sessions
             on your Mac and the shells in their Workbench keep running without it. Open Koloft again
-            and you are back in the same tabs. When you quit Koloft yourself (<kbd>⌘Q</kbd>), you
-            choose. If one of those sessions is still working, waits for your answer or your OK, or
-            runs a command in the background, or one of those shells runs a command, a box asks
-            <code>Quit Koloft?</code> and lists them.
+            and you are back in the same tabs. When you quit Koloft yourself (<kbd>⌘Q</kbd>) while
+            one of those sessions is still working, waits for your answer or your OK, or has a
+            command at work in the background (the <a href="#lights"><code>↻</code> mark</a>), or
+            while one of those shells runs a command, a box asks <code>Quit Koloft?</code> and lists
+            them.
             <ul class="dash">
               <li><code>Keep running &amp; quit</code>: they go on without Koloft.</li>
               <li>
                 <code>Stop all &amp; quit</code>: the sessions and shells on your Mac stop. The
                 sessions are resumed when you open Koloft again; the shells are not.
               </li>
+            </ul>
+            Good to know:
+            <ul class="dash">
               <li>
-                With nothing like that going on, Koloft asks nothing and stops them all. When you
-                shut down, restart or log out of your Mac, it also asks nothing and stops them all,
-                even the ones still working; the sessions are resumed when you open Koloft again.
+                With nothing like that going on, Koloft stops them all without asking. Things that
+                only wait in the background, such as a server, a watcher or a timer (the
+                <code>⏸</code> mark), do not make it ask, and stop with their session.
+              </li>
+              <li>
+                When you shut down, restart or log out of your Mac, Koloft stops them all without
+                asking, even the ones still working. The sessions are resumed when you open Koloft
+                again.
               </li>
               <li>
                 While Koloft is closed, a session that is done and has nothing left running, and a
                 shell that runs nothing, stop after about 30 quiet minutes. The session is resumed
-                when you open Koloft. One that waits for your answer or your OK, or still runs a
-                command, stays. With Keep Mac awake on, your Mac does not go to sleep by itself
-                until all of them have stopped.
+                when you open Koloft. A session that waits for your answer or your OK stays, and so
+                does a session or a shell that still runs a command. With View ▸ Keep Mac Awake on,
+                your Mac does not go to sleep by itself until all these sessions and shells have
+                stopped.
               </li>
               <li>
                 Until you open Koloft again, Discord, scheduled jobs, the
@@ -305,12 +315,13 @@
             Mac or in a <a href="../remote/">remote folder</a>, still shows what it was asking and
             is left alone. A session that was stopped while it asked you a question comes back with
             its red dot and, as its line, what it asked; once you open it, Koloft hands it the
-            question and it asks again. So does every Codex session, and one in a remote folder
-            whose agent died there while Koloft was closed. A plan a Claude Code or Antigravity
-            session was waiting for you to approve comes back the same way: Koloft has it ask for
-            your OK on that plan again. A stopped session does not ask again for your OK to run a
-            command, edit a file or use a tool. After you restart its tab with <kbd>⇧⌘R</kbd>, a
-            question or plan it asked on its own is not asked again.
+            question and it asks again. The same goes for every Codex session that was asking, and
+            for a Claude Code or Antigravity session in a remote folder whose agent died there while
+            Koloft was closed. A plan a Claude Code or Antigravity session was waiting for you to
+            approve comes back the same way: Koloft has it ask for your OK on that plan again. A
+            stopped session does not ask again for your OK to run a command, edit a file or use a
+            tool. After you restart a session's tab with <kbd>⇧⌘R</kbd>, a question or plan it asked
+            on its own is not asked again.
           </li>
           <li id="close-for-good">
             <kbd>⌘W</kbd> (File ▸ Close Session…) closes the session you are on for good, once you
@@ -500,8 +511,8 @@
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
           <li>
-            when it was stopped while it was asking, because Koloft quit or its tab restarted, or
-            when it went to
+            when Koloft quit or its tab restarted, and that stopped it while it was asking, or when
+            it went to
             <a href="#sleep">sleep</a> while asking a question: what it asked, in amber, until it
             works again
           </li>
@@ -530,9 +541,9 @@
             at the session does not clear it. Closing its tab or archiving the session does.
           </li>
           <li>
-            If a session is stopped while it asks because Koloft quit, the red dot stays, and for a
-            question, a request for your OK or a plan the row's line shows what it asked, in amber.
-            Hover the dot:
+            If Koloft quits and that stops a session while it is asking, the red dot stays, and for
+            a question, a request for your OK or a plan the row's line shows what it asked, in
+            amber. Hover the dot:
             <code>was asking you when it stopped</code>. Both go once the session works again.
           </li>
           <li>
@@ -785,8 +796,8 @@
           Some sessions should always be there, like a helper you talk to all day. Right-click the
           row and pick <code>Keep running</code>. A tick shows it is on, and a small pin sits on the
           row. The session never goes to sleep, and each time Koloft opens it starts again in the
-          background, even if you had closed its tab. It does not pull you over to it. (The button
-          <code>Keep running &amp; quit</code> is something else: see
+          background if it is not still running, even if you had closed its tab. It does not pull
+          you over to it. (The button <code>Keep running &amp; quit</code> is something else: see
           <a href="#quit-koloft">quitting Koloft</a>.)
         </p>
         <p>
