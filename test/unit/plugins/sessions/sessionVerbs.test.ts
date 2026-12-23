@@ -569,7 +569,7 @@ describe('how each agent gets its task and the handover from koloft session new'
         firstPrompt: task,
         besideFirstPrompt: HANDOVER
       })
-      expect(await handedOver('agy', task)).toEqual({ firstPrompt: `${task}\n\n${HANDOVER}` })
+      expect(await handedOver('agy', task)).toEqual({ firstPrompt: `${task}\n\n\n${HANDOVER}` })
       expect(await handedOver('codex', task)).toEqual({ role: HANDOVER, firstPrompt: task })
     }
   )
@@ -577,10 +577,11 @@ describe('how each agent gets its task and the handover from koloft session new'
   it.each([
     'Fix the sidebar.',
     'Run /review on the sidebar',
+    '/logout is broken, fix it',
     '/tmp/notes.txt says what to do',
     '/Users/me/brief.md'
   ])(
-    'a task that starts with no command, %j, comes after the handover and a blank line in the first prompt of Claude and Antigravity, and Codex gets the handover as its role',
+    'a task that starts with no command, or with a built-in one that never begins a turn and would only run there, %j, comes after the handover and a blank line in the first prompt of Claude and Antigravity, and Codex gets the handover as its role',
     async (task) => {
       for (const backend of ['claude', 'agy'] as const)
         expect(await handedOver(backend, task), backend).toEqual({

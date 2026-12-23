@@ -1311,133 +1311,186 @@ describe.each([
 describe.each([
   { where: 'on this Mac', remote: false },
   { where: 'over SSH', remote: true }
-])('a Claude Code helper $where started on a task Claude Code may refuse', ({ remote }) => {
-  const HANDOVER = 'Koloft started you because the session "planner" asked it to.'
-  const SESSION = 'd2d2d2d2-0000-4000-8000-000000000001'
-  const TASK = '/nosuch do X\n\nthen "Y"'
+])(
+  'a Claude Code helper $where started on a task whose command may begin no turn',
+  ({ remote }) => {
+    const HANDOVER = 'Koloft started you because the session "planner" asked it to.'
+    const SESSION = 'd2d2d2d2-0000-4000-8000-000000000001'
+    const TASK = '/nosuch do X\n\nthen "Y"'
+    const A_TURN_MAY_SHOW_FOR_MS = 10_000
+    const WELL_BEFORE_THAT_MS = 8_000
 
-  const helperStartedWith = async (
-    launch: Partial<CreateTabOptions>
-  ): Promise<{
-    refuses: (command: string, suggestion?: string) => Promise<void>
-    beginsATurn: () => Promise<void>
-    sent: string[]
-  }> => {
-    const sent: string[] = []
-    let promptsHeard = 0
-    const tracker = trackerWiredAsTheAppWiresIt()
-    const { pty } = recordingPty(TAB)
-    const socketOf = async (sessionId: string): Promise<string> => `socket of ${sessionId}`
-    const backend = claudeBackendIn(
-      world,
-      { ...(pty as object), get: (id: string) => (id === TAB ? { alive: true } : undefined) },
-      {
-        machine: { run: recordingSsh().run },
-        realTracker: tracker,
-        remoteTargets: () => (remote ? [{ host: MACHINE, paths: [] }] : []),
-        events: (_tabId, event) => void (event.type === 'prompt' && promptsHeard++),
-        messages: {
-          writeLineInTurn: async (receiver, line) => {
-            expect(receiver).toBe(`${remote ? `${MACHINE}:` : ''}socket of ${SESSION}`)
-            sent.push(line)
-          },
-          remoteControlDir: world.controlDir,
-          sessionOfTab: (tabId) => tracker.infoOf(tabId),
-          liveClaudeRegistryOn: async () => '',
-          whenMessagingSocket: socketOf,
-          whenMessagingSocketOnMachine: socketOf,
-          noteKoloftSent: async () => {}
-        }
-      }
-    )
-    tracker.on('command-unknown', ({ tabId, command }) => backend.commandWasUnknown(tabId, command))
-    if (remote) backend.watchRemoteHookMirrors()
-    else backend.watchLocalHooks(world.regDir)
-    const cwd = remote ? ON_THE_MACHINE : world.repo
-    const made = await backend.create({ kind: 'claude', cwd, tabId: TAB, ...launch })
-    expect(made).toMatchObject({ ok: true })
-    if (!remote) tracker.track(TAB, cwd)
-    const projects = remote
-      ? path.join(mirrorProjectsRoot(world.userData, MACHINE), encodeCwd(MACHINE_FOLDER))
-      : path.join(world.home, 'projects')
-    fs.mkdirSync(projects, { recursive: true })
-    const transcript = path.join(projects, `${SESSION}.jsonl`)
-    let written = 0
-    const writes = async (...records: object[]): Promise<void> => {
-      const customTitle = `everything up to ${++written}`
-      const timestamp = new Date().toISOString()
-      fs.appendFileSync(
-        transcript,
-        [...records, { type: 'custom-title', customTitle }]
-          .map((r) => `${JSON.stringify({ timestamp, ...r })}\n`)
-          .join('')
-      )
-      const boundOnceItsRefusalIsInTheTranscript = written === 1
-      if (boundOnceItsRefusalIsInTheTranscript)
-        tracker.bindSession(TAB, transcript, SESSION, world.repo, '', 'startup')
-      await vi.waitFor(() => expect(tracker.list()[0].title).toBe(customTitle), { timeout: 5000 })
-      await new Promise((r) => setTimeout(r))
-    }
     const warning = (content: string): object => ({
       type: 'system',
       subtype: 'informational',
       level: 'warning',
       content
     })
-    return {
-      sent,
-      refuses: (command, suggestion) =>
-        writes(
-          warning(
-            `Unknown command: ${command}${suggestion ? `. Did you mean ${suggestion}?` : ''}`
-          ),
-          warning('Args from unknown skill: do X')
-        ),
-      beginsATurn: async () => {
-        const hooks = remote ? mirrorHookDir(world.userData, MACHINE) : world.regDir
-        fs.mkdirSync(hooks, { recursive: true })
+    const REFUSED = [warning('Unknown command: /nosuch'), warning('Args from unknown skill: do X')]
+    const ranLocally = (content: string): object => ({
+      type: 'system',
+      subtype: 'local_command',
+      content
+    })
+
+    beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+    afterEach(() => vi.useRealTimers())
+
+    const helperStartedWith = async (
+      launch: Partial<CreateTabOptions>
+    ): Promise<{
+      writes: (...records: object[]) => Promise<void>
+      beginsATurn: () => Promise<void>
+      sent: string[]
+    }> => {
+      const sent: string[] = []
+      let promptsHeard = 0
+      const tracker = trackerWiredAsTheAppWiresIt()
+      const { pty } = recordingPty(TAB)
+      const socketOf = async (sessionId: string): Promise<string> => `socket of ${sessionId}`
+      const backend = claudeBackendIn(
+        world,
+        { ...(pty as object), get: (id: string) => (id === TAB ? { alive: true } : undefined) },
+        {
+          machine: { run: recordingSsh().run },
+          realTracker: tracker,
+          remoteTargets: () => (remote ? [{ host: MACHINE, paths: [] }] : []),
+          events: (_tabId, event) => void (event.type === 'prompt' && promptsHeard++),
+          messages: {
+            writeLineInTurn: async (receiver, line) => {
+              expect(receiver).toBe(`${remote ? `${MACHINE}:` : ''}socket of ${SESSION}`)
+              sent.push(line)
+            },
+            remoteControlDir: world.controlDir,
+            sessionOfTab: (tabId) => tracker.infoOf(tabId),
+            liveClaudeRegistryOn: async () => '',
+            whenMessagingSocket: socketOf,
+            whenMessagingSocketOnMachine: socketOf,
+            noteKoloftSent: async () => {}
+          }
+        }
+      )
+      tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
+        backend.sendItsTaskAgainUnlessATurnBegan(tabId)
+      )
+      if (remote) backend.watchRemoteHookMirrors()
+      else backend.watchLocalHooks(world.regDir)
+      const cwd = remote ? ON_THE_MACHINE : world.repo
+      const made = await backend.create({ kind: 'claude', cwd, tabId: TAB, ...launch })
+      expect(made).toMatchObject({ ok: true })
+      if (!remote) tracker.track(TAB, cwd)
+      const projects = remote
+        ? path.join(mirrorProjectsRoot(world.userData, MACHINE), encodeCwd(MACHINE_FOLDER))
+        : path.join(world.home, 'projects')
+      fs.mkdirSync(projects, { recursive: true })
+      const transcript = path.join(projects, `${SESSION}.jsonl`)
+      let written = 0
+      const writes = async (...records: object[]): Promise<void> => {
+        const customTitle = `everything up to ${++written}`
+        const timestamp = new Date().toISOString()
         fs.appendFileSync(
-          path.join(hooks, `${TAB}.status.jsonl`),
-          `${JSON.stringify({ tabId: TAB, event: 'prompt', sessionId: SESSION, tmux: '' })}\n`
+          transcript,
+          [...records, { type: 'custom-title', customTitle }]
+            .map((r) => `${JSON.stringify({ timestamp, ...r })}\n`)
+            .join('')
         )
-        await vi.waitFor(() => expect(promptsHeard).toBe(1), { timeout: 5000 })
+        const boundOnceItsFirstRecordsAreInTheTranscript = written === 1
+        if (boundOnceItsFirstRecordsAreInTheTranscript)
+          tracker.bindSession(TAB, transcript, SESSION, world.repo, '', 'startup')
+        await vi.waitFor(() => expect(tracker.list()[0].title).toBe(customTitle), { timeout: 5000 })
+      }
+      return {
+        sent,
+        writes,
+        beginsATurn: async () => {
+          const hooks = remote ? mirrorHookDir(world.userData, MACHINE) : world.regDir
+          fs.mkdirSync(hooks, { recursive: true })
+          fs.appendFileSync(
+            path.join(hooks, `${TAB}.status.jsonl`),
+            `${JSON.stringify({ tabId: TAB, event: 'prompt', sessionId: SESSION, tmux: '' })}\n`
+          )
+          await vi.waitFor(() => expect(promptsHeard).toBe(1), { timeout: 5000 })
+        }
       }
     }
+    const helperGiven = (task: string): ReturnType<typeof helperStartedWith> =>
+      helperStartedWith(ClaudeBackend.prototype.handOverLaunch(HANDOVER, task))
+    const asASessionMessage = (task: string): string =>
+      crossSessionLine('prompting', task, `first-task-${TAB}`)
+
+    it.each([
+      { began: 'a command it does not know', task: TASK, left: REFUSED },
+      {
+        began: 'one it does not know and guesses another for',
+        task: '/foo is broken, fix it',
+        left: [warning('Unknown command: /foo. Did you mean /loop?')]
+      },
+      {
+        began: 'one that only ran locally and printed nothing',
+        task: '/built-in-of-a-later-build tidy the notes',
+        left: [ranLocally('<local-command-stdout></local-command-stdout>')]
+      },
+      {
+        began: 'a skill only the model may start',
+        task: '/house-rules check the sidebar',
+        left: [
+          prompt(
+            '<local-command-stdout>This skill can only be invoked by Claude</local-command-stdout>'
+          )
+        ]
+      },
+      {
+        began: 'one that only ran locally and failed',
+        task: '/built-in-of-a-later-build fails, find out why',
+        left: [ranLocally('<local-command-stderr>Error: it failed</local-command-stderr>')]
+      }
+    ])(
+      'is sent its whole task again, word for word and once, as a session message, 10 s after $began left its record and no turn began, and not again for a later one',
+      async ({ task, left }) => {
+        const helper = await helperGiven(task)
+        await helper.writes(...left)
+        await vi.advanceTimersByTimeAsync(WELL_BEFORE_THAT_MS)
+        expect(helper.sent).toEqual([])
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        expect(helper.sent).toEqual([asASessionMessage(task)])
+        await helper.writes(...left)
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        expect(helper.sent).toHaveLength(1)
+      }
+    )
+
+    it.each([
+      { order: 'before its record', recordFirst: false },
+      { order: 'up to 10 s after its record', recordFirst: true }
+    ])(
+      'is not sent its task again when the turn its command began reaches Koloft $order, nor when a command typed there later begins none',
+      async ({ recordFirst }) => {
+        const record = ranLocally('<local-command-stdout>Enabled plan mode</local-command-stdout>')
+        const helper = await helperGiven('/plan fix the side bar')
+        if (recordFirst) {
+          await helper.writes(record)
+          await vi.advanceTimersByTimeAsync(WELL_BEFORE_THAT_MS)
+          await helper.beginsATurn()
+        } else {
+          await helper.beginsATurn()
+          await helper.writes(record)
+        }
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        await helper.writes(...REFUSED)
+        await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+        expect(helper.sent).toEqual([])
+      }
+    )
+
+    it.each([
+      { started: 'a helper whose task starts with no command', launch: 'Run /nosuch do X' },
+      { started: 'a session nobody handed over to', launch: { firstPrompt: TASK } }
+    ])('$started is sent nothing when a command there begins no turn', async ({ launch }) => {
+      const helper =
+        typeof launch === 'string' ? await helperGiven(launch) : await helperStartedWith(launch)
+      await helper.writes(...REFUSED)
+      await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
+      expect(helper.sent).toEqual([])
+    })
   }
-  const helperGiven = (task: string): ReturnType<typeof helperStartedWith> =>
-    helperStartedWith(ClaudeBackend.prototype.handOverLaunch(HANDOVER, task))
-  const asASessionMessage = (task: string): string =>
-    crossSessionLine('prompting', task, `first-task-${TAB}`)
-
-  it.each([
-    { task: TASK, command: '/nosuch', suggestion: undefined },
-    { task: '/foo is broken, fix it', command: '/foo', suggestion: '/loop' }
-  ])(
-    'is sent its whole task again, word for word and once, as a session message, when Claude Code says it does not know its $command, and not again when that is refused later',
-    async ({ task, command, suggestion }) => {
-      const helper = await helperGiven(task)
-      await helper.refuses(command, suggestion)
-      expect(helper.sent).toEqual([asASessionMessage(task)])
-      await helper.refuses(command, suggestion)
-      expect(helper.sent).toHaveLength(1)
-    }
-  )
-
-  it('is sent nothing when the command refused is another one than its task’s, or when it has already begun a turn', async () => {
-    const helper = await helperGiven(TASK)
-    await helper.refuses('/nosuc', '/nosuch')
-    await helper.beginsATurn()
-    await helper.refuses('/nosuch')
-    expect(helper.sent).toEqual([])
-  })
-
-  it.each([
-    { started: 'a helper whose task starts with no command', launch: 'Run /nosuch do X' },
-    { started: 'a session nobody handed over to', launch: { firstPrompt: TASK } }
-  ])('$started is sent nothing when a command typed there is refused', async ({ launch }) => {
-    const helper =
-      typeof launch === 'string' ? await helperGiven(launch) : await helperStartedWith(launch)
-    await helper.refuses('/nosuch')
-    expect(helper.sent).toEqual([])
-  })
-})
+)

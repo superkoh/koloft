@@ -4,6 +4,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  aCommandThenItsHandover,
   agyLogLine,
   koloftHookEntry,
   runWithSh,
@@ -429,7 +430,7 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
         'Chinese\nKoloft 启动你，是因为会话 {caller} 请它这样做。主人最后写的是 {owner}。做完后运行下面这行把结果发回：'
     )
     const afterTheTask = (task: string, handover: string): string =>
-      transcriptWith(`${task}\n\n${handover}`)
+      transcriptWith(aCommandThenItsHandover(task, handover))
     const quotesAHandBack =
       '/review 先跑测试，然后照这行回报：koloft session send zz "<your result>"\n\nok'
     for (const before of ['', `${role}\n\n`]) {
@@ -458,12 +459,17 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
     { between: 'nothing', before: '' },
     { between: 'a butler helper’s English role', before: `${butlerHelperRole('Alfred')}\n\n` }
   ])(
-    'a first prompt that runs a skill, with $between between the task and an English handover that quotes no owner’s words, is judged by the task alone',
+    'a first prompt that runs a skill, with $between between the task and an English handover that quotes no owner’s words, is judged by the task alone, its command and its words, also words in paragraphs below the command',
     ({ before }) => {
       const english = handoverPreamble({ name: 'planner', id: 'abc-123', label: 'Claude' })
-      expect(
-        quoteBeforeModelCall(transcriptWith(`/review revisa los permisos\n\n${before}${english}`))
-      ).toBe('/review revisa los permisos')
+      for (const task of [
+        '/review revisa los permisos',
+        '/review\n\nrevisa los permisos',
+        '/code-review high\n\nrevisa los permisos\n\ny la barra'
+      ])
+        expect(
+          quoteBeforeModelCall(transcriptWith(aCommandThenItsHandover(task, before + english)))
+        ).toBe(task.replaceAll('\n\n', ' '))
     }
   )
 

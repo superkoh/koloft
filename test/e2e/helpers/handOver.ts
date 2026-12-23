@@ -40,7 +40,7 @@ async function agyIsToldTheHandoverOnceAfterItsTask(
   await expect.poll(() => typedWithAHandover().length, FIRST_TURN_WITHIN).toBe(1)
   const [firstPrompt] = typedWithAHandover()
   expect(
-    firstPrompt.startsWith(`<USER_REQUEST>\n${TASK_THAT_RUNS_A_SKILL}\n\n${HANDOVER_STARTS}`),
+    firstPrompt.startsWith(`<USER_REQUEST>\n${TASK_THAT_RUNS_A_SKILL}\n\n\n${HANDOVER_STARTS}`),
     firstPrompt
   ).toBe(true)
   toldOnceToSendItsResultTo(parentId, firstPrompt)

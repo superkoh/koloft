@@ -1311,13 +1311,13 @@ esac
     it.each([
       { first: 'a line that runs a skill', typed: '/review the sidebar width' },
       {
-        first: 'the task Koloft sends again as a message, as Claude Code did not know its command',
+        first: 'the task Koloft sends again as a message, as its command began no turn',
         typed: JSON.parse(
           crossSessionLine('bypass', '/reveiw the sidebar width', 'first-task-tabSkill')
         ).message.content as string
       }
     ])(
-      'the handover Koloft leaves beside a Claude child’s first prompt, $first, reaches the model whole with that prompt, ahead of the reminder in the owner’s language, and with nothing else: not at the session’s start, not with a tool call or a prompt after it',
+      'the handover Koloft leaves beside a Claude child’s first prompt, $first, reaches the model whole with that prompt, ahead of the reminder in the owner’s language, and with nothing else: not at the session’s start, not with a tool call or a prompt after it, whose own words then set the language',
       ({ typed }) => {
         const ownerWords = '帮我看看 "侧栏" 为什么\n变宽了 « » \\ 😀'
         const handover = handoverPreamble({
@@ -1337,8 +1337,8 @@ esac
         expect(quotedPrompt(regDir, tab)).toBe(ownerWords)
 
         expect(reminder(tool(tab), 'PostToolUse')).toMatch(writesIn('Chinese'))
-        expect(reminder(prompt(tab, '/review 再看一遍'), 'UserPromptSubmit')).toMatch(
-          writesIn('Chinese')
+        expect(reminder(prompt(tab, 'もう一度見てください'), 'UserPromptSubmit')).toMatch(
+          writesIn('Japanese')
         )
       }
     )

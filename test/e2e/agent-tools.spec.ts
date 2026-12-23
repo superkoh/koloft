@@ -621,6 +621,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     page,
     env
   }) => {
+    test.setTimeout(120_000)
     const TASK = '/nosuch the docs'
     const sentAgain = (): string[] => {
       const taken = path.join(env.home, 'fake-claude-peer.jsonl')
