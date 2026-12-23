@@ -64,7 +64,7 @@ import {
 } from './codexMachine'
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
-import { writeTabPassFile } from '../../../main/remote/launch'
+import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import { problemOf, sshLinkBroke } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
@@ -134,7 +134,7 @@ import { resolveCodexRuntime, updateCodex } from './codexRuntime'
 import { MIN_CODEX_VERSION, TESTED_CODEX_LINE } from '../shared/codexMinimum'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
-import { passOf, TAB_PASS_ENV } from '../../../main/tabPass'
+import { letSpeakFor, passOf, TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
 import { bashEnvFileIn, loginShellIsBash } from '../../../main/openShimScript'
 import { aboveItsTools } from '../../../main/agentLift'
 import { markAttached } from '../../../main/tabIds'
@@ -661,8 +661,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const r = await this.machine(machine).run(
       serverOfThreadCmd(this.machineDeps().instance, threadId)
     )
-    const key = r.code === 0 ? r.stdout.toString('utf8').trim() : ''
+    const [key = '', ...env] = r.code === 0 ? r.stdout.toString('utf8').trim().split('\n') : []
     if (!key) return tabId
+    assertSafeNames(key)
+    const value = (name: string): string | undefined =>
+      env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1)
+    const earlier = value(TAB_ID_ENV)
+    const pass = value(TAB_PASS_ENV)
+    if (earlier && pass && earlier !== tabId) letSpeakFor(earlier, pass, tabId)
     markAttached(tabId, true)
     return key
   }

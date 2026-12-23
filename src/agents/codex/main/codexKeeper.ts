@@ -8,6 +8,7 @@ const STOP_GRACE_MS = 1200
 // ADR-0039 CODEX§47
 export const KEEPER_JS = `const net = require('net')
 const fs = require('fs')
+const path = require('path')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 const [S, restArg] = process.argv.slice(2)
@@ -137,8 +138,9 @@ async function stopTheServer() {
   for (const pid of tree) try { process.kill(pid, 'SIGTERM') } catch {}
   await wait(${STOP_GRACE_MS})
   for (const pid of tree) try { process.kill(pid, 'SIGKILL') } catch {}
-  for (const end of ['sock', 'pid', 'log', 'thread', 'keeper'])
-    fs.rmSync(S + '.' + end, { force: true })
+  const dir = path.dirname(S)
+  for (const name of fs.readdirSync(dir))
+    if (name.startsWith(path.basename(S) + '.')) fs.rmSync(path.join(dir, name), { force: true })
   process.exit(0)
 }
 

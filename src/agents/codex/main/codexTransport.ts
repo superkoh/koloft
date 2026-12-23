@@ -195,7 +195,8 @@ class OwnedTree {
     readonly root: number,
     private exited: () => boolean,
     owned: OwnedProcesses = [],
-    private sampled: (rows: ProcessRow[]) => void = () => {}
+    private sampled: (rows: ProcessRow[]) => void = () => {},
+    private takesItsGroup = true
   ) {
     this.owned = new Map(owned)
   }
@@ -274,7 +275,10 @@ class OwnedTree {
       if (current.get(pid)?.started !== started) this.owned.delete(pid)
     }
     for (const row of rows) {
-      if ((takesInItsGroup && row.pgid === root) || (!this.exited() && row.pid === root))
+      if (
+        (takesInItsGroup && this.takesItsGroup && row.pgid === root) ||
+        (!this.exited() && row.pid === root)
+      )
         this.owned.set(row.pid, row.started)
     }
     let changed = true
@@ -435,7 +439,7 @@ class ListeningCodexServer implements CodexUpstream {
     private failure: (error: Error) => void,
     adopt?: ListeningServerFacts
   ) {
-    this.ready = adopt ? Promise.resolve(this.adopt(adopt)) : this.spawn()
+    this.ready = adopt ? this.adopt(adopt) : this.spawn()
     void this.ready.catch(() => {})
   }
 
@@ -447,8 +451,11 @@ class ListeningCodexServer implements CodexUpstream {
     return this.facts && { ...this.facts, owned: [...(this.tree?.owned ?? [])] }
   }
 
-  private adopt(facts: ListeningServerFacts): void {
+  private async adopt(facts: ListeningServerFacts): Promise<void> {
     this.facts = facts
+    const table = await sharedProcessTable.fresh()
+    const row = table?.rows.find((r) => r.pid === facts.pid)
+    const anotherProcess = !!row && !!facts.started && row.started !== facts.started
     this.tree = new OwnedTree(
       facts.pid,
       () => this.exited || !pidAlive(facts.pid),
@@ -456,8 +463,10 @@ class ListeningCodexServer implements CodexUpstream {
       (rows) => {
         const row = rows.find((r) => r.pid === facts.pid)
         if (!row || (facts.started && row.started !== facts.started)) this.gone()
-      }
+      },
+      !anotherProcess
     )
+    if (anotherProcess || (table && !row)) return this.gone()
     this.tree.watch()
   }
 

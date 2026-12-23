@@ -52,7 +52,7 @@ import {
 } from '../../../main/hookFiles'
 import { OWNING_TAB_ENV } from '../../../main/owningTabEnv'
 import { KEEPER_FILE, KEEPER_JS } from './codexKeeper'
-import { CURRENT_TAB_FILE_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
+import { TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
 
 export const ENSURE_CODEX_FILE = 'ensure-codex.sh'
 
@@ -289,13 +289,11 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}S="${serversDir(s.instance)}/${s.serverKey}"
-this_tab() { (umask 077; printf 'KOLOFT_TAB_ID=%s\\n${TAB_PASS_ENV}=%s\\n' ${s.tabId} "$${TAB_PASS_ENV}" > "$S.tab"); }
-[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && { this_tab; exit 0; }
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null && exit 0
 rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"
-this_tab
 ${ownerWords}${loginPathToo}
 (
-${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; ${CURRENT_TAB_FILE_ENV}="$S.tab"; export CODEX_HOME PATH ${CURRENT_TAB_FILE_ENV}
+${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
   ${CODEX_SHELL_WROTE_ENV}="${REMOTE_HOOK_DIR}/${s.tabId}${SHELL_WROTE_SUFFIX}"; ${CODEX_SENT_WORDS_ENV}="${remoteSentWordsFile(s.tabId)}"
   export ${CODEX_REPLY_LANGUAGE_ENV} ${CODEX_SAID_ENV} ${NOTICE_ENV} ${CODEX_SHELL_WROTE_ENV} ${CODEX_SENT_WORDS_ENV}
@@ -337,6 +335,8 @@ export function codexLaunchLine(s: CodexLaunchLineSpec): string {
 }
 
 // CODEX§16
+const KEPT_BY_ITS_KEEPER = `case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *${KEEPER_FILE}*) true ;; *) false ;; esac`
+
 const STOP_SERVER_FN = `tree_of() {
   ps -eo pid=,ppid= | awk -v r="$1" '{ p[$1] = $2 } END { s[r] = 1; do { c = 0; for (x in p) if (!(x in s) && (p[x] in s)) { s[x] = 1; c = 1 } } while (c); for (x in s) print x }'
 }
@@ -362,6 +362,7 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
+  k="$1"; ${KEPT_BY_ITS_KEEPER} && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }`
 
@@ -380,13 +381,11 @@ export function sweepCodexServersCmd(instance: string): string {
   )
 }
 
-const KEPT_BY_ITS_KEEPER = `case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *${KEEPER_FILE}*) true ;; *) false ;; esac`
-
-// ADR-0039 CODEX§47
+// ADR-0039 CODEX§47 PLATFORM§100
 export function serverOfThreadCmd(instance: string, threadId: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
-    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; exit 0; }; done\nexit 0`,
+    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; p="$(cat "$D/$k.pid" 2>/dev/null)"; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
     [threadId]
   )
 }

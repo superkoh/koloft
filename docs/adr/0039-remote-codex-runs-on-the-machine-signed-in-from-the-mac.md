@@ -27,10 +27,13 @@ the tab's client, and that writes those threads' ids next to the server. While n
 client is there and every thread rests with no command running, the keeper ends the server
 after the same 30 minutes a terminal rests on the Mac (ADR-0062). Resuming a thread that a
 kept server still holds joins that server; the server's `KOLOFT_TAB_ID` and pass are the old
-tab's, so the tab writes its own to a file the server names, and the `koloft` command reads
-them from there. The first launch or side question on a machine in each app run ends the
+tab's, so Koloft reads them from the server's environment as it joins and lets the old tab's
+id and pass speak for the new tab. The first launch or side question on a machine in each app run ends the
 servers with no live keeper, the side app-server too.
 **Rejected**:
+- The joining tab writing its id and pass to a file beside the server for the `koloft` command
+  to read: an agent of another tab on the machine reads that file and acts
+  as this tab (ADR-0052). The server's environment holds that pass from its start anyway.
 - The TUI in tmux on the machine, like Claude: Koloft would need a relay and node on
   the machine to see the frames, and a second copy of everything CodexObservation does.
 - One shared app-server per machine: one process holds one login and one environment,

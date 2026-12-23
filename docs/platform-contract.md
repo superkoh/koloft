@@ -5640,3 +5640,14 @@ signals `-pgid` only while the check says the group is there.
 - Measured 2026-12-23 in the Docker SSH lab (Debian, OpenSSH, `/usr/bin/setsid`, node
   22.23), the script sent by Koloft's Codex tab launch.
 
+
+## §100 Reading another process's environment
+
+- **Linux**: `/proc/<pid>/environ` holds the environment a process started with, as
+  NUL-separated `NAME=value`; `cat` by a process of the same user printed a stand-in
+  `KOLOFT_TAB_PASS` of a background `sleep`. Measured 2026-12-22 in the Docker SSH lab
+  (Debian, as `kuser`).
+- **macOS**: there is no `/proc`. `ps -E -ww -o command= -p <pid>` prints a process's
+  command line followed by its environment, space-separated, for a process of the same
+  user: it printed a stand-in `KOLOFT_TAB_PASS` of the Codex CLI's own signed
+  `codex app-server`. For `/bin/sleep`, a platform binary, it showed no variable. Measured 2026-12-22 on macOS 27.2, `/bin/ps`.
