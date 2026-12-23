@@ -1,4 +1,4 @@
-import { SEARCH_URL } from '@shared/browserRoute'
+import { madeInsideAPage, SEARCH_URL } from '@shared/browserRoute'
 import { loadList, saveList } from './components/filesModel'
 
 export interface HistoryEntry {
@@ -27,7 +27,8 @@ export function remember(
   visitIn?: string
 ): readonly HistoryEntry[] {
   const key = historyKey(url)
-  if (!key || key === 'about:blank' || key.startsWith(SEARCH_URL)) return list
+  if (!key || key === 'about:blank' || key.startsWith(SEARCH_URL) || madeInsideAPage(key))
+    return list
   const old = list.find((e) => e.url === key)
   const visits = visitIn
     ? { ...old?.visits, [visitIn]: (old?.visits?.[visitIn] ?? 0) + 1 }

@@ -158,6 +158,19 @@ export function breakConnection(env: E2EEnv): void {
   fs.writeFileSync(path.join(stateDir(env), 'hb-fail'), '')
 }
 
+export function breakLinkOnCallsNaming(
+  env: E2EEnv,
+  text: string,
+  from: number,
+  long: number
+): void {
+  fs.rmSync(path.join(stateDir(env), 'link-breaks-counted'), { force: true })
+  fs.writeFileSync(
+    path.join(stateDir(env), 'link-breaks'),
+    JSON.stringify({ onCallsNaming: text, from, long })
+  )
+}
+
 export function dropTabLinkWhileItsSessionDies(env: E2EEnv, pid: number): void {
   fs.writeFileSync(path.join(stateDir(env), 'tab-link-drop'), '')
   killSession(pid, env)
@@ -191,7 +204,8 @@ export function letHookPullsThrough(env: E2EEnv): void {
 }
 
 export function healConnection(env: E2EEnv): void {
-  fs.rmSync(path.join(stateDir(env), 'hb-fail'), { force: true })
+  for (const broken of ['hb-fail', 'link-breaks'])
+    fs.rmSync(path.join(stateDir(env), broken), { force: true })
 }
 
 export function setNextRemoteSessionTitle(env: E2EEnv, title: string): void {

@@ -167,6 +167,7 @@ export interface ToolShimAsk {
   userBashEnv?: string
   open(target: string): void
   agent: ((dir: string, name: string, raw: unknown) => void) | undefined
+  takesBack?: OpenShim
 }
 
 export interface ToolShim {

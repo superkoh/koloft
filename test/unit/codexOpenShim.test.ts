@@ -103,6 +103,19 @@ describe('Codex open shim', () => {
     const { realArgs } = runShim(['page.html'])
     expect(realArgs).toEqual(['page.html'])
   })
+
+  // ADR-0062
+  it('while Koloft is away and the tab goes on, passes everything to the real open, and asks Koloft again once the next one is there', () => {
+    const pidFile = path.join(base, 'the-koloft-there-is')
+    shim = writeOpenShim(path.join(base, 'codex-open'), randomUUID(), undefined, undefined, pidFile)
+    const gone = spawnSync('/usr/bin/true').pid
+    for (const left of [undefined, gone]) {
+      if (left) fs.writeFileSync(pidFile, String(left))
+      expect(runShim(['page.html'])).toEqual({ stdout: '', drops: [], realArgs: ['page.html'] })
+    }
+    fs.writeFileSync(pidFile, String(process.pid))
+    expect(runShim(['page.html'])).toMatchObject({ drops: [{ cwd }], realArgs: null })
+  })
 })
 
 describe('Codex open shim dotfile folder', () => {

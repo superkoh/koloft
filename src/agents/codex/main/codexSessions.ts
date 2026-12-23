@@ -743,9 +743,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return false
   }
 
-  async stopAll(deadlineMs?: number): Promise<void> {
+  async stopAll(whatOutlivesKoloftToo?: boolean, deadlineMs?: number): Promise<void> {
     await Promise.all([
-      super.stopAll(deadlineMs),
+      super.stopAll(whatOutlivesKoloftToo, deadlineMs),
       this.sideServers.closeAll(),
       this.machineSideServers.closeAll()
     ])

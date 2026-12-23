@@ -51,7 +51,7 @@ export interface ToolUseResult {
   agentId?: string
 }
 
-// CC§1 CC§2 CC§8 CC§9 CC§13 CC§34
+// CC§1 CC§2 CC§3 CC§8 CC§9 CC§13 CC§34
 export interface TranscriptRecord {
   type?: string
   subtype?: string
@@ -65,6 +65,7 @@ export interface TranscriptRecord {
   // CC§36
   thinkingDisplay?: string
   origin?: Origin
+  turnOrigin?: string
   message?: {
     id?: string
     model?: string
@@ -78,6 +79,8 @@ export interface TranscriptRecord {
     commandMode?: string
     prompt?: string
     origin?: Origin
+    model?: string
+    identity?: { modelId?: string }
   }
   content?: string
   summary?: string
