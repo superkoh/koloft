@@ -2180,7 +2180,26 @@ describe('CodexSessions', () => {
       () => false,
       () => probesThere
     )
-    return { ...saved, backend, inEveryStretchOfCallsThatFails }
+    const { key, worktreePath } = saved
+    const heldAtEachStart: string[][] = []
+    let tabs = 0
+    vi.mocked(deps.pty.nextId).mockImplementation(() => `pty-there-${++tabs}`)
+    vi.mocked(deps.pty.create).mockImplementation((options) => {
+      heldAtEachStart.push(fs.readdirSync(barePath(worktreePath)))
+      return { id: options.id } as ReturnType<typeof deps.pty.create>
+    })
+    const resumeBy = async (how: 'a click' | 'a resume with no mode') => {
+      let mode: 'rebuild' | 'direct' | undefined
+      if (how === 'a click') {
+        const plan = await backend.resumePlan(key)
+        if (plan.action !== 'rebuild' && plan.action !== 'direct') return plan
+        mode = plan.action
+      }
+      const resumed = await backend.resume({ sessionId: key, cwd: worktreePath, mode })
+      if (resumed.ok) await sessions.stop(resumed.id)
+      return resumed
+    }
+    return { worktreePath, heldAtEachStart, resumeBy, inEveryStretchOfCallsThatFails }
   }
 
   it.each([
@@ -2191,28 +2210,10 @@ describe('CodexSessions', () => {
   ] as const)(
     'a session on another machine whose worktree folder is half made, $shape, never starts in it by $how before it is whole, whichever call to that machine fails to connect, or whichever two in a row: the owner is told the machine did not answer, and the next resume starts it in the folder made whole (the shared stored-sessions resume, so Antigravity too; Koloft has a record of the worktree: $recorded)',
     async ({ how, shape, recorded }) => {
-      const { key, worktreePath, backend, inEveryStretchOfCallsThatFails } =
+      const { worktreePath, heldAtEachStart, resumeBy, inEveryStretchOfCallsThatFails } =
         await savedOnAMachineWhoseLinkBreaks(recorded)
-      const tree = barePath(worktreePath)
-      const half = leaveHalfMade(repo, tree, shape)
-      const heldAtEachStart: string[][] = []
-      let tabs = 0
-      vi.mocked(deps.pty.nextId).mockImplementation(() => `pty-there-${++tabs}`)
-      vi.mocked(deps.pty.create).mockImplementation((options) => {
-        heldAtEachStart.push(fs.readdirSync(tree))
-        return { id: options.id } as ReturnType<typeof deps.pty.create>
-      })
-      const resume = async () => {
-        let mode: 'rebuild' | 'direct' | undefined
-        if (how === 'a click') {
-          const plan = await backend.resumePlan(key)
-          if (plan.action !== 'rebuild' && plan.action !== 'direct') return plan
-          mode = plan.action
-        }
-        const resumed = await backend.resume({ sessionId: key, cwd: worktreePath, mode })
-        if (resumed.ok) await sessions.stop(resumed.id)
-        return resumed
-      }
+      const half = leaveHalfMade(repo, barePath(worktreePath), shape)
+      const resume = () => resumeBy(how)
 
       const answers = await inEveryStretchOfCallsThatFails(resume, async () => {
         expect(await resume()).toMatchObject({ ok: true, cwd: worktreePath })
@@ -2230,24 +2231,43 @@ describe('CodexSessions', () => {
     EVERY_STRETCH_TAKES_UP_TO_MS
   )
 
-  it('a session on another machine whose worktree folder is gone and whose worktree Koloft has no record of gets it made again there from its branch by a click, and starts in it (the shared stored-sessions resume, so Antigravity too)', async () => {
-    const { key, worktreePath, backend } = await savedOnAMachineWhoseLinkBreaks(false)
-    const tree = barePath(worktreePath)
-    const git = (...args: string[]) =>
-      execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
-        encoding: 'utf8'
-      }).trim()
-    git('-C', tree, 'commit', '-q', '--allow-empty', '-m', 'work')
-    git('worktree', 'remove', '--force', tree)
+  it.each([
+    { branch: 'its branch lives', startsFrom: 'the work on its branch' },
+    { branch: 'its branch is gone too', startsFrom: 'where the main checkout is' }
+  ])(
+    'a session on another machine whose worktree folder is gone, whose worktree Koloft has no record of, while $branch, is never said by a click to have lost its folder, whichever call to that machine fails to connect, or whichever two in a row: a call that fails while Koloft looks for the folder and its branch says the machine cannot be reached, and the next click makes the folder again from $startsFrom and starts in it (the shared stored-sessions resume, so Antigravity too)',
+    async ({ branch, startsFrom }) => {
+      const { worktreePath, heldAtEachStart, resumeBy, inEveryStretchOfCallsThatFails } =
+        await savedOnAMachineWhoseLinkBreaks(false)
+      const tree = barePath(worktreePath)
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+          encoding: 'utf8'
+        }).trim()
+      git('commit', '-q', '--allow-empty', '-m', 'where the main checkout is')
+      git('-C', tree, 'commit', '-q', '--allow-empty', '-m', 'the work on its branch')
+      const goesAway = () => {
+        git('worktree', 'remove', '--force', tree)
+        if (branch === 'its branch is gone too') git('branch', '-D', 'worktree-half')
+        sessions.worktrees.records.forgetUnusedAt(worktreePath)
+      }
+      goesAway()
+      const click = () => resumeBy('a click')
 
-    await expect(backend.resumePlan(key)).resolves.toMatchObject({ action: 'rebuild' })
-    await expect(
-      backend.resume({ sessionId: key, cwd: worktreePath, mode: 'rebuild' })
-    ).resolves.toMatchObject({ ok: true, cwd: worktreePath })
-    expect(git('-C', tree, 'branch', '--show-current')).toBe('worktree-half')
-    expect(git('-C', tree, 'log', '-1', '--format=%s')).toBe('work')
-    expect(fs.existsSync(path.join(tree, '.env'))).toBe(true)
-  })
+      const answers = await inEveryStretchOfCallsThatFails(click, async () => {
+        expect(await click()).toMatchObject({ ok: true, cwd: worktreePath })
+        expect(git('-C', tree, 'branch', '--show-current')).toBe('worktree-half')
+        expect(git('-C', tree, 'log', '-1', '--format=%s')).toBe(startsFrom)
+        goesAway()
+      })
+      expect(heldAtEachStart).toEqual(
+        heldAtEachStart.map(() => expect.arrayContaining(['.git', '.env']))
+      )
+      expect(answers).toContainEqual({ action: 'unavailable', reason: 'unreachable' })
+      expect(answers).not.toContainEqual({ action: 'unavailable', reason: 'no-cwd' })
+    },
+    EVERY_STRETCH_TAKES_UP_TO_MS
+  )
 
   it.each(['a git repository', 'no git repository'])(
     'a session in a folder a hook of another version-control tool made under .claude/worktrees of a root that is %s, with no .git and no worktree-<name> branch, starts again there by a click, and the folder is left as it is (the shared stored-sessions resume, so Antigravity too)',
