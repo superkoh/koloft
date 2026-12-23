@@ -1061,29 +1061,32 @@ test.describe('a REAL Codex tab with default permissions: an opt-in case; it spe
       path.join(env.home, '.codex', 'config.toml'),
       NO_TEMP_FOLDER_IN_THE_SANDBOX_SINCE_THE_TEST_WORKSPACES_LIVE_THERE
     )
-    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    seedSettings(env, {
+      hintsOff: true,
+      skipPermissions: false,
+      koloftPicks: { codex: { effort: 'low' } }
+    })
     const target = path.join(env.workspaces.b, 'approved-by-the-person.txt')
     const app = await launchApp(env)
     const page = await app.firstWindow()
     try {
       await waitBooted(page)
-      const started = await page.evaluate(
-        ([cwd, firstPrompt]) =>
-          window.api.terminal.create({ kind: 'codex', cwd, effort: 'low', firstPrompt }),
-        [
-          env.workspaces.a,
-          `Run exactly this one shell command, once: touch ${target} — it writes outside your workspace, so ask for it to run outside the sandbox (sandbox_permissions "require_escalated") in that same first call. Then reply with only the word ok.`
-        ]
+      await newSessionInWith(page, 'ws-a', 'Codex')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 90_000 })
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      await ask(
+        page,
+        row,
+        `Run exactly this one shell command, once: touch ${target} . It writes outside your workspace, so ask for it to run outside the sandbox (sandbox_permissions require_escalated) in that same first call. Then reply with only the word ok.`
       )
-      if (!started.ok) throw new Error('the Codex session did not start')
-      const row = page.locator(`.ws-tab[data-tab-id="${started.id}"]`)
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_REAL_MODEL_TURN_MS })
       await expect
-        .poll(() => terminalText(page, started.id), { timeout: 15_000 })
+        .poll(() => terminalText(page, tabId), { timeout: 15_000 })
         .toContain('Yes, proceed')
       expect(fs.existsSync(target)).toBe(false)
 
-      await page.evaluate((id) => window.api.terminal.write(id, 'y'), started.id)
+      await page.keyboard.press('y')
       await expect.poll(() => fs.existsSync(target), { timeout: 30_000 }).toBe(true)
       await expect(row).not.toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
     } catch (e) {
