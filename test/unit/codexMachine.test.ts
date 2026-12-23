@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   ENSURE_CODEX_FILE,
+  ENSURE_CODEX_SH,
   MachineCodexUpstream,
   codexTabScript,
   type ServerStartedAgain,
@@ -654,6 +655,36 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
     expect(wrote).toBe(
       `${REMOTE_HOOK_DIR.replace('$HOME', m.home)}/pty-earlier${SHELL_WROTE_SUFFIX}`
     )
+  })
+})
+
+describe('seeing to Codex on a machine', () => {
+  // CODEX§16
+  it('on a machine that already has that very Codex, still installs the node its keeper needs when the machine has none that runs it', () => {
+    const home = tempFolderGoneAfterTheTest('kcm-ensure-')
+    const bin = path.join(home, '.local', 'bin')
+    const codexBin = path.join(home, '.koloft', 'codex-cli', 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    fs.mkdirSync(codexBin, { recursive: true })
+    fs.writeFileSync(path.join(codexBin, 'codex'), '#!/bin/sh\necho "codex-cli 9.9.9"\n', {
+      mode: 0o755
+    })
+    fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho v18.20.0\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    fs.writeFileSync(
+      path.join(bin, 'curl'),
+      '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/curl-asked"\nexit 22\n',
+      { mode: 0o755 }
+    )
+
+    const ran = spawnSync('/bin/sh', ['-c', ENSURE_CODEX_SH, 'sh', '9.9.9'], {
+      env: { ...envOutsideATab(), HOME: home, PATH: '/usr/bin:/bin' },
+      encoding: 'utf8'
+    })
+
+    expect(ran.status).toBe(0)
+    expect(ran.stdout).toContain('installing node')
+    expect(read(home, 'curl-asked')).toMatch(/https:\/\/nodejs\.org\/dist\//)
   })
 })
 
