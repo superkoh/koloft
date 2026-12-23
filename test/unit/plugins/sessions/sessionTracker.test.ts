@@ -13,6 +13,7 @@ vi.mock('electron', async () => {
 })
 
 import {
+  appendLive,
   classifyUserPrompt,
   home,
   projectsRoot,
@@ -24,6 +25,7 @@ import {
   SID,
   useSessionTrackers
 } from '../../helpers/sessionTracker'
+import { filesToldToASessionThatWroteThemAll } from '../../helpers/toldToAnotherSession'
 
 useSessionTrackers()
 
@@ -153,6 +155,26 @@ describe('SessionTracker — file extraction from tool_use', () => {
     )
     expect(s4.liveWrites).toBe(3)
     expect(s4.files.find((f) => f.label === 'made.txt')?.access).toBe('wrote')
+  })
+
+  it('another open session is told only of what a resumed session writes now, a file from its transcript written again included, not of the rest of its old files', async () => {
+    const cwd = makeWorkspace({ 'old.md': 'a\n', 'again.md': 'a\n', 'new.md': 'a\n' })
+    const write = (file_path: string) => ({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path } }] },
+      timestamp: '2026-09-01T10:00:00.000Z',
+      cwd
+    })
+    const file = writeJsonl(cwd, SID, [write('old.md'), write('again.md')])
+    const tracker = newTracker()
+    tracker.track('tabOld', cwd)
+    tracker.bindSession('tabOld', file, SID, cwd, '', 'resume')
+    appendLive(file, write('again.md'), write('new.md'))
+    const s = await waitFor(
+      tracker,
+      (x) => x.tabId === 'tabOld' && x.files.length === 3 && x.liveWrites === 2
+    )
+    expect(await filesToldToASessionThatWroteThemAll(cwd, s)).toEqual(['again.md', 'new.md'])
   })
 
   // CC§2
