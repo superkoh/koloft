@@ -26,6 +26,7 @@ const KEPT_FOR_A_BUSY_KOLOFT_UNITS = 1024 * 1024
 const NOT_YET_DRAWN_UNITS = 4 * 1024 * 1024
 const ONE_TURN_UNITS = 16 * 1024
 const LOOKS_FOR_REST_AT_MOST_EVERY_MS = 60_000
+const ONLY_SETS_THE_WINDOW_TITLE = /^(?:\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
 interface NodePtysOwnWriteQueue {
   _writeStream?: { _writeQueue: unknown[] }
@@ -215,7 +216,7 @@ export function serveTerminals(
     if (outlivesKoloft) screens.tell(id, { open: { cols, rows } })
     send(told(id, { opened: { pid: proc.pid } }))
     proc.onData((text) => {
-      t.spokeSinceTheLastLook = true
+      if (!ONLY_SETS_THE_WINDOW_TITLE.test(text)) t.spokeSinceTheLastLook = true
       if (outlivesKoloft) {
         t.undrawnUnits += text.length
         screens.tell(id, { text })

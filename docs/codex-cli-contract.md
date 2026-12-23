@@ -7530,3 +7530,12 @@ the real TUI in a Python pty. One run of each unless counted.
   "Automatic reconnect could not restore this session… then reconnect with the same
   command." and "Reconnect failed — check the endpoint, then relaunch"; Enter there did not
   bring it back (the next message never reached the model).
+
+**A TUI that lost its app-server in the middle of a turn animates its window title for as long
+as it runs (measured 2026-12-23, codex-cli 0.179.0 on macOS, a stand-in model, 1 run).** Its
+screen printed "Reconnecting to server…" once; after that, for over 5 minutes until the test
+ended, it wrote only an OSC 0 title, `ESC ] 0 ; <spinner> <first prompt words> | <folder> BEL`,
+about every 100 ms, the spinner cycling. It kept doing so after the 120 s reconnect window
+the TUI shows for a client that was idle. Koloft's host therefore does not count a write that
+only sets the title as the screen speaking.
+
