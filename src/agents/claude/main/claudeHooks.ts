@@ -22,6 +22,7 @@ import {
   type WhatTheUserReads
 } from '@agents/kit/main/hookScriptParts'
 import {
+  BESIDE_FIRST_PROMPT_SUFFIX,
   levelShownFile,
   NOTICE_SUFFIX,
   READ_ITS_TMUX_SESSION_INTO_TM,
@@ -49,6 +50,12 @@ const ARMS: ArmBodies = {
   theOwnersWordsAfterTheOpening: (flag) =>
     `\n          if [ -n "$sent" ]; then save_quote; else ${flag}; fi ;;`
 }
+
+const HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS = 10_000
+const CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS = 1_500
+// CC§17
+export const HANDOVER_CHARS_A_HOOK_PASSES_WHOLE =
+  HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS - CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS
 
 export const START_IN_STATUS_LOG = 'inStatusLog'
 export const FROM_SESSION_FIELD = 'fromSession'
@@ -326,6 +333,9 @@ ${messageArms('        ', ARMS)}
               ;;
           esac ;;
       esac
+      # CC§17
+      beside="$reg/$tab${BESIDE_FIRST_PROMPT_SUFFIX}"
+      [ -f "$beside" ] && { flag="$(cat "$beside")$flag"; rm -f "$beside"; }
       remind_reply_language UserPromptSubmit "$flag"
     fi
     # CC§13 CC§14

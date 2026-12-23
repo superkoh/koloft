@@ -2,7 +2,7 @@ import os from 'os'
 import path from 'path'
 import type { SearchSnippet } from '@shared/types'
 import type { StartAgent } from '../../../main/agentServices'
-import { saidFile, seedHandedOverOwnerWords } from '../../../main/hookFiles'
+import { saidFile, seedBesideFirstPrompt, seedHandedOverOwnerWords } from '../../../main/hookFiles'
 import { SavedUsage } from '../../../main/savedUsage'
 import { loadSettings } from '../../../main/settings'
 import { statusLineSetting } from '../../../main/statuslineParts'
@@ -180,6 +180,7 @@ export const start: StartAgent = (koloft) => {
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+          leaveBesideFirstPrompt: (tabId, text) => seedBesideFirstPrompt(regDir, tabId, text),
           agentPlugin: () => (k.agentTools.enabled() ? k.agentTools.pluginFolder() : undefined),
           docsPlugin: k.docsPluginFolder,
           assistOf: k.assistOf,

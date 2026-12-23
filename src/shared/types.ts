@@ -568,6 +568,7 @@ export interface CreateTabOptions {
   effort?: CronEffort
   modelOnAccounts?: ModelOnAccounts
   firstPrompt?: string
+  besideFirstPrompt?: string
   name?: string
   // ADR-0026
   scheduled?: boolean

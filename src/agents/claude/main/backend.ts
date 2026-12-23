@@ -43,7 +43,7 @@ import type {
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '@core/agent/leavesTheMachine'
 import { machineOfItsTab, machinesWithItsTabs } from '@agents/kit/main/tabMachines'
 import { couldNotStopThere } from '@agents/kit/main/stopFailedThere'
-import { withHandover } from '@core/handOver'
+import { startsWithACommand, withHandover } from '@core/handOver'
 import { claudeWorktreeExitWatch } from './claudeWorktreeExitWatch'
 import {
   claudeMessages,
@@ -93,6 +93,7 @@ import {
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
   readAnythingIn,
+  HANDOVER_CHARS_A_HOOK_PASSES_WHOLE,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
   START_IN_STATUS_LOG,
@@ -504,8 +505,11 @@ export class ClaudeBackend implements SessionBackend {
     return this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
 
+  // CC§17
   handOverLaunch(handOver: string, task: string): HandOverLaunch {
-    return { firstPrompt: withHandover(handOver, task) }
+    return startsWithACommand(task) && handOver.length <= HANDOVER_CHARS_A_HOOK_PASSES_WHOLE
+      ? { firstPrompt: task, besideFirstPrompt: handOver }
+      : { firstPrompt: withHandover(handOver, task) }
   }
 
   async availability(): Promise<BackendAvailability> {
@@ -1628,6 +1632,7 @@ export class ClaudeBackend implements SessionBackend {
       effort: opts.effort,
       permission: opts.permission,
       firstPrompt: opts.firstPrompt,
+      besideFirstPrompt: opts.besideFirstPrompt,
       ownerWords: opts.ownerWords,
       name: opts.name,
       cols: opts.cols,

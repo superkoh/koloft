@@ -7585,6 +7585,30 @@ unset), its prompt both typed and given as the launch argument.
   `attachments` and writes no copy. Koloft's hook script (`writeClaudeHookScript`), fed
   the captured input of each build, and the 2.1.348 input with `attachments` taken out or
   put first, quoted the same prompt and wrote the same status line each time.
+- **Text after a `/<skill>` line in a first prompt is argument text and breaks skills that
+  read their arguments; the same text from the hook does not.** 2026-12-23, CC 2.1.357
+  linux-arm64 (npm), Docker `--network none`, a plain user, interactive in a python pty, a
+  scratch `HOME`, a stand-in Messages API logging each request, `--dangerously-skip-permissions
+  -- "<prompt>"`, one run each. "Handover" is Koloft's text for a session another one started.
+  - `/<skill> …`, blank line, handover: the body was sent, with the handover in
+    `<command-args>`, `$ARGUMENTS`, and any `$N` or named argument past the words given
+    (`$target` read `Koloft`). `/code-review high` and `/simplify` sent ``Review target:
+    `Koloft started you because …` ``. A body line `` !`echo got $ARGUMENTS` `` ran the handover
+    as shell: a syntax error on screen, and no request at all.
+  - `/<skill> …` alone, the handover as `UserPromptSubmit` `additionalContext`: the arguments
+    held only the words given for every one of these, also for `/init`, `/plan <words>` and a
+    skill with `disable-model-invocation: true`; the handover came right after the skill's
+    body, in a `system` message. The same through Koloft's own hook script (3 prompts).
+  - Handover, blank line, `/<skill> …`: as text, no body, plus a system line telling the model
+    to call the Skill tool if it is asked to; a `disable-model-invocation` skill gets that line too.
+  - A first word that is a path (`/etc/hostname …`, `/tmp/no/such.txt …`) went as plain text.
+    `/nosuch do X` sent no request: `Unknown command: /nosuch`.
+  - That text too is cut past 10,000 characters: 10,000 went whole, 10,001 became the
+    `<persisted-output>` note of §13.
+  - Whether a model then sends its result back was not run on the real CLI. Copied by hand into
+    the prompt of a Claude Code subagent: the handover after the skill's body, 3 of 3 ran
+    `koloft session send`; before it, as a `SessionStart` hook's text lands, 1 of 2. On 2.1.322
+    with real models, the `SessionStart` place gave 0 of 2.
 
 ## §18 A bracketed paste lands in the input box unsent
 

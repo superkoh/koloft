@@ -10,6 +10,7 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
+import { BESIDE_FIRST_PROMPT_SUFFIX, noticeLine } from '../../../main/hookFiles'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
 import {
   ACCOUNT_ENV_HELD_IN_MEMORY,
@@ -47,6 +48,7 @@ export interface ClaudeLaunch {
   effort?: CronEffort
   permission?: LaunchPermission
   firstPrompt?: string
+  besideFirstPrompt?: string
   ownerWords?: string
   name?: string
   role?: string
@@ -99,6 +101,7 @@ export interface MachineAccount {
 export interface ClaudeHereDeps {
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
+  leaveBesideFirstPrompt(tabId: string, text: string): void
   agentPlugin(): string | undefined
   docsPlugin(): string | undefined
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
@@ -176,6 +179,7 @@ export async function launchClaudeHere(
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)
       if (spec.ownerWords) d.handOverOwnerWords(tabId, spec.ownerWords)
+      if (spec.besideFirstPrompt) d.leaveBesideFirstPrompt(tabId, spec.besideFirstPrompt)
       return launchCommand
     },
     extraEnv: {
@@ -291,6 +295,7 @@ interface ClaudeTabPlace {
   tmuxName: string
   cwd: string
   ownerWords?: string
+  besideFirstPrompt?: string
   attaches?: boolean
 }
 
@@ -307,7 +312,10 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
     [`${tab.tabId}.tmux`]: tab.tmuxName,
     ...(!tab.attaches && {
       [`${tab.tabId}.json`]: JSON.stringify(c.settings),
-      ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText })
+      ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText }),
+      ...(tab.besideFirstPrompt && {
+        [`${tab.tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`]: noticeLine(tab.besideFirstPrompt)
+      })
     })
   }
 })
@@ -329,7 +337,11 @@ const trustOnTheMachine = (folder: string): string =>
 // CC§7
 function claudeFirstRun(tab: ClaudeTabPlace): string {
   const T = remoteTabPath(tab.tabId)
-  return `${tab.ownerWords ? `mkdir -p "${REMOTE_HOOK_DIR}" && mv -f "${T}".said* "${REMOTE_HOOK_DIR}/"\n` : ''}# CC§10
+  const forItsHooks = [
+    ...(tab.ownerWords ? [`"${T}".said*`] : []),
+    ...(tab.besideFirstPrompt ? [`"${T}${BESIDE_FIRST_PROMPT_SUFFIX}"`] : [])
+  ].join(' ')
+  return `${forItsHooks ? `mkdir -p "${REMOTE_HOOK_DIR}" && mv -f ${forItsHooks} "${REMOTE_HOOK_DIR}/"\n` : ''}# CC§10
 CJ="$HOME/.claude.json"
 if [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ]; then
   if [ ! -f "$CJ" ]; then printf '{"hasCompletedOnboarding":true}\\n' > "$CJ"
@@ -397,6 +409,7 @@ export async function launchClaudeOnMachine(
             tmuxName: opened.tmuxName,
             cwd,
             ownerWords: spec.ownerWords,
+            besideFirstPrompt: spec.besideFirstPrompt,
             attaches: !starts
           },
           {

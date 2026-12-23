@@ -5,7 +5,7 @@ import type { AgySessions } from './agySessions'
 import type { ResumeProbes } from '../../../main/resumePlan'
 import { storedBackend } from '@agents/kit/main/stored'
 import { agyMessages } from './agyMessages'
-import { withHandover } from '@core/handOver'
+import { startsWithACommand, withHandover } from '@core/handOver'
 import { storedAgentAsks } from '@agents/kit/main/keyAnswers'
 import { ESC, type AnswerKeys, type Question } from '@core/agent/ask'
 import { typedPieces } from '@core/typeKeys'
@@ -44,7 +44,12 @@ export function agyBackend(
       turns: (key, n) => sessions.readTurns(key, n),
       peerNames: () => async () => null,
       runningElsewhere: () => false,
-      handOverLaunch: (handOver, task) => ({ firstPrompt: withHandover(handOver, task) }),
+      // AGY§31
+      handOverLaunch: (handOver, task) => ({
+        firstPrompt: startsWithACommand(task)
+          ? `${task}\n\n${handOver}`
+          : withHandover(handOver, task)
+      }),
       // AGY§35
       worktreeExitWatch: () => undefined,
       showsAPanel: async () => undefined,
