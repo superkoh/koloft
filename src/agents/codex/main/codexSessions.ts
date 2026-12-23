@@ -477,6 +477,7 @@ interface CodexLaunch {
 
 const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 
+const MACHINE_STOPS_NOT_DONE_FILE = 'codex-machine-stops-not-done.json'
 const LOOKS_LIKE_A_TAB_ID = /^[\w-]+$/
 const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 
@@ -505,11 +506,37 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     update: updateCodex
   }
 
+  private readonly stopsNotDoneFile: string
+
   constructor(
     file: string,
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
+    this.stopsNotDoneFile = path.join(path.dirname(file), MACHINE_STOPS_NOT_DONE_FILE)
+  }
+
+  private machineStopsNotDone(): Record<string, string[]> {
+    try {
+      return record(JSON.parse(fs.readFileSync(this.stopsNotDoneFile, 'utf8'))) as Record<
+        string,
+        string[]
+      >
+    } catch {
+      return {}
+    }
+  }
+
+  private noteMachineStop(machine: string, serverKey: string, done: boolean): void {
+    const all = this.machineStopsNotDone()
+    const keys = new Set(all[machine] ?? [])
+    if (done) keys.delete(serverKey)
+    else keys.add(serverKey)
+    if (keys.size) all[machine] = [...keys]
+    else delete all[machine]
+    try {
+      fs.writeFileSync(this.stopsNotDoneFile, JSON.stringify(all))
+    } catch {}
   }
 
   // CODEX§14
@@ -698,6 +725,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     threadId: string,
     tabId: string
   ): Promise<string> {
+    await this.sweptOnce(machine)
     const r = await this.machine(machine).run(
       serverOfThreadCmd(this.machineDeps().instance, threadId)
     )
@@ -1782,12 +1810,16 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private sweptOnce(machine: string): Promise<void> {
     let swept = this.machinesSwept.get(machine)
     if (!swept) {
-      swept = this.machine(machine)
-        .run(sweepCodexServersCmd(this.machineDeps().instance))
-        .then(
-          () => {},
-          () => {}
-        )
+      const there = this.machine(machine)
+      const { instance } = this.machineDeps()
+      swept = (async () => {
+        for (const serverKey of this.machineStopsNotDone()[machine] ?? []) {
+          assertSafeNames(serverKey)
+          const r = await there.run(stopCodexServerCmd(instance, serverKey))
+          if (r.code === 0) this.noteMachineStop(machine, serverKey, true)
+        }
+        await there.run(sweepCodexServersCmd(instance))
+      })().catch(() => {})
       this.machinesSwept.set(machine, swept)
     }
     return swept
@@ -1833,7 +1865,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         }
         const title = this.shownTitleOf(run?.info)
         const key = run?.info?.sessionId ?? run?.resumeKey
+        this.noteMachineStop(machine, serverKey, false)
         const r = await there.run(stopCodexServerCmd(instance, serverKey))
+        if (r.code === 0) this.noteMachineStop(machine, serverKey, true)
         if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
           const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()

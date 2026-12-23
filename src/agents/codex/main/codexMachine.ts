@@ -407,9 +407,10 @@ exit 0`,
 
 export function stopCodexServerCmd(instance: string, tabId: string): string {
   assertSafeNames(instance, tabId)
-  return remoteShCommand(`D="${serversDir(instance)}"\n${STOP_SERVER_FN}\nstop_one "$1"\nexit 0`, [
-    tabId
-  ])
+  return remoteShCommand(
+    `trap '' HUP PIPE\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nstop_one "$1"\nexit 0`,
+    [tabId]
+  )
 }
 
 export function sweepCodexServersCmd(instance: string): string {
