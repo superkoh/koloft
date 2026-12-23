@@ -42,6 +42,7 @@ import {
   dirExistsSync,
   gitProbes,
   MachineOutOfReach,
+  worktreeNameAround,
   type ResumeProbes
 } from '../../../../src/main/resumePlan'
 import { isAHalfMadeWorktree, type TreeIo } from '../../../../src/main/sessionWorktrees'
@@ -61,6 +62,7 @@ import { worktreesOfOneAgent } from '../../helpers/worktreesOfOneAgent'
 import { seedRepo } from '../../helpers/gitShim'
 import {
   commitIncludeRules,
+  filesIn,
   HALF_MADE_SHAPES,
   leaveHalfMade,
   NO_GIT_FILE_BUT_STILL_LISTED
@@ -2120,7 +2122,8 @@ describe('CodexSessions', () => {
   async function aSavedSessionInAWorktreeOnAnotherMachine(
     io: () => TreeIo,
     dirExists: (dir: string) => Promise<boolean>,
-    run: StandInSetup['run']
+    run: StandInSetup['run'],
+    recorded = true
   ): Promise<{ key: string; worktreePath: string }> {
     seedRepo(repo)
     commitIncludeRules(repo)
@@ -2132,6 +2135,11 @@ describe('CodexSessions', () => {
     deps.remoteDirExists = dirExists
     sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)
     const workspace = keyedOn(LAB, repo)!
+    deps.projectInfo = (dir) => ({
+      root: workspace,
+      treeRoot: dir,
+      worktreeName: worktreeNameAround(barePath(dir))
+    })
     const { id, worktreePath } = await sessions.worktrees.create(workspace, 'half')
     const key = codexSessionKey(A, LAB)
     sessions.store.upsertMember({
@@ -2142,41 +2150,51 @@ describe('CodexSessions', () => {
       title: 'Saved',
       createdAt: 1,
       updatedAt: 1,
-      worktreeResourceId: id
+      worktreeResourceId: recorded ? id : undefined
     })
+    if (!recorded) sessions.worktrees.records.forgetUnusedAt(worktreePath)
     return { key, worktreePath }
   }
 
+  async function savedOnAMachineWhoseLinkBreaks(recorded: boolean) {
+    const { io, host, machine, inEveryStretchOfCallsThatFails } = anotherMachineWhoseLinkBreaks()
+    const saved = await aSavedSessionInAWorktreeOnAnotherMachine(
+      () => io,
+      host.dirExistsOrThrow,
+      (command) => ({ code: command === HAS_CODEX_HOME_CMD ? 1 : 0 }),
+      recorded
+    )
+    const probesThere: ResumeProbes = {
+      dirExists: (dir) =>
+        host.dirExistsOrThrow(dir).catch((error: Error) => {
+          throw new MachineOutOfReach(error.message)
+        }),
+      halfMade: (dir) => isAHalfMadeWorktree(dir, machine),
+      occupantOf: () => null,
+      ...gitProbes(host.gitOut)
+    }
+    const backend = storedBackend(
+      sessions,
+      ON_DISK,
+      { runningElsewhere: async () => false } as never,
+      () => false,
+      () => probesThere
+    )
+    return { ...saved, backend, inEveryStretchOfCallsThatFails }
+  }
+
   it.each([
-    { how: 'a click', shape: NO_GIT_FILE_BUT_STILL_LISTED },
-    { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[0] }
+    { how: 'a click', shape: NO_GIT_FILE_BUT_STILL_LISTED, recorded: true },
+    { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[0], recorded: true },
+    { how: 'a click', shape: HALF_MADE_SHAPES[0], recorded: false },
+    { how: 'a resume with no mode', shape: HALF_MADE_SHAPES[1], recorded: false }
   ] as const)(
-    'a session on another machine whose worktree folder is half made, $shape, never starts in it by $how before it is whole, whichever call to that machine fails to connect, or whichever two in a row: the owner is told the machine did not answer, and the next resume starts it in the folder made whole (the shared stored-sessions resume, so Antigravity too)',
-    async ({ how, shape }) => {
-      const { io, host, machine, inEveryStretchOfCallsThatFails } = anotherMachineWhoseLinkBreaks()
-      const { key, worktreePath } = await aSavedSessionInAWorktreeOnAnotherMachine(
-        () => io,
-        host.dirExistsOrThrow,
-        (command) => ({ code: command === HAS_CODEX_HOME_CMD ? 1 : 0 })
-      )
+    'a session on another machine whose worktree folder is half made, $shape, never starts in it by $how before it is whole, whichever call to that machine fails to connect, or whichever two in a row: the owner is told the machine did not answer, and the next resume starts it in the folder made whole (the shared stored-sessions resume, so Antigravity too; Koloft has a record of the worktree: $recorded)',
+    async ({ how, shape, recorded }) => {
+      const { key, worktreePath, backend, inEveryStretchOfCallsThatFails } =
+        await savedOnAMachineWhoseLinkBreaks(recorded)
       const tree = barePath(worktreePath)
       const half = leaveHalfMade(repo, tree, shape)
-      const probesThere: ResumeProbes = {
-        dirExists: (dir) =>
-          host.dirExistsOrThrow(dir).catch((error: Error) => {
-            throw new MachineOutOfReach(error.message)
-          }),
-        halfMade: (dir) => isAHalfMadeWorktree(dir, machine),
-        occupantOf: () => null,
-        ...gitProbes(host.gitOut)
-      }
-      const backend = storedBackend(
-        sessions,
-        ON_DISK,
-        { runningElsewhere: async () => false } as never,
-        () => false,
-        () => probesThere
-      )
       const heldAtEachStart: string[][] = []
       let tabs = 0
       vi.mocked(deps.pty.nextId).mockImplementation(() => `pty-there-${++tabs}`)
@@ -2200,6 +2218,7 @@ describe('CodexSessions', () => {
         expect(await resume()).toMatchObject({ ok: true, cwd: worktreePath })
         half.expectFinishedInPlace({ branch: 'worktree-half' })
         half.leaveHalfMadeAgain()
+        if (!recorded) sessions.worktrees.records.forgetUnusedAt(worktreePath)
       })
       expect(heldAtEachStart).toEqual(
         heldAtEachStart.map(() => expect.arrayContaining(['.git', 'missing.txt', 'folder', '.env']))
@@ -2209,6 +2228,51 @@ describe('CodexSessions', () => {
         expect(answers).toContainEqual({ action: 'unavailable', reason: 'unreachable' })
     },
     EVERY_STRETCH_TAKES_UP_TO_MS
+  )
+
+  it('a session on another machine whose worktree folder is gone and whose worktree Koloft has no record of gets it made again there from its branch by a click, and starts in it (the shared stored-sessions resume, so Antigravity too)', async () => {
+    const { key, worktreePath, backend } = await savedOnAMachineWhoseLinkBreaks(false)
+    const tree = barePath(worktreePath)
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+        encoding: 'utf8'
+      }).trim()
+    git('-C', tree, 'commit', '-q', '--allow-empty', '-m', 'work')
+    git('worktree', 'remove', '--force', tree)
+
+    await expect(backend.resumePlan(key)).resolves.toMatchObject({ action: 'rebuild' })
+    await expect(
+      backend.resume({ sessionId: key, cwd: worktreePath, mode: 'rebuild' })
+    ).resolves.toMatchObject({ ok: true, cwd: worktreePath })
+    expect(git('-C', tree, 'branch', '--show-current')).toBe('worktree-half')
+    expect(git('-C', tree, 'log', '-1', '--format=%s')).toBe('work')
+    expect(fs.existsSync(path.join(tree, '.env'))).toBe(true)
+  })
+
+  it.each(['a git repository', 'no git repository'])(
+    'a session in a folder a hook of another version-control tool made under .claude/worktrees of a root that is %s, with no .git and no worktree-<name> branch, starts again there by a click, and the folder is left as it is (the shared stored-sessions resume, so Antigravity too)',
+    async (root) => {
+      if (root === 'a git repository') seedRepo(repo)
+      deps.projectInfo = projectInfoFor
+      const folder = path.join(repo, '.claude', 'worktrees', 'half')
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(path.join(folder, 'work.txt'), 'kept by the other tool\n')
+      addMember(A, folder)
+      const key = codexSessionKey(A)
+      const backend = storedBackend(
+        sessions,
+        ON_DISK,
+        { runningElsewhere: async () => false } as never,
+        () => false
+      )
+
+      expect(await backend.resumePlan(key)).toMatchObject({ action: 'direct' })
+      expect(await backend.resume({ sessionId: key, cwd: folder, mode: 'direct' })).toMatchObject({
+        ok: true,
+        cwd: folder
+      })
+      expect(filesIn(folder)).toEqual({ 'work.txt': 'kept by the other tool\n' })
+    }
   )
 
   it('a restart of a session in a worktree on a machine that wants a password, so that every call Koloft makes there on its own is refused, still opens its tab, where the owner signs in (the shared stored-sessions resume, so Antigravity too)', async () => {
