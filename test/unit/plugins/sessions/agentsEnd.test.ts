@@ -21,7 +21,7 @@ interface SessionsKeptInAStore {
   rows(workspace: string): BackendSessionRow[]
   threadGone(key: string): boolean
   hasProcesses(): boolean
-  stopAll(): Promise<void>
+  stopAll(whatOutlivesKoloftToo: boolean): Promise<void>
   hasTab(tabId: string): boolean
   aliveTabFor(key: string): string | undefined
   stop(tabId: string, nativeExitCode?: number): Promise<void>
@@ -58,6 +58,7 @@ const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
   runningElsewhere: () => false,
   worktreeExitWatch: () => undefined,
   showsAPanel: async () => undefined,
+  takeBack: async () => {},
   stopBackground: async () => null,
   send: async () => 'taken',
   mightNotTakeAMessageNow: async () => false,
@@ -192,7 +193,8 @@ describe('quitting Koloft, as the agents are asked about it', () => {
     ])
     const waits = backends.holdsQuitUntilAgentsEnded(
       () => said.push('quit again'),
-      () => said.push('failed')
+      () => said.push('failed'),
+      true
     )
     expect(waits).toBe(false)
     expect(said).toEqual([])
@@ -221,8 +223,8 @@ describe('quitting Koloft, as the agents are asked about it', () => {
     const failed = (backend: BackendId, error: unknown): void =>
       void said.push(`${backend} failed: ${String(error)}`)
 
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed)).toBe(true)
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed)).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, true)).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, true)).toBe(true)
     expect(said).toEqual(['codex ends', 'agy ends'])
 
     agyEnded.reject(new Error('its tmux would not answer'))
@@ -233,7 +235,7 @@ describe('quitting Koloft, as the agents are asked about it', () => {
     await everyPromiseStepRan()
     expect(said.slice(3)).toEqual(['quit again'])
 
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed)).toBe(false)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, failed, true)).toBe(false)
     expect(said).toHaveLength(4)
   })
 
@@ -245,7 +247,7 @@ describe('quitting Koloft, as the agents are asked about it', () => {
       sessionsOf('agy', { stopAll: () => agyEnded.promise })
     ])
     const quitAgain = (): void => void said.push('quit again')
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {})).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, true)).toBe(true)
     await everyPromiseStepRan()
     expect(said).toEqual([])
     agyEnded.resolve()
@@ -263,11 +265,30 @@ describe('quitting Koloft, as the agents are asked about it', () => {
       })
     ])
     const quitAgain = (): void => void said.push('quit again')
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {})).toBe(false)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, true)).toBe(false)
     codexHasWork = true
-    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {})).toBe(true)
+    expect(backends.holdsQuitUntilAgentsEnded(quitAgain, () => {}, true)).toBe(true)
     await everyPromiseStepRan()
     expect(said).toEqual(['codex ends', 'quit again'])
+  })
+
+  it('each agent is told whether its sessions that can run on without Koloft end too, so a quit that keeps them ends only the others', async () => {
+    const asked: unknown[] = []
+    const quitThatEnds = (whatOutlivesKoloftToo: boolean): boolean =>
+      backendsOf([
+        sessionsOf('codex', {
+          hasProcesses: () => true,
+          stopAll: async (too) => void asked.push(too)
+        })
+      ]).holdsQuitUntilAgentsEnded(
+        () => {},
+        () => {},
+        whatOutlivesKoloftToo
+      )
+    quitThatEnds(false)
+    quitThatEnds(true)
+    await everyPromiseStepRan()
+    expect(asked).toEqual([false, true])
   })
 
   it('every agent that is there writes down what it still holds in memory, in the order of the list of agents; one that was not built is passed over', () => {

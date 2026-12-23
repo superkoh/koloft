@@ -724,11 +724,6 @@ export function CronJobsDialog({
     </div>
   )
 
-  const openAndClose = (open: () => void) => (): void => {
-    onClose()
-    open()
-  }
-
   const rowsOf = (job: CronJob, now: Date): { open: RunRow[]; past: RunRow[] } => ({
     open: liveRunsOf(cron.live, job.id).map((live) => {
       const words = liveWords(job, live)
@@ -742,11 +737,12 @@ export function CronJobsDialog({
           ? `Done — not closed: ${live.kept}`
           : words.charAt(0).toUpperCase() + words.slice(1),
         worktree: live.worktree,
-        open: openAndClose(() => visitAndReveal(live.tabId))
+        open: () => visitAndReveal(live.tabId)
       }
     }),
     past: job.history.map((h, i) => {
-      const session = h.sessionId ? identityOf(h.sessionId) : null
+      const id = h.sessionId
+      const backendId = id && identityOf(id)?.backendId
       return {
         key: `${job.id}-${h.dueAt}-${i}`,
         job,
@@ -756,28 +752,26 @@ export function CronJobsDialog({
         text: histText(h),
         worktree: h.worktree,
         folder: histFolder(h),
-        ...(h.sessionId && session
-          ? {
-              open: openAndClose(() =>
-                openSessionById({
-                  id: h.sessionId!,
-                  backendId: session.backendId,
-                  title: job.name
-                })
-              )
-            }
-          : {})
+        open:
+          id && backendId ? () => openSessionById({ id, backendId, title: job.name }) : undefined
       }
     })
   })
 
   const renderRow = (r: RunRow): JSX.Element => {
+    const { open } = r
     return (
       <div
-        className={'hist-row' + (r.open ? ' opens' : '')}
+        className={'hist-row' + (open ? ' opens' : '')}
         key={r.key}
-        title={r.open && "Open this run's session"}
-        onClick={r.open}
+        title={open && "Open this run's session"}
+        onClick={
+          open &&
+          (() => {
+            onClose()
+            open()
+          })
+        }
       >
         <span className="hist-when">{r.when}</span>
         <div className="hist-main">

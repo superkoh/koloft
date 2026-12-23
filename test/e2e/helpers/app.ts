@@ -63,6 +63,10 @@ function keepWhatTheFakesWrote(env: E2EEnv, testInfo: TestInfo): void {
 }
 
 export async function quitAndClose(app: ElectronApplication): Promise<void> {
+  await app.close().catch(() => {})
+}
+
+async function stopAllAndQuit(app: ElectronApplication): Promise<void> {
   const win = app.windows()[0]
   if (win) {
     const exitedArmedBeforeApprovalSinceMainQuitsInsideIt = app
@@ -75,7 +79,6 @@ export async function quitAndClose(app: ElectronApplication): Promise<void> {
     // ADR-0021
     if (approved) await exitedArmedBeforeApprovalSinceMainQuitsInsideIt
   }
-  await app.close().catch(() => {})
 }
 
 export async function launchApp(
@@ -104,6 +107,11 @@ export async function launchApp(
   }
   app.process().stdout?.on('data', keep)
   app.process().stderr?.on('data', keep)
+  const close = app.close.bind(app)
+  app.close = async () => {
+    await stopAllAndQuit(app)
+    await close()
+  }
   return app
 }
 

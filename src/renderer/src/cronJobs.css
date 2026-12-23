@@ -93,11 +93,6 @@
 .hist select {
   max-width: 260px;
   padding: 7px 10px;
-  background: var(--bg-0);
-  color: var(--fg);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-sm);
-  font-family: var(--font);
   font-size: 13px;
 }
 .hist-list {

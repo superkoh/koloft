@@ -151,7 +151,7 @@ export interface LaunchRequest {
 
 type MaybeAsync<T> = T | Promise<T>
 
-export type CarryOn = 'told' | 'undelivered' | 'outlived'
+export type CarryOn = 'told' | 'undelivered' | 'outlived' | 'ran-on'
 
 function whenSettled<T>(value: MaybeAsync<T>, then: (settled: T) => void): void {
   if (value instanceof Promise) void value.then(then)
@@ -324,18 +324,26 @@ function lineOf(run: Pick<LiveRun, RunFields>): Pick<HistoryLine, RunFields> {
   }
 }
 
-function insertLine(history: HistoryLine[], line: HistoryLine, belowNewerRuns = false): void {
+function lineForTheNextKoloft(run: LiveRun): HistoryLine {
+  const line: HistoryLine = { ...lineOf(run), state: 'ended' }
+  if (run.state === 'launching') return { ...line, startingInTab: run.tabId }
+  if (!run.sessionId) return line
+  return {
+    ...line,
+    liveState: run.state,
+    ...(run.state === 'failed' && run.error ? { error: run.error } : {}),
+    ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
+    ...(run.closing === 'after-sessions-it-started'
+      ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
+      : {})
+  }
+}
+
+function addLine(history: HistoryLine[], line: HistoryLine, belowNewerRuns = false): void {
   const older = belowNewerRuns ? history.findIndex((h) => h.dueAt < line.dueAt) : 0
   const at = Math.min(older < 0 ? history.length : older, MAX_HISTORY - 1)
   history.splice(at, 0, line)
   if (history.length > MAX_HISTORY) history.length = MAX_HISTORY
-}
-
-function withOpenRunsAsEnded(job: CronJob, open: LiveRun[]): CronJob {
-  if (open.length === 0) return job
-  const history = [...job.history]
-  for (const run of open) insertLine(history, { ...lineOf(run), state: 'ended' }, true)
-  return { ...job, history }
 }
 
 function headlines(left: string[]): string {
@@ -392,6 +400,7 @@ export class CronRunner {
   private folders: Record<string, number> = {}
   private foldersRound = 0
   private live = new Map<string, LiveRun>()
+  private liveRunsSaved = '[]'
   private runEpoch = new Map<string, number>()
   private jobEpoch = new Map<string, number>()
   private cardCounts = new Map<string, number>()
@@ -520,7 +529,7 @@ export class CronRunner {
         line.count = dues.length
         line.until = last
       }
-      insertLine(job.history, line)
+      addLine(job.history, line)
       missedEntries.push({ job, first, last, count: dues.length })
       wrote = true
     }
@@ -952,7 +961,6 @@ export class CronRunner {
       this.bumpEpoch(run.jobId)
       this.withdrawJobCards(run.jobId, 'Started')
     }
-    this.saveJobs()
     this.push()
   }
 
@@ -1000,6 +1008,18 @@ export class CronRunner {
     }
   }
 
+  startingTabIsBack(tabId: string): void {
+    for (const job of this.jobs) {
+      const i = job.history.findIndex((h) => h.startingInTab === tabId)
+      if (i < 0) continue
+      const [line] = job.history.splice(i, 1)
+      const startedAt = this.d.now()
+      this.live.set(tabId, { ...lineOf(line), jobId: job.id, tabId, state: 'launching', startedAt })
+      this.armTimer(tabId, this.d.bindDeadlineMs, () => this.onDeadline(tabId))
+      return this.push()
+    }
+  }
+
   private closeAtTheNextCheck(run: LiveRun, job: CronJob): void {
     if (job.autoClose) run.closing ??= 'soon'
     this.checkAgainLater(run)
@@ -1011,7 +1031,7 @@ export class CronRunner {
     const tellingOver = (told: CarryOn): void => {
       const job = this.byId(run.jobId)
       if (!this.cutOffByTheRestart.delete(tabId) || this.live.get(tabId) !== run || !job) return
-      if (this.d.turnUnderWay(tabId) && (told === 'outlived' || told === 'told')) return
+      if (this.d.turnUnderWay(tabId) && told !== 'undelivered') return
       const failed = this.d.failedTurn?.(tabId)
       if (failed !== undefined) {
         this.markRunFailed(run, failed)
@@ -1476,15 +1496,16 @@ export class CronRunner {
   }
 
   sweepLeftFolders(): void {
-    const mayHaveLeftAFolder = (h: HistoryLine): boolean => !!h.worktree && !h.removed
-    this.sweepSoon(
-      this.jobs.filter((job) => !hasLeftTheList(job, []) || job.history.some(mayHaveLeftAFolder))
-    )
+    this.sweepSoon(this.jobs)
   }
 
   private sweepSoon(jobs: CronJob[], leavingTabId?: string): void {
     if (!jobs.length) return
-    void Promise.allSettled(jobs.map((job) => this.sweep(job, leavingTabId))).then((results) => {
+    const roots = [...new Set(jobs.map((job) => job.workspacePath))]
+    const leftovers = new Map(roots.map((root) => [root, this.d.runLeftovers(root)]))
+    void Promise.allSettled(
+      jobs.map((job) => this.sweep(job, leftovers.get(job.workspacePath)!, leavingTabId))
+    ).then((results) => {
       results.forEach((r, i) => {
         if (r.status === 'rejected') this.d.toast(`⏰ ${jobs[i].name}: ${String(r.reason)}`)
       })
@@ -1492,11 +1513,15 @@ export class CronRunner {
     })
   }
 
-  private async sweep(job: CronJob, leavingTabId?: string): Promise<void> {
+  private async sweep(
+    job: CronJob,
+    leftovers: Promise<RunLeftovers>,
+    leavingTabId?: string
+  ): Promise<void> {
     const root = job.workspacePath
     const remote = isRemoteKey(root)
     const slug = slugOf(job.name)
-    const { folders, branched } = await this.d.runLeftovers(root)
+    const { folders, branched } = await leftovers
     const mayBeLeft = (h: HistoryLine, name: string): boolean =>
       !branched || !!h.kept || folders.includes(name) || branched.includes(name)
     const listed = remote ? [] : folders.filter((name) => isRunFolderOf(slug, name))
@@ -1530,25 +1555,7 @@ export class CronRunner {
       this.dropRun(run)
       const job = this.byId(run.jobId)
       if (!job) continue
-      insertLine(
-        job.history,
-        {
-          ...lineOf(run),
-          state: 'ended',
-          ...(run.sessionId &&
-          (run.state === 'running' || run.state === 'done' || run.state === 'failed')
-            ? {
-                liveState: run.state,
-                ...(run.state === 'failed' && run.error ? { error: run.error } : {}),
-                ...(run.letTheNextRunGo ? { letTheNextRunGo: true } : {}),
-                ...(run.closing === 'after-sessions-it-started'
-                  ? { sessionsItStartedOpen: run.sessionsItStartedOpen }
-                  : {})
-              }
-            : {})
-        },
-        !holdsTheNextRun(run)
-      )
+      addLine(job.history, lineForTheNextKoloft(run), !holdsTheNextRun(run))
     }
     this.saveJobs()
     this.push()
@@ -1685,13 +1692,8 @@ export class CronRunner {
     for (const run of this.live.values()) if (run.jobId === jobId) this.clearTimer(run.tabId)
   }
 
-  private saveJobs(): void {
-    const open = [...this.live.values()].filter((run) => run.sessionId)
-    this.d.store.save(this.jobs.map((job) => withOpenRunsAsEnded(job, liveRunsOf(open, job.id))))
-  }
-
   private writeHistory(job: CronJob, line: HistoryLine, belowNewerRuns = false): void {
-    insertLine(job.history, line, belowNewerRuns)
+    addLine(job.history, line, belowNewerRuns)
     this.saveJobs()
     this.push()
   }
@@ -1729,7 +1731,24 @@ export class CronRunner {
     }
   }
 
+  // ADR-0062
+  private saveJobs(): void {
+    const runs = [...this.live.values()]
+    this.liveRunsSaved = JSON.stringify(runs.map(lineForTheNextKoloft))
+    this.d.store.save(
+      this.jobs.map((job) => {
+        const live = runs.filter((run) => run.jobId === job.id)
+        if (!live.length) return job
+        const history = [...job.history]
+        for (const run of live) addLine(history, lineForTheNextKoloft(run), !holdsTheNextRun(run))
+        return { ...job, history }
+      })
+    )
+  }
+
   private push(): void {
+    const live = JSON.stringify([...this.live.values()].map(lineForTheNextKoloft))
+    if (live !== this.liveRunsSaved) this.saveJobs()
     this.d.push(this.buildState())
   }
 }

@@ -237,8 +237,12 @@ function claudeResultComesAtOnce(p: AskPayload, reply: string): boolean {
 }
 
 // CC§14
+const answerableMarker = (regDir: string, tabId: string): string =>
+  path.join(regDir, `${tabId}.answerable`)
+
+// CC§14
 export function markAnswerable(regDir: string, tabId: string, on: boolean): void {
-  const file = path.join(regDir, `${tabId}.answerable`)
+  const file = answerableMarker(regDir, tabId)
   if (on) fs.writeFileSync(file, '')
   else fs.rmSync(file, { force: true })
 }
@@ -274,6 +278,14 @@ export interface ClaudeAskDeps {
   showsDialogsClosing(tabId: string): boolean
   onThisMac(tabId: string): boolean
   onScreenNoSoonerThan(tabId: string): number
+}
+
+function readUnlessItsHookJustEnded(file: string): AskPayload | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as AskPayload
+  } catch {
+    return undefined
+  }
 }
 
 export class ClaudeAsks implements AgentAsks {
@@ -381,6 +393,19 @@ export class ClaudeAsks implements AgentAsks {
         : null
     }
     return watchAndSweepJsonDrops(dir, askFileWritten(0), askOfALiveHookSinceItsTabWasMarked)
+  }
+
+  takeBack(tab: string): void {
+    const dir = this.d.regDir()
+    if (fs.existsSync(answerableMarker(dir, tab))) this.answerable.set(tab, Date.now())
+    for (const name of fs.readdirSync(dir)) {
+      const parts = askFileParts(name)
+      if (parts?.tab !== tab || !pidAlive(Number(parts.hook))) continue
+      const ask = readUnlessItsHookJustEnded(path.join(dir, name))
+      if (!ask) continue
+      this.asks.delete(tab)
+      this.onAsk(tab, ask, parts.hook)
+    }
   }
 
   heard(tab: string, event: SessionEvent): void {

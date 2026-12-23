@@ -237,11 +237,7 @@ export function mergeEdit(job: CronJob, patch: CronPatch): CronSaveInput {
   }
 }
 
-export function findJob(
-  listed: CronJob[],
-  ref: string,
-  leftTheList: CronJob[] = []
-): Parsed<CronJob> {
+export function findJob(listed: CronJob[], ref: string, leftTheList: CronJob[]): Parsed<CronJob> {
   if (/^\d+$/.test(ref)) {
     const job = listed[Number(ref) - 1]
     if (job) return { ok: true, value: job }
@@ -376,22 +372,26 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     const runner = d.runner()
     if (!runner) return refused(RUNNER_NOT_READY)
     const { sub, ref, patch } = parsed.value
-    const { jobs: allJobs, live } = runner.jobsAndLive()
-    const jobsHere = allJobs.filter((j) => j.workspacePath === workspace)
-    const listed = jobsHere.filter((j) => !hasLeftTheList(j, live))
+    const jobsHere = (): { listed: CronJob[]; leftTheList: CronJob[]; live: LiveRun[] } => {
+      const { jobs, live } = runner.jobsAndLive()
+      const here = jobs.filter((j) => j.workspacePath === workspace)
+      return {
+        listed: here.filter((j) => !hasLeftTheList(j, live)),
+        leftTheList: here.filter((j) => hasLeftTheList(j, live)),
+        live
+      }
+    }
+    const { listed, leftTheList, live } = jobsHere()
     const now = d.now()
     const tell = (did: string, name: string): void =>
       d.toast(`⏰ ${caller.session.title} ${did} scheduled task ${name}`)
     const saved = (result: CronSaveResult, did: string, reply: string): AgentReply => {
       if (!result.ok) return refused(`koloft cron: ${result.errors.join(' ')}`)
       tell(did, result.job.name)
-      const { jobs: jobsNow, live: liveNow } = runner.jobsAndLive()
-      const number = numberIn(
-        jobsNow.filter((j) => j.workspacePath === workspace && !hasLeftTheList(j, liveNow)),
-        result.job
-      )
+      const after = jobsHere()
+      const number = numberIn(after.listed, result.job)
       return answered(
-        `${reply} task ${number === null ? '' : `${number}. `}${result.job.name} · ${whenLine(result.job, now, liveNow)}`
+        `${reply} task ${number === null ? '' : `${number}. `}${result.job.name} · ${whenLine(result.job, now, after.live)}`
       )
     }
 
@@ -404,11 +404,7 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
       )
     }
 
-    const found = findJob(
-      listed,
-      ref ?? '',
-      jobsHere.filter((j) => !listed.includes(j))
-    )
+    const found = findJob(listed, ref ?? '', leftTheList)
     if (!found.ok) return refused(`koloft cron: ${found.error}`)
     const job = found.value
     if (sub === 'show') return answered(formatShow(job, numberIn(listed, job), live, now))
