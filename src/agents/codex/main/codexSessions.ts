@@ -39,6 +39,7 @@ import {
   type CodexThread
 } from './codexObservation'
 import {
+  asError,
   CodexRpc,
   codexEnvironment,
   createCodexTransport,
@@ -197,7 +198,7 @@ const A_RESUME_WAITS_FOR_THE_NEWEST_MODEL_MS = 5000
 // CODEX§14
 const CODEX_OWN_PROVIDER = 'openai'
 
-const QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
+const QUEUE_ANSWERS_INSIDE_THE_KOLOFT_WAIT_MS = AGENT_SHIM_WAITS_MS / 2
 const TERMINATE_ANSWER_MS = 10_000
 const MESSAGE_SHOWN_IN_A_NOTICE_CHARS = 120
 
@@ -451,6 +452,7 @@ interface CodexRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   serverOptions?: ServerOptions
+  serverRanOn: boolean
 }
 
 interface CodexTabFacts {
@@ -657,6 +659,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         event.change
       )
       this.listenToItsThread(bound, event.thread.id)
+      // CODEX§17
+      if (event.change === 'switch' && !bound.serverRanOn)
+        bound.transport
+          .request('thread/queue/start', { threadId: event.thread.id })
+          .catch(() => undefined)
       if (machine && bound.serverKey)
         void this.machine(machine)
           .run(
@@ -844,6 +851,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       shim: known.shim,
       agentTools: known.agentTools,
       serverOptions: known.serverOptions,
+      serverRanOn: true,
       releaseTools: tools.release
     }
     this.runs.set(tabId, run)
@@ -1836,6 +1844,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         shim: openShim?.shim,
         agentTools: !!agent,
         serverOptions,
+        serverRanOn: serverKey !== tabId,
         releaseTools: openShim?.release ?? ((): void => {})
       }
       bound = run
@@ -2037,17 +2046,29 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const run = this.runs.get(tabId)
     const threadId = run?.info?.nativeSessionId
     if (!run || !threadId) throw new Error('that Codex session has not started yet.')
+    const until = Date.now() + QUEUE_ANSWERS_INSIDE_THE_KOLOFT_WAIT_MS
+    const ask = async (method: string, params = {}): Promise<Record<string, unknown>> =>
+      record(
+        await run.transport.request(
+          method,
+          { threadId, ...params },
+          Math.max(until - Date.now(), 0)
+        )
+      )
     run.observer.queuedMessage(clientId, text, sentAgain)
     try {
-      await run.transport.request(
-        'thread/queue/add',
-        {
-          threadId,
-          clientUserMessageId: clientId,
-          input: [{ type: 'text', text, text_elements: [] }]
-        },
-        QUEUE_ANSWER_INSIDE_THE_KOLOFT_WAIT_MS
-      )
+      const { queuedSubmission } = await ask('thread/queue/add', {
+        clientUserMessageId: clientId,
+        input: [{ type: 'text', text, text_elements: [] }]
+      })
+      const refusal = await ask('thread/queue/start').then(() => undefined, asError)
+      if (!refusal) return
+      const { thread } = await ask('thread/read')
+      if (record(record(thread).status).type === 'active') return
+      const { deleted } = await ask('thread/queue/delete', {
+        queuedSubmissionId: record(queuedSubmission).id
+      })
+      if (deleted === true) throw refusal
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error

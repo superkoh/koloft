@@ -4432,13 +4432,44 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   session that was already running. The TUI showed it as a user message and answered
   it.
 - **`thread/queue/add` sent by a client other than the TUI starts a turn on an idle
-  thread.** A relay shaped like Koloft's (one TUI over `--remote`, one stdio app-server
+  thread, unless its last turn was interrupted (next bullet).** A relay shaped like Koloft's (one TUI over `--remote`, one stdio app-server
   upstream) sent `{id:"koloft-…", method:"thread/queue/add",
   params:{threadId, clientUserMessageId, input:[{type:"text", text, text_elements:[]}]}}`
   upstream after the TUI's first turn ended. The reply held `queuedSubmission`. The
   server sent `thread/queue/changed` twice, then `turn/started` and `turn/completed` on
   its own, with no `thread/queue/start`. The TUI drew both the message and the answer.
   The method appears only in the `--experimental` schema.
+- **After an interrupted turn Codex holds the queue: a message added then is answered
+  `queuedSubmission` but starts nothing, until a turn ends normally or a client sends
+  `thread/queue/start`.** 2026-12-23, Codex CLI 0.161.0, 0.179.0 and 0.180.0 (the native
+  binary of each darwin-arm64 npm package), a Node client on `codex app-server --stdio`
+  (`experimentalApi: true`), a throwaway `HOME` and `CODEX_HOME` with a made-up API key,
+  a local stand-in Responses server. One run per cell, the same on all three:
+  - A turn waiting on a command approval, on a question, on the model or on a running
+    command, its app-server stopped by closing stdin and a SIGTERM (exit 0): the rollout
+    ends with `turn_aborted {reason: "interrupted"}`. A new app-server's `thread/resume`
+    and `thread/read` answer `idle`, as for a turn that ended well, so the status does not
+    tell the two apart. Two messages added were both still in `thread/queue/list` 22 s
+    later. So was one added while the approval waited, before the stop.
+  - The same with no stop, the turn ended by `turn/interrupt` (Esc in the TUI).
+  - Not held: a turn that had ended normally, and an app-server ended by SIGKILL, which
+    writes no `turn_aborted`. Nor does the `--listen` server Koloft runs since v0.86.0
+    when Koloft stops it: 0.179.0, on this Mac and on Linux, the waiting message ran
+    after the resume by itself, and the Linux rollout ended at the open `function_call`.
+  - `thread/queue/start {threadId}` answered `{turn: {status: "inProgress"}}` and began
+    the first message in the queue; the rest followed by themselves, each once, in the
+    order they were added. `queuedSubmissionId` picks one other than the first (source,
+    not run).
+  - On an empty queue it is refused, "queue is empty"; while a turn runs or waits for an
+    approval, "thread already has an active or pending turn". The approval stayed open,
+    and the message ran once it was answered and that turn ended.
+  - Codex means it: `ext/queue/src/service.rs` (tag `rust-v0.179.0`) does not wake the
+    queue of a thread whose `agent_status` is `Interrupted`. The same source has
+    `thread/queue/delete {threadId, queuedSubmissionId}`, answered `{deleted}`: false once
+    the message has left the queue.
+  - Through Koloft, 0.179.0 and 0.180.0 real TUIs: a tab cut at an approval by v0.85.0
+    and opened by v0.86.0's code took none of three messages; with `thread/queue/start`
+    sent after the resume and after each `thread/queue/add` it took each once, in order.
 - **The TUI opens a second, ephemeral thread** (`thread/start` with id
   `temporary-structured-…`) to write a title. `thread/queue/add` on it is refused:
   "ephemeral thread does not support queued submissions".
@@ -7002,10 +7033,9 @@ trusted. One run of each.
 - **A reconnected TUI counts its numeric request ids from 1 again** (`account/read` was
   `id: 1` on both connections), so a late reply to a request the first connection sent
   can carry the id of a different request on the second.
-- **No method removes or reorders a queued message.** Read in that binary's
-  `app-server generate-json-schema` output, not tried on the wire: `ClientRequest` lists
-  none (`thread/queue/add` itself is not in the generated schema either), so a message
-  queued again lands behind those still queued.
+- **A message queued again lands behind those still queued.** `thread/queue/delete` and
+  `thread/queue/reorder` exist (section 17) but, like `thread/queue/add`, are not in that
+  binary's `app-server generate-json-schema` output without `--experimental`.
 - **A TUI whose app-server is killed keeps trying on 0.165.0 and 0.166.0 too.**
   2026-10-30, a real TUI on `--remote unix://…` to an `app-server --listen` of its own
   (no relay in between), the app-server sent SIGKILL: both drew "Reconnecting to
