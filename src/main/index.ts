@@ -3808,7 +3808,7 @@ app.whenReady().then(() => {
         host,
         ptyTabIds()
           .filter((id) => machineOfTab(id) === host)
-          .map((tabId) => ({ tabId, endpoint: relayEndpoint(tabId) }))
+          .map((tabId) => ({ tabId, endpoint: relayEndpointOnMachine(tabId) }))
       )
     }
   })

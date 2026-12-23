@@ -14,6 +14,7 @@ import {
   noTakenWordsNotSent,
   THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
 } from './dialog'
+import { cannotHoldRefusal, textItCannotHold } from './messageText'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
 export const NO_LONGER_OPEN = 'This question is no longer open.'
@@ -251,7 +252,12 @@ export class SessionAsks {
     const agent = this.agentOf(tab)
     const s = this.services(tab)
     const open = agent?.askNow(tab)
-    if (open && open.what.kind !== 'questions' && !reply.trim()) return { error: askHow(open) }
+    if (agent && open && open.what.kind !== 'questions') {
+      if (!reply.trim()) return { error: askHow(open) }
+      const wordsGoAsAMessage = !agent.waitsOnAnAnswerItsHookHolds(tab)
+      const cannotHold = textItCannotHold(agent.id, reply)
+      if (wordsGoAsAMessage && cannotHold) return { error: cannotHoldRefusal(cannotHold) }
+    }
     const outcome: AnswerOutcome = agent
       ? await agent.answer(tab, askId ?? agent.askNow(tab)?.id, reply, s)
       : {
