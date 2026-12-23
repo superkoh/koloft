@@ -947,8 +947,8 @@ describe('waiting for a Claude Code session to leave its machine before its fold
   })
 })
 
-describe('ClaudeBackend: a tab on this Mac that still starts', () => {
-  it('is named as starting in its workspace, and in no other, from the moment its terminal runs, before its launcher reported anything, until its session binds or its process ends', async () => {
+describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
+  it('are named, for that workspace and no other, from the moment their terminal runs, before their launcher reported anything, through their session binding, until their process ends', async () => {
     const world = makeWorld()
     try {
       const tracker = new SessionTracker(new SessionRuntime())
@@ -966,18 +966,18 @@ describe('ClaudeBackend: a tab on this Mac that still starts', () => {
       for (const id of ['pty-binds', 'pty-ends'])
         expect((await backend.create({ kind: 'claude', cwd: world.repo, tabId: id })).ok).toBe(true)
       expect(tracker.list()).toEqual([])
-      expect(backend.tabsStartingIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
-      expect(backend.tabsStartingIn(world.home)).toEqual([])
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
+      expect(backend.tabsIn(world.home)).toEqual([])
 
       tracker.track('pty-binds', world.repo)
-      expect(backend.tabsStartingIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
       tracker.bindSession('pty-binds', '', sessionId, world.repo)
-      expect(backend.tabsStartingIn(world.repo)).toEqual(['pty-ends'])
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
 
       backend.tabExited({ tabId: 'pty-ends', crashed: false } as Parameters<
         typeof backend.tabExited
       >[0])
-      expect(backend.tabsStartingIn(world.repo)).toEqual([])
+      expect(backend.tabsIn(world.repo)).toEqual(['pty-binds'])
       tracker.untrack('pty-binds')
     } finally {
       await world.gone()

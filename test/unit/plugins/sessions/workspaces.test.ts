@@ -1047,7 +1047,7 @@ describe('WorkspaceManager: pending launches', () => {
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(wtDir)))).toBe(false)
   })
 
-  it('counts for removal, once each, a starting tab, a session that bound after the last scan, whose row still reads cold, and a tab starting here that no row shows', async () => {
+  it('counts for removal, once each, a starting tab, a session that bound after the last scan, whose row still reads cold, and a live tab here that no row shows', async () => {
     writeJsonl(repo, 's1')
     own('s1')
     const killed: string[] = []
@@ -1061,7 +1061,7 @@ describe('WorkspaceManager: pending launches', () => {
       },
       projectInfo: projectInfoFor,
       runningBindings: () => bindings,
-      tabsStartingIn: (p) => (p === repo ? ['tab-1', 'tab-3'] : ['tab-of-the-other-workspace']),
+      tabsIn: (p) => (p === repo ? ['tab-1', 'tab-2', 'tab-3'] : ['tab-of-the-other-workspace']),
       killTab: (t) => killed.push(t),
       pushRows: (p) => pushed.push(p)
     })

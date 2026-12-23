@@ -330,12 +330,12 @@ const REPORTED_AS_EXITED_UNCLEANLY: Sent = [
 
 describe('removing the workspace of a tab that still starts, told to the real backends', () => {
   it.each(STORED)(
-    '%s: its tab with no session yet is named as starting in its workspace alone, and is stopped before that workspace goes, not when another one does',
+    '%s: its tab with no session yet is named as a tab of its workspace alone, and is stopped before that workspace goes, not when another one does',
     async (_name, agent) => {
       const a = await aTabOfEveryAgent()
       const { backend, sessions } = a[agent]
-      expect(backend.tabsStartingIn(ON_THE_MACHINE)).toEqual([TAB_OF[agent]])
-      expect(backend.tabsStartingIn(world.repo)).toEqual([])
+      expect(backend.tabsIn(ON_THE_MACHINE)).toEqual([TAB_OF[agent]])
+      expect(backend.tabsIn(world.repo)).toEqual([])
       await backend.beforeWorkspaceRemoved(world.repo)
       expect(sessions.hasTab(TAB_OF[agent])).toBe(true)
       await backend.beforeWorkspaceRemoved(ON_THE_MACHINE)

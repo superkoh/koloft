@@ -796,16 +796,16 @@ describe('CodexSessions', () => {
     })
   })
 
-  it('names a tab as starting in its workspace, and in no other, until its session binds or it is being stopped', async () => {
+  it('names a tab as one of its workspace, and of no other, while it starts and once its session is bound, until it is being stopped', async () => {
     const first = await sessions.launch({ kind: 'codex', cwd: repo })
     const second = await sessions.launch({ kind: 'codex', cwd: repo })
-    expect(sessions.tabsStartingIn(repo)).toEqual([first.id, second.id])
-    expect(sessions.tabsStartingIn(other)).toEqual([])
+    expect(sessions.tabsIn(repo)).toEqual([first.id, second.id])
+    expect(sessions.tabsIn(other)).toEqual([])
     bind()
-    expect(sessions.tabsStartingIn(repo)).toEqual([second.id])
-    const stopping = sessions.stop(second.id)
-    expect(sessions.tabsStartingIn(repo)).toEqual([])
-    await stopping
+    expect(sessions.tabsIn(repo)).toEqual([first.id, second.id])
+    const stopping = [sessions.stop(first.id), sessions.stop(second.id)]
+    expect(sessions.tabsIn(repo)).toEqual([])
+    await Promise.all(stopping)
   })
 
   it('waits for confirmed stop before clearing a run and retains membership on stop failure', async () => {

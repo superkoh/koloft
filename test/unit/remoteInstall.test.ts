@@ -221,6 +221,22 @@ const everythingABareMachineLacks = (m: Machine): Record<string, string> => ({
   curl: `LOGS=${JSON.stringify(m.logs)}\n${PRINTS_THE_CLAUDE_INSTALLER}\n${CURL()}`
 })
 
+const sudoAsksForItsPasswordOnce = (m: Machine): void =>
+  m.give(
+    'sudo',
+    `typed="$HOME/password-typed"
+if [ "$1" = -n ]; then [ -f "$typed" ] || exit 1; shift
+elif [ ! -f "$typed" ]; then printf '%s\\n' "$2" >> ${JSON.stringify(path.join(m.logs, 'asked.log'))}; : > "$typed"; fi
+[ "$1" = -p ] && shift 2
+while [ $# -gt 0 ]; do case "$1" in env|*=*) shift ;; *) break ;; esac; done
+exec "$@"`
+  )
+
+const runAsPastedByRoot = (m: Machine, command: string): number | null =>
+  spawnSync('/bin/sh', ['-c', command], {
+    env: { HOME: m.home, PATH: `${path.join(m.home, '.local', 'bin')}:${onlyRealUnixToolsDir}` }
+  }).status
+
 describe('U-ENS-1..4: ensure.sh on a remote machine never sits on a hidden password prompt nor blocks a session over the statusline node', () => {
   it('a machine that already has everything installs nothing', () => {
     const m = machine()
@@ -362,15 +378,7 @@ describe('U-ENS-1..4: ensure.sh on a remote machine never sits on a hidden passw
     takeAway(m, 'tmux', 'rsync', 'curl', 'node', 'gh')
     m.give('id', NOT_ROOT)
     aptWithEmptyListsThatHas(m, everythingABareMachineLacks(m))
-    m.give(
-      'sudo',
-      `typed="$HOME/password-typed"
-if [ "$1" = -n ]; then [ -f "$typed" ] || exit 1; shift
-elif [ ! -f "$typed" ]; then printf '%s\\n' "$2" >> ${JSON.stringify(path.join(m.logs, 'asked.log'))}; : > "$typed"; fi
-[ "$1" = -p ] && shift 2
-while [ $# -gt 0 ]; do case "$1" in env|*=*) shift ;; *) break ;; esac; done
-exec "$@"`
-    )
+    sudoAsksForItsPasswordOnce(m)
     const res = m.run()
     expect(res.status).toBe(0)
     expect(m.calls('asked')).toHaveLength(1)
@@ -413,13 +421,7 @@ exec "$@"`
 
       const commands = told.stdout.split('\n').filter((line) => line.startsWith('  '))
       expect(commands).toHaveLength(1)
-      const pasted = spawnSync('/bin/sh', ['-c', commands[0]], {
-        env: {
-          HOME: m.home,
-          PATH: `${path.join(m.home, '.local', 'bin')}:${onlyRealUnixToolsDir}`
-        }
-      })
-      expect(pasted.status).toBe(0)
+      expect(runAsPastedByRoot(m, commands[0])).toBe(0)
       expect(m.run().status).toBe(0)
     }
   )
@@ -590,25 +592,87 @@ describe('ensure-codex.sh on a machine without rsync, which carries every koloft
   )
 })
 
-describe('ensure-codex.sh on a machine with nothing to download node with, which Codex cannot do without', () => {
-  it('tries to install curl once in every start, whatever an earlier start that could not left behind', () => {
-    const m = machine(ENSURE_CODEX_SH)
+// CODEX§16
+describe('ensure-codex.sh on a machine with no bash, no CA certificates, and nothing to download Codex with', () => {
+  const CERTIFICATES = 'etc/ssl/certs/ca-certificates.crt'
+  const ALL_CODEX_CANNOT_DO_WITHOUT = 'install -y bash ca-certificates curl'
+
+  function bareMachine(): Machine {
+    const m = machine(ENSURE_CODEX_SH.replaceAll('/etc/ssl/', '$HOME/etc/ssl/'))
     complete(m)
-    takeAway(m, 'curl', 'node', 'gh')
+    takeAway(m, 'bash', 'curl', 'node', 'gh')
+    return m
+  }
+
+  const aptHasItAll = (m: Machine): void => {
+    aptWithEmptyListsThatHas(m, { ...everythingABareMachineLacks(m), 'ca-certificates': 'exit 0' })
+    const apt = path.join(m.home, '.local', 'bin', 'apt-get')
+    const putsTheCertificatesInPlace = `case " $* " in *" ca-certificates "*) mkdir -p "$HOME/etc/ssl/certs" && echo pem > "$HOME/${CERTIFICATES}" ;; esac`
+    fs.appendFileSync(apt, `${putsTheCertificatesInPlace}\n`)
+  }
+
+  const gotNode = (m: Machine): boolean =>
+    fs.existsSync(path.join(m.home, '.koloft', 'node', 'bin', 'node'))
+
+  const anEarlierStartCouldNotInstallCurl = (m: Machine): void =>
+    fs.writeFileSync(path.join(m.home, '.koloft', 'curl.failed'), '')
+
+  it('as root, all of it is installed in one go before node is downloaded, though an earlier start could not install curl', () => {
+    const m = bareMachine()
+    m.give('id', ROOT)
+    aptHasItAll(m)
+    anEarlierStartCouldNotInstallCurl(m)
+    m.run('1.2.3')
+    expect(m.calls('apt-get')).toEqual(['update', ALL_CODEX_CANNOT_DO_WITHOUT])
+    expect(gotNode(m)).toBe(true)
+  })
+
+  it('where sudo wants a password, it is asked for once for all of it, though an earlier start could not install curl', () => {
+    const m = bareMachine()
+    m.give('id', NOT_ROOT)
+    aptHasItAll(m)
+    sudoAsksForItsPasswordOnce(m)
+    anEarlierStartCouldNotInstallCurl(m)
+    m.run('1.2.3')
+    expect(m.calls('asked')).toHaveLength(1)
+    expect(m.calls('apt-get')).toEqual(['update', ALL_CODEX_CANNOT_DO_WITHOUT])
+    expect(gotNode(m)).toBe(true)
+  })
+
+  it('where there is no sudo, all of it is named in one message with one command, next to what missing certificates mean for Codex, and that command run as root is all the next start needs', () => {
+    const m = bareMachine()
+    takeAway(m, 'sudo')
+    m.give('id', NOT_ROOT)
+    aptHasItAll(m)
+    const told = m.run('1.2.3')
+    expect(told.status).toBe(4)
+    const said = told.stdout.split('\n').filter((line) => line.includes('missing'))
+    expect(said).toHaveLength(1)
+    for (const word of ['bash', 'ca-certificates', 'curl', 'no sudo'])
+      expect(said[0]).toContain(word)
+    expect(told.stdout).toMatch(/no CA certificates.*Codex cannot reach OpenAI/)
+    expect(told.stdout).not.toMatch(/password/i)
+    expect(m.calls('apt-get')).toEqual([])
+
+    const commands = told.stdout.split('\n').filter((line) => line.startsWith('  '))
+    expect(commands).toHaveLength(1)
+    expect(runAsPastedByRoot(m, commands[0])).toBe(0)
+    m.run('1.2.3')
+    expect(gotNode(m)).toBe(true)
+  })
+
+  it('every start tries once more for what an earlier one could not install, and says what the missing certificates mean each time', () => {
+    const m = bareMachine()
     m.give('id', ROOT)
     m.giveLogger('apt-get', 100)
-    const triesForCurl = (): number =>
-      m.calls('apt-get').filter((call) => call === 'install -y curl').length
     for (const start of [1, 2]) {
       const res = m.run('1.2.3')
-      expect(res.stdout).toMatch(/no curl or wget.*node/)
-      expect(triesForCurl()).toBe(start)
+      expect(res.status).toBe(4)
+      expect(res.stdout).toMatch(/no CA certificates.*Codex cannot reach OpenAI/)
+      expect(
+        m.calls('apt-get').filter((call) => call === ALL_CODEX_CANNOT_DO_WITHOUT)
+      ).toHaveLength(start)
     }
-
-    fs.rmSync(path.join(m.logs, 'apt-get.log'))
-    aptWithEmptyListsThatHas(m, everythingABareMachineLacks(m))
-    m.run('1.2.3')
-    expect(fs.existsSync(path.join(m.home, '.koloft', 'node', 'bin', 'node'))).toBe(true)
   })
 })
 
