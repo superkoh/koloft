@@ -74,7 +74,7 @@ const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 const row = (page: Page, tabId: string): Locator =>
   page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
 const activeTab = async (page: Page): Promise<string> =>
-  (await page.locator('.ws .ws-tab.active').getAttribute('data-tab-id'))!
+  (await page.locator('.ws .ws-tab.active[data-tab-id]').getAttribute('data-tab-id'))!
 const openNow = (page: Page) => page.evaluate(() => window.api.tabs.list())
 const type = (page: Page, tabId: string, keys: string): Promise<void> =>
   page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys])
