@@ -8,7 +8,8 @@ import {
   facetsOf,
   inboxCounts,
   pickToPress,
-  type InboxCardInput
+  type InboxCardInput,
+  type InboxPlace
 } from '../../../../src/shared/inbox'
 import { Inbox, type InboxHost } from '../../../../src/plugins/inbox/main/inbox'
 import { INBOX_FILE_VERSION, migrateV1ToV2 } from '../../../../src/plugins/inbox/main/inboxFile'
@@ -294,6 +295,46 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(h.inbox.all()[0].outcome).toBe('withdrawn')
   })
 
+  it('a pick-any answer counts and sends only the options still on the card', async () => {
+    const h = harness()
+    h.inbox.register({ id: 'mail', name: 'Mail' }).post(
+      sampleCard({
+        blocks: [
+          {
+            type: 'choice',
+            id: 'who',
+            questions: [
+              {
+                id: 'q',
+                text: 'Who gets a reply?',
+                multi: true,
+                ownAnswer: false,
+                options: [
+                  { id: 'ann', label: 'Ann' },
+                  { id: 'bob', label: 'Bob' }
+                ]
+              }
+            ]
+          }
+        ],
+        actions: [
+          {
+            id: 'reply',
+            label: 'Write a reply',
+            takes: ['who'],
+            run: { type: 'new-session', task: 'Reply. {answer:who}' }
+          }
+        ]
+      })
+    )
+    expect(() => h.inbox.press('c1', 'reply', { who: { q: ['gone'] } })).toThrow(InboxError)
+    expect(h.started).toEqual([])
+
+    h.inbox.press('c1', 'reply', { who: { q: ['gone', 'bob'] } })
+    await vi.waitFor(() => expect(h.started).toHaveLength(1))
+    expect(h.started[0].task.split('\n')[1]).toBe('Reply. Who gets a reply? «Bob»')
+  })
+
   it('restores an interrupted press after restart with a retryable failure note', () => {
     const h1 = harness({
       startSession: () => new Promise(() => {})
@@ -531,6 +572,343 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
       closedBy: 'inbox',
       status: 'Source is gone'
     })
+  })
+})
+
+describe('a source that offers workspaces for the new session', () => {
+  const ACME: InboxPlace = {
+    workspace: '/ws/acme',
+    name: 'acme-site',
+    tick: { label: 'Always use this account in acme-site' }
+  }
+  const BLOG: InboxPlace = { workspace: '/ws/blog', name: 'blog' }
+
+  const everythingPendingIsDone = () => new Promise((r) => setTimeout(r, 20))
+
+  function mailCard(
+    opts: Parameters<typeof harness>[0] & {
+      card?: InboxCardInput
+      placesFor?: () => Promise<InboxPlace[]>
+    } = {}
+  ) {
+    const events: string[] = []
+    const h = harness({
+      saved: opts.saved,
+      startSession: async (req) => {
+        events.push(`started in ${req.workspace}: ${req.task.split('\n')[1]}`)
+        return opts.startSession
+          ? opts.startSession(req)
+          : { ok: true, sessionRef: 'tab-1', title: 'Review PR #1' }
+      }
+    })
+    const placesFor = vi.fn(opts.placesFor ?? (async () => [ACME, BLOG]))
+    const source = h.inbox.register({
+      id: 'mail',
+      name: 'Mail',
+      placesFor,
+      beforeStart: async (_card, _action, picked) => {
+        events.push(picked ? `told ${picked.workspace} ticked=${picked.ticked}` : 'told no pick')
+        return { ok: true }
+      }
+    })
+    if (!opts.saved) source.post(opts.card ?? sampleCard())
+    const card = () => h.inbox.all()[0]
+    return {
+      inbox: h.inbox,
+      source,
+      placesFor,
+      events,
+      card,
+      pressUntilAsked: async (note = 'be kind') => {
+        h.inbox.press('c1', 'review', { note })
+        await vi.waitFor(() => expect(card().askingWhere).toBeDefined())
+      }
+    }
+  }
+
+  it('an empty list starts the session at once, where the button says', async () => {
+    const m = mailCard({ placesFor: async () => [] })
+    m.inbox.press('c1', 'review', { note: 'be kind' })
+    await vi.waitFor(() => expect(m.card().state).toBe('closed'))
+    expect(m.events).toEqual([
+      'told no pick',
+      'started in /ws/a: Review PR #1. Owner note: «be kind»'
+    ])
+  })
+
+  it('with a list nothing starts until a workspace is picked; then the source is told the pick and the tick first, and the session gets the answers', async () => {
+    const m = mailCard()
+    await m.pressUntilAsked()
+    await everythingPendingIsDone()
+    expect(m.events).toEqual([])
+    expect(m.card()).toMatchObject({ state: 'needs-you', press: null, note: null })
+    expect(m.card().askingWhere).toEqual([ACME, BLOG])
+
+    m.inbox.startIn('c1', '/ws/acme', true)
+    await vi.waitFor(() => expect(m.card().state).toBe('closed'))
+    expect(m.events).toEqual([
+      'told /ws/acme ticked=true',
+      'started in /ws/acme: Review PR #1. Owner note: «be kind»'
+    ])
+    expect(m.card().outcome).toBe('handed-off')
+  })
+
+  it('refuses a workspace the card did not offer, and never tells the source "ticked" for one that offered no tick', async () => {
+    const m = mailCard()
+    await m.pressUntilAsked()
+    expect(() => m.inbox.startIn('c1', '/ws/elsewhere', false)).toThrow(InboxError)
+    await everythingPendingIsDone()
+    expect(m.events).toEqual([])
+    expect(m.card().askingWhere).toEqual([ACME, BLOG])
+
+    m.inbox.startIn('c1', '/ws/blog', true)
+    await vi.waitFor(() => expect(m.card().state).toBe('closed'))
+    expect(m.events[0]).toBe('told /ws/blog ticked=false')
+  })
+
+  it('Cancel takes the question away with no session started, and pressing again asks with a fresh list', async () => {
+    const lists = [[ACME, BLOG], [BLOG]]
+    const m = mailCard({ placesFor: async () => lists.shift()! })
+    await m.pressUntilAsked()
+    m.inbox.cancelWhere('c1')
+    await everythingPendingIsDone()
+    expect(m.card()).toMatchObject({ state: 'needs-you', press: null, note: null })
+    expect(m.card().askingWhere).toBeUndefined()
+    expect(() => m.inbox.startIn('c1', '/ws/acme', false)).toThrow(InboxError)
+
+    await m.pressUntilAsked()
+    expect(m.card().askingWhere).toEqual([BLOG])
+    expect(m.events).toEqual([])
+  })
+
+  it('when starting fails after the pick the card says why, and Try again uses the same workspace and tick without asking', async () => {
+    const outcomes: StartSessionOutcome[] = [
+      { ok: false, why: 'No usable account' },
+      { ok: true, sessionRef: 'tab-1', title: 'Review PR #1' }
+    ]
+    const m = mailCard({ startSession: async () => outcomes.shift()! })
+    await m.pressUntilAsked()
+    m.inbox.startIn('c1', '/ws/acme', true)
+    await vi.waitFor(() =>
+      expect(m.card().note).toEqual({ text: 'No usable account', retry: true })
+    )
+    expect(m.card().state).toBe('needs-you')
+
+    const firstTry = m.events.splice(0)
+    m.inbox.retry('c1')
+    await vi.waitFor(() => expect(m.card().state).toBe('closed'))
+    expect(m.events).toEqual(firstTry)
+    expect(m.events[0]).toBe('told /ws/acme ticked=true')
+    expect(m.placesFor).toHaveBeenCalledTimes(1)
+  })
+
+  it('Try again keeps the picked workspace and tick when Koloft restarted while the session was starting', async () => {
+    const before = mailCard({ startSession: () => new Promise(() => {}) })
+    await before.pressUntilAsked()
+    before.inbox.startIn('c1', '/ws/acme', true)
+    await vi.waitFor(() => expect(before.events).toHaveLength(2))
+
+    const after = mailCard({ saved: structuredClone(before.inbox.savedState()) })
+    expect(after.card().note?.retry).toBe(true)
+    after.inbox.retry('c1')
+    await vi.waitFor(() => expect(after.card().state).toBe('closed'))
+    expect(after.events).toEqual(before.events)
+    expect(after.placesFor).not.toHaveBeenCalled()
+  })
+
+  it('when finding the workspaces fails the card says why, and Try again asks', async () => {
+    let offline = true
+    const m = mailCard({
+      placesFor: async () => {
+        if (offline) throw new Error('the mail server did not answer')
+        return [ACME, BLOG]
+      }
+    })
+    m.inbox.press('c1', 'review', { note: 'be kind' })
+    await vi.waitFor(() => expect(m.card().note?.retry).toBe(true))
+    expect(m.card().note?.text).toContain('the mail server did not answer')
+    expect(m.card()).toMatchObject({ state: 'needs-you', press: null })
+
+    offline = false
+    m.inbox.retry('c1')
+    await vi.waitFor(() => expect(m.card().askingWhere).toEqual([ACME, BLOG]))
+    expect(m.card().note).toBeNull()
+    expect(m.events).toEqual([])
+  })
+
+  const waysToClose: [string, (m: ReturnType<typeof mailCard>) => void][] = [
+    ['dismissed', (m) => m.inbox.dismiss('c1')],
+    ['withdrawn', (m) => m.source.withdraw('pr-1')]
+  ]
+
+  it.each(waysToClose)(
+    'a card %s while it asks goes to Done and no session starts',
+    async (outcome, close) => {
+      const m = mailCard()
+      await m.pressUntilAsked()
+      close(m)
+      expect(m.card()).toMatchObject({ state: 'closed', outcome })
+      expect(() => m.inbox.startIn('c1', '/ws/acme', false)).toThrow(InboxError)
+      await everythingPendingIsDone()
+      expect(m.events).toEqual([])
+    }
+  )
+
+  it('a card withdrawn while its source still works out the list goes to Done and the list is ignored', async () => {
+    let listIsReady!: (places: InboxPlace[]) => void
+    const m = mailCard({ placesFor: () => new Promise((r) => (listIsReady = r)) })
+    m.inbox.press('c1', 'review', {})
+    m.source.withdraw('pr-1')
+    listIsReady([ACME, BLOG])
+    await everythingPendingIsDone()
+    expect(m.card()).toMatchObject({ state: 'closed', outcome: 'withdrawn' })
+    expect(m.card().askingWhere).toBeUndefined()
+    expect(m.events).toEqual([])
+  })
+
+  const toneCard = (
+    change: {
+      title?: string
+      quote?: string
+      ask?: string
+      options?: string[]
+      button?: string
+    } = {}
+  ): InboxCardInput => {
+    const button = change.button ?? 'review'
+    return sampleCard({
+      title: change.title ?? 'Mail from Ann',
+      blocks: [
+        { type: 'quote', who: 'Ann', text: change.quote ?? 'Can we meet?' },
+        {
+          type: 'choice',
+          id: 'tone',
+          questions: [
+            {
+              id: 'how',
+              text: change.ask ?? 'Which tone?',
+              multi: false,
+              ownAnswer: false,
+              options: (change.options ?? ['Warm', 'Short']).map((label, i) => ({
+                id: `o${i}`,
+                label
+              }))
+            }
+          ]
+        }
+      ],
+      actions: [
+        {
+          id: button,
+          label: 'Write a reply',
+          takes: ['tone'],
+          run: { type: 'new-session', task: 'Reply. {answer:tone}' }
+        }
+      ]
+    })
+  }
+
+  const updatesThatOutdateTheAnswers: [string, InboxCardInput][] = [
+    ['takes the pressed button away', toneCard({ button: 'archive' })],
+    ['changes the text of a question it takes', toneCard({ ask: 'Which language?' })],
+    ['changes the options of a question it takes', toneCard({ options: ['English', 'Thai'] })]
+  ]
+
+  async function updatedWhile(
+    moment: 'the card asks' | 'its source still works out the list',
+    update: InboxCardInput
+  ) {
+    let listIsReady!: (places: InboxPlace[]) => void
+    const m = mailCard({
+      card: toneCard(),
+      placesFor: () => new Promise((r) => (listIsReady = r))
+    })
+    m.inbox.press('c1', 'review', { tone: { how: ['o0'] } })
+    if (moment === 'the card asks') {
+      listIsReady([ACME, BLOG])
+      await vi.waitFor(() => expect(m.card().askingWhere).toBeDefined())
+    }
+    m.source.post(update)
+    listIsReady([ACME, BLOG])
+    await everythingPendingIsDone()
+    expect(m.events).toEqual([])
+    expect(m.card()).toMatchObject({ state: 'needs-you', press: null, note: null })
+    return m
+  }
+
+  describe.each(['the card asks', 'its source still works out the list'] as const)(
+    'an update that arrives while %s',
+    (moment) => {
+      it('keeps the workspace question when only the title and another block changed, and the answers still reach the session', async () => {
+        const update = toneCard({ title: 'Mail from Ann (2)', quote: 'Can we meet on Monday?' })
+        const m = await updatedWhile(moment, update)
+        expect(m.card().title).toBe('Mail from Ann (2)')
+        expect(m.card().askingWhere).toEqual([ACME, BLOG])
+        m.inbox.startIn('c1', '/ws/acme', false)
+        await vi.waitFor(() => expect(m.card().state).toBe('closed'))
+        expect(m.events[1]).toBe('started in /ws/acme: Reply. Which tone? «Warm»')
+      })
+
+      it.each(updatesThatOutdateTheAnswers)(
+        'leaves no workspace question when it %s',
+        async (_what, update) => {
+          const m = await updatedWhile(moment, update)
+          expect(m.card().askingWhere).toBeUndefined()
+          expect(m.card().blocks).toEqual(update.blocks)
+          expect(m.card().actions).toEqual(update.actions)
+        }
+      )
+    }
+  )
+
+  describe('an update that arrives after a failed start', () => {
+    async function updatedAfterFailedStart(update: InboxCardInput) {
+      const m = mailCard({
+        card: toneCard(),
+        startSession: async () => ({ ok: false, why: 'No usable account' })
+      })
+      m.inbox.press('c1', 'review', { tone: { how: ['o0'] } })
+      await vi.waitFor(() => expect(m.card().askingWhere).toBeDefined())
+      m.inbox.startIn('c1', '/ws/acme', true)
+      await vi.waitFor(() => expect(m.card().note?.retry).toBe(true))
+      const firstTry = m.events.splice(0)
+      m.source.post(update)
+      m.inbox.retry('c1')
+      await everythingPendingIsDone()
+      return { m, firstTry }
+    }
+
+    it('keeps Try again, with the same answers, workspace and tick, when only the title and another block changed', async () => {
+      const update = toneCard({ title: 'Mail from Ann (2)', quote: 'Can we meet on Monday?' })
+      const { m, firstTry } = await updatedAfterFailedStart(update)
+      expect(firstTry).toEqual([
+        'told /ws/acme ticked=true',
+        'started in /ws/acme: Reply. Which tone? «Warm»'
+      ])
+      expect(m.events).toEqual(firstTry)
+    })
+
+    it.each(updatesThatOutdateTheAnswers)(
+      'leaves nothing to try again when it %s',
+      async (_what, update) => {
+        const { m } = await updatedAfterFailedStart(update)
+        expect(m.events).toEqual([])
+        expect(m.card()).toMatchObject({ state: 'needs-you', press: null, lastPress: null })
+        expect(m.card().askingWhere).toBeUndefined()
+      }
+    )
+  })
+
+  it('after a restart a card that was asking has its ordinary buttons again, and pressing asks again', async () => {
+    const before = mailCard()
+    await before.pressUntilAsked()
+
+    const after = mailCard({ saved: structuredClone(before.inbox.savedState()) })
+    expect(after.card()).toMatchObject({ state: 'needs-you', press: null, note: null })
+    expect(after.card().askingWhere).toBeUndefined()
+    await after.pressUntilAsked()
+    expect(after.card().askingWhere).toEqual([ACME, BLOG])
+    expect(after.events).toEqual([])
   })
 })
 

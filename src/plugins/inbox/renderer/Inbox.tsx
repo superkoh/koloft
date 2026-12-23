@@ -19,13 +19,13 @@ import {
   type ChoiceAnswer,
   type InboxAction,
   type InboxAnswers,
-  type InboxAskingWhere,
   type InboxBlock,
   type InboxCard,
   type InboxCounts,
   type InboxLevel,
   type InboxLink,
   type InboxOption,
+  type InboxPlace,
   type InboxSort,
   type InboxState
 } from '@shared/inbox'
@@ -643,14 +643,16 @@ function Choice({
 
 function AskWhere({
   cardId,
-  asking: { places },
+  places,
   ready,
-  when
+  when,
+  links
 }: {
   cardId: string
-  asking: InboxAskingWhere
+  places: InboxPlace[]
   ready: boolean
   when: JSX.Element
+  links: JSX.Element | false
 }): JSX.Element {
   const [workspace, setWorkspace] = useState(places.length === 1 ? places[0].workspace : null)
   const [ticked, setTicked] = useState(false)
@@ -688,6 +690,7 @@ function AskWhere({
       <div className="ibx-foot">
         {when}
         <div className="ibx-acts">
+          {links}
           <button className="ibx-btn" onClick={() => window.api.inbox.cancelWhere(cardId)}>
             Cancel
           </button>
@@ -978,7 +981,13 @@ function Card({
         )}
       </div>
       {card.askingWhere ? (
-        <AskWhere cardId={card.id} asking={card.askingWhere} ready={ready} when={when} />
+        <AskWhere
+          cardId={card.id}
+          places={card.askingWhere}
+          ready={ready}
+          when={when}
+          links={links}
+        />
       ) : (
         <div className="ibx-foot">
           {when}

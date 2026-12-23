@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   DONE_KEPT_MS,
   INBOX_LIMIT,
@@ -9,7 +10,9 @@ import {
   visibleActions,
   type InboxAction,
   type InboxAnswers,
+  type InboxBlock,
   type InboxCard,
+  type InboxCardBody,
   type InboxCardInput,
   type InboxLink,
   type InboxOutcomeKind,
@@ -56,6 +59,16 @@ function autoSessionOf(card: InboxCard): string | undefined {
   return auto && auto.to.type === 'session' ? auto.to.session : undefined
 }
 
+function blocksItTakes(card: InboxCardBody, actionId: string): InboxBlock[] | undefined {
+  const action = card.actions.find((a) => a.id === actionId)
+  return action && card.blocks.filter((b) => 'id' in b && action.takes?.includes(b.id))
+}
+
+function answersStillFit(before: InboxCardBody, after: InboxCardBody, actionId: string): boolean {
+  const taken = blocksItTakes(after, actionId)
+  return !!taken && isDeepStrictEqual(taken, blocksItTakes(before, actionId))
+}
+
 function cutStatus(text: string): string {
   return text.length <= INBOX_LIMIT.status ? text : `${text.slice(0, INBOX_LIMIT.status - 1)}…`
 }
@@ -83,7 +96,7 @@ export class Inbox implements InboxService {
     for (const source of sources) this.trimSettledForSource(source)
     for (const c of saved.cards) {
       if (c.press) {
-        c.lastPress = { ...c.press }
+        c.lastPress = c.press
         c.press = null
         c.note = {
           text: 'Koloft restarted while starting the session — check your sidebar or try again',
@@ -228,9 +241,11 @@ export class Inbox implements InboxService {
       const warnings: string[] = []
       const body = checkCardBody(input, warnings)
       const becameHigh = existing.level !== 'high' && body.level === 'high'
+      if (existing.lastPress && !answersStillFit(existing, body, existing.lastPress.action)) {
+        existing.lastPress = null
+        delete existing.askingWhere
+      }
       Object.assign(existing, body)
-      const asked = existing.askingWhere?.press.action
-      if (asked && !body.actions.some((a) => a.id === asked)) delete existing.askingWhere
       this.host.changed()
       if (becameHigh) this.emitHighNotice(existing)
       return { status: 'updated', id: existing.id, warnings }
@@ -401,22 +416,22 @@ export class Inbox implements InboxService {
       action: actionId,
       answers: taken,
       try: tries,
-      ...(opts.picked ? { picked: opts.picked } : {})
+      picked: opts.picked
     }
     card.note = null
     delete card.askingWhere
     card.press = press
-    card.lastPress = { ...press }
+    card.lastPress = press
     this.host.changed()
     void this.runPress(card, action, press, src)
   }
 
   startIn(cardId: string, workspace: string, ticked: boolean): void {
-    const asking = this.cards.get(cardId)?.askingWhere
-    if (!asking) fail('this card is not asking for a workspace')
-    const place = asking.places.find((p) => p.workspace === workspace)
+    const card = this.cards.get(cardId)
+    if (!card?.askingWhere || !card.lastPress) fail('this card is not asking for a workspace')
+    const place = card.askingWhere.find((p) => p.workspace === workspace)
     if (!place) fail('that workspace is not one this card offers')
-    this.press(cardId, asking.press.action, asking.press.answers, {
+    this.press(cardId, card.lastPress.action, card.lastPress.answers, {
       picked: { workspace, ticked: ticked && !!place.tick }
     })
   }
@@ -463,7 +478,7 @@ export class Inbox implements InboxService {
         if (!stillActive()) return
         if (places.length) {
           card.press = null
-          card.askingWhere = { press, places }
+          if (card.lastPress === press) card.askingWhere = places
           this.host.changed()
           return
         }

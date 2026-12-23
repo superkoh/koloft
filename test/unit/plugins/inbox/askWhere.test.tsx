@@ -1,0 +1,330 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { MainIpc, PreloadIpc } from '@core/ipc'
+import type { InboxCardInput, InboxPlace } from '@shared/inbox'
+import { Inbox } from '@plugins/inbox/main/inbox'
+import { registerChannels } from '@plugins/inbox/main/channels'
+import { bridge } from '@plugins/inbox/preload/bridge'
+import { InboxPage } from '@plugins/inbox/renderer/Inbox'
+import type { InboxSourceHandle, StartSessionRequest } from '@plugins/inbox/api'
+import { useStore } from '@renderer/store'
+
+const QUESTION = 'Start the session in which workspace?'
+const ACME_TICK = 'Always use this account in acme-site'
+const BLOG_TICK = 'Always use this account in blog'
+const ACME: InboxPlace = {
+  workspace: '/ws/acme',
+  name: 'acme-site',
+  tick: { label: ACME_TICK, detail: 'Next time Koloft will not ask' }
+}
+const BLOG: InboxPlace = { workspace: '/ws/blog', name: 'blog', tick: { label: BLOG_TICK } }
+const DOCS: InboxPlace = { workspace: '/ws/docs', name: 'docs' }
+
+const replyCard = (key: string, title: string, takes: string[] = []): InboxCardInput => ({
+  key,
+  title,
+  level: 'normal',
+  blocks: [{ type: 'input', id: 'note', placeholder: 'Optional note' }],
+  actions: [
+    {
+      id: 'reply',
+      label: 'Write a reply',
+      style: 'main',
+      takes,
+      run: { type: 'new-session', task: 'Reply. Owner note: {answer:note}' }
+    }
+  ]
+})
+
+const languageCard = (options: string[], title = 'Mail from Ann'): InboxCardInput => ({
+  key: 'm1',
+  title,
+  level: 'normal',
+  blocks: [
+    {
+      type: 'choice',
+      id: 'q',
+      questions: [
+        {
+          id: 'how',
+          text: 'How to answer?',
+          multi: false,
+          ownAnswer: false,
+          options: options.map((label) => ({ id: label, label }))
+        }
+      ]
+    }
+  ],
+  actions: [
+    {
+      id: 'reply',
+      label: 'Write a reply',
+      takes: ['q'],
+      run: { type: 'new-session', task: 'Reply. {answer:q}' }
+    },
+    { id: 'file', label: 'File it', run: { type: 'new-session', task: 'File it' } }
+  ]
+})
+
+let places: InboxPlace[]
+let startFails: boolean
+let started: StartSessionRequest[]
+let told: { workspace: string; ticked: boolean }[]
+let source: InboxSourceHandle
+let openExternal: ReturnType<typeof vi.fn>
+
+function windowJoinedToMain(): void {
+  const main = new Map<string, (...args: never[]) => unknown>()
+  const call = (channel: string, args: unknown[]): unknown =>
+    main.get(channel)?.(...(structuredClone(args) as never[]))
+  const inbox = new Inbox({
+    now: () => Date.now(),
+    startSession: async (request) => {
+      started.push(request)
+      if (startFails) return { ok: false, why: 'No usable account' }
+      return { ok: true, sessionRef: 'tab-1', title: 'Reply' }
+    },
+    notifyHighCard: () => {},
+    changed: () => useStore.setState({ inbox: structuredClone(inbox.snapshot()) })
+  })
+  registerChannels(
+    {
+      handle: (channel, handler) => void main.set(channel, handler),
+      on: (channel, listener) => void main.set(channel, listener)
+    } as MainIpc,
+    {
+      cards: inbox,
+      toast: (text) => {
+        throw new Error(text)
+      }
+    }
+  )
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      ...bridge({
+        send: (channel: string, ...args: unknown[]) => void call(channel, args)
+      } as PreloadIpc),
+      browser: { openExternal }
+    }
+  })
+  source = inbox.register({
+    id: 'mail',
+    name: 'Mail',
+    placesFor: async () => places,
+    beforeStart: async (_card, _action, picked) => {
+      if (picked) told.push({ ...picked })
+      return { ok: true }
+    }
+  })
+}
+
+beforeEach(() => {
+  startFails = false
+  started = []
+  told = []
+  openExternal = vi.fn()
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  windowJoinedToMain()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const button = (name: string): HTMLButtonElement => screen.getByRole('button', { name })
+const tick = (label: string): HTMLButtonElement | null =>
+  screen.queryByText(label)?.closest('button') ?? null
+const isOn = (el: HTMLElement | null): boolean => !!el?.classList.contains('on')
+const click = (el: HTMLElement | null): void => void fireEvent.click(el as HTMLElement)
+
+async function pressUntilAsked(): Promise<void> {
+  click(button('Write a reply'))
+  await screen.findByText(QUESTION)
+}
+
+async function doneAfterStart(): Promise<void> {
+  click(button('Start'))
+  await screen.findByText('All clear.')
+}
+
+describe('the question an Inbox card asks when its source offers workspaces', () => {
+  it('takes the place of the buttons, lets Start be pressed only once a workspace is picked, and starts there with the words typed before', async () => {
+    places = [ACME, DOCS]
+    source.post(replyCard('m1', 'Mail from Ann', ['note']))
+    render(<InboxPage />)
+    fireEvent.change(screen.getByPlaceholderText('Optional note'), {
+      target: { value: 'be kind' }
+    })
+    await pressUntilAsked()
+
+    expect(screen.queryByRole('button', { name: 'Write a reply' })).toBeNull()
+    expect(screen.queryByText('Starting session…')).toBeNull()
+    expect(button('Cancel').disabled).toBe(false)
+    expect(isOn(button('acme-site'))).toBe(false)
+    expect(isOn(button('docs'))).toBe(false)
+    expect(button('Start').disabled).toBe(true)
+
+    click(button('docs'))
+    expect(isOn(button('docs'))).toBe(true)
+    expect(isOn(button('acme-site'))).toBe(false)
+    expect(button('Start').disabled).toBe(false)
+    expect(started).toEqual([])
+
+    await doneAfterStart()
+    expect(told).toEqual([{ workspace: '/ws/docs', ticked: false }])
+    expect(started).toHaveLength(1)
+    expect(started[0].workspace).toBe('/ws/docs')
+    expect(started[0].task).toContain('Owner note: «be kind»')
+  })
+
+  it('has the only workspace already picked, with its tick shown but not ticked', async () => {
+    places = [ACME]
+    source.post(replyCard('m1', 'Mail from Ann'))
+    render(<InboxPage />)
+    await pressUntilAsked()
+
+    expect(isOn(button('acme-site'))).toBe(true)
+    expect(button('Start').disabled).toBe(false)
+    expect(tick(ACME_TICK)?.textContent).toContain('Next time Koloft will not ask')
+    expect(isOn(tick(ACME_TICK))).toBe(false)
+
+    click(tick(ACME_TICK))
+    expect(isOn(tick(ACME_TICK))).toBe(true)
+    await doneAfterStart()
+    expect(told).toEqual([{ workspace: '/ws/acme', ticked: true }])
+  })
+
+  it('shows a tick only while its workspace is picked, and picking another workspace unticks it', async () => {
+    places = [ACME, BLOG, DOCS]
+    source.post(replyCard('m1', 'Mail from Ann'))
+    render(<InboxPage />)
+    await pressUntilAsked()
+    expect(tick(ACME_TICK)).toBeNull()
+    expect(tick(BLOG_TICK)).toBeNull()
+
+    click(button('acme-site'))
+    click(tick(ACME_TICK))
+    expect(isOn(tick(ACME_TICK))).toBe(true)
+
+    click(button('blog'))
+    expect(tick(ACME_TICK)).toBeNull()
+    expect(isOn(tick(BLOG_TICK))).toBe(false)
+
+    click(button('docs'))
+    expect(tick(BLOG_TICK)).toBeNull()
+
+    click(button('acme-site'))
+    expect(isOn(tick(ACME_TICK))).toBe(false)
+    await doneAfterStart()
+    expect(told).toEqual([{ workspace: '/ws/acme', ticked: false }])
+  })
+
+  it('keeps number keys away from the buttons behind it, and Cancel brings back the buttons and the typed words', async () => {
+    places = [ACME, DOCS]
+    source.post(replyCard('m1', 'Mail from Ann', ['note']))
+    const { container } = render(<InboxPage />)
+    const page = container.querySelector('.inbox-page') as HTMLElement
+    fireEvent.change(screen.getByPlaceholderText('Optional note'), {
+      target: { value: 'be kind' }
+    })
+    fireEvent.keyDown(page, { key: '1' })
+    await screen.findByText(QUESTION)
+
+    const pressed = vi.spyOn(window.api.inbox, 'press')
+    for (const key of ['1', '2', '3']) fireEvent.keyDown(page, { key })
+    expect(pressed).not.toHaveBeenCalled()
+
+    click(button('Cancel'))
+    expect(screen.queryByText(QUESTION)).toBeNull()
+    expect(button('Write a reply').disabled).toBe(false)
+    const typed = screen.getByPlaceholderText('Optional note') as HTMLInputElement
+    expect(typed.value).toBe('be kind')
+    expect(typed.disabled).toBe(false)
+    expect(started).toEqual([])
+  })
+
+  it('leaves "Open" on the card in place of its button while another card is the open one', async () => {
+    places = [ACME, DOCS]
+    source.post(replyCard('m1', 'Mail from Ann'))
+    source.post(replyCard('m2', 'Mail from Bob'))
+    render(<InboxPage />)
+    const cardOf = (title: string) =>
+      within(screen.getByText(title).closest('[data-cid]') as HTMLElement)
+    click(cardOf('Mail from Ann').getByRole('button', { name: 'Write a reply' }))
+    await screen.findByText(QUESTION)
+
+    click(screen.getByText('Mail from Bob'))
+    expect(screen.queryByText(QUESTION)).toBeNull()
+    expect(cardOf('Mail from Ann').queryByRole('button', { name: 'Write a reply' })).toBeNull()
+
+    click(cardOf('Mail from Ann').getByRole('button', { name: 'Open' }))
+    expect(cardOf('Mail from Ann').getByText(QUESTION)).toBeTruthy()
+    expect(cardOf('Mail from Bob').getByRole('button', { name: 'Write a reply' })).toBeTruthy()
+  })
+
+  it('keeps the links of the card on screen, and a click still opens them', async () => {
+    places = [ACME, DOCS]
+    source.post({
+      ...replyCard('m1', 'Mail from Ann'),
+      links: [{ label: 'Open the mail', to: { type: 'browser', url: 'https://mail.test/m1' } }]
+    })
+    render(<InboxPage />)
+    await pressUntilAsked()
+    click(button('Open the mail ›'))
+    expect(openExternal).toHaveBeenCalledWith('https://mail.test/m1')
+    expect(screen.getByText(QUESTION)).toBeTruthy()
+  })
+
+  it('goes away when an update changes the options of the question already answered, and the old answer cannot be sent', async () => {
+    places = [ACME, DOCS]
+    source.post(languageCard(['Say yes', 'Say no']))
+    render(<InboxPage />)
+    click(button('Say yes'))
+    await pressUntilAsked()
+
+    act(() => void source.post(languageCard(['Ask for a date', 'Ask for a place'])))
+    expect(screen.queryByText(QUESTION)).toBeNull()
+    expect(button('File it').disabled).toBe(false)
+    expect(button('Write a reply').disabled).toBe(true)
+
+    click(button('Ask for a date'))
+    expect(button('Write a reply').disabled).toBe(false)
+  })
+
+  it('offers Try again after a failed start until an update changes a question that was answered', async () => {
+    places = [ACME, DOCS]
+    startFails = true
+    source.post(languageCard(['Say yes', 'Say no']))
+    render(<InboxPage />)
+    click(button('Say yes'))
+    await pressUntilAsked()
+    click(button('docs'))
+    click(button('Start'))
+    await screen.findByText(/No usable account/)
+    expect(button('Try again ›')).toBeTruthy()
+
+    act(() => void source.post(languageCard(['Say yes', 'Say no'], 'Mail from Ann (2)')))
+    expect(screen.getByText('Mail from Ann (2)')).toBeTruthy()
+    expect(button('Try again ›')).toBeTruthy()
+
+    act(() => void source.post(languageCard(['Ask for a date', 'Ask for a place'])))
+    expect(button('Ask for a date')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again ›' })).toBeNull()
+  })
+
+  it('takes no pick and no Start while the source is not ready', async () => {
+    places = [ACME]
+    source.post(replyCard('m1', 'Mail from Ann'))
+    render(<InboxPage />)
+    await pressUntilAsked()
+    expect(button('Start').disabled).toBe(false)
+
+    const { cards } = useStore.getState().inbox
+    act(() => useStore.setState({ inbox: { cards, ready: [] } }))
+    expect(button('Start').disabled).toBe(true)
+    expect(button('acme-site').disabled).toBe(true)
+  })
+})
