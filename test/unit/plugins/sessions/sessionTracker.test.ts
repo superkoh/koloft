@@ -13,7 +13,6 @@ vi.mock('electron', async () => {
 })
 
 import {
-  appendLive,
   classifyUserPrompt,
   home,
   projectsRoot,
@@ -157,25 +156,62 @@ describe('SessionTracker — file extraction from tool_use', () => {
     expect(s4.files.find((f) => f.label === 'made.txt')?.access).toBe('wrote')
   })
 
-  it('another open session is told only of what a resumed session writes now, a file from its transcript written again included, not of the rest of its old files', async () => {
-    const cwd = makeWorkspace({ 'old.md': 'a\n', 'again.md': 'a\n', 'new.md': 'a\n' })
-    const write = (file_path: string) => ({
-      type: 'assistant',
-      message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path } }] },
-      timestamp: '2026-09-01T10:00:00.000Z',
-      cwd
-    })
-    const file = writeJsonl(cwd, SID, [write('old.md'), write('again.md')])
-    const tracker = newTracker()
-    tracker.track('tabOld', cwd)
-    tracker.bindSession('tabOld', file, SID, cwd, '', 'resume')
-    appendLive(file, write('again.md'), write('new.md'))
-    const s = await waitFor(
-      tracker,
-      (x) => x.tabId === 'tabOld' && x.files.length === 3 && x.liveWrites === 2
-    )
-    expect(await filesToldToASessionThatWroteThemAll(cwd, s)).toEqual(['again.md', 'new.md'])
+  // CC§2
+  const callsWrite = (name: string, id: string) => ({
+    type: 'assistant',
+    message: {
+      content: [{ type: 'tool_use', id, name: 'Write', input: { file_path: name, content: 'a\n' } }]
+    }
   })
+  const writeRan = (id: string) => ({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }
+  })
+  const wrote = (name: string, id = name) => [callsWrite(name, id), writeRan(id)]
+  it.each([
+    {
+      session:
+        'a resumed session, only the files written after the bind: a new one, one its old lines wrote too, and one whose Write was waiting for approval at the bind; not the rest of its old files',
+      source: 'resume',
+      stampedBeforeTheBind: [
+        ...wrote('old.md'),
+        ...wrote('again.md'),
+        callsWrite('approved.md', 'asked')
+      ],
+      stampedAfterTheBind: [writeRan('asked'), ...wrote('again.md', 'again'), ...wrote('new.md')],
+      files: ['again.md', 'approved.md', 'new.md', 'old.md'],
+      told: ['again.md', 'approved.md', 'new.md']
+    },
+    {
+      session:
+        'a brand-new session, every file, the one its transcript has stamped before the bind included',
+      source: 'startup',
+      stampedBeforeTheBind: wrote('first.md'),
+      stampedAfterTheBind: wrote('later.md'),
+      files: ['first.md', 'later.md'],
+      told: ['first.md', 'later.md']
+    }
+  ])(
+    'another open session is told, when the lines from before and after the bind are read in one look, of $session',
+    async ({ source, stampedBeforeTheBind, stampedAfterTheBind, files, told }) => {
+      const cwd = makeWorkspace(Object.fromEntries(files.map((name) => [name, 'a\n'])))
+      const A_MINUTE = 60_000
+      const stamped = (lines: object[], ms: number): object[] =>
+        lines.map((line) => ({ ...line, timestamp: new Date(ms).toISOString(), cwd }))
+      const file = writeJsonl(cwd, SID, [
+        ...stamped(stampedBeforeTheBind, Date.now() - A_MINUTE),
+        ...stamped(stampedAfterTheBind, Date.now() + A_MINUTE)
+      ])
+      const tracker = newTracker()
+      tracker.track('tabOld', cwd)
+      tracker.bindSession('tabOld', file, SID, cwd, '', source)
+      const s = await waitFor(
+        tracker,
+        (x) => x.tabId === 'tabOld' && x.files.length === files.length && !!x.liveWrites
+      )
+      expect(await filesToldToASessionThatWroteThemAll(cwd, s)).toEqual(told)
+    }
+  )
 
   // CC§2
   const SKIPPED_AFTER_A_QUESTION =
