@@ -2,7 +2,7 @@ import type { BackendId } from '@shared/types'
 import { formatFailedTurnReply, type Turn } from '@shared/turns'
 import { waitingForAnswer } from '@shared/slashCommands'
 import type { CommandOutput } from '@core/agent/commandOutput'
-import type { AgentManifest } from '@core/agent/manifest'
+import type { AgentManifest, ReportInPages, ReportPage } from '@core/agent/manifest'
 import { sleep } from '@core/sleep'
 import { A_COMMAND_WITH_ITS_CHOICE_AFTER_IT, agentManifest } from '@core/agent/registry'
 import { ESC } from '@shared/lineEditKeys'
@@ -22,6 +22,9 @@ const ESC_PRESSES_AT_MOST = 3
 // CODEX§21 AGY§23
 export const SCREEN_SHOWS_THE_OUTPUT_MS = 1200
 export const AN_ENTER_LANDS_WITHIN_MS = 2000
+// CODEX§21
+export const A_PAGE_TURNS_WITHIN_MS = 3000
+const A_TURNING_PAGE_IS_READ_EVERY_MS = 100
 
 export interface SlashTarget {
   name: string
@@ -77,6 +80,7 @@ interface Pending {
   outputs: CommandOutput[]
   worked: boolean
   turnEnded: boolean
+  readAReport: boolean
   reply?: string
   newKey?: string
   pressedEsc: boolean
@@ -102,9 +106,19 @@ const SCREEN_LINES_IN_A_RESULT = 40
 
 const withoutSpaces = (text: string): string => text.replace(/\s/g, '')
 
-function screenBlock(shown: string[]): string {
-  return `\`\`\`\n${shown.slice(-SCREEN_LINES_IN_A_RESULT).join('\n')}\n\`\`\``
+const codeBlock = (lines: string[]): string => `\`\`\`\n${lines.join('\n')}\n\`\`\``
+
+const screenBlock = (shown: string[]): string => codeBlock(shown.slice(-SCREEN_LINES_IN_A_RESULT))
+
+const holdTheSameFields = (a: ReportPage, b: ReportPage): boolean =>
+  a.fields.size === b.fields.size && [...a.fields.keys()].every((label) => b.fields.has(label))
+
+function joinedPages(pages: ReportPage[]): string {
+  const fields = new Map(pages.flatMap((page) => [...page.fields]))
+  return codeBlock([pages[0].title, '', ...fields.values()])
 }
+
+const MAYBE_NOT_ALL_OF_IT = 'Koloft may not have read every page of it in full.'
 
 // CODEX§21
 function screenShot(lines: string[] | undefined): string | undefined {
@@ -127,7 +141,7 @@ function resultOf(
   const said = details.length && !p.worked ? details : printed
   const body: string[] = []
   if (p.newKey) body.push(`It is a new conversation now, with the id ${p.newKey}.`)
-  if (p.reply && !p.target.overseer) body.push(p.reply)
+  if (p.reply && !p.target.overseer && !p.readAReport) body.push(p.reply)
   else if (said.length) body.push(said.join('\n\n'))
   if (!body.length && p.reply) return undefined
   if (!body.length && p.worked) body.push('Done.')
@@ -233,6 +247,7 @@ export class SlashCommands {
       outputs: [],
       worked: false,
       turnEnded: false,
+      readAReport: false,
       pressedEsc: false,
       timers: []
     }
@@ -291,13 +306,20 @@ export class SlashCommands {
   // CC§2 CODEX§21 AGY§23
   private async readTheScreen(tab: string, p: Pending, nothingCameBack: boolean): Promise<void> {
     const quiet = (): boolean => this.unanswered(tab, p) && this.noTurnRuns(tab)
-    if (!quiet()) return
+    const report = this.manifestOf(tab)?.reportInPages
+    const aReportMayWait = (): boolean =>
+      !!report && this.pending.get(tab) === p && !p.outputs.length
+    if (!quiet() && !aReportMayWait()) return
     const lines = await this.d.screen(tab).catch(() => undefined)
     const shown = withoutBlankEdges(lines ?? [])
     const refused = !!this.manifestOf(tab)?.pureFunctions.refusedTheCommandLeftInItsBox(
       shown,
       p.text
     )
+    const firstPage = report?.pageOn(shown)
+    if (report && firstPage && aReportMayWait())
+      return this.readEveryPage(tab, p, report, firstPage)
+    if (!quiet()) return
     const output =
       shown.length > 0 &&
       shown.join('\n') !== p.screenBeforeTyping &&
@@ -316,6 +338,62 @@ export class SlashCommands {
     await this.closeWhatItDrew(tab, p, panel, !output)
   }
 
+  // CODEX§21
+  private async readEveryPage(
+    tab: string,
+    p: Pending,
+    report: ReportInPages,
+    firstPage: ReportPage
+  ): Promise<void> {
+    const printed: CommandOutput = { kind: 'printed', text: joinedPages([firstPage]) }
+    p.outputs.push(printed)
+    p.readAReport = true
+    const turnThePage = (): Promise<boolean> => this.press(tab, p, [report.nextPageKey])
+    const pages = [firstPage]
+    let backAtAPageItRead = false
+    while (!backAtAPageItRead && (await turnThePage())) {
+      const page = await this.pageAfter(tab, report, pages[pages.length - 1])
+      if (!page) break
+      backAtAPageItRead = pages.some((read) => holdTheSameFields(read, page))
+      if (!backAtAPageItRead) pages.push(page)
+      printed.text = joinedPages(pages)
+    }
+    if (!backAtAPageItRead || pages.some((page) => page.cutOffByTheWindow))
+      printed.text += `\n${MAYBE_NOT_ALL_OF_IT}`
+    const lines = await this.d.screen(tab).catch(() => undefined)
+    const stillOpen = !!lines && !!report.pageOn(lines)
+    await this.press(
+      tab,
+      p,
+      [report.closeKey],
+      undefined,
+      () => !stillOpen && this.koloftReachedTheTabSince(tab, p)
+    )
+    if (this.pending.get(tab) === p) this.settleSoon(tab, p)
+  }
+
+  private async pageAfter(
+    tab: string,
+    report: ReportInPages,
+    before: ReportPage
+  ): Promise<ReportPage | undefined> {
+    const until = Date.now() + A_PAGE_TURNS_WITHIN_MS
+    let lastLook: ReportPage | undefined
+    while (Date.now() < until) {
+      await sleep(A_TURNING_PAGE_IS_READ_EVERY_MS)
+      const lines = await this.d.screen(tab).catch(() => undefined)
+      const page = lines && report.pageOn(lines)
+      const drawnInFull = !!page && !!lastLook && holdTheSameFields(page, lastLook)
+      if (drawnInFull && !holdTheSameFields(page, before)) return page
+      lastLook = page
+    }
+    return undefined
+  }
+
+  private koloftReachedTheTabSince(tab: string, p: Pending): boolean {
+    return this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
+  }
+
   private backToAnEmptyBox(tab: string): string[] {
     return [...(this.manifestOf(tab)?.inputBoxKeys.backToAnEmptyBox ?? [ESC])]
   }
@@ -326,8 +404,7 @@ export class SlashCommands {
     panel: boolean | undefined,
     noOutputRead: boolean
   ): Promise<void> {
-    const koloftReachedTheTab = (): boolean =>
-      this.d.timesKoloftReached(tab) !== p.koloftReachedBefore
+    const koloftReachedTheTab = (): boolean => this.koloftReachedTheTabSince(tab, p)
     const pressed =
       panel !== false &&
       (await this.press(

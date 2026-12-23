@@ -620,6 +620,245 @@ describe('a slash command typed into a session', () => {
     expect(posts).toHaveLength(1)
   })
 
+  // CODEX§21
+  describe('in Codex from 0.174, whose /status opens a report of several pages over its box', () => {
+    const NEXT_PAGE = '\x1b[C'
+    const CHAT = ['› hello', '• PONG', '  Worked for 6s • 15:32']
+    const TITLE = '  >_ Session status                                                   v0.180.0'
+    const PAGE_NAMES = '   Overview   Configuration   Session'
+    const KEYS = '  ←/→ tabs · ↑/↓/j/k select · c copy all · u usage settings · esc close'
+    const KEYS_IN_A_NARROW_TAB = '  ←→  ↑/↓/j/k  c all  esc'
+    const ON_TWO_PAGES = [
+      '  Server:              unix:///home/someone/.koloft/codex/',
+      '                       app-server/s (v0.180.0)',
+      '  Model:               GPT-6 Luna (reasoning medium)'
+    ]
+    const OVERVIEW = [
+      ...ON_TWO_PAGES,
+      '  Token usage:         1.23K total  (1.2K input + 34 output)',
+      '  Context window:      [████████████████████] 100% left (1.23K used / 258K)',
+      '  5h limit:            [████████████████░░░░] 80% left (resets 16:32)',
+      '  Weekly limit:        [████████████░░░░░░░░] 59% left (resets 16:32)'
+    ]
+    const CONFIGURATION = [
+      ...ON_TWO_PAGES,
+      '  Model provider:      openai',
+      '  Directory:           /home/someone/projects/a-folder-with-a-long-name/',
+      '                       work',
+      '  Permissions:         Workspace (Ask for approval)',
+      '  Agents.md:           AGENTS.md'
+    ]
+    const SESSION = [
+      '  Account:             someone@example.com (Pro 200)',
+      '  ChatGPT workspace:   Mine (acc)',
+      '  Thread name:         hello',
+      '  Collaboration mode:  Default',
+      '  Session:             01a2a53f-fb7f-7692-bef4-9f3f2fbb8960'
+    ]
+    const A_PAGE_OF_A_LATER_CODEX = ['  Plugins:             3 on']
+    const NARROW_PAGES = [
+      [
+        '  Server:           unix:///home/someone/',
+        '                    app-server/s (v0.180.0)',
+        '  Limits:           not available for this',
+        '                    account'
+      ],
+      [
+        '  Server:           unix:///home/someone/',
+        '                    app-server/s (v0.180.0)',
+        '  Permissions:      Workspace (Ask for approval)'
+      ],
+      [
+        '  Collaboration mode:  Default',
+        '  Session:',
+        '                    01a2a53d-403c-7422-9508-c3d5',
+        '                    8066a3ea'
+      ]
+    ]
+    const HALF_DRAWN_FOR_MS = 50
+    const LONG_AFTER_THE_REPORT_IS_READ_MS = NOTHING_CAME_BACK_MS * 3
+    const MAYBE_NOT_ALL = /not .*every page/
+
+    interface Report {
+      pages?: string[][]
+      keys?: string
+      aPageIsDrawnAfterMs?: number
+      onKey?: (key: string) => void
+      over?: Partial<SlashDeps>
+    }
+
+    function codexWithAReport({
+      pages = [OVERVIEW, CONFIGURATION, SESSION],
+      keys = KEYS,
+      aPageIsDrawnAfterMs = 0,
+      onKey = () => undefined,
+      over = {}
+    }: Report = {}) {
+      let open = false
+      let at = 0
+      let before: string[] = []
+      let drawnAt = 0
+      const typed: string[] = []
+      const fieldsShown = (): string[] => {
+        const drawnForMs = Date.now() - drawnAt
+        if (drawnForMs < 0) return before
+        const halfDrawn = aPageIsDrawnAfterMs > 0 && at > 0 && drawnForMs < HALF_DRAWN_FOR_MS
+        return halfDrawn ? pages[at].slice(0, -1) : pages[at]
+      }
+      const press = (key: string): void => {
+        if (!open) open = key === '\r'
+        else if (key === '\x1b') open = false
+        else if (key === NEXT_PAGE) {
+          before = fieldsShown()
+          at = (at + 1) % pages.length
+          drawnAt = Date.now() + aPageIsDrawnAfterMs
+        }
+      }
+      const session = setup({
+        backendOf: () => 'codex',
+        screen: async () =>
+          open
+            ? [...CHAT, '', TITLE, '', PAGE_NAMES, '', ...fieldsShown(), '', keys]
+            : [...CHAT, '', '› Ask Codex to do anything'],
+        typeNow: recordInto(typed, (key) => {
+          press(key)
+          onKey(key)
+        }),
+        ...over
+      })
+      return {
+        ...session,
+        isOpen: () => open,
+        keysAfterTheCommand: () => typed.slice(commandKeys('/status', 'codex').length)
+      }
+    }
+
+    const holdsEachRowOnce = (post: string, rows: string[]): void => {
+      const lines = post.split('\n').map((line) => line.trim())
+      const missingOrRepeated = [...new Set(rows.map((row) => row.trim()))].filter(
+        (row) => lines.filter((line) => line === row).length !== 1
+      )
+      expect(missingOrRepeated).toEqual([])
+    }
+
+    it.each<[string, Report & { pages: string[][] }]>([
+      ['the three pages of 0.180', { pages: [OVERVIEW, CONFIGURATION, SESSION] }],
+      [
+        'the pages in another order, with one more',
+        { pages: [SESSION, A_PAGE_OF_A_LATER_CODEX, OVERVIEW, CONFIGURATION] }
+      ],
+      [
+        'pages that are slow to draw',
+        { pages: [OVERVIEW, CONFIGURATION, SESSION], aPageIsDrawnAfterMs: 1000 }
+      ],
+      ['the pages of a narrow tab', { pages: NARROW_PAGES, keys: KEYS_IN_A_NARROW_TAB }]
+    ])(
+      '%s: one answer holds every row of every page once and none of the chat above, and one Esc alone closes the report',
+      async (_case, report) => {
+        const codex = codexWithAReport(report)
+        await codex.slash.typeWhenIdle(child, '/status', CALLER)
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        expect(posts).toHaveLength(1)
+        holdsEachRowOnce(posts[0], report.pages.flat())
+        for (const line of CHAT) expect(posts[0]).not.toContain(line.trim())
+        expect(posts[0]).not.toMatch(MAYBE_NOT_ALL)
+        expect(codex.isOpen()).toBe(false)
+        expect(codex.keysAfterTheCommand().filter((key) => key !== NEXT_PAGE)).toEqual(['\x1b'])
+      }
+    )
+
+    it('a page that never comes does not hang it: the page it read is handed back, saying maybe not every page was read, and one Esc closes the report', async () => {
+      const codex = codexWithAReport({ aPageIsDrawnAfterMs: Infinity })
+      await codex.slash.typeWhenIdle(child, '/status', CALLER)
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+      expect(posts).toHaveLength(1)
+      holdsEachRowOnce(posts[0], OVERVIEW)
+      expect(posts[0]).toMatch(MAYBE_NOT_ALL)
+      expect(codex.isOpen()).toBe(false)
+      expect(codex.keysAfterTheCommand().filter((key) => key !== NEXT_PAGE)).toEqual(['\x1b'])
+    })
+
+    it('in a window too short for a page, whose last visible row ends in ↓, the rows that show are handed back without that ↓, saying maybe not every page was read in full, and one Esc closes the report', async () => {
+      const [overview, configuration, session] = NARROW_PAGES
+      const cutOff = (rows: string[]): string[] => [
+        ...rows.slice(0, -1),
+        `${rows[rows.length - 1].padEnd(50)}↓`
+      ]
+      const codex = codexWithAReport({
+        pages: [cutOff(overview), configuration, session],
+        keys: KEYS_IN_A_NARROW_TAB
+      })
+      await codex.slash.typeWhenIdle(child, '/status', CALLER)
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+      expect(posts).toHaveLength(1)
+      holdsEachRowOnce(posts[0], NARROW_PAGES.flat())
+      expect(posts[0]).not.toContain('↓')
+      expect(posts[0]).toMatch(MAYBE_NOT_ALL)
+      expect(codex.isOpen()).toBe(false)
+      expect(codex.keysAfterTheCommand().filter((key) => key !== NEXT_PAGE)).toEqual(['\x1b'])
+    })
+
+    it('once the owner presses a key in the tab, no key is pressed there any more, the Esc that closes the report included, and the pages read so far are handed back', async () => {
+      let ownerPressed = false
+      let turned = 0
+      const codex = codexWithAReport({
+        onKey: (key) => {
+          if (key === NEXT_PAGE) ownerPressed = ++turned === 2
+        },
+        over: { ownerPressedAKeySince: () => ownerPressed }
+      })
+      await codex.slash.typeWhenIdle(child, '/status', CALLER)
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+      expect(codex.keysAfterTheCommand()).toEqual([NEXT_PAGE, NEXT_PAGE])
+      expect(posts).toHaveLength(1)
+      holdsEachRowOnce(posts[0], [...OVERVIEW, ...CONFIGURATION])
+    })
+
+    it.each([
+      ['while its pages are read', NEXT_PAGE],
+      ['before its first page is read', '\r']
+    ])(
+      'a message from Koloft that starts a turn %s does not leave the report open: one Esc alone closes it',
+      async (_case, messageComesAfter) => {
+        let timesKoloftReached = 0
+        const codex = codexWithAReport({
+          onKey: (key) => {
+            if (key !== messageComesAfter || timesKoloftReached) return
+            timesKoloftReached++
+            codex.setStatus('working')
+          },
+          over: { timesKoloftReached: () => timesKoloftReached }
+        })
+        await codex.slash.typeWhenIdle(child, '/status', CALLER)
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        codex.setStatus('waiting')
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+        expect(timesKoloftReached).toBe(1)
+        expect(codex.isOpen()).toBe(false)
+        expect(codex.keysAfterTheCommand().filter((key) => key !== NEXT_PAGE)).toEqual(['\x1b'])
+      }
+    )
+
+    it('the reply to a message from Koloft that came while the pages were read does not take the place of what was read', async () => {
+      let timesKoloftReached = 0
+      const codex = codexWithAReport({
+        onKey: (key) => {
+          if (key !== NEXT_PAGE || timesKoloftReached) return
+          timesKoloftReached++
+          codex.setStatus('working')
+        },
+        over: { timesKoloftReached: () => timesKoloftReached }
+      })
+      await codex.slash.typeWhenIdle(child, '/status', CALLER)
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+      codex.slash.turnEnded(TAB, { said: [], reply: 'REPLY TO THE MESSAGE', at: Date.now() })
+      codex.setStatus('waiting')
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_THE_REPORT_IS_READ_MS)
+      expect(posts).toHaveLength(1)
+      holdsEachRowOnce(posts[0], OVERVIEW)
+    })
+  })
+
   it('in Claude, whose command output lands in its transcript, nothing is read off its screen or pressed before 8 seconds, though the screen already shows an answer', async () => {
     const { slash, typed, posts } = setup({
       screen: async () => [RULE, '❯ ', RULE, '  Total cost: $0.01']

@@ -74,6 +74,18 @@ export interface InputBoxKeys {
   backToAnEmptyBox: readonly string[]
 }
 
+export interface ReportPage {
+  title: string
+  fields: ReadonlyMap<string, string>
+  cutOffByTheWindow: boolean
+}
+
+export interface ReportInPages {
+  nextPageKey: string
+  closeKey: string
+  pageOn(screen: string[]): ReportPage | undefined
+}
+
 export type SmallJobKind = 'smallAndQuick' | 'picksFromAList'
 
 export interface AgentPureFunctions {
@@ -129,6 +141,7 @@ export interface AgentManifest {
   slotAdditions: Readonly<Record<string, string>>
   inputBoxKeys: InputBoxKeys
   commandWithItsChoiceAfterIt?: string
+  reportInPages?: ReportInPages
   howToStopItsBackgroundTasks: string
   flagsThatSkipItsPermissionPrompts: readonly string[]
   flags: AgentFlags
