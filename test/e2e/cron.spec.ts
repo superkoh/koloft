@@ -1201,17 +1201,26 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
           await openCron(page, wsName)
         }
         await openTheRunFromHistory(page, 'Nightly report')
-        const openSessions = async (): Promise<{ sessionId: string; inItsFolder: boolean }[]> =>
+        // CC§3
+        const fakeSaysWhereItResumed = kind.backend !== 'claude'
+        const openSessions = async (): Promise<{ sessionId: string; inItsFolder?: boolean }[]> =>
           (await page.evaluate(() => window.api.sessions.list()))
             .filter((s) => s.alive)
             .map((s) => ({
               sessionId: s.sessionId,
-              inItsFolder: s.cwd.endsWith(`${RUN_FOLDERS}${run.worktree}`)
+              ...(fakeSaysWhereItResumed && {
+                inItsFolder: s.cwd.endsWith(`${RUN_FOLDERS}${run.worktree}`)
+              })
             }))
         await expect
           .poll(openSessions, { timeout: 120_000 })
-          .toEqual([{ sessionId: run.sessionId, inItsFolder: true }])
-        await waitRunStateBound(wsRows(page, wsName))
+          .toEqual([
+            { sessionId: run.sessionId, ...(fakeSaysWhereItResumed && { inItsFolder: true }) }
+          ])
+        const row = wsRows(page, wsName)
+        await waitRunStateBound(row)
+        if (!fakeSaysWhereItResumed)
+          await expect(row.locator('.ws-tab-sub')).toContainText(run.worktree!)
         expect(fs.existsSync(tree)).toBe(true)
       } finally {
         await quitAndClose(app)
