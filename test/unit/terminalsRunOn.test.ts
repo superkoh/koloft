@@ -335,7 +335,9 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     pids.push(...Object.values(opened))
     await eventually(() => fs.existsSync(socketAsFirstShipped(folder, opened.host))).toBe(true)
     await eventually(() => fs.existsSync(holderFileAsFirstShipped(folder, opened.host))).toBe(true)
-    expect(await takesBack(koloftStarts())).toEqual([])
+    const second = koloftStarts()
+    expect(await takesBack(second)).toEqual([])
+    second.endAllAndWait({ andThoseNotBackYet: true })
     expect([opened.host, opened.kept].map(processAlive)).toEqual([true, true])
     koloft.kill('SIGKILL')
     await eventually(() => processAlive(koloft.pid!)).toBe(false)
@@ -344,6 +346,23 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     expect(back).toMatchObject([{ pid: opened.kept, note: 'a tab of the Koloft before' }])
     await eventually(() => back[0].said).toContain('typed before')
     await eventually(() => processAlive(opened.ordinary)).toBe(false)
+  })
+
+  // ADR-0062
+  it('not back yet when the next Koloft quits, run on unless that quit ends those too: then they are over with their host, and a program that only got the pid of a host long gone is not touched', async () => {
+    const bystander = spawn('/bin/sleep', ['600'], { stdio: 'ignore' })
+    pids.push(bystander.pid!)
+    const first = koloftStarts()
+    const kept = opensKept(first, '/bin/cat', [])
+    const host = await koloftGoes(first, kept)
+    fs.writeFileSync(socketAsFirstShipped(folder, bystander.pid!), '')
+    const running = (): boolean[] =>
+      [host, kept.terminal.pid!, bystander.pid!].map((pid) => processAlive(pid))
+
+    koloftStarts().endAllAndWait()
+    expect(running()).toEqual([true, true, true])
+    koloftStarts().endAllAndWait({ andThoseNotBackYet: true })
+    expect(running()).toEqual([false, false, true])
   })
 
   // ADR-0062

@@ -115,6 +115,8 @@ export function codexMachineInstance(userData: string): string {
 }
 
 const serversDir = (instance: string): string => `${REMOTE_HOME}/cx/${instance}`
+const STOPPED_FOR_GOOD_PREFIX = 'stopped-'
+const A_START_STILL_ON_ITS_WAY_LASTS_AT_MOST_MIN = 60
 
 export interface CodexTabSpec {
   tabId: string
@@ -312,6 +314,9 @@ ${browserRulesLine(s.browserControl)}
 ${skill}cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
 ${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
+stopped_for_good() { [ -e "${serversDir(s.instance)}/${STOPPED_FOR_GOOD_PREFIX}${s.serverKey}" ]; }
+stopped_for_good && exit 6
+trap '' HUP
 (
 ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_HOME PATH
   ${CODEX_REPLY_LANGUAGE_ENV}="$M/${REPLY_LANGUAGE_FILE}"; ${CODEX_SAID_ENV}="$S.said"; ${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"
@@ -322,6 +327,8 @@ ${exports}  CODEX_HOME="$H"; PATH="${SESSION_TAB_BIN_DIRS}:$PATH"; export CODEX_
   exec nohup ${serve}
 ) </dev/null >"$S.log" 2>&1 &
 echo $! > "$S.pid"
+if stopped_for_good; then kill -s KILL $! 2>/dev/null; rm -f "$S".*; exit 6; fi
+trap - HUP
 printf %s ${s.tabId} > "$S.started-by"
 i=0
 while [ ! -e "$S.sock" ]; do
@@ -391,7 +398,7 @@ stop_one() {
   if [ -f "$p" ]; then
     pid=$(cat "$p")
     case "$(ps -p "$pid" -o args= 2>/dev/null)" in
-      *app-server*)
+      *app-server*|*/.koloft/tabs/*".sh start")
         all=$(tree_of "$pid")
         signal_and_wait TERM 6
         signal_and_wait KILL 10 ;;
@@ -425,19 +432,20 @@ exit 0`,
   )
 }
 
-export function stopCodexServerCmd(instance: string, tabId: string): string {
-  assertSafeNames(instance, tabId)
+export function stopCodexServerCmd(instance: string, ...serverKeys: string[]): string {
+  assertSafeNames(instance, ...serverKeys)
   return remoteShCommand(
-    `trap '' HUP PIPE\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nstop_one "$1"\nexit 0`,
-    [tabId]
+    `trap '' HUP PIPE\nD="${serversDir(instance)}"\n${STOP_SERVER_FN}\nmkdir -p "$D"\nfor each; do (: > "$D/${STOPPED_FOR_GOOD_PREFIX}$each") 2>/dev/null; stop_one "$each" & done\nwait\nexit 0`,
+    serverKeys
   )
 }
 
 export function sweepCodexServersCmd(instance: string): string {
   assertSafeNames(instance)
-  return remoteShCommand(
+  return remoteAnswerCommand(
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
-      `for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; ${KEPT_BY_ITS_KEEPER} || stop_one "$k"; done\nexit 0`
+      `for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; if ${KEPT_BY_ITS_KEEPER}; then echo "$k"; else stop_one "$k"; fi; done\n` +
+      `find "$D" -name '${STOPPED_FOR_GOOD_PREFIX}*' -mmin +${A_START_STILL_ON_ITS_WAY_LASTS_AT_MOST_MIN} -delete 2>/dev/null\nexit 0`
   )
 }
 

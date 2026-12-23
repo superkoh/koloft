@@ -12,7 +12,9 @@ import {
   ENSURE_CODEX_SH,
   MachineCodexUpstream,
   codexTabScript,
+  stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
+  sweepCodexServersCmd,
   type ServerStartedAgain,
   machineAppServerCmd,
   ownerWordsLines,
@@ -674,6 +676,45 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
       expect(quit.status).toBe(0)
       expect(processAlive(server)).toBe(leftRunning)
       expect(fs.existsSync(path.join(servers, 'T.pid'))).toBe(leftRunning)
+    }
+  )
+
+  // ADR-0039
+  it.each([
+    ['', false],
+    [', and the first look of a next Koloft at that machine comes in between', true]
+  ])(
+    'is never started when Koloft stops it while the tab’s script is still on its way to starting it%s',
+    async (_, aNextKoloftLooks) => {
+      const m = aMachine()
+      withTheKeeper(m)
+      fs.writeFileSync(
+        path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'),
+        A_CODEX_WHOSE_TAB_SERVER_STAYS_UP_AS_AN_APP_SERVER,
+        { mode: 0o755 }
+      )
+      fs.writeFileSync(
+        path.join(m.home, '.koloft', 'm-1', ENSURE_CODEX_FILE),
+        ': > "$HOME/script-waits"\nwhile [ ! -e "$HOME/script-goes-on" ]; do sleep 0.05; done\nexit 0\n'
+      )
+      const starting = start(m, 'a tab', 'T', undefined, { pathBefore: NODE_DIR })
+      await expect
+        .poll(() => fs.existsSync(path.join(m.home, 'script-waits')), { timeout: 10_000 })
+        .toBe(true)
+      for (const cmd of [
+        stopCodexServerCmd('i', 'T'),
+        ...(aNextKoloftLooks ? [sweepCodexServersCmd('i')] : [])
+      ])
+        spawnSync('/bin/sh', ['-c', cmd], {
+          env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home }
+        })
+      fs.writeFileSync(path.join(m.home, 'script-goes-on'), '')
+
+      expect(await starting).not.toBe(0)
+      const itsFiles = fs
+        .readdirSync(path.join(m.home, '.koloft', 'cx', 'i'))
+        .filter((name) => name.startsWith('T.'))
+      expect(itsFiles).toEqual([])
     }
   )
 
