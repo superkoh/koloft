@@ -166,35 +166,29 @@ describe('sanitizeCron (BB-E29: the history lines)', () => {
   })
 
   const raw: unknown[] = []
-  for (let i = 1; i <= 25; i++) {
+  for (let i = 1; i <= 105; i++) {
     const line: Record<string, unknown> = { dueAt: i * 60_000, state: 'closed' }
-    if (i === 24) delete line.state
-    if (i === 25) line.worktree = '../evil'
-    if (i === 23) line.worktree = 'nightly-260902-2100'
+    if (i === 104) delete line.state
+    if (i === 105) line.worktree = '../evil'
+    if (i === 103) line.worktree = 'nightly-260902-2100'
     raw.push(line)
   }
   raw.reverse()
   raw.push(raw.shift() as unknown)
   const history = one({ history: raw })?.history as HistoryLine[]
 
-  it('keeps only the newest 20', () => {
-    expect(history).toHaveLength(20)
-  })
-
-  it('puts the newest first', () => {
+  it('keeps only the newest 100, the newest first', () => {
     expect(history.map((h) => h.dueAt)).toEqual(
-      [25, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5].map(
-        (i) => i * 60_000
-      )
+      [105, ...Array.from({ length: 99 }, (_, i) => 103 - i)].map((i) => i * 60_000)
     )
   })
 
   it('drops a line that says nothing about how the run ended', () => {
-    expect(history.some((h) => h.dueAt === 24 * 60_000)).toBe(false)
+    expect(history.some((h) => h.dueAt === 104 * 60_000)).toBe(false)
   })
 
   it('takes a bad folder name off its line but keeps the line', () => {
-    expect(history[0]).toEqual({ dueAt: 25 * 60_000, state: 'closed' })
+    expect(history[0]).toEqual({ dueAt: 105 * 60_000, state: 'closed' })
   })
 
   it('keeps a folder name that is fine', () => {

@@ -33,6 +33,7 @@ import {
   lastRunLine,
   oncePassed,
   openRunOf,
+  ranOnceItWasDue,
   sessionsItStartedStillOpen,
   stillWaitingOn,
   runsStillWaitingOnWorkTheyLeft
@@ -64,12 +65,11 @@ import {
 } from './cronScheduler'
 import type { TidyResult } from '@core/worktree'
 import { errorText } from '@core/errorText'
-import { AGENT_NO_LONGER_SUPPORTED_NOTE } from './cronStore'
+import { AGENT_NO_LONGER_SUPPORTED_NOTE, MAX_HISTORY } from './cronStore'
 
 const CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO = 3
 const MAX_WORKTREE_NAME = 64
 const STAMP_LEN = 12
-const MAX_HISTORY = 20
 export const RUNS_LEFT_WAITING_AT_MOST = 3
 
 const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
@@ -951,7 +951,9 @@ export class CronRunner {
     const run = this.live.get(tabId)
     if (!run) return
     run.sessionId = sessionId
-    const endpoint = this.byId(run.jobId)?.model && this.d.endpointAccountWithModelOf(tabId)
+    const job = this.byId(run.jobId)
+    if (job && ranOnceItWasDue(job, run)) job.leftTheList = true
+    const endpoint = job?.model && this.d.endpointAccountWithModelOf(tabId)
     if (endpoint) run.note = `model set by the endpoint account ${endpoint}`
     // CC§1
     if (run.state === 'launching') {
@@ -1500,7 +1502,11 @@ export class CronRunner {
 
   private sweepSoon(jobs: CronJob[], leavingTabId?: string): void {
     if (!jobs.length) return
-    void Promise.allSettled(jobs.map((job) => this.sweep(job, leavingTabId))).then((results) => {
+    const roots = [...new Set(jobs.map((job) => job.workspacePath))]
+    const leftovers = new Map(roots.map((root) => [root, this.d.runLeftovers(root)]))
+    void Promise.allSettled(
+      jobs.map((job) => this.sweep(job, leftovers.get(job.workspacePath)!, leavingTabId))
+    ).then((results) => {
       results.forEach((r, i) => {
         if (r.status === 'rejected') this.d.toast(`⏰ ${jobs[i].name}: ${String(r.reason)}`)
       })
@@ -1508,11 +1514,15 @@ export class CronRunner {
     })
   }
 
-  private async sweep(job: CronJob, leavingTabId?: string): Promise<void> {
+  private async sweep(
+    job: CronJob,
+    leftovers: Promise<RunLeftovers>,
+    leavingTabId?: string
+  ): Promise<void> {
     const root = job.workspacePath
     const remote = isRemoteKey(root)
     const slug = slugOf(job.name)
-    const { folders, branched } = await this.d.runLeftovers(root)
+    const { folders, branched } = await leftovers
     const mayBeLeft = (h: HistoryLine, name: string): boolean =>
       !branched || !!h.kept || folders.includes(name) || branched.includes(name)
     const listed = remote ? [] : folders.filter((name) => isRunFolderOf(slug, name))
@@ -1583,6 +1593,7 @@ export class CronRunner {
       delete existing.effort
       delete existing.autoClose
       delete existing.waitFrom
+      if (schedule.kind !== 'once' || newOnceTime) delete existing.leftTheList
       Object.assign(existing, c, {
         workspacePath: input.workspacePath,
         schedule,
@@ -1692,14 +1703,15 @@ export class CronRunner {
   private refreshFolders(): void {
     const round = ++this.foldersRound
     const next: Record<string, number> = {}
-    let pending = this.jobs.length
+    const listed = this.jobs.filter((job) => !job.leftTheList)
+    let pending = listed.length
     let counting = true
     const settled = (): void => {
       if (--pending > 0 || round !== this.foldersRound) return
       this.folders = next
       if (!counting) this.push()
     }
-    for (const j of this.jobs) {
+    for (const j of listed) {
       whenSettled(this.d.gitDirExists(j.workspacePath), (git) => {
         if (!git) return settled()
         whenSettled(this.d.listRunFolders(j.workspacePath, slugOf(j.name)), (names) => {
@@ -1709,7 +1721,7 @@ export class CronRunner {
       })
     }
     counting = false
-    if (this.jobs.length === 0) this.folders = next
+    if (listed.length === 0) this.folders = next
   }
 
   private buildState(): CronState {

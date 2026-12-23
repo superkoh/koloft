@@ -5,6 +5,7 @@ event="$1"
 input="$(cat)"
 log="$KOLOFT_AGY_LOG"
 notice="$KOLOFT_NOTICE"
+tab_files="${notice%.notice}"
 turn=""; [ -n "$notice" ] && turn="$notice.turn"
 left="$notice.left"
 if [ -n "$notice" ] && [ -s "$left" ]; then
@@ -93,12 +94,66 @@ shell_wrote() {
   fi
   if [ -n "$3" ]; then mv -f "$was.now" "$was"; else rm -f "$was" "$was.now"; fi
 }
-start_step_once_compacted() {
+a_compaction_dropped_what_this_hook_said() {
+  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e 'injected by a PreInvocation hook:' "$tp" 2>/dev/null | awk '/"type":"SYSTEM_MESSAGE"/ && index($0, "injected by a PreInvocation hook:") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }'
+}
+start_step() {
   [ -f "$KOLOFT_AGY_START" ] || return 0
-  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e 'injected by a PreInvocation hook:' "$tp" 2>/dev/null | awk '/"type":"SYSTEM_MESSAGE"/ && index($0, "injected by a PreInvocation hook:") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }' || return 0
   st="$(cat "$KOLOFT_AGY_START")"
   st="${st#'{"injectSteps":['}"
   printf '%s' "${st%']}'}"
+}
+conversation_in() {
+  conversation=""
+  case "$2" in *"\"$1\""*) conversation="${2#*\"$1\"*\"}"; conversation="${conversation%%\"*}" ;; esac
+  case "$conversation" in *[!A-Za-z0-9-]*) conversation="" ;; esac
+}
+told_note_of() {
+  told_note="${tab_files%/*/*}/standing-told/$1"
+  [ -n "$1" ] && [ -n "$tab_files" ] && [ -f "$tab_files.launched" ]
+}
+has_no_note() (
+  told_note_of "$1" && [ ! -f "$told_note" ]
+)
+note_told() {
+  if [ ! -d "${told_note%/*}" ]; then
+    mkdir -p "${told_note%/*}" 2>/dev/null
+  elif [ ! -f "$told_note" ]; then
+    find "${told_note%/*}" -type f -mtime +90 -exec rm -f {} + 2>/dev/null
+  fi
+  printf '%s\n' "$1" > "$told_note.$$" && mv -f "$told_note.$$" "$told_note"
+}
+rebuilt_from_its_launch() (
+  told_note_of "$1" || exit 0
+  IFS= read -r launched < "$tab_files.launched"
+  note_told "$launched"
+)
+may_have_begun_under_older_instructions() (
+  told_note_of "$1" && note_told ""
+)
+changed_standing_instructions() {
+  told_note_of "$1" && [ -f "$tab_files.standing" ] || return 0
+  if [ -f "$told_note" ]; then
+    IFS= read -r was < "$told_note"
+  else
+    { IFS= read -r was; IFS= read -r resumed; } < "$tab_files.launched"
+    [ "$resumed" = "$1" ] && was=""
+  fi
+  {
+    IFS= read -r version
+    if [ "$was" = "$version" ]; then
+      if [ -f "$told_note" ]; then printf '%s\n' "$version" 1<> "$told_note"; else note_told "$version"; fi
+      return 0
+    fi
+    IFS= read -r changed
+  } < "$tab_files.standing"
+  mkdir -p "${told_note%/*}" 2>/dev/null
+  find "$told_note.telling" -prune -mmin +1 -exec rmdir {} + 2>/dev/null
+  mkdir "$told_note.telling" 2>/dev/null || return 0
+  was=""
+  [ -f "$told_note" ] && IFS= read -r was < "$told_note"
+  [ "$was" = "$version" ] || { note_told "$version"; printf '%s' "$changed"; }
+  rmdir "$told_note.telling"
 }
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
@@ -135,7 +190,18 @@ case "$event" in
       [ -f "$notice" ] && take_notice >> "$turn"
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
-    steps="$(start_step_once_compacted)"
+    conversation_in conversationId "$input"
+    steps=""
+    if a_compaction_dropped_what_this_hook_said; then
+      steps="$(start_step)"
+      rebuilt_from_its_launch "$conversation"
+    elif has_no_note "$conversation" && [ -n "$(last_reply)" ]; then
+      # AGY§18
+      may_have_begun_under_older_instructions "$conversation"
+    fi
+    changed="$(changed_standing_instructions "$conversation")"
+    # AGY§12
+    [ -n "$changed" ] && steps="${steps:+$steps,}{\"systemMessage\":{\"systemMessage\":\"$changed\"}}"
     [ -n "$told" ] && steps="${steps:+$steps,}{\"ephemeralMessage\":\"$told\"}"
     [ -n "$steps" ] && printf '{"injectSteps":[%s]}' "$steps"
     ;;

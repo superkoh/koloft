@@ -6560,6 +6560,16 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   tool calls ran `PreToolUse`/`PostToolUse` with the parent's `session_id` plus
   `agent_id`/`agent_type`; no `SessionStart`, `UserPromptSubmit` or `Stop` ran for the
   child.
+- **After every compaction `SessionStart` runs with `"source":"compact"` before the next
+  model request**, and what it hands over is in that request. 2026-12-23, codex-cli 0.177.3,
+  `codex app-server --stdio` in a throwaway `CODEX_HOME`, a local stand-in Responses server
+  that logged each request, one run each of three compactions: `thread/compact/start` (the
+  hook ran as the next turn began, before `UserPromptSubmit`), an automatic one as a turn
+  began (`PreCompact`, `PostCompact`, `SessionStart`, `UserPromptSubmit`, the request) and an
+  automatic one after a tool in the middle of a turn (`PostToolUse`, `PreCompact`,
+  `PostCompact`, `SessionStart`, the request). What hooks had handed over before the
+  compaction was in no request after it; `developer_instructions` were. With
+  `matcher="compact"` the hook did not run for a new thread (`"source":"startup"`).
 - **`hookSpecificOutput.additionalContext` reaches the model** from `SessionStart`,
   `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `SubagentStart`: "Always end your
   reply with the word X" made the reply end with X each time. It is saved in the rollout
@@ -6662,9 +6672,28 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   about 9 KB, cut with no notice. `project_doc_max_bytes = 65536` in the repo's
   `.codex/config.toml` (the folder trusted) let both, 53.5 KB together, through whole,
   from the main checkout and from a linked worktree's subfolder.
+- **A `UserPromptSubmit` hook's `additionalContext` is cut in the middle when long.**
+  2026-12-22, codex-cli 0.177.3 on macOS, a throwaway `CODEX_HOME`, a stand-in model
+  server saving each request, one run per length: 7,000 UTF-16 units (7,464 bytes) were
+  in the request whole; 12,000 and 26,000 units arrived as `Warning: truncated output
+  (original token count: 3199)` (6933 for the longer), the start, the end, and the path
+  of a file holding the whole text. Where between 7,464 bytes and 12,000 units the cut
+  begins was not probed. Given an 8,000-character owner's text cut this way, the model
+  (`gpt-6.3-astra`) still followed the new rules, 3 of 3.
+- **Told by that hook that its instructions changed, a resumed thread follows the new ones
+  though its old `developer_instructions` are still there.** 2026-12-22, codex-cli
+  0.177.3, `gpt-6.3-astra`, two turns under the owner's rules A, then the hook text with
+  the whole of rules B, then three turns. Told nothing, 0 of 2 followed B. With the
+  final words it followed B on all three turns, 14 of 14 runs, and 4 of 4 with a
+  14,000-character text cut as above.
+  A text that said only "this replaces your instructions" made the model drop the task its
+  old instructions gave it, to send its result to another session (2 of 4 kept it); a
+  text that names the parts it replaces and says that task still holds kept it, 6 of 6.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).
+Koloft's hooks hand a conversation its new instructions this way (ADR-0063,
+`src/main/standingInstructions.ts`).
 
 - **Unchanged on 0.180.0, but the screen counts a slow hook's seconds** (2026-12-23, against
   0.179.0, one run each): Koloft's hook shapes (`UserPromptSubmit`, `Stop`, `PreToolUse` and
@@ -7619,3 +7648,76 @@ probed: Linux (a remote tab), and other models.
 
 Koloft dependents: the waits of an agent command for the owner in `src/main/agentShim.ts`
 (11 minutes at most on paper, about 13 on a busy Mac: the Claude Code ledger §43).
+
+## 47. An app-server that outlives its client: a locked TCP listener, who holds a thread, and a TUI that waited too long
+
+2026-12-23, codex-cli 0.179.0 and 0.161.0 (`npm pack @openai/codex@<version>-darwin-arm64`,
+the binary under `vendor/aarch64-apple-darwin/bin/`), and 0.177.3 where named; a throwaway
+`HOME` and `CODEX_HOME` with a made-up API key in `auth.json`, a local fake Responses
+provider (`wire_api = "responses"`) that answers the first request with one
+`exec_command {cmd, yield_time_ms}` and the next with a message; Node 24.23.0 clients and
+the real TUI in a Python pty. One run of each unless counted.
+
+- **`--listen ws://127.0.0.1:0 --ws-auth capability-token --ws-token-sha256 <hex>` locks
+  the port.** Both builds wrote `listening on: ws://127.0.0.1:<port>` (and `readyz`,
+  `healthz` on the same port) to stderr within 3 s; a WebSocket upgrade with no
+  `Authorization` header or with `Bearer nope` was refused before `initialize`, one with
+  `Bearer <token>` (the token whose SHA-256 was given) answered `initialize`. `ps -o args`
+  shows the hash, never the token. With `RUST_LOG=debug` (0.9 MB of log for a turn and a
+  background command) the log held neither the token nor its hash.
+- **The same flags do nothing on `unix://`.** 0.179.0, `--listen unix://<path>` with
+  `--ws-auth capability-token --ws-token-sha256 <hex>`: a client with no header and one
+  with a wrong token were both answered.
+- **A thread with no turn yet cannot be resumed.** A second connection's `thread/resume
+  {threadId, excludeTurns: true}` right after the first connection's `thread/start` got
+  `{"code":-32600,"message":"no rollout found for thread id …"}` on both builds; the same
+  request right after that thread's `turn/start` was answered (0.179.0: `status {type:
+  "idle"}`; 0.161.0: `{"code":-32601,"message":"list_turns is not supported yet"}`, yet
+  that connection was sent the thread's events from then on).
+- **A connection that resumed the thread keeps its background terminals; one that did not,
+  does not.** The first connection started a turn whose command ran 75 s as a background
+  terminal (`yield_time_ms: 1000`), saw `turn/completed`, and closed. A second connection
+  that had resumed the thread after `turn/start`: 70 s later the command still ran and
+  wrote its file at 75 s (both builds). A second connection that only sent `initialize`
+  and `initialized`: the command was gone at 70 s, `thread/loaded/list` empty (0.179.0).
+  A connection that sent `initialize` with `capabilities.optOutNotificationMethods` (the
+  delta, token-usage, rate-limit, diff and plan methods) was answered on both builds and
+  got none of those.
+- **While a background terminal runs the thread reads idle.** 0.179.0: `thread/status/changed`
+  `active` at the turn's start, `idle` at its end, nothing when the background command
+  ended 7 s later; `thread/read` then answered `idle`. The command's `item/started` and
+  `item/completed` came to every connection that had resumed the thread.
+- **What tells a resting thread: `thread/read` and `thread/backgroundTerminals/list`.**
+  0.179.0 and 0.161.0, asked by the resumed connection (with `experimentalApi`) 0.6 s
+  into a 75 s background command and 1 s after it ended: `thread/read` answered
+  `"status":{"type":"active",…}` and then `"status":{"type":"idle"}`;
+  `thread/backgroundTerminals/list {threadId}` answered one entry (`osPid: null`, as in
+  section 4) and then `"result":{"data":[],"nextCursor":null}`.
+- **A server request goes to the connection that started the turn.** 0.179.0, two
+  connections on the thread, the second one resumed before the turn: the
+  `item/commandExecution/requestApproval` came only to the first, the second saw
+  `thread/status/changed` and `thread/readState/changed`. When the first closed while the
+  turn ran and a third connection resumed the thread, the next approval in that turn went
+  to the third, which approved it.
+- **SIGHUP or SIGTERM to the server's process group ends it and its background terminals.**
+  0.179.0, a background `sleep 300` (its own process group, a child of the server): after
+  SIGHUP the server exited 0 and the command was gone 1.6 s later; the same after SIGTERM
+  (0.179.0 and 0.161.0).
+- **A TUI that found no server for 120 s.** The real TUI on `--remote unix://<relay>`, the
+  relay gone for 130 s while the server ran on: 0.179.0 drew "Couldn't reconnect to the app
+  server", "1. Try again", "2. Exit", "enter select · esc back" and reconnected only when
+  Enter was pressed (0.1 s later, the next message reached the model); 0.177.3 drew
+  "Automatic reconnect failed. Check the server and press Ctrl+R to retry." and "⌃r
+  reconnect · ⌃c quit", and Ctrl+R brought it back the same way; 0.161.0 drew
+  "Automatic reconnect could not restore this session… then reconnect with the same
+  command." and "Reconnect failed — check the endpoint, then relaunch"; Enter there did not
+  bring it back (the next message never reached the model).
+
+**A TUI that lost its app-server in the middle of a turn animates its window title for as long
+as it runs (measured 2026-12-23, codex-cli 0.179.0 on macOS, a stand-in model, 1 run).** Its
+screen printed "Reconnecting to server…" once; after that, for over 5 minutes until the test
+ended, it wrote only an OSC 0 title, `ESC ] 0 ; <spinner> <first prompt words> | <folder> BEL`,
+about every 100 ms, the spinner cycling. It kept doing so after the 120 s reconnect window
+the TUI shows for a client that was idle. Koloft's host therefore does not count a write that
+only sets the title as the screen speaking.
+

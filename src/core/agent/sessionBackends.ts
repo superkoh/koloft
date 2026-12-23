@@ -68,6 +68,16 @@ export interface WorktreeExitWatch {
   koloftQuits(): void
 }
 
+export interface WhatAQuitEndsToo {
+  terminalsKeptHere: boolean
+  serversKeptOnMachines: boolean
+}
+
+export const A_QUIT_ENDS_EVERYTHING: WhatAQuitEndsToo = {
+  terminalsKeptHere: true,
+  serversKeptOnMachines: true
+}
+
 export interface TabTakenBack {
   tabId: string
   facts: unknown
@@ -111,7 +121,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   worktreeExitWatch(tabId: string, hostOfTab: () => HostId): WorktreeExitWatch | undefined
   tabExited(exit: TabExit): void | Promise<void>
   quitWaitsForIt(): boolean
-  endBeforeQuit(whatOutlivesKoloftToo: boolean): Promise<void>
+  endBeforeQuit(endsToo: WhatAQuitEndsToo): Promise<void>
   flushSync(): void
   beforeWorkspaceRemoved(workspace: string): Promise<void>
   showsPromptBeforeBind(tabId: string): boolean
@@ -270,11 +280,12 @@ export class SessionBackends {
     )
   }
 
+  isToldToEndQuietly(sessionId: string | undefined): boolean {
+    return !this.ownerWantsWhatIsNextAsked() || (!!sessionId && this.endsItsTurnsQuietly(sessionId))
+  }
+
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds =
-      request.quietTurnEnds ||
-      !this.ownerWantsWhatIsNextAsked() ||
-      this.endsItsTurnsQuietly(request.sessionId)
+    const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(request.sessionId)
     return (
       this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
       Promise.resolve({ ok: false, code: 'invalid-args' })
@@ -418,16 +429,14 @@ export class SessionBackends {
   holdsQuitUntilAgentsEnded(
     quit: () => void,
     endFailed: (backend: BackendId, error: unknown) => void,
-    whatOutlivesKoloftToo: boolean
+    endsToo: WhatAQuitEndsToo
   ): boolean {
     const backends = this.builtInListOrder()
     if (this.agentsAtQuit === 'ended' || !backends.some((b) => b.quitWaitsForIt())) return false
     if (this.agentsAtQuit === 'not asked to end') {
       this.agentsAtQuit = 'ending'
       void Promise.all(
-        backends.map((b) =>
-          b.endBeforeQuit(whatOutlivesKoloftToo).catch((error) => endFailed(b.id, error))
-        )
+        backends.map((b) => b.endBeforeQuit(endsToo).catch((error) => endFailed(b.id, error)))
       ).finally(() => {
         this.agentsAtQuit = 'ended'
         quit()
@@ -568,10 +577,7 @@ export class SessionBackends {
       this.noUsableAccount(options.kind)
     if (refused) return Promise.reject(new Error(refused))
     const quietTurnEnds =
-      options.quietTurnEnds ||
-      options.scheduled ||
-      !this.ownerWantsWhatIsNextAsked() ||
-      (!!options.resumeSessionId && this.endsItsTurnsQuietly(options.resumeSessionId))
+      options.quietTurnEnds || options.scheduled || this.isToldToEndQuietly(options.resumeSessionId)
     const backend = this.get(options.kind)
     const launch = { ...options, quietTurnEnds }
     if (!options.worktree || options.resumeSessionId) return backend.create(launch)

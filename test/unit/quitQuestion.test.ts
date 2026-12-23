@@ -75,6 +75,56 @@ describe('what ⌘Q asks about before it ends what runs on this Mac', () => {
   })
 })
 
+describe('what ⌘Q asks about Codex sessions, which run on here and on another machine', () => {
+  const codex = (title: string, about: Partial<TabAtQuit> = {}): TabAtQuit =>
+    tab(title, { agent: 'Codex', ...about })
+
+  it('counts a Codex session with work in hand, here or on another machine, as work that stays, and says of no agent that it stops either way', () => {
+    expect(
+      quitQuestion(
+        [
+          codex('codex here', { status: 'working' }),
+          codex('codex far', { status: 'approval', onAMachine: true }),
+          codex('codex far builds', {
+            onAMachine: true,
+            background: inTheBackground('working')
+          }),
+          codex('codex far at rest', { onAMachine: true })
+        ],
+        []
+      )
+    ).toEqual({
+      sessions: [
+        { title: 'codex here', work: 'working' },
+        { title: 'codex far', work: 'approval' },
+        { title: 'codex far builds', work: 'background' }
+      ],
+      terminals: [],
+      stopEitherWay: [],
+      remoteSessionsOpen: false
+    })
+  })
+
+  it('asks when only a Codex session has work, here or on another machine', () => {
+    for (const onAMachine of [false, true])
+      expect(
+        quitQuestion([codex('codex', { status: 'working', onAMachine })], [])?.sessions
+      ).toEqual([{ title: 'codex', work: 'working' }])
+  })
+
+  it('says sessions on other machines go on only while one that is not a Codex session is open there', () => {
+    const asksWith = (...far: TabAtQuit[]): boolean | undefined =>
+      quitQuestion([codex('codex here', { status: 'working' }), ...far], [])?.remoteSessionsOpen
+    expect(asksWith(codex('codex far', { onAMachine: true }))).toBe(false)
+    expect(
+      asksWith(
+        codex('codex far', { onAMachine: true }),
+        tab('claude far', { onAMachine: true, outlivesKoloft: false })
+      )
+    ).toBe(true)
+  })
+})
+
 describe('the commands running in Workbench terminals', () => {
   it('are none, and fail nothing, when the running programs cannot be read', () => {
     vi.stubEnv('PATH', '/nowhere')
