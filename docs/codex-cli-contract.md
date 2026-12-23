@@ -2420,8 +2420,8 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     `item/commandExecution/requestApproval` (`approvalId: null`) on both builds; `y`
     wrote the file, Esc answered `cancel`. A plain `touch` there (no escalation) failed
     "Operation not permitted" and asked nothing on either build.
-- **From 0.180.0 an OpenAI session with workspace-write reviews its own approvals, and a
-  Koloft tab is no longer asked** (openai/codex#68884; issue #3221). 2026-12-23, 0.179.0
+- **From 0.180.0 an OpenAI session with workspace-write reviews its own approvals
+  when no reviewer is set, and nobody is asked** (openai/codex#68884; issue #3221). 2026-12-23, 0.179.0
   and 0.180.0, the native binary of each darwin-arm64 npm package, Koloft's server `-c`
   list without its hooks and Playwright MCP keys, throwaway homes, one run per cell unless
   said:
