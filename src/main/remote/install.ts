@@ -122,16 +122,12 @@ install_pkg() {
     dnf|yum) cmd="$pm install -y $1" ;;
     apk) cmd="apk add $1" ;;
   esac
-  if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then
-    say "installing $names ($pm)"
-    apt_update ""
-    DEBIAN_FRONTEND=noninteractive $cmd
-    return $?
-  fi
-  if sudo -n true >/dev/null 2>&1; then
-    say "installing $names (sudo $pm)"
-    apt_update "sudo -n"
-    sudo -n env DEBIAN_FRONTEND=noninteractive $cmd
+  if installs_with_no_question; then
+    as_root="sudo -n"
+    if [ "$pm" = brew ] || [ "$(id -u)" = 0 ]; then as_root=; fi
+    say "installing $names (\${as_root:+sudo }$pm)"
+    apt_update "$as_root"
+    $as_root env DEBIAN_FRONTEND=noninteractive $cmd
     return $?
   fi
   if ! have sudo; then
@@ -148,12 +144,11 @@ install_pkg() {
   printf '  sudo %s\\n' "$cmd"
   return 1
 }
+failed_lately() { [ -n "$(find "$1" -mmin -${TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ]; }
 have_a_fetcher() {
   have curl || have wget && return 0
   curl_failed="$HOME/.koloft/curl.failed"
-  if [ -z "$curl_tried" ] && installs_with_no_question &&
-    { [ "$3" = needed ] || [ -z "$(find "$curl_failed" -mmin -${TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ]; }; then
-    curl_tried=1
+  if ! failed_lately "$curl_failed" && installs_with_no_question; then
     install_pkg curl && return 0
     : > "$curl_failed"
   fi
@@ -164,8 +159,7 @@ have_a_fetcher() {
 export const installNode = (
   forWhat: string,
   without: string,
-  firstInNodeOk: string[] = [],
-  download: 'needed' | 'optional' = 'optional'
+  firstInNodeOk: string[] = []
 ): string => `NODE_VERSION=${NODE_VERSION}
 node_ok() {${firstInNodeOk.map((lines) => `\n${lines}`).join('')}
   have node || return 1
@@ -194,7 +188,7 @@ install_node() {
 }
 node_runs() { "$HOME/.koloft/node/bin/node" -v >/dev/null 2>&1; }
 no_build_runs="$HOME/.koloft/node-$NODE_VERSION.no-build-runs"
-if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "${without}" ${download}; then
+if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "${without}"; then
   say "installing node $NODE_VERSION for ${forWhat} (about 30 MB, once)"
   if ! node_platform || ! install_node "https://nodejs.org/dist/v$NODE_VERSION" "node-v$NODE_VERSION-$os-$arch"; then
     rm -rf "$HOME/.koloft/node.tmp.$$"; say "node could not be installed: ${without}"
@@ -212,6 +206,7 @@ if ! node_ok && [ ! -f "$no_build_runs" ] && have_a_fetcher node "${without}" ${
 fi`
 
 const NO_GH = 'sessions on this machine have no gh'
+
 // PLATFORM§44
 export const INSTALL_GH = `GH_VERSION=${VENDOR_RELEASE.gh.version}
 gh_platform() {
@@ -230,7 +225,7 @@ install_gh() {
   rm -rf "$tmp"
 }
 gh_failed="$HOME/.koloft/gh-$GH_VERSION.failed"
-if ! have gh && [ -z "$(find "$gh_failed" -mmin -${TRIES_AGAIN_AFTER_MINUTES} 2>/dev/null)" ] && have_a_fetcher gh "${NO_GH}" optional; then
+if ! have gh && ! failed_lately "$gh_failed" && have_a_fetcher gh "${NO_GH}"; then
   say "installing gh $GH_VERSION, the GitHub CLI (about 40 MB, once)"
   gh_platform && install_gh || {
     rm -rf "$HOME/.koloft/gh.tmp.$$"; : > "$gh_failed"
@@ -240,20 +235,13 @@ fi`
 
 export const PYTHON3_HAS_PTY = "python3 -c 'import pty, termios' >/dev/null 2>&1"
 
-const caseOverPrograms = (
-  ensures: EnsureOnTheMachine[],
-  whatToDo: (ensure: EnsureOnTheMachine) => string
-): string => {
-  const named = ensures.filter((ensure) => ensure.word !== undefined)
-  const takenWithNoWord = ensures.filter((ensure) => ensure.word === undefined)
-  const arms = [...named, ...takenWithNoWord].map(
-    (ensure) => `${ensure.word ?? '*'})\n${whatToDo(ensure)}\n  ;;\n`
-  )
-  return `case "$program" in\n${arms.join('')}esac`
-}
+const caseArm = (ensure: EnsureOnTheMachine): string =>
+  `${ensure.word ?? '*'})\n${ensure.install}\n  ;;\n`
 
 // PLATFORM§37
 export function ensureSh(ensures: EnsureOnTheMachine[]): string {
+  const named = ensures.filter((ensure) => ensure.word !== undefined)
+  const takenWithNoWord = ensures.filter((ensure) => ensure.word === undefined)
   return `#!/bin/sh
 ${REMOTE_ENV_LINES}
 ${INSTALL_PKG}
@@ -261,7 +249,7 @@ ${INSTALL_PKG}
 program="$1"
 needed=
 for tool in bash tmux rsync; do have "$tool" || needed="\${needed:+$needed }$tool"; done
-${caseOverPrograms(ensures, (ensure) => `  have ${ensure.command} || have curl || have wget || needed="\${needed:+$needed }curl"`)}
+have "\${program:-${takenWithNoWord[0]?.command ?? ''}}" || have curl || have wget || needed="\${needed:+$needed }curl"
 [ -z "$needed" ] || install_pkg "$needed" || exit 4
 
 ${ensures.map((ensure) => `${ensure.functions}\n`).join('')}official_install() {
@@ -270,7 +258,8 @@ ${ensures.map((ensure) => `${ensure.functions}\n`).join('')}official_install() {
   else wget -qO- "$2" | bash; fi
   have "$1" || { say "$1 did not install; see the output above"; exit 4; }
 }
-${caseOverPrograms(ensures, (ensure) => ensure.install)}
+case "$program" in
+${[...named, ...takenWithNoWord].map(caseArm).join('')}esac
 
 ${installNode(
   'the statusline',

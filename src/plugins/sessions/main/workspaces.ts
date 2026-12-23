@@ -68,7 +68,7 @@ export interface WorkspaceManagerDeps {
   saveLayout(layout: LayoutV6): void
   projectInfo(p: string): ProjectInfo
   runningBindings(): Map<string, string>
-  tabsStartingIn?(wsPath: string): string[]
+  tabsIn?(wsPath: string): string[]
   killTab(tabId: string): void
   pushRows(payload: WorkspaceRows[]): void
   freshness?(wsPath: string): WorkspaceFreshness | undefined
@@ -516,7 +516,7 @@ export class WorkspaceManager {
     const bindings = this.deps.runningBindings()
     const rows = this.rowsCache.find((e) => e.workspace.path === wsPath)?.rows ?? []
     const tabsOfRows = rows.flatMap((r) => (r.pending ? r.id : (bindings.get(r.id) ?? [])))
-    return [...new Set([...tabsOfRows, ...(this.deps.tabsStartingIn?.(wsPath) ?? [])])]
+    return [...new Set([...tabsOfRows, ...(this.deps.tabsIn?.(wsPath) ?? [])])]
   }
 
   machineRunningWithNoTab(sessionKey: string): string | undefined {

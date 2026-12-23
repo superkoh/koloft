@@ -440,9 +440,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   workspaceOfTab(tabId: string): string | undefined {
     return this.runs.get(tabId)?.workspace
   }
-  tabsStartingIn(workspace: string): string[] {
+  tabsIn(workspace: string): string[] {
     return [...this.runs.values()]
-      .filter((r) => !r.info && !r.stopping && r.workspace === workspace)
+      .filter((r) => !r.stopping && r.workspace === workspace)
       .map((r) => r.tabId)
   }
   aliveTabFor(key: string): string | undefined {

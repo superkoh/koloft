@@ -942,9 +942,9 @@ export class ClaudeBackend implements SessionBackend {
     )
   }
 
-  tabsStartingIn(workspace: string): string[] {
+  tabsIn(workspace: string): string[] {
     return [...this.launchedInWorkspace.keys()].filter(
-      (tabId) => !this.sessionIdOf(tabId) && this.workspaceOfTab(tabId) === workspace
+      (tabId) => this.workspaceOfTab(tabId) === workspace
     )
   }
 

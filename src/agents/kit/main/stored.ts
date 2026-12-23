@@ -62,7 +62,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     },
     hasTab: (tabId) => sessions.hasTab(tabId),
     workspaceOfTab: (tabId) => sessions.workspaceOfTab(tabId),
-    tabsStartingIn: (workspace) => sessions.tabsStartingIn(workspace),
+    tabsIn: (workspace) => sessions.tabsIn(workspace),
     aliveTabFor: (key) => sessions.aliveTabFor(key),
     runningBindings: () => sessions.runningBindings(),
     stop: (tabId, restarting) => sessions.stop(tabId, undefined, restarting),
@@ -82,14 +82,13 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     endBeforeQuit: (whatOutlivesKoloftToo) => sessions.stopAll(whatOutlivesKoloftToo),
     flushSync: () => sessions.store.flushSync(),
     beforeWorkspaceRemoved: async (workspace) => {
-      const tabs = new Set([
-        ...sessions
+      const tabs = new Set(
+        sessions
           .rows(workspace)
           .filter((r) => r.running || r.pending)
           .map((r) => (r.pending ? r.id : sessions.aliveTabFor(r.id)))
-          .filter((id): id is string => !!id),
-        ...sessions.tabsStartingIn(workspace)
-      ])
+          .filter((id): id is string => !!id)
+      )
       await Promise.all([...tabs].map((id) => sessions.stop(id)))
     },
     showsPromptBeforeBind: (tabId) => sessions.showsPromptBeforeBind(tabId),

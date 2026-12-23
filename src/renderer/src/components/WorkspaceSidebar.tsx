@@ -1375,11 +1375,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       if (!r.removed) askBeforeRemoving(path, r)
       return
     }
-    if (plan === 'confirm-running') {
-      setRemoving(false)
-      setConfirmRemove({ path, running, lost, dirty })
-      return
-    }
+    if (plan === 'confirm-running') return askBeforeRemoving(path, { running, jobs: lost }, dirty)
     useStore.getState().setUnsavedPrompt({
       files: labelPaths(dirty),
       lost,
