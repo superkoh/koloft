@@ -7,12 +7,7 @@ import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from './agyHooks'
 import { AGY_STATUSLINE_JS } from './agyStatusline'
 import { AGY_UTIL_TERMINAL_REFUSAL } from './agyShim'
 import { AGY_VERSION_FILE, ENSURE_AGY_MINIMUM_FN } from './agyMinimum'
-import {
-  AGY_HOOK_FILE,
-  AGY_STATUSLINE_FILE,
-  AGY_TITLE_FILE,
-  agyStatuslineScript
-} from './agyTab'
+import { AGY_HOOK_FILE, AGY_STATUSLINE_FILE, AGY_TITLE_FILE, agyStatuslineScript } from './agyTab'
 
 export const agyMachinePackage: AgentMachinePackage = {
   filesForTheMachinePackage: () => ({
