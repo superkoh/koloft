@@ -2069,6 +2069,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     requests held it twice. A 1.26 MB injected text or a 1 MB pasted prompt did not get
     there (the first arrived cut, the second was never sent).
   - The Mac build was not run.
+- **Told by a `PreInvocation` `systemMessage` that its instructions changed, the model
+  follows the new ones though the old `SessionStart` text is still in the conversation.**
+  2026-12-22, agy 1.6.2 on macOS, a real Google sign-in and the account's default model,
+  two turns under the owner's rules A, then the message with the whole of rules B, then
+  three turns. Told nothing, 0 of 2 followed B. With the final words it
+  followed B on all three turns, 14 of 14 runs.
 
 ## §18 Fork
 

@@ -298,6 +298,20 @@ exit 0
     ])
   })
 
+  // ADR-0039 ADR-0052
+  it('run by a Codex server an earlier tab started, outside tmux, sends the tab id and pass that server started with', async () => {
+    const r = await runOnTheMachine('', {
+      KOLOFT_TAB_ID: 'first-tab',
+      KOLOFT_TAB_PASS: 'first-pass',
+      TMUX: '',
+      TMUX_PANE: ''
+    })
+    expect(r.stdout).toBe('hi\n')
+    expect(r.raws).toEqual([
+      expect.objectContaining({ tabId: 'first-tab', pass: 'first-pass', tmux: '' })
+    ])
+  })
+
   it('finds its tmux session by the processes it runs under, so a TMUX_PANE naming another tab’s pane does not hand it that tab’s pass', async () => {
     const r = await runOnTheMachine('', { KOLOFT_TAB_PASS: 'mine', TMUX_PANE: '%3' })
     expect(r.raws).toEqual([expect.objectContaining({ tabId: TAB, pass: 'mine', tmux: 'k-mine' })])

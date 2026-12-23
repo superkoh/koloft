@@ -26,7 +26,7 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   '-'
 ]
 
-// CODEX§47
+// CODEX§48
 const CODEX_WITH_NO_TOOLS = [
   ...[
     'shell_tool',

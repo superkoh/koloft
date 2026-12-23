@@ -295,7 +295,7 @@ describe('Koloft Assist', () => {
       expect(valuesOf(argv, '--tools')).toEqual([''])
     })
 
-    // CODEX§47
+    // CODEX§48
     it('on Codex, with every feature that brings a tool turned off', async () => {
       const argv = await argvOfTheJudgeOn('codex', codexAnswers)
       expect(valuesOf(argv, '--disable').sort()).toEqual([

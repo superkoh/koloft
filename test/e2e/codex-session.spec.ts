@@ -59,6 +59,7 @@ import {
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
 import { koloftInSession } from './helpers/remoteTab'
+import { showRunHistory } from './helpers/cron'
 import {
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
@@ -1641,7 +1642,8 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§34
-  test('a Codex screen whose connection drops mid-turn connects again to a new app-server for the same thread: the cut-off turn no longer shows as working, and the tab is live again and answers the next prompt', async ({
+  // CODEX§47
+  test('a Codex screen whose connection drops mid-turn connects again to the same app-server, which still runs that turn: the row goes on showing it working, no second server starts, and the tab is live again and answers the next prompt', async ({
     env
   }) => {
     installCodex(env)
@@ -1656,7 +1658,12 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(codexRows(page)).toHaveClass(/st-working/)
       await runIn(page, centerTerm(page), '/drop')
       await expect.poll(() => fakeCodexLog(env, 'fake-codex-reconnects.jsonl')).toHaveLength(1)
-      await expect(codexRows(page)).toHaveClass(/st-waiting/, { timeout: 30_000 })
+      await expect(codexRows(page)).toHaveClass(/st-working/)
+      expect(
+        fakeCodexLog<{ argv: string[] }>(env, 'fake-codex-server-calls.jsonl').filter(({ argv }) =>
+          argv.includes('--listen')
+        )
+      ).toHaveLength(1)
       await runIn(page, centerTerm(page), 'after the drop')
       const answers = (): string[] =>
         codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
@@ -2483,6 +2490,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 
       await expect.poll(() => codexCalls(env).length, { timeout: 30_000 }).toBe(1)
+      await showRunHistory(dlg)
       await expect(dlg.locator('.hist-row').first()).toContainText('Done — closed itself', {
         timeout: 30_000
       })
@@ -2578,6 +2586,7 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Scheduled jobs' }).click()
+      await showRunHistory(dlg)
       await expect(dlg.locator('.hist-row').first().locator('.hist-folder')).toHaveText(
         ' · folder removed',
         { timeout: 30_000 }

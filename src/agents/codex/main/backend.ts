@@ -31,7 +31,7 @@ export function codexBackend(
       // CODEX§6
       worktreeExitWatch: () => undefined,
       showsAPanel: codexShowsAPanelOnItsScreen(screenLines),
-      takeBack: async () => {},
+      takeBack: (tab) => sessions.takeBack(tab),
       queueDrained: (tabId) => sessions.queueDrained(tabId),
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
       ...storedAgentAsks({

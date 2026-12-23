@@ -21,10 +21,11 @@ import {
   RESULT_GOES_BACK_ERE,
   SHELL_WRITES_FNS,
   STALE_PR_STATUS_FN,
+  STANDING_INSTRUCTIONS_FNS,
   TAKE_NOTICE_FN,
   TRANSCRIPT_LINES_SEARCHED_FOR_THE_LAST_NOTE
 } from '@agents/kit/main/hookScriptParts'
-import { NOTICE_ENV, NOTICE_THIS_TURN } from '../../../main/hookFiles'
+import { NOTICE_ENV, NOTICE_SUFFIX, NOTICE_THIS_TURN } from '../../../main/hookFiles'
 import { UUID } from '@agents/kit/main/sessionStore'
 import { OWNER_QUOTE_CLOSES, OWNER_QUOTE_OPENS } from '@core/ownerWords'
 import {
@@ -69,7 +70,7 @@ const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
 
 // AGY§8 ADR-0031
 const OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE = 20
-const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/\\\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
+const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/(\\\\t| )+/ /g; s/( ?\\\\[nr] ?)+/\\\\n/g; s/^( |\\\\n)+//' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
 
 // AGY§12
 const LAST_REPLY_FN = `last_reply() {
@@ -85,9 +86,11 @@ const INJECT_STEPS_CLOSE = ']}'
 const STEP_THIS_HOOK_INJECTED = 'injected by a PreInvocation hook:'
 
 // AGY§12 AGY§17
-const START_STEP_ONCE_COMPACTED_FN = `start_step_once_compacted() {
+const START_STEP_FNS = `a_compaction_dropped_what_this_hook_said() {
+  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e ${shq(STEP_THIS_HOOK_INJECTED)} "$tp" 2>/dev/null | awk ${shq(`/"type":"SYSTEM_MESSAGE"/ && index($0, "${STEP_THIS_HOOK_INJECTED}") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }`)}
+}
+start_step() {
   [ -f "$${AGY_START_ENV}" ] || return 0
-  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e ${shq(STEP_THIS_HOOK_INJECTED)} "$tp" 2>/dev/null | awk ${shq(`/"type":"SYSTEM_MESSAGE"/ && index($0, "${STEP_THIS_HOOK_INJECTED}") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }`)} || return 0
   st="$(cat "$${AGY_START_ENV}")"
   st="\${st#${shq(INJECT_STEPS_OPEN)}}"
   printf '%s' "\${st%${shq(INJECT_STEPS_CLOSE)}}"
@@ -101,6 +104,7 @@ event="$1"
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 notice="$${NOTICE_ENV}"
+tab_files="\${notice%${NOTICE_SUFFIX}}"
 turn=""; [ -n "$notice" ] && turn="$notice${NOTICE_THIS_TURN}"
 left="$notice${LEFT_CONVERSATIONS_SUFFIX}"
 if [ -n "$notice" ] && [ -s "$left" ]; then
@@ -113,7 +117,8 @@ ${LANGUAGE_FNS}
 ${LAST_REPLY_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
-${START_STEP_ONCE_COMPACTED_FN}
+${START_STEP_FNS}
+${STANDING_INSTRUCTIONS_FNS}
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
     where="$(printf '%s' "$input" | tr -d '\\n' | ${hookField('Cwd')})"
@@ -142,13 +147,24 @@ case "$event" in
       done
       printf '%s' "$oldest"
     })"
-    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply)"
+    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed 's/\\\\n/ /g')")"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac
       [ -f "$notice" ] && take_notice >> "$turn"
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
-    steps="$(start_step_once_compacted)"
+    conversation_in conversationId "$input"
+    steps=""
+    if a_compaction_dropped_what_this_hook_said; then
+      steps="$(start_step)"
+      rebuilt_from_its_launch "$conversation"
+    elif has_no_note "$conversation" && [ -n "$(last_reply)" ]; then
+      # AGY§18
+      may_have_begun_under_older_instructions "$conversation"
+    fi
+    changed="$(changed_standing_instructions "$conversation")"
+    # AGY§12
+    [ -n "$changed" ] && steps="\${steps:+$steps,}{\\"systemMessage\\":{\\"systemMessage\\":\\"$changed\\"}}"
     [ -n "$told" ] && steps="\${steps:+$steps,}{\\"ephemeralMessage\\":\\"$told\\"}"
     [ -n "$steps" ] && printf '${INJECT_STEPS_OPEN}%s${INJECT_STEPS_CLOSE}' "$steps"
     ;;
