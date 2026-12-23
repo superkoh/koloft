@@ -36,7 +36,7 @@ import {
   type MachineLogin,
   type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
-import { SSH_LINK_BROKE_EXIT } from '../../../../src/main/remote/ssh'
+import { ANSWER_STARTS, answerOf, SSH_LINK_BROKE_EXIT } from '../../../../src/main/remote/ssh'
 import { attachedToAnAgentThatKeptRunning } from '../../../../src/main/tabIds'
 import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
 import { CODEX_ASKS_AND_WAITS } from '../../../../src/agents/codex/main/codexLaunchConfig'
@@ -3818,8 +3818,9 @@ describe('a remote Codex tab closed while its ssh link is down', () => {
   })
 
   // ADR-0039
-  it('“Stop all & quit” stops its left server too, once the link is back', async () => {
+  it('“Stop all & quit” stops its left server too, once the link is back, though that one does not count as left running with no tab, as the owner closed it', async () => {
     const leftTab = await aTabLeftItsServerRunning()
+    expect(sessions.leftSomeRunningWithNoTab()).toBe(false)
     linkUp = true
     await sessions.stopAll()
     expect(serversStopped).toEqual([leftTab])
@@ -4307,6 +4308,12 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   let reachable: boolean
   let stopsFailThere: boolean
   let stoppedThere: string[]
+  let loginShellGreets: string
+
+  const heardOf = (cmd: string, answer: string): string => {
+    const mark = cmd.includes(ANSWER_STARTS) ? `${ANSWER_STARTS}\n` : ''
+    return answerOf(cmd, Buffer.from(loginShellGreets + mark + answer)).toString()
+  }
 
   const knowsTheSession = async (koloft: CodexSessions): Promise<void> => {
     koloft.store.upsertMember({
@@ -4333,6 +4340,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     reachable = true
     stopsFailThere = false
     stoppedThere = []
+    loginShellGreets = ''
     remoteRepo = keyedOn(MACHINE, repo)!
     deps.remoteDirExists = async () => true
     deps.pinnedWorkspaces = () => [remoteRepo]
@@ -4354,7 +4362,10 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
               if (stillRunningAs.startsWith(`${serverKey}\n`)) stillRunningAs = ''
             }
             if (cmd === sweepCodexServersCmd('test'))
-              return { code: 0, stdout: sweepLeavesThere.map((k) => `${k}\n`).join('') }
+              return {
+                code: 0,
+                stdout: heardOf(cmd, sweepLeavesThere.map((k) => `${k}\n`).join(''))
+              }
             if (cmd === serverOfThreadCmd('test', A) || cmd === serverOfThreadCmd('test', B))
               return { code: 0, stdout: stillRunningAs }
             return { code: answersOf.has(cmd) ? answersOf.get(cmd)! : 0 }
@@ -4539,6 +4550,52 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
       ['pty-new', 'pty-of-an-earlier-version', 'pty-runs-on'].map((id) => `${id} on ${MACHINE}`)
     )
   })
+
+  // ADR-0039
+  it('counts as left running with no tab only from the next Koloft on until its tab is back, and not once the owner chose to stop it, though the machine could not be reached then', async () => {
+    tabsGetTheIds('pty-left')
+    await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    bind(0, A, repo, 1, 'thread/resume')
+    expect(sessions.leftSomeRunningWithNoTab()).toBe(false)
+    wireStops()
+    await sessions.stopAll(A_QUIT_THAT_KEEPS_THEM)
+
+    stillRunningAs = 'pty-left\n'
+    sweepLeavesThere = ['pty-left']
+    const next = await koloftStartsAgain()
+    expect(next.leftSomeRunningWithNoTab()).toBe(true)
+    await next.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    expect(next.leftSomeRunningWithNoTab()).toBe(false)
+
+    wireStops()
+    reachable = false
+    await next.stopAll()
+    expect((await koloftStartsAgain()).leftSomeRunningWithNoTab()).toBe(false)
+  })
+
+  // ADR-0039 PLATFORM§33
+  it.each([['Welcome! '], ['hello\n']])(
+    'left by an earlier Koloft, is the one “Stop all & quit” stops before its tab is back, and nothing else, once Koloft looked at the machine, though its shell greets each login with %j',
+    async (greeting) => {
+      loginShellGreets = greeting
+      tabsGetTheIds('pty-runs-on')
+      await sessions.launch({ kind: 'codex', cwd: remoteRepo })
+      wireStops()
+      await sessions.stopAll(A_QUIT_THAT_KEEPS_THEM)
+
+      sweepLeavesThere = ['pty-runs-on']
+      const next = await koloftStartsAgain()
+      tabsGetTheIds('pty-new')
+      await next.launch({ kind: 'codex', cwd: remoteRepo })
+      wireStops()
+      expect(ran).toContain(sweepCodexServersCmd('test'))
+      await next.stopAll()
+      expect(stoppedThere.toSorted()).toEqual([
+        `pty-new on ${MACHINE}`,
+        `pty-runs-on on ${MACHINE}`
+      ])
+    }
+  )
 
   // ADR-0039
   it('about to be joined by a resume that a quit which asked nothing cuts off before its tab is there, gets no stop', async () => {

@@ -4020,7 +4020,9 @@ function quitQuestionNow(): QuitQuestion | undefined {
       onAMachine: !!s.remote,
       outlivesKoloft: (kept && !!ptyMgr.get(s.tabId)?.outlivesKoloft) || !!s.runsOnWithoutKoloft
     })),
-    commandsRunIn(shells.flatMap((h) => h.proc.pid ?? []))
+    commandsRunIn(shells.flatMap((h) => h.proc.pid ?? [])),
+    (!everySessionThatRanOnIsBack && terminalHost.anotherIsLeft) ||
+      sessionBackends.someLeftRunningWithNoTab()
   )
 }
 

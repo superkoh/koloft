@@ -59,6 +59,7 @@ export function stubBackend(
     runningElsewhere: () => false,
     workStillRunning: async () => false,
     tabExited: () => {},
+    leftSomeRunningWithNoTab: () => false,
     quitWaitsForIt: () => false,
     endBeforeQuit: async () => {},
     flushSync: () => {},

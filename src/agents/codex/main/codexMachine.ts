@@ -442,7 +442,7 @@ export function stopCodexServerCmd(instance: string, ...serverKeys: string[]): s
 
 export function sweepCodexServersCmd(instance: string): string {
   assertSafeNames(instance)
-  return remoteShCommand(
+  return remoteAnswerCommand(
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
       `for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; if ${KEPT_BY_ITS_KEEPER}; then echo "$k"; else stop_one "$k"; fi; done\n` +
       `find "$D" -name '${STOPPED_FOR_GOOD_PREFIX}*' -mmin +${A_START_STILL_ON_ITS_WAY_LASTS_AT_MOST_MIN} -delete 2>/dev/null\nexit 0`

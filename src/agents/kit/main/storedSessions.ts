@@ -412,6 +412,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.deps.error(this.untestedNotice(available.version))
   }
 
+  leftSomeRunningWithNoTab(): boolean {
+    return false
+  }
+
   hasProcesses(_endsToo?: WhatAQuitEndsToo): boolean {
     return this.runs.size > 0 || this.pendingLaunches.size > 0
   }

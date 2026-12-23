@@ -11,7 +11,7 @@ import {
   stopCodexServerCmd,
   sweepCodexServersCmd
 } from '../../src/agents/codex/main/codexMachine'
-import { ANSWER_STARTS } from '../../src/main/remote/ssh'
+import { ANSWER_STARTS, answerOf as withoutTheGreeting } from '../../src/main/remote/ssh'
 import { processAlive } from '../e2e/helpers/processAlive'
 
 const KEEPER_LOOKS_EVERY_MS = 10_000
@@ -374,8 +374,9 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       String(programNamed(lab, 'node', path.join(home, KEEPER_FILE)))
     )
 
-    const leftRunning = onTheMachine(home, sweepCodexServersCmd(INSTANCE))
-    expect(leftRunning.split('\n').filter(Boolean)).toEqual(['kept'])
+    const sweep = sweepCodexServersCmd(INSTANCE)
+    const leftRunning = withoutTheGreeting(sweep, Buffer.from(onTheMachine(home, sweep)))
+    expect(leftRunning.toString()).toBe('kept\n')
     await expect
       .poll(() =>
         Object.fromEntries(Object.entries(servers).map(([key, pid]) => [key, processAlive(pid)]))

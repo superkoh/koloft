@@ -531,10 +531,14 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     this.machineServers.save()
   }
 
-  private serversWithNoTab(): [machine: string, serverKeys: string[]][] {
+  private serversWithNoTab(
+    states: MachineServer[] = ['runs', 'still to stop']
+  ): [machine: string, serverKeys: string[]][] {
     const withATab = new Set([...this.runs.values()].map((run) => run.serverKey))
     return Object.entries(this.machineServers.get()).flatMap(([machine, servers]) => {
-      const keys = Object.keys(servers).filter((key) => !withATab.has(key) && looksLikeATabId(key))
+      const keys = Object.keys(servers).filter(
+        (key) => states.includes(servers[key]) && !withATab.has(key) && looksLikeATabId(key)
+      )
       return keys.length ? [[machine, keys]] : []
     })
   }
@@ -1056,6 +1060,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§15
   rereadSignIn(home: string): Promise<void> {
     return this.sideServers.forget(home)
+  }
+
+  leftSomeRunningWithNoTab(): boolean {
+    return this.serversWithNoTab(['runs']).length > 0
   }
 
   hasProcesses(endsToo = A_QUIT_ENDS_EVERYTHING): boolean {
