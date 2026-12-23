@@ -327,6 +327,20 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     return { home, D }
   }
 
+  const KEEPER_REST_MS = '1800000'
+  const programNamed = (lab: Lab, ...words: string[]): number =>
+    lab.run('/bin/sh', ['-c', 'sleep 600; :', ...words]).pid!
+  const aKeeperOf = (lab: Lab, home: string, D: string, key: string): number =>
+    programNamed(
+      lab,
+      'node',
+      path.join(home, '.koloft', 'm-1', KEEPER_FILE),
+      `${D}/${key}`,
+      KEEPER_REST_MS
+    )
+  const aServerOf = (lab: Lab, D: string, key: string): number =>
+    programNamed(lab, 'codex', 'app-server', '--listen', `unix://${D}/${key}.sock`)
+
   const onTheMachine = (home: string, cmd: string): string =>
     spawnSync('/bin/sh', ['-c', cmd], {
       encoding: 'utf8',
@@ -336,38 +350,51 @@ describe('what the first connect of a new Koloft run does with the Codex servers
   const aGonePid = (): number => spawnSync('/usr/bin/true').pid
 
   // ADR-0039
-  it('ends only the servers with no live keeper beside them: one whose keeper file is missing, names a dead program or one that is no keeper', async () => {
+  it('ends only the servers with no live keeper of their own beside them: one whose keeper file is missing, names a dead program, one that is no keeper, the keeper of another server, or a program named like a keeper that keeps no server', async () => {
     const lab = aLab(onTestFinished, expect)
-    const programNamed = (...words: string[]): number =>
-      lab.run('/bin/sh', ['-c', 'sleep 600; :', ...words]).pid!
     const { home, D } = aMachineHome(lab)
-    const servers = {
-      kept: programNamed('codex', 'app-server'),
-      noKeeperFile: programNamed('codex', 'app-server'),
-      deadKeeper: programNamed('codex', 'app-server'),
-      notAKeeper: programNamed('codex', 'app-server')
-    }
+    const keys = [
+      'kept',
+      'noKeeperFile',
+      'deadKeeper',
+      'notAKeeper',
+      'keptByAnothersKeeper',
+      'namedLikeAKeeper'
+    ]
+    const servers = Object.fromEntries(keys.map((key) => [key, aServerOf(lab, D, key)]))
     for (const [key, pid] of Object.entries(servers))
       fs.writeFileSync(`${D}/${key}.pid`, String(pid))
-    fs.writeFileSync(`${D}/kept.keeper`, String(programNamed('node', KEEPER_FILE)))
+    fs.writeFileSync(`${D}/kept.keeper`, String(aKeeperOf(lab, home, D, 'kept')))
     fs.writeFileSync(`${D}/deadKeeper.keeper`, String(aGonePid()))
-    fs.writeFileSync(`${D}/notAKeeper.keeper`, String(programNamed('something', 'else')))
+    fs.writeFileSync(`${D}/notAKeeper.keeper`, String(programNamed(lab, 'something', 'else')))
+    fs.writeFileSync(`${D}/keptByAnothersKeeper.keeper`, String(aKeeperOf(lab, home, D, 'kept')))
+    fs.writeFileSync(
+      `${D}/namedLikeAKeeper.keeper`,
+      String(programNamed(lab, 'node', path.join(home, KEEPER_FILE)))
+    )
 
     onTheMachine(home, sweepCodexServersCmd(INSTANCE))
     await expect
       .poll(() =>
         Object.fromEntries(Object.entries(servers).map(([key, pid]) => [key, processAlive(pid)]))
       )
-      .toEqual({ kept: true, noKeeperFile: false, deadKeeper: false, notAKeeper: false })
+      .toEqual({
+        kept: true,
+        noKeeperFile: false,
+        deadKeeper: false,
+        notAKeeper: false,
+        keptByAnothersKeeper: false,
+        namedLikeAKeeper: false
+      })
   })
 
   // ADR-0039
   it('Koloft stopping a server there, on “Stop all & quit” or closing its tab, ends its keeper at once and clears every file of that server', async () => {
     const lab = aLab(onTestFinished, expect)
     const { home, D } = aMachineHome(lab)
-    const server = lab.run('/bin/sh', ['-c', 'sleep 600; :', 'codex', 'app-server']).pid!
-    const keeper = lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
-    const other = lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
+    const server = aServerOf(lab, D, 'k')
+    const keeper = aKeeperOf(lab, home, D, 'k')
+    const other = aKeeperOf(lab, home, D, 'other')
     fs.writeFileSync(`${D}/k.pid`, String(server))
     fs.writeFileSync(`${D}/k.keeper`, String(keeper))
     for (const end of ['sock', 'thread', 'log', 'said']) fs.writeFileSync(`${D}/k.${end}`, '')
@@ -384,7 +411,7 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     expect(fs.readdirSync(D).sort()).toEqual(['other.keeper', 'other.pid'])
   })
 
-  const A_SERVER_THAT_ONLY_WAITS = ['-e', 'setTimeout(() => {}, 600000)', 'codex', 'app-server']
+  const A_PROGRAM_THAT_ONLY_WAITS = ['-e', 'setTimeout(() => {}, 600000)']
 
   // ADR-0039
   it('Koloft notes a thread it binds beside the server that runs it once, and only while that server listens', async () => {
@@ -450,20 +477,30 @@ describe('what the first connect of a new Koloft run does with the Codex servers
   }
 
   // ADR-0039 CODEX§47 PLATFORM§100
-  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, only while that server listens and its keeper lives', async () => {
+  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, only while that server listens and its own keeper lives; of a process on that pid that is not that server, it reads no tab id or pass', async () => {
     const lab = aLab(onTestFinished, expect)
-    const keeper = (): number =>
-      lab.run('/bin/sh', ['-c', 'sleep 600; :', 'node', KEEPER_FILE]).pid!
     const { home, D } = aMachineHome(lab)
-    const heldServer = lab.run(process.execPath, A_SERVER_THAT_ONLY_WAITS, {
+    const keeper = (key: string): number => aKeeperOf(lab, home, D, key)
+    const withATabsPass = {
       ...process.env,
       KOLOFT_TAB_ID: 'pty-earlier',
       KOLOFT_TAB_PASS: 'the-servers-own-pass',
       SOMETHING_ELSE: 'not-for-koloft'
-    }).pid!
+    }
+    const heldServer = lab.run(
+      process.execPath,
+      [...A_PROGRAM_THAT_ONLY_WAITS, 'codex', 'app-server', '--listen', `unix://${D}/held.sock`],
+      withATabsPass
+    ).pid!
+    const notItsServer = lab.run(
+      process.execPath,
+      [...A_PROGRAM_THAT_ONLY_WAITS, 'codex', 'app-server', '--listen', `unix://${D}/held.sock`],
+      { ...withATabsPass, KOLOFT_TAB_ID: 'pty-someone-chose' }
+    ).pid!
     fs.writeFileSync(`${D}/held.pid`, String(heldServer))
+    fs.writeFileSync(`${D}/strange.pid`, String(notItsServer))
     const sockets = await Promise.all(
-      ['held', 'keeperGone'].map(
+      ['held', 'keeperGone', 'strange'].map(
         (key) =>
           new Promise<net.Server>((listening) => {
             const server = net.createServer()
@@ -473,14 +510,17 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     )
     try {
       fs.writeFileSync(`${D}/held.thread`, 'another-thread\nthe-thread\n')
-      fs.writeFileSync(`${D}/held.keeper`, String(keeper()))
+      fs.writeFileSync(`${D}/held.keeper`, String(keeper('held')))
       fs.writeFileSync(`${D}/keeperGone.thread`, 'its-thread\n')
       fs.writeFileSync(`${D}/keeperGone.keeper`, String(aGonePid()))
       fs.writeFileSync(`${D}/noSocket.thread`, 'lonely-thread\n')
-      fs.writeFileSync(`${D}/noSocket.keeper`, String(keeper()))
+      fs.writeFileSync(`${D}/noSocket.keeper`, String(keeper('noSocket')))
+      fs.writeFileSync(`${D}/strange.thread`, 'a-thread-on-a-reused-pid\n')
+      fs.writeFileSync(`${D}/strange.keeper`, String(keeper('strange')))
       await expect
         .poll(() => answerOf(home, 'the-thread'))
         .toEqual(['held', 'KOLOFT_TAB_ID=pty-earlier', 'KOLOFT_TAB_PASS=the-servers-own-pass'])
+      expect(answerOf(home, 'a-thread-on-a-reused-pid')).toEqual(['strange'])
       for (const thread of ['the-', 'its-thread', 'lonely-thread', 'no-such-thread'])
         expect(answerOf(home, thread)).toEqual([])
     } finally {

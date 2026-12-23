@@ -352,6 +352,7 @@ afterEach(async () => {
   fs.rmSync(directory, { recursive: true, force: true })
 })
 
+const THE_SERVERS_OWN_PASS = '5e'.repeat(32)
 const A_QUIT_THAT_KEEPS_THEM: WhatAQuitEndsToo = {
   terminalsKeptHere: false,
   serversKeptOnMachines: false
@@ -4234,12 +4235,11 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   })
 
   it('resumed while its server still runs there beside a live keeper, joins that server, is known by the tab id and pass that server started with, and closing the tab then stops it', async () => {
-    stillRunningAs =
-      'pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=the-servers-own-pass\n'
+    stillRunningAs = `pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=${THE_SERVERS_OWN_PASS}\n`
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     expect(ran).toContain(serverOfThreadCmd('test', A))
     expect(tabSpeakingAs('pty-from-the-last-koloft')).toBe(launched.id)
-    expect(holdsPass('pty-from-the-last-koloft', 'the-servers-own-pass')).toBe(true)
+    expect(holdsPass('pty-from-the-last-koloft', THE_SERVERS_OWN_PASS)).toBe(true)
     const script = fs
       .readdirSync(path.join(directory, 'tabs', launched.id))
       .map((name) => fs.readFileSync(path.join(directory, 'tabs', launched.id, name), 'utf8'))
@@ -4254,8 +4254,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
 
   // ADR-0039 ADR-0052
   it('resumed again after a resume that joined the server an earlier tab left there failed to open its tab, joins that server once more and is the tab its requests answer for', async () => {
-    stillRunningAs =
-      'pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=the-servers-own-pass\n'
+    stillRunningAs = `pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=${THE_SERVERS_OWN_PASS}\n`
     vi.mocked(deps.pty.nextId).mockReturnValueOnce('pty-failed').mockReturnValueOnce('pty-again')
     vi.mocked(deps.pty.create).mockImplementationOnce(() => {
       throw new Error('the terminal could not open')
@@ -4266,8 +4265,30 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     const again = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     expect(again.id).toBe('pty-again')
     expect(tabSpeakingAs('pty-from-the-last-koloft')).toBe('pty-again')
-    expect(holdsPass('pty-from-the-last-koloft', 'the-servers-own-pass')).toBe(true)
+    expect(holdsPass('pty-from-the-last-koloft', THE_SERVERS_OWN_PASS)).toBe(true)
   })
+
+  // ADR-0039 ADR-0052
+  it.each([
+    ['a tab id with a dot', 'pty.from-the-last-koloft', THE_SERVERS_OWN_PASS],
+    ['a tab id with a slash', 'pty-from/the-last-koloft', THE_SERVERS_OWN_PASS],
+    ['a pass that is not hex', 'pty-whose-pass-is-words', 'the-servers-own-pass'],
+    ['a pass in capitals', 'pty-whose-pass-is-capitals', THE_SERVERS_OWN_PASS.toUpperCase()],
+    ['a pass too short', 'pty-whose-pass-is-short', THE_SERVERS_OWN_PASS.slice(2)]
+  ])(
+    'resumed while its server still runs there, joins that server but does not speak for the tab the machine names when that server gives %s',
+    async (_, earlier, pass) => {
+      stillRunningAs = `pty-from-the-last-koloft\nKOLOFT_TAB_ID=${earlier}\nKOLOFT_TAB_PASS=${pass}\n`
+      const launched = await sessions.launch({
+        kind: 'codex',
+        cwd: remoteRepo,
+        resumeSessionId: key
+      })
+      expect(scriptOf(launched.id)).toContain('/cx/test/pty-from-the-last-koloft"')
+      expect(tabSpeakingAs(earlier)).toBe(earlier)
+      expect(holdsPass(earlier, pass)).toBe(false)
+    }
+  )
 
   it('refuses a resume whose server the machine names with a name that is not a safe one, before it writes anything for that name', async () => {
     stillRunningAs = '../../elsewhere\n'
@@ -4369,8 +4390,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
 
   // ADR-0039 ADR-0052
   it('a tab that joined the server an earlier tab left counts as attached to an agent that kept running until its server is started again under it, and no longer after', async () => {
-    stillRunningAs =
-      'pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=the-servers-own-pass\n'
+    stillRunningAs = `pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=${THE_SERVERS_OWN_PASS}\n`
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
     bind(0, A, repo, 1, 'thread/resume')
     expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)

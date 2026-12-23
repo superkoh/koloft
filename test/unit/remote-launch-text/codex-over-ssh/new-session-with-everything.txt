@@ -367,8 +367,8 @@ stop_one() {
         signal_and_wait KILL 10 ;;
     esac
   fi
-  k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *codex-keeper.js*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
+  k="$1"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac && kill "$(cat "$D/$k.keeper")" 2>/dev/null
   rm -f "$D/$1".*
 }
-for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *codex-keeper.js*) true ;; *) false ;; esac || stop_one "$k"; done
+for p in "$D"/*.pid; do [ -f "$p" ] || continue; k="$(basename "$p" .pid)"; case "$(ps -p "$(cat "$D/$k.keeper" 2>/dev/null)" -o args= 2>/dev/null)" in *"/codex-keeper.js $D/$k "*) true ;; *) false ;; esac || stop_one "$k"; done
 exit 0
