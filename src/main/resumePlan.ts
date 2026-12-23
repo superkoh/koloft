@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
-import { isAbsoluteOnHost } from '@shared/remoteKey'
+import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { firstFreeName, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { branchExists, type GitOut } from '@core/worktree'
 import type {
@@ -66,10 +66,13 @@ export function occupantName(s: { title: string; sessionId: string }): string {
 
 // CC§3
 export function worktreeHomeRoot(worktreePath: string): string | null {
-  if (!isAbsoluteOnHost(worktreePath)) return null
-  const home = path.dirname(worktreePath)
-  const inRepo = `/${SESSION_WORKTREES_FOLDER}`
-  return home.endsWith(inRepo) ? home.slice(0, -inRepo.length) || '/' : null
+  const remote = parseRemoteKey(worktreePath)
+  const tree = remote?.path ?? worktreePath
+  if (!path.isAbsolute(tree)) return null
+  const home = path.dirname(tree)
+  const root = path.dirname(path.dirname(home))
+  if (path.join(root, SESSION_WORKTREES_FOLDER) !== home) return null
+  return remote ? formatRemoteKey(remote.host, root) : root
 }
 
 export function worktreeFolderAround(dir: string): string | undefined {
