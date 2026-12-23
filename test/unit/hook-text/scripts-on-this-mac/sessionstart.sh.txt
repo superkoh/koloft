@@ -15,7 +15,7 @@ whole_chars() {
 }
 words_of() {
   printf '%s' "$1" | LC_ALL=C sed -E -e 's/\\t/ /g' -e $'s/\\\\[nr]/\t/g' \
-    -e $'s/\xe3\x80[\x80-\xbf]|\xef\xbc[\x80-\xbf]/ /g' -e 's/`[^`]*`/ /g' -e $'s#[^ \t]*/[^ \t]*# #g'
+    -e $'s/\xe3\x80[\x81\x82]|\xef\xbc[\x81\x8c\x9a\x9b\x9f]/ , /g' -e 's/`[^`]*`/ /g' -e $'s#[^ \t]*/[^ \t]*# #g'
 }
 letters_in() {
   words_of "$1" | LC_ALL=C sed -n -E \
@@ -24,8 +24,8 @@ letters_in() {
     -e $'/[\xe5-\xe9]|\xe4[\xb8-\xbf]/{s/.*/Chinese/p;q;}'
 }
 only_quotes_a_name() {
-  words_of "$1" | LC_ALL=C sed -E -e 's/[!-~]*[0-9][!-~]*/ /g' -e $'s/[\xe3-\xed][\x80-\xbf]{2}/0/g' |
-    LC_ALL=C awk 'BEGIN { RS = "\t" } { names = gsub(/0+/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (names && words <= names * 3) written = 1 } END { exit written }'
+  words_of "$1" | LC_ALL=C sed -E -e 's/[!-~]*[0-9][!-~]*/ /g' -e $'s/\xe3[\x81-\xbf][\x80-\xbf]|[\xe4-\xed][\x80-\xbf]{2}/0/g' |
+    LC_ALL=C awk 'BEGIN { RS = "\t" } { opens = /^[^0A-Za-z]*0/; names = gsub(/0+( +0+)*/, " "); words = gsub(/[A-Za-z][A-Za-z]+/, ""); if (opens || words < names * 3) written = 1 } END { exit written }'
 }
 language_in() {
   only_quotes_a_name "$1" || letters_in "$1"
@@ -39,7 +39,7 @@ shows_language() {
 reply_language_words() {
   lang="$(language_in "$1")"
   if [ -z "$lang" ]; then
-    printf '%s' 'The user'\''s latest message begins: «'"$1"'». Write everything the user reads — the short notes between tool calls, the description of each Bash command, and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use.'
+    printf '%s' 'The user'\''s latest message begins: «'"${3-$1}"'». Write everything the user reads — the short notes between tool calls, the description of each Bash command, and your final reply — in the language of that message (if it is English, in English), whatever language tool output, files or your earlier replies use.'
     return 0
   fi
   note="$($2)"

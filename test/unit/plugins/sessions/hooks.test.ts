@@ -764,19 +764,23 @@ esac
     })
 
     // ADR-0031
-    it('in every agent’s tab, English that only quotes a Chinese, Japanese or Korean name is quoted like any English, also right after a Chinese prompt; a prompt written in one of them is named, however short or full of English terms', () => {
+    it('in every agent’s tab, English that only quotes a Chinese, Japanese or Korean name, or opens a file named in one, is quoted like any English, also right after a Chinese prompt; a prompt written in one of them is named, however short or full of English', () => {
       const english = 'why does the session «升级 Koloft 后会话断开» still have a Chinese name?'
       for (const [agent, remind] of Object.entries(firstPromptReminders())) {
         for (const quotesAName of [
           english,
-          'why does the session «ログイン画面» still have a Japanese name?',
-          'why does the session «사이드바» still have a Korean name?'
+          'What does 会话保活 mean?',
+          'What does «ユーザー設定» mean?',
+          'why does the session «사이드바 너비 버그 수정» still have a Korean name?',
+          'Open ~/文档/报告（最终版）.md'
         ])
           expect(remind(quotesAName), agent).toContain(
             `The user's latest message begins: «${quotesAName}»`
           )
         for (const [lang, written] of [
           ['Chinese', '继续'],
+          ['Chinese', '报错 Cannot read properties of undefined'],
+          ['Chinese', '修复 Settings Accounts page layout bug'],
           ['Chinese', '把 PR 的 review comment 都修掉，然后 merge 到 main'],
           ['Japanese', 'settings の layout が崩れているので fix して PR を作って'],
           ['Korean', 'sidebar width 버그를 fix 하고 PR 을 open 해줘']

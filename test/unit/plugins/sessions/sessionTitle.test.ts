@@ -59,6 +59,8 @@ describe('the title behind koloft session new', () => {
     ['전체 테스트를 돌려줘', 'Korean'],
     ['把按钮文字改成「ログイン」', 'Chinese'],
     ['继续', 'Chinese'],
+    ['报错 Cannot read properties of undefined', 'Chinese'],
+    ['修复 Settings Accounts page layout bug', 'Chinese'],
     ['把 PR 的 review comment 都修掉，然后 merge 到 main', 'Chinese'],
     ['settings の layout が崩れているので fix して PR を作って', 'Japanese'],
     ['sidebar width 버그를 fix 하고 PR 을 open 해줘', 'Korean'],
@@ -77,25 +79,34 @@ describe('the title behind koloft session new', () => {
   )
 
   it.each([
-    ['Lance tous les tests', 'Lance tous les tests'],
-    [
-      'Open ~/文档/plan.md and rename `设置` to Settings',
-      'Open ~/…/plan.md and rename `…` to Settings'
-    ],
+    'Lance tous les tests',
+    'Open ~/文档/plan.md and rename `设置` to Settings',
+    'Open ~/文档/报告（最终版）.md',
+    'リファクタリング',
+    '把src/main/index.ts里的报错修掉'
+  ])(
+    'owner words «%s», whose letters outside code and paths do not tell the language, are handed to the title model as they are',
+    async (ownerWords) => {
+      const prompt = await titlePromptFor('Read /tmp/task-a.md and do it.', ownerWords)
+      expect(prompt).toContain(
+        `Write it in the language of these words of the person, whatever language the task is in: «${ownerWords}».`
+      )
+    }
+  )
+
+  it.each([
+    ['What does 会话保活 mean?', 'What does … mean?'],
     [
       'why does the session «升级 Koloft 后会话断开» still have a Chinese name?',
       'why does the session «… Koloft …» still have a Chinese name?'
     ],
+    ['What does «ユーザー設定» mean?', 'What does «…» mean?'],
     [
-      'why does the session «ログイン画面» still have a Japanese name?',
-      'why does the session «…» still have a Japanese name?'
-    ],
-    [
-      'why does the session «사이드바» still have a Korean name?',
+      'why does the session «사이드바 너비 버그 수정» still have a Korean name?',
       'why does the session «…» still have a Korean name?'
     ]
   ])(
-    'owner words «%s», not written in Chinese, Japanese or Korean, are handed to the title model as «%s»: their own words whole, … for each run of such characters they only quote',
+    'owner words «%s», which only quote a Chinese, Japanese or Korean name, are handed to the title model as «%s», one … for each such name',
     async (ownerWords, handedOver) => {
       const prompt = await titlePromptFor('Read /tmp/task-a.md and do it.', ownerWords)
       expect(prompt).toContain(

@@ -7,34 +7,40 @@ const TASK_MAX_CHARS_SENT_FOR_A_TITLE = 4000
 
 export const TITLE_SYSTEM = 'You write short titles.'
 
-const FULL_WIDTH_PUNCTUATION = /[\u3000-\u303f\uff00-\uff3f]/g
+const FULL_WIDTH_SENTENCE_MARK = /[、。！，：；？]/g
 const CODE_AND_PATHS = /`[^`]*`|\S*\/\S*/g
 const LANGUAGE_THE_LETTERS_TELL: [RegExp, string][] = [
   [/\p{Script=Hiragana}/u, 'Japanese'],
   [/\p{Script=Hangul}/u, 'Korean'],
   [/\p{Script=Han}/u, 'Chinese']
 ]
-const QUOTED_NAME = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu
+const QUOTED_NAME = /[\u3040-\ud7ff]+(?: +[\u3040-\ud7ff]+)*/g
+const OPENS_WITH_SUCH_LETTERS = /^[^A-Za-z\u3040-\ud7ff]*[\u3040-\ud7ff]/
 const WORD_WITH_A_DIGIT = /[!-~]*[0-9][!-~]*/g
 const LATIN_WORD = /[A-Za-z]{2,}/g
-const LATIN_WORDS_THAT_OUTWEIGH_ONE_QUOTED_NAME = 3
+const LATIN_WORDS_AROUND_A_QUOTED_NAME = 3
 
-function onlyQuotesAName(line: string): boolean {
-  const names = line.match(QUOTED_NAME)?.length ?? 0
-  const latin = line.replace(WORD_WITH_A_DIGIT, ' ').match(LATIN_WORD)?.length ?? 0
-  return names === 0 || latin > names * LATIN_WORDS_THAT_OUTWEIGH_ONE_QUOTED_NAME
+function onlyQuotesNames(line: string): boolean {
+  const said = line.replace(WORD_WITH_A_DIGIT, ' ')
+  const names = said.match(QUOTED_NAME)?.length ?? 0
+  const latin = said.match(LATIN_WORD)?.length ?? 0
+  return !OPENS_WITH_SUCH_LETTERS.test(said) && latin >= names * LATIN_WORDS_AROUND_A_QUOTED_NAME
 }
 
 // ADR-0031
 function languageLine(ownerWords: string | undefined): string {
   if (!ownerWords) return 'Write it in the language of the task. '
-  const words = ownerWords.replace(FULL_WIDTH_PUNCTUATION, ' ').replace(CODE_AND_PATHS, ' ')
-  const language = words.split('\n').every(onlyQuotesAName)
+  const words = ownerWords.replace(FULL_WIDTH_SENTENCE_MARK, ' , ').replace(CODE_AND_PATHS, ' ')
+  const quotesNames = words.split('\n').every(onlyQuotesNames)
+  const language = quotesNames
     ? undefined
     : LANGUAGE_THE_LETTERS_TELL.find(([letters]) => letters.test(words))?.[1]
-  return language
-    ? `Write it in ${language}, whatever language the task is in. `
-    : `Write it in the language of these words of the person, whatever language the task is in: «${ownerWords.replace(QUOTED_NAME, '…')}». `
+  if (language) return `Write it in ${language}, whatever language the task is in. `
+  const shown =
+    quotesNames && words.search(QUOTED_NAME) >= 0
+      ? ownerWords.replace(QUOTED_NAME, '…')
+      : ownerWords
+  return `Write it in the language of these words of the person, whatever language the task is in: «${shown}». `
 }
 
 const titleInstructions = (ownerWords: string | undefined): string =>
