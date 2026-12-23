@@ -34,15 +34,15 @@ const guideDiff = (line: string): WholeDiff => ({
   notRepo: false,
   toplevel: REPO
 })
-const freshDiff = (line: string): OneFileDiff => ({
+const freshDiff = (...lines: string[]): OneFileDiff => ({
   text: [
     'diff --git a/docs/fresh.md b/docs/fresh.md',
     'new file mode 100644',
     'index 0000000..3333333',
     '--- /dev/null',
     '+++ b/docs/fresh.md',
-    '@@ -0,0 +1 @@',
-    `+${line}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((line) => `+${line}`),
     ''
   ].join('\n'),
   truncated: false
@@ -90,6 +90,9 @@ const { useStore } = await import('../../src/renderer/src/store')
 const { useGitChangeSet } = await import('../../src/renderer/src/components/gitChangeSet')
 
 beforeAll(() => {
+  ;(globalThis as unknown as { CSS: unknown }).CSS = {
+    escape: (s: string) => s.replace(/["\\]/g, '\\$&')
+  }
   globalThis.IntersectionObserver = class {
     observe(): void {}
     unobserve(): void {}
@@ -102,6 +105,13 @@ beforeAll(() => {
   }
   const everythingIsInView = new DOMRect(0, 0, 100, 100)
   HTMLElement.prototype.getBoundingClientRect = () => everythingIsInView
+  Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const above = this.previousElementSibling
+      return above instanceof HTMLElement ? above.offsetTop + Number(above.dataset.rows ?? 0) : 0
+    }
+  })
 })
 
 afterEach(() => {
@@ -140,6 +150,14 @@ function FilesTab({
         onToggleFull={noop}
         sessionOwned
       />
+      <button
+        onClick={() => {
+          c.setView('changes')
+          c.scrollToFile('docs/guide.md')
+        }}
+      >
+        Back to source
+      </button>
       <FilesBody
         c={c}
         root={root}
@@ -271,5 +289,43 @@ describe('switching the Files tab from Browse back to Changes', () => {
     await act(async () => listAnswers())
     expect(onScreen()).toEqual({ guide: [], fresh: [] })
     expect(blocksLoading()).toBe(2)
+  })
+
+  describe('to go to one file, below another whose diff was on screen', () => {
+    const wholeDiff = (...freshLines: string[]): WholeDiff => ({
+      ...guideDiff('guide'),
+      text: freshDiff(...freshLines).text + guideDiff('guide').text
+    })
+    const leaveChangesForBrowse = async (): Promise<void> => {
+      gitChanges.mockResolvedValue({
+        ...changes,
+        status: { [GUIDE]: 'modified', [FRESH]: 'added' }
+      })
+      gitDiff.mockResolvedValue(wholeDiff('one'))
+      render(<FilesTab root={REPO} />)
+      await waitFor(() => expect(onScreen()).toEqual({ guide: ['guide'], fresh: ['one'] }))
+      showBrowse()
+    }
+    const scrolledTo = (): number => document.querySelector('.cv-stream')!.scrollTop
+    const topOfTheGuide = (): number =>
+      document.querySelector<HTMLElement>(`.cv-blk[data-abs="${GUIDE}"]`)!.offsetTop
+
+    it('stops at that file where git’s new answer puts it, also when the diff above it grew', async () => {
+      await leaveChangesForBrowse()
+      gitDiff.mockResolvedValue(wholeDiff('one', 'two', 'three'))
+      fireEvent.click(screen.getByRole('button', { name: 'Back to source' }))
+      await waitFor(() => expect(addedLines(FRESH)).toEqual(['one', 'two', 'three']))
+      expect(topOfTheGuide()).toBe(3)
+      expect(scrolledTo()).toBe(3)
+    })
+
+    it('stops at that file also when git fails to answer', async () => {
+      await leaveChangesForBrowse()
+      gitDiff.mockRejectedValue(new Error('git failed'))
+      fireEvent.click(screen.getByRole('button', { name: 'Back to source' }))
+      await screen.findByRole('button', { name: 'Retry' })
+      expect(topOfTheGuide()).toBe(1)
+      expect(scrolledTo()).toBe(1)
+    })
   })
 })

@@ -96,6 +96,7 @@ interface LoadState {
   files: number
   pending: boolean
   backfill: boolean
+  fromLastTime: boolean
 }
 
 const IDLE_LOAD: LoadState = {
@@ -105,7 +106,8 @@ const IDLE_LOAD: LoadState = {
   notRepo: false,
   files: 0,
   pending: false,
-  backfill: false
+  backfill: false,
+  fromLastTime: false
 }
 
 function scrollStreamOnly(stream: HTMLElement, block: HTMLElement): void {
@@ -264,7 +266,14 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
       } catch {
         if (outOfDate() || mine !== seq.current) return
         failed.current = true
-        setLoad((l) => ({ ...l, done: true, failed: true, pending: false, backfill: false }))
+        setLoad((l) => ({
+          ...l,
+          done: true,
+          failed: true,
+          pending: false,
+          backfill: false,
+          fromLastTime: false
+        }))
         return
       }
       if (outOfDate()) return
@@ -288,7 +297,8 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         notRepo,
         files: secs.length,
         pending: mine !== seq.current,
-        backfill: wanted.length > 0
+        backfill: wanted.length > 0,
+        fromLastTime: false
       }
       setLoad(read)
 
@@ -297,7 +307,12 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
         const keep = perFileRef.current[p]
         if (keep) acc[p] = keep
       }
-      lastRead.current = { root, agg: map, perFile: acc, load: { ...read, pending: true } }
+      lastRead.current = {
+        root,
+        agg: map,
+        perFile: acc,
+        load: { ...read, pending: true, fromLastTime: true }
+      }
       for (let i = 0; i < wanted.length; i += FETCH_CHUNK) {
         const slice = wanted.slice(i, i + FETCH_CHUNK)
         const got = await Promise.all(
@@ -505,10 +520,10 @@ export function ChangesView(props: ChangesViewProps): JSX.Element {
     if (!anchor || !stream || !load.done || anchor.nonce === anchored.current) return
     const el = stream.querySelector<HTMLElement>(`.cv-blk[data-path="${CSS.escape(anchor.rel)}"]`)
     if (!el) return
-    anchored.current = anchor.nonce
+    if (!load.fromLastTime) anchored.current = anchor.nonce
     setCurrent(anchor.rel)
     scrollStreamOnly(stream, el)
-  }, [anchor, groups, load.done])
+  }, [anchor, groups, load.done, load.fromLastTime])
 
   const toggleExpand = useCallback(
     (path: string): void => {
