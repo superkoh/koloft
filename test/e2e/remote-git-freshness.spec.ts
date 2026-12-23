@@ -17,7 +17,14 @@ import {
   seedRemoteWorkspace,
   sshCommands
 } from './helpers/remote'
-import { dialogPrimary, openGitPanel, openWorktreeSession, snap, waitBooted } from './helpers/p1'
+import {
+  dialogPrimary,
+  openGitPanel,
+  openPicker,
+  openWorktreeSession,
+  snap,
+  waitBooted
+} from './helpers/p1'
 import type { E2EEnv } from './helpers/env'
 
 const FIRST_HEARTBEAT_AND_FETCH_MS = 60_000
@@ -127,7 +134,7 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
     }
   })
 
-  test('E-RW-37: a machine that connects late gets its badge on connect, and while it is away Fetch now and Pull are off', async ({
+  test('E-RW-37: a machine that connects late gets its badge on connect, and while it is away Fetch now and Pull are off and the New Session picker (C10) offers Start, not Pull & Start', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -149,10 +156,27 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
       const badge = remoteHead(page).locator('.ws-behind')
       await expect(badge).toHaveText('2', { timeout: RECONNECT_AFTER_BACKED_OFF_HEARTBEATS_MS })
 
+      const picker = await openPicker(app, page)
+      const picked = picker.locator('[role="option"][aria-selected="true"]')
+      for (let i = 1; i < (await picker.getByRole('option').count()); i++)
+        await page.keyboard.press('ArrowDown')
+      await expect(picked.locator('.wsp-name')).toHaveText(REMOTE_WS_NAME)
+      await expect(dialogPrimary(picker)).toContainText('Pull & Start')
+      const pullLine = picker.getByText('Pull & Start will fast-forward first.')
+      await expect(pullLine).toBeVisible()
+
       breakConnection(env)
       await expect(remoteHead(page).locator('.ws-conn')).not.toHaveClass(/\bon\b/, {
         timeout: 60_000
       })
+      await expect(picked.locator('.wsp-name')).toHaveText(REMOTE_WS_NAME)
+      await expect(picked).toContainText('behind 2')
+      await expect(dialogPrimary(picker)).toHaveText(/^Start/)
+      await expect(pullLine).toHaveCount(0)
+      await snap(page, 'E-RW-37-picker-away')
+      await page.keyboard.press('Escape')
+      await expect(picker).toHaveCount(0)
+
       await badge.click()
       const pop = page.locator('.tbu-pop.fx')
       await expect(pop.locator('.fx-counts')).toContainText('↓ 2 behind')
