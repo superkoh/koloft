@@ -19,6 +19,8 @@ is a note in the host's memory, gone with the tab. A holder file says which Kolo
 host names its own pid over the proved link, since any program of the owner's can write or
 rename those files. Closing the link means "keep them"; only
 SIGTERM to the host means "end them all", so a crash can never be read as an order to stop.
+When the owner picks "Stop all & quit", an older host that is not taken back yet gets that SIGTERM
+too; a quit that asked nothing leaves it, since its sessions were in no question.
 
 What an older host and a newer Koloft say to each other is fixed for good, since that is
 the pair every update makes: a field or a message may be added, none may change its

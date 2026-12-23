@@ -72,7 +72,7 @@ import {
 import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
-import { problemOf, sshLinkBroke } from '../../../main/remote/ssh'
+import { problemOf, sshLinkBroke, type BytesResult } from '../../../main/remote/ssh'
 import type { Machine } from '../../../main/host/machine'
 import {
   CODEX_ASKS_AND_WAITS,
@@ -150,6 +150,7 @@ import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import { knownEfforts, ownPickOf, type ListedModel } from '@shared/sessionPicks'
 import { isNewer, newestNamed, shortModelName } from '@shared/modelNames'
 import { within } from '@core/within'
+import { PrivateRecordFile } from '@core/privateFile'
 import { browserControlEnv } from '../../../main/browserControlEnv'
 import { portOffset } from '@shared/worktreeName'
 import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
@@ -478,9 +479,12 @@ interface CodexLaunch {
 
 const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 
-const MACHINE_STOPS_NOT_DONE_FILE = 'codex-machine-stops-not-done.json'
-const LOOKS_LIKE_A_TAB_ID = /^[\w-]+$/
+const MACHINE_SERVERS_FILE = 'codex-machine-servers.json'
+const looksLikeATabId = (text: string): boolean => /^[\w-]+$/.test(text)
 const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
+
+type MachineServer = 'runs' | 'still to stop'
+type ServersOfAMachine = Record<string, MachineServer>
 
 export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLaunch> {
   readonly id = 'codex'
@@ -507,37 +511,67 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     update: updateCodex
   }
 
-  private readonly stopsNotDoneFile: string
+  private readonly machineServers: PrivateRecordFile<ServersOfAMachine>
 
   constructor(
     file: string,
     protected deps: CodexSessionDeps
   ) {
     super(file, codexSessionKey, deps)
-    this.stopsNotDoneFile = path.join(path.dirname(file), MACHINE_STOPS_NOT_DONE_FILE)
+    this.machineServers = new PrivateRecordFile(() =>
+      path.join(path.dirname(file), MACHINE_SERVERS_FILE)
+    )
   }
 
-  private machineStopsNotDone(): Record<string, string[]> {
-    try {
-      return record(JSON.parse(fs.readFileSync(this.stopsNotDoneFile, 'utf8'))) as Record<
-        string,
-        string[]
-      >
-    } catch {
-      return {}
-    }
+  private noteMachineServers(machine: string, change: (servers: ServersOfAMachine) => void): void {
+    const all = this.machineServers.get()
+    const servers = (all[machine] ??= {})
+    change(servers)
+    if (!Object.keys(servers).length) delete all[machine]
+    this.machineServers.save()
   }
 
-  private noteMachineStop(machine: string, serverKey: string, done: boolean): void {
-    const all = this.machineStopsNotDone()
-    const keys = new Set(all[machine] ?? [])
-    if (done) keys.delete(serverKey)
-    else keys.add(serverKey)
-    if (keys.size) all[machine] = [...keys]
-    else delete all[machine]
-    try {
-      fs.writeFileSync(this.stopsNotDoneFile, JSON.stringify(all))
-    } catch {}
+  private serversWithNoTab(
+    states: MachineServer[] = ['runs', 'still to stop']
+  ): [machine: string, serverKeys: string[]][] {
+    const withATab = new Set([...this.runs.values()].map((run) => run.serverKey))
+    return Object.entries(this.machineServers.get()).flatMap(([machine, servers]) => {
+      const keys = Object.keys(servers).filter(
+        (key) => states.includes(servers[key]) && !withATab.has(key) && looksLikeATabId(key)
+      )
+      return keys.length ? [[machine, keys]] : []
+    })
+  }
+
+  // ADR-0039
+  private async stopOnMachine(machine: string, serverKeys: string[]): Promise<BytesResult> {
+    this.noteMachineServers(machine, (servers) => {
+      for (const key of serverKeys) servers[key] = 'still to stop'
+    })
+    const r = await this.machine(machine).run(
+      stopCodexServerCmd(this.machineDeps().instance, ...serverKeys)
+    )
+    if (r.code !== 0) return r
+    this.noteMachineServers(machine, (servers) => {
+      for (const key of serverKeys) delete servers[key]
+    })
+    const left = this.serversLeftWithNoTab.get(machine)
+    const ended = [...(left ?? [])].filter(([, serverKey]) => serverKeys.includes(serverKey))
+    for (const [session] of ended) left?.delete(session)
+    if (ended.length) this.deps.rereadRows()
+    return r
+  }
+
+  private stillToStop(machine: string): string[] {
+    const servers = this.machineServers.get()[machine] ?? {}
+    return Object.keys(servers).filter(
+      (key) => servers[key] === 'still to stop' && looksLikeATabId(key)
+    )
+  }
+
+  private async stopWhatIsStillToStop(machine: string): Promise<BytesResult | undefined> {
+    const keys = this.stillToStop(machine)
+    return keys.length ? this.stopOnMachine(machine, keys) : undefined
   }
 
   // CODEX§14
@@ -727,12 +761,21 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     tabId: string
   ): Promise<string> {
     await this.sweptOnce(machine)
+    const stopped = await this.stopWhatIsStillToStop(machine)
     const r = await this.machine(machine).run(
       serverOfThreadCmd(this.machineDeps().instance, threadId)
     )
     const [key = '', ...env] = r.code === 0 ? r.stdout.toString('utf8').trim().split('\n') : []
     if (!key) return tabId
     assertSafeNames(key)
+    if (stopped && this.stillToStop(machine).includes(key))
+      throw new Error(
+        couldNotStopThere(
+          machine,
+          problemOf(stopped),
+          this.findRow(this.keyOf(threadId, machine))?.title
+        )
+      )
     if ([...this.runs.values()].some((r) => r.machine === machine && r.serverKey === key))
       return tabId
     const value = (name: string): string | undefined =>
@@ -743,7 +786,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       earlier &&
       pass &&
       earlier !== tabId &&
-      LOOKS_LIKE_A_TAB_ID.test(earlier) &&
+      looksLikeATabId(earlier) &&
       LOOKS_LIKE_A_TAB_PASS.test(pass)
     )
       letSpeakFor(earlier, pass, tabId)
@@ -1019,8 +1062,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return this.sideServers.forget(home)
   }
 
-  hasProcesses(): boolean {
-    return super.hasProcesses() || this.sideServers.anyOpen || this.machineSideServers.anyOpen
+  leftSomeRunningWithNoTab(): boolean {
+    return this.serversWithNoTab(['runs']).length > 0
+  }
+
+  hasProcesses(endsToo = A_QUIT_ENDS_EVERYTHING): boolean {
+    return (
+      super.hasProcesses() ||
+      this.sideServers.anyOpen ||
+      this.machineSideServers.anyOpen ||
+      (endsToo.whatIsNotBackYet && this.serversWithNoTab().length > 0)
+    )
   }
 
   showsPromptBeforeBind(): boolean {
@@ -1064,11 +1116,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private async stopServerLeftWithNoTab(host: string, key: string): Promise<string | undefined> {
     const tabId = this.serversLeftWithNoTab.get(host)?.get(key)
     if (!tabId) return undefined
-    const r = await this.machine(host).run(stopCodexServerCmd(this.machineDeps().instance, tabId))
-    if (sshLinkBroke(r)) return problemOf(r)
-    this.serversLeftWithNoTab.get(host)?.delete(key)
-    this.deps.rereadRows()
-    return undefined
+    const r = await this.stopOnMachine(host, [tabId])
+    return r.code === 0 ? undefined : problemOf(r)
   }
 
   goneFromTheMachine(host: string, key: string): boolean {
@@ -1081,11 +1130,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   async stopAll(
     endsToo: WhatAQuitEndsToo = A_QUIT_ENDS_EVERYTHING,
-    deadlineMs?: number
+    deadlineMs = 5000
   ): Promise<void> {
     this.machineServersOutliveKoloft = !endsToo.serversKeptOnMachines
+    const withNoTab = endsToo.whatIsNotBackYet ? this.serversWithNoTab() : []
     await Promise.all([
       super.stopAll(endsToo, deadlineMs),
+      within(
+        Promise.all(withNoTab.map(([machine, keys]) => this.stopOnMachine(machine, keys))),
+        deadlineMs,
+        'the machines that hold Codex sessions with no tab'
+      ).catch(() => {}),
       this.sideServers.closeAll(),
       this.machineSideServers.closeAll()
     ])
@@ -1667,6 +1722,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       const trusted = machine
         ? new Set(hookTrust.map((h) => h.command))
         : await this.trustKoloftHooks(processOptions, codexConfigFile(this.envFor(home)), hooks)
+      const version = machine ? ((await this.availability()).version ?? '') : ''
       this.assertStarting()
       const serverConfig = [
         ...processOptions.configOverrides!,
@@ -1717,7 +1773,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
             argv: [
               '-c',
               this.machineLaunchLine(machine, tabId, aboveItsTools([binary, ...argv]), {
-                version: (await this.availability()).version ?? '',
+                version,
                 cwd: barePath(cwd),
                 trust: trustedOnMachine,
                 env: processOptions.sessionEnv ?? {},
@@ -1745,6 +1801,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
               agentFacts: undefined
             })
           }
+      if (machine)
+        this.noteMachineServers(machine, (servers) => {
+          servers[serverKey] = 'runs'
+        })
       const handle = this.deps.pty.create({
         id: tabId,
         kind: 'codex',
@@ -1822,15 +1882,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private sweptOnce(machine: string): Promise<void> {
     let swept = this.machinesSwept.get(machine)
     if (!swept) {
-      const there = this.machine(machine)
-      const { instance } = this.machineDeps()
       swept = (async () => {
-        for (const serverKey of this.machineStopsNotDone()[machine] ?? []) {
-          assertSafeNames(serverKey)
-          const r = await there.run(stopCodexServerCmd(instance, serverKey))
-          if (r.code === 0) this.noteMachineStop(machine, serverKey, true)
-        }
-        await there.run(sweepCodexServersCmd(instance))
+        await this.stopWhatIsStillToStop(machine)
+        const r = await this.machine(machine).run(sweepCodexServersCmd(this.machineDeps().instance))
+        if (r.code !== 0) return
+        const kept = r.stdout.toString('utf8').split('\n').filter(looksLikeATabId)
+        this.noteMachineServers(machine, (servers) => {
+          for (const key of Object.keys(servers)) if (servers[key] === 'runs') delete servers[key]
+          for (const key of kept) servers[key] ??= 'runs'
+        })
       })().catch(() => {})
       this.machinesSwept.set(machine, swept)
     }
@@ -1870,16 +1930,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       },
       stopServer: async () => {
         const run = this.runs.get(tabId)
+        if (!run) return
         // ADR-0039
         if (this.machineServersOutliveKoloft) {
           await there.run(stopCodexServerNobodyKeepsCmd(instance, serverKey))
           return
         }
-        const title = this.shownTitleOf(run?.info)
-        const key = run?.info?.sessionId ?? run?.resumeKey
-        this.noteMachineStop(machine, serverKey, false)
-        const r = await there.run(stopCodexServerCmd(instance, serverKey))
-        if (r.code === 0) this.noteMachineStop(machine, serverKey, true)
+        const title = this.shownTitleOf(run.info)
+        const key = run.info?.sessionId ?? run.resumeKey
+        const r = await this.stopOnMachine(machine, [serverKey])
         if (sshLinkBroke(r) && key && !this.shuttingDown) {
           this.stillRunningOn(machine, problemOf(r), title)
           const left = this.serversLeftWithNoTab.get(machine) ?? new Map<string, string>()

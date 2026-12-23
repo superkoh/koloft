@@ -83,7 +83,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       return !!sessionId && leftBehind(sessionId)
     },
     tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
-    quitWaitsForIt: () => sessions.hasProcesses(),
+    leftSomeRunningWithNoTab: () => sessions.leftSomeRunningWithNoTab(),
+    quitWaitsForIt: (endsToo) => sessions.hasProcesses(endsToo),
     endBeforeQuit: (endsToo) => sessions.stopAll(endsToo),
     flushSync: () => sessions.store.flushSync(),
     beforeWorkspaceRemoved: async (workspace) => {

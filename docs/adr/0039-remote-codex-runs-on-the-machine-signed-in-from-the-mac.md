@@ -21,7 +21,14 @@ request itself. Closing the tab ends the server; when ssh is down then, the serv
 left, and its row reads running with no tab until Force Close, or a resume of that
 session, ends it, since no other server can resume a thread one still runs. Quitting Koloft
 to keep the work running, an update and a crash leave every server; stopping them all at
-quit, and a logout, end them. Each server has a keeper beside it on the machine: a client
+quit, and a logout, end them, those whose tab is not back yet too. A tab comes back long after
+Koloft opened, and a machine may not answer, so Koloft keeps a list in userData of the servers it
+left on each machine and stops by that list, never by its open tabs alone; a server whose stop was
+not confirmed is stopped the next time the machine answers, before any session there joins a
+server. The script that starts a server may still run on the machine when the stop arrives, so the
+stop first leaves a file there and the script looks for it before and after the server starts.
+A quit that asked nothing leaves a server whose tab is not back: nobody was told that its
+turn may still work. Each server has a keeper beside it on the machine: a client
 of its own that follows every thread the server holds, so a background command outlives
 the tab's client, and that writes those threads' ids next to the server. While no Koloft
 client is there and every thread rests with no command running, the keeper ends the server

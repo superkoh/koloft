@@ -572,6 +572,10 @@ export class ClaudeBackend implements SessionBackend {
     this.launchedInWorkspace.delete(tabId)
   }
 
+  leftSomeRunningWithNoTab(): boolean {
+    return false
+  }
+
   quitWaitsForIt(): boolean {
     return this.liveRemoteTabsWithNoTranscriptHere().length > 0
   }

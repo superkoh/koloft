@@ -51,12 +51,17 @@ import {
 } from './helpers/p1'
 import {
   addRemoteWorkspace,
+  aHeldTabScriptIsOver,
   breakConnection,
+  healConnection,
   heartbeatsAnsweredAsking,
   codexServerAlive as serverAlive,
+  holdCallsNamingAllOf,
+  holdNoCallBesidesThoseAlreadyHeld,
   installCodexOnFakeRemote,
   killFakeRemote,
   launchWithRemote,
+  letHeldCallsThrough,
   machineCodexLog,
   machineHome,
   MAC_CODEX_ACCESS_TOKEN,
@@ -64,7 +69,8 @@ import {
   remoteDir,
   remoteKey,
   REMOTE_WS_NAME,
-  seedRemoteWorkspace
+  seedRemoteWorkspace,
+  sshCommands
 } from './helpers/remote'
 import {
   E2E_CODEX_ACCOUNT,
@@ -208,15 +214,29 @@ const KOLOFT_ENDS_WITHIN_MS = 30_000
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 
-function keeperOf(env: E2EEnv, serverTab: string): number | undefined {
-  const servers = path.join(machineHome(env), '.koloft', 'cx')
+const serversFolder = (env: E2EEnv): string => path.join(machineHome(env), '.koloft', 'cx')
+
+function writtenBesideTheServer(
+  env: E2EEnv,
+  serverTab: string,
+  what: 'keeper' | 'thread'
+): string | undefined {
+  const servers = serversFolder(env)
   if (!fs.existsSync(servers)) return undefined
   for (const instance of fs.readdirSync(servers)) {
-    const file = path.join(servers, instance, `${serverTab}.keeper`)
-    if (fs.existsSync(file)) return Number(fs.readFileSync(file, 'utf8'))
+    const file = path.join(servers, instance, `${serverTab}.${what}`)
+    if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim()
   }
   return undefined
 }
+
+function keeperOf(env: E2EEnv, serverTab: string): number | undefined {
+  const pid = writtenBesideTheServer(env, serverTab, 'keeper')
+  return pid === undefined ? undefined : Number(pid)
+}
+
+const nothingOfKoloftsCodexRunsThere = (env: E2EEnv): Promise<void> =>
+  expect.poll(() => processesNaming(serversFolder(env)), { timeout: 60_000 }).toEqual([])
 
 async function keepsRunningAndQuits({
   app,
@@ -233,6 +253,111 @@ async function keepsRunningAndQuits({
     .getByRole('button', { name: 'Keep running & quit' })
     .click()
   await expect.poll(() => processAlive(pid), { timeout: KOLOFT_ENDS_WITHIN_MS }).toBe(false)
+}
+
+interface LeftRunning {
+  serverTab: string
+  keeper: number
+  threadId: string
+}
+
+async function quitsWithTheAnswerKeepRunning({
+  app,
+  page
+}: {
+  app: ElectronApplication
+  page: Page
+}): Promise<void> {
+  const pid = app.process().pid!
+  await page.evaluate(() => window.api.app.approveQuit(true)).catch(() => {})
+  await expect.poll(() => processAlive(pid), { timeout: KOLOFT_ENDS_WITHIN_MS }).toBe(false)
+}
+
+async function quitsAskingNothing({ app }: { app: ElectronApplication }): Promise<void> {
+  const pid = app.process().pid!
+  await app.evaluate(({ app }) => void setImmediate(() => app.quit()))
+  await expect.poll(() => processAlive(pid), { timeout: KOLOFT_ENDS_WITHIN_MS }).toBe(false)
+}
+
+async function twoCodexSessionsLeftRunningThere(env: E2EEnv): Promise<LeftRunning[]> {
+  const first = await launchWithRemote(env)
+  try {
+    await addRemoteWorkspace(first.page, env)
+    for (const started of [1, 2]) {
+      await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+      await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(started)
+    }
+    await expect(
+      wsRows(first.page, REMOTE_WS_NAME).and(first.page.locator('.st-waiting'))
+    ).toHaveCount(2, { timeout: 60_000 })
+    const besideThem = (): (string | undefined)[] =>
+      machineServers(env).flatMap(({ tabId }) => [
+        writtenBesideTheServer(env, tabId!, 'keeper'),
+        writtenBesideTheServer(env, tabId!, 'thread')
+      ])
+    await expect.poll(() => besideThem().every(Boolean), { timeout: 30_000 }).toBe(true)
+    await quitsWithTheAnswerKeepRunning(first)
+  } finally {
+    await quitAndClose(first.app)
+  }
+  const left = machineServers(env).map(({ tabId }) => ({
+    serverTab: tabId!,
+    keeper: keeperOf(env, tabId!)!,
+    threadId: writtenBesideTheServer(env, tabId!, 'thread')!
+  }))
+  expect(stillRunningOf(env, left)).toEqual(left)
+  return left
+}
+
+const stillRunningOf = (env: E2EEnv, left: LeftRunning[]): LeftRunning[] =>
+  left.filter((l) => serverAlive(env, l.serverTab) && processAlive(l.keeper))
+
+const looksForTheServerOf = (threadId: string): string[] => ['"$D"/*.thread', threadId]
+const READS_THE_LOGIN_PATH = ['KOLOFT_LOGIN_PATH_FILE']
+const STARTS_THE_SERVER_OF_A_TAB = ['.koloft/tabs/', '.sh" start']
+
+async function openedAgainAndQuitWithBothStillOnTheirWayBack(
+  env: E2EEnv,
+  [notFoundYet, foundThere]: LeftRunning[],
+  quits: (opened: { app: ElectronApplication; page: Page }) => Promise<void>
+): Promise<void> {
+  const before = { held: sshCommands(env, 'held').length, end: sshCommands(env, 'end').length }
+  const nowThereIsOne = (phase: 'held' | 'end', texts: string[]): boolean =>
+    sshCommands(env, phase)
+      .slice(before[phase])
+      .some((sent) => texts.every((text) => sent.includes(text)))
+  holdCallsNamingAllOf(env, looksForTheServerOf(notFoundYet.threadId), READS_THE_LOGIN_PATH)
+  const opened = await launchWithRemote(env)
+  try {
+    await expect
+      .poll(
+        () =>
+          nowThereIsOne('held', looksForTheServerOf(notFoundYet.threadId)) &&
+          nowThereIsOne('end', looksForTheServerOf(foundThere.threadId)) &&
+          nowThereIsOne('held', READS_THE_LOGIN_PATH),
+        { timeout: 60_000 }
+      )
+      .toBe(true)
+    holdNoCallBesidesThoseAlreadyHeld(env)
+    expect(await termIds(opened.page)).toEqual([])
+    await quits(opened)
+  } finally {
+    await quitAndClose(opened.app)
+    letHeldCallsThrough(env)
+  }
+}
+
+async function bothAreBack(page: Page, env: E2EEnv, threadIds: string[]): Promise<void> {
+  const resumed = (): string[] =>
+    tuiCalls(env)
+      .filter((c) => c.method === 'thread/resume')
+      .map((c) => c.sessionId)
+      .sort()
+  await expect.poll(resumed, { timeout: 90_000 }).toEqual([...threadIds].sort())
+  await expect(wsRows(page, REMOTE_WS_NAME).and(page.locator('.st-waiting, .st-idle'))).toHaveCount(
+    2,
+    { timeout: 90_000 }
+  )
 }
 
 async function koloftExitsIn(page: Page, tabId: string): Promise<string[]> {
@@ -1210,20 +1335,110 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     expect(keepers.map(processAlive)).toEqual([true, true])
     await killSession(keepers[0], env)
     await expect.poll(() => processAlive(keepers[0])).toBe(false)
+    const threadIds = tuiCalls(env).map((c) => c.sessionId)
 
     const again = await launchWithRemote(env)
     try {
       await expect.poll(() => serverAlive(env, idleTab), { timeout: 60_000 }).toBe(false)
       expect(serverAlive(env, workingTab)).toBe(true)
       expect(processAlive(keepers[1])).toBe(true)
+      await bothAreBack(again.page, env, threadIds)
     } finally {
       await quitAndClose(again.app)
     }
-    await expect
-      .poll(() => processesNaming(path.join(machineHome(env), '.koloft', 'cx')), {
-        timeout: 60_000
-      })
-      .toEqual([])
+    await nothingOfKoloftsCodexRunsThere(env)
+  })
+
+  // ADR-0039
+  test('E-RC-30: “Stop all & quit” right after Koloft was opened again ends the app-server and keeper there of every remote Codex session the last quit left running that is still on its way back with no tab yet: one Koloft has not found on the machine yet, and one it has', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const left = await twoCodexSessionsLeftRunningThere(env)
+    await openedAgainAndQuitWithBothStillOnTheirWayBack(env, left, ({ app }) => app.close())
+    await nothingOfKoloftsCodexRunsThere(env)
+  })
+
+  // ADR-0039
+  test('E-RC-31: when the machine cannot be reached at a “Stop all & quit” with remote Codex sessions still on their way back, the next Koloft start ends their app-servers there first and brings each session back on a new one, never joining the one the owner stopped', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    const left = await twoCodexSessionsLeftRunningThere(env)
+    await openedAgainAndQuitWithBothStillOnTheirWayBack(env, left, ({ app }) => {
+      breakConnection(env)
+      return app.close()
+    })
+    expect(stillRunningOf(env, left)).toEqual(left)
+    healConnection(env)
+    const callsMade = sshCommands(env).length
+
+    const again = await launchWithRemote(env)
+    try {
+      await bothAreBack(
+        again.page,
+        env,
+        left.map((l) => l.threadId)
+      )
+      const joined = sshCommands(env)
+        .slice(callsMade)
+        .filter((sent) => sent.includes('app-server proxy'))
+      expect(
+        left.filter((l) => joined.some((sent) => sent.includes(`${l.serverTab}.sock`)))
+      ).toEqual([])
+      expect(machineServers(env)).toHaveLength(4)
+      expect(left.filter((l) => serverAlive(env, l.serverTab))).toEqual([])
+    } finally {
+      await quitAndClose(again.app)
+    }
+  })
+
+  // ADR-0039
+  test('E-RC-32: remote Codex sessions still on their way back outlive a quit where Koloft asked nothing, and one answered “Keep running & quit”; the next Koloft start joins the same app-servers, no new one started', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    const left = await twoCodexSessionsLeftRunningThere(env)
+    await openedAgainAndQuitWithBothStillOnTheirWayBack(env, left, quitsAskingNothing)
+    await openedAgainAndQuitWithBothStillOnTheirWayBack(env, left, quitsWithTheAnswerKeepRunning)
+
+    const again = await launchWithRemote(env)
+    try {
+      await bothAreBack(
+        again.page,
+        env,
+        left.map((l) => l.threadId)
+      )
+      expect(stillRunningOf(env, left)).toEqual(left)
+      expect(machineServers(env)).toHaveLength(2)
+    } finally {
+      await quitAndClose(again.app)
+    }
+  })
+
+  // ADR-0039
+  test('E-RC-33: “Stop all & quit” while the script that starts the app-server of a remote Codex tab still runs on the machine leaves no app-server and no keeper there, though that script goes on after the stop and after its ssh line is gone', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      holdCallsNamingAllOf(env, STARTS_THE_SERVER_OF_A_TAB)
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
+      await expect
+        .poll(() => sshCommands(env, 'held').length, { timeout: 60_000 })
+        .toBeGreaterThan(0)
+      await app.close()
+      expect(machineServers(env)).toEqual([])
+    } finally {
+      await quitAndClose(app)
+      letHeldCallsThrough(env)
+    }
+    await expect.poll(() => aHeldTabScriptIsOver(env), { timeout: 60_000 }).toBe(true)
+    await nothingOfKoloftsCodexRunsThere(env)
   })
 
   // ADR-0039 CODEX§16

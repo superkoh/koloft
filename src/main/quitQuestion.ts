@@ -15,7 +15,11 @@ function workOf({ status, background }: TabAtQuit): WorkInHand | undefined {
   return background?.some((item) => item.state !== 'waiting') ? 'background' : undefined
 }
 
-export function quitQuestion(tabs: TabAtQuit[], terminals: string[]): QuitQuestion | undefined {
+export function quitQuestion(
+  tabs: TabAtQuit[],
+  terminals: string[],
+  someNotBackYet: boolean
+): QuitQuestion | undefined {
   const sessions = tabs
     .filter((tab) => tab.outlivesKoloft)
     .flatMap((tab) => {
@@ -28,7 +32,8 @@ export function quitQuestion(tabs: TabAtQuit[], terminals: string[]): QuitQuesti
     sessions,
     terminals,
     stopEitherWay: [...new Set(stopEitherWay.map((tab) => tab.agent))],
-    remoteSessionsOpen: tabs.some((tab) => tab.onAMachine && !tab.outlivesKoloft)
+    remoteSessionsOpen: tabs.some((tab) => tab.onAMachine && !tab.outlivesKoloft),
+    someNotBackYet
   }
 }
 
