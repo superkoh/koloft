@@ -46,6 +46,7 @@ const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 15_000
 const NOTHING_RESTS_THAT_LONG_MS = 60 * 60_000
 const RESTS_FOR_MS = 400
 const SEVERAL_TIMES_THAT_REST_MS = 2000
+const A_FEW_ROUNDS_OF_ASKS_AND_THEIR_REST_MS = 3 * 2000 + RESTS_FOR_MS
 const AN_ANSWER_WOULD_HAVE_COME_MS = 500
 const ABOUT_TEN_SECONDS_MS = 13_000
 const LONGER_AFTER_KOLOFT_THAN_MACOS_TAKES_MS = 6000
@@ -162,6 +163,8 @@ interface CodexThread {
   rollout?: boolean
   answersResume?: boolean
   knowsNoResume?: boolean
+  alsoLoaded?: string[]
+  listsTheLoaded?: 'unknown-method' | 'never'
 }
 
 async function aCodexServerOf(threads: Record<string, CodexThread>) {
@@ -174,6 +177,7 @@ async function aCodexServerOf(threads: Record<string, CodexThread>) {
       req.headers.authorization === `Bearer ${TOKEN}`
   })
   wss.on('connection', (ws, req) => {
+    let itsOwn: string | undefined
     ws.on('message', (data) => {
       const frame = JSON.parse(String(data)) as {
         id?: string
@@ -181,8 +185,25 @@ async function aCodexServerOf(threads: Record<string, CodexThread>) {
         params?: { threadId?: string }
       }
       heard.push({ authorization: req.headers.authorization, frame })
-      const thread = threads[frame.params?.threadId ?? '']
+      if (frame.method === 'thread/resume') itsOwn ??= frame.params?.threadId
       if (frame.id === undefined) return
+      // CODEX§4 CODEX§47
+      if (frame.method === 'thread/loaded/list') {
+        const own = threads[itsOwn ?? '']
+        if (own?.listsTheLoaded === 'never') return
+        ws.send(
+          JSON.stringify(
+            own?.listsTheLoaded === 'unknown-method'
+              ? { id: frame.id, error: { code: -32601, message: 'method not found' } }
+              : {
+                  id: frame.id,
+                  result: { data: [itsOwn, ...(own?.alsoLoaded ?? [])], nextCursor: null }
+                }
+          )
+        )
+        return
+      }
+      const thread = threads[frame.params?.threadId ?? '']
       if (frame.method === 'thread/resume' && thread.answersResume === false) return
       // CODEX§47
       if (frame.method === 'thread/resume' && thread.knowsNoResume) {
@@ -458,7 +479,12 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       builds: { status: IDLE, background: NPM_RUN_DEV },
       refused: { status: IDLE, background: [] },
       neverHadATurn: { status: IDLE, background: [], rollout: false },
-      onACodexThatCannotKeepIt: { status: IDLE, background: [], knowsNoResume: true },
+      onACodexThatCannotKeepIt: {
+        status: IDLE,
+        background: [],
+        knowsNoResume: true,
+        listsTheLoaded: 'unknown-method'
+      },
       firstTurnBuilds: { status: IDLE, background: [], rollout: false },
       firstTurnAsks: { status: IDLE, background: [], rollout: false },
       beforeClear: { status: IDLE, background: [] },
@@ -581,6 +607,70 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       await eventually(() => processAlive(printing.terminal.pid!)).toBe(false)
       const { atRest } = await koloftStarts().takeBack(() => {})
       expect(atRest).toEqual(['printing'])
+    } finally {
+      close()
+    }
+  })
+
+  // ADR-0062 CODEX§4 CODEX§47
+  it('stop, when they rest by what they hear, only once every thread the Codex server behind them has loaded rests too: a sub-agent that works or runs a background command keeps its tab, one the main thread starts after Koloft left too, and is kept on that server while Koloft is away; one whose server never lists what it has loaded is kept', async () => {
+    const threads: Record<string, CodexThread> = {
+      kidsRest: { status: IDLE, background: [], alsoLoaded: ['kidThatRests'] },
+      kidThatRests: { status: IDLE, background: [] },
+      kidWorks: { status: IDLE, background: [], alsoLoaded: ['kidThatWorks'] },
+      kidThatWorks: { status: { type: 'active', activeFlags: [] }, background: [] },
+      kidBuilds: { status: IDLE, background: [], alsoLoaded: ['kidThatBuilds'] },
+      kidThatBuilds: { status: IDLE, background: NPM_RUN_DEV },
+      startsAKidLater: { status: { type: 'active', activeFlags: [] }, background: [] },
+      kidStartedLater: { status: { type: 'active', activeFlags: [] }, background: [] },
+      neverListsTheLoaded: { status: IDLE, background: [], listsTheLoaded: 'never' }
+    }
+    const { url, keptBy, close } = await aCodexServerOf(threads)
+    try {
+      const first = koloftStarts({ stopsWhatRestsForMs: RESTS_FOR_MS })
+      const codexTab = (tabId: string): Heard => {
+        const tab = opensKept(first, '/bin/cat', [], 'a note', {}, 'by-what-it-hears', tabId)
+        tab.terminal.listenFor(listeningToItsThread(url, TOKEN, tabId))
+        return tab
+      }
+      const tabs = {
+        kidsRest: codexTab('kidsRest'),
+        kidWorks: codexTab('kidWorks'),
+        kidBuilds: codexTab('kidBuilds'),
+        startsAKidLater: codexTab('startsAKidLater'),
+        neverListsTheLoaded: codexTab('neverListsTheLoaded')
+      }
+      const alive = (): Record<string, boolean> =>
+        Object.fromEntries(
+          Object.entries(tabs).map(([name, { terminal }]) => [name, processAlive(terminal.pid!)])
+        )
+
+      await koloftGoes(first, ...Object.values(tabs))
+      await eventually(() => alive().kidsRest).toBe(false)
+      await eventually(() => keptBy.has('kidThatWorks') && keptBy.has('kidThatBuilds')).toBe(true)
+
+      threads.startsAKidLater.alsoLoaded = ['kidStartedLater']
+      await eventually(() => keptBy.has('kidStartedLater')).toBe(true)
+      threads.startsAKidLater.status = IDLE
+      await pause(A_FEW_ROUNDS_OF_ASKS_AND_THEIR_REST_MS)
+      expect(alive()).toEqual({
+        kidsRest: false,
+        kidWorks: true,
+        kidBuilds: true,
+        startsAKidLater: true,
+        neverListsTheLoaded: true
+      })
+
+      threads.kidThatWorks.status = IDLE
+      threads.kidThatBuilds.background = []
+      threads.kidStartedLater.status = IDLE
+      await eventually(alive).toEqual({
+        kidsRest: false,
+        kidWorks: false,
+        kidBuilds: false,
+        startsAKidLater: false,
+        neverListsTheLoaded: true
+      })
     } finally {
       close()
     }
