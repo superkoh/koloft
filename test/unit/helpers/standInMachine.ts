@@ -1,5 +1,5 @@
 import { remoteAnswerCommand } from '../../../src/main/remote/install'
-import type { Machine } from '../../../src/main/host/machine'
+import type { Machine, RunOnMachineOptions } from '../../../src/main/host/machine'
 import type { BytesResult } from '../../../src/main/remote/ssh'
 
 export interface MachineSaid {
@@ -9,7 +9,7 @@ export interface MachineSaid {
 }
 
 export interface StandInSetup {
-  run?: (cmd: string, opts?: { input?: Buffer }) => MachineSaid | Promise<MachineSaid>
+  run?: (cmd: string, opts?: RunOnMachineOptions) => MachineSaid | Promise<MachineSaid>
   sh?: (script: string, args: string[]) => MachineSaid | Promise<MachineSaid>
   sshArgs?: (background: boolean) => string[]
   packageName?: string
@@ -27,15 +27,15 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
   const notSetUp = (what: string) => (): never => {
     throw new Error(`the stand-in for ${name} was not set up for ${what}`)
   }
-  const run = async (cmd: string, opts?: { input?: Buffer }): Promise<BytesResult> =>
+  const run = async (cmd: string, opts?: RunOnMachineOptions): Promise<BytesResult> =>
     bytes((await s.run?.(cmd, opts)) ?? { code: 0 })
   return {
     name,
     bare: notSetUp('bare'),
     ready: async () => {},
     run,
-    sh: async (script, args) =>
-      s.sh ? bytes(await s.sh(script, args)) : run(remoteAnswerCommand(script, args)),
+    sh: async (script, args, opts) =>
+      s.sh ? bytes(await s.sh(script, args)) : run(remoteAnswerCommand(script, args), opts),
     runScript: notSetUp('runScript'),
     reachOrThrow: notSetUp('reachOrThrow'),
     sshArgs: s.sshArgs ?? (() => []),

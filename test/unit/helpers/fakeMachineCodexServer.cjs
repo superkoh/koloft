@@ -12,6 +12,9 @@ fs.writeFileSync(S + '.log', 'a log the server writes\n')
 const server = http.createServer((_req, res) => res.writeHead(404).end())
 const wss = new WebSocketServer({ server })
 wss.on('connection', (ws) => {
+  ws.on('close', () =>
+    fs.appendFileSync(S + '.heard.jsonl', JSON.stringify({ closed: true }) + '\n')
+  )
   ws.on('message', (data) => {
     const frame = JSON.parse(String(data))
     fs.appendFileSync(S + '.heard.jsonl', JSON.stringify(frame) + '\n')

@@ -19,6 +19,9 @@ const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 8000
 const SOONER_THAN_ITS_FIRST_LOOK_MS = KEEPER_LOOKS_EVERY_MS - 1500
 const SEVERAL_SUBSCRIBING_ROUNDS_MS = 6000
+const A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS = 2000 + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const LONGER_THAN_ITS_RECONNECT_AND_SEVERAL_SUBSCRIBING_ROUNDS_MS =
+  5000 + SEVERAL_SUBSCRIBING_ROUNDS_MS
 const AN_SSH_RUN_ENDS_WITHIN_MS = 5000
 const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
@@ -227,6 +230,47 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
       await pause(SEVERAL_SUBSCRIBING_ROUNDS_MS)
       expect([resumesOf('held'), resumesOf('fresh')]).toEqual([1, keptAt])
       expect(stillThere(machine)).toEqual([true, true, true])
+    },
+    TWO_LOOKS_AND_MORE_MS
+  )
+
+  it.concurrent(
+    'keeps its threads only while no Koloft reaches the server: once one does, it lets go of them and asks to keep none while that Koloft stays, and takes them again once it is gone',
+    async (context) => {
+      const { expect } = context
+      const lab = labOf(context)
+      const machine = await aServerAndItsKeeper(lab, { held: BUSY_IN_THE_BACKGROUND }, 0)
+      const heard = () => machine.heard() as { id?: string; method?: string; closed?: true }[]
+      const resumes = (): number =>
+        heard().filter(({ method }) => method === 'thread/resume').length
+      const asksWhatToKeep = (): number => heard().filter(({ id }) => id === 'k-s-loaded').length
+      const letGo = (): number => heard().filter(({ closed }) => closed).length
+      await expect
+        .poll(resumes, { timeout: SOONER_THAN_ITS_FIRST_LOOK_MS })
+        .toBeGreaterThanOrEqual(1)
+      expect(letGo()).toBe(0)
+
+      const koloftsProxy = lab.run('/bin/sh', [
+        '-c',
+        'sleep 600; :',
+        'codex',
+        'app-server',
+        'proxy',
+        '--sock',
+        machine.S + '.sock'
+      ])
+      await expect
+        .poll(letGo, { timeout: A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS })
+        .toBeGreaterThanOrEqual(1)
+      const [resumedBefore, askedBefore] = [resumes(), asksWhatToKeep()]
+      await pause(LONGER_THAN_ITS_RECONNECT_AND_SEVERAL_SUBSCRIBING_ROUNDS_MS)
+      expect([resumes(), asksWhatToKeep()]).toEqual([resumedBefore, askedBefore])
+      expect(stillThere(machine)).toEqual([true, true, true])
+
+      process.kill(koloftsProxy.pid!, 'SIGKILL')
+      await expect
+        .poll(resumes, { timeout: A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS })
+        .toBeGreaterThan(resumedBefore)
     },
     TWO_LOOKS_AND_MORE_MS
   )

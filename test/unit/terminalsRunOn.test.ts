@@ -161,6 +161,7 @@ interface CodexThread {
   background: object[]
   rollout?: boolean
   answersResume?: boolean
+  knowsNoResume?: boolean
 }
 
 async function aCodexServerOf(threads: Record<string, CodexThread>) {
@@ -183,6 +184,13 @@ async function aCodexServerOf(threads: Record<string, CodexThread>) {
       const thread = threads[frame.params?.threadId ?? '']
       if (frame.id === undefined) return
       if (frame.method === 'thread/resume' && thread.answersResume === false) return
+      // CODEX§47
+      if (frame.method === 'thread/resume' && thread.knowsNoResume) {
+        ws.send(
+          JSON.stringify({ id: frame.id, error: { code: -32601, message: 'method not found' } })
+        )
+        return
+      }
       // CODEX§47
       if (frame.method === 'thread/resume' && thread.rollout === false) {
         ws.send(
@@ -442,7 +450,7 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   })
 
   // ADR-0062 CODEX§47
-  it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, a thread that never had a turn too, told to the next Koloft; one whose thread works, waits for an approval or runs a command, its first turn too, in a new tab or after /clear, one that hears nothing, whose server refuses it, or whose server never answers that it keeps the thread, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread, from its first turn on', async () => {
+  it('stop, when they rest by what they hear, once the Codex server behind them says their thread is idle and runs no background command, a thread that never had a turn too, and one on a Codex whose server does not know how to keep a thread for it, told to the next Koloft; one whose thread works, waits for an approval or runs a command, its first turn too, in a new tab or after /clear, one that hears nothing, whose server refuses it, or whose server never answers that it keeps the thread, is kept, nothing stops while Koloft is there, and each listens as the server takes a client that keeps its thread, from its first turn on', async () => {
     const threads: Record<string, CodexThread> = {
       idle: { status: IDLE, background: [] },
       works: { status: { type: 'active', activeFlags: [] }, background: [] },
@@ -450,6 +458,7 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       builds: { status: IDLE, background: NPM_RUN_DEV },
       refused: { status: IDLE, background: [] },
       neverHadATurn: { status: IDLE, background: [], rollout: false },
+      onACodexThatCannotKeepIt: { status: IDLE, background: [], knowsNoResume: true },
       firstTurnBuilds: { status: IDLE, background: [], rollout: false },
       firstTurnAsks: { status: IDLE, background: [], rollout: false },
       beforeClear: { status: IDLE, background: [] },
@@ -468,7 +477,8 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       }
       const stopped = {
         idle: codexTab('idle', TOKEN),
-        neverHadATurn: codexTab('neverHadATurn', TOKEN)
+        neverHadATurn: codexTab('neverHadATurn', TOKEN),
+        onACodexThatCannotKeepIt: codexTab('onACodexThatCannotKeepIt', TOKEN)
       }
       const cleared = codexTab('cleared', TOKEN, 'beforeClear')
       const kept = {
@@ -528,7 +538,7 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       expect(toThread('refused')).toEqual([])
 
       const { atRest } = await koloftStarts().takeBack(() => {})
-      expect(atRest.sort()).toEqual(['idle', 'neverHadATurn', 'works'])
+      expect(atRest.sort()).toEqual(['idle', 'neverHadATurn', 'onACodexThatCannotKeepIt', 'works'])
     } finally {
       close()
     }

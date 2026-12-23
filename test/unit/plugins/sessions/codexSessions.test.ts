@@ -24,14 +24,18 @@ import type {
   CodexTransportOptions
 } from '../../../../src/agents/codex/main/codexTransport'
 import {
+  CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   HAS_CODEX_HOME_CMD,
   realDirAndConfigCmd,
   noteThreadBesideTheServerCmd,
   serverOfThreadCmd,
   startTheTabServerAgainCmd,
   stopCodexServerCmd,
-  type MachineLogin
+  type MachineLogin,
+  type ServerStartedAgain
 } from '../../../../src/agents/codex/main/codexMachine'
+import { SSH_LINK_BROKE_EXIT } from '../../../../src/main/remote/ssh'
+import { attachedToAnAgentThatKeptRunning } from '../../../../src/main/tabIds'
 import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
 import { CODEX_ASKS_AND_WAITS } from '../../../../src/agents/codex/main/codexLaunchConfig'
 import { trustCodexFolder } from '../../../../src/agents/codex/main/codexTrust'
@@ -57,6 +61,10 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import { PLACEHOLDER_TITLES, UNREACHABLE_NOTICE } from '@shared/types'
 import { koloftPrompt } from '@plugins/sessions/api'
 import { holdsPass, passOf, tabSpeakingAs } from '../../../../src/main/tabPass'
+import {
+  A_QUIT_ENDS_EVERYTHING,
+  type WhatAQuitEndsToo
+} from '../../../../src/core/agent/sessionBackends'
 import { startToolShimAsKoloftDoes as startToolShim } from '../../helpers/agentShims'
 import { whatCodexCommandsSee, type CodexVariableLimits } from '../../helpers/codexCommandEnv'
 import { standInMachine, type StandInSetup } from '../../helpers/standInMachine'
@@ -342,6 +350,11 @@ afterEach(async () => {
   await BackgroundFile.whenAllWritten()
   fs.rmSync(directory, { recursive: true, force: true })
 })
+
+const A_QUIT_THAT_KEEPS_THEM: WhatAQuitEndsToo = {
+  terminalsKeptHere: false,
+  serversKeptOnMachines: false
+}
 
 describe('CodexSessions', () => {
   it('Force Close of a Codex session on a machine with no tab shows the owner nothing of its own, so it answers that nobody was told anything and the sidebar may still warn', async () => {
@@ -2757,7 +2770,7 @@ describe('CodexSessions', () => {
         const script = fs.readFileSync(scriptFile, 'utf8')
         fs.rmSync(scriptFile)
         const from = script.search(/^cd .* \|\| exit 3$/m)
-        const to = script.indexOf('\nS="', from)
+        const to = script.indexOf('\nrm -f "$S".*', from)
         expect(from).toBeGreaterThanOrEqual(0)
         expect(to).toBeGreaterThan(from)
         const machineHome = fs.mkdtempSync(path.join(directory, 'machine-codex-home-'))
@@ -3504,7 +3517,7 @@ describe('CodexSessions', () => {
     transports[0].stop.mockReturnValueOnce(gate.promise)
     vi.useFakeTimers()
     let quit = false
-    const shutdown = sessions.stopAll(true, 5000).then(() => (quit = true))
+    const shutdown = sessions.stopAll(A_QUIT_ENDS_EVERYTHING, 5000).then(() => (quit = true))
     await vi.advanceTimersByTimeAsync(4_900)
     expect(quit).toBe(false)
     await vi.advanceTimersByTimeAsync(200)
@@ -3756,7 +3769,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       expect(deps.pty.listenFor).toHaveBeenCalledWith(back.tabId, LISTENS_TO_ITS_SERVER)
       expect(listenedTo(back.tabId)).toEqual([A])
     } finally {
-      await back.next.stopAll(false)
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -3814,7 +3827,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       expect(back.hangUp).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(SCREEN_LOOKS_THE_NEXT_KOLOFT_TAKES_MS)
       expect(back.hangUp).toHaveBeenCalledOnce()
-      await back.next.stopAll(false)
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     } finally {
       vi.useRealTimers()
     }
@@ -3866,7 +3879,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
         ])
       )
     } finally {
-      await back.next.stopAll(false)
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -3913,7 +3926,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       bind(transports.length - 1, A, repo, 2, 'thread/resume')
       await vi.waitFor(() => expect(shown()).toEqual({ type: 'background-changed', items: [] }))
     } finally {
-      await back.next.stopAll(false)
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -3955,7 +3968,52 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
         ])
       )
     } finally {
-      await back.next.stopAll(false)
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+    }
+  })
+
+  // CODEX§16 CODEX§47
+  it('the next Koloft counts a turn that was working at a quit that kept it as still working when the screen resumes the thread without its turns, as the real screen does, and tells it once it ends', async () => {
+    const back = await keepQuitThenTakeBack(aTurnStarts)
+    try {
+      const receive = back.taken().options.onFrame
+      receive('client', {
+        id: 1,
+        method: 'thread/resume',
+        params: { threadId: A, excludeTurns: true }
+      })
+      receive('server', {
+        id: 1,
+        result: {
+          thread: {
+            id: A,
+            cwd: repo,
+            name: 'A session',
+            createdAt: 1,
+            status: { type: 'active', activeFlags: [] },
+            turns: []
+          }
+        }
+      })
+      await vi.waitFor(() => expect(toldOf(back.events, back.tabId)).toEqual([{ type: 'prompt' }]))
+      await new Promise((resolve) => setTimeout(resolve, A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS))
+      expect(toldOf(back.events, back.tabId)).toEqual([{ type: 'prompt' }])
+      receive('server', {
+        method: 'item/completed',
+        params: { threadId: A, turnId: 'left', item: LEFT_TURN.items[1] }
+      })
+      receive('server', {
+        method: 'turn/completed',
+        params: { threadId: A, turn: { ...LEFT_TURN } }
+      })
+      await vi.waitFor(() =>
+        expect(toldOf(back.events, back.tabId).slice(-2)).toEqual([
+          { type: 'stop' },
+          { type: 'turn-ended', said: expect.any(Array) }
+        ])
+      )
+    } finally {
+      await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -3993,7 +4051,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       await new Promise((resolve) => setTimeout(resolve, 2500))
       expect(next['deps'].pty.write).toHaveBeenCalledTimes(1)
     } finally {
-      await next.stopAll(false)
+      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -4047,7 +4105,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
         })
       )
     } finally {
-      await next.stopAll(false)
+      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
 
@@ -4073,7 +4131,8 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
   const key = codexSessionKey(A, MACHINE)
   let ran: string[]
   let fedIn: Map<string, string>
-  let answersOf: Map<string, number>
+  let timeoutsOf: Map<string, number | undefined>
+  let answersOf: Map<string, number | null>
   let remoteRepo: string
   let stillRunningAs: string
 
@@ -4082,6 +4141,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     await sessions.availability()
     ran = []
     fedIn = new Map()
+    timeoutsOf = new Map()
     answersOf = new Map()
     stillRunningAs = ''
     remoteRepo = keyedOn(MACHINE, repo)!
@@ -4092,10 +4152,11 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
       tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
       run: (cmd, opts) => {
         ran.push(cmd)
+        timeoutsOf.set(cmd, opts?.timeoutMs)
         if (opts?.input) fedIn.set(cmd, opts.input.toString())
         if (cmd === serverOfThreadCmd('test', A) || cmd === serverOfThreadCmd('test', B))
           return { code: 0, stdout: stillRunningAs }
-        return { code: answersOf.get(cmd) ?? 0 }
+        return { code: answersOf.has(cmd) ? answersOf.get(cmd)! : 0 }
       }
     })
     vi.mocked(deps.pty.create).mockImplementation(
@@ -4132,7 +4193,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     bind(0, A, repo, 1, 'thread/resume')
     expect(sessions.list().find((s) => s.tabId === kept.id)?.runsOnWithoutKoloft).toBe(true)
     wireStops()
-    await sessions.stopAll(false)
+    await sessions.stopAll(A_QUIT_THAT_KEEPS_THEM)
     expect(stopsOf(kept.id)).toBe(0)
 
     const again = new CodexSessions(path.join(directory, 'again.json'), deps)
@@ -4142,6 +4203,30 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     wireStops()
     await again.stopAll()
     expect(stopsOf(stopped.id)).toBe(1)
+  })
+
+  // ADR-0039 ADR-0062
+  it('is left running by a quit that keeps sessions where this Mac cannot keep its terminals, which still ends a Codex tab here that would have run on', async () => {
+    const onTheMachine = await sessions.launch({
+      kind: 'codex',
+      cwd: remoteRepo,
+      resumeSessionId: key
+    })
+    bind(0, A, repo, 1, 'thread/resume')
+    const here = await sessions.launch({ kind: 'codex', cwd: repo })
+    bind(1, B, repo)
+    Object.assign(deps.pty, {
+      get: (id: string) => ({ id, alive: true, outlivesKoloft: id === here.id })
+    })
+    const upstream = transports[0].options.upstream!(
+      () => {},
+      () => {}
+    )
+    transports[0].stop.mockImplementation(() => upstream.stop())
+
+    await sessions.stopAll({ terminalsKeptHere: true, serversKeptOnMachines: false })
+    expect(transports[1].stop).toHaveBeenCalled()
+    expect(stopsOf(onTheMachine.id)).toBe(0)
   })
 
   it('resumed while its server still runs there beside a live keeper, joins that server, is known by the tab id and pass that server started with, and closing the tab then stops it', async () => {
@@ -4161,6 +4246,23 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     await sessions.stop(launched.id)
     expect(stopsOf('pty-from-the-last-koloft')).toBe(1)
     expect(stopsOf(launched.id)).toBe(0)
+  })
+
+  // ADR-0039 ADR-0052
+  it('resumed again after a resume that joined the server an earlier tab left there failed to open its tab, joins that server once more and is the tab its requests answer for', async () => {
+    stillRunningAs =
+      'pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=the-servers-own-pass\n'
+    vi.mocked(deps.pty.nextId).mockReturnValueOnce('pty-failed').mockReturnValueOnce('pty-again')
+    vi.mocked(deps.pty.create).mockImplementationOnce(() => {
+      throw new Error('the terminal could not open')
+    })
+    await expect(
+      sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    ).rejects.toThrow('the terminal could not open')
+    const again = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    expect(again.id).toBe('pty-again')
+    expect(tabSpeakingAs('pty-from-the-last-koloft')).toBe('pty-again')
+    expect(holdsPass('pty-from-the-last-koloft', 'the-servers-own-pass')).toBe(true)
   })
 
   it('refuses a resume whose server the machine names with a name that is not a safe one, before it writes anything for that name', async () => {
@@ -4228,23 +4330,51 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     )
   })
 
-  const startsAgain = (): Promise<boolean> =>
+  const startsAgain = (transport = 0): Promise<ServerStartedAgain> =>
     (
-      transports[0].options.upstream!(
+      transports[transport].options.upstream!(
         () => {},
         () => {}
-      ) as unknown as { o: { startServerAgain(): Promise<boolean> } }
+      ) as unknown as { o: { startServerAgain(): Promise<ServerStartedAgain> } }
     ).o.startServerAgain()
 
+  const scriptSentIn = (cmd: string): string =>
+    Buffer.from(cmd.split(' ').at(-1)!, 'base64').toString()
+
   // ADR-0039 ADR-0052
-  it('starts the server of an open tab again by running its tab script on the machine, handing it the tab pass on stdin and never in the command, and says whether that start worked', async () => {
+  it('starts the server of an open tab again by running its tab script on the machine, handing it the tab pass on stdin and never in the command, given as long as a first Codex install there is, and says whether that start worked, failed, or never reached the machine', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo })
     bind(0, A, repo)
     const again = startTheTabServerAgainCmd(launched.id)
-    expect(await startsAgain()).toBe(true)
+    expect(await startsAgain()).toBe('started')
     expect(fedIn.get(again)).toBe(`${passOf(launched.id)}\n`)
     expect(again).not.toContain(passOf(launched.id))
+    const firstInstall = [...timeoutsOf].find(([cmd]) =>
+      scriptSentIn(cmd).includes(CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ)
+    )
+    expect(firstInstall?.[1]).toBeGreaterThan(0)
+    expect(timeoutsOf.get(again)).toBe(firstInstall?.[1])
+
     answersOf.set(again, 1)
-    expect(await startsAgain()).toBe(false)
+    expect(await startsAgain()).toBe('failed')
+    for (const linkBroke of [SSH_LINK_BROKE_EXIT, null]) {
+      answersOf.set(again, linkBroke)
+      expect(await startsAgain()).toBe('machine-unreached')
+    }
+  })
+
+  // ADR-0039 ADR-0052
+  it('a tab that joined the server an earlier tab left counts as attached to an agent that kept running until its server is started again under it, and no longer after', async () => {
+    stillRunningAs =
+      'pty-from-the-last-koloft\nKOLOFT_TAB_ID=pty-from-the-last-koloft\nKOLOFT_TAB_PASS=the-servers-own-pass\n'
+    const launched = await sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+    bind(0, A, repo, 1, 'thread/resume')
+    expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
+    answersOf.set(startTheTabServerAgainCmd(launched.id), SSH_LINK_BROKE_EXIT)
+    expect(await startsAgain()).toBe('machine-unreached')
+    expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(true)
+    answersOf.delete(startTheTabServerAgainCmd(launched.id))
+    expect(await startsAgain()).toBe('started')
+    expect(attachedToAnAgentThatKeptRunning(launched.id)).toBe(false)
   })
 })

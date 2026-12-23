@@ -302,6 +302,16 @@ describe('koloft requests from a session on a remote machine', () => {
     expect(m.sent.slice(4)).toEqual([['devbox', 'j6', replyJson(answered('for pty-cx'))]])
   })
 
+  // ADR-0039 ADR-0052
+  it('a Codex tab that joins the server an earlier tab started, after another tab joined it and then failed to start, answers for the koloft commands that server runs', async () => {
+    const m = machineBackend()
+    letSpeakFor('pty-cw-earlier', 'the-servers-own-pass', 'pty-cw-never-started')
+    letSpeakFor('pty-cw-earlier', 'the-servers-own-pass', 'pty-cx')
+    m.drop('req-k1.json', request('pty-cw-earlier', '', 'the-servers-own-pass'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: 5000 })
+    expect(m.sent).toEqual([['devbox', 'k1', replyJson(answered('for pty-cx'))]])
+  })
+
   it('a request with no pass from an Antigravity session that was already running before Koloft gave tabs a pass, naming a tab that is gone, is answered for the Antigravity tab that runs its tmux session on that machine, and refused once that tab no longer counts as started before passes', async () => {
     const m = machineBackend()
     markStartedBeforeTabPasses('pty-g', true)

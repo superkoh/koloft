@@ -1354,7 +1354,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // ADR-0039 ADR-0062
-  test('E-RC-29: when Koloft cannot read the key of its terminal host, ⌘Q still asks about a working remote Codex tab and not about a working tab on this Mac, and keeping it leaves its app-server running on the machine', async ({
+  test('E-RC-29: when Koloft cannot read the key of its terminal host, ⌘Q still asks about a working remote Codex tab, lists a working tab on this Mac as one that stops either way, and keeping them stops the tab on this Mac and leaves the app-server running on the machine', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -1369,8 +1369,11 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     fs.chmodSync(env.keychainFile, 0o400)
     const first = await launchWithRemote(env)
     let serverTab = ''
+    let herePid = 0
     try {
+      const callsBefore = readCalls(env).length
       await startSessionIn(first.page, 'ws-a')
+      herePid = readCalls(env)[callsBefore].pid
       const here = wsRows(first.page, 'ws-a').first()
       const hereTab = (await here.getAttribute('data-tab-id'))!
       await first.page.evaluate(([id]) => window.api.terminal.write(id, '/busy\r'), [hereTab])
@@ -1385,14 +1388,17 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await first.app.evaluate(({ app }) => void setImmediate(() => app.quit()))
       const question = first.page.locator('.modal').filter({ hasText: 'Quit Koloft?' })
       await expect(question).toContainText('Codex fixture session')
-      await expect(question).not.toContainText(FAKE_SESSION_TITLE)
+      await expect(question).toContainText(FAKE_SESSION_TITLE)
+      await expect(question).toContainText('sessions on this Mac stop either way')
       await first.page.keyboard.press('Escape')
       await expect(question).toHaveCount(0)
+      expect(processAlive(herePid)).toBe(true)
       await keepsRunningAndQuits(first)
     } finally {
       await quitAndClose(first.app)
       fs.chmodSync(env.keychainFile, 0o600)
     }
+    await expect.poll(() => processAlive(herePid), { timeout: 30_000 }).toBe(false)
     expect(serverAlive(env, serverTab)).toBe(true)
     await expect
       .poll(() => codexAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
