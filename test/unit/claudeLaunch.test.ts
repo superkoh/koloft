@@ -690,9 +690,14 @@ describe.each([
       machineDir: string,
       allowKoloft: boolean
     ): Record<string, unknown> => {
-      const wrapper = path.join(world.home, '.koloft', MACHINE_PACKAGE, 'statusline', 'run.sh')
-      fs.mkdirSync(path.dirname(wrapper), { recursive: true })
-      fs.writeFileSync(wrapper, remoteWrapperScript(), { mode: 0o755 })
+      const installed = (file: string, text: string): void => {
+        const full = path.join(world.home, '.koloft', file)
+        fs.mkdirSync(path.dirname(full), { recursive: true })
+        fs.writeFileSync(full, text, { mode: 0o755 })
+      }
+      installed(`${MACHINE_PACKAGE}/statusline/run.sh`, remoteWrapperScript())
+      installed(`${MACHINE_PACKAGE}/statusline/ccstatusline.js`, 'process.exit(0)\n')
+      installed('node/bin/node', `#!/bin/sh\nexec '${process.execPath}' "$@"\n`)
       const settings = machineHookSettings(tabId, machineDir, true, allowKoloft)
       statusLineCommands.set(tabId, commandOf(settings))
       return settings
@@ -740,7 +745,7 @@ describe.each([
           })
         }
       })
-      expect(drawn.status).toBe(0)
+      expect(drawn.status, `the status line run wrote: ${drawn.stderr}`).toBe(0)
     }
 
     const projectsTheTrackerReads = (): string =>
