@@ -230,7 +230,6 @@ export interface ClaudeBackendDeps {
   showsDialogsClosing(tabId: string): boolean
 }
 
-// PLATFORM§28
 // CC§17
 const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
   (
@@ -240,6 +239,7 @@ const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
     'upgrade usage'
   ).split(' ')
 )
+// PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
 export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
 // PLATFORM§28

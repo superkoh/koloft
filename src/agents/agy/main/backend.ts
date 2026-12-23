@@ -4,6 +4,7 @@ import type { SessionBackend } from '@core/agent/sessionBackends'
 import type { AgySessions } from './agySessions'
 import type { ResumeProbes } from '../../../main/resumePlan'
 import { storedBackend } from '@agents/kit/main/stored'
+import { aCommandThenItsHandover } from './agyHooks'
 import { agyMessages } from './agyMessages'
 import { startsWithACommand, withHandover } from '@core/handOver'
 import { storedAgentAsks } from '@agents/kit/main/keyAnswers'
@@ -56,7 +57,7 @@ export function agyBackend(
       // AGY§31
       handOverLaunch: (handOver, task) => ({
         firstPrompt: startsWithACommand(task, COMMANDS_THAT_BEGIN_NO_TURN)
-          ? `${task}\n\n${handOver}`
+          ? aCommandThenItsHandover(task, handOver)
           : withHandover(handOver, task)
       }),
       // AGY§35
