@@ -16,6 +16,7 @@ vi.mock('electron', async () => {
 })
 
 let trackerWiredAsTheAppWiresIt: typeof import('../../helpers/claudeRunState').trackerWiredAsTheAppWiresIt
+let runtimeOf: typeof import('../../helpers/claudeRunState').runtimeOf
 let home: string
 
 const RESUME_AFTER_STOP_SHORTENED_MS = 500
@@ -29,7 +30,7 @@ beforeAll(async () => {
   process.env.KOLOFT_RESUME_AFTER_STOP_MS = String(RESUME_AFTER_STOP_SHORTENED_MS)
   process.env.KOLOFT_STOP_HOLD_MS = String(STOP_HOLD_SHORTENED_MS)
   process.env.KOLOFT_TURN_TEXT_WAIT_MS = String(TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS)
-  ;({ trackerWiredAsTheAppWiresIt } = await import('../../helpers/claudeRunState'))
+  ;({ trackerWiredAsTheAppWiresIt, runtimeOf } = await import('../../helpers/claudeRunState'))
 })
 
 afterAll(() => {
@@ -92,13 +93,15 @@ describe('a remote tab whose Stop reaches the Mac before its turn’s lines', ()
 const A_FILE_IS_READ_WITHIN = { timeout: 10_000 }
 const FIVE_MINUTES_MS = 5 * 60_000
 const PAST_ANY_WAIT_FOR_THE_LINES_OF_A_STOP_MS = 90_000
-const STAMPED_AFTER_THE_WHOLE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS = 400
+const STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS = 900
+const PAST_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS = 1600
 
 interface TabFedByItsFiles {
   hookLog(event: 'prompt' | 'stop' | 'stop-failed', more?: object): void
   transcript(...lines: string[]): void
   hasRead(words: string): Promise<void>
   status(): string | undefined
+  turnIsOver(): boolean
   background(): string[]
   machineSaysNoCommandRuns(): void
 }
@@ -161,6 +164,7 @@ async function withTab(
           .poll(() => JSON.stringify(tracker.turnsOf(sid, 5)), A_FILE_IS_READ_WITHIN)
           .toContain(words),
       status: () => info()?.status,
+      turnIsOver: () => runtimeOf(tracker).turnOver(tabId),
       background: () => (info()?.background ?? []).map((item) => item.id),
       machineSaysNoCommandRuns: () =>
         tracker.toolShellsOnMachineSaid('devbox', { outputs: [], shells: [] }, Date.now())
@@ -216,7 +220,7 @@ describe('a tab whose turn is done, by the times its own machine wrote', () => {
           await longAfterTheRowTurnedDone()
           tab.transcript(
             callsATool(stoppedAt - 2000),
-            says('It passed.', stoppedAt + STAMPED_AFTER_THE_WHOLE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS)
+            says('It passed.', stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS)
           )
           await tab.hasRead('It passed.')
           expect(tab.status()).toBe('waiting')
@@ -298,10 +302,39 @@ describe('a tab whose turn is done, by the times its own machine wrote', () => {
         await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('waiting')
 
         await longAfterTheRowTurnedDone()
-        tab.transcript(
-          callsATool(stoppedAt + PAST_THE_TIME_A_REPLY_AFTER_A_STOP_MEANS_A_NEW_TURN_MS)
-        )
+        tab.transcript(callsATool(stoppedAt + PAST_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS))
         await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
+      })
+    }
+  )
+
+  it.each([
+    ['on another machine', 'on another machine', {}, '9'],
+    ['on this Mac', 'on this Mac', {}, 'a'],
+    [
+      'on another machine, while a background command the turn left still runs',
+      'on another machine',
+      { bgl: 'bash_1:shell' },
+      'b'
+    ]
+  ] as const)(
+    'works again at once when a line the owner queued during the turn starts the next one right after its Stop, with no prompt report: %s',
+    async (_, where, left, id) => {
+      await withTab(`16270000-0000-4000-8000-00000000000${id}`, where, async (tab) => {
+        tab.hookLog('prompt')
+        await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
+        const stoppedAt = wholeSecondOnAClock(0)
+        tab.transcript(types('check the build', stoppedAt - 2000), says('Done.', stoppedAt - 1000))
+        await tab.hasRead('Done.')
+        tab.hookLog('stop', { at: stoppedAt / 1000, ...left })
+        await expect.poll(tab.turnIsOver, A_FILE_IS_READ_WITHIN).toBe(true)
+
+        tab.transcript(
+          types('now the docs', stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS)
+        )
+        await tab.hasRead('now the docs')
+        expect(tab.turnIsOver()).toBe(false)
+        expect(tab.status()).toBe('working')
       })
     }
   )

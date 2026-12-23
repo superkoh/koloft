@@ -1120,9 +1120,12 @@ Unless a bullet below says more, it is inferred, not checked.
   the hook's clock read 0.05-0.18 s past the turn's last. `date +%s`, whole seconds, read
   up to 0.75 s before it. One interactive session with the real model on the same version:
   54 `user` and 69 `assistant` records, all with one. So whether a late-copied line is
-  from before a Stop can be told from the two times, whatever order the files arrive in.
+  from before a Stop can be told from the two times, whatever order the files arrive in:
+  an answer stamped under 1 s after the Stop's whole second may still be its turn's. A
+  prompt so stamped is taken as the next turn's, since a line typed while text streamed
+  starts its own turn after the Stop with no hook of its own (above).
   Koloft dependents: `at` on the status log's lines (`HOOK_SCRIPT` in
-  `src/agents/claude/main/claudeHooks.ts`) and `isFromBeforeItsLastStop` in
+  `src/agents/claude/main/claudeHooks.ts`) and `answeredBeforeItsLastStop` in
   `src/agents/claude/main/sessionTracker.ts`.
 - **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
   closes.** The screen shows the reply and the question, but the message's `assistant`
