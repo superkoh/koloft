@@ -23,6 +23,7 @@ const A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS = 2000 + A_CROWDED_MAC_GETS_THERE_WITH
 const LONGER_THAN_ITS_RECONNECT_AND_SEVERAL_SUBSCRIBING_ROUNDS_MS =
   5000 + SEVERAL_SUBSCRIBING_ROUNDS_MS
 const AN_SSH_RUN_ENDS_WITHIN_MS = 5000
+const WHILE_THE_STOP_WAITS_ON_A_SERVER_THAT_IGNORES_TERM_MS = 400
 const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
@@ -409,6 +410,34 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       .toEqual([false, false, true])
     expect(filesOfTheServer(`${D}/k`)).toEqual([])
     expect(fs.readdirSync(D).sort()).toEqual(['other.keeper', 'other.pid'])
+  })
+
+  // ADR-0039
+  it('Koloft stopping a server there goes on to the end once it reached the machine, though the line it came over hangs up while it waits for that server to end', async () => {
+    const lab = aLab(onTestFinished, expect)
+    const { home, D } = aMachineHome(lab)
+    const server = lab.run('/bin/sh', [
+      '-c',
+      "trap '' TERM; sleep 600; :",
+      'codex',
+      'app-server',
+      '--listen',
+      `unix://${D}/k.sock`
+    ]).pid!
+    fs.writeFileSync(`${D}/k.pid`, String(server))
+    for (const end of ['sock', 'thread', 'log']) fs.writeFileSync(`${D}/k.${end}`, '')
+    const stop = spawn('/bin/sh', ['-c', stopCodexServerCmd(INSTANCE, 'k')], {
+      env: { ...process.env, HOME: home },
+      detached: true,
+      stdio: 'ignore'
+    })
+    const ended = new Promise<number | null>((closed) => stop.on('close', (code) => closed(code)))
+    await pause(WHILE_THE_STOP_WAITS_ON_A_SERVER_THAT_IGNORES_TERM_MS)
+    process.kill(-stop.pid!, 'SIGHUP')
+
+    expect(await ended).toBe(0)
+    expect(processAlive(server)).toBe(false)
+    expect(filesOfTheServer(`${D}/k`)).toEqual([])
   })
 
   const A_PROGRAM_THAT_ONLY_WAITS = ['-e', 'setTimeout(() => {}, 600000)']

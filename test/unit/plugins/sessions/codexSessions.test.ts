@@ -4208,6 +4208,65 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     wireStops()
     await again.stopAll()
     expect(stopsOf(stopped.id)).toBe(1)
+    expect(stopsNotDone()).toEqual({})
+  })
+
+  const stopsNotDone = (): unknown => {
+    const file = path.join(directory, 'codex-machine-stops-not-done.json')
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+  }
+
+  // ADR-0039
+  it('stopped by “Stop all & quit” while its machine cannot be reached, is stopped there by the next Koloft as it first reaches the machine, before a resume of its thread could take that server back, and the resume starts a server of its own', async () => {
+    vi.mocked(deps.pty.nextId)
+      .mockReturnValueOnce('pty-stopped-unreached')
+      .mockReturnValueOnce('pty-resumed-later')
+    const stopped = await sessions.launch({ kind: 'codex', cwd: remoteRepo })
+    bind(0, A, repo)
+    wireStops()
+    answersOf.set(stopCodexServerCmd('test', stopped.id), SSH_LINK_BROKE_EXIT)
+    await sessions.stopAll()
+    expect(stopsOf(stopped.id)).toBe(1)
+    expect(Object.values(stopsNotDone() as Record<string, string[]>)).toEqual([[stopped.id]])
+
+    answersOf.delete(stopCodexServerCmd('test', stopped.id))
+    stillRunningAs = `${stopped.id}\n`
+    const stillThere = deps.machine!
+    deps.machine = {
+      ...stillThere,
+      machine: (name) => {
+        const there = stillThere.machine(name)
+        return {
+          ...there,
+          run: async (cmd, opts) => {
+            if (cmd === stopCodexServerCmd('test', stopped.id)) stillRunningAs = ''
+            return there.run(cmd, opts)
+          }
+        }
+      }
+    }
+    ran.length = 0
+    const next = new CodexSessions(path.join(directory, 'sessions.json'), deps)
+    await next.availability()
+    sessions = next
+    next.store.upsertMember({
+      id: A,
+      key,
+      workspacePath: remoteRepo,
+      cwd: remoteRepo,
+      title: 'A session',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    await next.refreshHistory()
+    const resumed = await next.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+
+    const firstStop = ran.indexOf(stopCodexServerCmd('test', stopped.id))
+    expect(firstStop).toBeGreaterThanOrEqual(0)
+    expect(firstStop).toBeLessThan(ran.indexOf(serverOfThreadCmd('test', A)))
+    expect(stopsNotDone()).toEqual({})
+    expect(scriptOf(resumed.id)).toContain(`/cx/test/${resumed.id}"`)
+    expect(scriptOf(resumed.id)).not.toContain(stopped.id)
   })
 
   // ADR-0039 ADR-0062
